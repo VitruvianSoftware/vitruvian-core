@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/daytona-platinum-v0.1.8...daytona-platinum-v0.1.9) (2026-11-28)
+
+
+### Features
+
+* **daytona-platinum:** run on Samsung Galaxy watches ([#5596](https://github.com/VitruvianSoftware/vitruvian-core/issues/5596)) ([d70f1ce](https://github.com/VitruvianSoftware/vitruvian-core/commit/d70f1ce0347b354f9249fdda2b1e293aeec1d4e6))
+
 ## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/daytona-platinum-v0.1.7...daytona-platinum-v0.1.8) (2026-11-10)
 
 
