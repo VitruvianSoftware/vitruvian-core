@@ -298,7 +298,8 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     private var pendingHandoff: PendingHandoff?
     /// The chat's thread name in a handoff: the first session the chat had.
     private var handoffThreadID: String?
-    /// Notices the app put in the chat, which are not part of the conversation.
+    /// Rows the app put in the chat, which are not part of the conversation: its notices, and a
+    /// reopened chat's preview line when its transcript could not be read.
     private var handoffNoticeIDs: Set<UUID> = []
     private var lastTurnConnectionKind: AgentConnectionKind?
     private var lastTurnWasPersistent = false
@@ -886,7 +887,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         } else {
             var restored: [VitruvianCodeChatMessage] = []
             if !summary.preview.isEmpty {
-                restored.append(VitruvianCodeChatMessage(role: .user, text: summary.preview))
+                // The saved list's one-line preview stands in for a transcript that could not be
+                // read. It is not the conversation, so it is not handed to another agent either.
+                let preview = VitruvianCodeChatMessage(role: .user, text: summary.preview)
+                restored.append(preview)
+                handoffNoticeIDs.insert(preview.id)
             }
             let title = sessionTitle ?? strings.untitledSession
             let notice = VitruvianCodeChatMessage(
