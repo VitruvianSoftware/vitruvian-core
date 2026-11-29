@@ -827,6 +827,122 @@ final class AgentConnectionTests: XCTestCase {
         fake.finishPrompt(with: .endTurn)
     }
 
+    /// Gap left by #5598: a chat that slept under an agent since removed woke under the active
+    /// agent as its own, so that agent was sent the removed agent's session ID, which it cannot
+    /// resume. The chat still belongs to the removed agent: the active one starts a new session
+    /// handed the chat, as on any switch.
+    func testWakingAChatWhoseAgentWasRemovedHandsItToTheActiveAgent() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in
+            [VitruvianCodeChatMessage(role: .user, text: "saved question"),
+             VitruvianCodeChatMessage(role: .agent, text: "saved answer")]
+        }
+        let engine = VitruvianCodeEngine(environment: env, host: ComposerQuietHost())
+        engine.session.takeCheckpoint = { _ in nil }
+        engine.updateActiveProvider(.antigravity)
+        let removed = UUID()
+        XCTAssertFalse(engine.providers.contains { $0.id == removed })
+        engine.wake(VitruvianCodeHibernatedSessionRecord(sessionID: "removed-agent-session", providerID: removed,
+                                                         workingDirectory: "", scrollOffsetY: 0, hibernatedAt: Date()))
+        XCTAssertEqual(engine.configuration.activeProvider.id, VitruvianCodeCLIProvider.antigravity.id)
+
+        engine.session.send("next", configuration: engine.configuration, agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, nil, "agy is never sent the removed agent's session")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last ?? ""
+        XCTAssertTrue(text.hasPrefix("Context handoff (full_thread_summary):"), text)
+        XCTAssertTrue(text.contains("]\nsaved question\n") && text.hasSuffix("\n\nUser message:\nnext"), text)
+        XCTAssertEqual(engine.session.messages.filter { $0.text == ComposerQuietHost().strings.agentSwitchHandoffNotice }.count, 1)
+        fake.finishPrompt(with: .endTurn)
+    }
+
+    /// Review of #5600: a chat whose transcript the active agent cannot read shows only the saved
+    /// list's preview line, which is not the conversation. Nothing is handed over then, and the
+    /// chat says the agent will not remember earlier messages rather than promise a summary.
+    func testWakingAnUnreadableChatOfARemovedAgentPromisesNoSummary() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in nil }
+        env.listSessions = { _, _, _ in
+            [VitruvianCodeSessionSummary(id: "removed-agent-session", title: "Old", preview: "the preview line",
+                                         steps: 3, modified: nil)]
+        }
+        let engine = VitruvianCodeEngine(environment: env, host: ComposerQuietHost())
+        engine.session.takeCheckpoint = { _ in nil }
+        engine.updateActiveProvider(.antigravity)
+        engine.wake(VitruvianCodeHibernatedSessionRecord(sessionID: "removed-agent-session", providerID: UUID(),
+                                                         workingDirectory: "", scrollOffsetY: 0, hibernatedAt: Date()))
+        XCTAssertTrue(engine.session.messages.contains { $0.text == "the preview line" }, "the chat still shows it")
+
+        engine.session.send("next", configuration: engine.configuration, agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, nil, "agy is never sent the removed agent's session")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last
+        XCTAssertEqual(text, "next", "a preview line is not the chat, so nothing is handed over")
+        let strings = ComposerQuietHost().strings
+        XCTAssertEqual(engine.session.messages.filter { $0.text == strings.worktreeFreshSessionNotice }.count, 1)
+        XCTAssertFalse(engine.session.messages.contains { $0.text == strings.agentSwitchHandoffNotice },
+                       "no summary is promised")
+        fake.finishPrompt(with: .endTurn)
+    }
+
+    /// The same holds for any reopened chat whose transcript cannot be read: switching agent on
+    /// its first turn starts a new session with nothing handed over, and says so.
+    func testSwitchingAgentOnAReopenedChatWithAnUnreadableTranscriptPromisesNoSummary() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in nil }
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: rig.host)
+        session.takeCheckpoint = { _ in nil }
+        var claude = VitruvianCodeCLIProvider.claude
+        claude.connection = .claudeSDK
+        session.resume(VitruvianCodeSessionSummary(id: "claude-saved", title: "Saved", preview: "the preview line",
+                                                   steps: 3, modified: nil),
+                       configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: claude))
+        XCTAssertTrue(session.messages.contains { $0.text == "the preview line" }, "the chat still shows it")
+
+        session.send("next", configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: .antigravity),
+                     agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, nil, "agy never gets Claude's session")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last
+        XCTAssertEqual(text, "next", "a preview line is not the chat, so nothing is handed over")
+        XCTAssertEqual(session.messages.filter { $0.text == rig.host.strings.worktreeFreshSessionNotice }.count, 1)
+        XCTAssertFalse(session.messages.contains { $0.text == rig.host.strings.agentSwitchHandoffNotice })
+        fake.finishPrompt(with: .endTurn)
+    }
+
     /// A reopened chat that stays on its agent resumes the saved session, with no history added.
     func testAReopenedChatOnTheSameAgentResumesItsSessionWithNoHandoff() async throws {
         let rig = ComposerRig()

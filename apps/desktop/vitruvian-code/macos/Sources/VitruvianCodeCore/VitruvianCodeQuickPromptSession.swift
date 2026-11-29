@@ -298,7 +298,8 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     private var pendingHandoff: PendingHandoff?
     /// The chat's thread name in a handoff: the first session the chat had.
     private var handoffThreadID: String?
-    /// Notices the app put in the chat, which are not part of the conversation.
+    /// Rows the app put in the chat, which are not part of the conversation: its notices, and a
+    /// reopened chat's preview line when its transcript could not be read.
     private var handoffNoticeIDs: Set<UUID> = []
     private var lastTurnConnectionKind: AgentConnectionKind?
     private var lastTurnWasPersistent = false
@@ -827,8 +828,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         mode == .chat
     }
 
-    /// Continues a past conversation: the next turn passes its id to the active provider.
-    public func resume(_ summary: VitruvianCodeSessionSummary, configuration: VitruvianCodeConfiguration = VitruvianCodeConfiguration()) {
+    /// Continues a past conversation: the next turn passes its id to the active provider. `owner` is
+    /// the agent the chat belongs to, when that is not the active one (an agent since removed): the
+    /// next turn then counts as a switch, so the active agent starts a new session handed the chat.
+    public func resume(_ summary: VitruvianCodeSessionSummary, configuration: VitruvianCodeConfiguration = VitruvianCodeConfiguration(),
+                       owner: UUID? = nil) {
         // A turn still waiting for its model is dropped, not ended.
         awaitingModel = false
         awaitingWorktree = false
@@ -863,7 +867,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         // The saved chat belongs to the agent it is opened under, which has seen all of it in
         // this session. Recording that lets a switch on the first turn be noticed: another agent
         // starts a new session handed the saved chat, and this one, coming back, resumes it.
-        handoffRuns = [HandoffRun(ordinal: 0, providerID: effectiveProvider(for: configuration.activeProvider).id,
+        handoffRuns = [HandoffRun(ordinal: 0, providerID: owner ?? effectiveProvider(for: configuration.activeProvider).id,
                                   userMessageID: nil, sessionID: summary.id, reachedAgent: true)]
         let folder = summary.workspace.trimmingCharacters(in: .whitespaces)
         resumedDirectory = !folder.isEmpty && environment.fileExists(folder)
@@ -883,7 +887,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         } else {
             var restored: [VitruvianCodeChatMessage] = []
             if !summary.preview.isEmpty {
-                restored.append(VitruvianCodeChatMessage(role: .user, text: summary.preview))
+                // The saved list's one-line preview stands in for a transcript that could not be
+                // read. It is not the conversation, so it is not handed to another agent either.
+                let preview = VitruvianCodeChatMessage(role: .user, text: summary.preview)
+                restored.append(preview)
+                handoffNoticeIDs.insert(preview.id)
             }
             let title = sessionTitle ?? strings.untitledSession
             let notice = VitruvianCodeChatMessage(
