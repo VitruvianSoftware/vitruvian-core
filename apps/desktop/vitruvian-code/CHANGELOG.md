@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.53.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.0...vitruvian-code-v1.53.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** hand the saved chat over when a reopened chat switches agent ([#5598](https://github.com/VitruvianSoftware/vitruvian-core/issues/5598)) ([b01c7fc](https://github.com/VitruvianSoftware/vitruvian-core/commit/b01c7fcfafe38ce627a6c837bb78c58a940cd222))
+
 ## [1.53.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.52.3...vitruvian-code-v1.53.0) (2026-11-28)
 
 
