@@ -1040,6 +1040,41 @@ final class AntigravityACPTests: XCTestCase {
         try await waitUntil("turn 2 done") { !session.isRunning }
     }
 
+    /// Hibernation's safety rules, applied to the idle stop: a subagent still at work after the
+    /// turn ended keeps the agent running, since stopping it would lose that work. The stop
+    /// happens once the subagent is done and the chat has been idle again.
+    func testIdleShutdownWaitsWhileASubagentIsStillWorking() async throws {
+        let connections = LockedBox<[MockPersistentConnection]>([])
+        let env = makeSessionEnvironment(makeConnection: { spec in
+            let conn = MockPersistentConnection(spec: spec)
+            connections.withValue { $0.append(conn) }
+            return conn
+        })
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: MockSessionHost())
+        session.takeCheckpoint = { _ in nil }
+        session.idleConnectionTimeout = 0.05
+        let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: Self.agyACPProvider)
+        let helper = VitruvianCodeActiveSubagent(id: "sub-1", typeName: "general-purpose", role: "researcher",
+                                                 prompt: "look around", model: "", isRunning: true)
+
+        session.send("First", configuration: config, agentPath: "/fake/agy")
+        try await waitUntil("turn 1 started") { connections.value.first?.promptCalls.count == 1 }
+        let conn1 = connections.value[0]
+        conn1.emit(.started(conversationID: "conv-sub"))
+        conn1.emit(.subagent(helper, started: true))
+        conn1.emit(.finished(status: "completed", response: "Started a helper", error: nil, conversationID: "conv-sub"))
+        conn1.finishPrompt(with: .endTurn)
+        try await waitUntil("turn 1 done") { !session.isRunning && session.activeSubagents.count == 1 }
+
+        // Several idle timeouts pass while the helper works: the agent is left running.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(conn1.stopCount, 0, "a working subagent keeps the agent awake")
+
+        conn1.emit(.subagent(helper, started: false))
+        try await waitUntil("helper done") { session.activeSubagents.isEmpty }
+        try await waitUntil("idle shutdown stops conn1 once the helper is done") { conn1.stopCount == 1 }
+    }
+
     func testCrashRecoveryRestartsAndStopsRetryingAfterThreeFailedRestarts() async throws {
         let connections = LockedBox<[MockPersistentConnection]>([])
         var failStarts = false

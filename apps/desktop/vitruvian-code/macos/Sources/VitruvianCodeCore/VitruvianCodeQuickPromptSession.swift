@@ -2578,6 +2578,10 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         pendingConnectionStops[token] = stopTask
     }
 
+    /// Puts an idle chat's agent to sleep: after `idleConnectionTimeout` with no turn running, the
+    /// agent is stopped, and the next prompt resumes its session. It follows the hibernation
+    /// rules that apply to the one open chat (`idleStopBlocker`); while one holds, the agent
+    /// stays up and the check comes round again after another timeout.
     private func scheduleIdleConnectionShutdown() {
         cancelIdleConnectionShutdown()
         guard liveConnection != nil, !isRunning, idleConnectionTimeout > 0 else { return }
@@ -2585,8 +2589,35 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         idleShutdownTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: nanos)
             guard !Task.isCancelled, let self, !self.isRunning, self.liveConnection != nil else { return }
+            if self.idleStopBlocker() != nil {
+                self.scheduleIdleConnectionShutdown()
+                return
+            }
             self.stopConnection(keepingWorktree: true)
         }
+    }
+
+    /// The hibernation rule that keeps the idle agent up, if any. Of the eight, the timer already
+    /// covers a finished turn and the idle time, and the agent resumes its session (or the chat
+    /// gets a summary on a switch). This chat is the only one open, so being in front does not
+    /// count. Orchestration runs work in their own sessions and no phone drives a chat yet, so
+    /// those two rules have nothing to hold here. That leaves work the stop would lose: a
+    /// subagent still at work, or an approval or question waiting on the user.
+    private func idleStopBlocker() -> VitruvianCodeHibernationEvaluator.Check? {
+        let candidate = VitruvianCodeHibernationCandidate(
+            sessionID: conversationID ?? "",
+            providerRoute: (activeProvider ?? .antigravity).route,
+            isTurnDone: !isRunning,
+            isForeground: false,
+            idleSeconds: idleConnectionTimeout,
+            hasPendingApproval: hasPendingApproval || messages.contains {
+                $0.approvalRequest?.status == .pending || $0.questionStatus == .pending
+            },
+            activeSubagentCount: activeSubagents.filter(\.isRunning).count
+        )
+        let evaluator = hibernationManager.evaluator
+        return [VitruvianCodeHibernationEvaluator.Check.noPendingApproval, .noActiveSubagents]
+            .first { !evaluator.passes($0, candidate) }
     }
 
     private func cancelIdleConnectionShutdown() {
