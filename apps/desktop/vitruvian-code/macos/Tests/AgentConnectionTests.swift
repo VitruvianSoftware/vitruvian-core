@@ -907,6 +907,42 @@ final class AgentConnectionTests: XCTestCase {
         fake.finishPrompt(with: .endTurn)
     }
 
+    /// The same holds for any reopened chat whose transcript cannot be read: switching agent on
+    /// its first turn starts a new session with nothing handed over, and says so.
+    func testSwitchingAgentOnAReopenedChatWithAnUnreadableTranscriptPromisesNoSummary() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in nil }
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: rig.host)
+        session.takeCheckpoint = { _ in nil }
+        var claude = VitruvianCodeCLIProvider.claude
+        claude.connection = .claudeSDK
+        session.resume(VitruvianCodeSessionSummary(id: "claude-saved", title: "Saved", preview: "the preview line",
+                                                   steps: 3, modified: nil),
+                       configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: claude))
+        XCTAssertTrue(session.messages.contains { $0.text == "the preview line" }, "the chat still shows it")
+
+        session.send("next", configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: .antigravity),
+                     agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, nil, "agy never gets Claude's session")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last
+        XCTAssertEqual(text, "next", "a preview line is not the chat, so nothing is handed over")
+        XCTAssertEqual(session.messages.filter { $0.text == rig.host.strings.worktreeFreshSessionNotice }.count, 1)
+        XCTAssertFalse(session.messages.contains { $0.text == rig.host.strings.agentSwitchHandoffNotice })
+        fake.finishPrompt(with: .endTurn)
+    }
+
     /// A reopened chat that stays on its agent resumes the saved session, with no history added.
     func testAReopenedChatOnTheSameAgentResumesItsSessionWithNoHandoff() async throws {
         let rig = ComposerRig()
