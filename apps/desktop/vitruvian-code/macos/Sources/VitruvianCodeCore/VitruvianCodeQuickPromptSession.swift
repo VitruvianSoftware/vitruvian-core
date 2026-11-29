@@ -860,6 +860,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         activeSubagents = []
         conversationID = summary.id
         handoffThreadID = summary.id
+        // The saved chat belongs to the agent it is opened under, which has seen all of it in
+        // this session. Recording that lets a switch on the first turn be noticed: another agent
+        // starts a new session handed the saved chat, and this one, coming back, resumes it.
+        handoffRuns = [HandoffRun(ordinal: 0, providerID: effectiveProvider(for: configuration.activeProvider).id,
+                                  userMessageID: nil, sessionID: summary.id, reachedAgent: true)]
         let folder = summary.workspace.trimmingCharacters(in: .whitespaces)
         resumedDirectory = !folder.isEmpty && environment.fileExists(folder)
             ? (folder, configuration.workingDirectory)
@@ -881,11 +886,13 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                 restored.append(VitruvianCodeChatMessage(role: .user, text: summary.preview))
             }
             let title = sessionTitle ?? strings.untitledSession
-            restored.append(VitruvianCodeChatMessage(
+            let notice = VitruvianCodeChatMessage(
                 role: .agent,
                 text: strings.resumedSession(title: title, steps: summary.steps,
                                              provider: configuration.activeProvider.name)
-            ))
+            )
+            restored.append(notice)
+            handoffNoticeIDs.insert(notice.id)
             messages = restored
         }
         refreshPendingApproval()
@@ -2484,8 +2491,8 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     }
 
     /// The chat's rows before `run`'s own prompt, each with the turn it belongs to; the app's
-    /// notices are left out, and rows from before the first recorded turn (a reopened chat's
-    /// transcript) have no turn.
+    /// notices are left out, and rows from before the first turn sent here (a reopened chat's
+    /// transcript) have no turn, so they render as imported.
     private func handoffSourceRows(before run: HandoffRun) -> [AgentContextHandoff.SourceRow] {
         var runByMessage: [UUID: HandoffRun] = [:]
         for candidate in handoffRuns where candidate.ordinal < run.ordinal {

@@ -2016,23 +2016,7 @@ public struct VitruvianCodeChatView: View {
                 },
                 onWake: { record in
                     session.activeADEPanel = nil
-                    if !record.workingDirectory.isEmpty {
-                        var next = engine.configuration
-                        next.workingDirectory = record.workingDirectory
-                        engine.updateChatConfiguration(next)
-                    }
-                    if let found = session.sessions.first(where: { $0.id == record.sessionID }) {
-                        session.resume(found, configuration: engine.configuration)
-                    } else {
-                        let synthetic = VitruvianCodeSessionSummary(
-                            id: record.sessionID,
-                            title: record.sessionID,
-                            steps: 1,
-                            modified: record.hibernatedAt,
-                            workspace: record.workingDirectory
-                        )
-                        session.resume(synthetic, configuration: engine.configuration)
-                    }
+                    engine.wake(record)
                 },
                 onExportLaunchAgent: { task, plistXML in
                     NSPasteboard.general.clearContents()

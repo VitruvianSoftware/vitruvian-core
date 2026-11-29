@@ -448,8 +448,10 @@ final class ACPRegistryAgentsTests: XCTestCase {
     func testAFailedResumeIsShownInTheAgentsOwnWords() async throws {
         let agent = ScriptedACPAgent()
         let session = chatWithScriptedAgent(agent)
+        // One agent throughout: a provider made twice has two IDs, which is a switch of agent.
+        let provider = registryProvider()
         session.resume(VitruvianCodeSessionSummary(id: "ses_gone", title: "Old", steps: 1, modified: nil),
-                       configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: registryProvider()))
+                       configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: provider))
         let driver = Task {
             try await agent.playSteps([
                 .expectClientRequest(method: "initialize"),
@@ -459,7 +461,6 @@ final class ACPRegistryAgentsTests: XCTestCase {
                 .agentSend(Self.refused(-32602, "Invalid params: session not found: ses_gone")),
             ])
         }
-        let provider = registryProvider()
         session.send("hello", configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: provider),
                      agentPath: "/fake/opencode")
         try await withACPTestTimeout(seconds: 5) { try await driver.value }

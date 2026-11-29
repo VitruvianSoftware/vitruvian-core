@@ -725,6 +725,140 @@ final class AgentConnectionTests: XCTestCase {
         XCTAssertTrue(delta.hasSuffix("\n\nUser message:\nfive"), delta)
     }
 
+    /// Gap left by #5588: a reopened chat had no record of which agent it belongs to, so a switch
+    /// on its first turn went unnoticed and the saved chat's session ID went to the other agent.
+    /// The chat belongs to the agent it was opened under: switching away starts a new session
+    /// handed the saved chat, and coming back resumes the saved session with only what it missed.
+    func testSwitchingTheAgentOnAReopenedChatsFirstTurnHandsOverTheSavedChat() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in
+            [VitruvianCodeChatMessage(role: .user, text: "saved question"),
+             VitruvianCodeChatMessage(role: .agent, text: "saved answer")]
+        }
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: rig.host)
+        session.takeCheckpoint = { _ in nil }
+
+        func turn(_ text: String, provider: VitruvianCodeCLIProvider, answer conversationID: String) async throws -> FakeAgentConnection {
+            let before = created.count
+            session.send(text, configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: provider),
+                         agentPath: "/fake/agent")
+            XCTAssertEqual(created.count, before + 1, text)
+            let fake = created[before]
+            for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+            fake.emit(.started(conversationID: conversationID))
+            fake.emit(.finished(status: "end_turn", response: "answer to \(text)", error: nil, conversationID: conversationID))
+            fake.finishPrompt(with: .endTurn)
+            for _ in 0..<1000 where session.isRunning { await Task.yield() }
+            return fake
+        }
+        func prompt(_ fake: FakeAgentConnection) -> String {
+            for block in (fake.promptBlocks.first ?? []).reversed() {
+                if case .text(let text) = block { return text }
+            }
+            return ""
+        }
+        func notices() -> Int { session.messages.filter { $0.text == rig.host.strings.agentSwitchHandoffNotice }.count }
+
+        var claude = VitruvianCodeCLIProvider.claude
+        claude.connection = .claudeSDK
+        session.resume(VitruvianCodeSessionSummary(id: "claude-saved", title: "Saved", steps: 1, modified: nil),
+                       configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: claude))
+
+        let agy = try await turn("next", provider: .antigravity, answer: "agy-conv-1")
+        XCTAssertEqual(agy.startRequests.first?.resumeSessionID, nil, "agy never gets the saved Claude session's ID")
+        XCTAssertEqual(notices(), 1, "the chat says a new session started with a summary")
+        let handedOff = prompt(agy)
+        XCTAssertTrue(handedOff.hasPrefix("Context handoff (full_thread_summary):\nProvider context handoff. Thread: claude-saved."), handedOff)
+        for row in ["[Historical user; user_message; thread=claude-saved; run=imported;", "]\nsaved question\n",
+                    "[Historical assistant; assistant_message; thread=claude-saved; run=imported;", "]\nsaved answer\n"] {
+            XCTAssertTrue(handedOff.contains(row), row)
+        }
+        XCTAssertTrue(handedOff.hasSuffix("\n\nUser message:\nnext"), handedOff)
+
+        let back = try await turn("again", provider: claude, answer: "claude-saved")
+        XCTAssertEqual(back.startRequests.first?.resumeSessionID, "claude-saved", "Claude resumes the saved session")
+        XCTAssertEqual(notices(), 1, "resuming is not a new session")
+        let delta = prompt(back)
+        XCTAssertTrue(delta.hasPrefix("Context handoff (delta_since_target_last_seen):"), delta)
+        XCTAssertTrue(delta.contains("]\nnext\n") && delta.contains("]\nanswer to next"), delta)
+        XCTAssertFalse(delta.contains("saved question"), "Claude's own session already holds the saved chat")
+    }
+
+    /// Review of #5598: waking a hibernated chat resumed it under whichever agent was active, so a
+    /// chat that slept under Claude, woken while agy was active, counted as agy's. Waking goes back
+    /// to the agent the chat slept under, which resumes its own session with no handoff.
+    func testWakingAChatReturnsToTheAgentItSleptUnder() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in
+            [VitruvianCodeChatMessage(role: .user, text: "saved question"),
+             VitruvianCodeChatMessage(role: .agent, text: "saved answer")]
+        }
+        let engine = VitruvianCodeEngine(environment: env, host: ComposerQuietHost())
+        engine.session.takeCheckpoint = { _ in nil }
+        let claude = try XCTUnwrap(engine.providers.first { $0.id == VitruvianCodeCLIProvider.claude.id })
+        engine.updateActiveProvider(.antigravity)
+        engine.wake(VitruvianCodeHibernatedSessionRecord(sessionID: "claude-saved", providerID: claude.id,
+                                                         workingDirectory: "", scrollOffsetY: 0, hibernatedAt: Date()))
+        XCTAssertEqual(engine.configuration.activeProvider.id, claude.id, "the chat wakes under its own agent")
+
+        engine.session.send("next", configuration: engine.configuration, agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, "claude-saved")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last
+        XCTAssertEqual(text, "next", "the agent that owns the chat needs no history")
+        fake.finishPrompt(with: .endTurn)
+    }
+
+    /// A reopened chat that stays on its agent resumes the saved session, with no history added.
+    func testAReopenedChatOnTheSameAgentResumesItsSessionWithNoHandoff() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in
+            [VitruvianCodeChatMessage(role: .user, text: "saved question"),
+             VitruvianCodeChatMessage(role: .agent, text: "saved answer")]
+        }
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: rig.host)
+        session.takeCheckpoint = { _ in nil }
+        let config = VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: .antigravity)
+        session.resume(VitruvianCodeSessionSummary(id: "agy-saved", title: "Saved", steps: 1, modified: nil),
+                       configuration: config)
+        session.send("next", configuration: config, agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, "agy-saved")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last
+        XCTAssertEqual(text, "next")
+        XCTAssertFalse(session.messages.contains { $0.text == rig.host.strings.agentSwitchHandoffNotice })
+        fake.finishPrompt(with: .endTurn)
+    }
+
     /// Review of #5588: a session that starts but whose prompt fails has not seen the chat, so
     /// the next prompt to that agent still carries the history (T3 Code keeps an unsent handoff).
     /// And a switch whose first prompt is an agent command sends the command as typed, says a
