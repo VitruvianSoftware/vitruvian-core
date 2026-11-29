@@ -1121,6 +1121,8 @@ final class AntigravityACPTests: XCTestCase {
         let session = VitruvianCodeQuickPromptSession(environment: env, host: MockSessionHost())
         session.takeCheckpoint = { _ in nil }
         session.idleConnectionTimeout = 0.05
+        // A held stop would then never come within the wait below, so the test needs no clock.
+        session.maxIdleStopDeferrals = 1_000
         let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: Self.agyACPProvider)
 
         session.send("First", configuration: config, agentPath: "/fake/agy")
@@ -1132,9 +1134,7 @@ final class AntigravityACPTests: XCTestCase {
         conn1.emit(.finished(status: "completed", response: "Done", error: nil, conversationID: "conv-card"))
         conn1.finishPrompt(with: .endTurn)
         try await waitUntil("turn 1 done") { !session.isRunning }
-        let ended = Date()
-        try await waitUntil("idle shutdown stops conn1") { conn1.stopCount == 1 }
-        XCTAssertLessThan(Date().timeIntervalSince(ended), 0.05 * 3, "stopped after one timeout, not held")
+        try await waitUntil("idle shutdown stops conn1: the card does not hold it") { conn1.stopCount == 1 }
     }
 
     func testCrashRecoveryRestartsAndStopsRetryingAfterThreeFailedRestarts() async throws {
