@@ -107,6 +107,20 @@ final class AgentContextHandoffTests: XCTestCase {
         XCTAssertEqual(AgentContextHandoff.userText(fromPrompt: "plain\n\nUser message:\nx"), "plain\n\nUser message:\nx")
     }
 
+    /// Seen reopening a saved agy chat in the 1.53.0 test copy: agy stores each prompt as
+    /// `<USER_REQUEST>\n…\n</USER_REQUEST>`, and the line break hid the history from the check,
+    /// so the chat showed the whole handoff as the user's message and handed it on again.
+    func testASavedAgyChatShowsWhatTheUserTypedAfterAHandoff() throws {
+        let prompt = try XCTUnwrap(AgentContextHandoff.prompt(
+            strategy: .deltaSinceTargetLastSeen, threadID: "t", runs: 2...2,
+            items: [message(2, .user, "asked the other agent"), message(2, .assistant, "its answer")],
+            userText: "the real question", attachments: [], nativeContextEstimate: 0))
+        let stored = "<USER_REQUEST>\n\(prompt)\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>"
+        let line = String(data: try JSONSerialization.data(withJSONObject: ["type": "USER_INPUT", "content": stored]), encoding: .utf8)!
+        let messages = try XCTUnwrap(VitruvianCodeEngine.parseTranscript(line))
+        XCTAssertEqual(messages.map(\.text), ["the real question"])
+    }
+
     /// A returning agent's session already fills part of its window: `handoffBudget` leaves the
     /// history less room, and none when the window is nearly full.
     func testAReturningAgentsWindowLimitsTheHistory() {

@@ -782,8 +782,9 @@ public struct VitruvianCodeSessionSummary: Identifiable, Equatable, Sendable {
             }
         }
 
-        // A prompt that carried another agent's context shows as what the user typed.
-        text = AgentContextHandoff.userText(fromPrompt: text)
+        // A prompt that carried another agent's context shows as what the user typed. agy keeps
+        // a line break inside its <USER_REQUEST> tags, so the history starts after it.
+        text = AgentContextHandoff.userText(fromPrompt: text.trimmingCharacters(in: .whitespacesAndNewlines))
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return isClaudeInternalRecord(trimmed) ? "" : trimmed
