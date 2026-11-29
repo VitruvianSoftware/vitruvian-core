@@ -28,7 +28,7 @@ categories:
     items:
       - id: vitruvian-code
         name: Vitruvian Code
-        version: "1.53.0"
+        version: "1.53.3"
         summary: >-
           macOS menu bar companion for AI coding assistants. Bridges Claude Code,
           Gemini Antigravity, and local LLMs to your phone via Telegram, with
@@ -38,19 +38,19 @@ categories:
         brew_cask: vitruviansoftware/tap/nexus-agent
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.0/VitruvianCode-1.53.0-macos.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-macos.dmg
             size: 102.7 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.0/VitruvianCode-1.53.0-arm64.dmg
-            size: 52.8 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-arm64.dmg
+            size: 52.7 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.0/VitruvianCode-1.53.0-x86_64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-x86_64.dmg
             size: 55.2 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.0/VitruvianCode-1.53.0-macos.zip
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-macos.zip
             size: 91.9 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-code/releases
@@ -225,16 +225,16 @@ categories:
 
       - id: daytona-platinum
         name: Daytona Platinum Watch Face
-        version: "0.1.8"
+        version: "0.1.9"
         summary: >-
           A Wear OS watch face for the Pixel Watch: an ice-blue sunray dial with a chestnut
           tachymeter bezel and seven complication slots, including the Vitruvian Watch Pulse feeds.
         platforms: ["Wear OS (Pixel Watch)"]
         downloads:
           - label: Watch Face APK
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/daytona-platinum-v0.1.8/DaytonaPlatinum-0.1.8.apk
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/daytona-platinum-v0.1.9/DaytonaPlatinum-0.1.9.apk
             size: 2.4 MB
-        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/daytona-platinum-v0.1.8
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/daytona-platinum-v0.1.9
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-watch/faces/daytona-platinum
 
   - id: cli
