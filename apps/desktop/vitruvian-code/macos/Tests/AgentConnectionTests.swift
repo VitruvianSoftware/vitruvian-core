@@ -791,6 +791,42 @@ final class AgentConnectionTests: XCTestCase {
         XCTAssertFalse(delta.contains("saved question"), "Claude's own session already holds the saved chat")
     }
 
+    /// Review of #5598: waking a hibernated chat resumed it under whichever agent was active, so a
+    /// chat that slept under Claude, woken while agy was active, counted as agy's. Waking goes back
+    /// to the agent the chat slept under, which resumes its own session with no handoff.
+    func testWakingAChatReturnsToTheAgentItSleptUnder() async throws {
+        let rig = ComposerRig()
+        var created: [FakeAgentConnection] = []
+        var env = rig.environment
+        env.makeConnection = { _ in
+            let fake = FakeAgentConnection()
+            created.append(fake)
+            return fake
+        }
+        env.readTranscript = { _, _ in
+            [VitruvianCodeChatMessage(role: .user, text: "saved question"),
+             VitruvianCodeChatMessage(role: .agent, text: "saved answer")]
+        }
+        let engine = VitruvianCodeEngine(environment: env, host: ComposerQuietHost())
+        engine.session.takeCheckpoint = { _ in nil }
+        let claude = try XCTUnwrap(engine.providers.first { $0.id == VitruvianCodeCLIProvider.claude.id })
+        engine.updateActiveProvider(.antigravity)
+        engine.wake(VitruvianCodeHibernatedSessionRecord(sessionID: "claude-saved", providerID: claude.id,
+                                                         workingDirectory: "", scrollOffsetY: 0, hibernatedAt: Date()))
+        XCTAssertEqual(engine.configuration.activeProvider.id, claude.id, "the chat wakes under its own agent")
+
+        engine.session.send("next", configuration: engine.configuration, agentPath: "/fake/agent")
+        XCTAssertEqual(created.count, 1)
+        let fake = created[0]
+        for _ in 0..<1000 where fake.promptBlocks.isEmpty { await Task.yield() }
+        XCTAssertEqual(fake.startRequests.first?.resumeSessionID, "claude-saved")
+        let text = (fake.promptBlocks.first ?? []).compactMap { block -> String? in
+            if case .text(let text) = block { return text } else { return nil }
+        }.last
+        XCTAssertEqual(text, "next", "the agent that owns the chat needs no history")
+        fake.finishPrompt(with: .endTurn)
+    }
+
     /// A reopened chat that stays on its agent resumes the saved session, with no history added.
     func testAReopenedChatOnTheSameAgentResumesItsSessionWithNoHandoff() async throws {
         let rig = ComposerRig()

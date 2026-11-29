@@ -550,6 +550,24 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
     }
 
     /// Switches the chat to `provider` and has the host remember it.
+    /// Wakes a hibernated chat: in the folder it slept in, under the agent it slept under, since a
+    /// chat belongs to its agent (a switch on the first turn hands it over, as T3 Code does).
+    public func wake(_ record: VitruvianCodeHibernatedSessionRecord) {
+        if record.providerID != configuration.activeProvider.id,
+           let provider = providers.first(where: { $0.id == record.providerID }) {
+            updateActiveProvider(provider)
+        }
+        if !record.workingDirectory.isEmpty {
+            var next = configuration
+            next.workingDirectory = record.workingDirectory
+            updateChatConfiguration(next)
+        }
+        let summary = session.sessions.first { $0.id == record.sessionID }
+            ?? VitruvianCodeSessionSummary(id: record.sessionID, title: record.sessionID, steps: 1,
+                                           modified: record.hibernatedAt, workspace: record.workingDirectory)
+        session.resume(summary, configuration: configuration)
+    }
+
     public func updateActiveProvider(_ provider: VitruvianCodeCLIProvider) {
         let previous = configuration.activeProvider
         host.chosenProviderID = provider.id
