@@ -175,12 +175,20 @@ final class OllamaClaudeTests: XCTestCase {
         return log
     }
 
-    private func claudeStart(_ log: URL) throws -> [String: Any] {
-        let text = try String(contentsOf: log, encoding: .utf8)
-        let entries = text.split(separator: "\n").compactMap {
-            (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
-        }
-        return try XCTUnwrap(entries.first { $0["kind"] as? String == "start" }, "claude never started")
+    /// The fake's start record. The connection can report started before the fake has written
+    /// its log (seen on CI, #5600: "claude.log couldn't be opened"), so this waits up to 10 s.
+    private func claudeStart(_ log: URL) async throws -> [String: Any] {
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            let entries = text.split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            }
+            if let start = entries.first(where: { $0["kind"] as? String == "start" }) { return start }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        } while Date() < deadline
+        XCTFail("claude never started: no start record in \(log.path)")
+        throw CocoaError(.fileReadNoSuchFile)
     }
 
     private func flag(_ name: String, in args: [String]) -> String? {
@@ -230,7 +238,7 @@ final class OllamaClaudeTests: XCTestCase {
         ollama.connection = .claudeSDK
         let connection = try await startConnection(provider: ollama, model: "qwen3", bundled: bundled)
 
-        let start = try claudeStart(log)
+        let start = try await claudeStart(log)
         let args = start["args"] as? [String] ?? []
         XCTAssertEqual(flag("--model", in: args), "qwen3", "the chat's model is the SDK's model: \(args)")
         let seen = start["env"] as? [String: Any]
@@ -250,7 +258,7 @@ final class OllamaClaudeTests: XCTestCase {
         ollama.connection = .claudeSDK
         _ = try await startConnection(provider: ollama, model: "", ollamaDefaultModel: "llama3.2", bundled: bundled)
 
-        let args = try claudeStart(log)["args"] as? [String] ?? []
+        let args = try await claudeStart(log)["args"] as? [String] ?? []
         XCTAssertEqual(flag("--model", in: args), "llama3.2", "\(args)")
     }
 
@@ -261,7 +269,7 @@ final class OllamaClaudeTests: XCTestCase {
         claude.connection = .claudeSDK
         let connection = try await startConnection(provider: claude, model: "qwen3", bundled: bundled)
 
-        let start = try claudeStart(log)
+        let start = try await claudeStart(log)
         let args = start["args"] as? [String] ?? []
         XCTAssertNil(flag("--model", in: args), "Claude opens on its own default: \(args)")
         let seen = start["env"] as? [String: Any]
@@ -285,7 +293,7 @@ final class OllamaClaudeTests: XCTestCase {
         XCTAssertTrue(AgentSecrets(environment: environment).set(token, forKey: "ANTHROPIC_AUTH_TOKEN", provider: ollama.id))
         let connection = try await startConnection(provider: ollama, model: "qwen3", bundled: bundled)
 
-        let start = try claudeStart(log)
+        let start = try await claudeStart(log)
         XCTAssertEqual((start["env"] as? [String: Any])?["ANTHROPIC_AUTH_TOKEN"] as? String, token)
         let launch = connection.launchSpecUsed
         XCTAssertEqual(launch.environment["ANTHROPIC_AUTH_TOKEN"], "ollama", "only the placeholder is in the helper's environment")
