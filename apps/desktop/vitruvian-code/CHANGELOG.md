@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.53.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.2...vitruvian-code-v1.53.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** keep an idle agent up while a subagent is still working ([#5602](https://github.com/VitruvianSoftware/vitruvian-core/issues/5602)) ([8e9b2ad](https://github.com/VitruvianSoftware/vitruvian-core/commit/8e9b2adf6368f440e46e7b3d39ef332aa505a3f3))
+
 ## [1.53.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.1...vitruvian-code-v1.53.2) (2026-11-29)
 
 
