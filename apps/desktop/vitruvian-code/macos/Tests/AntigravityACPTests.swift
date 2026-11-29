@@ -1053,6 +1053,8 @@ final class AntigravityACPTests: XCTestCase {
         let session = VitruvianCodeQuickPromptSession(environment: env, host: MockSessionHost())
         session.takeCheckpoint = { _ in nil }
         session.idleConnectionTimeout = 0.05
+        // Far more timeouts than the test waits, so the cap does not end the wait here.
+        session.maxIdleStopDeferrals = 1_000
         let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: Self.agyACPProvider)
         let helper = VitruvianCodeActiveSubagent(id: "sub-1", typeName: "general-purpose", role: "researcher",
                                                  prompt: "look around", model: "", isRunning: true)
@@ -1073,6 +1075,66 @@ final class AntigravityACPTests: XCTestCase {
         conn1.emit(.subagent(helper, started: false))
         try await waitUntil("helper done") { session.activeSubagents.isEmpty }
         try await waitUntil("idle shutdown stops conn1 once the helper is done") { conn1.stopCount == 1 }
+    }
+
+    /// Review of #5602: a subagent the app never hears finish (the user pressed Stop, say) must
+    /// not keep the agent up for good. The idle stop waits for it a few more timeouts, then stops.
+    func testIdleShutdownStopsInTheEndForASubagentThatNeverReportsDone() async throws {
+        let connections = LockedBox<[MockPersistentConnection]>([])
+        let env = makeSessionEnvironment(makeConnection: { spec in
+            let conn = MockPersistentConnection(spec: spec)
+            connections.withValue { $0.append(conn) }
+            return conn
+        })
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: MockSessionHost())
+        session.takeCheckpoint = { _ in nil }
+        session.idleConnectionTimeout = 0.05
+        XCTAssertEqual(session.maxIdleStopDeferrals, 3, "up to two hours in all at the 30-minute default")
+        let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: Self.agyACPProvider)
+        let helper = VitruvianCodeActiveSubagent(id: "sub-stuck", typeName: "general-purpose", role: "researcher",
+                                                 prompt: "look around", model: "", isRunning: true)
+
+        session.send("First", configuration: config, agentPath: "/fake/agy")
+        try await waitUntil("turn 1 started") { connections.value.first?.promptCalls.count == 1 }
+        let conn1 = connections.value[0]
+        conn1.emit(.started(conversationID: "conv-stuck"))
+        conn1.emit(.subagent(helper, started: true))
+        conn1.emit(.finished(status: "completed", response: "Started a helper", error: nil, conversationID: "conv-stuck"))
+        conn1.finishPrompt(with: .endTurn)
+        try await waitUntil("turn 1 done") { !session.isRunning && session.activeSubagents.count == 1 }
+        let ended = Date()
+
+        try await waitUntil("idle shutdown stops conn1 after the extra timeouts") { conn1.stopCount == 1 }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(ended), 0.05 * 4 * 0.9,
+                                    "it waited the first timeout and three more")
+    }
+
+    /// Review of #5602: once no turn is running the agent is waiting on nothing, so an approval
+    /// card left pending in the chat does not keep it up.
+    func testIdleShutdownIsNotHeldByAnApprovalCardLeftPending() async throws {
+        let connections = LockedBox<[MockPersistentConnection]>([])
+        let env = makeSessionEnvironment(makeConnection: { spec in
+            let conn = MockPersistentConnection(spec: spec)
+            connections.withValue { $0.append(conn) }
+            return conn
+        })
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: MockSessionHost())
+        session.takeCheckpoint = { _ in nil }
+        session.idleConnectionTimeout = 0.05
+        let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: Self.agyACPProvider)
+
+        session.send("First", configuration: config, agentPath: "/fake/agy")
+        try await waitUntil("turn 1 started") { connections.value.first?.promptCalls.count == 1 }
+        let conn1 = connections.value[0]
+        conn1.emit(.started(conversationID: "conv-card"))
+        conn1.emit(.approval(VitruvianCodeApprovalRequest(id: "p1", toolName: "bash", commandOrPath: "ls", requestID: "req-1")))
+        try await waitUntil("card shown") { session.messages.contains { $0.approvalRequest != nil } }
+        conn1.emit(.finished(status: "completed", response: "Done", error: nil, conversationID: "conv-card"))
+        conn1.finishPrompt(with: .endTurn)
+        try await waitUntil("turn 1 done") { !session.isRunning }
+        let ended = Date()
+        try await waitUntil("idle shutdown stops conn1") { conn1.stopCount == 1 }
+        XCTAssertLessThan(Date().timeIntervalSince(ended), 0.05 * 3, "stopped after one timeout, not held")
     }
 
     func testCrashRecoveryRestartsAndStopsRetryingAfterThreeFailedRestarts() async throws {
