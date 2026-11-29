@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.53.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.1...vitruvian-code-v1.53.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** hand a woken chat to the active agent when its own agent was removed ([#5600](https://github.com/VitruvianSoftware/vitruvian-core/issues/5600)) ([b3f1e24](https://github.com/VitruvianSoftware/vitruvian-core/commit/b3f1e2451e4445692701a0e9474d40bbf9dd39e7))
+
 ## [1.53.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.0...vitruvian-code-v1.53.1) (2026-11-29)
 
 
