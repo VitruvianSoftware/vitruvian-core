@@ -827,8 +827,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         mode == .chat
     }
 
-    /// Continues a past conversation: the next turn passes its id to the active provider.
-    public func resume(_ summary: VitruvianCodeSessionSummary, configuration: VitruvianCodeConfiguration = VitruvianCodeConfiguration()) {
+    /// Continues a past conversation: the next turn passes its id to the active provider. `owner` is
+    /// the agent the chat belongs to, when that is not the active one (an agent since removed): the
+    /// next turn then counts as a switch, so the active agent starts a new session handed the chat.
+    public func resume(_ summary: VitruvianCodeSessionSummary, configuration: VitruvianCodeConfiguration = VitruvianCodeConfiguration(),
+                       owner: UUID? = nil) {
         // A turn still waiting for its model is dropped, not ended.
         awaitingModel = false
         awaitingWorktree = false
@@ -863,7 +866,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         // The saved chat belongs to the agent it is opened under, which has seen all of it in
         // this session. Recording that lets a switch on the first turn be noticed: another agent
         // starts a new session handed the saved chat, and this one, coming back, resumes it.
-        handoffRuns = [HandoffRun(ordinal: 0, providerID: effectiveProvider(for: configuration.activeProvider).id,
+        handoffRuns = [HandoffRun(ordinal: 0, providerID: owner ?? effectiveProvider(for: configuration.activeProvider).id,
                                   userMessageID: nil, sessionID: summary.id, reachedAgent: true)]
         let folder = summary.workspace.trimmingCharacters(in: .whitespaces)
         resumedDirectory = !folder.isEmpty && environment.fileExists(folder)
