@@ -32,7 +32,9 @@
 # presubmit/boot runs restore read-only by prefix, verify
 # `sdkmanager --list_installed`, `package.xml` revisions, `adb version`, and executable `emulator` binary,
 # and delete + reinstall on any failure; only `refs/heads/main` saves, keyed by
-# the resolved installed package revisions.
+# the resolved installed package revisions. `licenses` is not cached: the
+# hosted image ships it root-owned, and restoring over it made tar fail and
+# discard the whole restore (see cached_rel_paths in sdk_cache.py).
 name: Android emulator
 description: Restore/install the Android SDK emulator packages, boot a headless emulator, and export ANDROID_HOME/ANDROID_SERIAL.
 
@@ -153,7 +155,6 @@ runs:
           ${{ steps.sdk.outputs.emulator-path }}
           ${{ steps.sdk.outputs.platform-path }}
           ${{ steps.sdk.outputs.system-image-path }}
-          ${{ steps.sdk.outputs.licenses-path }}
         key: ${{ steps.warm-target.outputs.target-key }}
 
     - name: Check for cached Android SDK packages (lookup only)
@@ -168,7 +169,6 @@ runs:
           ${{ steps.sdk.outputs.emulator-path }}
           ${{ steps.sdk.outputs.platform-path }}
           ${{ steps.sdk.outputs.system-image-path }}
-          ${{ steps.sdk.outputs.licenses-path }}
         key: ${{ steps.sdk.outputs.lookup-key }}
         restore-keys: |
           ${{ steps.sdk.outputs.key-prefix }}
@@ -197,7 +197,6 @@ runs:
           ${{ steps.sdk.outputs.emulator-path }}
           ${{ steps.sdk.outputs.platform-path }}
           ${{ steps.sdk.outputs.system-image-path }}
-          ${{ steps.sdk.outputs.licenses-path }}
         key: ${{ steps.cache-lookup.outputs.cache-matched-key }}
 
     # system.img is checked for existence and non-zero size only; a corrupt
@@ -268,7 +267,6 @@ runs:
           ${{ steps.sdk.outputs.emulator-path }}
           ${{ steps.sdk.outputs.platform-path }}
           ${{ steps.sdk.outputs.system-image-path }}
-          ${{ steps.sdk.outputs.licenses-path }}
         key: ${{ steps.resolved.outputs.resolved-key }}
 
     - name: Measure Android SDK cache entry size (main only)
@@ -319,7 +317,6 @@ runs:
           ${{ steps.sdk.outputs.emulator-path }}
           ${{ steps.sdk.outputs.platform-path }}
           ${{ steps.sdk.outputs.system-image-path }}
-          ${{ steps.sdk.outputs.licenses-path }}
         key: ${{ steps.resolved.outputs.resolved-key }}
 
     - name: Prune superseded Android SDK caches (main only)

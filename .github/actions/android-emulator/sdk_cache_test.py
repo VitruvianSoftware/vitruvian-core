@@ -172,10 +172,10 @@ def test_validation_and_key_formatting():
             sdk_cache.validate_system_image(bad)
 
     prefix = sdk_cache.build_key_prefix("Linux", "X64", "35", img)
-    assert "-v1-" in prefix
+    assert "-v2-" in prefix
     assert (
         prefix
-        == "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-"
+        == "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-"
     )
     key = sdk_cache.build_resolved_key(
         prefix, {"pt": "37.0.1", "emu": "37.1.11", "plat": "2", "img": "9"}
@@ -203,8 +203,8 @@ def test_matches_sdk_key_prefix_delimited():
     assert not sdk_cache.matches_sdk_key_prefix(arm64_v8a_key, arm64_prefix.rstrip("-"))
 
     # Undelimited prefixes cannot bleed across coordinate suffixes or extra segments.
-    x86_undelimited = "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_apis_x86"
-    x86_64_key = "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_apis_x86_64-rev-pt37.0.1-emu37.1.11-plat2-img9"
+    x86_undelimited = "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_apis_x86"
+    x86_64_key = "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_apis_x86_64-rev-pt37.0.1-emu37.1.11-plat2-img9"
     assert not sdk_cache.matches_sdk_key_prefix(x86_64_key, x86_undelimited)
 
     apis_prefix = sdk_cache.build_key_prefix(
@@ -251,7 +251,7 @@ def test_verify_succeeds_and_catches_corruption(tmp_path):
     sdk = _make_fake_sdk(tmp_path)
     out_file = tmp_path / "out.txt"
     expected = (
-        "android-emulator-sdk-v1-Linux-X64-api35-"
+        "android-emulator-sdk-v2-Linux-X64-api35-"
         "system-images_android-35_google_atd_x86_64-rev-pt37.0.1-emu37.1.11-plat2-img9"
     )
     rc = sdk_cache.main(
@@ -507,7 +507,7 @@ def test_verify_does_not_invoke_emulator_version(tmp_path):
     sdk = _make_fake_sdk(tmp_path / "emu_no_version", emu_rc=127)
     out_file = tmp_path / "out_emu.txt"
     expected = (
-        "android-emulator-sdk-v1-Linux-X64-api35-"
+        "android-emulator-sdk-v2-Linux-X64-api35-"
         "system-images_android-35_google_atd_x86_64-rev-pt37.0.1-emu37.1.11-plat2-img9"
     )
     rc = sdk_cache.main(
@@ -531,6 +531,22 @@ def test_verify_does_not_invoke_emulator_version(tmp_path):
     out_text = out_file.read_text(encoding="utf-8")
     assert "usable=true" in out_text
     assert f"resolved-key={expected}" in out_text
+
+
+def test_licenses_are_not_cached():
+    # GitHub's runner image ships <sdk>/licenses owned by root. Restoring it made
+    # tar exit 2 ("Cannot change mode ... Operation not permitted") and
+    # actions/cache discarded the whole restore, so no PR run ever got a hit.
+    rels = sdk_cache.cached_rel_paths(
+        "35", "system-images;android-35;google_atd;x86_64"
+    )
+    assert "licenses" not in rels
+    assert rels == [
+        "platform-tools",
+        "emulator",
+        "platforms/android-35",
+        "system-images/android-35/google_atd/x86_64",
+    ]
 
 
 def test_measure_outputs_sizes(tmp_path):
@@ -608,7 +624,7 @@ def test_resolve_target_key_from_sdkmanager_list(tmp_path):
     )
     assert rc == 0
     expected = (
-        "android-emulator-sdk-v1-Linux-X64-api35-"
+        "android-emulator-sdk-v2-Linux-X64-api35-"
         "system-images_android-35_google_atd_x86_64-rev-"
         "pt37.0.3-emu37.3.10-rc2-plat2-img1"
     )
@@ -677,7 +693,7 @@ def test_partial_restore_non_exact_hit_deletes_restored_dirs(tmp_path, cache_hit
     sdk = _make_fake_sdk(tmp_path / f"partial_{cache_hit_arg or 'empty'}")
     out_file = tmp_path / f"out_{cache_hit_arg or 'empty'}.txt"
     expected = (
-        "android-emulator-sdk-v1-Linux-X64-api35-"
+        "android-emulator-sdk-v2-Linux-X64-api35-"
         "system-images_android-35_google_atd_x86_64-rev-pt37.0.1-emu37.1.11-plat2-img9"
     )
     rc = sdk_cache.main(
@@ -748,12 +764,12 @@ def test_partial_restore_missing_dir_deletes_remaining_dirs(tmp_path):
 
 
 def test_prune_superseded_main_only(monkeypatch):
-    prefix = "android-emulator-sdk-v1-Linux-ARM64-api35-system-images_android-35_google_apis_arm64-rev-"
+    prefix = "android-emulator-sdk-v2-Linux-ARM64-api35-system-images_android-35_google_apis_arm64-rev-"
     keep_key = f"{prefix}pt37.0.1-emu37.1.11-plat2-img9"
     old_key = f"{prefix}pt36.0.0-emu36.1.0-plat1-img8"
     pr_key = f"{prefix}pt35.0.0-emu35.1.0-plat1-img7"
     sibling_coord_key = (
-        "android-emulator-sdk-v1-Linux-ARM64-api35-"
+        "android-emulator-sdk-v2-Linux-ARM64-api35-"
         "system-images_android-35_google_apis_arm64-v8a-rev-pt36.0.0-emu36.1.0-plat1-img8"
     )
     deleted: list[int] = []
@@ -859,11 +875,11 @@ def _simulate_action_steps(
     github_token: str,
     cache_limit_gb: str,
     warm_hit: str = "false",
-    target_key: str = "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1",
+    target_key: str = "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1",
     prefix_matched_key: str = "",
     restore_hit: str = "false",
     verify_usable: str = "false",
-    resolved_key: str = "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1",
+    resolved_key: str = "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1",
     exact_hit: str = "false",
     allow_save: str = "true",
 ) -> list[str]:
@@ -1027,8 +1043,8 @@ def test_action_warm_and_presubmit_paths():
 
 
 def test_warm_key_mismatch_and_cli(capsys):
-    target = "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1"
-    resolved = "android-emulator-sdk-v1-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img2"
+    target = "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img1"
+    resolved = "android-emulator-sdk-v2-Linux-X64-api35-system-images_android-35_google_atd_x86_64-rev-pt37.0.3-emu37.3.10-plat2-img2"
 
     msg = sdk_cache.warm_key_mismatch(target, resolved)
     assert msg is not None
@@ -1083,6 +1099,8 @@ def test_action_and_workflow_consistency():
     assert len(cache_steps) == 5
     paths = [s["with"]["path"] for s in cache_steps]
     assert all(p == paths[0] for p in paths)
+    # The hosted image's root-owned licenses dir broke every restore (tar exit 2).
+    assert "licenses" not in paths[0]
     sha_re = re.compile(r"^actions/cache(?:/(?:restore|save))?@[0-9a-f]{40}$")
     for s in cache_steps:
         assert sha_re.fullmatch(s["uses"]), f"unpinned uses: {s['uses']}"
