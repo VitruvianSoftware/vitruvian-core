@@ -22,3 +22,10 @@ These JSON files capture the single rulebook for Vitruvian Speaker's settings ca
 - `oauth_client_override.json` — Google sign-in client override rule: a blank secret with an unchanged client ID keeps the stored secret; a blank secret with a changed client ID clears it; a blank client ID clears both.
 - `controls.json` — Non-catalog extension controls manifest (`id`, `label`, `via`: an `--apply` op, a CLI flag, or `helper:<name>` for something the Mac helper does itself (e.g. voice preview runs macOS `say`), `phone` `"supported"` | `"excluded"`, and `reason` when excluded). Checked by `ControlsManifestTests` in `VitruvianSpeakerTests` (every `VitruvianSpeakerStateContract.supportedOperations` name appears as `via`), `macagent_test` (every supported control is mapped by the Mac helper), and `derive_test` (every supported control has a phone control).
 - `state_v1.json` — Golden `--state --json` contract v1 document produced from a fixed scratch configuration (multiple homes with one selected, multiple speakers, quiet hours, chat sources, Gemini voice engine, and installed Claude Code hook) with all secret values redacted.
+
+## `hooks/`
+
+Real-shaped captures for the coding-agent hooks, redacted (every prompt and reply is replaced; only the structure is real). Read by `Tests/VitruvianSpeakerTests/AgentHookRegressionTests.swift`, not by the rulebook tests above.
+
+- `hooks/claude_code_transcript.jsonl` — rows of a Claude Code 2.1.331 session transcript holding three turns: two a person typed and one a `<task-notification>` started, each ending in a `stop_hook_summary` row.
+- `hooks/opencode_context.json` — what `ctx.session.context` returned to a plugin in OpenCode 2.x for one finished turn.

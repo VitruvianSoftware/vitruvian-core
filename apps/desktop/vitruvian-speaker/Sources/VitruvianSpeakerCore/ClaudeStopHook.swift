@@ -49,18 +49,37 @@ public enum ClaudeStopHook {
         public var text: String
         public var isPlainUserPrompt: Bool
         public var mentionsBroadcast: Bool
+        /// A prompt that starts a turn, whoever sent it: a person, or an
+        /// automation (`<task-notification>`, a plugin's message, a
+        /// scheduled task). Every `isPlainUserPrompt` is one.
+        public var isPrompt: Bool
+        /// Where an earlier turn ended: Claude Code's `stop_hook_summary`
+        /// row, written once that turn's `Stop` hooks finished.
+        public var isTurnEnd: Bool
 
-        public init(role: String, text: String = "", isPlainUserPrompt: Bool = false, mentionsBroadcast: Bool = false) {
+        public init(
+            role: String, text: String = "", isPlainUserPrompt: Bool = false, mentionsBroadcast: Bool = false,
+            isPrompt: Bool? = nil, isTurnEnd: Bool = false
+        ) {
             self.role = role
             self.text = text
             self.isPlainUserPrompt = isPlainUserPrompt
             self.mentionsBroadcast = mentionsBroadcast
+            self.isPrompt = isPrompt ?? isPlainUserPrompt
+            self.isTurnEnd = isTurnEnd
         }
     }
 
     /// Parses Claude Code's JSONL transcript. Unknown lines, subagent sidechains,
     /// non-interactive SDK/print (`claude -p`) runs, and diagnostic request blobs
     /// are skipped.
+    ///
+    /// Rows Claude Code injects rather than sends as a prompt (`isMeta`, the
+    /// compaction summary, transcript-only rows) are skipped too. A prompt's
+    /// `origin.kind`, when the row has one, says who sent it: only `human`
+    /// is a person; `task-notification`, `plugin` and the rest are
+    /// automations, whatever their text looks like. Each `stop_hook_summary`
+    /// row becomes a turn end, so the reader can tell where this turn began.
     public static func parseTranscript(_ text: String) -> [Entry] {
         var entries: [Entry] = []
         for line in text.split(separator: "\n") {
@@ -71,16 +90,27 @@ public enum ClaudeStopHook {
                isProgrammaticEntrypoint(entrypoint) {
                 continue
             }
+            if obj["type"] as? String == "system", obj["subtype"] as? String == "stop_hook_summary" {
+                entries.append(Entry(role: "system", isTurnEnd: true))
+                continue
+            }
             if let topType = obj["type"] as? String,
                topType != "user" && topType != "assistant" {
                 continue
             }
+            if obj["isMeta"] as? Bool == true || obj["isCompactSummary"] as? Bool == true
+                || obj["isVisibleInTranscriptOnly"] as? Bool == true {
+                continue
+            }
             guard let msg = obj["message"] as? [String: Any],
                   let role = msg["role"] as? String else { continue }
+            // nil when the row does not say; then the text decides.
+            let sentByPerson = ((obj["origin"] as? [String: Any])?["kind"] as? String).map { $0 == "human" }
             var entry = Entry(role: role)
             if let content = msg["content"] as? String {
                 entry.text = content
-                entry.isPlainUserPrompt = role == "user" && isHumanUserText(content)
+                entry.isPrompt = role == "user"
+                entry.isPlainUserPrompt = role == "user" && sentByPerson != false && isHumanUserText(content)
                 entry.mentionsBroadcast = role == "user" && isSilentUnlessExplicitPrompt(content)
             } else if let blocks = msg["content"] as? [[String: Any]] {
                 var hasText = false
@@ -99,7 +129,8 @@ public enum ClaudeStopHook {
                     default: break
                     }
                 }
-                entry.isPlainUserPrompt = role == "user" && hasText && !hasToolResult && isHumanUserText(entry.text)
+                entry.isPrompt = role == "user" && hasText && !hasToolResult
+                entry.isPlainUserPrompt = entry.isPrompt && sentByPerson != false && isHumanUserText(entry.text)
                 if role == "user" && hasText && !hasToolResult && isSilentUnlessExplicitPrompt(entry.text) {
                     entry.mentionsBroadcast = true
                 }
@@ -212,11 +243,47 @@ public enum ClaudeStopHook {
     /// or non-interactive transcript) or when the turn already spoke through a
     /// tool call — otherwise the answer would be read out twice.
     public static func textToSpeak(entries: [Entry]) -> String? {
-        guard let turnStart = entries.lastIndex(where: { $0.isPlainUserPrompt }) else { return nil }
+        if case .speak(let text) = verdict(entries: entries) { return text }
+        return nil
+    }
+
+    /// What the reader decided about a turn: the reply to say, or why not.
+    public enum Verdict: Equatable, Sendable {
+        case speak(String)
+        case silent(String)
+    }
+
+    /// Decides whether the current turn is read aloud, and what.
+    ///
+    /// The turn is what follows the last turn end (`isTurnEnd`). It is read
+    /// only when a person started it: when its first prompt is an
+    /// automation's (a background task finishing, a plugin's message), it
+    /// stays silent. When the entries carry no turn end, or no prompt follows
+    /// the last one, the turn runs from the last person's prompt, as before.
+    ///
+    /// `finalReply` is the agent's own copy of the turn's last reply
+    /// (Claude Code's `last_assistant_message`). It wins over the
+    /// transcript, which can lag: Claude Code runs `Stop` before the turn's
+    /// last message reaches the file.
+    public static func verdict(entries: [Entry], finalReply: String? = nil) -> Verdict {
+        var turnStart: Int?
+        if let lastEnd = entries.lastIndex(where: \.isTurnEnd),
+           let firstPrompt = entries[(lastEnd + 1)...].firstIndex(where: \.isPrompt) {
+            guard let person = entries[firstPrompt...].firstIndex(where: \.isPlainUserPrompt) else {
+                return .silent("turn started by an automated prompt")
+            }
+            turnStart = person
+        } else {
+            turnStart = entries.lastIndex(where: \.isPlainUserPrompt)
+        }
+        guard let turnStart else { return .silent("no prompt from a person") }
         let turn = entries[turnStart...]
-        if turn.contains(where: { $0.mentionsBroadcast }) { return nil }
+        if turn.contains(where: \.mentionsBroadcast) { return .silent("the turn already announced or asked for quiet") }
+        if let finalReply, !finalReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .speak(finalReply)
+        }
         let last = turn.last(where: { $0.role == "assistant" && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-        return last?.text
+        return last.map { .speak($0.text) } ?? .silent("no reply text in the turn")
     }
 
     /// Lock-file name for de-duplicating the same spoken text.
@@ -277,6 +344,7 @@ public enum ClaudeStopHook {
     /// detached `--announce` (`launchDetached`) is recorded by that process,
     /// not here, so it is never listed twice. The de-duplication lock is in
     /// `lockDirectory`.
+    @discardableResult
     public static func run(
         input: Data,
         configManager: ConfigManager? = nil,
@@ -285,7 +353,7 @@ public enum ClaudeStopHook {
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
         broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
-    ) async {
+    ) async -> HookDecision {
         await run(
             input: input, config: { configManager ?? .shared }, history: history, lockDirectory: lockDirectory,
             speechLockURL: speechLockURL, launchDetached: launchDetached, broadcaster: broadcaster)
@@ -294,6 +362,12 @@ public enum ClaudeStopHook {
     /// The same, with the settings asked for only once the transcript
     /// reads: reading them can write the default settings file or print a
     /// problem, which a hook run on bad input must not do.
+    ///
+    /// The reply comes from the payload's `last_assistant_message` when
+    /// Claude Code sends it (2.1.x does): Claude Code runs `Stop` before the
+    /// turn's last message is written to the transcript, so the transcript
+    /// alone gave the reply before it, or nothing for a one-reply turn.
+    @discardableResult
     public static func run(
         input: Data,
         config makeConfig: @MainActor @Sendable () -> ConfigManager,
@@ -302,22 +376,25 @@ public enum ClaudeStopHook {
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
         broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
-    ) async {
+    ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
-              let transcriptPath = payload["transcript_path"] as? String,
-              !transcriptPath.contains("/subagents/") else { return }
+              let transcriptPath = payload["transcript_path"] as? String else { return .silent("hook input unreadable") }
+        guard !transcriptPath.contains("/subagents/") else { return .silent("subagent transcript") }
         let session = SessionOrigin.claudeCode(
             sessionID: payload["session_id"] as? String ?? "", transcriptPath: transcriptPath, cwd: payload["cwd"] as? String)
         let transcriptURL = URL(fileURLWithPath: transcriptPath)
-        guard let tail = AntigravityHook.readTailWithTruncation(of: transcriptURL, bytes: AntigravityHook.tailBytes) else { return }
+        guard let tail = AntigravityHook.readTailWithTruncation(of: transcriptURL, bytes: AntigravityHook.tailBytes) else {
+            return .silent("transcript unreadable")
+        }
         var entries = parseTranscript(tail.text)
         if tail.wasTruncated, !entries.contains(where: \.isPlainUserPrompt),
            let head = AntigravityHook.readHead(of: transcriptURL),
            parseTranscript(head).contains(where: \.isPlainUserPrompt) {
             entries.insert(Entry(role: "user", isPlainUserPrompt: true), at: 0)
         }
-        await speakTurn(
-            entries, agent: .claudeCode, session: session, config: makeConfig, history: history,
+        return await speakTurn(
+            entries, agent: .claudeCode, finalReply: payload["last_assistant_message"] as? String,
+            session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, session: session) },
             broadcaster: broadcaster)
@@ -326,10 +403,13 @@ public enum ClaudeStopHook {
     /// What every agent's end-of-turn hook does once it has read the turn:
     /// speaks the last reply in `entries` for `agent`, unless the agent's
     /// switch is off, the turn already spoke through a tool, or the same
-    /// words were said a moment ago (by any agent's hook).
+    /// words were said a moment ago (by any agent's hook). Returns what it
+    /// decided, for the hook log.
+    @discardableResult
     public static func speakTurn(
         _ entries: [Entry],
         agent: CodingAgent,
+        finalReply: String? = nil,
         session: SessionOrigin? = nil,
         config makeConfig: @MainActor @Sendable () -> ConfigManager,
         history: BroadcastHistory = .shared,
@@ -337,24 +417,33 @@ public enum ClaudeStopHook {
         speechLockURL: URL? = nil,
         launchDetached: @Sendable (String) -> Void,
         broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
-    ) async {
+    ) async -> HookDecision {
         let config = await MainActor.run { makeConfig().config }
-        guard config.enabled, config.announces(agent) else { return }
+        guard config.enabled else { return .silent("Vitruvian Speaker is switched off") }
+        guard config.announces(agent) else { return .silent("announcing \(agent.displayName) is switched off") }
         let local = config.effectiveSpeakLocal || config.effectiveSpeakPhone
         let homeReady = config.effectiveSpeakHome && config.defaultDevice != nil && !config.structureId.isEmpty
-        guard local || homeReady else { return }
+        guard local || homeReady else { return .silent("no speaker set up") }
 
-        guard let text = textToSpeak(entries: entries) else { return }
+        let text: String
+        switch verdict(entries: entries, finalReply: finalReply) {
+        case .silent(let reason): return .silent(reason)
+        case .speak(let reply): text = reply
+        }
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
-        guard !spoken.isEmpty, !isDuplicate(spoken: spoken, directory: lockDirectory) else { return }
+        guard !spoken.isEmpty else { return .silent("nothing left to say once cleaned", text: text) }
+        guard !isDuplicate(spoken: spoken, directory: lockDirectory) else {
+            return .silent("the same words were said a moment ago", text: spoken)
+        }
         if config.isSnoozed() {
             if config.effectiveSnoozeQueue {
                 let forwarded = AnnouncementStylist.rewrites(config)
                     ? String(text.prefix(detachedTextLimit))
                     : spoken
                 launchDetached(forwarded)
+                return HookDecision(.queued, "snoozed; queued for later", text: spoken)
             }
-            return
+            return .silent("snoozed", text: spoken)
         }
 
         // The agent stops the hook after 10 s, and this Mac speaking a
@@ -366,11 +455,11 @@ public enum ClaudeStopHook {
         // the model would never see the rest of it.
         if AnnouncementStylist.rewrites(config) {
             launchDetached(String(text.prefix(detachedTextLimit)))
-            return
+            return HookDecision(.handedOff, "rewording in a detached announcement", text: spoken)
         }
         if local {
             launchDetached(spoken)
-            return
+            return HookDecision(.handedOff, "speaking on this Mac or phone in a detached announcement", text: spoken)
         }
         // When another announcement is already playing (or a home speaker is
         // still finishing its previous broadcast), never wait inside the hook
@@ -380,7 +469,7 @@ public enum ClaudeStopHook {
         if let speechLockURL {
             guard let acquired = SpeechLock.tryAcquire(at: speechLockURL) else {
                 launchDetached(spoken)
-                return
+                return HookDecision(.handedOff, "another announcement is playing; queued in a detached announcement", text: spoken)
             }
             lease = acquired
         } else {
@@ -388,7 +477,7 @@ public enum ClaudeStopHook {
         }
         guard let target = config.defaultDevice else {
             lease?.release()
-            return
+            return .silent("no default speaker", text: spoken)
         }
         let lead = SourceLabel.lead(
             config.effectiveAnnounceSource, agent: agent, session: session, history: history.load())
@@ -398,7 +487,9 @@ public enum ClaudeStopHook {
         if sent {
             _ = try? history.append(BroadcastLogItem(
                 text: spoken, targetName: target.name, source: agent.displayName, session: session))
+            return HookDecision(.spoke, "sent to \(target.name)", text: spoken)
         }
+        return .silent("the broadcast to \(target.name) failed", text: spoken)
     }
 }
 

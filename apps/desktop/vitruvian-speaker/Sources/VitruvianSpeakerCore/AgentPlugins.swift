@@ -212,10 +212,17 @@ public enum AgentPlugins {
     /// The line that records the hook command in the plugin file.
     static let openCodeCommandPrefix = "// Command: "
 
+    /// The events that end an OpenCode turn. OpenCode 2.3's event stream
+    /// (`ctx.event.subscribe`) ends a successful turn with
+    /// `session.execution.succeeded` and never sends `session.idle`, which
+    /// older releases did; the plugin waits for either. A failed or
+    /// interrupted turn is not read.
+    public static let openCodeTurnEndEvents = ["session.execution.succeeded", "session.idle"]
+
     /// `~/.config/opencode/plugins/vitruvian-speaker.ts`. OpenCode 2.x requires a
-    /// default export with `{ id, setup(ctx) }`. On `session.idle` of a
-    /// top-level session (`event.data.sessionID`, or `event.properties.sessionID`
-    /// in 1.x), it reads the session's active context messages through
+    /// default export with `{ id, setup(ctx) }`. On a turn end
+    /// (`openCodeTurnEndEvents`) of a top-level session (`event.data.sessionID`,
+    /// or `event.properties.sessionID` in 1.x), it reads the session's active context messages through
     /// `ctx.session.context({ sessionID })` and pipes them to
     /// `<program> --opencode-hook`, detached, so OpenCode never waits on it.
     /// Any failure is swallowed: a plugin that throws must never break the agent.
@@ -223,6 +230,7 @@ public enum AgentPlugins {
         let command = AgentIntegration.hookCommand(executable: program, agent: .opencode)
         let quoted = String(data: (try? JSONSerialization.data(
             withJSONObject: program, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(), encoding: .utf8) ?? "\"\""
+        let turnEnds = openCodeTurnEndEvents.map { "\"\($0)\"" }.joined(separator: ", ")
         return """
         // Vitruvian Speaker: speaks each finished OpenCode reply on your Google Home
         // speakers or this Mac. Written by Vitruvian Speaker; install, update or
@@ -232,6 +240,7 @@ public enum AgentPlugins {
 
         const PROGRAM = \(quoted)
         const MESSAGES = 40
+        const TURN_ENDS = new Set([\(turnEnds)])
 
         export default {
           id: "\(name)",
@@ -241,7 +250,7 @@ public enum AgentPlugins {
             void (async () => {
               try {
                 for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
-                  if (!event || event.type !== "session.idle") continue
+                  if (!event || !TURN_ENDS.has(event.type)) continue
                   const sessionID = (event.data && event.data.sessionID) || (event.properties && event.properties.sessionID)
                   if (!sessionID) continue
                   try {

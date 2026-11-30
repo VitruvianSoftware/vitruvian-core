@@ -136,6 +136,7 @@ public enum AntigravityHook {
     }
 
     /// Entry point for `VitruvianSpeaker --antigravity-hook`.
+    @discardableResult
     public static func run(
         input: Data,
         config makeConfig: @MainActor @Sendable () -> ConfigManager,
@@ -144,12 +145,21 @@ public enum AntigravityHook {
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
         broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster
-    ) async {
-        guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any], isTurnEnd(payload),
-              let path = (payload["transcriptPath"] ?? payload["transcript_path"]) as? String,
-              !isSubagentTranscript(path) else { return }
+    ) async -> HookDecision {
+        guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
+            return .silent("hook input unreadable")
+        }
+        guard isTurnEnd(payload) else {
+            let reason = payload["terminationReason"] as? String ?? "?"
+            let idle = payload["fullyIdle"] as? Bool ?? true
+            return .silent("not a finished turn (terminationReason \(reason), fullyIdle \(idle))")
+        }
+        guard let path = (payload["transcriptPath"] ?? payload["transcript_path"]) as? String else {
+            return .silent("no transcript path in the hook input")
+        }
+        guard !isSubagentTranscript(path) else { return .silent("subagent transcript") }
         let resolvedURL = transcriptURL(path)
-        guard let tail = readTailWithTruncation(of: resolvedURL, bytes: tailBytes) else { return }
+        guard let tail = readTailWithTruncation(of: resolvedURL, bytes: tailBytes) else { return .silent("transcript unreadable") }
         var entries = parseTranscript(tail.text)
         if tail.wasTruncated, !entries.contains(where: \.isPlainUserPrompt) {
             let headURL = FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path) : resolvedURL
@@ -158,7 +168,7 @@ public enum AntigravityHook {
             }
         }
         let session = SessionOrigin.antigravity(transcriptPath: path, cwd: FileManager.default.currentDirectoryPath)
-        await ClaudeStopHook.speakTurn(
+        return await ClaudeStopHook.speakTurn(
             entries, agent: .antigravity, session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, agent: .antigravity, session: session) },
@@ -198,8 +208,8 @@ public enum AntigravityHook {
 }
 
 /// The OpenCode end-of-turn hook. OpenCode (2.x) loads every file in
-/// `~/.config/opencode/plugins/`; ours, `vitruvian-speaker.ts`, waits for
-/// `session.idle`, reads the session's latest messages through
+/// `~/.config/opencode/plugins/`; ours, `vitruvian-speaker.ts`, waits for a
+/// turn end (`AgentPlugins.openCodeTurnEndEvents`), reads the session's latest messages through
 /// `ctx.session.context({ sessionID })` and pipes them to
 /// `VitruvianSpeaker --opencode-hook` as `{"sessionID": …, "messages": [...]}`.
 /// Supports both OpenCode 2.x (`Session.Message.Info` from `session.context`,
@@ -278,6 +288,7 @@ public enum OpenCodeHook {
     }
 
     /// Entry point for `VitruvianSpeaker --opencode-hook`.
+    @discardableResult
     public static func run(
         input: Data,
         config makeConfig: @MainActor @Sendable () -> ConfigManager,
@@ -286,13 +297,13 @@ public enum OpenCodeHook {
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
         broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster
-    ) async {
+    ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
-              let messages = payload["messages"] as? [[String: Any]] else { return }
+              let messages = payload["messages"] as? [[String: Any]] else { return .silent("hook input unreadable") }
         let session = (payload["sessionID"] as? String).flatMap {
             $0.isEmpty ? nil : SessionOrigin(id: $0, name: SourceLabel.folderName(FileManager.default.currentDirectoryPath))
         }
-        await ClaudeStopHook.speakTurn(
+        return await ClaudeStopHook.speakTurn(
             parseMessages(messages), agent: .opencode, session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, agent: .opencode, session: session) },

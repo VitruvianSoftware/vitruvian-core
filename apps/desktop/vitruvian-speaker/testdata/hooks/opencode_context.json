@@ -1,0 +1,62 @@
+[
+  {
+    "id": "msg_22de233b30018m5d8SalDhdcso",
+    "time": {
+      "created": 1796066129823
+    },
+    "text": "Reply with exactly: OpenCode speaker test.",
+    "files": [],
+    "type": "user"
+  },
+  {
+    "id": "msg_22de237a4001NvpW0c9JQPmVI1",
+    "time": {
+      "created": 1796066129829,
+      "streamed": 1796066134451,
+      "completed": 1796066134453
+    },
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+      "id": "seaglass-alpha-free",
+      "providerID": "opencode"
+    },
+    "content": [
+      {
+        "type": "reasoning",
+        "text": "The user asks for an exact reply. (redacted)",
+        "native": {
+          "reasoningField": "reasoning_content"
+        },
+        "time": {
+          "created": 1796066134206,
+          "completed": 1796066134445
+        }
+      },
+      {
+        "type": "text",
+        "text": "OpenCode speaker test."
+      }
+    ],
+    "finish": "stop",
+    "rawFinish": "stop",
+    "cost": 0,
+    "tokens": {
+      "input": 410,
+      "output": 2,
+      "reasoning": 26,
+      "cache": {
+        "read": 49664,
+        "write": 0
+      }
+    }
+  },
+  {
+    "id": "msg_22de249b9001DLEspTXmcxzOOa",
+    "time": {
+      "created": 1796066134457
+    },
+    "type": "idle",
+    "outcome": "succeeded"
+  }
+]

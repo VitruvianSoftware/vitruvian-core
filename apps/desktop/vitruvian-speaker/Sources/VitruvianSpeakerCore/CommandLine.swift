@@ -380,6 +380,7 @@ public enum VitruvianSpeakerCommandLine {
                 await stopHook(
                     agent, input: input, config: { engine.config }, history: history, standsAside: standsAside(),
                     speechLockURL: profile.speechLockURL,
+                    log: HookDecisionLog(url: HookDecisionLog.url(beside: profile.settingsURL)),
                     broadcaster: ClaudeStopHook.broadcaster(for: home))
             }
         case .app(.failure(let usage)), .chatMonitor(.failure(let usage)):
@@ -771,7 +772,8 @@ public enum VitruvianSpeakerCommandLine {
     /// Any agent's end-of-turn hook (`--claude-stop-hook`,
     /// `--antigravity-hook`, `--opencode-hook`): speaks the turn's last
     /// reply as that agent's reader decides, and always answers `{}`.
-    /// `launchDetached` defaults to `--announce` for `agent`.
+    /// `launchDetached` defaults to `--announce` for `agent`. When `log` is
+    /// given, every run adds one line to it saying what it decided and why.
     public static func stopHook(
         _ agent: CodingAgent,
         input: Data, config: @escaping @MainActor @Sendable () -> ConfigManager, history: BroadcastHistory,
@@ -779,29 +781,36 @@ public enum VitruvianSpeakerCommandLine {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        log: HookDecisionLog? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
         broadcaster: @escaping ClaudeStopHook.Broadcaster
     ) async -> CLIOutput {
-        guard !standsAside else { return CLIOutput(stdout: ["{}"]) }
-        // A session an automation started quietly reads nothing aloud. The hook
-        // runs as the agent's child, so it sees the session's environment.
-        guard !QuietSession.isQuiet(environment: environment) else { return CLIOutput(stdout: ["{}"]) }
-        // Each hook starts its own `--announce`, for its agent and session.
-        let detached = launchDetached
-        switch agent {
-        case .claudeCode:
-            await ClaudeStopHook.run(
-                input: input, config: config, history: history, lockDirectory: lockDirectory,
-                speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
-        case .antigravity:
-            await AntigravityHook.run(
-                input: input, config: config, history: history, lockDirectory: lockDirectory,
-                speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
-        case .opencode:
-            await OpenCodeHook.run(
-                input: input, config: config, history: history, lockDirectory: lockDirectory,
-                speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+        let decision: HookDecision
+        if standsAside {
+            decision = .silent("the other Vitruvian Speaker answers hooks")
+        } else if QuietSession.isQuiet(environment: environment) {
+            // A session an automation started quietly reads nothing aloud. The
+            // hook runs as the agent's child, so it sees the session's environment.
+            decision = .silent("quiet session")
+        } else {
+            // Each hook starts its own `--announce`, for its agent and session.
+            let detached = launchDetached
+            switch agent {
+            case .claudeCode:
+                decision = await ClaudeStopHook.run(
+                    input: input, config: config, history: history, lockDirectory: lockDirectory,
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+            case .antigravity:
+                decision = await AntigravityHook.run(
+                    input: input, config: config, history: history, lockDirectory: lockDirectory,
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+            case .opencode:
+                decision = await OpenCodeHook.run(
+                    input: input, config: config, history: history, lockDirectory: lockDirectory,
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+            }
         }
+        log?.append(agent: agent, decision: decision)
         return CLIOutput(stdout: ["{}"])
     }
 
