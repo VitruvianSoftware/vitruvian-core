@@ -2465,6 +2465,33 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: index.conversations)) ?? ["x"], [])
     }
 
+    /// Each delete is followed by a storage sweep, so a delete an earlier
+    /// run was cut short in (row gone, files left) is finished by the next
+    /// one. The chat still in the index keeps its files.
+    func testADeleteSweepsUpAnEarlierInterruptedDelete() async throws {
+        let rig = Rig(realHome: true)
+        defer { rig.tearDown() }
+        let index = try realIndex(rig)
+        XCTAssertEqual(sqlite(index.database, "INSERT INTO conversation_summaries VALUES ('keep-1', 'K');"), "")
+        let hoursAgo = Date().addingTimeInterval(-2 * 60 * 60)
+        for id in ["keep-1", "left-1"] {
+            for suffix in [".db", ".db-wal", ".db-shm"] {
+                let path = index.conversations + "/" + id + suffix
+                FileManager.default.createFile(atPath: path, contents: Data("x".utf8))
+                try FileManager.default.setAttributes([.modificationDate: hoursAgo], ofItemAtPath: path)
+            }
+        }
+        let session = VitruvianCodeQuickPromptSession(environment: realEnvironment(rig, busyTimeout: 2),
+                                                   host: RecordingHost())
+
+        XCTAssertTrue(session.delete(conversation("busy-1"), configuration: VitruvianCodeConfiguration()))
+        let sweep = try XCTUnwrap(session.storageSweep, "a delete starts a sweep")
+        _ = await sweep.value
+
+        XCTAssertEqual(((try? FileManager.default.contentsOfDirectory(atPath: index.conversations)) ?? []).sorted(),
+                       ["keep-1.db", "keep-1.db-shm", "keep-1.db-wal"])
+    }
+
     func testTheDeleteItemHasWords() {
         XCTAssertEqual(VitruvianCodeHostStrings().deleteSession, "Delete")
         let rig = Rig()

@@ -378,6 +378,7 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
     private var managedPID: Int32?
     private var pollTimer: Timer?
     private var didAutoStart = false
+    private var didSweepStorage = false
     /// The settings file the configuration held was really read from (or
     /// written to), nil while nothing has been: `load()` keeps settings
     /// only for the file they came from.
@@ -465,6 +466,7 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
     /// Once per launch, and only when asked for: a bot already running
     /// (started by the standalone app, say) is adopted instead.
     public func startOncePerLaunch() {
+        sweepStorageOncePerLaunch()
         if !didAutoStart {
             didAutoStart = true
             refreshStatus()
@@ -472,6 +474,14 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
                 start()
             }
         }
+    }
+
+    /// Once per launch: finishes any chat delete an earlier run was cut
+    /// short in, off the main thread (`VitruvianCodeStorageSweep`).
+    public func sweepStorageOncePerLaunch() {
+        guard !didSweepStorage else { return }
+        didSweepStorage = true
+        session.sweepStorage(configuration: configuration)
     }
 
     /// The bot outlives the app, as it does the standalone one; only the
@@ -2124,6 +2134,12 @@ extension VitruvianCodeEngine {
     /// that index. Its annotation and its transcript are left, as they are
     /// there. Returns whether the row was taken out; if it was not, no
     /// file is removed.
+    ///
+    /// The row goes first because it is the lasting record that the chat
+    /// is gone (T3 Code's `planThreadDeletion` records the delete before
+    /// any cleanup). If the app stops before the files are removed, the
+    /// storage sweep removes them later (`VitruvianCodeStorageSweep`), so
+    /// an interruption at any point leaves nothing behind for good.
     ///
     /// Only the built-in Antigravity provider's conversations can be
     /// deleted; any other provider is refused. So is an id that is not a

@@ -674,8 +674,38 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         let deleted = VitruvianCodeEngine.deleteSession(id: summary.id, provider: configuration.activeProvider,
                                                      environment: environment)
         if deleted, conversationID == summary.id { newChat() }
+        if deleted { sweepStorage(configuration: configuration) }
         refreshSessions(configuration: configuration)
         return deleted
+    }
+
+    /// The last storage sweep started, for a caller (a test) that wants to
+    /// wait for it.
+    public private(set) var storageSweep: Task<VitruvianCodeStorageSweep.Report, Never>?
+
+    /// Starts a sweep that finishes any delete cut short: the files of a
+    /// conversation the index no longer names are removed, off the main
+    /// thread (`VitruvianCodeStorageSweep`). Run at launch and after each
+    /// delete, as T3 Code runs its `StorageCleanup.sweep`.
+    ///
+    /// Nil, and nothing done, for an environment with no off-main SQLite
+    /// (`runSqliteOffMain`): only a test double leaves that out, and a sweep
+    /// must never wait on the main thread.
+    @discardableResult
+    public func sweepStorage(configuration: VitruvianCodeConfiguration) -> Task<VitruvianCodeStorageSweep.Report, Never>? {
+        guard let sqlite = environment.runSqliteOffMain else { return nil }
+        let home = environment.home
+        let live = liveWorktreePath.map { [$0] } ?? []
+        let configured = configuration.workingDirectory.trimmingCharacters(in: .whitespaces)
+        let repositories = configured.isEmpty
+            ? []
+            : [VitruvianCodeSupport.botDirectory(configured: configured, home: home)]
+        let task = Task.detached(priority: .utility) {
+            await VitruvianCodeStorageSweep.run(home: home, liveWorktrees: live,
+                                                repositories: repositories, sqlite: sqlite)
+        }
+        storageSweep = task
+        return task
     }
 
     /// Deletes every agy conversation of the working folder, as the
@@ -709,6 +739,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
             self.isClearingSessions = false
             // As for one conversation: the open chat is new if it went too.
             if let open = self.conversationID, deleted.contains(open) { self.newChat() }
+            if !deleted.isEmpty { self.sweepStorage(configuration: configuration) }
             self.refreshSessions(configuration: configuration)
             return deleted.count
         }

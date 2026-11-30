@@ -129,6 +129,9 @@ class AppState: ObservableObject {
         // whether it is on screen.
         QuickPromptWindowController.shared.configure(engine: bot.engine)
 
+        // Finish any chat delete an earlier run was cut short in (off the main thread).
+        bot.engine.sweepStorageOncePerLaunch()
+
         // Register global hotkey for Quick Prompt (⌘+Shift+G)
         QuickPromptWindowController.shared.registerHotkey()
 
