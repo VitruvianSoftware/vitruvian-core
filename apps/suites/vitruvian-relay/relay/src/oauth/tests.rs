@@ -30,8 +30,8 @@ use crate::dashboard::pages::esc;
 use crate::dashboard::parse_pairs;
 use crate::dashboard::session::challenge_for;
 use crate::http::tests::{
-    app_harness, app_harness_with, harness, mint_with_role, now_secs, Harness, Reply, ALICE,
-    APPS_CLIENT, BOB, ISSUER, MCP_CLIENT, PUBLIC_URL,
+    app_harness, app_harness_stopped_clock, app_harness_with, harness, mint_with_role, now_secs,
+    Harness, Reply, ALICE, APPS_CLIENT, BOB, ISSUER, MCP_CLIENT, PUBLIC_URL,
 };
 use crate::http::Timing;
 use ring::signature::KeyPair;
@@ -256,7 +256,7 @@ async fn register_body_over_16k_is_refused() {
 
 #[tokio::test]
 async fn register_is_rate_limited_per_ip() {
-    let h = app_harness().await;
+    let h = app_harness_stopped_clock().await;
     let body = gemini_body().to_string();
     for i in 1..=30 {
         let r = register(&h, Some("198.51.100.1"), &body).await;
@@ -889,7 +889,7 @@ async fn authorize_needs_code_response_type_and_a_reasonable_state() {
 
 #[tokio::test]
 async fn authorize_is_rate_limited_per_ip() {
-    let h = app_harness().await;
+    let h = app_harness_stopped_clock().await;
     // Requests that are refused still count: the limit is on calls.
     let path = "/oauth/authorize?client_id=nobody";
     let from = |ip: &str| vec![("cf-connecting-ip", ip.to_string())];
@@ -2499,7 +2499,7 @@ async fn token_body_over_16k_is_refused() {
 
 #[tokio::test]
 async fn token_is_rate_limited_per_ip_before_the_body_is_read() {
-    let h = app_harness().await;
+    let h = app_harness_stopped_clock().await;
     for i in 1..=120 {
         let r = post_token_from(&h, Some("198.51.100.1"), &[], "grant_type=x").await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "call {i}: {}", r.body);
