@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::json::{self, Dict, DictExt, Value, ValueExt};
-use crate::{here, py};
+use crate::{bump, here, py};
 
 const THIS_REPO: &str = "VitruvianSoftware/vitruvian-core";
 
@@ -652,5 +652,34 @@ fn test_catalog_await_release_starts_bump_even_on_partial_timeout() {
         cond.contains("always()") && cond.contains("steps.await.outputs.ready == 'true'"),
         "Start catalog-bump step `if` must include `always()` and `steps.await.outputs.ready == 'true'` so ready releases still trigger catalog-bump if another times out; got {:?}",
         cond
+    );
+}
+
+#[test]
+fn test_catalog_await_release_timeout_has_setup_headroom() {
+    let f = Fixture::load();
+    let timeout_minutes: u64 = match f
+        .await_release
+        .field("jobs")
+        .and_then(|j| j.field("await"))
+        .and_then(|job| job.field("timeout-minutes"))
+    {
+        Some(Value::Int(s)) => s.parse::<u64>().expect(
+            "catalog-await-release jobs.await.timeout-minutes must be a non-negative integer",
+        ),
+        other => panic!(
+            "catalog-await-release jobs.await.timeout-minutes must be an integer; got {:?}",
+            other
+        ),
+    };
+    let timeout_secs = timeout_minutes * 60;
+    let min_secs = bump::DEFAULT_AWAIT_TIMEOUT + 15 * 60;
+    assert!(
+        timeout_secs >= min_secs,
+        "catalog-await-release jobs.await.timeout-minutes ({}m = {}s) must be at least DEFAULT_AWAIT_TIMEOUT ({}s) + 15m (900s) setup headroom = {}s",
+        timeout_minutes,
+        timeout_secs,
+        bump::DEFAULT_AWAIT_TIMEOUT,
+        min_secs
     );
 }
