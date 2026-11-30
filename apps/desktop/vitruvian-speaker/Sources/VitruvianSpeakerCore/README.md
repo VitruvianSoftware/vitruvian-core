@@ -18,6 +18,15 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/S
 - `[AnnouncementStylist.swift:GeminiAPI]`
 - `[AnnouncementStylist.swift:GeminiAPIError]`
 - `[AnnouncementStylist.swift:AppleStyleRewriter]`
+- `[AIVoice.swift:AIVoicePlatform]` — which Macs run the AI voice (Apple silicon)
+- `[AIVoice.swift:AIVoiceModel]`, `[AIVoice.swift:AIVoiceStock]`, `[AIVoice.swift:AIVoiceRequest]` — the models, stock voices and server requests
+- `[AIVoiceStore.swift:AIVoiceStore]` — saved AI voices, `ai-voices/<id>/`
+- `[AIVoiceClip.swift:AIVoiceClip]` — reference clips: 24 kHz mono, 3 to 20 seconds
+- `[AIVoiceRuntime.swift:AIVoiceRuntime]`, `[AIVoiceRuntime.swift:AIVoiceInstaller]`, `[AIVoiceRuntime.swift:AIVoiceUV]` — the private Python environment and its server, as any process sees them
+- `[AIVoiceSupervisor.swift:AIVoiceSupervisor]` — the process that owns the server and stops it when idle
+- `[AIVoiceSpeaker.swift:AIVoiceSpeaker]` — speaking in the AI voice, streamed as it is made
+- `[AIVoiceCommands.swift:AIVoiceCommand]` — the `--ai-voice-*` flags
+- `[AIVoiceLock.swift:AIVoiceLock]` — the hashed package lock, a copy of `Resources/ai-voice/requirements.lock`
 - `[Announcer.swift:OutputStatus]`
 - `[Announcer.swift:AnnounceOutcome]`
 - `[Announcer.swift:HomeBroadcasting]`
@@ -35,6 +44,9 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/S
 - [AnnouncementStylist.swift:265]: `guard let http = response as? HTTPURLResponse else { return }`
 - [AnnouncementStylist.swift:266]: `guard (200..<300).contains(http.statusCode) else {`
 - [Announcer.swift:143]: `session === URLSession.shared ? AnnouncementTiming.seconds(for: text, extra: ...`
+- [AIVoiceRuntime.swift]: installs Python packages with uv into `<data>/ai-voice-runtime`, and may download uv from GitHub (checked against a pinned SHA-256 first)
+- [AIVoiceSupervisor.swift]: runs mlx-audio's server on a loopback port; the first use of each model downloads about 3.5 GB into `~/.cache/huggingface`
+- [AIVoiceSpeaker.swift]: plays audio on this Mac through `AVAudioEngine`
 - [CastSpeaker.swift:34]: `//   3. serve the WAV from memory on a one-off HTTP URL on this Mac, at the`
 - [CastSpeaker.swift:454]: `/// A one-off HTTP server for one WAV, at one unguessable path, on every`
 - [CastSpeaker.swift:459]: `private let queue = DispatchQueue(label: "com.vitruviansoftware.speaker.c...`
