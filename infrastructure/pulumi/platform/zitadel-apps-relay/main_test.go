@@ -265,6 +265,21 @@ func TestLiveClientSetIsPinned(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("client keys/export keys:\n got  %v\n want %v", got, want)
 	}
+	// Every field of the three -v2 clients, as they were created. grantTypes
+	// and redirectUris are not in the ignore list, so a change there would
+	// update the live client; a change to appType would replace it.
+	device := []string{"OIDC_GRANT_TYPE_DEVICE_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"}
+	code := []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"}
+	wantSpecs := map[string]clientSpec{
+		"connector-v2": {Key: "connector-v2", ExportKey: "connectorV2", AppType: "OIDC_APP_TYPE_NATIVE", GrantTypes: device, RedirectURIs: []string{}, AuthMethod: authNone, AccessTokenRoleAssertion: true},
+		"claude-v2":    {Key: "claude-v2", ExportKey: "claudeV2", AppType: "OIDC_APP_TYPE_WEB", GrantTypes: code, RedirectURIs: []string{claudeCallback}, AuthMethod: authNone, AccessTokenRoleAssertion: true},
+		"chatgpt-v2":   {Key: "chatgpt-v2", ExportKey: "chatgptV2", AppType: "OIDC_APP_TYPE_WEB", GrantTypes: code, RedirectURIs: []string{"https://chatgpt.com/connector/oauth/abc"}, AuthMethod: authNone, AccessTokenRoleAssertion: true},
+	}
+	for _, sp := range specs {
+		if w, ok := wantSpecs[sp.Key]; ok && !reflect.DeepEqual(sp, w) {
+			t.Errorf("%s changed:\n got  %+v\n want %+v", sp.Key, sp, w)
+		}
+	}
 }
 
 // The apps client is what the relay itself signs people in with when an AI app

@@ -42,7 +42,7 @@
 // made with role assertion off, the provider can only change that by replacing
 // (= deleting) a client, so role-asserting copies were made beside them. The
 // old ones and the direct Gemini client (relay-gemini-v2, replaced by the apps
-// client below) were deleted on 2026-11-30. Renaming the survivors would
+// client below) were deleted in PR #5621. Renaming the survivors would
 // replace them too, so the names stay.
 //
 // The dashboard client is the relay's own server-rendered web page, where

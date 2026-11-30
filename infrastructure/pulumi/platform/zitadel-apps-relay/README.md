@@ -42,8 +42,8 @@ put the user's roles in the access token, which the relay requires.
 assertion off. Zitadel's provider can only change that by replacing the client,
 which deletes it and its id, so role-asserting copies were made beside them.
 The old three, and `relay-gemini-v2` (a direct Gemini client that needed every
-user's own callback listed here, replaced by `relay-apps`), were deleted on
-2026-11-30. Renaming the survivors would replace them too, so the names stay.
+user's own callback listed here, replaced by `relay-apps`), were deleted in
+PR #5621. Renaming the survivors would replace them too, so the names stay.
 `TestLiveClientSetIsPinned` fails on any rename.
 
 Callbacks are checked on host **and** exact path shape before anything is

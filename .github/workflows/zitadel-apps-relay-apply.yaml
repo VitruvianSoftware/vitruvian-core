@@ -91,7 +91,7 @@ jobs:
       - name: Install Pulumi
         uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
 
-      - name: "Run Pulumi (${{ inputs.action }})"
+      - name: "Run Pulumi (${{ inputs.action || 'up' }})"
         env:
           PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
           ZITADEL_MACHINE_KEY_JSON: ${{ secrets.ZITADEL_MACHINE_KEY_JSON }}
