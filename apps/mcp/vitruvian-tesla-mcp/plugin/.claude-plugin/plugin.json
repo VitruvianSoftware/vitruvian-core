@@ -1,0 +1,12 @@
+{
+  "name": "vitruvian-tesla-mcp",
+  "version": "0.1.0",
+  "description": "Check on and control a Tesla through the Fleet API: status, locks, climate, charging, trunks, windows, sentry mode and navigation.",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-core",
+  "license": "MIT",
+  "keywords": ["tesla", "ev", "car", "home-automation", "mcp"]
+}

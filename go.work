@@ -5,6 +5,10 @@ use (
 	./apps/cli/vitruvian-devx
 	./apps/desktop/vitruvian-courier/engine
 
+	// Its own module so it can be mirrored and `go install`ed standalone, and
+	// so Tesla's library (and its Bluetooth deps) stay out of the root go.mod.
+	./apps/mcp/vitruvian-tesla-mcp
+
 	// The Vitruvian SDK's Go kit. The public mirror holds it at go/, so its
 	// module path ends in /go and its tags are go/vX.Y.Z. Standard library
 	// only: it adds nothing to the go_deps graph.

@@ -1,0 +1,288 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+package tesla
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Scopes are the permissions the login asks for: read the car (including its
+// location), send commands, and keep a refresh token so the login lasts.
+const Scopes = "openid offline_access user_data vehicle_device_data vehicle_location vehicle_cmds vehicle_charging_cmds"
+
+// OAuth talks to Tesla's sign-in service. The zero value uses Tesla's hosts.
+type OAuth struct {
+	AuthorizeURL string
+	TokenURL     string
+	HTTP         *http.Client
+}
+
+// The hosts Tesla documents for third-party apps: users sign in at
+// auth.tesla.com, and apps trade codes for tokens at fleet-auth.
+const (
+	defaultAuthorizeURL = "https://auth.tesla.com/oauth2/v3/authorize"
+	defaultTokenURL     = "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"
+)
+
+func (o OAuth) authorizeURL() string {
+	if o.AuthorizeURL != "" {
+		return o.AuthorizeURL
+	}
+	return defaultAuthorizeURL
+}
+
+func (o OAuth) tokenURL() string {
+	if o.TokenURL != "" {
+		return o.TokenURL
+	}
+	return defaultTokenURL
+}
+
+func (o OAuth) client() *http.Client {
+	if o.HTTP != nil {
+		return o.HTTP
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+// Token is a saved login.
+type Token struct {
+	AccessToken  string    `json:"access_token"`
+	RefreshToken string    `json:"refresh_token"`
+	ExpiresAt    time.Time `json:"expires_at"`
+}
+
+// PKCE is a one-time proof that the code exchange comes from the process that
+// started the login.
+type PKCE struct{ Verifier, Challenge string }
+
+// NewPKCE makes a fresh verifier and its S256 challenge.
+func NewPKCE() (PKCE, error) {
+	v, err := randomString(32)
+	if err != nil {
+		return PKCE{}, err
+	}
+	sum := sha256.Sum256([]byte(v))
+	return PKCE{Verifier: v, Challenge: base64.RawURLEncoding.EncodeToString(sum[:])}, nil
+}
+
+func randomString(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// NewState makes the anti-forgery value the callback must echo back.
+func NewState() (string, error) { return randomString(16) }
+
+// LoginURL is the page the user opens to sign in and approve the scopes.
+func (o OAuth) LoginURL(cfg Config, state string, pkce PKCE) string {
+	q := url.Values{
+		"response_type":         {"code"},
+		"client_id":             {cfg.ClientID},
+		"redirect_uri":          {cfg.RedirectURI()},
+		"scope":                 {Scopes},
+		"state":                 {state},
+		"code_challenge":        {pkce.Challenge},
+		"code_challenge_method": {"S256"},
+		"prompt_missing_scopes": {"true"},
+	}
+	return o.authorizeURL() + "?" + q.Encode()
+}
+
+// Exchange trades the code from the callback for a token.
+func (o OAuth) Exchange(ctx context.Context, cfg Config, clientSecret, code string, pkce PKCE) (Token, error) {
+	base, err := cfg.Region.FleetBaseURL()
+	if err != nil {
+		return Token{}, err
+	}
+	return o.post(ctx, url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {cfg.ClientID},
+		"client_secret": {clientSecret},
+		"code":          {code},
+		"redirect_uri":  {cfg.RedirectURI()},
+		"code_verifier": {pkce.Verifier},
+		"audience":      {base},
+	}, "")
+}
+
+// Refresh trades a refresh token for a new token. Tesla rotates refresh
+// tokens, so the caller must save what comes back.
+func (o OAuth) Refresh(ctx context.Context, cfg Config, refreshToken string) (Token, error) {
+	return o.post(ctx, url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {cfg.ClientID},
+		"refresh_token": {refreshToken},
+	}, refreshToken)
+}
+
+// PartnerToken is the app's own token, used once to register the domain.
+func (o OAuth) PartnerToken(ctx context.Context, cfg Config, clientSecret string) (string, error) {
+	base, err := cfg.Region.FleetBaseURL()
+	if err != nil {
+		return "", err
+	}
+	t, err := o.post(ctx, url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {cfg.ClientID},
+		"client_secret": {clientSecret},
+		"scope":         {"openid vehicle_device_data vehicle_cmds vehicle_charging_cmds"},
+		"audience":      {base},
+	}, "")
+	return t.AccessToken, err
+}
+
+type tokenResponse struct {
+	AccessToken      string `json:"access_token"`
+	RefreshToken     string `json:"refresh_token"`
+	ExpiresIn        int64  `json:"expires_in"`
+	Error            string `json:"error"`
+	ErrorDescription string `json:"error_description"`
+}
+
+func (o OAuth) post(ctx context.Context, form url.Values, oldRefresh string) (Token, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.tokenURL(), strings.NewReader(form.Encode()))
+	if err != nil {
+		return Token{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := o.client().Do(req)
+	if err != nil {
+		return Token{}, fmt.Errorf("reaching Tesla sign-in: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return Token{}, err
+	}
+	var tr tokenResponse
+	_ = json.Unmarshal(body, &tr)
+	if resp.StatusCode != http.StatusOK || tr.AccessToken == "" {
+		msg := tr.ErrorDescription
+		if msg == "" {
+			msg = tr.Error
+		}
+		if msg == "" {
+			msg = strings.TrimSpace(string(body))
+		}
+		return Token{}, fmt.Errorf("tesla sign-in refused (%s): %s", resp.Status, msg)
+	}
+	t := Token{AccessToken: tr.AccessToken, RefreshToken: tr.RefreshToken}
+	if t.RefreshToken == "" {
+		t.RefreshToken = oldRefresh
+	}
+	expiresIn := tr.ExpiresIn
+	if expiresIn <= 0 {
+		expiresIn = 3600
+	}
+	t.ExpiresAt = time.Now().Add(time.Duration(expiresIn) * time.Second)
+	return t, nil
+}
+
+// ErrNotLoggedIn means there is no saved login.
+var ErrNotLoggedIn = errors.New("not logged in to Tesla: run `teslactl login`")
+
+// TokenStore hands out a valid access token, refreshing and saving it when it
+// is about to expire. It is safe for concurrent use.
+type TokenStore struct {
+	OAuth  OAuth
+	Config Config
+	Path   string
+	Now    func() time.Time
+
+	mu sync.Mutex
+}
+
+// refreshMargin refreshes a token this long before it expires, so a request
+// never goes out with a token that dies in flight.
+const refreshMargin = 5 * time.Minute
+
+// LoadToken reads the saved login.
+func LoadToken(path string) (Token, error) {
+	var t Token
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return t, ErrNotLoggedIn
+	}
+	if err != nil {
+		return t, err
+	}
+	if err := json.Unmarshal(data, &t); err != nil {
+		return t, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if t.AccessToken == "" {
+		return t, ErrNotLoggedIn
+	}
+	return t, nil
+}
+
+// SaveToken writes the login, readable only by the user.
+func SaveToken(path string, t Token) error {
+	data, err := json.MarshalIndent(t, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WritePrivate(path, append(data, '\n'))
+}
+
+// AccessToken returns a token good for at least refreshMargin.
+func (s *TokenStore) AccessToken(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	t, err := LoadToken(s.Path)
+	if err != nil {
+		return "", err
+	}
+	if now().Add(refreshMargin).Before(t.ExpiresAt) {
+		return t.AccessToken, nil
+	}
+	if t.RefreshToken == "" {
+		return "", fmt.Errorf("the Tesla login expired and has no refresh token: run `teslactl login`")
+	}
+	nt, err := s.OAuth.Refresh(ctx, s.Config, t.RefreshToken)
+	if err != nil {
+		return "", fmt.Errorf("refreshing the Tesla login (run `teslactl login` if this keeps failing): %w", err)
+	}
+	if err := SaveToken(s.Path, nt); err != nil {
+		return "", fmt.Errorf("saving the refreshed Tesla login: %w", err)
+	}
+	return nt.AccessToken, nil
+}
