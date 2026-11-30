@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-11-29T08:49:41Z"
+generated: "2026-11-30T05:09:05Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -69,11 +69,11 @@ tools:
     name: "Vitruvian Code"
     publisher: "VitruvianSoftware"
     summary: "Run your Telegram bot for the Antigravity agent and ask the agent from anywhere with a Quick Prompt"
-    version: "1.53.3"
+    version: "1.53.4"
     source: "https://github.com/VitruvianSoftware/vitruvian-code"
-    download: "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/vitruvian-code-tool-1.53.3.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.4/vitruvian-code-tool-1.53.4.zip"
     size: "86.9 MB"
-    sha256: "8234560e283b9da0c541585643bed60306695969f2f882fde57d3b9103d9ec0c"
+    sha256: "64b90862e577d5d18cbaf7463e4e091a6397227d5e5a809e3e6a5030096876ab"
     uses:
       - "Show messages and play the alert sound"
       - "Save its own settings"
