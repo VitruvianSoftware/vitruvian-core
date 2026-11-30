@@ -307,6 +307,9 @@ Registry** lists the public [ACP registry](https://agentclientprotocol.com/regis
 Adding an agent downloads the exact version listed into the app's own folder,
 checking its SHA-256 when the registry publishes one. Nothing is installed until
 you add it, a chat never installs, and removing the provider removes its copy.
+When Vitruvian Code runs as a tool in the Vitruvian app, the tool's settings
+page has the same list under **Agents**: pick an agent, then Add, Update or
+Remove it. Both save the same provider through the same code.
 The agent's own model, effort and mode appear in the settings row under the
 composer.
 

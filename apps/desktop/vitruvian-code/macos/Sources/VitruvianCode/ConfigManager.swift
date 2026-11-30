@@ -176,6 +176,19 @@ class ConfigManager: ObservableObject {
 
     /// Adds and removes ACP registry agents (Settings, Providers).
     func makeRegistryInstaller() -> ACPRegistryInstaller { engine.makeRegistryInstaller() }
+
+    /// Adds a registry agent through the engine, as the Vitruvian tool's
+    /// settings page does, so both save the same provider.
+    func addRegistryAgent(_ agent: ACPRegistry.Agent, with list: ACPRegistryAgentList) async {
+        _ = await engine.addRegistryAgent(agent, with: list)
+        objectWillChange.send()
+    }
+
+    /// Moves the provider that runs `agent` to the version the registry lists.
+    func updateRegistryAgent(_ agent: ACPRegistry.Agent, with list: ACPRegistryAgentList) async {
+        _ = await engine.updateRegistryAgent(agent, with: list)
+        objectWillChange.send()
+    }
     
     /// What the approval mode shows when `.env` does not say.
     private static let defaultApprovalMode = "yolo"

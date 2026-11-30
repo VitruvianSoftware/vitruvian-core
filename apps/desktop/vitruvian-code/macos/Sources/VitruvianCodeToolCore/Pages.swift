@@ -63,6 +63,63 @@ public enum Pages {
         public static let model = "model"
         public static let effort = "effort"
         public static let save = "save"
+        public static let agentSearch = "agentSearch"
+        public static let agents = "agents"
+        public static let addAgent = "addAgent"
+        public static let updateAgent = "updateAgent"
+        public static let removeAgent = "removeAgent"
+        public static let reloadAgents = "reloadAgents"
+    }
+
+    /// The settings page's Agents section: the ACP registry's agents, as
+    /// `ACPRegistryAgentList` reads them, the one picked, and the search.
+    public struct RegistryAgents: Equatable, Sendable {
+        public struct Row: Equatable, Sendable {
+            public var id: String
+            public var name: String
+            public var version: String
+            public var description: String
+            public var status: ACPRegistryAgentList.Status
+            /// Why the last add or update of this agent failed.
+            public var error: String?
+
+            public init(id: String, name: String, version: String, description: String = "",
+                        status: ACPRegistryAgentList.Status, error: String? = nil) {
+                self.id = id
+                self.name = name
+                self.version = version
+                self.description = description
+                self.status = status
+                self.error = error
+            }
+        }
+
+        public var rows: [Row] = []
+        public var isLoading = false
+        public var loadError: String?
+        public var search = ""
+        public var selected: String?
+
+        public init(rows: [Row] = [], isLoading: Bool = false, loadError: String? = nil, search: String = "",
+                    selected: String? = nil) {
+            self.rows = rows
+            self.isLoading = isLoading
+            self.loadError = loadError
+            self.search = search
+            self.selected = selected
+        }
+
+        /// The rows the search matches, by name, id or description, as the
+        /// app's own picker filters them; only ids a page may carry.
+        public var shown: [Row] {
+            let query = search.trimmingCharacters(in: .whitespaces)
+            return rows.filter { row in
+                ManifestRules.isWellFormedName(row.id)
+                    && (query.isEmpty || row.name.localizedCaseInsensitiveContains(query)
+                        || row.id.localizedCaseInsensitiveContains(query)
+                        || row.description.localizedCaseInsensitiveContains(query))
+            }
+        }
     }
 
     // MARK: - The island page
@@ -139,9 +196,12 @@ public enum Pages {
     /// the effort are pop-up menus rather than lists; with the second, the
     /// configuration heading starts a section and the fields carry their
     /// captions as help. An app without them gets the page it always had.
+    ///
+    /// `agents`, when the tool can install registry agents, adds the Agents
+    /// section at the end.
     public static func settings(_ status: Status, draft: VitruvianCodeConfiguration, saved: VitruvianCodeConfiguration,
                                 logLines: [String], language: String, supportsChoice: Bool = false,
-                                supportsSections: Bool = false) -> UITree {
+                                supportsSections: Bool = false, agents: RegistryAgents? = nil) -> UITree {
         let word = { (key: String) in Words.text(key, language) }
         let help = { (key: String) in supportsSections ? UIText.plain(word(key)) : nil }
         return UITree {
@@ -200,6 +260,77 @@ public enum Pages {
             }
             button(Block.save, UIText.plain(word("save")), style: .prominent, enabled: draft != saved)
             text(UIText.plain(word("notInstalledHere")), style: .caption)
+            if let agents {
+                divider()
+                agentsSection(agents, language: language, supportsSections: supportsSections)
+            }
+        }
+    }
+
+    /// The Agents section: a search, the registry's agents with their
+    /// version and whether they are added, and for the one picked, Add,
+    /// Update or Remove. Picking first keeps a tap from removing anything.
+    /// A failed install's words stay on its row and under the button.
+    public static func agentsSection(_ agents: RegistryAgents, language: String,
+                                     supportsSections: Bool = false) -> [UIBlock] {
+        let word = { (key: String) in Words.text(key, language) }
+        let format = { (key: String, value: String) in String(format: Words.text(key, language), value) }
+        var blocks: [UIBlock] = [
+            heading(UIText.plain(word("agentsSection")), section: supportsSections ? true : nil),
+            text(UIText.plain(word("agentsCaption")), style: .caption),
+        ]
+        if agents.isLoading && agents.rows.isEmpty {
+            blocks.append(progress(label: UIText.plain(word("agentsLoading"))))
+            return blocks
+        }
+        if let error = agents.loadError, agents.rows.isEmpty {
+            blocks.append(text(UIText.plain(error), style: .caption))
+            blocks.append(button(Block.reloadAgents, UIText.plain(word("agentsRetry"))))
+            return blocks
+        }
+        blocks.append(field(Block.agentSearch, value: agents.search, placeholder: UIText.plain(word("agentsSearch"))))
+        let shown = Array(agents.shown.prefix(UILimits.maxListRows))
+        if shown.isEmpty {
+            blocks.append(text(UIText.plain(word("agentsNone")), style: .secondary))
+            return blocks
+        }
+        blocks.append(list(Block.agents, shown.map { row in
+            UIListRow(id: row.id, title: UIText.plain(row.name),
+                      subtitle: UIText.plain(row.error ?? row.version),
+                      icon: row.id == agents.selected ? "checkmark.circle.fill" : "shippingbox",
+                      trailing: UIText.plain(agentState(row.status, language: language)))
+        }))
+        guard let picked = shown.first(where: { $0.id == agents.selected }) else { return blocks }
+        if !picked.description.isEmpty {
+            blocks.append(text(UIText.plain(picked.description), style: .secondary, lines: 3))
+        }
+        switch picked.status {
+        case .available:
+            blocks.append(button(Block.addAgent, UIText.plain(format("agentAddFormat", picked.name)), style: .prominent))
+        case .updateAvailable(_, let latest):
+            blocks.append(button(Block.updateAgent, UIText.plain(format("agentUpdateFormat", latest)), style: .prominent))
+            blocks.append(button(Block.removeAgent, UIText.plain(format("agentRemoveFormat", picked.name))))
+        case .added:
+            blocks.append(button(Block.removeAgent, UIText.plain(format("agentRemoveFormat", picked.name))))
+        case .installing, .needsRunner, .noBuildForThisMac:
+            break
+        }
+        if let error = picked.error {
+            blocks.append(text(UIText.plain(error), style: .caption, lines: 3))
+        }
+        return blocks
+    }
+
+    /// An agent's state on this Mac, in a word or two.
+    public static func agentState(_ status: ACPRegistryAgentList.Status, language: String) -> String {
+        switch status {
+        case .available: return Words.text("agentNotAdded", language)
+        case .installing: return Words.text("agentInstalling", language)
+        case .added: return Words.text("agentAdded", language)
+        case .updateAvailable(_, let latest):
+            return String(format: Words.text("agentUpdateAvailableFormat", language), latest)
+        case .needsRunner(let runner): return String(format: Words.text("agentNeedsRunnerFormat", language), runner)
+        case .noBuildForThisMac: return Words.text("agentNoMacBuild", language)
         }
     }
 
