@@ -599,6 +599,11 @@ fn test_catalog_await_release_watches_every_release_manifest() {
         .field("concurrency")
         .expect("catalog-await-release has concurrency:");
     assert_eq!(
+        concurrency.field("group"),
+        Some(&py::s("catalog-await-release")),
+        "catalog-await-release must use one fixed concurrency group"
+    );
+    assert_eq!(
         concurrency.field("cancel-in-progress"),
         Some(&Value::Bool(false))
     );
@@ -607,12 +612,24 @@ fn test_catalog_await_release_watches_every_release_manifest() {
 #[test]
 fn test_catalog_await_release_starts_bump_even_on_partial_timeout() {
     let f = Fixture::load();
-    let steps = match f
+    let jobs = f
         .await_release
         .field("jobs")
-        .and_then(|j| j.field("await"))
-        .and_then(|job| job.field("steps"))
-    {
+        .expect("catalog-await-release has jobs:");
+    let await_job = jobs
+        .field("await")
+        .expect("catalog-await-release must define jobs.await");
+    let dispatch_job = jobs
+        .field("dispatch")
+        .expect("catalog-await-release must define jobs.dispatch");
+
+    assert_eq!(
+        await_job.field("outputs").and_then(|o| o.field("ready")),
+        Some(&py::s("${{ steps.await.outputs.ready }}")),
+        "catalog-await-release jobs.await must expose outputs.ready from steps.await"
+    );
+
+    let steps = match await_job.field("steps") {
         Some(Value::Arr(s)) => s,
         _ => panic!("catalog-await-release jobs.await.steps must be a list"),
     };
@@ -640,28 +657,100 @@ fn test_catalog_await_release_starts_bump_even_on_partial_timeout() {
         await_run
     );
 
-    let start_step = steps
-        .iter()
-        .find(|s| s.field("name") == Some(&py::s("Start catalog-bump")))
-        .expect("catalog-await-release must have a step named \"Start catalog-bump\"");
-    let cond = start_step
+    assert_eq!(
+        dispatch_job.field("needs"),
+        Some(&py::s("await")),
+        "catalog-await-release jobs.dispatch must need await"
+    );
+    let cond = dispatch_job
         .field("if")
         .map(|v| v.py_str())
         .unwrap_or_default();
     assert!(
-        cond.contains("always()") && cond.contains("steps.await.outputs.ready == 'true'"),
-        "Start catalog-bump step `if` must include `always()` and `steps.await.outputs.ready == 'true'` so ready releases still trigger catalog-bump if another times out; got {:?}",
+        cond.contains("always()") && cond.contains("needs.await.outputs.ready == 'true'"),
+        "dispatch job `if` must include `always()` and `needs.await.outputs.ready == 'true'` so ready releases still trigger catalog-bump if another times out; got {:?}",
         cond
+    );
+}
+
+#[test]
+fn test_catalog_await_release_await_job_has_no_actions_write() {
+    let f = Fixture::load();
+    let wf_perms = match f.await_release.field("permissions") {
+        Some(Value::Obj(p)) => Value::Obj(p.clone()),
+        other => panic!(
+            "catalog-await-release workflow permissions must be a mapping; got {:?}",
+            other
+        ),
+    };
+    assert_ne!(
+        wf_perms.field("actions"),
+        Some(&py::s("write")),
+        "catalog-await-release workflow permissions must not include actions: write"
+    );
+
+    let jobs = f
+        .await_release
+        .field("jobs")
+        .expect("catalog-await-release has jobs:");
+    let await_job = jobs
+        .field("await")
+        .expect("catalog-await-release must define jobs.await");
+    assert!(
+        jobs.field("dispatch").is_some(),
+        "catalog-await-release must define jobs.dispatch"
+    );
+
+    let await_perms = match await_job.field("permissions") {
+        Some(Value::Obj(p)) => Value::Obj(p.clone()),
+        other => panic!(
+            "catalog-await-release jobs.await.permissions must be a mapping; got {:?}",
+            other
+        ),
+    };
+    assert_ne!(
+        await_perms.field("actions"),
+        Some(&py::s("write")),
+        "catalog-await-release jobs.await permissions must not include actions: write"
+    );
+}
+
+#[test]
+fn test_catalog_await_release_dispatch_job_permissions_are_exact() {
+    let f = Fixture::load();
+    let jobs = f
+        .await_release
+        .field("jobs")
+        .expect("catalog-await-release has jobs:");
+    assert!(
+        jobs.field("await").is_some(),
+        "catalog-await-release must define jobs.await"
+    );
+    let dispatch_job = jobs
+        .field("dispatch")
+        .expect("catalog-await-release must define jobs.dispatch");
+
+    let expected = py::obj(vec![("actions", py::s("write"))]);
+    assert_eq!(
+        dispatch_job.field("permissions"),
+        Some(&expected),
+        "catalog-await-release jobs.dispatch.permissions must be exactly {{ actions: write }}"
     );
 }
 
 #[test]
 fn test_catalog_await_release_timeout_has_setup_headroom() {
     let f = Fixture::load();
-    let timeout_minutes: u64 = match f
+    let jobs = f
         .await_release
         .field("jobs")
-        .and_then(|j| j.field("await"))
+        .expect("catalog-await-release has jobs:");
+    assert!(
+        jobs.field("dispatch").is_some(),
+        "catalog-await-release must define jobs.dispatch"
+    );
+    let timeout_minutes: u64 = match jobs
+        .field("await")
         .and_then(|job| job.field("timeout-minutes"))
     {
         Some(Value::Int(s)) => s.parse::<u64>().expect(

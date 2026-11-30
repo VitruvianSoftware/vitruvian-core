@@ -39,6 +39,8 @@
 #   The job checks out main and waits for whatever manifest versions are on main
 #   when it runs, not the pushed commit sha (a later release PR merging meanwhile
 #   is fine, because catalog-bump does a full compare).
+#   GitHub keeps one waiting run per group. That loses nothing, because each
+#   run reads main's manifests when it starts and waits for every pending row.
 #
 # Cost:
 #   One idle Linux runner for roughly 15 minutes per mirror release. This
@@ -61,16 +63,19 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
-  group: catalog-await-release-${{ github.sha }}
+  group: catalog-await-release
   cancel-in-progress: false
 
 jobs:
   await:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.await.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,9 +92,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bazel run //catalog:bump -- await
 
+  dispatch:
+    needs: await
+    if: always() && needs.await.outputs.ready == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
       - name: Start catalog-bump
-        if: always() && steps.await.outputs.ready == 'true'
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run catalog-bump.yaml --ref main
+        run: gh workflow run catalog-bump.yaml --repo "$GH_REPO" --ref main
