@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.54.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.54.0...vitruvian-code-v1.54.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** sweep leftover files of interrupted chat deletes ([#5629](https://github.com/VitruvianSoftware/vitruvian-core/issues/5629)) ([68b3313](https://github.com/VitruvianSoftware/vitruvian-core/commit/68b3313566f2d12043e46cf40a7dd13dbab32373))
+
 ## [1.54.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.4...vitruvian-code-v1.54.0) (2026-11-30)
 
 
