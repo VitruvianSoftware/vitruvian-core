@@ -35,6 +35,7 @@ exports_files([
     "headscale.test.yml",
     "mini-party.test.yml",
     "public-urls.test.yml",
+    "vitruvian-relay.test.yml",
 ])
 
 py_binary(

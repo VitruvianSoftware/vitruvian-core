@@ -352,6 +352,8 @@ pub struct App {
     /// device ever changed.
     key_changes: Mutex<HashMap<String, (u64, Instant, Change)>>,
     pub(crate) registry: Registry,
+    /// How each device's links ended, served on the metrics port.
+    pub link_ends: Arc<crate::metrics::LinkEnds>,
     /// Registrations per source address (see [`crate::oauth`]): 60 a minute,
     /// a burst of 30. Roomy because many people share one Google address;
     /// bounded, as the endpoint is open to the internet.
@@ -414,6 +416,7 @@ impl App {
             key_generation: AtomicU64::new(0),
             key_changes: Mutex::new(HashMap::new()),
             registry,
+            link_ends: Arc::default(),
             register_limit: RateLimit::new(60, 30),
             authorize_limit: RateLimit::new(30, 30),
             token_limit: RateLimit::new(600, 120),
@@ -1677,6 +1680,7 @@ async fn run_connection<S>(
     .is_err()
     {
         app.registry.disconnect(&device_id, conn);
+        app.link_ends.record(&device_id, "send failed: welcome");
         return;
     }
     let started = Instant::now();
@@ -1849,6 +1853,7 @@ async fn run_connection<S>(
         let _ = tokio::time::timeout(send_timeout, sink.send(Message::Close(Some(frame)))).await;
     }
     let _ = tokio::time::timeout(send_timeout, sink.close()).await;
+    app.link_ends.record(&device_id, &reason);
     app.log(
         "disconnect",
         json!({"device_id": device_id, "seconds": started.elapsed().as_secs(), "reason": reason}),

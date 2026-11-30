@@ -5406,3 +5406,50 @@ async fn someone_elses_device_looks_like_a_missing_one() {
     }
     assert_eq!(reasons[0], reasons[1]);
 }
+
+#[tokio::test]
+async fn a_link_taken_over_by_a_reconnect_is_counted_as_replaced() {
+    // The flapping on 2026-11-23: the connector came back while the relay
+    // still held its old socket, so the old link ended "replaced". The
+    // RelayConnectorLinkFlapping alert counts exactly these.
+    let h = harness().await;
+    let (device, key) = h.new_device(ALICE).await;
+    let first = h.connect(ALICE, &device, &key, vec![tool("a")]).await;
+    assert_eq!(h.app.link_ends.get(&device, "replaced"), 0);
+    let _second = h.connect(ALICE, &device, &key, vec![tool("a")]).await;
+    first.wait_closed().await;
+    // The count is taken just after the old socket closes.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.app.link_ends.get(&device, "replaced") == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the replaced link was never counted"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(h.app.link_ends.get(&device, "replaced"), 1);
+    assert!(h.app.link_ends.render().contains(&format!(
+        "relay_link_ends_total{{device_id=\"{device}\",reason=\"replaced\"}} 1"
+    )));
+}
+
+#[tokio::test]
+async fn a_link_cut_without_a_goodbye_is_counted_as_a_read_error() {
+    // The other half of the 2026-11-23 pattern: the socket reset under the
+    // relay with no close frame.
+    let h = harness().await;
+    let (device, key) = h.new_device(ALICE).await;
+    let fake = h.connect(ALICE, &device, &key, vec![tool("a")]).await;
+    // Dropping the fake ends its socket with no close handshake.
+    drop(fake);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.app.link_ends.get(&device, "read_error") == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the cut link was never counted as a read error: {}",
+            h.app.link_ends.render()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(h.app.link_ends.get(&device, "replaced"), 0);
+}
