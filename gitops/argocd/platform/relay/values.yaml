@@ -28,7 +28,7 @@
 # replica (the chart's own, with Recreate): the relay holds each computer's
 # connection and each sign-in session in memory.
 image:
-  digest: "11156c123ccf79ced4088df992fbc36fbab3e02f@sha256:6c3af64c533b6ef08347fcd49b3618979d30b4fcf8c827a5523f1a4564a0106a"
+  digest: "2263a014b8c670444a91798877c4ee81de8315bb@sha256:17e26f4426a620463d7f5d7865fa2cd306b3a7c2792515137fadd3da4ed9224a"
 
 hostname: relay.vitruviansoftware.dev
 
@@ -82,3 +82,9 @@ affinity:
             - key: pool
               operator: In
               values: [linux, nuc-worker-1, nuc-worker-2]
+
+# /metrics on its own port for the RelayConnectorLinkFlapping alert (#5613):
+# the image above serves it. Also limits who may reach the pod: everything on
+# the public port as before, only Prometheus on the metrics port.
+metrics:
+  enabled: true
