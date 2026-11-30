@@ -703,21 +703,30 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
 
         let log = EventLog()
         let (firstStartedStream, firstStartedCont) = AsyncStream<Void>.makeStream()
+        // The first announcement keeps speaking until the test lets it go, so
+        // the "lock is busy" check and the second announcement's start can't
+        // race a fixed sleep on a busy machine.
+        let (releaseFirstStream, releaseFirstCont) = AsyncStream<Void>.makeStream()
         final class TaggedLocal: LocalSpeaking, @unchecked Sendable {
             let log: EventLog
             let onFirstStart: @Sendable () -> Void
-            init(log: EventLog, onFirstStart: @escaping @Sendable () -> Void) {
+            let releaseFirst: AsyncStream<Void>
+            init(log: EventLog, releaseFirst: AsyncStream<Void>, onFirstStart: @escaping @Sendable () -> Void) {
                 self.log = log
+                self.releaseFirst = releaseFirst
                 self.onFirstStart = onFirstStart
             }
             func speak(_ text: String, voiceID: String) async throws {
                 log.add("start:\(text)")
-                if text == "first" { onFirstStart() }
-                try? await Task.sleep(for: .milliseconds(50))
+                if text == "first" {
+                    onFirstStart()
+                    var it = releaseFirst.makeAsyncIterator()
+                    _ = await it.next()
+                }
                 log.add("done:\(text)")
             }
         }
-        let local = TaggedLocal(log: log) { firstStartedCont.yield() }
+        let local = TaggedLocal(log: log, releaseFirst: releaseFirstStream) { firstStartedCont.yield() }
         let a1 = Announcer(home: FakeHome(log: log), local: local, phone: FakePhone(log: log),
                            media: FakeMedia(log: log), speechLockURL: lockURL)
         let a2 = Announcer(home: FakeHome(log: log), local: local, phone: FakePhone(log: log),
@@ -729,6 +738,12 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         _ = await iterator.next()
         #expect(SpeechLock.isBusy(at: lockURL), "lock must report busy while first announcement is speaking")
         async let second = a2.announce("second", config: c, force: true)
+        // Give the second announcement time to reach the lock. Under load it
+        // may not get there in time, which only makes this check weaker, never
+        // wrong: whenever it runs, it must not start while the first holds the lock.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(log.events == ["start:first"], "second announcement started while the first still held the lock")
+        releaseFirstCont.yield()
         let (o1, o2) = await (first, second)
         #expect(o1.anySpoke && o2.anySpoke)
         #expect(!SpeechLock.isBusy(at: lockURL))

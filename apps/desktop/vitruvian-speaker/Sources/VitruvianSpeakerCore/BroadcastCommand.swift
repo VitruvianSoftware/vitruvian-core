@@ -660,6 +660,10 @@ public enum BroadcastCommand {
         systemVoices: @Sendable () -> [LocalVoice] = { LocalSpeaker.shared.englishVoices() },
         announcerOverride: Announcer? = nil,
         phoneLinkProbe: PhoneLinkProbing = PhoneLinkProbe(),
+        // How long `--status` waits for the phone to answer before calling it
+        // down. Tests with an instant fake raise it, so a busy machine can't
+        // turn "the answer arrived late" into "the phone is down".
+        phoneLinkWait: TimeInterval = 3,
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> VitruvianSpeakerCommandLine.Action {
@@ -700,7 +704,7 @@ public enum BroadcastCommand {
                 hasGeminiKey: hasGeminiKey,
                 queuedCount: targetEngine.snoozeQueue.count(),
                 // No watcher may be running: look once before saying it is down.
-                phoneLink: targetEngine.phoneLink.refreshedRead(config: config, probe: phoneLinkProbe, at: now),
+                phoneLink: targetEngine.phoneLink.refreshedRead(config: config, probe: phoneLinkProbe, wait: phoneLinkWait, at: now),
                 now: now,
                 calendar: calendar
             )
