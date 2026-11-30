@@ -217,14 +217,44 @@ func (o OAuth) post(ctx context.Context, form url.Values, oldRefresh string) (To
 var ErrNotLoggedIn = errors.New("not logged in to Tesla: run `teslactl login`")
 
 // TokenStore hands out a valid access token, refreshing and saving it when it
-// is about to expire. It is safe for concurrent use.
+// is about to expire. It is safe for concurrent use, and across processes: a
+// file lock stops the MCP server and a teslactl run from both spending the
+// same single-use refresh token.
 type TokenStore struct {
-	OAuth  OAuth
+	OAuth OAuth
+	// Config is used when LoadConfig is nil.
 	Config Config
-	Path   string
-	Now    func() time.Time
+	// LoadConfig, when set, is called on every refresh so a long-running
+	// server picks up a later `teslactl setup`.
+	LoadConfig func() (Config, error)
+	Path       string
+	Now        func() time.Time
+	// Warn reports a problem that did not stop the call, such as a refreshed
+	// token that could not be saved. Defaults to stderr.
+	Warn func(string)
+
+	// save writes the token; tests replace it to simulate a failing disk.
+	save func(string, Token) error
 
 	mu sync.Mutex
+	// mem holds a refreshed token that could not be saved, so it is not lost:
+	// Tesla has already retired the refresh token it replaced.
+	mem *Token
+}
+
+func (s *TokenStore) config() (Config, error) {
+	if s.LoadConfig != nil {
+		return s.LoadConfig()
+	}
+	return s.Config, nil
+}
+
+func (s *TokenStore) warn(msg string) {
+	if s.Warn != nil {
+		s.Warn(msg)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "teslactl:", msg)
 }
 
 // refreshMargin refreshes a token this long before it expires, so a request
@@ -267,22 +297,64 @@ func (s *TokenStore) AccessToken(ctx context.Context) (string, error) {
 	if s.Now != nil {
 		now = s.Now
 	}
-	t, err := LoadToken(s.Path)
+	fresh := func(t Token) bool { return now().Add(refreshMargin).Before(t.ExpiresAt) }
+
+	if s.mem != nil && fresh(*s.mem) {
+		return s.mem.AccessToken, nil
+	}
+	t, err := s.current()
 	if err != nil {
 		return "", err
 	}
-	if now().Add(refreshMargin).Before(t.ExpiresAt) {
+	if fresh(t) {
+		return t.AccessToken, nil
+	}
+
+	// Refresh under a file lock, and re-read once it is held: another process
+	// may have refreshed while this one waited, and the old refresh token is
+	// then dead.
+	unlock, err := lockFile(s.Path + ".lock")
+	if err != nil {
+		return "", fmt.Errorf("locking the Tesla login: %w", err)
+	}
+	defer unlock()
+	if t, err = s.current(); err != nil {
+		return "", err
+	}
+	if fresh(t) {
 		return t.AccessToken, nil
 	}
 	if t.RefreshToken == "" {
 		return "", fmt.Errorf("the Tesla login expired and has no refresh token: run `teslactl login`")
 	}
-	nt, err := s.OAuth.Refresh(ctx, s.Config, t.RefreshToken)
+	cfg, err := s.config()
+	if err != nil {
+		return "", err
+	}
+	nt, err := s.OAuth.Refresh(ctx, cfg, t.RefreshToken)
 	if err != nil {
 		return "", fmt.Errorf("refreshing the Tesla login (run `teslactl login` if this keeps failing): %w", err)
 	}
-	if err := SaveToken(s.Path, nt); err != nil {
-		return "", fmt.Errorf("saving the refreshed Tesla login: %w", err)
+	save := SaveToken
+	if s.save != nil {
+		save = s.save
 	}
+	if err := save(s.Path, nt); err != nil {
+		// Keep going on the new token: it is the only valid one now.
+		s.mem = &nt
+		s.warn("could not save the refreshed Tesla login, keeping it in memory until this process exits (fix the problem or run `teslactl login` later): " + err.Error())
+		return nt.AccessToken, nil
+	}
+	s.mem = nil
 	return nt.AccessToken, nil
+}
+
+// current is the newest token: the saved one, or one held in memory because
+// it could not be saved.
+func (s *TokenStore) current() (Token, error) {
+	t, err := LoadToken(s.Path)
+	if s.mem != nil && (err != nil || s.mem.ExpiresAt.After(t.ExpiresAt)) {
+		return *s.mem, nil
+	}
+	return t, err
 }

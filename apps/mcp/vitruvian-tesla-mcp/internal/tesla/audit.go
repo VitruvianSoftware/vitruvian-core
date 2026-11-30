@@ -39,7 +39,10 @@ type Audit struct {
 
 // AuditEntry is one line of the log.
 type AuditEntry struct {
-	Time    time.Time      `json:"time"`
+	Time time.Time `json:"time"`
+	// Phase is "requested" (written before the command goes out) or
+	// "result" (written after, with OK and Error).
+	Phase   string         `json:"phase"`
 	Tool    string         `json:"tool"`
 	VIN     string         `json:"vin"`
 	Args    map[string]any `json:"args,omitempty"`

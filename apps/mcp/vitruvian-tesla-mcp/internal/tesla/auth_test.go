@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,5 +180,90 @@ func TestTokenStoreNotLoggedIn(t *testing.T) {
 	s := &TokenStore{Config: testConfig, Path: filepath.Join(t.TempDir(), "none.json")}
 	if _, err := s.AccessToken(context.Background()); !errors.Is(err, ErrNotLoggedIn) {
 		t.Fatalf("err = %v, want ErrNotLoggedIn", err)
+	}
+}
+
+func TestTokenStoreKeepsRefreshedTokenWhenSaveFails(t *testing.T) {
+	var refreshes atomic.Int32
+	srv := tokenServer(t, func(url.Values) (int, string) {
+		refreshes.Add(1)
+		return 200, `{"access_token":"at-2","refresh_token":"rt-2","expires_in":28800}`
+	})
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	if err := SaveToken(path, Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	var warned []string
+	s := &TokenStore{
+		OAuth: OAuth{TokenURL: srv.URL}, Config: testConfig, Path: path,
+		Warn: func(m string) { warned = append(warned, m) },
+		save: func(string, Token) error { return errors.New("disk full") },
+	}
+
+	// Tesla has already retired rt-1, so losing at-2/rt-2 would end the login.
+	for i := 0; i < 2; i++ {
+		got, err := s.AccessToken(context.Background())
+		if err != nil || got != "at-2" {
+			t.Fatalf("call %d: got %q, %v", i, got, err)
+		}
+	}
+	if n := refreshes.Load(); n != 1 {
+		t.Fatalf("refreshed %d times; the in-memory token should have been reused", n)
+	}
+	if len(warned) != 1 || !strings.Contains(warned[0], "disk full") {
+		t.Fatalf("warnings = %v", warned)
+	}
+}
+
+func TestTwoProcessesSpendTheRefreshTokenOnce(t *testing.T) {
+	var refreshes atomic.Int32
+	srv := tokenServer(t, func(f url.Values) (int, string) {
+		refreshes.Add(1)
+		time.Sleep(50 * time.Millisecond) // widen the race window
+		return 200, `{"access_token":"at-2","refresh_token":"rt-2","expires_in":28800}`
+	})
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	if err := SaveToken(path, Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	// Two stores stand in for the MCP server and a teslactl run: separate
+	// mutexes, shared file.
+	var wg sync.WaitGroup
+	got := make([]string, 2)
+	for i := range got {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			s := &TokenStore{OAuth: OAuth{TokenURL: srv.URL}, Config: testConfig, Path: path}
+			tok, err := s.AccessToken(context.Background())
+			if err != nil {
+				t.Error(err)
+			}
+			got[i] = tok
+		}(i)
+	}
+	wg.Wait()
+	if n := refreshes.Load(); n != 1 {
+		t.Fatalf("the single-use refresh token was spent %d times", n)
+	}
+	if got[0] != "at-2" || got[1] != "at-2" {
+		t.Fatalf("tokens = %v", got)
+	}
+}
+
+func TestTokenStoreReadsConfigOnEveryRefresh(t *testing.T) {
+	srv := tokenServer(t, func(f url.Values) (int, string) {
+		if f.Get("client_id") != "updated-client" {
+			t.Errorf("refresh used client_id %q, want the config as it is now", f.Get("client_id"))
+		}
+		return 200, `{"access_token":"at-2","refresh_token":"rt-2","expires_in":28800}`
+	})
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	_ = SaveToken(path, Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now()})
+	cfg := testConfig
+	s := &TokenStore{OAuth: OAuth{TokenURL: srv.URL}, Path: path, LoadConfig: func() (Config, error) { return cfg, nil }}
+	cfg.ClientID = "updated-client"
+	if _, err := s.AccessToken(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

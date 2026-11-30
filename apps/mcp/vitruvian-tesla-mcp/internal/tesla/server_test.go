@@ -145,6 +145,7 @@ func (c *fakeCommander) Do(ctx context.Context, vin string, fn func(context.Cont
 }
 
 type harness struct {
+	srv    *Server
 	fleet  *stubFleet
 	car    *fakeCar
 	cmd    *fakeCommander
@@ -160,6 +161,7 @@ func newHarness(t *testing.T, fleet *stubFleet, defaultVIN string) *harness {
 		Fleet: fleet, Commander: h.cmd, Audit: &Audit{Path: h.audit}, DefaultVIN: defaultVIN,
 		Setup: func() SetupReport { return SetupReport{Configured: true} },
 	}
+	h.srv = srv
 	ctx := context.Background()
 	ct, st := mcp.NewInMemoryTransports()
 	ss, err := srv.MCP().Connect(ctx, st, nil)
@@ -302,7 +304,8 @@ func TestCommandWakesSignsAndAudits(t *testing.T) {
 		t.Fatalf("waits=%d calls=%v vins=%v", fleet.waits, h.car.calls, h.cmd.vins)
 	}
 	lines := h.auditLines(t)
-	if len(lines) != 1 || lines[0].Tool != "lock_doors" || !lines[0].OK || lines[0].VIN != "7SAY" {
+	if len(lines) != 2 || lines[0].Phase != "requested" || lines[1].Phase != "result" ||
+		lines[1].Tool != "lock_doors" || !lines[1].OK || lines[1].VIN != "7SAY" {
 		t.Fatalf("audit = %+v", lines)
 	}
 	assertMode(t, h.audit, 0o600)
@@ -316,7 +319,7 @@ func TestFailedCommandIsAuditedAndReported(t *testing.T) {
 		t.Fatalf("want a pairing error, got IsError=%v %q", res.IsError, text)
 	}
 	lines := h.auditLines(t)
-	if len(lines) != 1 || lines[0].OK || !strings.Contains(lines[0].Error, "pairing") {
+	if len(lines) != 2 || lines[1].OK || !strings.Contains(lines[1].Error, "pairing") {
 		t.Fatalf("audit = %+v", lines)
 	}
 }
@@ -364,6 +367,9 @@ func TestOutOfRangeValuesNeverReachTheCar(t *testing.T) {
 		{"set_charge_limit", map[string]any{"percent": 101}},
 		{"set_charging_amps", map[string]any{"amps": 0}},
 		{"send_navigation", map[string]any{"destination": "  "}},
+		{"send_navigation", map[string]any{"destination": strings.Repeat("x", maxDestination+1)}},
+		{"flash_lights", map[string]any{"vin": "not-a-vin"}},
+		{"flash_lights", map[string]any{"vin": "5YJ3E1EA7KF00000O"}}, // O is never in a VIN
 	} {
 		res, _ := h.call(t, tc.tool, tc.args)
 		if !res.IsError {
@@ -381,26 +387,72 @@ func TestNavigation(t *testing.T) {
 	if res.IsError || len(h.fleet.navigated) != 1 || h.fleet.navigated[0] != "7SAY:Griffith Observatory" {
 		t.Fatalf("navigated=%v %s", h.fleet.navigated, text)
 	}
-	if lines := h.auditLines(t); len(lines) != 1 || lines[0].Tool != "send_navigation" {
+	if lines := h.auditLines(t); len(lines) != 2 || lines[1].Tool != "send_navigation" || !lines[1].OK {
 		t.Fatalf("audit = %+v", lines)
 	}
 }
 
 func TestVINResolution(t *testing.T) {
-	one := &stubFleet{state: "online", cars: []Vehicle{{VIN: "ONLY1"}}}
+	const only, other = "5YJ3E1EA7KF000001", "7SAYGDEE0NF000002"
+	one := &stubFleet{state: "online", cars: []Vehicle{{VIN: only}}}
 	h := newHarness(t, one, "")
-	if res, text := h.call(t, "flash_lights", nil); res.IsError || h.cmd.vins[0] != "ONLY1" {
+	if res, text := h.call(t, "flash_lights", nil); res.IsError || h.cmd.vins[0] != only {
 		t.Fatalf("single car not picked: %v %s", h.cmd.vins, text)
 	}
-	if res, _ := h.call(t, "flash_lights", map[string]any{"vin": "abc"}); res.IsError || h.cmd.vins[1] != "ABC" {
+	if res, _ := h.call(t, "flash_lights", map[string]any{"vin": strings.ToLower(other)}); res.IsError || h.cmd.vins[1] != other {
 		t.Fatalf("explicit vin not used (upper-cased): %v", h.cmd.vins)
 	}
 
-	two := &stubFleet{state: "online", cars: []Vehicle{{VIN: "A1", DisplayName: "One"}, {VIN: "B2", DisplayName: "Two"}}}
+	two := &stubFleet{state: "online", cars: []Vehicle{{VIN: only, DisplayName: "One"}, {VIN: other, DisplayName: "Two"}}}
 	h2 := newHarness(t, two, "")
 	res, text := h2.call(t, "flash_lights", nil)
-	if !res.IsError || !strings.Contains(text, "A1") || !strings.Contains(text, "B2") {
+	if !res.IsError || !strings.Contains(text, only) || !strings.Contains(text, other) {
 		t.Fatalf("ambiguous account should list both cars: %s", text)
+	}
+}
+
+func TestCommandIsRefusedWhenTheAuditLogCannotBeWritten(t *testing.T) {
+	h := newHarness(t, &stubFleet{state: "online"}, "7SAY")
+	// A directory where the log file should be: unwritable even for root.
+	h.srv.Audit = &Audit{Path: t.TempDir()}
+	res, text := h.call(t, "unlock_doors", nil)
+	if !res.IsError || !strings.Contains(text, "audit log") {
+		t.Fatalf("IsError=%v %q", res.IsError, text)
+	}
+	if len(h.car.calls) != 0 {
+		t.Fatalf("a command went out with no audit record: %v", h.car.calls)
+	}
+}
+
+func TestRepeatingCommandsAreNotIdempotent(t *testing.T) {
+	h := newHarness(t, &stubFleet{state: "online"}, "7SAY")
+	res, err := h.client.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range res.Tools {
+		want := !repeating[tool.Name]
+		if tool.Annotations.ReadOnlyHint {
+			continue
+		}
+		if tool.Annotations.IdempotentHint != want {
+			t.Errorf("%s idempotent=%v, want %v", tool.Name, tool.Annotations.IdempotentHint, want)
+		}
+	}
+	if !repeating["honk_horn"] || !repeating["flash_lights"] {
+		t.Fatal("honk_horn and flash_lights act on every call")
+	}
+}
+
+func TestDefaultVINFuncIsAskedEachCall(t *testing.T) {
+	h := newHarness(t, &stubFleet{state: "online"}, "")
+	vin := "5YJ3E1EA7KF000001"
+	h.srv.DefaultVINFunc = func() string { return vin }
+	h.call(t, "flash_lights", nil)
+	vin = "7SAYGDEE0NF000002"
+	h.call(t, "flash_lights", nil)
+	if len(h.cmd.vins) != 2 || h.cmd.vins[0] == h.cmd.vins[1] {
+		t.Fatalf("vins = %v", h.cmd.vins)
 	}
 }
 

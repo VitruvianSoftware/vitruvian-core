@@ -262,25 +262,7 @@ func runLogin(ctx context.Context, paths tesla.Paths) error {
 	}
 	codes := make(chan string, 1)
 	errs := make(chan error, 1)
-	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/callback" {
-			http.NotFound(w, r)
-			return
-		}
-		q := r.URL.Query()
-		switch {
-		case q.Get("error") != "":
-			fmt.Fprintf(w, "Tesla sign-in failed: %s. You can close this tab.", q.Get("error"))
-			errs <- fmt.Errorf("tesla sign-in failed: %s %s", q.Get("error"), q.Get("error_description"))
-		case q.Get("state") != state:
-			http.Error(w, "This sign-in link is not the one teslactl started.", http.StatusBadRequest)
-		case q.Get("code") == "":
-			http.Error(w, "Missing code.", http.StatusBadRequest)
-		default:
-			fmt.Fprint(w, "Signed in to Tesla. You can close this tab and go back to the terminal.")
-			codes <- q.Get("code")
-		}
-	})}
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: callbackHandler(state, codes, errs)}
 	go func() { _ = srv.Serve(ln) }()
 	defer func() { _ = srv.Close() }()
 
@@ -326,6 +308,41 @@ func runLogin(ctx context.Context, paths tesla.Paths) error {
 		fmt.Printf("Made %s the default car.\n", cfg.VIN)
 	}
 	return nil
+}
+
+// callbackHandler answers Tesla's redirect after sign-in. Only a request that
+// echoes this login's state counts, success or error alike: anything else on
+// the machine can reach a localhost port, and must not be able to end or
+// steer the login. The first answer wins; later hits never block.
+func callbackHandler(state string, codes chan<- string, errs chan<- error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("state") != state {
+			http.Error(w, "This sign-in link is not the one teslactl started.", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		switch {
+		case q.Get("error") != "":
+			fmt.Fprintf(w, "Tesla sign-in failed: %s. You can close this tab.", q.Get("error"))
+			select {
+			case errs <- fmt.Errorf("tesla sign-in failed: %s %s", q.Get("error"), q.Get("error_description")):
+			default:
+			}
+		case q.Get("code") == "":
+			http.Error(w, "Missing code.", http.StatusBadRequest)
+		default:
+			fmt.Fprint(w, "Signed in to Tesla. You can close this tab and go back to the terminal.")
+			select {
+			case codes <- q.Get("code"):
+			default:
+			}
+		}
+	})
 }
 
 func openBrowser(url string) {
@@ -480,28 +497,47 @@ func runStatus(ctx context.Context, paths tesla.Paths, args []string) error {
 
 // newServer wires the tools. It works before setup too, so an agent can call
 // get_setup_status and explain what is missing.
+//
+// It reads the config on every call rather than once at start, so a server
+// that an agent launched before `teslactl setup` or `login` picks the new
+// settings up without a restart, and a broken config file is reported by the
+// call that needs it instead of stopping the server.
 func newServer(paths tesla.Paths) (*tesla.Server, error) {
-	cfg, err := tesla.LoadConfig(paths)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	store := tokenStore(cfg, paths)
-	token := func(ctx context.Context) (string, error) {
+	current := func() (tesla.Config, error) {
+		cfg, err := tesla.LoadConfig(paths)
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, errors.New("not set up yet: run `teslactl setup --client-id ... --domain ...` in a terminal")
+		}
+		if err != nil {
+			return cfg, err
+		}
 		if err := cfg.Validate(); err != nil {
-			return "", fmt.Errorf("not set up: %w", err)
+			return cfg, fmt.Errorf("not set up: %w", err)
+		}
+		return cfg, nil
+	}
+	store := &tesla.TokenStore{LoadConfig: current, Path: paths.Tokens()}
+	token := func(ctx context.Context) (string, error) {
+		if _, err := current(); err != nil {
+			return "", err
 		}
 		return store.AccessToken(ctx)
 	}
-	base, err := orDefault(cfg.Region, tesla.RegionNA).FleetBaseURL()
-	if err != nil {
-		return nil, err
-	}
 	return &tesla.Server{
-		Fleet:      &tesla.Fleet{BaseURL: base, Token: token},
-		Commander:  &tesla.SignedCommander{Paths: paths, Token: token},
-		Audit:      &tesla.Audit{Path: paths.Audit()},
-		DefaultVIN: cfg.VIN,
-		Setup:      func() tesla.SetupReport { return tesla.CheckSetup(paths) },
+		Fleet: &tesla.Fleet{Token: token, BaseURLFunc: func() (string, error) {
+			cfg, err := current()
+			if err != nil {
+				return "", err
+			}
+			return cfg.Region.FleetBaseURL()
+		}},
+		Commander: &tesla.SignedCommander{Paths: paths, Token: token},
+		Audit:     &tesla.Audit{Path: paths.Audit()},
+		DefaultVINFunc: func() string {
+			cfg, _ := tesla.LoadConfig(paths)
+			return cfg.VIN
+		},
+		Setup: func() tesla.SetupReport { return tesla.CheckSetup(paths) },
 	}, nil
 }
 

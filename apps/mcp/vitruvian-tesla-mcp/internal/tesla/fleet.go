@@ -31,6 +31,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,10 +39,61 @@ import (
 // and the few commands Tesla does not sign end to end (navigation).
 type Fleet struct {
 	BaseURL string
-	HTTP    *http.Client
-	Token   func(context.Context) (string, error)
+	// BaseURLFunc, when set, is asked on every request instead of BaseURL, so
+	// a long-running server follows a region changed by `teslactl setup`.
+	BaseURLFunc func() (string, error)
+	HTTP        *http.Client
+	Token       func(context.Context) (string, error)
 	// PollInterval is how often WaitOnline checks whether the car woke up.
 	PollInterval time.Duration
+	// Now is the clock for the wake limiter. Defaults to time.Now.
+	Now func() time.Time
+
+	wakeMu sync.Mutex
+	wakes  map[string][]time.Time
+}
+
+func (f *Fleet) baseURL() (string, error) {
+	if f.BaseURLFunc != nil {
+		return f.BaseURLFunc()
+	}
+	return f.BaseURL, nil
+}
+
+func (f *Fleet) now() time.Time {
+	if f.Now != nil {
+		return f.Now()
+	}
+	return time.Now()
+}
+
+// maxWakesPerMinute is this process's wake budget per car. Tesla allows three
+// a minute per car, shared by every app on the account, and bills each one;
+// two leaves room for the owner's phone and other apps.
+const maxWakesPerMinute = 2
+
+// takeWake reports whether a wake may be sent to vin now, and if so counts it.
+// The budget is shared by every call on this Fleet, so parallel or
+// back-to-back commands cannot add up past the limit.
+func (f *Fleet) takeWake(vin string) bool {
+	f.wakeMu.Lock()
+	defer f.wakeMu.Unlock()
+	now := f.now()
+	if f.wakes == nil {
+		f.wakes = map[string][]time.Time{}
+	}
+	var recent []time.Time
+	for _, t := range f.wakes[vin] {
+		if now.Sub(t) < time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= maxWakesPerMinute {
+		f.wakes[vin] = recent
+		return false
+	}
+	f.wakes[vin] = append(recent, now)
+	return true
 }
 
 // APIError is a non-200 answer from the Fleet API.
@@ -83,7 +135,11 @@ func (f *Fleet) do(ctx context.Context, method, path string, body any, out any) 
 		}
 		rd = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(f.BaseURL, "/")+path, rd)
+	base, err := f.baseURL()
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, rd)
 	if err != nil {
 		return err
 	}
@@ -172,9 +228,8 @@ func (f *Fleet) WakeUp(ctx context.Context, vin string) (string, error) {
 	return r.Response.State, err
 }
 
-// rewakeEvery is how long WaitOnline waits before asking again. Tesla allows
-// three wakes a minute per car and bills each one, so it asks once and then
-// only checks, re-asking at most twice a minute.
+// rewakeEvery is how long WaitOnline waits before asking again. It asks once
+// and then only checks; takeWake caps the total across all calls.
 const rewakeEvery = 30 * time.Second
 
 // WaitOnline wakes the car if it is not online and waits until it is, or
@@ -194,8 +249,8 @@ func (f *Fleet) WaitOnline(ctx context.Context, vin string) error {
 	state := v.State
 	var lastWake time.Time
 	for {
-		if lastWake.IsZero() || time.Since(lastWake) >= rewakeEvery {
-			lastWake = time.Now()
+		if (lastWake.IsZero() || f.now().Sub(lastWake) >= rewakeEvery) && f.takeWake(vin) {
+			lastWake = f.now()
 			s, err := f.WakeUp(ctx, vin)
 			if err != nil && !errors.Is(err, ErrAsleep) {
 				return err

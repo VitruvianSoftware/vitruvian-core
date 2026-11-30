@@ -11,6 +11,8 @@ go_library(
         "config.go",
         "fleet.go",
         "keys.go",
+        "lock_other.go",
+        "lock_unix.go",
         "server.go",
         "status.go",
     ],

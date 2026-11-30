@@ -238,3 +238,60 @@ func TestRegisterPartner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWakeBudgetIsSharedAcrossCalls(t *testing.T) {
+	f, fleet := newFakeFleet(t)
+	f.h["GET /api/1/vehicles/7SAY"] = reply(`{"response":{"state":"asleep"}}`)
+	f.h["POST /api/1/vehicles/7SAY/wake_up"] = reply(`{"response":{"state":"asleep"}}`)
+	// Three commands in a row, each giving up quickly: without a shared
+	// budget each would send its own wake.
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		_ = fleet.WaitOnline(ctx, "7SAY")
+		cancel()
+	}
+	if n := f.count("POST /api/1/vehicles/7SAY/wake_up"); n != maxWakesPerMinute {
+		t.Fatalf("sent %d wakes in under a minute, want %d", n, maxWakesPerMinute)
+	}
+}
+
+func TestWakeBudgetRefillsAfterAMinute(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	fleet := &Fleet{Now: func() time.Time { return now }}
+	for i := 0; i < maxWakesPerMinute; i++ {
+		if !fleet.takeWake("V") {
+			t.Fatalf("wake %d refused", i)
+		}
+	}
+	if fleet.takeWake("V") {
+		t.Fatal("wake over budget allowed")
+	}
+	if !fleet.takeWake("OTHER") {
+		t.Fatal("budget should be per car")
+	}
+	now = now.Add(61 * time.Second)
+	if !fleet.takeWake("V") {
+		t.Fatal("budget did not refill after a minute")
+	}
+}
+
+func TestBaseURLFuncIsAskedEveryRequest(t *testing.T) {
+	f, fleet := newFakeFleet(t)
+	f.h["GET /api/1/vehicles"] = reply(`{"response":[]}`)
+	base := fleet.BaseURL
+	calls := 0
+	fleet.BaseURL = "http://wrong.invalid"
+	fleet.BaseURLFunc = func() (string, error) { calls++; return base, nil }
+	for i := 0; i < 2; i++ {
+		if _, err := fleet.Vehicles(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("BaseURLFunc called %d times", calls)
+	}
+	fleet.BaseURLFunc = func() (string, error) { return "", errors.New("not set up") }
+	if _, err := fleet.Vehicles(context.Background()); err == nil || !strings.Contains(err.Error(), "not set up") {
+		t.Fatalf("err = %v", err)
+	}
+}

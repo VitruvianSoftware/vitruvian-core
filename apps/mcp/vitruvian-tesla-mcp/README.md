@@ -23,8 +23,12 @@ flowchart LR
   v0.4.1), so there is no separate signing proxy.
 - **It does not wake the car to read it.** A sleeping car's status comes from
   Tesla's cache (no location, possibly hours old). Waking happens only for a
-  command or when asked for, and at most twice a minute (Tesla allows three).
-- **Every command is logged** to `audit.log`, one JSON line each.
+  command or when asked for, at most twice a minute per car across all calls
+  (Tesla allows three, shared with your phone).
+- **Every command is logged** to `audit.log` before it is sent and again with
+  its result. If the log cannot be written, the command is refused.
+- **Setup changes apply without a restart.** The server re-reads the config on
+  every call, so an agent session started before `teslactl setup` just works.
 
 ## Install
 
@@ -116,7 +120,6 @@ revoke the app at [accounts.tesla.com](https://accounts.tesla.com) → Security
 bazel test //apps/mcp/vitruvian-tesla-mcp/...
 ```
 
-It is its own Go module (listed in `go.work`). `//:gazelle` excludes
-`apps/mcp`, so its `BUILD` files are hand-written. After changing imports, run
-`bazel run //tools/gomod:tidy -- apps/mcp/vitruvian-tesla-mcp` and
-`bazel mod tidy`.
+It is part of the root Go module. `//:gazelle` excludes `apps/mcp`, so its
+`BUILD` files are hand-written: list new files in them. After adding an import,
+update the root `go.mod`/`go.sum` and run `bazel mod tidy`.

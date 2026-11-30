@@ -58,6 +58,9 @@ type Server struct {
 	Commander  Commander
 	Audit      *Audit
 	DefaultVIN string
+	// DefaultVINFunc, when set, is asked instead of DefaultVIN on every call,
+	// so a running server follows `teslactl setup --vin`.
+	DefaultVINFunc func() string
 	// Setup reports what is configured. It must not touch the network.
 	Setup func() SetupReport
 	// WakeTimeout bounds how long a command waits for the car to wake.
@@ -93,17 +96,32 @@ func commandAnn(title string, sensitive bool) *mcp.ToolAnnotations {
 	return &mcp.ToolAnnotations{Title: title, DestructiveHint: boolPtr(sensitive), IdempotentHint: true, OpenWorldHint: boolPtr(true)}
 }
 
+// repeating are commands that act again on every call, so they are not
+// idempotent: two calls honk twice.
+var repeating = map[string]bool{"honk_horn": true, "flash_lights": true}
+
+// maxDestination bounds a navigation destination, which is also written to
+// the audit log.
+const maxDestination = 200
+
 // VINInput picks the car.
 type VINInput struct {
 	VIN string `json:"vin,omitempty" jsonschema:"The car's VIN. Omit it to use the default car, or the only car on the account."`
 }
 
 func (s *Server) resolveVIN(ctx context.Context, vin string) (string, error) {
-	if v := strings.TrimSpace(vin); v != "" {
-		return strings.ToUpper(v), nil
+	if v := strings.ToUpper(strings.TrimSpace(vin)); v != "" {
+		if err := ValidateVIN(v); err != nil {
+			return "", err
+		}
+		return v, nil
 	}
-	if s.DefaultVIN != "" {
-		return s.DefaultVIN, nil
+	def := s.DefaultVIN
+	if s.DefaultVINFunc != nil {
+		def = s.DefaultVINFunc()
+	}
+	if def != "" {
+		return def, nil
 	}
 	cars, err := s.Fleet.Vehicles(ctx)
 	if err != nil {
@@ -249,13 +267,33 @@ func (s *Server) run(ctx context.Context, tool, vinArg string, args map[string]a
 	if err != nil {
 		return nil, CommandOutput{}, err
 	}
-	start := s.now()
-	err = s.wakeThen(ctx, vin, func(ctx context.Context) error { return s.Commander.Do(ctx, vin, fn) })
-	s.record(tool, vin, args, start, err)
+	note, err := s.audited(ctx, tool, vin, args, func(ctx context.Context) error { return s.Commander.Do(ctx, vin, fn) })
 	if err != nil {
 		return nil, CommandOutput{}, err
 	}
-	return nil, CommandOutput{VIN: vin, Done: true, Message: done}, nil
+	return nil, CommandOutput{VIN: vin, Done: true, Message: done + note}, nil
+}
+
+// audited writes the request to the audit log, sends it, and writes the
+// result. A command is never sent unless its request is on record: if the log
+// cannot be written, the command is refused.
+func (s *Server) audited(ctx context.Context, tool, vin string, args map[string]any, send func(context.Context) error) (note string, err error) {
+	start := s.now()
+	if err := s.Audit.Record(AuditEntry{Time: start, Phase: "requested", Tool: tool, VIN: vin, Args: args}); err != nil {
+		return "", fmt.Errorf("refusing to send %s: the audit log cannot be written (%v)", tool, err)
+	}
+	err = s.wakeThen(ctx, vin, send)
+	e := AuditEntry{Time: s.now(), Phase: "result", Tool: tool, VIN: vin, Args: args, OK: err == nil, Elapsed: s.now().Sub(start).Round(time.Millisecond).String()}
+	if err != nil {
+		e.Error = err.Error()
+	}
+	if werr := s.Audit.Record(e); werr != nil {
+		note = " (The request is in the audit log, but its result could not be written: " + werr.Error() + ")"
+		if err != nil {
+			err = fmt.Errorf("%w%s", err, note)
+		}
+	}
+	return note, err
 }
 
 func (s *Server) wakeThen(ctx context.Context, vin string, fn func(context.Context) error) error {
@@ -267,14 +305,6 @@ func (s *Server) wakeThen(ctx context.Context, vin string, fn func(context.Conte
 	cctx, cancel2 := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel2()
 	return fn(cctx)
-}
-
-func (s *Server) record(tool, vin string, args map[string]any, start time.Time, err error) {
-	e := AuditEntry{Time: start, Tool: tool, VIN: vin, Args: args, OK: err == nil, Elapsed: s.now().Sub(start).Round(time.Millisecond).String()}
-	if err != nil {
-		e.Error = err.Error()
-	}
-	_ = s.Audit.Record(e)
 }
 
 type simpleCommand struct {
@@ -352,7 +382,9 @@ func ToCelsius(t float64, unit string) (float32, error) {
 
 func (s *Server) addCommandTools(srv *mcp.Server) {
 	for _, c := range simpleCommands {
-		mcp.AddTool(srv, &mcp.Tool{Name: c.name, Description: c.description, Annotations: commandAnn(c.title, c.sensitive)},
+		ann := commandAnn(c.title, c.sensitive)
+		ann.IdempotentHint = !repeating[c.name]
+		mcp.AddTool(srv, &mcp.Tool{Name: c.name, Description: c.description, Annotations: ann},
 			func(ctx context.Context, _ *mcp.CallToolRequest, in VINInput) (*mcp.CallToolResult, CommandOutput, error) {
 				return s.run(ctx, c.name, in.VIN, nil, func(ctx context.Context, car Car) error { return c.do(car, ctx) }, c.done)
 			})
@@ -421,16 +453,18 @@ func (s *Server) addCommandTools(srv *mcp.Server) {
 		if dest == "" {
 			return nil, CommandOutput{}, errors.New("destination is empty")
 		}
+		if n := len([]rune(dest)); n > maxDestination {
+			return nil, CommandOutput{}, fmt.Errorf("destination is %d characters; keep it under %d", n, maxDestination)
+		}
 		vin, err := s.resolveVIN(ctx, in.VIN)
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		start := s.now()
-		err = s.wakeThen(ctx, vin, func(ctx context.Context) error { return s.Fleet.Navigate(ctx, vin, dest, s.now()) })
-		s.record("send_navigation", vin, map[string]any{"destination": dest}, start, err)
+		note, err := s.audited(ctx, "send_navigation", vin, map[string]any{"destination": dest},
+			func(ctx context.Context) error { return s.Fleet.Navigate(ctx, vin, dest, s.now()) })
 		if err != nil {
 			return nil, CommandOutput{}, err
 		}
-		return nil, CommandOutput{VIN: vin, Done: true, Message: "Destination sent: " + dest}, nil
+		return nil, CommandOutput{VIN: vin, Done: true, Message: "Destination sent: " + dest + note}, nil
 	})
 }

@@ -94,6 +94,11 @@ func (c Config) Validate() error {
 	if err := ValidateDomain(c.Domain); err != nil {
 		return err
 	}
+	if c.VIN != "" {
+		if err := ValidateVIN(c.VIN); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -104,6 +109,21 @@ func ValidateDomain(d string) error {
 	}
 	if strings.ContainsAny(d, "/:@ ") || !strings.Contains(d, ".") || d != strings.ToLower(d) {
 		return fmt.Errorf("domain %q must be a lowercase host name such as example.com, with no scheme or path", d)
+	}
+	return nil
+}
+
+// ValidateVIN checks the shape of a vehicle identification number: 17
+// letters and digits, never I, O or Q.
+func ValidateVIN(v string) error {
+	if len(v) != 17 {
+		return fmt.Errorf("%q is not a VIN: a VIN has 17 characters", v)
+	}
+	for _, r := range v {
+		ok := (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z' && r != 'I' && r != 'O' && r != 'Q')
+		if !ok {
+			return fmt.Errorf("%q is not a VIN: only digits and capital letters other than I, O and Q", v)
+		}
 	}
 	return nil
 }
@@ -179,14 +199,13 @@ func SaveConfig(p Paths, c Config) error {
 }
 
 // WritePrivate writes a file only the user can read, creating its directory
-// (also user-only) first. It writes a temporary file and renames it so a
-// crash never leaves half a token file behind.
+// (also user-only) if it is missing. A directory that already exists keeps
+// its mode: it may be one the user chose and shares (TESLA_MCP_HOME). It
+// writes a temporary file and renames it so a crash never leaves half a token
+// file behind.
 func WritePrivate(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")

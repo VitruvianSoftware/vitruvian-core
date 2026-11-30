@@ -99,7 +99,7 @@ func TestSaveLoadConfigIsPrivate(t *testing.T) {
 	if _, err := LoadConfig(p); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing config: want ErrNotExist, got %v", err)
 	}
-	want := Config{ClientID: "id", Region: RegionEU, Domain: "example.com", VIN: "5YJ", RedirectPort: 9001}
+	want := Config{ClientID: "id", Region: RegionEU, Domain: "example.com", VIN: "5YJ3E1EA7KF000001", RedirectPort: 9001}
 	if err := SaveConfig(p, want); err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +109,21 @@ func TestSaveLoadConfigIsPrivate(t *testing.T) {
 	}
 	assertMode(t, p.Dir, 0o700)
 	assertMode(t, p.Config(), 0o600)
+}
+
+func TestWritePrivateLeavesAnExistingDirectoryAlone(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePrivate(filepath.Join(dir, "f"), []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	assertMode(t, dir, 0o755)
+	assertMode(t, filepath.Join(dir, "f"), 0o600)
 }
 
 func TestWritePrivateReplacesAtomically(t *testing.T) {
@@ -140,5 +155,22 @@ func assertMode(t *testing.T, path string, want os.FileMode) {
 	}
 	if got := fi.Mode().Perm(); got != want {
 		t.Errorf("%s mode = %o, want %o", path, got, want)
+	}
+}
+
+func TestValidateVIN(t *testing.T) {
+	for _, v := range []string{"5YJ3E1EA7KF000001", "7SAYGDEE0NF123456"} {
+		if err := ValidateVIN(v); err != nil {
+			t.Errorf("%s rejected: %v", v, err)
+		}
+	}
+	for _, v := range []string{"", "5YJ", "5YJ3E1EA7KF0000011", "5yj3e1ea7kf000001", "5YJ3E1EA7KF00000I", "5YJ3E1EA7KF00000Q", "5YJ3E1EA7KF/00001"} {
+		if err := ValidateVIN(v); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+	bad := Config{ClientID: "a", Domain: "example.com", VIN: "nope"}
+	if err := bad.Validate(); err == nil {
+		t.Error("config with a malformed VIN accepted")
 	}
 }
