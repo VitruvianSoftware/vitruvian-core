@@ -39,13 +39,7 @@ function recordFixMs(record) {
   return Number.isFinite(record?.receivedAtMs) ? record.receivedAtMs : NaN;
 }
 
-export function createTracking({
-  vesselState,
-  services,
-  parts: components,
-  layer,
-  options,
-}) {
+export function createTracking({ vesselState, services, parts: components }) {
   const { state } = vesselState;
   const { geoidHeight } = services.geoid;
   const { createTrail } = services.trails;
@@ -64,15 +58,22 @@ export function createTracking({
 
   /**
    * Build a slightly lifted trail vertex for a vessel record — raised
-   * TRAIL_HEIGHT_M above the sea surface (geoid, same datum as the anchor)
-   * to avoid z-fighting.
+   * TRAIL_HEIGHT_M above what its icon is drawn over (the sea surface, a
+   * SAR aircraft's reported altitude; `trailVertexAt`) to avoid z-fighting.
    * @param {Object} record - Vessel record with lat/lon.
-   * @returns {{x: number, y: number, z: number}|null} Lifted ECEF position, or null without a fix.
+   * @returns {{x: number, y: number, z: number}|null} Lifted ECEF position;
+   *   null without a fix, for a station (which has no trail), or where its
+   *   height is not known.
    */
 
   function vesselTrailPosition(record) {
     if (!Number.isFinite(record?.lat) || !Number.isFinite(record?.lon))
       return null;
+    // A station stands still: it has no trail.
+    if (components.rendering.isGroundStation?.(record)) return null;
+    // A SAR aircraft: at its altitude.
+    if (components.rendering.overGround?.(record))
+      return components.rendering.trailVertexAt(record, TRAIL_HEIGHT_M);
     const heightM = components.queries.vesselDatumHeightM(
       currentGeoidN(record.lat, record.lon),
       TRAIL_HEIGHT_M,
@@ -117,7 +118,6 @@ export function createTracking({
   function startSelectedVesselTrail(record) {
     state.trailAbort?.abort();
     state.trailAbort = new AbortController();
-    state.trailBackfillToken += 1;
     state.trailId = record.id;
     state.trailPositions = [];
     state.trailTimes = [];
@@ -137,7 +137,9 @@ export function createTracking({
         findFrame(state.viewer)?.on('preRender', drawSelectedVesselTrail) ??
         null;
     drawTrailBody();
-    backfillVesselTrail(record.id, state.trailBackfillToken, record.reference);
+    // A station has no trail: its track is not asked for.
+    if (components.rendering.isGroundStation?.(record)) return;
+    backfillVesselTrail(record.id, record.reference);
   }
 
   /**
@@ -153,11 +155,9 @@ export function createTracking({
     }
     state.trailAbort?.abort();
     state.trailAbort = new AbortController();
-    state.trailBackfillToken += 1;
     drawSelectedVesselTrail();
-    backfillVesselTrail(record.id, state.trailBackfillToken, record.reference, {
-      replace: true,
-    });
+    if (components.rendering.isGroundStation?.(record)) return;
+    backfillVesselTrail(record.id, record.reference, { replace: true });
   }
 
   /** The world time the selected vessel is drawn at; Infinity live, where
@@ -189,6 +189,13 @@ export function createTracking({
     const record = state.selectedRecord;
     if (!record || record.id !== state.trailId || state.trailBodyCount < 1)
       return null;
+    // A SAR aircraft with no altitude now is drawn at the vessels' height:
+    // no line runs down to it from its last airborne vertex.
+    if (
+      components.rendering.isAirborneMark?.(record) &&
+      !Number.isFinite(record.altitudeM)
+    )
+      return null;
     // Where its icon is drawn now (the renderer's, while it moves the icons).
     const at = components.rendering.drawnPositionNow(record);
     const last = state.trailPositions[state.trailBodyCount - 1];
@@ -210,18 +217,16 @@ export function createTracking({
 
   /**
    * Fire-and-forget backfill from the server-side per-vessel ring buffer
-   * (PRD F3 — "recent path" since server boot, not voyage history). Older
+   * (the recent path since server boot, not voyage history). Older
    * samples are spliced AHEAD of the live accumulation, capped at
    * TRAIL_MAX_POINTS (newest kept). Any failure (404/timeout/malformed)
    * silently keeps the live-only trail.
    * @param {string} id - Key of the selected vessel.
-   * @param {number} token - Backfill token captured at request time.
    * @returns {Promise<void>}
    */
 
   async function backfillVesselTrail(
     id,
-    token,
     reference = id,
     { replace = false } = {},
   ) {
@@ -241,14 +246,18 @@ export function createTracking({
     } catch {
       return; // silent — keep the live-accumulated trail
     }
-    if (
-      signal.aborted ||
-      owner !== state.trailAbort ||
-      !samples ||
-      token !== state.trailBackfillToken
-    )
-      return;
+    if (signal.aborted || owner !== state.trailAbort || !samples) return;
     if (state.trailId !== id) return;
+    // A SAR aircraft's track holds no altitude: its past is not drawn as a
+    // path along the sea, so its trail is what it reported live. A station
+    // has no trail at all.
+    const selected = state.selectedRecord;
+    if (
+      selected?.id === id &&
+      (components.rendering.isAirborneMark?.(selected) ||
+        components.rendering.isGroundStation?.(selected))
+    )
+      samples = [];
 
     const older = [];
     const olderTimes = [];
@@ -262,13 +271,9 @@ export function createTracking({
         !(Number.isFinite(sample?.observedAtMs) && sample.observedAtMs <= atMs)
       )
         continue;
-      // Per-sample N (≤ TRAIL_MAX_POINTS lookups) — same sea-surface datum as
-      // the live vertices so the spliced trail is height-continuous.
-      const heightM = components.queries.vesselDatumHeightM(
-        currentGeoidN(lat, lon),
-        TRAIL_HEIGHT_M,
-      );
-      older.push(fromDegrees(lon, lat, heightM));
+      // The same sea-surface datum as the live vertices, so the spliced trail
+      // is height-continuous.
+      older.push(vesselTrailPosition({ lat, lon }));
       olderTimes.push(
         Number.isFinite(sample?.observedAtMs) ? sample.observedAtMs : NaN,
       );
@@ -322,7 +327,6 @@ export function createTracking({
   function clearSelectedVesselTrail() {
     state.trailAbort?.abort();
     state.trailAbort = null;
-    state.trailBackfillToken += 1;
     state.trailId = null;
     state.trailPositions = [];
     state.trailTimes = [];
@@ -350,7 +354,6 @@ export function createTracking({
     startSelectedVesselTrail,
     retimeSelectedVesselTrail,
     drawSelectedVesselTrail,
-    backfillVesselTrail,
     appendSelectedVesselTrailFix,
     clearSelectedVesselTrail,
     destroySelectedVesselTrail,

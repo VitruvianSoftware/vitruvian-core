@@ -67,6 +67,21 @@ function outsideNoteText(count) {
 }
 
 /**
+ * The cameras, catalog size and active camera a CCTV layer state holds. Reads
+ * `cameraIndex` first: `state.cameras` builds every camera's full state, which
+ * a large catalog cannot afford on each notification.
+ */
+function readCctvState(state) {
+  const cameras = state?.cameraIndex || state?.cameras || [];
+  return {
+    cameras,
+    catalogCount: Number.isFinite(state?.count) ? state.count : cameras.length,
+    activeId: state?.activeCameraId || '',
+    activeCamera: state?.activeCamera || null,
+  };
+}
+
+/**
  * The panel's buttons, CAL chip and meta line for a camera state, as the CCTV
  * panel view renders them. Pure: the picker, frame, source badge, calibration
  * readout and summary stay with the controls.
@@ -74,25 +89,23 @@ function outsideNoteText(count) {
  * @param {boolean} enabled Whether the layer is on.
  */
 export function presentCctvPanel(state, enabled) {
-  const cameras = state?.cameraIndex || state?.cameras || [];
-  const catalogCount = Number.isFinite(state?.count)
-    ? state.count
-    : cameras.length;
-  const activeId = state?.activeCameraId || '';
-  const activeCamera = state?.activeCamera || null;
-  // Tri-state (viewshed design §3b): off → on (wireframes) → viewshed
+  const { catalogCount, activeId, activeCamera } = readCctvState(state);
+  // Tri-state: off → on (wireframes) → viewshed
   // (color-coded volumes). The click handler cycles; this renders.
   const coverage = state?.coverageMode || (state?.showCoverage ? 'on' : 'off');
   const autoHop = !!state?.autoHop;
   const showProjection = state?.showProjection !== false;
-  // CAL badge (cctv-v2 design §3b, amended by LOCKED §9.2 — panel-only, no
-  // in-world tint): three states from cctv.js's deriveCalBadge. Unsaved live
-  // edits show EDITED over the persisted state (viewshed design §3e): SAVE
-  // CAL promotes to CALIBRATED, RESET CAL clears.
+  // CAL badge (panel-only, no in-world tint): three states from the layer's
+  // deriveCalBadge. Unsaved live edits show EDITED over the persisted state. SAVE CAL
+  // promotes to CALIBRATED and RESET CAL clears.
   const badge = activeCamera?.calBadge || null;
   const dirty = !!activeCamera?.calDirty;
   return {
     enabled,
+    activeCameraId: activeId,
+    hasLiveSnapshot: Boolean(activeCamera?.liveSnapshotUrl),
+    stillSuppressed:
+      enabled && Boolean(activeCamera?.sourceKind?.startsWith('quebec-')),
     navDisabled: !enabled || catalogCount === 0,
     focusDisabled: !enabled || catalogCount === 0 || !activeId,
     toggleDisabled: !enabled,
@@ -182,16 +195,10 @@ export function _renderCctvState(state) {
     this._calibrationEdit?.(false);
   }
   this._cctvState = state || null;
-  // The light index, not `state.cameras`: reading that builds every camera's
-  // full state, which a large catalog cannot afford on each notification.
-  const cameras = state?.cameraIndex || state?.cameras || [];
   // The picker lists what is in view; the catalog is every camera.
-  const catalogCount = Number.isFinite(state?.count)
-    ? state.count
-    : cameras.length;
+  const { cameras, catalogCount, activeId, activeCamera } =
+    readCctvState(state);
   const enabled = !!state?.enabled && !!this.actions.isEnabled();
-  const activeId = state?.activeCameraId || '';
-  const activeCamera = state?.activeCamera || null;
   const selectionRevision = Number(state?.activeCameraReselection);
   const reselected =
     this._lastQuebecSelectionRevision !== null &&
@@ -200,8 +207,8 @@ export function _renderCctvState(state) {
   this._lastQuebecSelectionRevision = Number.isFinite(selectionRevision)
     ? selectionRevision
     : null;
-  const isQuebecCamera =
-    enabled && activeCamera?.sourceKind?.startsWith('quebec-');
+  const view = presentCctvPanel(state, enabled);
+  const isQuebecCamera = view.stillSuppressed;
   this._quebecCctvOverlay?.setCamera(isQuebecCamera ? activeCamera : null, {
     reselected,
   });
@@ -305,10 +312,11 @@ export function _renderCctvState(state) {
     });
   }
 
-  this.store.publish(presentCctvPanel(state, enabled));
+  this.store.publish(view);
 
   const liveIntent =
     enabled && !!activeCamera?.isVideo && !activeCamera?.browserMediaUrl;
+  if (this.store.live !== liveIntent) this._clearCctvFrame();
   this.store.setLive(liveIntent);
   // A background tab, a collapsed panel or a closed phone sheet shows no
   // picture; the observers and visibilitychange render again on showing.
@@ -320,13 +328,13 @@ export function _renderCctvState(state) {
     tabShown &&
     !this._cctvPanel?.classList.contains('collapsed') &&
     (!phone || sheet === CAMERAS_SHEET);
-  // Context's camera card shows the same still.
+  // A Context preview can outlive CCTV's selection when the feed changes.
   const cardShown =
     tabShown &&
-    this.store.previewCards > 0 &&
+    this.store.previewCards.includes(activeId) &&
     (!phone || sheet === CONTEXT_SHEET);
   // Its bigger view is a popup over the map, shown on any phone sheet.
-  const popupShown = tabShown && this.store.previewPopups > 0;
+  const popupShown = tabShown && this.store.previewPopups.includes(activeId);
   if (this._cctvVideo) {
     const visible = liveIntent && panelShown;
     if (!visible || this._cctvVideoCameraId !== activeId) {
@@ -341,8 +349,10 @@ export function _renderCctvState(state) {
     }
   }
 
-  if (this._cctvFrame && !liveIntent) {
-    const nextSrc = enabled && !isQuebecCamera ? activeCamera?.frameUrl : null;
+  if (this._cctvFrame) {
+    const nextSrc = liveIntent
+      ? (cardShown || popupShown) && activeCamera.liveSnapshotUrl
+      : enabled && !isQuebecCamera && activeCamera?.frameUrl;
     const nextCameraId =
       enabled && !isQuebecCamera ? activeCamera?.id || '' : '';
     const cameraChanged = this._frame.cameraId !== nextCameraId;
@@ -356,13 +366,12 @@ export function _renderCctvState(state) {
       (panelShown || cardShown || popupShown) &&
       (cameraChanged || (!frameLoading && this._frame.currentSrc !== nextSrc))
     ) {
-      this._queueCctvFrame(nextSrc, nextCameraId, cameraChanged);
-    }
-    if (!nextSrc) {
+      this._queueCctvFrame(nextSrc, nextCameraId, cameraChanged, {
+        readTime: activeCamera?.framesCarryTime === true,
+      });
+    } else if (!nextSrc || (cameraChanged && this._frame.cameraId)) {
       this._clearCctvFrame();
     }
-  } else if (liveIntent) {
-    this._clearCctvFrame();
   }
 
   this._syncCctvSourceBadge(activeCamera, enabled);

@@ -22,6 +22,7 @@
 
 /** Tracking identity, entry, exit and contact navigation for the Cockpit controller. */
 import { t } from '../i18n/index.js';
+import { flushAllPanelContent } from './rail/panelContent.js';
 import { cameraOf } from '../render/rendererOf.js';
 import {
   formatHeadingReadout,
@@ -292,6 +293,9 @@ export function dispatchCockpitModeChanged(active, info = null) {
         )))
       ? info.layerId
       : null;
+  // Entering or leaving Cockpit shows panels by a class on the page: repaint
+  // what they owe before the layout passes this event starts measure them.
+  flushAllPanelContent();
   window.dispatchEvent(
     new CustomEvent('gev:cockpit-mode-changed', {
       detail: { active: active === true, subjectId, layerId },
@@ -668,7 +672,6 @@ export function enter({ kind = null } = {}) {
   this.active = true;
   // Cockpit animates the camera from preUpdate every frame — preUpdate only
   // runs on rendered frames, so idle mode would freeze the cockpit solid.
-  // (perf wave 2)
   this.services.holdContinuousRender('cockpit');
   stopFollowing(this.viewer);
   this.releaseCameraInput?.();

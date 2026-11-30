@@ -20,6 +20,8 @@
  * SOFTWARE.
  */
 
+import { EARTH_RADIUS_M } from '../../geoDistance.js';
+
 /**
  * Where a vessel is at world time `tMs` while the layer follows the world
  * clock: on its own fixes around the time when its record carries them
@@ -76,8 +78,6 @@ export function vesselPositionAt(record, tMs) {
 }
 
 const RAD = Math.PI / 180;
-/** The mean Earth radius (metres) a span's length is judged on. */
-const EARTH_RADIUS_M = 6371008.8;
 
 /**
  * The stretch of a vessel's track around world time `tMs`, as

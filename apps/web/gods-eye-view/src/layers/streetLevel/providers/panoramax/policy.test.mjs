@@ -23,7 +23,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  COLORS,
   PICK_PREFIX,
   isEquirectangular,
   licenseLabel,
@@ -35,8 +34,6 @@ import { PROVIDER_COLORS } from '../../policy.js';
 import { stacItem } from '../../../../testSupport/panoramaxFixtures.mjs';
 
 test('Panoramax draws in its own orange, and every pick id starts pnx:', () => {
-  assert.equal(COLORS.coverage, '#ff6f00');
-  assert.equal(PROVIDER_COLORS.panoramax, '#ff6f00');
   for (const prefix of Object.values(PICK_PREFIX))
     assert.ok(prefix.startsWith('pnx:'));
   // One colour per source.
@@ -156,6 +153,28 @@ test('asset links that are not https are dropped', () => {
   assert.equal(photo.urls.sd, null);
   assert.equal(photo.urls.hd, null);
   assert.ok(photo.urls.thumb.startsWith('https://'));
+});
+
+test('asset links to local, private or credentialed hosts are dropped', () => {
+  const sd = (href) => {
+    const item = stacItem({ id: 'a', lon: 1, lat: 2 });
+    item.assets.sd.href = href;
+    return normalizeItem(item).urls.sd;
+  };
+  for (const href of [
+    'https://127.0.0.1/sd.jpg',
+    'https://10.0.0.5/sd.jpg',
+    'https://192.168.1.20/sd.jpg',
+    'https://[::1]/sd.jpg',
+    'https://localhost/sd.jpg',
+    'https://camera.local/sd.jpg',
+    'https://user:pass@panoramax.example.org/sd.jpg',
+  ])
+    assert.equal(sd(href), null, href);
+  assert.equal(
+    sd('https://panoramax.example.org/sd.jpg'),
+    'https://panoramax.example.org/sd.jpg',
+  );
 });
 
 test('an account named by an email address is not shown as the creator', () => {

@@ -37,9 +37,6 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import standalone from './server/standalone/vite.config.js';
 
-// Preserve existing test and tooling imports while provider modules are split.
-export * from './server/providers/local.js';
-
 const CESIUM_TARGETS = [
   'Assets',
   'ThirdParty',

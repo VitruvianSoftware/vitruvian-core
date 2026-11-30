@@ -47,8 +47,17 @@ import {
   STEP_ANCHOR_RETRY_MS,
   STEP_ANCHOR_SLOW_RETRY_MS,
   STEP_ANCHOR_FAST_ATTEMPTS,
-  createApplicationDirectionsLayer,
-} from './directions.js';
+  createDirectionsLayer,
+} from '../layers/directions/index.js';
+import { createDirectionsSource } from '../layers/directions/source.js';
+import { createApplicationDirections } from '../app/layers/directions.js';
+import * as credits from './dataCredits.js';
+import * as render from '../renderGovernor.js';
+import * as sprites from './spriteOrder.js';
+import * as picking from './pickRegistry.js';
+import * as camera from '../cameraVerbs.js';
+import * as ground from './groundFloor.js';
+import * as input from './inputOwnership.js';
 import { GROUND_FLOOR_LIFT_M } from './groundFloor.js';
 import { isOwnedByOtherLayer, setClickCardHitTest } from './pickRegistry.js';
 import { fakeInput } from '../input/testDoubles.mjs';
@@ -77,7 +86,9 @@ import { LAYER_STATE_REGISTRY } from './layerState.js';
 import { SPRITE_LAYER_ORDER } from './spriteOrder.js';
 
 /** The instance under test; each ownership fixture builds a fresh one. */
-let directionsLayer = createApplicationDirectionsLayer();
+let directionsLayer = createApplicationDirections({
+  source: createDirectionsSource(),
+});
 
 const idle = {
   enabled: true,
@@ -141,8 +152,6 @@ test('layer module declares the manager contract, params, and row controls', () 
     'setParams',
     'getParams',
     'getRowControls',
-    'setRowControlsListener',
-    'attachDataManager',
   ]) {
     assert.equal(
       typeof directionsLayer[method],
@@ -150,6 +159,8 @@ test('layer module declares the manager contract, params, and row controls', () 
       `${method} is implemented`,
     );
   }
+  for (const removed of ['setRowControlsListener', 'attachDataManager'])
+    assert.equal(directionsLayer[removed], undefined, `${removed} is gone`);
   assert.deepEqual(directionsLayer.getParams(), {
     mode: DEFAULT_DIRECTIONS_MODE,
   });
@@ -470,13 +481,31 @@ test('a step selection can be requested and cleared through params', () => {
   assert.deepEqual(normalizeDirectionsParams({ step: 'two' }), { step: null });
 });
 
+const DIRECTIONS_SERVICES = Object.freeze({
+  credits,
+  render,
+  sprites,
+  picking,
+  camera,
+  ground,
+  input,
+});
+
+/** A Directions layer over the app's scene owners and the given overlay host. */
+function directionsWithOverlay(overlayHost) {
+  return createDirectionsLayer({
+    services: DIRECTIONS_SERVICES,
+    source: createDirectionsSource(),
+    overlayHost,
+  });
+}
+
 /**
  * Drive the live layer module with the overlay host stubbed out. No viewer is
  * needed for the arming paths: they are pure state plus the pointer claim.
  */
 function ownershipFixture(t) {
-  directionsLayer = createApplicationDirectionsLayer();
-  directionsLayer._setOverlayHostForTest({
+  directionsLayer = directionsWithOverlay({
     setEntries() {},
     setVisible() {},
     clearSource() {},
@@ -484,7 +513,6 @@ function ownershipFixture(t) {
   resetPointerOwnership();
   t.after(() => {
     directionsLayer.setParams({ clear: true });
-    directionsLayer._setOverlayHostForTest(null);
     resetPointerOwnership();
   });
 }
@@ -607,8 +635,11 @@ test('arming takes the pointer from another tool, which is told', (t) => {
 test('a newer tool taking the pointer disarms, as Escape would', (t) => {
   ownershipFixture(t);
   let told = 0;
-  directionsLayer.setRowControlsListener(() => (told += 1));
-  t.after(() => directionsLayer.setRowControlsListener(null));
+  const viewer = { isDestroyed: () => false, scene: { requestRender() {} } };
+  const { unbind } = bindFakeDraw(viewer);
+  t.after(unbind);
+  directionsLayer.init(viewer, { panel: { invalidate: () => (told += 1) } });
+  t.after(() => directionsLayer.destroy(viewer));
   directionsLayer.setParams({ arm: 'b' });
   told = 0;
   const releaseDraw = claimAs('draw');
@@ -989,8 +1020,7 @@ test('a placed endpoint draws its letter through the overlay, not as entity text
     visibility
       .filter(([source]) => source === DIRECTIONS_MARKER_OVERLAY_SOURCE_ID)
       .at(-1)?.[1];
-  directionsLayer = createApplicationDirectionsLayer();
-  directionsLayer._setOverlayHostForTest({
+  directionsLayer = directionsWithOverlay({
     setEntries: (source, entries) => published.push([source, entries]),
     setVisible: (source, visible) => visibility.push([source, visible]),
     clearSource: (source) => cleared.push(source),
@@ -1004,7 +1034,6 @@ test('a placed endpoint draws its letter through the overlay, not as entity text
   t.after(() => {
     unbind();
     directionsLayer.destroy(viewer);
-    directionsLayer._setOverlayHostForTest(null);
     resetPointerOwnership();
   });
   directionsLayer.init(viewer);

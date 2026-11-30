@@ -23,8 +23,11 @@
 /**
  * Phone shell for narrow viewports (≤720px). The globe stays full screen and a
  * bottom tab bar opens one sheet at a time; each sheet shows existing panels,
- * which stay where they are in the rails and dock while CSS presents them
- * (styles/mobile-shell.css). Desktop never sees the class or the sheet state.
+ * which stay where they are in the rails while CSS presents them
+ * (styles/mobile-shell.css). The command dock is the desktop one, above the
+ * tab bar; while a keyboard is on screen the shell reports the height it
+ * covers (--mobile-keyboard-inset), so the dock rises above it. Desktop never
+ * sees the class or the sheet state.
  *
  * Sheets borrow panels: the panels a sheet expands are put back exactly as
  * they were when the sheets close, and nothing a sheet does is persisted or
@@ -45,6 +48,7 @@ import {
   MOBILE_SHEET_ATTR,
   MOBILE_SHEET_PANELS,
 } from './mobileSheets.js';
+import { flushPanelContent } from './rail/panelContent.js';
 
 export {
   MOBILE_SHELL_CLASS,
@@ -54,6 +58,8 @@ export {
 } from './mobileSheets.js';
 
 export const MOBILE_SHELL_MEDIA_QUERY = '(max-width: 720px)';
+/** On the page root while a phone keyboard covers part of the screen. */
+const KEYBOARD_OPEN_CLASS = 'mobile-keyboard-open';
 export const MOBILE_TABS = Object.freeze([
   Object.freeze({ sheet: 'layers', label: msg('Layers'), icon: 'layers' }),
   Object.freeze({ sheet: 'cameras', label: msg('Cameras'), icon: 'videocam' }),
@@ -63,7 +69,6 @@ export const MOBILE_TABS = Object.freeze([
     label: msg('Space Missions'),
     icon: 'rocket_launch',
   }),
-  Object.freeze({ sheet: 'search', label: msg('Search'), icon: 'search' }),
   Object.freeze({ sheet: 'more', label: msg('More'), icon: 'more_horiz' }),
 ]);
 
@@ -76,7 +81,7 @@ const SHEET_BLOCKING_CLASSES = Object.freeze(
   EXCLUSIVE_SURFACE_CLASSES.filter((name) => name !== 'scene-playback-mode'),
 );
 
-/** Every panel any sheet borrows; the dock trays close each other. */
+/** Every panel any sheet borrows. */
 const BORROWED_PANELS = Object.freeze([
   ...new Set(Object.values(MOBILE_SHEET_PANELS).flat()),
 ]);
@@ -126,6 +131,8 @@ function currentSheetOf(body) {
  * @param {(callback: () => void) => void} [input.afterPublish] Runs a callback
  *   once a publish has rendered, so focus returns to a tab whose state is
  *   already current.
+ * @param {VisualViewport} [input.visualViewport] What the page shows of the
+ *   layout viewport; the part a keyboard covers is the rest.
  * @returns {{ destroy: () => void, setSheet: (sheet: string|null) => void, getSheet: () => string|null, sharedCollapsed: (panelId: string) => boolean|undefined }}
  */
 export function initMobileShell({
@@ -139,6 +146,7 @@ export function initMobileShell({
   onSheetsClosed = () => {},
   publish = () => {},
   afterPublish = (callback) => callback(),
+  visualViewport = globalThis.visualViewport,
 } = {}) {
   const body = documentRef.body;
   const viewport = documentRef.querySelector('meta[name="viewport"]');
@@ -152,7 +160,6 @@ export function initMobileShell({
   const rails = ['left-panel-stack', 'right-context-rail']
     .map(element)
     .filter(Boolean);
-  const dock = element('command-dock');
   const missionsPanel = element('space-missions-panel');
   const shown = (node) =>
     node && globalThis.getComputedStyle?.(node).display !== 'none';
@@ -174,8 +181,7 @@ export function initMobileShell({
     body.style.setProperty(name, value);
   };
 
-  // The dock (Presets, Search) sits on top of whichever rail is the sheet,
-  // and the required map attribution sits above everything the sheet covers.
+  // The required map attribution sits above everything the sheet covers.
   const measureSheet = () => {
     if (!body.classList.contains(MOBILE_SHELL_CLASS)) return;
     const height = Math.max(
@@ -188,12 +194,46 @@ export function initMobileShell({
     const viewportHeight = globalThis.innerHeight || 0;
     const cover = Math.max(
       0,
-      ...[...rails, currentSheetOf(body) ? dock : null]
+      ...rails
         .filter(shown)
         .map((node) => viewportHeight - node.getBoundingClientRect().top),
     );
     writeVar('--mobile-sheet-cover', `${Math.round(cover)}px`);
   };
+
+  // A phone keyboard covers the bottom of the layout viewport, where the dock
+  // is: while a field has focus, the part the visual viewport leaves out
+  // below it is the keyboard's.
+  const editing = () =>
+    documentRef.activeElement?.matches?.(
+      'input, textarea, [contenteditable]:not([contenteditable="false"])',
+    ) ?? false;
+  const measureKeyboard = () => {
+    if (!body.classList.contains(MOBILE_SHELL_CLASS)) return;
+    const covered =
+      visualViewport && editing()
+        ? (globalThis.innerHeight || 0) -
+          visualViewport.height -
+          visualViewport.offsetTop
+        : 0;
+    const inset = Math.max(0, Math.round(covered));
+    writeVar('--mobile-keyboard-inset', `${inset}px`);
+    // With a keyboard up the dock and its results take the screen above it;
+    // the top corner buttons step aside (mobile-shell.css).
+    if (inset > 0) body.classList.add(KEYBOARD_OPEN_CLASS);
+    else body.classList.remove(KEYBOARD_OPEN_CLASS);
+  };
+  const clearKeyboard = () => {
+    written.delete('--mobile-keyboard-inset');
+    body.style.removeProperty('--mobile-keyboard-inset');
+    body.classList.remove(KEYBOARD_OPEN_CLASS);
+  };
+  if (visualViewport) {
+    listen(visualViewport, 'resize', measureKeyboard);
+    listen(visualViewport, 'scroll', measureKeyboard);
+  }
+  listen(documentRef, 'focusin', measureKeyboard);
+  listen(documentRef, 'focusout', () => requestFrame?.(measureKeyboard));
 
   const resize =
     typeof ResizeObserverImpl === 'function'
@@ -244,9 +284,19 @@ export function initMobileShell({
     measureSheet();
   };
 
+  /**
+   * Repaint what every panel in the sheet's rail owes. The sheet shows more
+   * than the panels it expands (Utilities under Layers; Weather, News and
+   * Recent Imagery under Context), and repainting a panel it hides costs one
+   * paint of owed content.
+   */
+  const revealSheetContent = (sheet) => {
+    const rail = element(MOBILE_SHEET_PANELS[sheet][0])?.parentElement;
+    for (const panel of rail?.children ?? []) flushPanelContent(panel);
+  };
+
   /** The first visible control of the sheet's first panel, for focus on open. */
   const sheetFocusTarget = (sheet) => {
-    if (sheet === 'search') return element('location-search');
     const panel = element(MOBILE_SHEET_PANELS[sheet][0]);
     const controls =
       panel?.querySelectorAll?.(
@@ -276,9 +326,12 @@ export function initMobileShell({
       borrowed = { before: panelStates(), applied: panelStates() };
       returnFocus = documentRef.activeElement ?? null;
     } else {
-      if (previous === 'search') element('location-search')?.blur?.();
       restoreBorrowed();
     }
+    // A sheet shows panels of its rail that may already be expanded, so
+    // nothing presents them open: repaint what they owe before the sheet is
+    // measured or its focus target read.
+    if (sheet) revealSheetContent(sheet);
     present(sheet);
     if (!sheet) {
       borrowed = null;
@@ -327,16 +380,17 @@ export function initMobileShell({
           'content',
           `${viewportContent || ''}, viewport-fit=cover`,
         );
-      for (const node of [...rails, dock].filter(Boolean))
-        resize?.observe(node);
+      for (const node of rails) resize?.observe(node);
       publishChrome();
       measureSheet();
+      measureKeyboard();
     } else {
       // Crossing to desktop closes the sheet, which puts its panels back.
       setSheet(null);
       body.classList.remove(MOBILE_SHELL_CLASS);
       present(null);
       resize?.disconnect();
+      clearKeyboard();
       if (viewport && viewportContent !== null)
         viewport.setAttribute('content', viewportContent);
     }
@@ -351,10 +405,6 @@ export function initMobileShell({
   if (media?.addEventListener) {
     media.addEventListener('change', onChange);
     removers.push(() => media.removeEventListener('change', onChange));
-  } else if (media?.addListener) {
-    // Safari before 14 only offers the legacy listener API.
-    media.addListener(onChange);
-    removers.push(() => media.removeListener(onChange));
   }
 
   listen(documentRef, 'click', (event) => {
@@ -375,16 +425,12 @@ export function initMobileShell({
   // top is intentional. Pointer capture/touch-action:none would also seize
   // ordinary vertical scrolling inside the borrowed panels.
   const sheetRoot = (target, sheet) => {
-    const roots =
-      sheet === 'layers'
-        ? [element('left-panel-stack')]
-        : sheet === 'search'
-          ? [dock]
-          : sheet === 'more'
-            ? // Visual lives in the left stack; the dock holds the presets.
-              [element('left-panel-stack'), dock]
-            : [element('right-context-rail')];
-    return roots.find((root) => root?.contains(target));
+    // Visual lives in the left stack, as Layers does.
+    const root =
+      sheet === 'layers' || sheet === 'more'
+        ? element('left-panel-stack')
+        : element('right-context-rail');
+    return root?.contains(target) ? root : undefined;
   };
   const scrolled = (target, root) => {
     for (let node = target; node; node = node.parentElement) {
@@ -540,6 +586,7 @@ export function initMobileShell({
       body.removeAttribute(MOBILE_SHEET_ATTR);
       body.style.removeProperty('--mobile-sheet-height');
       body.style.removeProperty('--mobile-sheet-cover');
+      clearKeyboard();
       if (viewport && viewportContent !== null)
         viewport.setAttribute('content', viewportContent);
       publish(null);

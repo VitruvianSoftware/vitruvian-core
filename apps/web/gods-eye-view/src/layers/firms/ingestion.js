@@ -42,7 +42,7 @@ export function createIngestion({
   /** Replace a validated snapshot while preserving source freshness and selection identity. */
 
   async function loadHeatmap() {
-    if (!layerState._cells || !layerState._enabled) return;
+    if (!layerState._initialized || !layerState._enabled) return;
     layerState.request?.abort();
     const request = new AbortController();
     layerState.request = request;
@@ -97,7 +97,7 @@ export function createIngestion({
       }
       components.rendering.renderCurrentLod(true);
       if (reselected) components.selection.selectFire(reselected, false);
-      layerState._rowControlsListener?.();
+      layerState._panel?.invalidate();
     } catch (error) {
       if (
         request.signal.aborted ||

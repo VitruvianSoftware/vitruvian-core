@@ -8,7 +8,7 @@
 # files upstream does not have. See upstream/README.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	1f105a68afeb9ef633b0ce25259f2af61420ce08	tree	24b73665fd87bcb34fa0b2c18d3259263f87e691
+# base	6d4230ff04d8e0c28d47a152dcdbf09d16268f84	tree	5816a93683c0270173f87ac74703c1f3ae5f588a
 # path	change	why
 .dockerignore	modified	Legacy local-context filter (superseded for repo-root builds by Dockerfile.dockerignore). Upstream ships its own for its dev container; this copy keeps the monorepo's.
 BUILD.bazel	added	Bazel targets. Named BUILD.bazel because a file named BUILD collides with upstream's build/ directory on case-insensitive file systems.
@@ -39,12 +39,12 @@ tools/streetview-headings.mjs	deleted	Superseded by the native Rust port in `scr
 tools/streetview-panorama.mjs	deleted	Superseded by the native Rust port in `scripts/src/streetview_panorama.rs` (`//apps/web/gods-eye-view:streetview_panorama`).
 tools/README.md	modified	The four imagery tools above are Rust programs here: their sections run them with `bazel run //apps/web/gods-eye-view:<tool> --` and say where `.env`, `--outdir` and `--input` resolve.
 docs/CURRENT-STATE.md	modified	Its Tooling Snapshot names the Rust targets of the four imagery tools, whose tools/*.mjs are not in this copy.
-src/googleServerKey.test.mjs	modified	Drops the case for tools/streetview-headings.mjs's key loader, which is not in this copy; the same cases run against the Rust port in `streetview_headings::tests` (`//apps/web/gods-eye-view:scripts_test`).
+src/tooling/googleServerKey.test.mjs	modified	Drops the case for tools/streetview-headings.mjs's key loader, which is not in this copy; the same cases run against the Rust port in `streetview_headings::tests` (`//apps/web/gods-eye-view:scripts_test`).
 src/camera.test.mjs	added	Pins HOME_VIEW and HOME_START_VIEW, the landing view src/camera.js adds.
-src/devCctv.test.mjs	modified	Skips legacy bash launcher tests once `scripts/dev-cctv.sh` and `scripts/dev-fresh.sh` are superseded by `//apps/web/gods-eye-view:scripts_test`.
-src/devFreshDotenv.test.mjs	modified	Skips legacy `scripts/dev-fresh.sh` source checks once `dev-fresh.sh` is superseded by `//apps/web/gods-eye-view:scripts_test`, while keeping the `read-dotenv-value.mjs` tests active.
-src/toolProjectRoot.test.mjs	modified	Skips the legacy `scripts/dev-fresh.sh` launcher subtest once `dev-fresh.sh` is superseded by `//apps/web/gods-eye-view:scripts_test`.
-src/tooling/panelStorageDocs.test.mjs	modified	Drops `scripts/dev-fresh.sh` from `DOCUMENTED_KEYS` once `dev-fresh.sh` is superseded by `scripts/src/dev_helpers.rs`.
+src/tooling/devCctv.test.mjs	modified	Skips legacy bash launcher tests once `scripts/dev-cctv.sh` and `scripts/dev-fresh.sh` are superseded by `//apps/web/gods-eye-view:scripts_test`.
+src/tooling/devFreshDotenv.test.mjs	modified	Skips legacy `scripts/dev-fresh.sh` source checks once `dev-fresh.sh` is superseded by `//apps/web/gods-eye-view:scripts_test`, while keeping the `read-dotenv-value.mjs` tests active.
+src/tooling/toolProjectRoot.test.mjs	modified	Skips the legacy `scripts/dev-fresh.sh` launcher subtest once `dev-fresh.sh` is superseded by `//apps/web/gods-eye-view:scripts_test`.
+src/tooling/panelStorageDocs.test.mjs	modified	Drops `scripts/dev-fresh.sh`, its only entry, from `DOCUMENTED_KEYS`: the script is not in this copy, and its Rust port (`scripts/src/dev_helpers.rs`) prints no storage key; the version-declaration checks still run.
 tests/e2e/	added	The monorepo's end-to-end suite against the production server.
 tests/e2e/src/	added	Native Rust port of the E2E test suite (262 tests across 5 tiers: feature, boundary, combination, scenario, adversarial). Runs hermetically in the Bazel sandbox in milliseconds without spawning python3, node, or bash subprocesses.
 tests/server/	added	:server_test, which boots server.mjs from the Dockerfile's runtime layout and checks it serves every route upstream mounts for `vite preview`, none of the dev-only ones, and the same-site gate on the paid ones.
@@ -63,10 +63,9 @@ src/tools/places.test.mjs	modified	The stalled lookups hold a timer, so node doe
 vite.config.js	modified	Replaces vite-plugin-cesium's asset copy with a dereferencing one, because the rules_js fs patches reject its walk over pnpm's symlinks and the bundle shipped without dist/cesium; materializes index.html in place during Bazel builds so Rolldown's native canonicalize stays inside darwin-sandbox.
 src/data/infrastructure.test.mjs	modified	Asserts the consumer build stays in src/data and src/sources rather than an exact module list: Vite 8, at the monorepo's one version, chunks the build differently from upstream's Vite 6 (#3601).
 scripts/i18n.mjs	modified	The Bazel test sandbox has no .git, so `git ls-files` fails and the i18n catalog tests could not list the sources; it falls back to walking the tree for the same pathspecs.
-src/dockerLauncher.test.mjs	modified	Expects this copy's Dockerfile, whose entry point is the production server (server.mjs), not upstream's dev launcher.
-src/geminiServer.test.mjs	modified	Vite 8, at the monorepo's one version, words its refusal 'This host ("x") is not allowed'; the match accepts both wordings.
-src/data/cctvWsdotSource.test.mjs	modified	Node 22 (this copy's image and Bazel toolchain) decodes windows-1252 as Latin-1, leaving the feed's 0x96 a control character; Node 24 gives the en dash. The expected title follows the runtime's decoder.
-src/data/cctvVegvesen.test.mjs	modified	The hanging fetch holds a timer until its abort: AbortSignal.timeout's timer is unref'd, so under Bazel node exits before the deadline fires.
+src/tooling/dockerLauncher.test.mjs	modified	Expects this copy's Dockerfile, whose entry point is the production server (server.mjs), not upstream's dev launcher.
+server/providers/gemini/geminiServer.test.mjs	modified	Vite 8, at the monorepo's one version, words its refusal 'This host ("x") is not allowed'; the match accepts both wordings.
+server/providers/cctv/vegvesen.test.mjs	modified	The hanging fetch holds a timer until its abort: AbortSignal.timeout's timer is unref'd, so under Bazel node exits before the deadline fires.
 src/render/cesium/starrySky.js	modified	STARRY_SKY_CESIUM_VERSION names the cesium release the repository resolves (package.json pins it at the monorepo version), so it follows that version, not upstream's.
 src/render/cesium/screenModulation.js	modified	SCREEN_MODULATION_CESIUM_VERSION names the cesium release the repository resolves (package.json pins it at the monorepo version), so it follows that version, not upstream's. Its GPU revalidation at that version is still owed.
 src/tooling/viteBuild.test.mjs	modified	Vite 8, at the monorepo's one version, refuses a disallowed Host before any plugin middleware runs, so that refusal carries no API headers; the test checks only its status.
@@ -78,7 +77,6 @@ src/sentry.ts	added	TypeScript re-exports and interface for client-side Sentry.
 src/main.js	modified	Initializes client-side Sentry error monitoring and captures startup failures.
 src/ui/styles/provider-settings.css	modified	Adds styles for key-setup-sentry-test diagnostic button.
 src/ui/views/ProviderSettingsView.vue	modified	Adds Sentry diagnostic test button to trigger client and server exceptions.
-src/ui/kit/missionsRadioControls.test.mjs	modified	Counts five UiButtons in ProviderSettingsView.vue, not four: the Sentry test button that view adds here is a UiButton.
 README.md	modified	Monorepo README contract (#4586): the generated Interface/Invariants/Side Effects/Verification sections every component README carries here. Upstream has none. Its Node line names Node 26, the repository's one Node version (#5569).
 CONTRIBUTING.md	modified	Its setup section names Node 26 (26.13.1), the repository's one Node version (.nvmrc) that package.json's engines field requires here since #5569, where upstream still allows Node 24.
 pinokio/README.md	added	Monorepo README contract (#4586): the generated Interface/Invariants/Side Effects/Verification sections every component README carries here. Upstream has none.
@@ -209,3 +207,8 @@ docs/media/site/sdr.webp	deleted	Upstream force-adds it past its own `site/` ign
 docs/media/site/transit.webp	deleted	Upstream force-adds it past its own `site/` ignore rule, which the commit target cannot do; a marketing image that nothing here builds from.
 docs/media/site/voice.webp	deleted	Upstream force-adds it past its own `site/` ignore rule, which the commit target cannot do; a marketing image that nothing here builds from.
 docs/media/site/weather.webp	deleted	Upstream force-adds it past its own `site/` ignore rule, which the commit target cannot do; a marketing image that nothing here builds from.
+server/providers/airQualityField.test.mjs	modified	Serves a dereferenced copy of the fixture folder: Bazel's runfiles are symlinks out of it, which the field's realpath check refuses as outside_folder.
+server/providers/airQualityFieldBom.test.mjs	modified	Copies the fixture with dereference: Bazel's runfiles are symlinks into a read-only tree, so a plain copy keeps symlinks that the test's writes fail on (EROFS) and the realpath check refuses.
+server/providers/airQualityFieldRevalidation.test.mjs	modified	Copies the fixture with dereference: Bazel's runfiles are symlinks into a read-only tree, so a plain copy keeps symlinks that the test's writes fail on (EROFS) and the realpath check refuses.
+server/providers/airQualityFieldRunSwitch.test.mjs	modified	Copies the fixture with dereference: Bazel's runfiles are symlinks into a read-only tree, so a plain copy keeps symlinks that the test's writes fail on (EROFS) and the realpath check refuses.
+src/layers/localAdsb/proxyRetry.test.mjs	modified	settle waits for the step's condition before its six event-loop turns: the proxy reads its disk cache before the first fetch, and under a loaded Bazel sandbox that I/O outlasts six turns.

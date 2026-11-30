@@ -63,6 +63,7 @@ export class RecordingControls {
       'recording-mode',
       this._recordingMode && hidePanels,
     );
+    this.hud?.setRecording?.(this._recordingMode);
 
     this._publishSafeFrame(this._recordingMode ? (safeFrame ?? '16:9') : null);
 

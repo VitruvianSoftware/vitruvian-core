@@ -59,7 +59,6 @@ for (const [west, east, centre] of [
           clearUnavailableRetry() {},
           scheduleUnavailableRetry() {},
         },
-        model: { installationWithinViewport: () => true },
         rendering: { renderRecords() {}, warmInstallationFloors() {} },
       },
     });

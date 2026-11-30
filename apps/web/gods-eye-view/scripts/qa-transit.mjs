@@ -184,7 +184,7 @@ async function sampleScreen(page) {
   return page.evaluate(() => {
     const app = window.__godsEyeView;
     const layer = app.dataManager.layers.get('transit').module;
-    const state = layer._transitStateForTest();
+    const state = layer.testing._transitStateForTest();
     const scene = app.viewer.scene;
     const canvas = scene.canvas;
     // The app exposes no `window.Cesium`, so the projection is done here in
@@ -228,7 +228,7 @@ async function sampleVisible(page) {
   return page.evaluate(() => {
     const app = window.__godsEyeView;
     const layer = app.dataManager.layers.get('transit').module;
-    const state = layer._transitStateForTest();
+    const state = layer.testing._transitStateForTest();
     const Cartographic = app.viewer.camera.positionCartographic.constructor;
     return [...state._vehicles.values()]
       .filter((entry) => entry.marker && entry.marker.show !== false)
@@ -361,9 +361,9 @@ try {
   await page.evaluate(() => {
     window.__gevTransitCards = new Map();
     const layer = window.__godsEyeView.dataManager.layers.get('transit').module;
-    const state = layer._transitStateForTest();
+    const state = layer.testing._transitStateForTest();
     const host = state.DEFAULT_OVERLAY_HOST;
-    layer._setTransitOverlayHostForTest({
+    layer.testing._setTransitOverlayHostForTest({
       setEntries(sourceId, entries, options) {
         for (const entry of entries || []) {
           window.__gevTransitCards.set(entry.id, {
@@ -425,7 +425,7 @@ try {
           [
             ...window.__godsEyeView.dataManager.layers
               .get('transit')
-              .module._transitStateForTest()
+              .module.testing._transitStateForTest()
               ._vehicles.keys(),
           ].some((key) => key.startsWith(`${feedId}:`)),
         { timeout: 90_000 },
@@ -449,9 +449,9 @@ try {
       const layer =
         window.__godsEyeView.dataManager.layers.get('transit').module;
       return {
-        count: [...layer._transitStateForTest()._vehicles.keys()].filter(
-          (key) => key.startsWith(`${feedId}:`),
-        ).length,
+        count: [
+          ...layer.testing._transitStateForTest()._vehicles.keys(),
+        ].filter((key) => key.startsWith(`${feedId}:`)).length,
         stats: layer.getStats(),
       };
     }, city.feedId);
@@ -473,7 +473,7 @@ try {
       const Cartographic = camera.positionCartographic.constructor;
       const state = app.dataManager.layers
         .get('transit')
-        .module._transitStateForTest();
+        .module.testing._transitStateForTest();
       let best = null;
       for (const entry of state._vehicles.values()) {
         if (!entry.key.startsWith(`${c.feedId}:`)) continue;
@@ -508,7 +508,7 @@ try {
     const first = await page.evaluate(() => {
       const app = window.__godsEyeView;
       const layer = app.dataManager.layers.get('transit').module;
-      const state = layer._transitStateForTest();
+      const state = layer.testing._transitStateForTest();
       const Cartographic = app.viewer.camera.positionCartographic.constructor;
       return {
         count: state._vehicles.size,
@@ -543,7 +543,7 @@ try {
         const app = window.__godsEyeView;
         const state = app.dataManager.layers
           .get('transit')
-          .module._transitStateForTest();
+          .module.testing._transitStateForTest();
         const scene = app.viewer.scene;
         const seen = [];
         for (const entry of state._vehicles.values()) {
@@ -573,7 +573,7 @@ try {
         const app = window.__godsEyeView;
         const key = app.dataManager.layers
           .get('transit')
-          .module._transitStateForTest()._selectedKey;
+          .module.testing._transitStateForTest()._selectedKey;
         if (!key) return null;
         // A selected key is bookkeeping. The claim is that the user SEES a
         // card, and these cards are painted onto the shared overlay CANVAS
@@ -648,7 +648,7 @@ try {
     const sprites = await page.evaluate(() => {
       const state = window.__godsEyeView.dataManager.layers
         .get('transit')
-        .module._transitStateForTest();
+        .module.testing._transitStateForTest();
       const images = new Map();
       for (const entry of state._vehicles.values()) {
         if (!entry.marker?.show) continue;
@@ -731,7 +731,7 @@ try {
         const styling = await page.evaluate(() =>
           window.__godsEyeView.dataManager.layers
             .get('transit')
-            .module._transitStylingForTest(),
+            .module.testing._transitStylingForTest(),
         );
         const rendered = await sampleRendered(page);
         await shot(
@@ -802,7 +802,7 @@ try {
           const picked = await page.evaluate((key) => {
             const state = window.__godsEyeView.dataManager.layers
               .get('transit')
-              .module._transitStateForTest();
+              .module.testing._transitStateForTest();
             return {
               selected: state._selectedKey === key,
               pickOwner: state._lastPickForTest,
@@ -836,10 +836,10 @@ try {
         const underFlir = await page.evaluate((key) => {
           const layer =
             window.__godsEyeView.dataManager.layers.get('transit').module;
-          const state = layer._transitStateForTest();
+          const state = layer.testing._transitStateForTest();
           const scene = window.__godsEyeView.viewer.scene;
           // The billboard the draw port drew for it, and the set drawing it.
-          const setIds = layer._transitSetIdsForTest();
+          const setIds = layer.testing._transitSetIdsForTest();
           let billboard = null,
             setId = null;
           for (let i = 0; !billboard && i < scene.primitives.length; i++) {
@@ -851,7 +851,9 @@ try {
                 setId = host.drawSetId;
               }
           }
-          const set = layer._transitPartsForTest().rendering.setNameOf(setId);
+          const set = layer.testing
+            ._transitPartsForTest()
+            .rendering.setNameOf(setId);
           return {
             selected: state._selectedKey === key,
             color: billboard?.color.toCssColorString(),
@@ -923,7 +925,7 @@ try {
       (city) =>
         window.__godsEyeView.dataManager.layers
           .get('transit')
-          .module._loadTransitFleetForTest(16, city, 25),
+          .module.testing._loadTransitFleetForTest(16, city, 25),
       city,
     );
     await wait(1000);
@@ -932,7 +934,7 @@ try {
     const second = await page.evaluate(() => {
       const app = window.__godsEyeView;
       const layer = app.dataManager.layers.get('transit').module;
-      const state = layer._transitStateForTest();
+      const state = layer.testing._transitStateForTest();
       const Cartographic = app.viewer.camera.positionCartographic.constructor;
       return {
         count: state._vehicles.size,
@@ -1147,7 +1149,7 @@ try {
           () =>
             !window.__godsEyeView.dataManager.layers
               .get('transit')
-              .module._transitPartsForTest()
+              .module.testing._transitPartsForTest()
               .trails.requestDiagnostics().pending,
           { timeout: 20000 },
         );
@@ -1156,8 +1158,10 @@ try {
           ({ key, oldest }) => {
             const layer =
               window.__godsEyeView.dataManager.layers.get('transit').module;
-            const entry = layer._transitStateForTest()._vehicles.get(key),
-              parts = layer._transitPartsForTest();
+            const entry = layer.testing
+                ._transitStateForTest()
+                ._vehicles.get(key),
+              parts = layer.testing._transitPartsForTest();
             if (!entry) return { gone: true };
             const segments = entry.trailSegments?.length || 0;
             const renderErrors = window.__transitRenderErrors || [];
@@ -1229,7 +1233,7 @@ try {
     await page.evaluate(() => {
       window.__godsEyeView.dataManager.layers
         .get('transit')
-        .module._setTransitFixtureFloorsForTest(
+        .module.testing._setTransitFixtureFloorsForTest(
           ['straight', 'corner', 'stop', 'gap', 'late', 'dup'].map(
             (id) => `mbta:sim-${id}`,
           ),
@@ -1350,7 +1354,7 @@ try {
       () => {
         const state = window.__godsEyeView.dataManager.layers
           .get('transit')
-          .module._transitStateForTest();
+          .module.testing._transitStateForTest();
         return state._vehicles.has('mbta:sim-straight');
       },
       { timeout: 60_000 },
@@ -1359,7 +1363,7 @@ try {
       page.evaluate(() => {
         const state = window.__godsEyeView.dataManager.layers
           .get('transit')
-          .module._transitStateForTest();
+          .module.testing._transitStateForTest();
         const now = Date.now();
         return ['straight', 'corner', 'stop', 'gap', 'late', 'dup']
           .map((k) => {
@@ -1377,7 +1381,7 @@ try {
         new Promise((resolve) => {
           const app = window.__godsEyeView;
           const layer = app.dataManager.layers.get('transit').module;
-          const state = layer._transitStateForTest();
+          const state = layer.testing._transitStateForTest();
           const Cartographic =
             app.viewer.camera.positionCartographic.constructor;
           const keys = [
@@ -1584,7 +1588,7 @@ try {
         camera = app.viewer.camera;
       const entry = app.dataManager.layers
         .get('transit')
-        .module._transitStateForTest()
+        .module.testing._transitStateForTest()
         ._vehicles.get('mbta:sim-straight');
       if (!entry) return;
       const C = camera.positionCartographic.constructor;
@@ -1600,7 +1604,7 @@ try {
     const target = await page.evaluate(() => {
       const app = window.__godsEyeView;
       const layer = app.dataManager.layers.get('transit').module;
-      const state = layer._transitStateForTest();
+      const state = layer.testing._transitStateForTest();
       const entry = state._vehicles.get('mbta:sim-straight');
       if (!entry?.marker?.show) return null;
       const scene = app.viewer.scene;
@@ -1649,7 +1653,7 @@ try {
           const overlay = await import('/src/overlays/worldOverlay.js');
           const app = window.__godsEyeView;
           const layer = app.dataManager.layers.get('transit').module;
-          const state = layer._transitStateForTest();
+          const state = layer.testing._transitStateForTest();
           if (state._selectedKey !== key)
             return {
               selected: false,
@@ -1712,7 +1716,9 @@ try {
                   moving: state._moving.has(entry) ? 1 : 0,
                 });
               }
-              const trail = layer._transitPartsForTest().trails.diagnostics();
+              const trail = layer.testing
+                ._transitPartsForTest()
+                .trails.diagnostics();
               if (trail && entry?.marker) {
                 if (
                   previousTrail &&
@@ -1813,7 +1819,7 @@ try {
     await page.evaluate(() =>
       window.__godsEyeView.dataManager.layers
         .get('transit')
-        .module._setTransitFixtureFloorsForTest([], null),
+        .module.testing._setTransitFixtureFloorsForTest([], null),
     );
     page.off('request', onRequest);
     await page.setRequestInterception(false);
@@ -1822,7 +1828,7 @@ try {
         () => {
           const state = window.__godsEyeView.dataManager.layers
             .get('transit')
-            .module._transitStateForTest();
+            .module.testing._transitStateForTest();
           return !state._vehicles.has('mbta:sim-straight');
         },
         { timeout: 60_000 },
@@ -1831,7 +1837,7 @@ try {
     const afterRemoval = await page.evaluate(() => {
       const state = window.__godsEyeView.dataManager.layers
         .get('transit')
-        .module._transitStateForTest();
+        .module.testing._transitStateForTest();
       return {
         gone: !state._vehicles.has('mbta:sim-straight'),
         selected: state._selectedKey,
@@ -1889,7 +1895,7 @@ try {
   const markerSets = await page.evaluate(() =>
     window.__godsEyeView.dataManager.layers
       .get('transit')
-      .module._transitSetIdsForTest(),
+      .module.testing._transitSetIdsForTest(),
   );
   await page.click(`${row} .data-toggle-btn`);
   await page.waitForFunction(
@@ -1899,7 +1905,7 @@ try {
   const afterDisable = transitRequests.length;
   const teardown = await page.evaluate((setIds) => {
     const layer = window.__godsEyeView.dataManager.layers.get('transit').module;
-    const state = layer._transitStateForTest();
+    const state = layer.testing._transitStateForTest();
     return {
       vehicles: state._vehicles.size,
       // Billboards still drawn in the sets drawn while on.
@@ -1921,8 +1927,9 @@ try {
         state._floorTimer,
         state._cameraDebounceTimer,
       ],
-      trailPending: layer._transitPartsForTest().trails.requestDiagnostics()
-        .pending,
+      trailPending: layer.testing
+        ._transitPartsForTest()
+        .trails.requestDiagnostics().pending,
       shown: state._markersShown ?? null,
       inFlight: state._inFlight.size,
       activeFeeds: state._activeFeeds.size,

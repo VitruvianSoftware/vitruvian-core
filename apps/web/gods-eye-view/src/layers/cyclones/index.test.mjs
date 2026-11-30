@@ -162,8 +162,7 @@ test('map selection yields to pointer owners and owns only its enabled handler',
   };
   bindFakeCesiumCamera(viewer);
   recordHandlers(viewer, handlers);
-  layer.init(viewer);
-  layer.setRowControlsListener(() => notices++);
+  layer.init(viewer, { panel: { invalidate: () => notices++ } });
   assert.equal(handlers.length, 0, 'disabled module installs no handler');
   layer.enable();
   layer.enable();
@@ -381,10 +380,7 @@ function harness(
     destroy() {
       destroyed++;
     },
-    getDiagnostics: () => ({
-      entities: applied.at(-1)?.storms.length || 0,
-      timerActive: false,
-    }),
+    getDiagnostics: () => ({ items: applied.at(-1)?.storms.length || 0 }),
   };
   const layer = createCyclonesLayer({
     feed,
@@ -924,7 +920,6 @@ test('advisory selection uses accessible row descriptors and shared camera hando
   assert.equal(h.navigation.length, 4);
   assert.equal(h.opened.length, 1);
   assert.equal(h.layer.getStats().count, 0);
-  assert.equal(h.layer.getDiagnostics().timerActive, false);
   h.layer.destroy();
   assert.equal(h.destroyed, 1);
 });
