@@ -511,6 +511,27 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(fake.sleeps == 3, "it ended at the stop, not at the time limit")
     }
 
+    /// A supervisor seen running in this wait goes away without writing a
+    /// reason (a crash), and the status file still holds an `idle` stop from
+    /// ten minutes before the wait began. That old stop is not this one's
+    /// reason: the wait starts the supervisor again rather than ending.
+    @Test func aStopWrittenBeforeTheWaitIsNotTheReasonACrashedOneGives() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: nil, reason: "")
+        try AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: .idle, detail: "asked to stop",
+                                                        updated: fake.now.addingTimeInterval(-600)))
+            .write(to: layout.statusFile)
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.timedOut) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 30, poll: 1, force: true)
+        }
+        #expect(launcher.count >= 1, "started again, not ended by the ten-minute-old stop")
+    }
+
     /// Settings' and the extension's Prepare now: the door moves to the
     /// other Vitruvian Speaker, its supervisor stops, and the prepare ends
     /// there, its claim let go, instead of restarting it until the 45
