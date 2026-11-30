@@ -170,8 +170,14 @@ package final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
     /// from the visible scale even in fit mode. Plain var on purpose: the
     /// view writes it during layout.
     package var currentDisplayZoom: CGFloat = 0.5
-    @Published package private(set) var canUndo = false
-    @Published package private(set) var canRedo = false
+    // The toolbar commits the active caption before stepping through history.
+    package var canUndo: Bool {
+        !undoStack.isEmpty || hasPendingTextChanges
+    }
+
+    package var canRedo: Bool {
+        !redoStack.isEmpty && !hasPendingTextChanges
+    }
     /// True while there is work that never left the app: closing then asks.
     @Published package private(set) var isDirty = false
 
@@ -644,7 +650,6 @@ package final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
         undoStack.append((baseImage, previous))
         redoStack.removeAll()
         trimHistory(afterUndo: false)
-        refreshUndoFlags()
         isDirty = true
     }
 
@@ -719,13 +724,7 @@ package final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
         editingTextID = nil
         newTextID = nil
         cropDraft = nil
-        refreshUndoFlags()
         refreshDirtyState()
-    }
-
-    private func refreshUndoFlags() {
-        canUndo = !undoStack.isEmpty
-        canRedo = !redoStack.isEmpty
     }
 
     package func markExported() {
@@ -1309,7 +1308,6 @@ package final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
             annotations.remove(at: index)
             if selectedID == id { selectedID = nil }
             newTextID = nil
-            refreshUndoFlags()
             refreshDirtyState()
             return
         }

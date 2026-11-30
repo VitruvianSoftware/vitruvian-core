@@ -96,7 +96,7 @@ enum ScreenshotCanvasModelTests {
     }
 
     /// A caption typed but not yet submitted is a pending change: the close
-    /// prompt guards it, and submitting it records one edit.
+    /// prompt guards it, Undo can drop it, and submitting it records one edit.
     private static func closingWithInlineText(_ suite: TestSuite) {
         let model = makeHost(ScreenshotCanvasSupportTests.image(width: 240, height: 100))
         model.markExported()
@@ -116,6 +116,7 @@ enum ScreenshotCanvasModelTests {
             model.editingText = blank
             suite.expect(!model.hasPendingTextChanges && !model.isDirty,
                          "an empty or whitespace-only first caption closes without a discard prompt")
+            suite.expect(!model.canUndo && !model.canRedo, "a blank first caption has no history action")
         }
         model.commitText(emptyID)
         suite.expect(model.annotations.isEmpty && !model.canUndo && !model.isDirty,
@@ -128,9 +129,10 @@ enum ScreenshotCanvasModelTests {
         }
         model.editingText = "First"
         suite.expect(model.hasPendingTextChanges && model.editingTextID == id && model.editingText == "First"
-                     && model.annotations.first?.text == "" && !model.canUndo && !model.isDirty,
+                     && model.annotations.first?.text == "" && !model.isDirty,
                      "an unsubmitted first caption asks before closing and stays open for further typing")
         model.editingText += " caption "
+        suite.expect(model.canUndo && !model.canRedo, "Undo is available before the first caption is submitted")
         model.commitText(id)
         suite.expect(model.annotations.map(\.text) == ["First caption"] && model.canUndo
                      && !model.hasPendingTextChanges,
@@ -138,6 +140,16 @@ enum ScreenshotCanvasModelTests {
         model.undo()
         suite.expect(model.annotations.isEmpty && !model.canUndo && !model.isDirty,
                      "undoing the caption returns to the original clean capture")
+        tapText()
+        guard let secondID = model.editingTextID else {
+            suite.expect(false, "another caption can be started after undo")
+            return
+        }
+        model.editingText = "Replacement"
+        suite.expect(model.canUndo && !model.canRedo, "a pending replacement can be undone and would discard redo")
+        model.editingText = "  "
+        suite.expect(!model.canUndo && model.canRedo, "clearing the replacement preserves redo")
+        model.commitText(secondID)
         model.redo()
         suite.expect(model.annotations.map(\.text) == ["First caption"] && model.isDirty,
                      "redo restores the completed caption and ordinary unsaved changes still prompt")
