@@ -627,11 +627,16 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
 
     /// Moves the provider that runs `agent` to the version `agent` lists,
     /// keeping its id. Nil when no provider runs it or the install failed.
+    /// That includes the built-in Claude Code on Claude ACP, which keeps the
+    /// adapter's version (`claude-acp`) on itself.
     public func updateRegistryAgent(_ agent: ACPRegistry.Agent, with list: ACPRegistryAgentList) async -> VitruvianCodeCLIProvider? {
         let saved = providers
-        guard let current = saved.first(where: { !$0.isBuiltIn && $0.registryAgent?.agentID == agent.id }),
+        guard let current = saved.first(where: { $0.registryAgent?.agentID == agent.id }),
               let moved = await list.update(current, to: agent, others: saved) else { return nil }
-        host.savedProviders = host.savedProviders.map { $0.id == moved.id ? moved : $0 }
+        let stored = host.savedProviders
+        host.savedProviders = stored.contains { $0.id == moved.id }
+            ? stored.map { $0.id == moved.id ? moved : $0 }
+            : stored + [moved]
         providersChanged()
         return moved
     }

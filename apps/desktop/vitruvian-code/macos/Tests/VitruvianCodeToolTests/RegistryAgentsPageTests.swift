@@ -65,9 +65,9 @@ final class RegistryAgentsPageTests: XCTestCase {
     ]}
     """
 
-    private func installer(failDownload: Bool = false) -> ACPRegistryInstaller {
+    private func installer(failDownload: Bool = false, index: String = RegistryAgentsPageTests.index) -> ACPRegistryInstaller {
         let host = ACPRegistryHost(
-            fetch: { _, _, _ in Data(Self.index.utf8) },
+            fetch: { _, _, _ in Data(index.utf8) },
             download: { _, destination, _, _ in
                 if failDownload { throw URLError(.cannotConnectToHost) }
                 try "#!/bin/sh\necho agent\n".write(toFile: destination, atomically: true, encoding: .utf8)
@@ -181,6 +181,36 @@ final class RegistryAgentsPageTests: XCTestCase {
         XCTAssertNil(ACPRegistryInstaller.installedReceipt(stateDirectory: state, agentID: "opencode", version: "2.4.1"),
                      "and its installed copy with it")
         XCTAssertEqual(agentRows(try page(tool)).first?.trailing?.text(for: "en"), "Not added")
+    }
+
+    /// Claude Code on Claude ACP keeps the adapter's version on the built-in provider, so the
+    /// registry offers "Update" for claude-acp. Moving it to the listed version must still work
+    /// through the shared engine code, as it did in the standalone's picker.
+    func testUpdatingTheClaudeACPAdapterMovesTheBuiltInClaudeProvider() async throws {
+        let index = """
+        {"version": "1.0.0", "agents": [
+          {"id": "claude-acp", "name": "Claude ACP", "version": "0.114.0", "description": "",
+           "distribution": {"binary": {"darwin-aarch64": {"archive": "https://example.test/claude-acp",
+             "cmd": "./claude-acp", "args": []}}}}
+        ]}
+        """
+        var claude = VitruvianCodeCLIProvider.claude
+        claude.connection = .claudeACP
+        claude.registryAgent = .init(agentID: "claude-acp", version: "0.113.0")
+        settings.savedProviders = [claude]
+        engine.providersChanged()
+
+        let list = ACPRegistryAgentList(installer: installer(index: index))
+        await list.load()
+        let agent = try XCTUnwrap(list.agents.first)
+        XCTAssertEqual(list.status(of: agent, providers: engine.providers),
+                       .updateAvailable(installed: "0.113.0", latest: "0.114.0"))
+
+        let moved = await engine.updateRegistryAgent(agent, with: list)
+        XCTAssertEqual(moved?.id, claude.id, "the built-in Claude Code provider is the one moved")
+        let now = try XCTUnwrap(engine.providers.first { $0.id == claude.id })
+        XCTAssertEqual(now.registryAgent?.version, "0.114.0")
+        XCTAssertEqual(now.connection, .claudeACP)
     }
 
     func testAFailedInstallSavesNothingAndSaysWhyOnThePage() async throws {
