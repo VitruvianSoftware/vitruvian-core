@@ -130,8 +130,11 @@ without storing a token for this repository; instead,
 **catalog-await-release** watches the product's `.release-please-manifest.json`
 on `main`, polls the mirror release via `bazel run //catalog:bump -- await`
 until every expected zip and `.sha256` sidecar is uploaded, and then starts
-`catalog-bump`. It also runs each hour, as a backup, since GitHub drops
-scheduled runs when it is busy (and if awaiting times out).
+`catalog-bump`. The job checks out `main` and waits for whatever manifest
+versions are on `main` when it runs, not the pushed commit SHA (a later release
+PR merging meanwhile is fine, because `catalog-bump` does a full compare). It
+also runs each hour, as a backup, since GitHub drops scheduled runs when it is
+busy (and if awaiting times out).
 
 Every run checks every tool, whatever started it (a run by hand for one
 release is the exception), so a run that GitHub drops loses nothing the next

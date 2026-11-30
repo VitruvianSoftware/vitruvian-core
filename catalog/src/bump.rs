@@ -1843,7 +1843,8 @@ fn classify_release_error(repo: &str, tag: &str, err: ReleaseError) -> FetchActi
             if resp.code == 404 {
                 return FetchAction::NotFound;
             }
-            if (500..=599).contains(&resp.code)
+            if (200..=299).contains(&resp.code)
+                || (500..=599).contains(&resp.code)
                 || resp.code == 429
                 || (resp.code == 403 && is_rate_limited_403(&resp))
             {
@@ -1876,9 +1877,13 @@ pub fn read_release_manifest(path: &str) -> Res<String> {
     };
     let (_, value) = &entries[0];
     match value {
-        Value::Str(version) if !version.is_empty() => Ok(version.clone()),
+        Value::Str(version) if semver_of(version).is_some() => Ok(version.clone()),
+        Value::Str(version) => Err(Crash::system_exit(format!(
+            "{}: expected a semver version, got {:?}",
+            path, version
+        ))),
         _ => Err(Crash::system_exit(format!(
-            "{}: expected a non-empty string version",
+            "{}: expected a semver string version",
             path
         ))),
     }
@@ -1954,6 +1959,34 @@ pub fn await_releases(
     sleep: &mut dyn FnMut(u64),
     emit_line: &mut dyn FnMut(&str),
 ) -> Res<AwaitOutcome> {
+    let mut any_ready = false;
+    await_releases_with_ready(
+        root,
+        catalog,
+        sources,
+        fetch_release,
+        timeout_secs,
+        interval_secs,
+        elapsed_secs,
+        sleep,
+        emit_line,
+        &mut any_ready,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn await_releases_with_ready(
+    root: &str,
+    catalog: &Value,
+    sources: &Value,
+    fetch_release: &mut dyn FnMut(&str, &str) -> Result<Option<Value>, ReleaseError>,
+    timeout_secs: u64,
+    interval_secs: u64,
+    elapsed_secs: &mut dyn FnMut() -> u64,
+    sleep: &mut dyn FnMut(u64),
+    emit_line: &mut dyn FnMut(&str),
+    any_ready: &mut bool,
+) -> Res<AwaitOutcome> {
     let mut listed: Vec<(String, String)> = Vec::new();
     for t in catalog.at("tools")?.py_iter()? {
         listed.push((t.at("id")?.py_str(), t.at("version")?.py_str()));
@@ -2005,7 +2038,6 @@ pub fn await_releases(
         });
     }
 
-    let mut any_ready = false;
     loop {
         for item in &mut pending {
             if item.done {
@@ -2029,7 +2061,7 @@ pub fn await_releases(
             let (release_missing, missing) = missing_release_assets(meta.as_ref(), &item.expected)?;
             if missing.is_empty() {
                 item.done = true;
-                any_ready = true;
+                *any_ready = true;
                 let line = format!("{} {}: ready ({})", item.id, item.version, item.tag);
                 emit_line(&line);
                 lines.push(line);
@@ -2088,7 +2120,7 @@ pub fn await_releases(
 
     Ok(AwaitOutcome {
         lines,
-        ready: any_ready,
+        ready: *any_ready,
         timed_out,
     })
 }
@@ -2105,11 +2137,41 @@ fn write_github_output_to(path: &Path, ready: bool) -> Res<()> {
     Ok(())
 }
 
-fn write_github_output(ready: bool) -> Res<()> {
-    if let Some(path) = std::env::var_os("GITHUB_OUTPUT").filter(|p| !p.is_empty()) {
-        write_github_output_to(Path::new(&path), ready)?;
+#[allow(clippy::too_many_arguments)]
+fn run_await_to(
+    root: &str,
+    catalog: &Value,
+    sources: &Value,
+    fetch_release: &mut dyn FnMut(&str, &str) -> Result<Option<Value>, ReleaseError>,
+    timeout_secs: u64,
+    interval_secs: u64,
+    elapsed_secs: &mut dyn FnMut() -> u64,
+    sleep: &mut dyn FnMut(u64),
+    emit_line: &mut dyn FnMut(&str),
+    github_output: Option<&Path>,
+) -> Res<i32> {
+    let mut any_ready = false;
+    let result = await_releases_with_ready(
+        root,
+        catalog,
+        sources,
+        fetch_release,
+        timeout_secs,
+        interval_secs,
+        elapsed_secs,
+        sleep,
+        emit_line,
+        &mut any_ready,
+    );
+    let ready = match &result {
+        Ok(outcome) => outcome.ready,
+        Err(_) => any_ready,
+    };
+    if let Some(path) = github_output {
+        write_github_output_to(path, ready)?;
     }
-    Ok(())
+    let outcome = result?;
+    Ok(if outcome.timed_out { 1 } else { OK })
 }
 
 fn gh_json(args: &[String], what: &str) -> Res<Value> {
@@ -2908,7 +2970,10 @@ fn run(command: &str, args: &crate::argparse::Values) -> Res<i32> {
         };
         let (_, catalog) = rules::load(Path::new(&pypath::join(&root, CATALOG)))?;
         let start = std::time::Instant::now();
-        let outcome = await_releases(
+        let output_path = std::env::var_os("GITHUB_OUTPUT")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        return run_await_to(
             &root,
             &catalog,
             &sources,
@@ -2918,9 +2983,8 @@ fn run(command: &str, args: &crate::argparse::Values) -> Res<i32> {
             &mut || start.elapsed().as_secs(),
             &mut |s| std::thread::sleep(std::time::Duration::from_secs(s)),
             &mut |line| println!("{}", line),
-        )?;
-        write_github_output(outcome.ready)?;
-        return Ok(if outcome.timed_out { 1 } else { OK });
+            output_path.as_deref(),
+        );
     }
     let id = v("id").unwrap();
     let tag = v("tag").unwrap();
@@ -4506,6 +4570,291 @@ mod tests {
             assert_eq!(bad_polls, 1, "{}", err.msg);
             assert!(bad_sleeps.is_empty(), "{}", err.msg);
         }
+    }
+
+    #[test]
+    fn await_retries_http_200_stream_reset() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut sleeps = Vec::new();
+        let mut emitted = Vec::new();
+        let outcome = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                if polls == 1 {
+                    Err(http_err(200, &[], ""))
+                } else {
+                    Ok(Some(fake_release(&[
+                        "vitruvian-code-tool-1.54.0.zip",
+                        "vitruvian-code-tool-1.54.0.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-arm64.zip",
+                        "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+                    ])))
+                }
+            },
+            300,
+            60,
+            &mut || clock.get(),
+            &mut |s| {
+                sleeps.push(s);
+                clock.set(clock.get() + s);
+            },
+            &mut |line| emitted.push(line.to_string()),
+        )
+        .unwrap();
+        assert_eq!(polls, 2);
+        assert_eq!(sleeps, vec![60]);
+        assert!(outcome.ready);
+        assert!(!outcome.timed_out);
+        assert_eq!(
+            outcome.lines,
+            vec!["dev.vitruvian.code 1.54.0: ready (v1.54.0)".to_string()]
+        );
+        assert!(emitted[0].contains("HTTP 200"), "{:?}", emitted);
+    }
+
+    #[test]
+    fn await_writes_ready_true_when_row1_ready_and_row2_times_out() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", true);
+        std::fs::write(
+            ws.path()
+                .join("apps/extensions/atrium/vitruvian-github/.release-please-manifest.json"),
+            r#"{"apps/extensions/atrium/vitruvian-github": "1.8.0"}"#,
+        )
+        .unwrap();
+        let out = ws.path().join("github_output.txt");
+        let clock = std::cell::Cell::new(0u64);
+        let code = run_await_to(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |repo, tag| {
+                if repo == "VitruvianSoftware/vitruvian-code" && tag == "v1.54.0" {
+                    Ok(Some(fake_release(&[
+                        "vitruvian-code-tool-1.54.0.zip",
+                        "vitruvian-code-tool-1.54.0.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-arm64.zip",
+                        "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+                    ])))
+                } else {
+                    Ok(None)
+                }
+            },
+            60,
+            60,
+            &mut || clock.get(),
+            &mut |s| clock.set(clock.get() + s),
+            &mut |_| {},
+            Some(&out),
+        )
+        .unwrap();
+        assert_eq!(code, 1);
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap_or_default(),
+            "ready=true\n"
+        );
+    }
+
+    #[test]
+    fn await_writes_ready_true_when_row1_ready_and_row2_fails_fatally() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", true);
+        std::fs::write(
+            ws.path()
+                .join("apps/extensions/atrium/vitruvian-github/.release-please-manifest.json"),
+            r#"{"apps/extensions/atrium/vitruvian-github": "1.8.0"}"#,
+        )
+        .unwrap();
+        let out = ws.path().join("github_output.txt");
+        let clock = std::cell::Cell::new(0u64);
+        let err = run_await_to(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |repo, tag| {
+                if repo == "VitruvianSoftware/vitruvian-code" && tag == "v1.54.0" {
+                    Ok(Some(fake_release(&[
+                        "vitruvian-code-tool-1.54.0.zip",
+                        "vitruvian-code-tool-1.54.0.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-arm64.zip",
+                        "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+                    ])))
+                } else {
+                    Err(http_err(401, &[], r#"{"message":"Bad credentials"}"#))
+                }
+            },
+            60,
+            60,
+            &mut || clock.get(),
+            &mut |s| clock.set(clock.get() + s),
+            &mut |_| {},
+            Some(&out),
+        )
+        .unwrap_err();
+        assert!(err.msg.contains("HTTP 401"), "{}", err.msg);
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap_or_default(),
+            "ready=true\n"
+        );
+    }
+
+    #[test]
+    fn await_fails_fast_on_non_single_entry_manifest() {
+        for bad in ["{}", r#"{"a":"1.0.0","b":"2.0.0"}"#, r#"["1.0.0"]"#] {
+            let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+            std::fs::write(
+                ws.path()
+                    .join("apps/desktop/vitruvian-code/.release-please-manifest.json"),
+                bad,
+            )
+            .unwrap();
+            let mut fetches = 0usize;
+            let mut sleeps = Vec::new();
+            let err = await_releases(
+                &ws.path().to_string_lossy(),
+                &catalog,
+                &sources,
+                &mut |_, _| {
+                    fetches += 1;
+                    Ok(None)
+                },
+                3600,
+                60,
+                &mut || 0,
+                &mut |s| sleeps.push(s),
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(fetches, 0, "{}", bad);
+            assert!(sleeps.is_empty(), "{}", bad);
+            assert!(
+                err.msg.contains("single-entry JSON object"),
+                "{}: {}",
+                bad,
+                err.msg
+            );
+        }
+    }
+
+    #[test]
+    fn await_fails_fast_on_non_semver_manifest_version() {
+        for bad in ["not-a-version", "v1.54.0", ""] {
+            let (ws, catalog, sources) = setup_await_workspace("1.53.4", bad, false);
+            let mut fetches = 0usize;
+            let mut sleeps = Vec::new();
+            let err = await_releases(
+                &ws.path().to_string_lossy(),
+                &catalog,
+                &sources,
+                &mut |_, _| {
+                    fetches += 1;
+                    Ok(None)
+                },
+                3600,
+                60,
+                &mut || 0,
+                &mut |s| sleeps.push(s),
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(fetches, 0, "{:?}", bad);
+            assert!(sleeps.is_empty(), "{:?}", bad);
+            assert!(err.msg.contains("semver"), "{:?}: {}", bad, err.msg);
+        }
+    }
+
+    #[test]
+    fn await_waits_while_release_is_draft() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut sleeps = Vec::new();
+        let all_assets = &[
+            "vitruvian-code-tool-1.54.0.zip",
+            "vitruvian-code-tool-1.54.0.zip.sha256",
+            "vitruvian-code-tool-1.54.0-arm64.zip",
+            "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+            "vitruvian-code-tool-1.54.0-x86_64.zip",
+            "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+        ];
+        let outcome = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                let mut rel = fake_release(all_assets);
+                if polls == 1 {
+                    if let Value::Obj(ref mut fields) = rel {
+                        fields.dict_insert("draft", Value::Bool(true));
+                    }
+                }
+                Ok(Some(rel))
+            },
+            300,
+            60,
+            &mut || clock.get(),
+            &mut |s| {
+                sleeps.push(s);
+                clock.set(clock.get() + s);
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(polls, 2);
+        assert_eq!(sleeps, vec![60]);
+        assert!(outcome.ready);
+        assert!(!outcome.timed_out);
+    }
+
+    #[test]
+    fn await_waits_when_release_has_zero_assets() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut sleeps = Vec::new();
+        let outcome = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                if polls == 1 {
+                    Ok(Some(fake_release(&[])))
+                } else {
+                    Ok(Some(fake_release(&[
+                        "vitruvian-code-tool-1.54.0.zip",
+                        "vitruvian-code-tool-1.54.0.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-arm64.zip",
+                        "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+                    ])))
+                }
+            },
+            300,
+            60,
+            &mut || clock.get(),
+            &mut |s| {
+                sleeps.push(s);
+                clock.set(clock.get() + s);
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(polls, 2);
+        assert_eq!(sleeps, vec![60]);
+        assert!(outcome.ready);
+        assert!(!outcome.timed_out);
     }
 
     #[test]

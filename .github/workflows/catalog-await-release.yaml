@@ -36,14 +36,19 @@
 #   storing a token for this repository in the mirrors. Polling public releases
 #   from here avoids keeping any cross-repo token there.
 #
+#   The job checks out main and waits for whatever manifest versions are on main
+#   when it runs, not the pushed commit sha (a later release PR merging meanwhile
+#   is fine, because catalog-bump does a full compare).
+#
 # Cost:
 #   One idle Linux runner for roughly 15 minutes per mirror release. This
 #   repository is public, so GitHub-hosted Linux runners carry no billing.
 #
 # On timeout:
 #   If any pending release or asset (zip, per-arch zip, or .sha256 sidecar) is
-#   still missing after 60 minutes, the job fails red listing what was still
-#   missing, and catalog-bump's hourly schedule remains the fallback.
+#   still missing after the 60-minute poll timeout (within the 90-minute job
+#   timeout), the job fails red listing what was still missing, and
+#   catalog-bump's hourly schedule remains the fallback.
 name: catalog-await-release
 
 on:
@@ -65,7 +70,7 @@ concurrency:
 jobs:
   await:
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
