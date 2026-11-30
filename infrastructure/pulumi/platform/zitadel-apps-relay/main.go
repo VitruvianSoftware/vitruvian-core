@@ -377,6 +377,10 @@ func resolveDeployUserID(raw string) (string, error) {
 
 var zitadelID = regexp.MustCompile(`^[0-9]+$`)
 
+// deployMemberRoles is the deploy user's role on this project. PROJECT_OWNER is
+// the narrowest built-in role that holds project.app.delete in this Zitadel.
+func deployMemberRoles() []string { return []string{"PROJECT_OWNER"} }
+
 // firstDuplicate returns the first id seen twice, or "".
 func firstDuplicate(ids []string) string {
 	seen := map[string]bool{}
@@ -474,7 +478,7 @@ func main() {
 		memberArgs := &zitadel.ProjectMemberArgs{
 			ProjectId: project.ID(),
 			UserId:    pulumi.String(deployUserID),
-			Roles:     pulumi.StringArray{pulumi.String("PROJECT_OWNER")},
+			Roles:     pulumi.ToStringArray(deployMemberRoles()),
 		}
 		if orgID != "" {
 			memberArgs.OrgId = pulumi.String(orgID)

@@ -361,3 +361,11 @@ func TestResolveDeployUserID(t *testing.T) {
 		}
 	}
 }
+
+// The deploy user needs project.app.delete, which ORG_OWNER lacks here. Pin
+// the role so a "tidier" IAM_OWNER-style change, or dropping it, is a choice.
+func TestDeployMemberIsProjectOwnerOnly(t *testing.T) {
+	if got := deployMemberRoles(); !reflect.DeepEqual(got, []string{"PROJECT_OWNER"}) {
+		t.Errorf("deploy member roles: got %v, want [PROJECT_OWNER]", got)
+	}
+}
