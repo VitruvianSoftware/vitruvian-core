@@ -42,6 +42,8 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 
+use crate::{log_event, LogSink};
+
 /// The most devices given series of their own. Past it, new devices count
 /// under `device_id="other"`, so a stream of throwaway device ids cannot grow
 /// the page (and Prometheus) without end.
@@ -178,6 +180,32 @@ pub async fn serve_metrics(listener: TcpListener, ends: Arc<LinkEnds>) {
     }
 }
 
+/// Opens the metrics listener on `port` and serves it in the background,
+/// returning where it listens. A port that cannot be opened is logged
+/// (`metrics_unavailable`) and the relay carries on without metrics: they
+/// are for watching it, and must never take the public service down.
+pub async fn start_metrics(
+    port: u16,
+    ends: Arc<LinkEnds>,
+    log: &LogSink,
+) -> Option<std::net::SocketAddr> {
+    match TcpListener::bind(("0.0.0.0", port)).await {
+        Ok(listener) => {
+            let addr = listener.local_addr().ok();
+            tokio::spawn(serve_metrics(listener, ends));
+            addr
+        }
+        Err(e) => {
+            log_event(
+                log,
+                "metrics_unavailable",
+                serde_json::json!({"port": port, "error": e.to_string()}),
+            );
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,6 +299,29 @@ mod tests {
         assert_eq!(ends.get("other", "replaced"), 1);
         // A device already counted keeps its own series.
         assert_eq!(ends.get("dev-0000", "read_error"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_metrics_port_that_cannot_open_is_logged_not_fatal() {
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = lines.clone();
+        let log: LogSink = Arc::new(move |l| sink.lock().unwrap().push(l.to_string()));
+        let ends = Arc::new(LinkEnds::default());
+        let first = start_metrics(0, ends.clone(), &log)
+            .await
+            .expect("a free port opens");
+        assert!(lines.lock().unwrap().is_empty());
+        // The same port again is taken: logged, and no panic or exit.
+        assert_eq!(start_metrics(first.port(), ends, &log).await, None);
+        let logged = lines.lock().unwrap().join("\n");
+        assert!(
+            logged.contains("\"event\":\"metrics_unavailable\""),
+            "{logged}"
+        );
+        assert!(
+            logged.contains(&format!("\"port\":{}", first.port())),
+            "{logged}"
+        );
     }
 
     #[tokio::test]

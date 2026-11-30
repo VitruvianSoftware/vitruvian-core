@@ -27,7 +27,7 @@ use tokio::net::TcpListener;
 use vitruvian_mcp_auth::{verifier_requiring_role, VerifierConfig};
 use vitruvian_relay::config::{wants_version, Settings};
 use vitruvian_relay::http::{serve, App, Timing};
-use vitruvian_relay::metrics::serve_metrics;
+use vitruvian_relay::metrics::start_metrics;
 use vitruvian_relay::store::{purge_activity_forever, PgStore, Store, ACTIVITY_PURGE_EVERY};
 use vitruvian_relay::{log_event, stdout_log, stop_signal};
 
@@ -119,10 +119,7 @@ async fn main() {
         log.clone(),
     );
     if let Some(mport) = metrics_port {
-        let metrics = TcpListener::bind(("0.0.0.0", mport))
-            .await
-            .unwrap_or_else(|e| fail(format!("cannot listen on metrics port {mport}: {e}")));
-        tokio::spawn(serve_metrics(metrics, app.link_ends.clone()));
+        start_metrics(mport, app.link_ends.clone(), &log).await;
     }
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await

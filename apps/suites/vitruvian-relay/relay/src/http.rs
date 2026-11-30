@@ -1680,6 +1680,7 @@ async fn run_connection<S>(
     .is_err()
     {
         app.registry.disconnect(&device_id, conn);
+        app.link_ends.record(&device_id, "send failed: welcome");
         return;
     }
     let started = Instant::now();

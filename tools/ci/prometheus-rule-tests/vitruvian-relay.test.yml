@@ -81,3 +81,21 @@ tests:
       - expr: ALERTS{alertname="RelayConnectorLinkFlapping"}
         eval_time: 30m
         exp_samples: []
+
+  # The boundary: six ends in 15m fire, five do not. (In production, scrape
+  # timing can make increase() read a few percent high or low, and a device's
+  # very first end is not seen, so "more than 5" is approximate. A real flap,
+  # dozens an hour, is far past it.)
+  - interval: 1m
+    name: RelayConnectorLinkFlapping boundary - six fire, five do not
+    input_series:
+      - series: 'relay_link_ends_total{namespace="relay",pod="vitruvian-relay-0",device_id="five",reason="replaced"}'
+        values: '3x10 4 4 5 5 6 6 7 7 8 8x10'
+      - series: 'relay_link_ends_total{namespace="relay",pod="vitruvian-relay-0",device_id="six",reason="replaced"}'
+        values: '3x10 4 4 5 5 6 6 7 7 8 8 9 9x8'
+    promql_expr_test:
+      - expr: ALERTS{alertname="RelayConnectorLinkFlapping", alertstate="firing"}
+        eval_time: 22m
+        exp_samples:
+          - labels: 'ALERTS{alertname="RelayConnectorLinkFlapping", alertstate="firing", device_id="six", namespace="relay", pagerduty_service="apps", severity="warning"}'
+            value: 1

@@ -1286,6 +1286,9 @@ spec:
                 # "replaced" = the connector came back while the relay still
                 # held its old socket; "read_error" = the socket was reset.
                 # More than 5 of those for one device in 15m is a flapping path.
+                # Approximate: scrape timing can make increase() read a few
+                # percent off, and a device's very first end is not seen. A real
+                # flap (dozens an hour) is far past the line.
                 # Ordinary ends (token refresh, lifetime cap, the Mac sleeping)
                 # have other reasons and are not counted here.
                 - name: vitruvian-relay
