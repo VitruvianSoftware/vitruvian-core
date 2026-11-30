@@ -21,17 +21,19 @@
 import XCTest
 @testable import VitruvianCodeCore
 
-/// The sweep that finishes a chat delete cut short (`VitruvianCodeStorageSweep`),
-/// against real files and a real SQLite index in a throwaway home.
+/// Recorded chat deletes and the sweep that finishes them
+/// (`VitruvianCodeStorageSweep`), against real files and a real SQLite index
+/// in a throwaway home.
 @MainActor
 final class StorageSweepTests: XCTestCase {
     private var home = ""
+    private var state = ""
     private let files = FileManager.default
-    private let twoHoursAgo = Date().addingTimeInterval(-2 * 60 * 60)
 
     override func setUp() {
         home = NSTemporaryDirectory() + "vitruvian-code-sweep-tests-\(UUID().uuidString)"
-        try? files.createDirectory(atPath: home, withIntermediateDirectories: true)
+        state = home + "/state"
+        try? files.createDirectory(atPath: state, withIntermediateDirectories: true)
     }
 
     override func tearDown() {
@@ -42,16 +44,20 @@ final class StorageSweepTests: XCTestCase {
         VitruvianCodeEngine.runSqliteProcess(database, sql, readsRows)
     }
 
-    private func run(_ sql: String, on database: String) {
+    private func run(_ sql: String, on database: String) -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
         process.arguments = [database, sql]
-        process.standardOutput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
         try? process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// agy's data folder with an index holding `rows` (id, folders worked in).
+    /// agy's data folder with an index holding `rows` (id, folders worked in),
+    /// and each row's three files.
     @discardableResult
     private func makeIndex(_ folder: String = ".gemini/antigravity",
                            rows: [(String, [String])]) throws -> (database: String, conversations: String) {
@@ -64,133 +70,176 @@ final class StorageSweepTests: XCTestCase {
             let uris = "[" + folders.map { "\"file://\($0)\"" }.joined(separator: ",") + "]"
             sql += "INSERT INTO conversation_summaries VALUES (\(VitruvianCodeSessionSummary.sqlQuoted(id)), "
                 + "\(VitruvianCodeSessionSummary.sqlQuoted(uris)));"
+            makeFiles(id, in: conversations)
         }
-        run(sql, on: database)
+        _ = run(sql, on: database)
         return (database, conversations)
     }
 
-    /// A conversation's three files, last changed at `modified`.
-    private func makeConversationFiles(_ id: String, in conversations: String, modified: Date) {
+    private func makeFiles(_ id: String, in conversations: String) {
         for suffix in [".db", ".db-wal", ".db-shm"] {
-            let path = conversations + "/" + id + suffix
-            files.createFile(atPath: path, contents: Data("x".utf8))
-            try? files.setAttributes([.modificationDate: modified], ofItemAtPath: path)
+            files.createFile(atPath: conversations + "/" + id + suffix, contents: Data("x".utf8))
         }
+    }
+
+    private func rows(_ database: String) -> [String] {
+        run("SELECT conversation_id FROM conversation_summaries ORDER BY conversation_id;", on: database)
+            .split(separator: "\n").map(String.init)
     }
 
     private func names(in folder: String) -> [String] {
         ((try? files.contentsOfDirectory(atPath: folder)) ?? []).sorted()
     }
 
-    /// The delete was cut short after the row went: the files are left.
-    /// The sweep removes them, and the live chat's files are untouched.
-    func testAnInterruptedDeleteIsFinishedByTheSweep() async throws {
-        let index = try makeIndex(rows: [("live-1", [])])
-        makeConversationFiles("live-1", in: index.conversations, modified: twoHoursAgo)
-        makeConversationFiles("gone-1", in: index.conversations, modified: twoHoursAgo)
+    private var recordPath: String { VitruvianCodeStorageSweep.pendingDeletesPath(stateDirectory: state) }
 
-        let report = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-
-        XCTAssertEqual(names(in: index.conversations), ["live-1.db", "live-1.db-shm", "live-1.db-wal"])
-        XCTAssertEqual(report.removedFiles.map { ($0 as NSString).lastPathComponent },
-                       ["gone-1.db", "gone-1.db-shm", "gone-1.db-wal"])
+    private func record(_ entries: [VitruvianCodeStorageSweep.PendingDelete]) throws {
+        try VitruvianCodeStorageSweep.encode(entries).write(toFile: recordPath, atomically: true, encoding: .utf8)
     }
 
-    /// The real delete, stopped between its two steps: the row is taken
-    /// out but the app goes before the files are removed. The next sweep
-    /// leaves nothing of that chat, and the other chat is as it was.
-    func testADeleteStoppedBeforeItsFilesLeavesNothingAfterTheSweep() async throws {
-        let index = try makeIndex(rows: [("keep-1", []), ("doomed", [])])
-        makeConversationFiles("keep-1", in: index.conversations, modified: twoHoursAgo)
-        makeConversationFiles("doomed", in: index.conversations, modified: twoHoursAgo)
+    private func recorded() -> [VitruvianCodeStorageSweep.PendingDelete] {
+        VitruvianCodeStorageSweep.decode(try? String(contentsOfFile: recordPath, encoding: .utf8)) ?? []
+    }
+
+    private func environment() -> VitruvianCodeEngine.Environment {
         var environment = VitruvianCodeEngine.Environment.live
         environment.home = home
-        environment.removeFile = { _ in }   // the app stopped here
-
-        XCTAssertTrue(VitruvianCodeEngine.deleteSession(id: "doomed", provider: .antigravity,
-                                                         environment: environment))
-        XCTAssertTrue(names(in: index.conversations).contains("doomed.db"), "the files were left behind")
-
-        _ = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-
-        XCTAssertEqual(names(in: index.conversations), ["keep-1.db", "keep-1.db-shm", "keep-1.db-wal"])
+        environment.stateDirectory = state
+        return environment
     }
 
-    /// A conversation agy is creating right now may have its files before
-    /// its row: files changed within the grace period are left.
-    func testRecentFilesWithNoRowAreLeftAlone() async throws {
-        let index = try makeIndex(rows: [("live-1", [])])
-        makeConversationFiles("live-1", in: index.conversations, modified: twoHoursAgo)
-        makeConversationFiles("new-1", in: index.conversations, modified: Date())
-
-        let report = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-
-        XCTAssertEqual(report.removedFiles, [])
-        XCTAssertTrue(names(in: index.conversations).contains("new-1.db"))
+    private func sweep() async -> VitruvianCodeStorageSweep.Report {
+        await VitruvianCodeStorageSweep.run(home: home, stateDirectory: state, sqlite: sqlite)
     }
 
-    /// A conversation named in either of agy's indexes is kept, wherever
-    /// its files are.
-    func testAConversationNamedByTheOtherIndexIsKept() async throws {
-        let first = try makeIndex(rows: [("a-1", [])])
-        try makeIndex(".gemini/antigravity-cli", rows: [("b-1", [])])
-        makeConversationFiles("a-1", in: first.conversations, modified: twoHoursAgo)
-        makeConversationFiles("b-1", in: first.conversations, modified: twoHoursAgo)
+    // MARK: - A delete is recorded first
 
-        let report = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-
-        XCTAssertEqual(report.removedFiles, [])
-        XCTAssertEqual(names(in: first.conversations).count, 6)
-    }
-
-    /// An index that cannot be read is not an empty one: nothing goes.
-    func testAnUnreadableIndexRemovesNothing() async throws {
-        let data = home + "/.gemini/antigravity"
-        try files.createDirectory(atPath: data + "/conversations", withIntermediateDirectories: true)
-        try "not a database".write(toFile: data + "/conversation_summaries.db", atomically: true, encoding: .utf8)
-        makeConversationFiles("gone-1", in: data + "/conversations", modified: twoHoursAgo)
-
-        let report = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-
-        XCTAssertEqual(report, VitruvianCodeStorageSweep.Report())
-        XCTAssertEqual(names(in: data + "/conversations").count, 3)
-    }
-
-    /// An index with no rows, or one that leaves most of the folder
-    /// unreferenced, looks like agy rebuilding it: nothing goes.
-    func testAnEmptyOrMostlyMissingIndexRemovesNothing() async throws {
-        let index = try makeIndex(rows: [])
-        makeConversationFiles("gone-1", in: index.conversations, modified: twoHoursAgo)
-        var report = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-        XCTAssertEqual(report.removedFiles, [])
-
-        run("INSERT INTO conversation_summaries VALUES ('live-1', '[]');", on: index.database)
-        makeConversationFiles("live-1", in: index.conversations, modified: twoHoursAgo)
-        for n in 2...5 { makeConversationFiles("gone-\(n)", in: index.conversations, modified: twoHoursAgo) }
-        report = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
-        XCTAssertEqual(report.removedFiles, [], "5 of 6 unreferenced is not an interrupted delete")
-        XCTAssertEqual(names(in: index.conversations).count, 18)
-    }
-
-    /// Only `<id>.db`, `-wal` and `-shm` regular files in the conversations
-    /// folder are ever touched: not other files there, not a link, and
-    /// nothing outside it.
-    func testOnlyConversationFilesInTheConversationsFolderAreTouched() async throws {
-        let index = try makeIndex(rows: [("live-1", [])])
-        makeConversationFiles("live-1", in: index.conversations, modified: twoHoursAgo)
-        let outside = home + "/elsewhere.db"
-        files.createFile(atPath: outside, contents: Data("x".utf8))
-        let bystanders = [index.conversations + "/gone-1.pb", index.conversations + "/gone-1.db.bak", outside]
-        for path in bystanders {
-            files.createFile(atPath: path, contents: Data("x".utf8))
-            try files.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: path)
+    /// The delete writes its entry before it touches agy's index, and
+    /// clears it once the row and files are gone.
+    func testADeleteIsRecordedBeforeTheRowGoesAndClearedAfter() throws {
+        let index = try makeIndex(rows: [("live-1", []), ("doomed", [])])
+        var env = environment()
+        var recordWhenRowWent: [VitruvianCodeStorageSweep.PendingDelete] = []
+        let realSqlite = env.runSqlite
+        env.runSqlite = { [unowned self] database, sql, reads in
+            if sql.hasPrefix("DELETE") { recordWhenRowWent = self.recorded() }
+            return realSqlite(database, sql, reads)
         }
-        try files.createSymbolicLink(atPath: index.conversations + "/linked.db", withDestinationPath: outside)
 
-        _ = await VitruvianCodeStorageSweep.run(home: home, sqlite: sqlite)
+        XCTAssertTrue(VitruvianCodeEngine.deleteSession(id: "doomed", provider: .antigravity, environment: env))
 
-        for path in bystanders { XCTAssertTrue(files.fileExists(atPath: path), path) }
-        XCTAssertNotNil(try? files.destinationOfSymbolicLink(atPath: index.conversations + "/linked.db"))
+        XCTAssertEqual(recordWhenRowWent, [.init(id: "doomed", index: index.database)], "recorded before the row went")
+        XCTAssertEqual(recorded(), [], "cleared after")
+        XCTAssertEqual(rows(index.database), ["live-1"])
+        XCTAssertEqual(names(in: index.conversations), ["live-1.db", "live-1.db-shm", "live-1.db-wal"])
+    }
+
+    /// With no record written, nothing is deleted.
+    func testADeleteThatCannotBeRecordedDeletesNothing() throws {
+        let index = try makeIndex(rows: [("doomed", [])])
+        var env = environment()
+        env.writePrivateFile = { _, _ in false }
+
+        XCTAssertFalse(VitruvianCodeEngine.deleteSession(id: "doomed", provider: .antigravity, environment: env))
+        XCTAssertEqual(rows(index.database), ["doomed"])
+        XCTAssertEqual(names(in: index.conversations).count, 3)
+    }
+
+    // MARK: - An interrupted delete, at each step, is finished
+
+    /// Stopped after step 1 (recorded, row and files still there).
+    func testStoppedAfterRecordingIsFinished() async throws {
+        let index = try makeIndex(rows: [("live-1", []), ("doomed", [])])
+        try record([.init(id: "doomed", index: index.database)])
+
+        let report = await sweep()
+
+        XCTAssertEqual(report.finishedDeletes, ["doomed"])
+        XCTAssertEqual(rows(index.database), ["live-1"])
+        XCTAssertEqual(names(in: index.conversations), ["live-1.db", "live-1.db-shm", "live-1.db-wal"])
+        XCTAssertEqual(recorded(), [])
+    }
+
+    /// Stopped after step 2, for real: the delete records, takes the row
+    /// out, and the app goes before the files and the entry.
+    func testStoppedAfterTheRowWentIsFinished() async throws {
+        let index = try makeIndex(rows: [("live-1", []), ("doomed", [])])
+        var env = environment()
+        env.removeFile = { _ in }                 // the app stopped here...
+        var writes = 0
+        let realWrite = env.writePrivateFile
+        env.writePrivateFile = { path, text in    // ...so the entry is never cleared
+            writes += 1
+            return writes == 1 ? realWrite(path, text) : false
+        }
+        XCTAssertTrue(VitruvianCodeEngine.deleteSession(id: "doomed", provider: .antigravity, environment: env))
+        XCTAssertEqual(rows(index.database), ["live-1"])
+        XCTAssertTrue(names(in: index.conversations).contains("doomed.db"), "the files were left behind")
+        XCTAssertEqual(recorded().map(\.id), ["doomed"])
+
+        let report = await sweep()
+
+        XCTAssertEqual(report.finishedDeletes, ["doomed"])
+        XCTAssertEqual(names(in: index.conversations), ["live-1.db", "live-1.db-shm", "live-1.db-wal"])
+        XCTAssertEqual(recorded(), [])
+    }
+
+    /// Stopped after step 3 (row and files gone, entry still there).
+    func testStoppedBeforeTheEntryWasClearedIsFinished() async throws {
+        let index = try makeIndex(rows: [("live-1", [])])
+        try record([.init(id: "doomed", index: index.database)])
+
+        let report = await sweep()
+
+        XCTAssertEqual(report.finishedDeletes, ["doomed"])
+        XCTAssertEqual(recorded(), [])
+        XCTAssertEqual(rows(index.database), ["live-1"])
+    }
+
+    /// A locked index keeps the entry for the next sweep and removes no file.
+    func testALockedIndexKeepsTheEntryForLater() async throws {
+        let index = try makeIndex(rows: [("doomed", [])])
+        try record([.init(id: "doomed", index: index.database)])
+
+        let report = await VitruvianCodeStorageSweep.run(home: home, stateDirectory: state,
+                                                         sqlite: { _, _, _ in nil })
+
+        XCTAssertEqual(report.finishedDeletes, [])
+        XCTAssertEqual(names(in: index.conversations).count, 3)
+        XCTAssertEqual(recorded().map(\.id), ["doomed"])
+    }
+
+    // MARK: - Nothing unrecorded is removed
+
+    /// A file no index row names but no recorded delete covers either (it
+    /// may be agy's own) is reported, never removed.
+    func testAnUnrecordedOrphanIsReportedNotRemoved() async throws {
+        let index = try makeIndex(rows: [("live-1", [])])
+        makeFiles("stray-1", in: index.conversations)
+
+        let report = await sweep()
+
+        XCTAssertEqual(report.removedFiles, [])
+        XCTAssertEqual(report.unrecordedOrphanFiles.map { ($0 as NSString).lastPathComponent },
+                       ["stray-1.db", "stray-1.db-shm", "stray-1.db-wal"])
+        XCTAssertEqual(names(in: index.conversations).count, 6, "every file is still there")
+    }
+
+    /// An entry that names a file outside agy's indexes, or an id that is
+    /// not a plain name, is ignored.
+    func testAnEntryOutsideAgysIndexesIsIgnored() async throws {
+        let index = try makeIndex(rows: [("live-1", [])])
+        let elsewhere = home + "/elsewhere"
+        try files.createDirectory(atPath: elsewhere + "/conversations", withIntermediateDirectories: true)
+        makeFiles("victim", in: elsewhere + "/conversations")
+        try record([.init(id: "victim", index: elsewhere + "/conversation_summaries.db"),
+                    .init(id: "../live-1", index: index.database)])
+
+        let report = await sweep()
+
+        XCTAssertEqual(report.finishedDeletes, [])
+        XCTAssertEqual(names(in: elsewhere + "/conversations").count, 3)
+        XCTAssertEqual(names(in: index.conversations).count, 3)
     }
 
     /// A chat worktree no chat uses is reported, and kept, as T3 Code's
@@ -199,6 +248,7 @@ final class StorageSweepTests: XCTestCase {
     func testOrphanChatWorktreesAreReportedButKept() async throws {
         let repository = home + "/repo"
         let root = repository + "-worktrees"
+        let twoHoursAgo = Date().addingTimeInterval(-2 * 60 * 60)
         for name in ["antigravity-cli-chat-3", "antigravity-cli-chat-4", "antigravity-cli-chat-5",
                      "claude-code-chat-6", "fix-auth"] {
             try files.createDirectory(atPath: root + "/" + name, withIntermediateDirectories: true)
@@ -207,11 +257,10 @@ final class StorageSweepTests: XCTestCase {
             }
         }
         let used = (root + "/antigravity-cli-chat-4" as NSString).standardizingPath
-        let index = try makeIndex(rows: [("live-1", [used])])
-        makeConversationFiles("live-1", in: index.conversations, modified: twoHoursAgo)
+        try makeIndex(rows: [("live-1", [used])])
 
         let report = await VitruvianCodeStorageSweep.run(
-            home: home, liveWorktrees: [root + "/claude-code-chat-6"], sqlite: sqlite)
+            home: home, stateDirectory: state, liveWorktrees: [root + "/claude-code-chat-6"], sqlite: sqlite)
 
         XCTAssertEqual(report.orphanWorktrees.map { ($0 as NSString).lastPathComponent }, ["antigravity-cli-chat-3"])
         XCTAssertTrue(files.fileExists(atPath: root + "/antigravity-cli-chat-3"), "reported, never removed")

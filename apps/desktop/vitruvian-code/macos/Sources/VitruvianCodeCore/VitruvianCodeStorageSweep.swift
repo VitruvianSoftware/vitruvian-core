@@ -25,76 +25,183 @@
 import Foundation
 import os
 
-/// Finishes chat deletes that were cut short, the way T3 Code's
-/// `StorageCleanup.sweep` does (pingdotgg/t3code, apps/server/src/storageCleanup.ts).
+/// Finishes chat deletes that were cut short, the way T3 Code does
+/// (pingdotgg/t3code: `planThreadDeletion` in
+/// apps/server/src/orchestration-v2/ThreadDeletion.ts records the delete
+/// first, and `StorageCleanup.sweep` in apps/server/src/storageCleanup.ts
+/// finishes the cleanup later).
 ///
-/// Deleting an agy conversation takes its row out of the index first: that
-/// is the lasting record that the chat is gone, and the list is read from
-/// it. Its three files (`<id>.db`, `-wal`, `-shm`) are removed after. If the
-/// app quits or crashes between the two, the files would stay forever. This
-/// sweep is the step that finishes the job later: it runs once at launch and
-/// after each delete, off the main thread, and removes the files of any
-/// conversation no index row names any more.
+/// A delete goes in four steps, and an interruption after any of them is
+/// finished by the next sweep:
+/// 1. the chat's id, and the index it is in, are written to a record of
+///    pending deletes in this app's own state folder (`pendingDeletesFile`);
+/// 2. its row is taken out of agy's index;
+/// 3. its three files (`<id>.db`, `-wal`, `-shm`) are removed from the
+///    `conversations` folder beside that index;
+/// 4. its entry is taken out of the record.
 ///
-/// It is careful in the ways a sweep of someone else's folder must be:
-/// - It only looks in the `conversations` folder beside an index, and only
-///   at `<id>.db`, `<id>.db-wal` and `<id>.db-shm` regular files.
-/// - If any index cannot be read, nothing is removed: a failed read is not
-///   an empty one.
-/// - Files touched within the last hour are left alone, so a conversation
-///   agy is creating right now (files written, row not yet) is never taken.
-/// - An index with no rows at all, or one that would leave a large share of
-///   the folder unreferenced, looks like agy rebuilding it rather than an
-///   interrupted delete, so the folder is left as it is.
-///
-/// Chat worktrees (`<repo>-worktrees/<provider>-chat-<n>`) that no chat uses
-/// are only reported in the log, never removed, as T3 Code's
-/// `reportOrphanWorktrees` does: they may hold work.
+/// The sweep runs once at launch and after each delete, off the main
+/// thread. It only finishes deletes in the record: for each one it takes the
+/// row out if it is still there, removes those three files, and clears the
+/// entry. It never removes a file whose id is not in the record: agy's
+/// folder is another app's data, and "no index row names it" cannot tell an
+/// interrupted delete of ours from a file agy wrote itself. Such files, and
+/// chat worktrees no chat uses, are only reported in the log, as T3 Code's
+/// `reportOrphanWorktrees` does.
 public enum VitruvianCodeStorageSweep {
-    /// How old a file or folder must be before the sweep will act on it or
-    /// report it. T3 Code's `ORPHAN_WORKTREE_GRACE_MS` is the same hour.
-    public static let grace: TimeInterval = 60 * 60
+    /// How old a chat worktree must be before it is reported. T3 Code's
+    /// `ORPHAN_WORKTREE_GRACE_MS` is the same hour.
+    public static let worktreeGrace: TimeInterval = 60 * 60
 
-    /// Runs one SQL query and gives back its rows as `sqlite3 -json` prints
-    /// them, or nil if it failed.
+    /// The record of pending deletes, in this app's state folder.
+    public static let pendingDeletesFile = "pending-chat-deletes.json"
+
+    /// Runs one SQL statement and gives back what it printed, or nil if it failed.
     public typealias Sqlite = @Sendable (_ database: String, _ sql: String, _ readsRows: Bool) async -> Data?
 
+    /// One delete in the record: the chat's id and the index it was in.
+    public struct PendingDelete: Codable, Sendable, Equatable {
+        public var id: String
+        public var index: String
+        public init(id: String, index: String) {
+            self.id = id
+            self.index = index
+        }
+    }
+
     public struct Report: Sendable, Equatable {
-        /// Full paths of the files removed.
+        /// Ids of recorded deletes the sweep finished.
+        public var finishedDeletes: [String] = []
+        /// Full paths of the files it removed for them.
         public var removedFiles: [String] = []
-        /// Full paths of chat worktrees no chat uses. Kept, only reported.
+        /// Conversation files no index row names and no recorded delete
+        /// covers. Kept, only reported.
+        public var unrecordedOrphanFiles: [String] = []
+        /// Chat worktrees no chat uses. Kept, only reported.
         public var orphanWorktrees: [String] = []
-        public init(removedFiles: [String] = [], orphanWorktrees: [String] = []) {
+        public init(finishedDeletes: [String] = [], removedFiles: [String] = [],
+                    unrecordedOrphanFiles: [String] = [], orphanWorktrees: [String] = []) {
+            self.finishedDeletes = finishedDeletes
             self.removedFiles = removedFiles
+            self.unrecordedOrphanFiles = unrecordedOrphanFiles
             self.orphanWorktrees = orphanWorktrees
         }
     }
 
     private static let log = Logger(subsystem: "com.vitruviansoftware.vitruvian-code", category: "storage-sweep")
-    private static let suffixes = [".db", ".db-wal", ".db-shm"]
+    static let suffixes = [".db", ".db-wal", ".db-shm"]
+    /// Every read-change-write of the record holds this, so a delete on the
+    /// main thread and a sweep in the background never lose each other's entries.
+    private static let recordLock = NSLock()
 
-    /// One sweep under `home`. `liveWorktrees` are worktrees a chat open in
-    /// this process uses; `repositories` are folders whose `-worktrees`
-    /// sibling should be looked in besides those agy's index names.
-    public static func run(home: String, liveWorktrees: [String] = [], repositories: [String] = [],
-                           now: Date = Date(), grace: TimeInterval = grace, sqlite: Sqlite) async -> Report {
-        let dataFolders = VitruvianCodeSessionSummary.antigravityDataDirectories
-            .map { (home as NSString).appendingPathComponent($0) }
-        let indexed = dataFolders.filter {
-            FileManager.default.fileExists(atPath: ($0 as NSString).appendingPathComponent("conversation_summaries.db"))
+    // MARK: - The record
+
+    public static func pendingDeletesPath(stateDirectory: String) -> String {
+        (stateDirectory as NSString).appendingPathComponent(pendingDeletesFile)
+    }
+
+    public static func decode(_ text: String?) -> [PendingDelete]? {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        return try? JSONDecoder().decode([PendingDelete].self, from: Data(text.utf8))
+    }
+
+    public static func encode(_ entries: [PendingDelete]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(entries)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }
+
+    /// Changes the record through `read` and `write`, under the record's
+    /// lock. Returns whether the change was written. A record that cannot be
+    /// read as one is left as it is.
+    @discardableResult
+    static func updateRecord(path: String, read: (String) -> String?, write: (String, String) -> Bool,
+                             _ change: (inout [PendingDelete]) -> Void) -> Bool {
+        recordLock.lock()
+        defer { recordLock.unlock() }
+        guard var entries = decode(read(path)) else { return false }
+        let before = entries
+        change(&entries)
+        if entries == before { return true }
+        return write(path, encode(entries))
+    }
+
+    /// The record through the real file system, for the sweep.
+    private static func readRecordFile(_ path: String) -> String? {
+        try? String(contentsOfFile: path, encoding: .utf8)
+    }
+
+    private static func writeRecordFile(_ path: String, _ text: String) -> Bool {
+        VitruvianCodeEngine.writePrivateFile(path, text)
+    }
+
+    // MARK: - The sweep
+
+    /// The indexes a recorded delete may name: agy's, under `home`. An entry
+    /// naming any other file is ignored, so the record can never point the
+    /// sweep outside agy's conversation folders.
+    static func knownIndexes(home: String) -> [String] {
+        VitruvianCodeSessionSummary.antigravityDataDirectories
+            .map { (home as NSString).appendingPathComponent($0 + "/conversation_summaries.db") }
+    }
+
+    /// One sweep. `stateDirectory` holds the record; `liveWorktrees` are
+    /// worktrees a chat open in this process uses; `repositories` are folders
+    /// whose `-worktrees` sibling is looked in besides those agy's index names.
+    public static func run(home: String, stateDirectory: String, liveWorktrees: [String] = [],
+                           repositories: [String] = [], now: Date = Date(), sqlite: Sqlite) async -> Report {
+        var report = Report()
+        let recordPath = pendingDeletesPath(stateDirectory: stateDirectory)
+        let known = knownIndexes(home: home)
+        let pending: [PendingDelete]
+        let decoded = recordLock.withLock { decode(readRecordFile(recordPath)) }
+        if let decoded {
+            pending = decoded
+        } else {
+            log.error("pending deletes record unreadable, left as it is: \(recordPath, privacy: .public)")
+            pending = []
         }
-        guard !indexed.isEmpty else { return Report() }
 
-        // Every index is read before anything is removed: a conversation
-        // may be named by either one, and one that cannot be read stops it.
+        // Finish each recorded delete: row (if still there), then files.
+        var finished: [PendingDelete] = []
+        for entry in pending {
+            guard VitruvianCodeSessionSummary.isPlainName(entry.id), known.contains(entry.index) else {
+                log.error("ignored a pending delete that does not name a chat in agy's index: \(entry.id, privacy: .public)")
+                continue
+            }
+            if FileManager.default.fileExists(atPath: entry.index),
+               await sqlite(entry.index, VitruvianCodeSessionSummary.deleteStatement(id: entry.id), false) == nil {
+                continue  // index locked or unreadable: tried again next sweep
+            }
+            let conversations = ((entry.index as NSString).deletingLastPathComponent as NSString)
+                .appendingPathComponent("conversations")
+            var left = false
+            for suffix in suffixes {
+                let path = (conversations as NSString).appendingPathComponent(entry.id + suffix)
+                guard FileManager.default.fileExists(atPath: path) else { continue }
+                if (try? FileManager.default.removeItem(atPath: path)) != nil {
+                    report.removedFiles.append(path)
+                    log.info("finished an interrupted delete: removed \(path, privacy: .public)")
+                } else {
+                    left = true
+                }
+            }
+            if !left { finished.append(entry) }
+        }
+        if !finished.isEmpty {
+            updateRecord(path: recordPath, read: readRecordFile, write: writeRecordFile) { entries in
+                entries.removeAll { finished.contains($0) }
+            }
+            report.finishedDeletes = finished.map(\.id)
+        }
+
+        // Report, never remove, what no index row names.
+        let indexes = known.filter { FileManager.default.fileExists(atPath: $0) }
         var referenced: Set<String> = []
         var workspaces: [String]? = []
-        for folder in indexed {
-            let index = (folder as NSString).appendingPathComponent("conversation_summaries.db")
-            guard let ids = await referencedIDs(index: index, sqlite: sqlite) else {
-                log.notice("sweep skipped: could not read \(index, privacy: .public)")
-                return Report()
-            }
+        var indexesRead = !indexes.isEmpty
+        for index in indexes {
+            guard let ids = await referencedIDs(index: index, sqlite: sqlite) else { indexesRead = false; break }
             referenced.formUnion(ids)
             if let paths = await workspacePaths(index: index, sqlite: sqlite) {
                 workspaces?.append(contentsOf: paths)
@@ -102,32 +209,32 @@ public enum VitruvianCodeStorageSweep {
                 workspaces = nil
             }
         }
-
-        var report = Report()
-        if !referenced.isEmpty {
-            let cutoff = now.addingTimeInterval(-grace)
-            for folder in indexed {
-                report.removedFiles += removeOrphans(
-                    in: (folder as NSString).appendingPathComponent("conversations"),
-                    referenced: referenced, cutoff: cutoff)
+        if indexesRead {
+            let stillPending = Set(pending.map(\.id)).subtracting(finished.map(\.id))
+            for index in indexes {
+                let conversations = ((index as NSString).deletingLastPathComponent as NSString)
+                    .appendingPathComponent("conversations")
+                for (id, paths) in conversationFiles(in: conversations).sorted(by: { $0.key < $1.key })
+                where !referenced.contains(id) && !stillPending.contains(id) {
+                    report.unrecordedOrphanFiles += paths
+                }
             }
-        } else {
-            log.notice("sweep skipped: the conversation index has no rows")
-        }
-        // With an index whose folders could not be read, which chats use a
-        // worktree is not known, so none is reported.
-        if let workspaces {
-            report.orphanWorktrees = orphanChatWorktrees(
-                referenced: workspaces + liveWorktrees, repositories: repositories,
-                cutoff: now.addingTimeInterval(-grace))
-            for path in report.orphanWorktrees {
-                log.notice("kept chat worktree no chat uses: \(path, privacy: .public)")
+            for path in report.unrecordedOrphanFiles {
+                log.notice("kept conversation file no chat or recorded delete names: \(path, privacy: .public)")
+            }
+            if let workspaces {
+                report.orphanWorktrees = orphanChatWorktrees(
+                    referenced: workspaces + liveWorktrees, repositories: repositories,
+                    cutoff: now.addingTimeInterval(-worktreeGrace))
+                for path in report.orphanWorktrees {
+                    log.notice("kept chat worktree no chat uses: \(path, privacy: .public)")
+                }
             }
         }
         return report
     }
 
-    // MARK: - Conversation files
+    // MARK: - Reading agy's index
 
     /// The ids the index names, or nil if it could not be read.
     static func referencedIDs(index: String, sqlite: Sqlite) async -> Set<String>? {
@@ -153,47 +260,21 @@ public enum VitruvianCodeStorageSweep {
         return (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
     }
 
-    private static func removeOrphans(in conversations: String, referenced: Set<String>, cutoff: Date) -> [String] {
-        let files = FileManager.default
-        guard let names = try? files.contentsOfDirectory(atPath: conversations) else { return [] }
+    /// `<id>.db`, `-wal` and `-shm` files in a conversations folder, by id.
+    static func conversationFiles(in conversations: String) -> [String: [String]] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: conversations) else { return [:] }
         var groups: [String: [String]] = [:]
-        for name in names {
+        for name in names.sorted() {
             guard let suffix = suffixes.first(where: { name.hasSuffix($0) }) else { continue }
             let id = String(name.dropLast(suffix.count))
             guard VitruvianCodeSessionSummary.isPlainName(id) else { continue }
-            groups[id, default: []].append(name)
+            groups[id, default: []].append((conversations as NSString).appendingPathComponent(name))
         }
-        let orphans = groups.keys.filter { !referenced.contains($0) }.sorted()
-        // One interrupted delete leaves one conversation behind. Many at once
-        // means the index is not telling the whole story (being rebuilt, or a
-        // different agy's), so nothing is taken.
-        guard orphans.count <= max(3, groups.count / 4) else {
-            log.notice("sweep skipped \(conversations, privacy: .public): \(orphans.count) of \(groups.count) conversations unreferenced")
-            return []
-        }
-        var removed: [String] = []
-        for id in orphans {
-            let paths = groups[id, default: []].map { (conversations as NSString).appendingPathComponent($0) }
-            // Every file must be a plain, settled file, or none is touched.
-            let settled = paths.allSatisfy { path in
-                guard let attributes = try? files.attributesOfItem(atPath: path),
-                      attributes[.type] as? FileAttributeType == .typeRegular,
-                      let modified = attributes[.modificationDate] as? Date else { return false }
-                return modified <= cutoff
-            }
-            guard settled else { continue }
-            for path in paths.sorted() where (try? files.removeItem(atPath: path)) != nil {
-                log.info("removed leftover conversation file \(path, privacy: .public)")
-                removed.append(path)
-            }
-        }
-        return removed
+        return groups
     }
 
-    // MARK: - Chat worktrees
-
     /// Every folder the index records a conversation as working in, or nil
-    /// if any row could not be read.
+    /// if the rows could not be read.
     static func workspacePaths(index: String, sqlite: Sqlite) async -> [String]? {
         guard let data = await sqlite(index, "SELECT workspace_uris FROM conversation_summaries;", true),
               let rows = jsonRows(data) else { return nil }
@@ -205,6 +286,8 @@ public enum VitruvianCodeStorageSweep {
         }
         return paths
     }
+
+    // MARK: - Chat worktrees
 
     /// Whether a folder name is one this app gives a chat's worktree:
     /// `<provider>-chat-<turn>` (`createWorktree(taskName: "chat-<turn>")`), or `chat-<turn>`.

@@ -683,10 +683,10 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     /// wait for it.
     public private(set) var storageSweep: Task<VitruvianCodeStorageSweep.Report, Never>?
 
-    /// Starts a sweep that finishes any delete cut short: the files of a
-    /// conversation the index no longer names are removed, off the main
-    /// thread (`VitruvianCodeStorageSweep`). Run at launch and after each
-    /// delete, as T3 Code runs its `StorageCleanup.sweep`.
+    /// Starts a sweep that finishes any delete cut short, from the
+    /// pending-deletes record, off the main thread (`VitruvianCodeStorageSweep`).
+    /// Files no recorded delete covers are only reported. Run at launch and
+    /// after each delete, as T3 Code runs its `StorageCleanup.sweep`.
     ///
     /// Nil, and nothing done, for an environment with no off-main SQLite
     /// (`runSqliteOffMain`): only a test double leaves that out, and a sweep
@@ -695,13 +695,14 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     public func sweepStorage(configuration: VitruvianCodeConfiguration) -> Task<VitruvianCodeStorageSweep.Report, Never>? {
         guard let sqlite = environment.runSqliteOffMain else { return nil }
         let home = environment.home
+        let stateDirectory = environment.stateDirectory
         let live = liveWorktreePath.map { [$0] } ?? []
         let configured = configuration.workingDirectory.trimmingCharacters(in: .whitespaces)
         let repositories = configured.isEmpty
             ? []
             : [VitruvianCodeSupport.botDirectory(configured: configured, home: home)]
         let task = Task.detached(priority: .utility) {
-            await VitruvianCodeStorageSweep.run(home: home, liveWorktrees: live,
+            await VitruvianCodeStorageSweep.run(home: home, stateDirectory: stateDirectory, liveWorktrees: live,
                                                 repositories: repositories, sqlite: sqlite)
         }
         storageSweep = task
