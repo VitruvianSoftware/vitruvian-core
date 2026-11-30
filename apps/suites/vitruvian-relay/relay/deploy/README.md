@@ -53,13 +53,11 @@ The relay runs on the homelab cluster, public at
   Cloudflare's tunnel talks to Envoy, not to the pod, so nothing else needs
   changing.
 
-## Before Gemini can use this URL
+## Connecting Gemini
 
-Gemini's OAuth callback is tied to the server URL it was set up with. The new
-relay URL gets a new callback, so add it to `geminiRedirectUris` in the
-`zitadel-apps-relay` stack
-([`infrastructure/pulumi/platform/zitadel-apps-relay`](../../../../../infrastructure/pulumi/platform/zitadel-apps-relay/README.md))
-before connecting Gemini to it. Claude's callback is fixed and needs nothing.
+Gemini signs in through the relay's own sign-in (app sign-in, below), so a new
+Gemini user or relay URL needs no Zitadel change. Claude's callback is fixed
+and needs nothing either.
 
 ## Two modes, and the switch between them
 
@@ -127,17 +125,15 @@ until the values PR.
    `appSignin.enabled` on, set `oidc.appsClientId`, add the same id to
    `oidc.mcpClientIds`, and add its label (below).
 
-The label is the key under `mcpClientLabels`, and it must be a **new** one such
-as `"Gemini (app sign-in)"`. The plain `Gemini` key is taken by the v2 client
-(the one with Gemini's callbacks listed in Zitadel) until that client is
-removed, and a label can name only one client id. The dashboard shows this label
-next to the connection.
+The label is the key under `mcpClientLabels`. A label can name only one client
+id, and the dashboard shows it next to the connection. Gemini signs in only
+through the apps client (the direct Gemini clients were deleted in PR #5621),
+so it carries the plain `Gemini` label:
 
 ```yaml
 mcpClientLabels:
   Claude: "400571151425734985"
-  Gemini: "400571151492842651"          # v2 client, until it is removed
-  "Gemini (app sign-in)": "<appsClientId>"
+  Gemini: "<appsClientId>"
 ```
 
 #### Cutting off access

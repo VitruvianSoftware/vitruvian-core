@@ -20,7 +20,7 @@
 
 name: zitadel-apps-relay-apply
 
-# Manual apply of the zitadel-apps-relay stack: the Zitadel project and OIDC
+# Apply of the zitadel-apps-relay stack: the Zitadel project and OIDC
 # clients for the Vitruvian Relay (spec:
 # docs/superpowers/specs/2026-11-07-vitruvian-relay-design.md §6).
 #
@@ -28,11 +28,26 @@ name: zitadel-apps-relay-apply
 # detail: tailnet tunnel to the internal Zitadel route, Pulumi over it, then a
 # report of the stack's outputs. No GCP resources, so no WIF step.
 #
-# DEFAULTS TO PREVIEW. `up` creates live Zitadel resources and has to be picked
-# on the dispatch. NEVER run the `:import` target against this stack: the
-# provider plans a replacement and deletes the live client.
+# A push to main that changes the stack applies it (`up`). That is the only way
+# a delete can apply: the plan guard lets a delete or replace through only when
+# a pushed commit names its URN on an `Allow-destroy:` line, and a manual run
+# approves nothing. A manual run DEFAULTS TO PREVIEW; `up` has to be picked.
+# NEVER run the `:import` target against this stack: the provider plans a
+# replacement and deletes the live client.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "infrastructure/pulumi/platform/zitadel-apps-relay/**"
+      - ".github/workflows/zitadel-apps-relay-apply.yaml"
+      - ".github/actions/zitadel-tunnel-setup/**"
+      - "tools/pulumi/src/bin/retry_concurrent_update.rs"
+      - "tools/pulumi/src/retry_concurrent_update.rs"
+      - "tools/pulumi/src/bin/refuse_destructive_plan.rs"
+      - "tools/pulumi/src/refuse_destructive_plan.rs"
+      - "tools/pulumi/src/bin/guarded_up.rs"
+      - "tools/pulumi/src/guarded_up.rs"
   workflow_dispatch:
     inputs:
       action:
@@ -76,17 +91,27 @@ jobs:
       - name: Install Pulumi
         uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
 
-      - name: "Run Pulumi (${{ inputs.action }})"
+      - name: "Run Pulumi (${{ inputs.action || 'up' }})"
         env:
           PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
           ZITADEL_MACHINE_KEY_JSON: ${{ secrets.ZITADEL_MACHINE_KEY_JSON }}
-          ACTION: ${{ inputs.action }}
+          DISPATCH_ACTION: ${{ inputs.action }}
           EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           GOWORK: off
         working-directory: infrastructure/pulumi/platform/zitadel-apps-relay
         run: |
           set -euo pipefail
+          # A push applies; a manual run does what was picked (preview by default).
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            ACTION="${DISPATCH_ACTION:-preview}"
+          else
+            ACTION="up"
+          fi
+          if [ "$ACTION" != "preview" ] && [ "$ACTION" != "up" ]; then
+            echo "::error::unexpected action '${ACTION}' (want preview or up)" >&2
+            exit 1
+          fi
           retry="${RUNNER_TEMP}/retry-concurrent-update"
           rustc --edition 2021 -O "$GITHUB_WORKSPACE/tools/pulumi/src/bin/retry_concurrent_update.rs" -o "$retry"
           # guarded-up (//tools/pulumi:guarded-up) runs `pulumi preview --json`, the
@@ -146,11 +171,9 @@ jobs:
 
           # Report what is live. Refresh first so ignored fields show Zitadel's
           # current values, not the last ones Pulumi wrote. Nothing printed here
-          # is secret: client ids are not credentials, and geminiClientSecret
-          # (the one confidential client's secret) is never printed. Read it
-          # locally with the :stack target (see the stack's README).
+          # is secret: client ids are not credentials, and every client is public.
           "$retry" pulumi refresh --yes
-          for o in projectId projectRoleCheck scopes connectorClientId claudeClientId; do
+          for o in projectId projectRoleCheck scopes connectorV2ClientId claudeV2ClientId dashboardClientId appsClientId; do
             v="$(pulumi stack output "$o")"
             if [ -z "$v" ]; then
               echo "::error::stack output $o read back empty — refusing to report a blank value" >&2
@@ -169,18 +192,16 @@ jobs:
           fi
           has() { jq -e --arg k "$1" 'has($k)' <<<"$outputs" >/dev/null; }
           get() { jq -r --arg k "$1" '.[$k]' <<<"$outputs"; }
-          for c in chatgpt gemini; do
-            if has "${c}ClientId"; then
-              printf '%-26s %s\n' "${c}ClientId" "$(get "${c}ClientId")"
-            fi
-          done
+          if has chatgptV2ClientId; then
+            printf '%-26s %s\n' chatgptV2ClientId "$(get chatgptV2ClientId)"
+          fi
           # The relay validates JWTs locally; an opaque token on any client would
           # fail every request while the stack reports clean.
-          for c in connector claude chatgpt gemini; do
-            # chatgpt and gemini exist only when their callbacks are configured.
-            # Skip one only when the stack has no client for it; a configured
-            # client with no token type fails the run.
-            if { [ "$c" = chatgpt ] || [ "$c" = gemini ]; } && ! has "${c}ClientId"; then
+          for c in connectorV2 claudeV2 chatgptV2 dashboard apps; do
+            # chatgptV2 exists only when its callbacks are configured. Skip it
+            # only when the stack has no client for it; a configured client with
+            # no token type fails the run.
+            if [ "$c" = chatgptV2 ] && ! has "${c}ClientId"; then
               continue
             fi
             if ! has "${c}AccessTokenType"; then

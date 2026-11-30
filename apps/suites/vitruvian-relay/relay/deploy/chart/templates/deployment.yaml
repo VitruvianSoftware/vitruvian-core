@@ -94,7 +94,7 @@ spec:
             - name: PROJECT_ID
               value: {{ required "oidc.projectId is required (zitadel-apps-relay output projectId)" .Values.oidc.projectId | quote }}
             - name: MCP_CLIENT_IDS
-              value: {{ required "oidc.mcpClientIds is required: comma-separated zitadel-apps-relay outputs claudeV2ClientId, geminiV2ClientId, chatgptV2ClientId (each one configured)" .Values.oidc.mcpClientIds | quote }}
+              value: {{ required "oidc.mcpClientIds is required: comma-separated zitadel-apps-relay outputs claudeV2ClientId, appsClientId, chatgptV2ClientId (each one configured)" .Values.oidc.mcpClientIds | quote }}
             - name: CONNECTOR_CLIENT_ID
               value: {{ required "oidc.connectorClientId is required (zitadel-apps-relay output connectorV2ClientId)" .Values.oidc.connectorClientId | quote }}
             {{- include "vitruvian-relay.whoMaySignIn" . }}

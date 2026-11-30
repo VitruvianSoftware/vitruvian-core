@@ -22,30 +22,28 @@
 // (docs/superpowers/specs/2026-11-07-vitruvian-relay-design.md §6).
 //
 // The clients all issue JWT access tokens, so the relay can validate them
-// locally against JWKS. All but gemini are public (no secret) with PKCE.
+// locally against JWKS. All are public (no secret) with PKCE, and all assert
+// the user's roles in their access tokens: the relay refuses a token without
+// the role claim.
 //
-// The connector is the program on the user's computer. It signs in with the
-// OAuth device flow (RFC 8628), so it has no redirect URI at all.
+// The connector-v2 client is the program on the user's computer. It signs in
+// with the OAuth device flow (RFC 8628), so it has no redirect URI at all.
 //
-// Claude's "use your own OAuth client" option is the claude client. Claude's
+// Claude's "use your own OAuth client" option is the claude-v2 client. Claude's
 // hosted apps (web, desktop, mobile) use one fixed callback.
 //
-// The chatgpt client is created only when chatgptRedirectUris is set. Our
+// The chatgpt-v2 client is created only when chatgptRedirectUris is set. Our
 // Zitadel does not advertise RFC 9207 issuer identification, so ChatGPT uses a
 // per-connector callback (https://chatgpt.com/connector/oauth/{id}) that is
 // only known after the connector is started in ChatGPT's UI.
 //
-// The gemini client is created only when geminiRedirectUris is set. The Gemini
-// app's custom connector form asks for a client id AND secret and shows a
-// per-user callback on oauth-redirect.googleusercontent.com. It is the one
-// confidential client (client_secret_post), matching the sibling
-// zitadel-apps-mcp-slack client that already works with Gemini.
-//
-// Each of those four also has a "-v2" sibling that asserts the user's roles in
-// its access tokens (see clientSpecs). The multi-user relay requires the role
-// claim, but the live clients were made with that off and the provider can only
-// change it by replacing (= deleting) them. The old set keeps the current relay
-// working until it is replaced; a later change removes it.
+// The "-v2" names are history: the first clients (relay-connector,
+// relay-claude, relay-gemini, from the P0 spike and the single-user alpha) were
+// made with role assertion off, the provider can only change that by replacing
+// (= deleting) a client, so role-asserting copies were made beside them. The
+// old ones and the direct Gemini client (relay-gemini-v2, replaced by the apps
+// client below) were deleted in PR #5621. Renaming the survivors would
+// replace them too, so the names stay.
 //
 // The dashboard client is the relay's own server-rendered web page, where
 // signed-in people see their computers and activity. The relay does the
@@ -109,7 +107,6 @@ const claudeCallback = "https://claude.ai/api/mcp/auth_callback"
 // prefix would accept look-alikes such as /connectorevil.
 const (
 	chatgptCallbackHost = "chatgpt.com"
-	geminiCallbackHost  = "oauth-redirect.googleusercontent.com"
 	// relayHost is where the relay's own web pages live. Sign-in itself stays
 	// on auth.ipv1337.dev.
 	relayHost = "relay.vitruviansoftware.dev"
@@ -154,8 +151,6 @@ var (
 		{Prefix: "/connector/oauth/"},
 		{Exact: "/connector_platform_oauth_redirect"},
 	}
-	// The Gemini app's custom connectors: /r/user_bound_custom-mcp-{id}.
-	geminiCallbackPaths = []pathRule{{Prefix: "/r/user_bound_custom-mcp-"}}
 	// The relay dashboard has exactly one callback.
 	dashboardCallbackPaths = []pathRule{{Exact: "/auth/callback"}}
 	// The apps client has exactly one callback too.
@@ -186,31 +181,29 @@ type clientSpec struct {
 	IDTokenUserinfoAssertion bool
 }
 
-const (
-	authNone = "OIDC_AUTH_METHOD_TYPE_NONE"
-	authPost = "OIDC_AUTH_METHOD_TYPE_POST"
-)
+const authNone = "OIDC_AUTH_METHOD_TYPE_NONE"
 
-// clientSpecs returns the clients to create. chatgptRaw and geminiRaw are the
-// comma-separated chatgptRedirectUris and geminiRedirectUris config; empty
-// means no client for that app.
-func clientSpecs(chatgptRaw, geminiRaw string) ([]clientSpec, error) {
+// clientSpecs returns the clients to create. chatgptRaw is the
+// comma-separated chatgptRedirectUris config; empty means no ChatGPT client.
+func clientSpecs(chatgptRaw string) ([]clientSpec, error) {
 	specs := []clientSpec{
 		{
-			Key:          "connector",
-			ExportKey:    "connector",
-			AppType:      "OIDC_APP_TYPE_NATIVE",
-			GrantTypes:   []string{"OIDC_GRANT_TYPE_DEVICE_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
-			RedirectURIs: []string{},
-			AuthMethod:   authNone,
+			Key:                      "connector-v2",
+			ExportKey:                "connectorV2",
+			AppType:                  "OIDC_APP_TYPE_NATIVE",
+			GrantTypes:               []string{"OIDC_GRANT_TYPE_DEVICE_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
+			RedirectURIs:             []string{},
+			AuthMethod:               authNone,
+			AccessTokenRoleAssertion: true,
 		},
 		{
-			Key:          "claude",
-			ExportKey:    "claude",
-			AppType:      "OIDC_APP_TYPE_WEB",
-			GrantTypes:   []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
-			RedirectURIs: []string{claudeCallback},
-			AuthMethod:   authNone,
+			Key:                      "claude-v2",
+			ExportKey:                "claudeV2",
+			AppType:                  "OIDC_APP_TYPE_WEB",
+			GrantTypes:               []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
+			RedirectURIs:             []string{claudeCallback},
+			AuthMethod:               authNone,
+			AccessTokenRoleAssertion: true,
 		},
 	}
 	chatgpt, err := parseRedirectURIs(chatgptRaw, chatgptCallbackHost, chatgptCallbackPaths)
@@ -219,38 +212,14 @@ func clientSpecs(chatgptRaw, geminiRaw string) ([]clientSpec, error) {
 	}
 	if len(chatgpt) > 0 {
 		specs = append(specs, clientSpec{
-			Key:          "chatgpt",
-			ExportKey:    "chatgpt",
-			AppType:      "OIDC_APP_TYPE_WEB",
-			GrantTypes:   []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
-			RedirectURIs: chatgpt,
-			AuthMethod:   authNone,
+			Key:                      "chatgpt-v2",
+			ExportKey:                "chatgptV2",
+			AppType:                  "OIDC_APP_TYPE_WEB",
+			GrantTypes:               []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
+			RedirectURIs:             chatgpt,
+			AuthMethod:               authNone,
+			AccessTokenRoleAssertion: true,
 		})
-	}
-	gemini, err := parseRedirectURIs(geminiRaw, geminiCallbackHost, geminiCallbackPaths)
-	if err != nil {
-		return nil, err
-	}
-	if len(gemini) > 0 {
-		specs = append(specs, clientSpec{
-			Key:          "gemini",
-			ExportKey:    "gemini",
-			AppType:      "OIDC_APP_TYPE_WEB",
-			GrantTypes:   []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE", "OIDC_GRANT_TYPE_REFRESH_TOKEN"},
-			RedirectURIs: gemini,
-			AuthMethod:   authPost,
-		})
-	}
-	// A role-asserting sibling of every client above. The live clients were
-	// created with accessTokenRoleAssertion off, and the provider cannot change
-	// that without replacing (= deleting) them, so the multi-user relay gets its
-	// own copies instead. Same type, grants, redirects and auth method.
-	for _, old := range append([]clientSpec(nil), specs...) {
-		v2 := old
-		v2.Key = old.Key + "-v2"
-		v2.ExportKey = old.ExportKey + "V2"
-		v2.AccessTokenRoleAssertion = true
-		specs = append(specs, v2)
 	}
 	// The dashboard's callback is a fixed constant, but it goes through the same
 	// check as the configured ones so a typo in it can never ship.
@@ -426,7 +395,7 @@ func main() {
 		if err != nil {
 			return err
 		}
-		specs, err := clientSpecs(cfg.Get("chatgptRedirectUris"), cfg.Get("geminiRedirectUris"))
+		specs, err := clientSpecs(cfg.Get("chatgptRedirectUris"))
 		if err != nil {
 			return err
 		}
@@ -493,7 +462,6 @@ func main() {
 				GrantTypes:    pulumi.ToStringArray(s.GrantTypes),
 				AppType:       pulumi.String(s.AppType),
 				// NONE: public client, PKCE (S256) required by Zitadel.
-				// POST (gemini only): Zitadel issues a client secret.
 				AuthMethodType:           pulumi.String(s.AuthMethod),
 				Version:                  pulumi.String("OIDC_VERSION_1_0"),
 				AccessTokenType:          pulumi.String("OIDC_TOKEN_TYPE_JWT"),

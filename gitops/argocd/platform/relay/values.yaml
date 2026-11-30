@@ -35,8 +35,8 @@ hostname: relay.vitruviansoftware.dev
 # From the zitadel-apps-relay stack's outputs (zitadel-apps-relay-apply run).
 oidc:
   projectId: "398912441632687930"
-  # claudeV2ClientId, geminiV2ClientId, appsClientId; add chatgptV2ClientId later
-  mcpClientIds: "400571151425734985,400571151492842651,400830462458659920"
+  # claudeV2ClientId, appsClientId; add chatgptV2ClientId later
+  mcpClientIds: "400571151425734985,400830462458659920"
   # connectorV2ClientId
   connectorClientId: "400571151425800521"
   # dashboardClientId
@@ -48,8 +48,7 @@ oidc:
 # What the dashboard calls each AI app.
 mcpClientLabels:
   Claude: "400571151425734985"
-  Gemini: "400571151492842651"
-  "Gemini (app sign-in)": "400830462458659920"
+  Gemini: "400830462458659920"
 
 # Apps that register themselves connect at /mcp/app/<device> with only the URL.
 appSignin:

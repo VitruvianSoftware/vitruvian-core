@@ -383,7 +383,7 @@ fn device_view(app: &App, d: &DeviceRecord) -> DeviceView {
 fn claude_client_id(app: &App) -> String {
     app.settings
         .mcp_client_id_of("Claude")
-        .unwrap_or("relay-claude")
+        .unwrap_or("relay-claude-v2")
         .to_string()
 }
 

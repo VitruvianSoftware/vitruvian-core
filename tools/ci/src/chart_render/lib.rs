@@ -122,7 +122,7 @@ pub const VALUE_CONTROLS: &[ValueControl] = &[
         chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
         path: "oidc.appsClientId",
         bad: &["", "400000000000000999"],
-        good: &["400000000000000001", "400571151492842651"],
+        good: &["400000000000000001", "400571151425734985"],
         good_with: &[],
         expect: "value: \"{v}\"",
     },
