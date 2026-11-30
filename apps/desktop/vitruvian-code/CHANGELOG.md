@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.53.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.3...vitruvian-code-v1.53.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** remove the unused session sleep code ([#5612](https://github.com/VitruvianSoftware/vitruvian-core/issues/5612)) ([525fa75](https://github.com/VitruvianSoftware/vitruvian-core/commit/525fa752eaa27fcdab2b1980b11d2b74d6895b81))
+
 ## [1.53.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.2...vitruvian-code-v1.53.3) (2026-11-29)
 
 
