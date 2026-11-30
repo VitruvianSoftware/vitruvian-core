@@ -75,7 +75,16 @@ available to apps.
     Meanwhile announcements speak in the Mac voice at once; `--ai-voice-prepare`, Prepare now
     and `--ai-voice-design` start it straight away. One model is loaded at a time; a design or
     prepare that is waiting, and a speech in progress, keep their model loaded until they are
-    done, so requests for different models that arrive together are each served in turn.
+    done, so requests for different models that arrive together are each served in turn, first
+    come first served: an announcement that arrives while an older request for another model
+    waits does not hold that model up, and speaks in the Mac voice if its turn does not come
+    within the 20 s. Requests are ordered to the fraction of a second, and an exact tie goes to
+    the model already loaded, so a speech in progress never loses its model to a request made
+    in the same second. The server stops after 20 minutes without use, counted from when its
+    model became ready; installing and downloading never count as idle time. A prepare or
+    design that is waiting ends, with the reason, when the server stops on purpose (the other
+    Vitruvian Speaker chosen, a quit, idle) instead of starting it again; a server that went
+    away without saying why is started again at most 3 times.
     On a Mac without Apple silicon it is never tried.
 11. `phone_voice_engine`: defaults to `phone`, which sends only the text to the phone so Android's
     own `TextToSpeech` speaks it — no Gemini audio is generated for the phone (and Gemini is

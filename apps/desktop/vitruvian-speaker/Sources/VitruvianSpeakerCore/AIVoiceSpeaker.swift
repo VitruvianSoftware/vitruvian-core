@@ -111,7 +111,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         // design asks for another meanwhile.
         let claim = runtime.hold(model)
         defer { claim.release() }
-        let base = try await server(for: model)
+        let base = try await server(for: model, holding: claim)
         runtime.touch()
         let limit = LocalSpeaker.timeLimit(for: text)
         let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
@@ -155,9 +155,17 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// only when it can start from the disk, waits a little; else throws
     /// "Preparing the AI voice", and the caller speaks in the Mac voice.
     /// After a failure, while its back-off lasts, `start` throws at once
-    /// and nothing is started.
-    func server(for model: AIVoiceModel) async throws -> URL {
-        if let base = await runtime.readyServer(for: model) { return base }
+    /// and nothing is started. A loaded model is not used while an older
+    /// claim on another model waits (`claim` is queued behind it): the
+    /// supervisor serves that one first and swaps this model out.
+    func server(for model: AIVoiceModel, holding claim: AIVoiceTicket) async throws -> URL {
+        let runtime = self.runtime
+        func ready() async -> URL? {
+            guard let base = await runtime.readyServer(for: model),
+                  !runtime.isQueuedBehind(claim, modelLoaded: true) else { return nil }
+            return base
+        }
+        if let base = await ready() { return base }
         try runtime.start(model: model)
         guard runtime.isInstalled, runtime.modelDownloaded(model), coldStartWait > 0 else {
             throw AIVoiceError.notReady("Preparing the AI voice")
@@ -165,7 +173,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         let deadline = clock.now().addingTimeInterval(coldStartWait)
         while clock.now() < deadline {
             try await clock.sleep(0.25)
-            if let base = await runtime.readyServer(for: model) { return base }
+            if let base = await ready() { return base }
             if runtime.status().phase == .failed { break }
         }
         throw AIVoiceError.notReady("Preparing the AI voice (the server is still starting)")

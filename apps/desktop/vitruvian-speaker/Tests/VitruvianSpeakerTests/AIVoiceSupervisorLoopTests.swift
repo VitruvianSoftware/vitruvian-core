@@ -135,6 +135,13 @@ private func installedLayout(_ root: URL) throws -> (AIVoiceLayout, AIVoiceInsta
 /// A loop that sleeps a few milliseconds where it would sleep a second.
 private let fastClock = AIVoiceClock(now: { Date() }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
 
+/// Whether a symbolic link itself is there, dangling or not (`fileExists`
+/// follows the link, so it is false for any dangling one).
+private func linkExists(_ link: URL) -> Bool {
+    var info = stat()
+    return lstat(link.path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
+}
+
 private func readStatus(_ layout: AIVoiceLayout) -> AIVoiceStatus? {
     (try? Data(contentsOf: layout.statusFile)).flatMap { try? AIVoiceRuntime.decoder.decode(AIVoiceStatus.self, from: $0) }
 }
@@ -163,7 +170,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         var c = core()
         let design = AIVoiceWaiter(model: .design, pid: 1, since: t0)
         #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [design])) == [.warm(.design, unload: [])])
-        c.warmed(.design)
+        c.warmed(.design, at: t0)
         #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [design])).isEmpty, "not swapped out while it is claimed")
         #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [])) == [.warm(.stock, unload: [.design])],
                 "the stock model once the design is done")
@@ -172,13 +179,14 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
     @Test func waitersAreServedEarliestFirstAndAClaimedModelStays() {
         let design = AIVoiceWaiter(model: .design, pid: 1, since: t0)
         let stock = AIVoiceWaiter(model: .stock, pid: 2, since: t0.addingTimeInterval(1))
+        let speaking = AIVoiceWaiter(model: .stock, pid: 3, since: t0.addingTimeInterval(-1))
         #expect(AIVoiceSupervisorCore.next(loaded: [], wanted: .clone, waiters: [stock, design]) == .design)
-        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .clone, waiters: [stock, design]) == .stock,
-                "a loaded model someone claims stays")
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .clone, waiters: [stock, design, speaking]) == .stock,
+                "a loaded model claimed since before the other waiter stays")
         #expect(AIVoiceSupervisorCore.next(loaded: [.clone], wanted: .clone, waiters: []) == .clone)
         var c = core()
         #expect(c.tick(.init(now: t0, wanted: .clone, waiters: [stock, design])) == [.warm(.design, unload: [])])
-        c.warmed(.design)
+        c.warmed(.design, at: t0)
         // The design is done; the stock waiter is next, not the wish.
         #expect(c.tick(.init(now: t0, wanted: .clone, waiters: [stock])) == [.warm(.stock, unload: [.design])])
     }
@@ -190,6 +198,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let later = t0.addingTimeInterval(30 * 60)
         let design = AIVoiceWaiter(model: .design, pid: 1, since: t0)
         _ = c.tick(.init(now: t0, wanted: .design, waiters: [design]))
+        c.warmed(.design, at: t0)
         #expect(c.tick(.init(now: later, wanted: .design, waiters: [design])).isEmpty)
         #expect(c.tick(.init(now: later, wanted: .design, waiters: [])) == [.stop(reason: "not used for 20 minutes", failed: false)])
     }
@@ -252,6 +261,193 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(AIVoiceTicket.live(in: layout).isEmpty)
     }
 
+    /// An older waiter is not starved by newer claims on the loaded model:
+    /// a speech that began before it keeps the model, but announcements
+    /// that keep arriving after it do not, so it is loaded next.
+    @Test func anOlderWaiterIsNotStarvedByNewerClaimsOnTheLoadedModel() {
+        var c = core()
+        let speaking = AIVoiceWaiter(model: .stock, pid: 1, since: t0.addingTimeInterval(-1))
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [speaking])) == [.warm(.stock, unload: [])])
+        c.warmed(.stock, at: t0)
+        let design = AIVoiceWaiter(model: .design, pid: 2, since: t0)
+        let next = AIVoiceWaiter(model: .stock, pid: 3, since: t0.addingTimeInterval(5))
+        #expect(c.tick(.init(now: t0.addingTimeInterval(1), wanted: .stock, waiters: [speaking, design, next])).isEmpty,
+                "the speech in progress is not cut off")
+        let later = AIVoiceWaiter(model: .stock, pid: 4, since: t0.addingTimeInterval(9))
+        #expect(c.tick(.init(now: t0.addingTimeInterval(10), wanted: .stock, waiters: [design, next, later]))
+                == [.warm(.design, unload: [.stock])], "the older design waiter is next, whatever came after it")
+    }
+
+    /// The client half of that: a process whose claim is behind an older
+    /// claim on another model does not start on its model even though it is
+    /// loaded (it is about to be swapped out); the Mac voice speaks.
+    @Test func anAnnouncementBehindAnOlderWaiterDoesNotStartOnTheLoadedModel() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let held = try LiveLock.hold(at: layout.supervisorLock)
+        defer { held.release() }
+        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: getpid(), started: Date())
+        try AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile)
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: StandInModelServer(loaded: [.stock]),
+                                     launcher: CountingLauncher(), home: root, environment: [:])
+        let mine = runtime.hold(.stock, refreshing: false)
+        defer { mine.release() }
+        #expect(await runtime.readyServer(for: .stock) != nil)
+        #expect(!runtime.isQueuedBehind(mine))
+        let design = AIVoiceTicket(layout: layout, model: .design, now: mine.waiter.since.addingTimeInterval(-1), refreshing: false)
+        defer { design.release() }
+        #expect(runtime.isQueuedBehind(mine), "an older design claim is served first")
+        let newer = AIVoiceTicket(layout: layout, model: .clone, now: mine.waiter.since.addingTimeInterval(1), refreshing: false)
+        defer { newer.release() }
+        let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                                     makePlayer: { RecordingPlayer() }, log: { _ in })
+        await #expect(throws: AIVoiceError.notReady("Preparing the AI voice")) {
+            try await speaker.speak("Hello there.", voiceID: "aiden") { _ in }
+        }
+        await #expect(throws: AIVoiceError.timedOut) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 0.05, poll: 0.01)
+        }
+    }
+
+    /// The heartbeat keeps a claim fresh, and puts back one dropped as
+    /// stale (the Mac slept past its lifetime) while its holder lives.
+    /// After `release` nothing puts it back.
+    @Test func theHeartbeatRefreshesAClaimAndRewritesOneDroppedAsStale() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let ticket = AIVoiceTicket(layout: layout, model: .design, refreshing: true, refreshEvery: 0.02)
+        let fm = FileManager.default
+        func touched() -> Date? { (try? fm.attributesOfItem(atPath: ticket.url.path))?[.modificationDate] as? Date }
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-50)], ofItemAtPath: ticket.url.path)
+        #expect(await happens { (touched().map { Date().timeIntervalSince($0) } ?? 99) < 10 }, "refreshed")
+
+        // Asleep past the lifetime: the supervisor dropped it as stale.
+        #expect(AIVoiceTicket.live(in: layout, now: Date().addingTimeInterval(120)).isEmpty)
+        #expect(await happens { AIVoiceTicket.live(in: layout) == [ticket.waiter] }, "written again, unchanged")
+
+        ticket.release()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!fm.fileExists(atPath: ticket.url.path), "not put back after release")
+        #expect(AIVoiceTicket.live(in: layout).isEmpty)
+    }
+
+    /// "Prepare now" (Settings, the extension's page) holds a claim while it
+    /// prepares, as `--ai-voice-prepare` does, and lets go when it is done.
+    @Test func prepareNowHoldsAClaimUntilItIsDone() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let fake = FakeAIVoiceClock()
+        let seen = EventLog()
+        let launcher = CountingLauncher()
+        fake.onSleep { n in
+            if n == 1 { seen.add(AIVoiceTicket.live(in: layout).map(\.model.id).joined(separator: ",") + " \(launcher.count)") }
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try AIVoiceRuntime.encoder.encode(AIVoiceBackoff.after(nil, reason: "r", now: fake.now)).write(to: layout.backoffFile)
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        let preparing = try runtime.prepareInBackground(model: .design)
+        #expect(launcher.count >= 1, "started at once")
+        #expect(runtime.backoff() == nil, "whatever the back-off said")
+        await preparing.value
+        #expect(seen.events == ["\(AIVoiceModel.design.id) 1"], "claimed while it prepared, started once")
+        #expect(AIVoiceTicket.live(in: layout).isEmpty, "and let go when the wait ended")
+    }
+
+    // MARK: Ties (PR #5650 QA)
+
+    /// QA's tie: a speech on the loaded stock model, and a claim on the
+    /// clone model (whose id sorts first) made later in the same second.
+    /// Cut to whole seconds the two tied, the clone claim won on its id,
+    /// and the stock model was unloaded mid-speech. Kept to the fraction of
+    /// a second, the speech's earlier claim keeps its model, on the
+    /// supervisor's side and the client's. The file keeps the precise value
+    /// beside the whole-second one an older release reads.
+    @Test func sameSecondClaimsAreOrderedToTheFractionOfASecond() throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let speaking = AIVoiceTicket(layout: layout, model: .stock, now: t0.addingTimeInterval(0.2), refreshing: false)
+        let clone = AIVoiceTicket(layout: layout, model: .clone, now: t0.addingTimeInterval(0.4), refreshing: false)
+        defer { speaking.release(); clone.release() }
+        #expect(AIVoiceModel.clone.rawValue < AIVoiceModel.stock.rawValue, "the clone model's id sorts first")
+
+        let live = AIVoiceTicket.live(in: layout)
+        #expect(live.map(\.model) == [.stock, .clone], "the earlier claim first")
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .stock, waiters: live) == .stock)
+        var c = core()
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [live[0]])) == [.warm(.stock, unload: [])])
+        c.warmed(.stock, at: t0)
+        #expect(c.tick(.init(now: t0.addingTimeInterval(1), wanted: .stock, waiters: live)).isEmpty,
+                "the speech's model is not swapped out")
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: CountingLauncher(),
+                                     home: root, environment: [:])
+        #expect(!runtime.isQueuedBehind(speaking), "the client agrees: the speech goes on")
+        #expect(runtime.isQueuedBehind(clone))
+
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: clone.url)) as? [String: Any])
+        #expect(abs(clone.waiter.order - (t0.timeIntervalSince1970 + 0.4)) < 0.001, "to the fraction of a second")
+        #expect(json["sinceExact"] as? Double == clone.waiter.order, "the precise value, as this process orders by it")
+        #expect(live.map(\.order) == [speaking.waiter.order, clone.waiter.order], "read back as is")
+        #expect(json["since"] as? String == "1970-02-04T17:20:00Z", "and the whole second an older release reads")
+    }
+
+    /// A claim an older release wrote (no `sinceExact`) still reads, in the
+    /// order of its whole second.
+    @Test func aClaimFromAnOlderReleaseStillReads() throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        try FileManager.default.createDirectory(at: layout.requestsFolder, withIntermediateDirectories: true)
+        let old = #"{"model":"\#(AIVoiceModel.design.id)","pid":\#(getpid()),"since":"1970-02-04T17:20:00Z"}"#
+        try Data(old.utf8).write(to: layout.requestsFolder.appendingPathComponent("old.json"))
+        let newer = AIVoiceTicket(layout: layout, model: .stock, now: t0.addingTimeInterval(0.5), refreshing: false)
+        defer { newer.release() }
+        let live = AIVoiceTicket.live(in: layout)
+        #expect(live.map(\.model) == [.design, .stock])
+        #expect(live.first?.sinceExact == nil && live.first?.order == t0.timeIntervalSince1970)
+    }
+
+    /// An exact tie, to the fraction of a second, goes to the model that is
+    /// loaded: a model in use is never swapped out for a tie. With nothing
+    /// loaded, the model id decides, the same on every side.
+    @Test func anExactTieGoesToTheLoadedModel() {
+        let speaking = AIVoiceWaiter(model: .stock, pid: 1, since: t0)
+        let clone = AIVoiceWaiter(model: .clone, pid: 2, since: t0)
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .stock, waiters: [clone, speaking]) == .stock)
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .stock, waiters: [speaking, clone]) == .stock)
+        #expect(AIVoiceSupervisorCore.next(loaded: [], wanted: .stock, waiters: [speaking, clone]) == .clone)
+        var c = core()
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [speaking])) == [.warm(.stock, unload: [])])
+        c.warmed(.stock, at: t0)
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [speaking, clone])).isEmpty, "not swapped out for a tie")
+    }
+
+    /// The client half of the tie: a process whose model the server has
+    /// loaded is not queued behind a claim on another model made at the
+    /// very same moment, so it starts (it would otherwise wait on a swap
+    /// the supervisor never makes, until its time limit).
+    @Test func aClientOnTheLoadedModelIsNotQueuedBehindATie() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let held = try LiveLock.hold(at: layout.supervisorLock)
+        defer { held.release() }
+        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: getpid(), started: Date())
+        try AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile)
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: StandInModelServer(loaded: [.stock]),
+                                     launcher: CountingLauncher(), home: root, environment: [:])
+        let now = Date()
+        let mine = AIVoiceTicket(layout: layout, model: .stock, now: now, refreshing: false)
+        let clone = AIVoiceTicket(layout: layout, model: .clone, now: now, refreshing: false)
+        defer { mine.release(); clone.release() }
+        #expect(mine.waiter.order == clone.waiter.order, "an exact tie")
+        #expect(runtime.isQueuedBehind(mine), "on its own the model id would put the clone claim first")
+        #expect(!runtime.isQueuedBehind(mine, modelLoaded: true), "but its model is the one loaded")
+        let url = try await runtime.waitUntilReady(model: .stock, timeout: 2, poll: 0.01, holding: mine, started: true)
+        #expect(url == AIVoiceServerRecord.baseURL)
+        let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                                     makePlayer: { RecordingPlayer() }, log: { _ in })
+        #expect(try await speaker.server(for: .stock, holding: mine) == AIVoiceServerRecord.baseURL)
+    }
+
     @Test func designAndPrepareWaitOnlyMinutesWhenNothingMustDownload() throws {
         let root = try scratch()
         let (layout, _) = try installedLayout(root)
@@ -264,6 +460,148 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
         #expect(runtime.waitLimit(for: .design) == 5 * 60)
         #expect(AIVoiceRuntime.downloadWait <= 45 * 60)
+    }
+}
+
+// MARK: - A deliberate stop ends a prepare (PR #5650 QA)
+
+/// "Prepare now", `--ai-voice-prepare` and a design wait with `force`. A
+/// supervisor that stopped on purpose (the other Vitruvian Speaker chosen,
+/// a quit or SIGTERM, the app that started it gone, idle) ends the wait
+/// with its reason; it used to be started again every 10 s until the 5 or
+/// 45 minute limit. Only one that went away without a word is started
+/// again, a few times at most. On a clock that moves only when the wait
+/// sleeps; nothing here waits in real time.
+@Suite struct AIVoicePrepareStopTests {
+    /// The running supervisor, seen by the wait at its first looks, that
+    /// at look `at` writes `phase` with `reason` (or nothing: a crash) and
+    /// lets go of its lock.
+    private func supervisorThatStops(_ layout: AIVoiceLayout, _ fake: FakeAIVoiceClock, at look: Int,
+                                     writing status: AIVoiceStatus.Phase?, reason: String) throws {
+        try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
+        try AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: .preparing, detail: "Downloading the voice model", updated: fake.now))
+            .write(to: layout.statusFile)
+        let held = try LiveLock.hold(at: layout.supervisorLock)
+        fake.onSleep { n in
+            guard n == look else { return }
+            if let status {
+                try? AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: status, detail: reason, updated: fake.now))
+                    .write(to: layout.statusFile)
+            }
+            held.release()
+        }
+    }
+
+    @Test(arguments: zip(
+        [AIVoiceStatus.Phase.idle, .idle, .idle, .idle, .notInstalled],
+        ["the other Vitruvian Speaker is the one in use", "asked to stop", "the app that started it quit",
+         "not used for 20 minutes", "asked to stop"]))
+    func aDeliberateStopEndsTheWaitWithItsReason(phase: AIVoiceStatus.Phase, reason: String) async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: phase, reason: reason)
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.notReady("The AI voice stopped: \(reason)")) {
+            _ = try await runtime.waitUntilReady(model: .stock, poll: 1, force: true)
+        }
+        #expect(launcher.count == 0, "not started again")
+        #expect(fake.sleeps == 3, "it ended at the stop, not at the time limit")
+    }
+
+    /// A supervisor seen running in this wait goes away without writing a
+    /// reason (a crash), and the status file still holds an `idle` stop from
+    /// ten minutes before the wait began. That old stop is not this one's
+    /// reason: the wait starts the supervisor again rather than ending.
+    @Test func aStopWrittenBeforeTheWaitIsNotTheReasonACrashedOneGives() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: nil, reason: "")
+        try AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: .idle, detail: "asked to stop",
+                                                        updated: fake.now.addingTimeInterval(-600)))
+            .write(to: layout.statusFile)
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.timedOut) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 30, poll: 1, force: true)
+        }
+        #expect(launcher.count >= 1, "started again, not ended by the ten-minute-old stop")
+    }
+
+    /// Settings' and the extension's Prepare now: the door moves to the
+    /// other Vitruvian Speaker, its supervisor stops, and the prepare ends
+    /// there, its claim let go, instead of restarting it until the 45
+    /// minute limit.
+    @Test func prepareNowEndsWhenTheDoorMovesAway() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: .idle, reason: "the other Vitruvian Speaker is the one in use")
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        let preparing = try runtime.prepareInBackground(model: .stock)
+        await preparing.value
+        #expect(launcher.count == 0, "the running supervisor was asked; none was started, then or after it stopped")
+        #expect(fake.sleeps == 3)
+        #expect(AIVoiceTicket.live(in: layout).isEmpty, "the claim was let go")
+    }
+
+    /// `--ai-voice-prepare` shares the wait: it fails with the reason.
+    @Test func theCommandLinePrepareEndsWithTheReason() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 2, writing: .idle, reason: "asked to stop")
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        let output = await AIVoiceCommands.prepare(voiceID: "aiden", runtime: runtime,
+                                                   store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                                                   progress: { _ in })
+        #expect(output == .failure("The AI voice stopped: asked to stop"))
+        #expect(launcher.count == 0)
+    }
+
+    /// A supervisor that went away without a word (it crashed, leaving its
+    /// last status) is started again, but only `unexpectedRestarts` times:
+    /// then the wait says so instead of restarting until the limit.
+    @Test func anUnexpectedExitIsRestartedAFewTimesAtMost() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: nil, reason: "")
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.notReady(
+            "The AI voice did not stay running after 3 restarts; see \(layout.serverLog.path)")) {
+            _ = try await runtime.waitUntilReady(model: .stock, poll: 1, force: true)
+        }
+        #expect(launcher.count == AIVoiceRuntime.unexpectedRestarts, "started again after the crash, a few times")
+        #expect(fake.sleeps < 60, "not every 10 s until the 45 minute limit")
+    }
+
+    /// A stop written by an earlier run (before this wait) is not this
+    /// supervisor's: with none seen running, the wait starts one.
+    @Test func anEarlierRunsStopIsNotThisOnes() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
+        try AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: .idle, detail: "asked to stop", updated: fake.now))
+            .write(to: layout.statusFile)
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.timedOut) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 5, poll: 1, force: true)
+        }
+        #expect(launcher.count == 1, "started, not ended by the old stop")
     }
 }
 
@@ -285,6 +623,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         try FileManager.default.createSymbolicLink(at: ours, withDestinationURL: layout.socketFolder)
         let deadLink = linkFolder.appendingPathComponent(UnixSocketHTTP.linkName(for: root.appendingPathComponent("deleted")))
         try FileManager.default.createSymbolicLink(atPath: deadLink.path, withDestinationPath: root.appendingPathComponent("deleted").path)
+        #expect(linkExists(deadLink), "the dead link is there before the supervisor starts")
 
         let server = StandInModelServer()
         let launcher = StandInServerLauncher()
@@ -301,8 +640,8 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(server.loads.first == AIVoiceModel.design.id, "the waiter's model, not the last one asked for")
         #expect(await happens { readStatus(layout)?.phase == .ready })
         #expect(await runtime.readyServer(for: .design) != nil, "the design waiter finds its model")
-        #expect(!FileManager.default.fileExists(atPath: deadLink.path), "a link to a deleted folder was swept at start")
-        #expect(FileManager.default.fileExists(atPath: ours.path), "a live link is kept while it runs")
+        #expect(!linkExists(deadLink), "a link to a deleted folder was swept at start")
+        #expect(linkExists(ours), "a live link is kept while it runs")
 
         design.release()
         #expect(await happens { server.loads.count >= 2 })
@@ -344,6 +683,45 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(server.loads.first == AIVoiceModel.design.id)
         sup.requestStop("test over")
         #expect(await running.value == 0)
+    }
+
+    /// A model that loads clears the back-off an earlier failure left, so
+    /// the next failure waits a minute again, not twice as long.
+    @Test func aSuccessfulLoadClearsTheBackoff() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let earlier = AIVoiceBackoff.after(AIVoiceBackoff.after(nil, reason: "r", now: Date()), reason: "r", now: Date())
+        try AIVoiceRuntime.encoder.encode(earlier).write(to: layout.backoffFile)
+        let server = StandInModelServer()
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let sup = supervisor(layout.root, model: .stock, server: server, launcher: StandInServerLauncher(),
+                             installer: installer, links: links)
+        let running = Task { await sup.run() }
+        #expect(await happens { readStatus(layout)?.phase == .ready })
+        #expect(!FileManager.default.fileExists(atPath: layout.backoffFile.path), "cleared once the model loaded")
+        sup.requestStop("test over")
+        #expect(await running.value == 0)
+    }
+
+    /// The failure is explained only from what this run wrote: an earlier
+    /// run's error at the end of the log is not this failure's reason.
+    @Test func aFailureIsNotExplainedByAnEarlierRunsError() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        try FileManager.default.createDirectory(at: layout.logFolder, withIntermediateDirectories: true)
+        try Data("Traceback (most recent call last):\nOldError: from an earlier run\n".utf8).write(to: layout.serverLog)
+        let launcher = StandInServerLauncher { layout in
+            let handle = try? FileHandle(forWritingTo: layout.serverLog)
+            _ = try? handle?.seekToEnd()
+            handle?.write(Data("INFO:     Started server process [4242]\n".utf8))
+            try? handle?.close()
+        }
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let sup = supervisor(layout.root, model: .stock, server: StandInModelServer(failing: [.stock]), launcher: launcher,
+                             installer: installer, links: links)
+        #expect(await sup.run() == 1)
+        #expect(readStatus(layout)?.detail
+                == "loading the voice model failed: HTTP 500: Internal Server Error; see \(layout.serverLog.path)")
     }
 
     /// A model that cannot load: the status names the error the server
@@ -402,6 +780,20 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(AIVoiceSupervisor.loadFailure(code: 503, body: Data("model busy".utf8), serverLog: log) == "HTTP 503: model busy")
         #expect(AIVoiceSupervisor.loadFailure(code: 500, body: Data("Internal Server Error".utf8), serverLog: log, from: earlier)
                 == "HTTP 500: huggingface_hub.errors.LocalEntryNotFoundError: Cannot find the requested files in the disk cache")
+        // This run's last error, not its first.
+        let two = root.appendingPathComponent("two.log")
+        try Data("OSError: an earlier run\n".utf8).write(to: two)
+        let start = UInt64(try Data(contentsOf: two).count)
+        let more = try FileHandle(forWritingTo: two)
+        _ = try more.seekToEnd()
+        more.write(Data("RuntimeError: a first try\nERROR: retrying\nMemoryError: the one that ended it\nINFO: 500\n".utf8))
+        try more.close()
+        #expect(AIVoiceSupervisor.loadFailure(code: 500, body: Data("Internal Server Error".utf8), serverLog: two, from: start)
+                == "HTTP 500: MemoryError: the one that ended it")
+        #expect(AIVoiceSupervisor.lastError(inLog: two, from: UInt64(try Data(contentsOf: two).count)) == nil,
+                "nothing after the offset, nothing found")
+        #expect(AIVoiceSupervisor.lastError(inLog: two, from: 1 << 40) == "MemoryError: the one that ended it",
+                "an offset past the end (the log was replaced) reads it all")
         let quiet = root.appendingPathComponent("quiet.log")
         try Data("INFO: nothing wrong here\n".utf8).write(to: quiet)
         #expect(AIVoiceSupervisor.loadFailure(code: 500, body: Data("Internal Server Error".utf8), serverLog: quiet)

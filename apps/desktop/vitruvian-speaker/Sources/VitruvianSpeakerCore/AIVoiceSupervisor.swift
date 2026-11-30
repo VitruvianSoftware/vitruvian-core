@@ -79,6 +79,9 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
     public let started: Date
     public private(set) var loaded: Set<AIVoiceModel> = []
     public private(set) var warming: AIVoiceModel?
+    /// When the model in memory finished loading: the idle clock starts
+    /// there, so installing and downloading never count as idle time.
+    public private(set) var readySince: Date?
     public private(set) var stopped: Action?
 
     public init(policy: AIVoiceIdlePolicy, door: VitruvianSpeakerProfile.Door, started: Date) {
@@ -97,9 +100,13 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
             return [stop("the other Vitruvian Speaker is the one in use", failed: false)]
         }
         // Someone waiting (a first download can take longer than the idle
-        // time) or speaking is use.
-        if inputs.waiters.isEmpty,
-           policy.shouldStop(lastActivity: policy.lastActivity(used: inputs.lastUsed, started: started), now: inputs.now) {
+        // time) or speaking is use, and so is a model still loading
+        // ("Prepare now" holds no process open while it downloads). The
+        // idle time counts from the later of the last use and the moment
+        // the model became ready.
+        if inputs.waiters.isEmpty, warming == nil,
+           policy.shouldStop(lastActivity: policy.lastActivity(used: inputs.lastUsed, started: readySince ?? started),
+                             now: inputs.now) {
             return [stop("not used for \(Int(policy.idle / 60)) minutes", failed: false)]
         }
         let next = Self.next(loaded: loaded, wanted: inputs.wanted, waiters: inputs.waiters)
@@ -109,20 +116,19 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
     }
 
     /// The model to have loaded. With nobody waiting, the one last asked
-    /// for. Otherwise a loaded model someone still claims stays (a design
-    /// or a speech in progress is never cut off), and else the earliest
-    /// waiter's model is loaded, so every waiter gets its model in turn and
-    /// none is starved by later requests.
+    /// for. Otherwise the earliest claim's model, first come first served:
+    /// a loaded model stays while a claim on it is older than every claim
+    /// on another model (a design or a speech in progress is not cut off),
+    /// but claims on it that came after an older waiter do not keep it, so
+    /// a stream of newer requests for the loaded model never starves that
+    /// waiter. A client does not start on a loaded model while an older
+    /// claim on another model waits (`AIVoiceRuntime.isQueuedBehind`), so
+    /// it is not using the model when it is swapped out. Claims are
+    /// ordered to the fraction of a second, and an exact tie goes to the
+    /// loaded model (`AIVoiceWaiter.servedBefore`): a model in use is never
+    /// swapped out for a tie.
     public static func next(loaded: Set<AIVoiceModel>, wanted: AIVoiceModel, waiters: [AIVoiceWaiter]) -> AIVoiceModel {
-        guard let earliest = waiters.min(by: { ($0.since, $0.model.rawValue) < ($1.since, $1.model.rawValue) }) else {
-            return wanted
-        }
-        if let held = loaded.sorted(by: { $0.rawValue < $1.rawValue }).first(where: { model in
-            waiters.contains { $0.model == model }
-        }) {
-            return held
-        }
-        return earliest.model
+        waiters.min(by: { AIVoiceWaiter.servedBefore($0, $1, loaded: loaded) })?.model ?? wanted
     }
 
     /// `model` was unloaded from the server.
@@ -130,10 +136,12 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
         loaded.remove(model)
     }
 
-    /// `model` loaded: it is the one in memory.
-    public mutating func warmed(_ model: AIVoiceModel) {
+    /// `model` loaded at `now`: it is the one in memory, and the idle
+    /// clock starts.
+    public mutating func warmed(_ model: AIVoiceModel, at now: Date) {
         if warming == model { warming = nil }
         loaded = [model]
+        readySince = now
     }
 
     /// `model` did not load: the server stops, and the reason stays.
@@ -416,7 +424,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                     throw AIVoiceError.server(Self.loadFailure(code: code, body: data, serverLog: layout.serverLog, from: logStart))
                 }
                 guard let self else { return }
-                self.lock.withLock { self.core.warmed(model) }
+                self.lock.withLock { self.core.warmed(model, at: clock.now()) }
                 self.runtime.clearBackoff()
                 self.log(String(format: "AI voice: %@ ready after %.1f s.", model.id, clock.now().timeIntervalSince(began)))
                 self.write(.ready, nil)

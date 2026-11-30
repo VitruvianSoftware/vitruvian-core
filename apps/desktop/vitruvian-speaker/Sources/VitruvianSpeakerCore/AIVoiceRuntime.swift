@@ -178,64 +178,119 @@ public struct AIVoiceIdlePolicy: Sendable, Equatable {
 public struct AIVoiceWaiter: Codable, Equatable, Sendable {
     public var model: AIVoiceModel
     public var pid: Int32
-    /// When it started waiting: the earliest is served first.
+    /// When it started waiting, to the whole second (ISO 8601, as every
+    /// release has written it, so an older reader still reads the claim).
     public var since: Date
+    /// The same moment to the fraction of a second (seconds since 1970).
+    /// Claims are served in this order: cut to whole seconds, two claims
+    /// made in the same second were ordered by model id, and a speech
+    /// could have its model swapped out under it. Absent in a claim an
+    /// older release wrote; `since` stands in.
+    public var sinceExact: Double?
 
     public init(model: AIVoiceModel, pid: Int32, since: Date) {
         self.model = model
         self.pid = pid
         self.since = since
+        self.sinceExact = since.timeIntervalSince1970
+    }
+
+    /// The moment it is served by: `sinceExact`, else `since`.
+    public var order: Double { sinceExact ?? since.timeIntervalSince1970 }
+
+    /// Whether `a` is served before `b`: the earlier claim first. On an
+    /// exact tie a claim on a model in `loaded` goes first, so a model in
+    /// use is never swapped out for a tie; then the model id. The
+    /// supervisor passes the model it has loaded; a client passes its own
+    /// model once the server says it is loaded (`isQueuedBehind`), so both
+    /// sides reach the same order from the same files.
+    public static func servedBefore(_ a: AIVoiceWaiter, _ b: AIVoiceWaiter, loaded: Set<AIVoiceModel> = []) -> Bool {
+        if a.order != b.order { return a.order < b.order }
+        let aLoaded = loaded.contains(a.model), bLoaded = loaded.contains(b.model)
+        if aLoaded != bLoaded { return aLoaded }
+        return a.model.rawValue < b.model.rawValue
     }
 }
 
 extension AIVoiceModel: Codable {}
 
 /// A process's claim on a model, as a file in `requests/`. The supervisor
-/// loads the model of every live claim in turn, and never unloads a model
-/// while a claim on it is live, so a design and a stock announcement that
-/// arrive together each get theirs (the single `wanted-model` file let the
-/// last writer win, and the other waited until its time limit). A claim is
-/// refreshed every few seconds while it is held; one whose process is gone,
-/// or that has not been refreshed for a minute, is ignored and removed.
+/// loads the model of every live claim in turn, earliest first, and does
+/// not unload a model while a claim on it older than every other waiter is
+/// live, so a design and a stock announcement that arrive together each get
+/// theirs (the single `wanted-model` file let the last writer win, and the
+/// other waited until its time limit). A claim is refreshed every few
+/// seconds while it is held; one whose process is gone, or that has not
+/// been refreshed for a minute, is ignored and removed. A claim removed
+/// that way while its process lives (the Mac slept past the minute) is
+/// written again, unchanged, at the next refresh.
 public final class AIVoiceTicket: @unchecked Sendable {
     public static let refreshEvery: TimeInterval = 5
     public static let lifetime: TimeInterval = 60
 
     public let url: URL
     public let waiter: AIVoiceWaiter
-    private let lock = NSLock()
+    private let state: State
     private var heartbeat: Task<Void, Never>?
-    private var released = false
+
+    /// Shared with the heartbeat, which must not keep the ticket alive:
+    /// whether it was released, under a lock that also covers each write,
+    /// so a refresh can never put back a claim just released.
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var released = false
+    }
 
     /// Writes the claim. With `refreshing`, a task touches it every
-    /// `refreshEvery` seconds until `release`.
+    /// `refreshEvery` seconds until `release`, and writes it again if it is
+    /// gone.
     public init(layout: AIVoiceLayout, model: AIVoiceModel, now: Date = Date(), pid: Int32 = getpid(),
-                refreshing: Bool = true) {
-        waiter = AIVoiceWaiter(model: model, pid: pid, since: now)
+                refreshing: Bool = true, refreshEvery: TimeInterval = AIVoiceTicket.refreshEvery) {
+        // As the file holds it, read back, so this process orders claims
+        // by exactly the values the supervisor reads.
+        let made = AIVoiceWaiter(model: model, pid: pid, since: now)
+        waiter = (try? AIVoiceRuntime.encoder.encode(made)).flatMap { try? AIVoiceRuntime.decoder.decode(AIVoiceWaiter.self, from: $0) } ?? made
         url = layout.requestsFolder.appendingPathComponent("\(UUID().uuidString).json")
-        let fm = FileManager.default
-        try? fm.createDirectory(at: layout.requestsFolder, withIntermediateDirectories: true)
-        try? AIVoiceRuntime.encoder.encode(waiter).write(to: url, options: .atomic)
+        state = State()
+        Self.write(waiter, to: url)
         guard refreshing else { return }
-        let url = self.url
+        let url = self.url, waiter = self.waiter, state = self.state
         heartbeat = Task.detached(priority: .utility) {
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Self.refreshEvery))
+                try? await Task.sleep(for: .seconds(refreshEvery))
                 if Task.isCancelled { break }
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+                Self.refresh(waiter, at: url, state: state)
+            }
+        }
+    }
+
+    private static func write(_ waiter: AIVoiceWaiter, to url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? AIVoiceRuntime.encoder.encode(waiter).write(to: url, options: .atomic)
+    }
+
+    /// Touches the claim, or writes it again when it was dropped as stale.
+    private static func refresh(_ waiter: AIVoiceWaiter, at url: URL, state: State) {
+        state.lock.withLock {
+            guard !state.released else { return }
+            let fm = FileManager.default
+            if fm.fileExists(atPath: url.path) {
+                try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            } else {
+                write(waiter, to: url)
             }
         }
     }
 
     /// Lets go of the claim: the model may be unloaded now.
     public func release() {
-        let task: Task<Void, Never>? = lock.withLock {
-            guard !released else { return nil }
-            released = true
-            return heartbeat
+        let first: Bool = state.lock.withLock {
+            guard !state.released else { return false }
+            state.released = true
+            try? FileManager.default.removeItem(at: url)
+            return true
         }
-        task?.cancel()
-        try? FileManager.default.removeItem(at: url)
+        if first { heartbeat?.cancel() }
     }
 
     deinit { release() }
@@ -257,7 +312,7 @@ public final class AIVoiceTicket: @unchecked Sendable {
             }
             found.append(waiter)
         }
-        return found.sorted { ($0.since, $0.model.rawValue) < ($1.since, $1.model.rawValue) }
+        return found.sorted { AIVoiceWaiter.servedBefore($0, $1) }
     }
 }
 
@@ -556,9 +611,13 @@ public struct AIVoiceRuntime: Sendable {
     public var supervisorAlive: Bool { LiveLock.isHeld(at: layout.supervisorLock) }
 
     public func status(now: Date = Date()) -> AIVoiceStatus {
-        let file = (try? Data(contentsOf: layout.statusFile)).flatMap { try? Self.decoder.decode(AIVoiceStatus.self, from: $0) }
-        return AIVoiceStatus.believed(file: file, supervisorAlive: supervisorAlive, installed: isInstalled,
-                                      supported: supported, now: now)
+        AIVoiceStatus.believed(file: statusFile(), supervisorAlive: supervisorAlive, installed: isInstalled,
+                               supported: supported, now: now)
+    }
+
+    /// `status.json` as the supervisor last wrote it, live or not.
+    public func statusFile() -> AIVoiceStatus? {
+        (try? Data(contentsOf: layout.statusFile)).flatMap { try? Self.decoder.decode(AIVoiceStatus.self, from: $0) }
     }
 
     public func serverRecord() -> AIVoiceServerRecord? {
@@ -637,9 +696,51 @@ public struct AIVoiceRuntime: Sendable {
     }
 
     /// A claim on `model` while this process waits on it or uses it: the
-    /// supervisor will not unload it until `release`.
+    /// supervisor will not unload it until `release`, unless an older
+    /// claim on another model was waiting first.
     public func hold(_ model: AIVoiceModel, refreshing: Bool = true) -> AIVoiceTicket {
         AIVoiceTicket(layout: layout, model: model, now: clock.now(), refreshing: refreshing)
+    }
+
+    /// Whether a claim on another model is served before `ticket`: that
+    /// one goes first, so `ticket`'s holder must not start on its model
+    /// even when it is loaded now (it is about to be swapped out).
+    /// `modelLoaded`: the server says `ticket`'s model is the one loaded,
+    /// which wins an exact tie, as it does in the supervisor
+    /// (`AIVoiceWaiter.servedBefore`).
+    public func isQueuedBehind(_ ticket: AIVoiceTicket, modelLoaded: Bool = false) -> Bool {
+        let loaded: Set<AIVoiceModel> = modelLoaded ? [ticket.waiter.model] : []
+        return AIVoiceTicket.live(in: layout).contains { waiter in
+            waiter.model != ticket.waiter.model && AIVoiceWaiter.servedBefore(waiter, ticket.waiter, loaded: loaded)
+        }
+    }
+
+    /// "Prepare now" in Settings and on the extension's page: starts the
+    /// supervisor at once (clearing a back-off, as `--ai-voice-prepare`
+    /// does), and holds a claim on `model` in the background until it is
+    /// ready, fails, or the wait runs out, so the model asked for is loaded
+    /// even when other requests come meanwhile. A deliberate stop (the
+    /// other Vitruvian Speaker chosen, a quit) ends it with that reason,
+    /// logged; it does not start the supervisor again (`waitUntilReady`).
+    /// Throws what `start` throws.
+    @discardableResult
+    public func prepareInBackground(model: AIVoiceModel, poll: TimeInterval = 1) throws -> Task<Void, Never> {
+        let claim = hold(model)
+        do {
+            try start(model: model, force: true)
+        } catch {
+            claim.release()
+            throw error
+        }
+        let runtime = self
+        return Task.detached(priority: .utility) {
+            defer { claim.release() }
+            do {
+                _ = try await runtime.waitUntilReady(model: model, poll: poll, force: true, holding: claim, started: true)
+            } catch {
+                Self.logger.notice("AI voice: Prepare now ended: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// How long to wait for `model`: a few minutes when the runtime is
@@ -671,41 +772,78 @@ public struct AIVoiceRuntime: Sendable {
         return record.baseURL
     }
 
+    /// How many times a wait starts the supervisor again after it went
+    /// away unexpectedly (a crash, or a start that never came up).
+    public static let unexpectedRestarts = 3
+
     /// Waits for `model` to be ready, saying what is happening, holding a
     /// claim on it (`ticket`, or one of its own released on return) so the
     /// supervisor loads it even when another process asks for another
     /// model meanwhile. A failure the supervisor reports from now on ends
     /// the wait at once; one left from an earlier run only starts a new
-    /// attempt. `timeout` defaults to `waitLimit(for:)`.
+    /// attempt. So does a deliberate stop of a supervisor seen running in
+    /// this wait (the other Vitruvian Speaker chosen, a quit or SIGTERM,
+    /// the app that started it gone, idle): it ends the wait with that
+    /// reason instead of starting it again, which with `force` once
+    /// restarted it every 10 s until the time limit. A supervisor that went
+    /// away without saying why is started again, at most
+    /// `unexpectedRestarts` times. `timeout` defaults to `waitLimit(for:)`.
+    /// `started`: the caller already started the supervisor.
     public func waitUntilReady(
         model: AIVoiceModel, timeout: TimeInterval? = nil, poll: TimeInterval = 1, force: Bool = false,
-        holding ticket: AIVoiceTicket? = nil, progress: @Sendable (String) -> Void = { _ in }
+        holding ticket: AIVoiceTicket? = nil, started: Bool = false, progress: @Sendable (String) -> Void = { _ in }
     ) async throws -> URL {
         let began = clock.now()
         let limit = timeout ?? waitLimit(for: model)
         let claim = ticket ?? hold(model)
         defer { if ticket == nil { claim.release() } }
-        try start(model: model, force: force)
+        if !started { try start(model: model, force: force) }
         let deadline = began.addingTimeInterval(limit)
         var lastStart = began
+        var restarts = 0
+        var sawAlive = false
         var said = ""
         while clock.now() < deadline {
-            if let url = await readyServer(for: model) { return url }
+            if let url = await readyServer(for: model), !isQueuedBehind(claim, modelLoaded: true) { return url }
+            let alive = supervisorAlive
+            if alive { sawAlive = true }
             let now = status()
             if Self.isFreshFailure(now, since: began) { throw AIVoiceError.notReady(now.line) }
+            // One seen running in this wait stopped on purpose: that is the
+            // answer, not a reason to start another.
+            if !alive, sawAlive, let reason = Self.deliberateStop(statusFile(), since: began) {
+                throw AIVoiceError.notReady("The AI voice stopped: \(reason)")
+            }
             if now.line != said {
                 said = now.line
                 progress(said)
             }
-            // It stopped (or never started): start it again, giving a new
-            // one time to take its lock first.
-            if !supervisorAlive, now.phase != .preparing, clock.now().timeIntervalSince(lastStart) > 10 {
+            // It went away without saying why (or never came up): start it
+            // again, a few times at most, giving a new one time to take its
+            // lock first.
+            if !alive, clock.now().timeIntervalSince(lastStart) > 10 {
+                guard restarts < Self.unexpectedRestarts else {
+                    throw AIVoiceError.notReady(
+                        "The AI voice did not stay running after \(restarts) restarts; see \(layout.serverLog.path)")
+                }
                 try start(model: model, force: force)
+                restarts += 1
+                sawAlive = false
                 lastStart = clock.now()
             }
             try await clock.sleep(poll)
         }
         throw AIVoiceError.timedOut
+    }
+
+    /// The reason a supervisor gave when it stopped on purpose since
+    /// `start`: it left `idle` (or `not_installed`, stopped while
+    /// installing) with its reason. nil for anything else, such as a crash,
+    /// which leaves the last `preparing` or `ready` behind.
+    public static func deliberateStop(_ file: AIVoiceStatus?, since start: Date) -> String? {
+        guard let file, file.phase == .idle || file.phase == .notInstalled,
+              file.updated >= start.addingTimeInterval(-1) else { return nil }
+        return file.detail ?? "it was stopped"
     }
 
     /// A failure written since `start`: it is about this attempt.

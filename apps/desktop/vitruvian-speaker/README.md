@@ -299,7 +299,8 @@ mlx-audio. Nothing you hear is sent anywhere.
   whether it is *Not installed*, *Preparing…*, *Ready*, or what went wrong.
 - **It frees its memory when idle.** The voice runs as a small local server
   that keeps one model in memory at a time, about 4.5 GB (measured on an M4
-  Max). It stops after 20 minutes without an announcement, when the app
+  Max). It stops after 20 minutes without an announcement (counted from
+  when it became ready, so a long first download never cuts it off), when the app
   quits, and when you switch between the app and the extension. The next
   announcement starts it again within seconds.
 - **Only you can reach it.** The server listens on a socket file in a folder

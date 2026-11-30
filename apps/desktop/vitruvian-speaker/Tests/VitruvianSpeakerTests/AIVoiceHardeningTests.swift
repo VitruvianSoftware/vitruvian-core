@@ -151,7 +151,7 @@ private func announcerConfig() -> SpeakerConfig {
         var c = core()
         #expect(c.tick(.init(now: start, wanted: .stock)) == [.warm(.stock, unload: [])])
         #expect(c.tick(.init(now: start, wanted: .stock)).isEmpty, "already loading")
-        c.warmed(.stock)
+        c.warmed(.stock, at: start)
         #expect(c.tick(.init(now: start, wanted: .stock)).isEmpty, "already loaded")
     }
 
@@ -167,18 +167,18 @@ private func announcerConfig() -> SpeakerConfig {
     @Test func atMostOneModelIsLoadedAndSwitchingBackLoadsItAgain() {
         var c = core()
         _ = c.tick(.init(now: start, wanted: .design))
-        c.warmed(.design)
+        c.warmed(.design, at: start)
         // After designing: the model that speaks saved voices replaces it.
         #expect(c.tick(.init(now: start, wanted: .clone)) == [.warm(.clone, unload: [.design])])
         c.unloaded(.design)
         #expect(c.loaded.isEmpty, "an unloaded model is no longer counted")
-        c.warmed(.clone)
+        c.warmed(.clone, at: start)
         #expect(c.loaded == [.clone])
         // A second design loads the design model again: it is not still
         // counted as loaded after it was unloaded.
         #expect(c.tick(.init(now: start, wanted: .design)) == [.warm(.design, unload: [.clone])])
         c.unloaded(.clone)
-        c.warmed(.design)
+        c.warmed(.design, at: start)
         #expect(c.loaded == [.design])
     }
 
@@ -198,6 +198,22 @@ private func announcerConfig() -> SpeakerConfig {
         var asked = core()
         #expect(asked.tick(.init(now: start, wanted: .stock, stopRequested: "asked to stop"))
                 == [.stop(reason: "asked to stop", failed: false)])
+    }
+
+    /// "Prepare now" holds no claim open while the model downloads: a
+    /// load in progress is use, however long it takes, and the idle time
+    /// counts from when the model became ready, not from the start.
+    @Test func aLoadInProgressIsNotIdleAndTheIdleClockStartsWhenReady() {
+        var c = core()
+        #expect(c.tick(.init(now: start, wanted: .stock)) == [.warm(.stock, unload: [])])
+        let downloaded = start.addingTimeInterval(40 * 60)
+        #expect(c.tick(.init(now: downloaded, lastUsed: start, wanted: .stock)).isEmpty, "not stopped while it loads")
+        c.warmed(.stock, at: downloaded)
+        #expect(c.readySince == downloaded)
+        #expect(c.tick(.init(now: downloaded.addingTimeInterval(19 * 60), lastUsed: start, wanted: .stock)).isEmpty,
+                "the install and download did not count as idle")
+        #expect(c.tick(.init(now: downloaded.addingTimeInterval(20 * 60), lastUsed: start, wanted: .stock))
+                == [.stop(reason: "not used for 20 minutes", failed: false)])
     }
 
     @Test func itStopsWhenTheOtherSideIsChosen() {
@@ -333,13 +349,22 @@ private func announcerConfig() -> SpeakerConfig {
     }
 }
 
-/// Records what is sent, answering the design request with a WAV.
+/// Records what is sent, answering the design request with a WAV, and the
+/// live claims in `layout` when the request came.
 private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
     private let lock = NSLock()
     private var _methods: [String] = []
+    private var _claims: [[AIVoiceModel]] = []
+    let layout: AIVoiceLayout?
+    init(layout: AIVoiceLayout? = nil) { self.layout = layout }
     var methods: [String] { lock.withLock { _methods } }
+    var claims: [[AIVoiceModel]] { lock.withLock { _claims } }
     func send(_ request: URLRequest) async throws -> (Data, Int) {
-        lock.withLock { _methods.append(request.httpMethod ?? "GET") }
+        let live = layout.map { AIVoiceTicket.live(in: $0).map(\.model) } ?? []
+        lock.withLock {
+            _methods.append(request.httpMethod ?? "GET")
+            _claims.append(live)
+        }
         return (AIVoiceClip.wav(int16: Array(repeating: 500, count: 24_000 * 5)), 200)
     }
 }
@@ -361,6 +386,22 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(server.methods == ["POST"])
         #expect(try String(contentsOf: runtime.layout.wantedModelFile, encoding: .utf8) == AIVoiceModel.clone.id)
         #expect(store.list().count == 1)
+    }
+
+    /// The design holds its claim on the design model while the clip is
+    /// made, not only while it waits for the model: otherwise a stock
+    /// announcement meanwhile could have it swapped out mid-design.
+    @Test func theDesignModelIsClaimedWhileTheClipIsMade() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root.appendingPathComponent("rt"), loaded: [.design])
+        defer { held.release() }
+        let server = DesignServer(layout: runtime.layout)
+        let out = await AIVoiceCommands.design(name: "Narrator", description: "deep", runtime: runtime,
+                                               store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                                               http: server, progress: { _ in })
+        #expect(out.exitCode == 0, "\(out.stderr)")
+        #expect(server.claims == [[.design]], "claimed while designing")
+        #expect(AIVoiceTicket.live(in: runtime.layout).isEmpty, "and let go after")
     }
 }
 
