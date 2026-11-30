@@ -348,6 +348,22 @@ pub(crate) async fn app_harness() -> Harness {
     app_harness_with(Timing::default()).await
 }
 
+/// A rate-limit clock that never moves, so a test can spend a whole burst
+/// without a place refilling however slowly the machine runs.
+pub(crate) fn stopped_rate_clock() -> Instant {
+    static AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *AT.get_or_init(Instant::now)
+}
+
+/// [`app_harness`] with the rate limits' clock stopped.
+pub(crate) async fn app_harness_stopped_clock() -> Harness {
+    app_harness_with(Timing {
+        rate_clock: stopped_rate_clock,
+        ..Timing::default()
+    })
+    .await
+}
+
 /// [`app_harness`] with its own timing.
 pub(crate) async fn app_harness_with(timing: Timing) -> Harness {
     harness_env(

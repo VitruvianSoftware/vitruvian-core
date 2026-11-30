@@ -258,6 +258,9 @@ pub struct Timing {
     pub rate_burst: u32,
     /// Seconds since the epoch.
     pub clock: fn() -> u64,
+    /// The time the rate limits read. A test that must stay under a limit's
+    /// refill (a burst of calls taking longer than one refill) stops it.
+    pub rate_clock: fn() -> Instant,
 }
 
 fn unix_now() -> u64 {
@@ -293,6 +296,7 @@ impl Default for Timing {
             calls_per_minute: CALLS_PER_MINUTE_PER_USER,
             rate_burst: RATE_BURST,
             clock: unix_now,
+            rate_clock: Instant::now,
         }
     }
 }
@@ -394,6 +398,9 @@ impl App {
         log: LogSink,
     ) -> Arc<App> {
         let registry = Registry::with_timeouts(timing.ack_timeout, timing.reconnect_grace);
+        let rate_clock = timing.rate_clock;
+        let limit =
+            |per_minute, burst| RateLimit::with_clock(per_minute, burst, Arc::new(rate_clock));
         Arc::new(App {
             mcp: Mcp::new(
                 registry.clone(),
@@ -401,7 +408,7 @@ impl App {
                 log.clone(),
                 store.clone(),
             )
-            .with_rate_limit(RateLimit::new(timing.calls_per_minute, timing.rate_burst))
+            .with_rate_limit(limit(timing.calls_per_minute, timing.rate_burst))
             .with_parking(
                 timing.approval_reply,
                 timing.rejoin_window,
@@ -417,9 +424,9 @@ impl App {
             key_changes: Mutex::new(HashMap::new()),
             registry,
             link_ends: Arc::default(),
-            register_limit: RateLimit::new(60, 30),
-            authorize_limit: RateLimit::new(30, 30),
-            token_limit: RateLimit::new(600, 120),
+            register_limit: limit(60, 30),
+            authorize_limit: limit(30, 30),
+            token_limit: limit(600, 120),
             pending: crate::oauth::Pending::default(),
             sessions: Mutex::new(HashMap::new()),
             timing,
