@@ -3305,11 +3305,12 @@ public class DeriveTest {
 
     assertEquals(catalogKeys.size, drawn.size + generic.size)
     // This list is the record of keys that deliberately show under "Other settings": the two
-    // snooze keys and phone_voice_engine, a new Speaker setting that shows under "Other settings".
+    // snooze keys, ai_voice (which AI voice the Mac speaks in) and phone_voice_engine. Each is
+    // a plain picker, so the generic row is enough.
     // Any other key Vitruvian Speaker adds later fails here as a prompt to decide whether it
     // deserves a hand-made row.
     val expectedGeneric =
-        listOf("snooze_default_minutes", "snooze_queue", "phone_voice_engine").filter {
+        listOf("snooze_default_minutes", "snooze_queue", "ai_voice", "phone_voice_engine").filter {
           it in catalogKeys
         }
     assertEquals(expectedGeneric, generic)
