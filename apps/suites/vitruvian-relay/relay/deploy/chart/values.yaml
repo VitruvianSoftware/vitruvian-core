@@ -43,8 +43,8 @@ oidc:
   # All required, from the zitadel-apps-relay stack's outputs.
   projectId: ""
   # Comma-separated client ids of the AI apps allowed on /mcp/d/{device}: the
-  # "-v2" clients (claudeV2ClientId, geminiV2ClientId; chatgptV2ClientId once
-  # it exists), which put the user's roles in the access token.
+  # "-v2" clients (claudeV2ClientId; chatgptV2ClientId once it exists) and
+  # appsClientId, which put the user's roles in the access token.
   mcpClientIds: ""
   # The connector's client id, the only one allowed on /devices and /connect.
   # Must not also be in mcpClientIds (the relay refuses to start).

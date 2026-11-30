@@ -127,17 +127,15 @@ until the values PR.
    `appSignin.enabled` on, set `oidc.appsClientId`, add the same id to
    `oidc.mcpClientIds`, and add its label (below).
 
-The label is the key under `mcpClientLabels`, and it must be a **new** one such
-as `"Gemini (app sign-in)"`. The plain `Gemini` key is taken by the v2 client
-(the one with Gemini's callbacks listed in Zitadel) until that client is
-removed, and a label can name only one client id. The dashboard shows this label
-next to the connection.
+The label is the key under `mcpClientLabels`. A label can name only one client
+id, and the dashboard shows it next to the connection. Gemini signs in only
+through the apps client (the direct Gemini clients were deleted on 2026-11-30),
+so it carries the plain `Gemini` label:
 
 ```yaml
 mcpClientLabels:
   Claude: "400571151425734985"
-  Gemini: "400571151492842651"          # v2 client, until it is removed
-  "Gemini (app sign-in)": "<appsClientId>"
+  Gemini: "<appsClientId>"
 ```
 
 #### Cutting off access

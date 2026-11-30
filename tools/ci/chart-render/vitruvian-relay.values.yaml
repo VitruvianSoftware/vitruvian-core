@@ -36,10 +36,9 @@ hostname: relay.vitruviansoftware.dev
 
 oidc:
   projectId: "398912441632687930"
-  # claudeV2ClientId, geminiV2ClientId, appsClientId. The last is a PLACEHOLDER:
-  # the apps client does not exist until the zitadel-apps-relay stack is applied.
-  # The relay refuses to start unless the apps client is in this list.
-  mcpClientIds: "400571151425734985,400571151492842651,400000000000000001"
+  # claudeV2ClientId, appsClientId. The last is a PLACEHOLDER, deliberately not
+  # the live id. The relay refuses to start unless the apps client is in this list.
+  mcpClientIds: "400571151425734985,400000000000000001"
   # connectorV2ClientId
   connectorClientId: "400571151425800521"
   # dashboardClientId
@@ -56,7 +55,7 @@ appSignin:
 
 mcpClientLabels:
   Claude: "400571151425734985"
-  Gemini: "400571151492842651"
+  Gemini: "400000000000000001"
 
 database:
   enabled: true
