@@ -865,6 +865,10 @@
         {
           "label": "Gemini TTS",
           "value": "gemini"
+        },
+        {
+          "label": "AI voice (on this Mac)",
+          "value": "ai"
         }
       ],
       "key": "local_engine",
@@ -925,6 +929,28 @@
       "label": "Gemini voice",
       "shown": true,
       "value": "Kore"
+    },
+    {
+      "choices": [
+        {
+          "label": "Aiden · Sunny American man",
+          "value": "aiden"
+        },
+        {
+          "label": "Ryan · Lively man",
+          "value": "ryan"
+        },
+        {
+          "label": "Serena · Warm, gentle woman",
+          "value": "serena"
+        }
+      ],
+      "help": "Make your own voice from a recording or a description with VitruvianSpeaker --ai-voice-clone or --ai-voice-design (see the README). Only clone a voice with its owner's consent.",
+      "key": "ai_voice",
+      "kind": "choice",
+      "label": "AI voice",
+      "shown": false,
+      "value": "aiden"
     },
     {
       "choices": [

@@ -299,5 +299,26 @@
     "via": "extension-ui",
     "phone": "excluded",
     "reason": "Extension-only navigation link to Google Cloud Console on the Mac."
+  },
+  {
+    "id": "ai-voice-prepare",
+    "label": "Prepare the AI voice now",
+    "via": "--ai-voice-prepare",
+    "phone": "excluded",
+    "reason": "Installs software and downloads a large model on the Mac; it also starts by itself the first time the AI voice is used."
+  },
+  {
+    "id": "ai-voice-create",
+    "label": "Make an AI voice (design or clone)",
+    "via": "--ai-voice-design",
+    "phone": "excluded",
+    "reason": "Command line only for now: cloning needs an audio file on the Mac and the speaker's consent, and recording from the Mac's settings is follow-up work."
+  },
+  {
+    "id": "ai-voice-remove",
+    "label": "Remove a saved AI voice",
+    "via": "--ai-voice-remove",
+    "phone": "excluded",
+    "reason": "Command line only for now, with making voices; a removed voice falls back to the Mac voice."
   }
 ]

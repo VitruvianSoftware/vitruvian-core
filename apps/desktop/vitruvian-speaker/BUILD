@@ -40,11 +40,15 @@ swift_test(
         ],
     ),
     # ProductionReadinessTests reads Sources/Info.plist; SharedRulebookCasesTests
-    # reads every JSON case under testdata/.
+    # reads every JSON case under testdata/; AIVoiceTests compares the AI
+    # voice's lock with its copy in AIVoiceLock.swift.
     data = glob([
         "Sources/**/*.swift",
         "testdata/**",
-    ]) + ["Resources/Info.plist"],
+    ]) + [
+        "Resources/Info.plist",
+        "Resources/ai-voice/requirements.lock",
+    ],
     # Never the real Beeper Desktop (23373) or Courier (23390).
     env = {
         "VITRUVIAN_SPEAKER_BEEPER_URL": "http://localhost:9",

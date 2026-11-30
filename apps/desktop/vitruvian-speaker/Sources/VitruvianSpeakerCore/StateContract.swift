@@ -70,6 +70,8 @@ public enum VitruvianSpeakerStateContract {
         public var appRunning: @Sendable () -> Bool
         public var extensionRunning: @Sendable (DoorRecord?) -> Bool
         public var systemVoices: @Sendable () -> [LocalVoice]
+        /// Whether this Mac runs the AI voice, and the saved AI voices.
+        public var aiVoices: @Sendable () -> AIVoiceOptions
         public var speakerVolume: @Sendable () -> Int?
         public var speakerOnline: @Sendable () -> [String: Bool]
         public var gwsInstalled: @Sendable () -> Bool
@@ -106,6 +108,7 @@ public enum VitruvianSpeakerStateContract {
             appRunning: @escaping @Sendable () -> Bool,
             extensionRunning: @escaping @Sendable (DoorRecord?) -> Bool,
             systemVoices: @escaping @Sendable () -> [LocalVoice] = { [] },
+            aiVoices: @escaping @Sendable () -> AIVoiceOptions = { .standard },
             speakerVolume: @escaping @Sendable () -> Int? = { nil },
             speakerOnline: @escaping @Sendable () -> [String: Bool] = { [:] },
             gwsInstalled: @escaping @Sendable () -> Bool = { GwsChatClient.locate() != nil },
@@ -137,6 +140,7 @@ public enum VitruvianSpeakerStateContract {
             self.appRunning = appRunning
             self.extensionRunning = extensionRunning
             self.systemVoices = systemVoices
+            self.aiVoices = aiVoices
             self.speakerVolume = speakerVolume
             self.speakerOnline = speakerOnline
             self.gwsInstalled = gwsInstalled
@@ -191,6 +195,7 @@ public enum VitruvianSpeakerStateContract {
                     return LiveLock.isHeld(at: lockURL)
                 },
                 systemVoices: { LocalSpeaker.shared.englishVoices() },
+                aiVoices: { AIVoiceOptions(saved: AIVoiceStore(profile: profile).list()) },
                 speakerVolume: { nil },
                 speakerOnline: { [:] },
                 gwsInstalled: { GwsChatClient.locate() != nil },
@@ -278,7 +283,8 @@ public enum VitruvianSpeakerStateContract {
 
         let voices = seam.systemVoices()
         let speakerVol = seam.speakerVolume()
-        let catalog = SettingsCatalog(config: config, systemVoices: voices, hasGeminiKey: hasGeminiKey)
+        let catalog = SettingsCatalog(
+            config: config, systemVoices: voices, hasGeminiKey: hasGeminiKey, aiVoices: seam.aiVoices())
         let settingsArray: [[String: Any]] = catalog.entries.map { entry in
             var item: [String: Any] = [
                 "key": entry.key,

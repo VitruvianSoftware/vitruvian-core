@@ -206,6 +206,10 @@ public struct Announcer: Sendable {
     let media: MediaPausing
     /// Speaks on this Mac when `local_engine` is Gemini.
     let gemini: GeminiSpeaking
+    /// Speaks on this Mac when `local_engine` is the AI voice.
+    let ai: AIVoiceSpeaking
+    /// Whether this Mac can run the AI voice (`AIVoicePlatform`).
+    let aiSupported: Bool
     /// Words a coding agent's reply in `announcement_style`.
     let stylist: AnnouncementStyling
     /// The saved Gemini API key, read at each announcement.
@@ -227,6 +231,8 @@ public struct Announcer: Sendable {
         cast: CastSpeaking = CastSpeaker.shared,
         media: MediaPausing = SharedMediaPause(),
         gemini: GeminiSpeaking = GeminiSpeaker(cache: .shared),
+        ai: AIVoiceSpeaking = AIVoiceSpeaker(profile: .app()),
+        aiSupported: Bool = AIVoicePlatform.isSupported,
         stylist: AnnouncementStyling? = nil,
         geminiKey: @escaping @Sendable () -> String? = { SecretStore.shared.load().geminiApiKey },
         speechLockURL: URL? = nil,
@@ -240,6 +246,8 @@ public struct Announcer: Sendable {
         self.cast = cast
         self.media = media
         self.gemini = gemini
+        self.ai = ai
+        self.aiSupported = aiSupported
         self.stylist = stylist ?? AnnouncementStylist(geminiKey: geminiKey)
         self.geminiKey = geminiKey
         self.speechLockURL = speechLockURL
@@ -521,6 +529,10 @@ public struct Announcer: Sendable {
     /// alive a second at a time, and once the audio's length is known it
     /// is held for exactly that.
     private func speakHere(_ spoken: String, config: SpeakerConfig, hold: (id: String, extra: Double)?) async -> OutputStatus {
+        if config.effectiveLocalEngine == .ai {
+            if await speakAIVoice(spoken, config: config, hold: hold) { return .spoken }
+            return await speakMacVoice(spoken, config: config)
+        }
         if config.effectiveLocalEngine == .gemini {
             let key = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if key.isEmpty {
@@ -549,6 +561,40 @@ public struct Announcer: Sendable {
             }
         }
         return await speakMacVoice(spoken, config: config)
+    }
+
+    /// This Mac in the AI voice; false, having said why, when the Mac voice
+    /// must speak instead: a Mac that cannot run it, a voice still being
+    /// prepared, or any failure. Like Gemini, the media pause is kept alive
+    /// until the first audio plays.
+    private func speakAIVoice(_ spoken: String, config: SpeakerConfig, hold: (id: String, extra: Double)?) async -> Bool {
+        guard aiSupported else {
+            log("AI voice: \(AIVoicePlatform.unsupportedNote)")
+            return false
+        }
+        let media = self.media
+        let keepAlive: Task<Void, Never>? = hold.map { hold in
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if Task.isCancelled { break }
+                    await media.extend(seconds: hold.extra + 2, id: hold.id)
+                }
+            }
+        }
+        defer { keepAlive?.cancel() }
+        do {
+            try await ai.speak(spoken, voiceID: config.effectiveAIVoice) { seconds in
+                keepAlive?.cancel()
+                if let hold { await media.extend(seconds: seconds + hold.extra, id: hold.id) }
+            }
+            return true
+        } catch AIVoiceError.notReady(let why) {
+            log("\(why); speaking in the Mac voice meanwhile.")
+        } catch {
+            log("AI voice failed (\(error.localizedDescription)); speaking in the Mac voice.")
+        }
+        return false
     }
 
     private func speakMacVoice(_ spoken: String, config: SpeakerConfig) async -> OutputStatus {

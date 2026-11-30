@@ -545,6 +545,7 @@ public enum BroadcastCommand {
     public static func formatStatus(
         config: SpeakerConfig,
         systemVoices: [LocalVoice] = [],
+        aiVoices: AIVoiceOptions = .standard,
         hasGeminiKey: Bool = false,
         queuedCount: Int = 0,
         phoneLink: PhoneLinkStatus? = nil,
@@ -578,6 +579,10 @@ public enum BroadcastCommand {
         let voiceDescription: String
         if config.effectiveLocalEngine == .gemini {
             voiceDescription = "Gemini (\(config.geminiVoiceDisplayName()))"
+        } else if config.effectiveLocalEngine == .ai {
+            voiceDescription = aiVoices.supported
+                ? "AI voice (\(AIVoiceChoice.resolve(config.effectiveAIVoice, saved: aiVoices.saved).displayName))"
+                : "AI voice (needs Apple silicon; the Apple voice speaks)"
         } else {
             let matched = systemVoices.first(where: { $0.id == config.effectiveLocalVoice })
             voiceDescription = matched?.pickerLabel ?? config.effectiveLocalVoice
@@ -697,6 +702,7 @@ public enum BroadcastCommand {
             var lines = formatStatus(
                 config: config,
                 systemVoices: systemVoices(),
+                aiVoices: AIVoiceOptions(saved: AIVoiceStore(profile: targetEngine.profile).list()),
                 hasGeminiKey: hasGeminiKey,
                 queuedCount: targetEngine.snoozeQueue.count(),
                 // No watcher may be running: look once before saying it is down.

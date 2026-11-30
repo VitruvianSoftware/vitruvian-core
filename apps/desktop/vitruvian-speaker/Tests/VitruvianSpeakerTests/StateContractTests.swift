@@ -135,6 +135,8 @@ struct StateContractTests {
                 appRunning: { appRunning },
                 extensionRunning: { _ in extensionRunning },
                 systemVoices: { Self.systemVoices },
+                // The golden document is the same on any Mac: as on Apple silicon.
+                aiVoices: { AIVoiceOptions(supported: true) },
                 speakerVolume: { speakerVolume },
                 speakerOnline: { speakerOnline },
                 gwsInstalled: { gwsInstalled },

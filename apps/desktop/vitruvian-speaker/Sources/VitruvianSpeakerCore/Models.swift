@@ -159,11 +159,16 @@ public enum LocalVoiceEngine: String, Codable, CaseIterable, Sendable {
     /// Gemini's speech model (`gemini_voice`), with the system voice when
     /// there is no key or Gemini fails.
     case gemini
+    /// An AI voice that runs entirely on this Mac (`ai_voice`, through
+    /// `AIVoiceSpeaker`), with the system voice whenever it is not ready
+    /// or fails. Apple silicon only (`AIVoicePlatform`).
+    case ai
 
     public var label: String {
         switch self {
         case .apple: return "Apple (System)"
         case .gemini: return "Gemini TTS"
+        case .ai: return "AI voice (on this Mac)"
         }
     }
 
@@ -350,6 +355,9 @@ public struct SpeakerConfig: Codable, Equatable {
     /// What speaks on this Mac, and the Gemini voice when that is Gemini.
     public var localEngine: LocalVoiceEngine?
     public var geminiVoice: String?
+    /// The AI voice when `local_engine` is `ai`: a stock speaker's id
+    /// (`AIVoiceStock`) or a saved voice's id (`AIVoiceStore`).
+    public var aiVoice: String?
     /// Cloned custom voices, configured via Android or remote agent.
     public var customVoices: [CustomVoice]?
     /// Play the Gemini voice on the Home speakers too, cast over the local
@@ -391,6 +399,7 @@ public struct SpeakerConfig: Codable, Equatable {
         case styleModel = "style_model"
         case localEngine = "local_engine"
         case geminiVoice = "gemini_voice"
+        case aiVoice = "ai_voice"
         case customVoices = "custom_voices"
         case homeCastVoice = "home_cast_voice"
         case announceSource = "announce_source"
@@ -487,6 +496,7 @@ public struct SpeakerConfig: Codable, Equatable {
         self.styleModel = try container.decodeIfPresent(StyleModel.self, forKey: .styleModel)
         self.localEngine = try container.decodeIfPresent(LocalVoiceEngine.self, forKey: .localEngine)
         self.geminiVoice = try container.decodeIfPresent(String.self, forKey: .geminiVoice)
+        self.aiVoice = (try? container.decodeIfPresent(String.self, forKey: .aiVoice)) ?? nil
         self.customVoices = try container.decodeIfPresent([CustomVoice].self, forKey: .customVoices)
         self.homeCastVoice = try container.decodeIfPresent(Bool.self, forKey: .homeCastVoice)
         // A value a newer version wrote reads as off, not as a broken file.
@@ -530,6 +540,7 @@ public struct SpeakerConfig: Codable, Equatable {
         try container.encodeIfPresent(styleModel, forKey: .styleModel)
         try container.encodeIfPresent(localEngine, forKey: .localEngine)
         try container.encodeIfPresent(geminiVoice, forKey: .geminiVoice)
+        try container.encodeIfPresent(aiVoice, forKey: .aiVoice)
         try container.encodeIfPresent(customVoices, forKey: .customVoices)
         try container.encodeIfPresent(homeCastVoice, forKey: .homeCastVoice)
         try container.encodeIfPresent(announceSource, forKey: .announceSource)
@@ -656,6 +667,15 @@ public struct SpeakerConfig: Codable, Equatable {
         set { geminiVoice = newValue }
     }
 
+    /// The AI voice's id; an empty string counts as absent.
+    public var effectiveAIVoice: String {
+        get {
+            let v = aiVoice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return v.isEmpty ? AIVoiceStock.defaultVoice.id : v
+        }
+        set { aiVoice = newValue }
+    }
+
     /// Cloned custom voices configured on Android or remote devices, deduplicated by id.
     public var effectiveCustomVoices: [CustomVoice] {
         guard let voices = customVoices else { return [] }
@@ -740,6 +760,9 @@ public struct SpeakerConfig: Codable, Equatable {
     /// casting).
     public var showsVoiceEngine: Bool { effectiveSpeakLocal || effectiveSpeakHome }
 
+    /// The AI voice picker and its status: only while this Mac speaks with it.
+    public var showsAIVoice: Bool { effectiveSpeakLocal && effectiveLocalEngine == .ai }
+
     /// The Gemini voice (and its key): only where Gemini actually speaks.
     public var showsGeminiVoice: Bool { geminiSpeaks }
 
@@ -774,6 +797,11 @@ public struct SpeakerConfig: Codable, Equatable {
         var lines: [String] = []
         if c.effectiveSpeakLocal && c.effectiveLocalEngine == .gemini {
             lines.append("Gemini TTS sends what this Mac says to Google to be spoken; with no key, or when Gemini fails, the Mac voice speaks instead.")
+        }
+        if c.effectiveSpeakLocal && c.effectiveLocalEngine == .ai {
+            lines.append(AIVoicePlatform.isSupported
+                ? "The AI voice runs entirely on this Mac; nothing is sent anywhere. Until it is ready, or when it fails, the Mac voice speaks instead."
+                : AIVoicePlatform.unsupportedNote)
         }
         if let cast = homeCastFooter(c) { lines.append(cast) }
         if c.effectiveSpeakLocal {

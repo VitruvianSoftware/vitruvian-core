@@ -99,6 +99,7 @@ public struct SettingsCatalog: Sendable, Equatable {
         case speakPhone = "speak_phone"
         case localEngine = "local_engine"
         case geminiVoice = "gemini_voice"
+        case aiVoice = "ai_voice"
         case localVoice = "local_voice"
         case phoneVoiceEngine = "phone_voice_engine"
         case phonePauseMedia = "phone_pause_media"
@@ -191,9 +192,33 @@ public struct SettingsCatalog: Sendable, Equatable {
         StyleModel.allCases.map { Choice(value: $0.rawValue, label: $0.label) }
     }
 
-    public static var voiceEngineChoices: [Choice] {
-        LocalVoiceEngine.allCases.map { Choice(value: $0.rawValue, label: $0.label) }
+    /// The engines this Mac offers: the AI voice only on Apple silicon. A
+    /// Mac that cannot run it, set to it anyway (a copied settings file),
+    /// still lists it, saying the Apple voice speaks instead.
+    public static func voiceEngineChoices(supportsAIVoice: Bool, current: LocalVoiceEngine? = nil) -> [Choice] {
+        LocalVoiceEngine.allCases.compactMap { engine in
+            guard engine == .ai, !supportsAIVoice else { return Choice(value: engine.rawValue, label: engine.label) }
+            return current == .ai ? Choice(value: engine.rawValue, label: "\(engine.label) — needs Apple silicon; using Apple") : nil
+        }
     }
+
+    /// The engines for this Mac.
+    public static var voiceEngineChoices: [Choice] {
+        voiceEngineChoices(supportsAIVoice: AIVoicePlatform.isSupported)
+    }
+
+    public static func voiceEngineChoices(for config: SpeakerConfig, supportsAIVoice: Bool = AIVoicePlatform.isSupported) -> [Choice] {
+        voiceEngineChoices(supportsAIVoice: supportsAIVoice, current: config.effectiveLocalEngine)
+    }
+
+    /// Stock AI voices, then saved ones.
+    public static func aiVoiceChoices(for config: SpeakerConfig, options: AIVoiceOptions) -> [Choice] {
+        options.choices(current: config.effectiveAIVoice).map { Choice(value: $0.value, label: $0.label) }
+    }
+
+    /// Under the AI voice picker: how to make a custom voice, for now.
+    public static let aiVoiceHelp =
+        "Make your own voice from a recording or a description with VitruvianSpeaker --ai-voice-clone or --ai-voice-design (see the README). Only clone a voice with its owner's consent."
 
     public static func phoneVoiceChoices(for config: SpeakerConfig) -> [Choice] {
         let voiceName = config.geminiVoiceDisplayName()
@@ -336,7 +361,10 @@ public struct SettingsCatalog: Sendable, Equatable {
     public let hasGeminiKey: Bool
     private let byKey: [Key: Entry]
 
-    public init(config: SpeakerConfig = SpeakerConfig(), systemVoices: [LocalVoice] = [], hasGeminiKey: Bool = true) {
+    public init(
+        config: SpeakerConfig = SpeakerConfig(), systemVoices: [LocalVoice] = [], hasGeminiKey: Bool = true,
+        aiVoices: AIVoiceOptions = .standard
+    ) {
         self.hasGeminiKey = hasGeminiKey
         let chat = config.effectiveChatMonitor
         let quietHoursOn = config.quietHoursEnabled == true
@@ -350,7 +378,7 @@ public struct SettingsCatalog: Sendable, Equatable {
             Choice(value: "\($0)", label: "\($0)%")
         }
         let localVoiceChoices = Self.localVoiceChoices(config: config, systemVoices: systemVoices)
-        let localVoiceLabel = config.effectiveLocalEngine == .gemini ? "Fallback Mac voice" : "Voice"
+        let localVoiceLabel = config.effectiveLocalEngine == .apple ? "Voice" : "Fallback Mac voice"
         let phoneVoiceChoices = Self.phoneVoiceChoices(for: config)
         let phoneVoiceHelp = phoneVoiceChoices.first(where: {
             $0.value == config.effectivePhoneVoiceEngine.rawValue
@@ -496,8 +524,9 @@ public struct SettingsCatalog: Sendable, Equatable {
                 id: .localEngine,
                 label: "Voice engine",
                 kind: .choice,
-                choices: Self.voiceEngineChoices,
-                shown: config.showsVoiceEngine
+                choices: Self.voiceEngineChoices(supportsAIVoice: aiVoices.supported, current: config.effectiveLocalEngine),
+                shown: config.showsVoiceEngine,
+                note: config.effectiveLocalEngine == .ai && !aiVoices.supported ? AIVoicePlatform.unsupportedNote : nil
             ),
             Entry(
                 id: .geminiVoice,
@@ -505,6 +534,14 @@ public struct SettingsCatalog: Sendable, Equatable {
                 kind: .choice,
                 choices: Self.geminiVoiceChoices(for: config),
                 shown: config.showsGeminiVoice
+            ),
+            Entry(
+                id: .aiVoice,
+                label: "AI voice",
+                kind: .choice,
+                choices: Self.aiVoiceChoices(for: config, options: aiVoices),
+                shown: config.showsAIVoice && aiVoices.supported,
+                help: Self.aiVoiceHelp
             ),
             Entry(
                 id: .localVoice,
