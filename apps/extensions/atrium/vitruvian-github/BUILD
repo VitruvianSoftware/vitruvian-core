@@ -208,3 +208,9 @@ exports_files(
     ],
     visibility = ["//infrastructure/pulumi/platform/stripe:__pkg__"],
 )
+
+filegroup(
+    name = "release_please_manifest",
+    srcs = [".release-please-manifest.json"],
+    visibility = ["//catalog:__pkg__"],
+)

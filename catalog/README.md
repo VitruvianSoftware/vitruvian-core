@@ -122,19 +122,25 @@ bazel run //catalog:bump -- --id dev.vitruvian.speaker --tag vitruvian-speaker-v
 and opens a pull request on `catalog/bump-<id>-<version>`.
 
 **When it runs.** For a tool released from this repository (Vitruvian Speaker,
-Vitruvian Remote), as soon as the tool's release workflow finishes: that
-workflow's last step checks the zip is on the release, so the zip is there
-when the update starts. It also runs each
-hour, as a backup, since GitHub drops scheduled runs when it is busy. The
-GitHub tool is released from its own repository, which cannot start a
-workflow here, so only the hourly run picks up its releases.
+Vitruvian Remote, Vitruvian TV), as soon as the tool's release workflow
+finishes: that workflow's last step checks the zip is on the release, so the zip
+is there when the update starts. For a tool released from a mirror repository
+(Vitruvian Code, Vitruvian GitHub), the mirror cannot start a workflow here
+without storing a token for this repository; instead,
+**catalog-await-release** watches the product's `.release-please-manifest.json`
+on `main`, polls the mirror release via `bazel run //catalog:bump -- await`
+until every expected zip and `.sha256` sidecar is uploaded, and then starts
+`catalog-bump`. It also runs each hour, as a backup, since GitHub drops
+scheduled runs when it is busy (and if awaiting times out).
 
 Every run checks every tool, whatever started it (a run by hand for one
 release is the exception), so a run that GitHub drops loses nothing the next
-one does not do. `sources.json`'s `releaseWorkflow`
-names each tool's release workflow, and catalog-bump's `workflow_run` list
-must be that column: `//catalog:release_trigger_test` fails when they differ,
-or when a tool released from this repository has none.
+one does not do. `sources.json`'s `releaseWorkflow` names each in-repo tool's
+release workflow (matching `catalog-bump`'s `workflow_run` list), and
+`releaseManifest` names each mirror tool's `.release-please-manifest.json`
+(matching `catalog-await-release`'s `push.paths`):
+`//catalog:release_trigger_test` fails when either list drifts, or when a row
+lacks the field for where it releases.
 
 The command refuses, and writes nothing, unless:
 
@@ -209,9 +215,11 @@ and tries again on the next run.
 
 `sources.json` says, for each tool, the repository its release is in, the
 tag's prefix, the zip's name, optional `architectures` zip names, its uploader,
-whether its program is universal, and, for a tool released from this repository,
-the workflow that releases it. An entry kept by hand is named under `manual`
-with the reason; `//catalog:bump_test` fails for an entry in neither.
+whether its program is universal, and either the workflow that releases it in
+this repository (`releaseWorkflow`) or the release-please manifest path in this
+repository for a mirror-released tool (`releaseManifest`). An entry kept by hand
+is named under `manual` with the reason; `//catalog:bump_test` fails for an
+entry in neither.
 
 Run it by hand, for one release, from the workflow's page (**Run workflow**,
 with the id and the tag) or with the command above. One run goes at a time;

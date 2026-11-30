@@ -38,6 +38,11 @@
 #     catalog-publish's merges write only the website's copy, under
 #     apps/web/.../tools/catalog/. A path filter matches the whole path from
 #     the repository's root, so that copy does not match catalog/tools.json.
+#   - For tools released from mirror repositories (Vitruvian Code and Vitruvian
+#     GitHub), .github/workflows/catalog-await-release.yaml watches their
+#     release-please manifests on main, polls the mirror release until its zips
+#     and .sha256 sidecars are uploaded, and starts this workflow via
+#     workflow_dispatch.
 #   - Each hour, as a backup: GitHub drops scheduled runs when it is busy
 #     (on 2026-10-16 it started one of five), and a missed release is caught
 #     on the next hour that does run.
@@ -60,10 +65,14 @@
 #     (https://docs.github.com/en/actions/concepts/security/github_token).
 #     workflow_run is not caused by the token: GitHub sends it when a run ends
 #     (https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows#workflow_run).
-#   - Vitruvian GitHub is released from another repository,
-#     VitruvianSoftware/vitruvian-github, by its own release.yml. A run
-#     there cannot wake a workflow here without a token for this repository,
-#     and none is kept there. Only the hourly run picks its releases up.
+#   - Vitruvian Code (VitruvianSoftware/vitruvian-code) and Vitruvian GitHub
+#     (VitruvianSoftware/vitruvian-github) are released from mirror
+#     repositories by their own workflows. A run there cannot wake a workflow
+#     here without a token for this repository, and none is kept there. Instead,
+#     .github/workflows/catalog-await-release.yaml watches each mirror tool's
+#     .release-please-manifest.json on main, waits until the release's zips
+#     and .sha256 sidecars appear, and starts this workflow; the hourly run is
+#     the fallback if awaiting times out.
 #
 # Cost: the plan job asks GitHub a few questions and ends in seconds when the
 # catalog is current, which is nearly every run, a run started by a catalog
@@ -116,8 +125,8 @@ on:
     branches: [main]
     paths:
       - catalog/tools.json
-  # The backup, for releases the triggers above missed and for the GitHub
-  # tool, which is released from another repository.
+  # The backup, for releases the triggers above missed or when
+  # catalog-await-release times out on a mirror release.
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:

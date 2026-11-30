@@ -247,15 +247,17 @@ fn load_workflow(path: &Path) -> Value {
 }
 
 struct Fixture {
+    root: PathBuf,
     rows: Vec<Value>,
     bump: Value,
+    await_release: Value,
     by_name: BTreeMap<String, Vec<PathBuf>>,
 }
 
 impl Fixture {
     fn load() -> Self {
         let here_dir = here::catalog_dir();
-        let root = here_dir.parent().unwrap();
+        let root = here_dir.parent().unwrap().to_path_buf();
         let workflows_dir = root.join(".github/workflows");
         let sources_text = std::fs::read_to_string(here_dir.join("sources.json")).unwrap();
         let sources_val = json::loads(&sources_text).unwrap();
@@ -264,6 +266,7 @@ impl Fixture {
             _ => panic!("expected sources list"),
         };
         let bump = load_workflow(&workflows_dir.join("catalog-bump.yaml"));
+        let await_release = load_workflow(&workflows_dir.join("catalog-await-release.yaml"));
         let mut workflow_paths: Vec<PathBuf> = std::fs::read_dir(&workflows_dir)
             .unwrap()
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -284,8 +287,10 @@ impl Fixture {
             }
         }
         Fixture {
+            root,
             rows,
             bump,
+            await_release,
             by_name,
         }
     }
@@ -523,4 +528,78 @@ fn test_no_run_is_empty() {
         .and_then(|j| j.field("plan"))
         .expect("jobs.plan exists");
     assert!(plan.field("if").is_none());
+}
+
+#[test]
+fn test_every_mirror_tool_names_its_release_manifest() {
+    let f = Fixture::load();
+    for row in &f.rows {
+        let is_here = row.field("repo") == Some(&py::s(THIS_REPO));
+        let has_wf = row.field("releaseWorkflow").map_or(false, |v| v.truthy());
+        if !is_here && !has_wf {
+            let id = row.field("id").map(|v| v.py_str()).unwrap_or_default();
+            let manifest = match row.field("releaseManifest") {
+                Some(Value::Str(s)) if !s.is_empty() => s,
+                _ => panic!(
+                    "{} is released from another repository with no releaseWorkflow, so its row in catalog/sources.json must name releaseManifest",
+                    id
+                ),
+            };
+            assert!(
+                f.root.join(manifest).is_file(),
+                "{}: releaseManifest {} does not exist",
+                id,
+                manifest
+            );
+        }
+    }
+}
+
+#[test]
+fn test_catalog_await_release_watches_every_release_manifest() {
+    let f = Fixture::load();
+    let manifests: BTreeSet<String> = f
+        .rows
+        .iter()
+        .filter_map(|r| match r.field("releaseManifest") {
+            Some(Value::Str(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !manifests.is_empty(),
+        "expected at least one releaseManifest row in catalog/sources.json"
+    );
+
+    let on = f
+        .await_release
+        .field("on")
+        .expect("catalog-await-release has on:");
+    assert!(
+        on.field("workflow_dispatch").is_some(),
+        "catalog-await-release must allow workflow_dispatch"
+    );
+    let push = on.field("push").expect("catalog-await-release has on.push");
+    assert_eq!(
+        push.field("branches"),
+        Some(&Value::Arr(vec![py::s("main")])),
+        "catalog-await-release push trigger must target main only"
+    );
+    let paths: BTreeSet<String> = match push.field("paths") {
+        Some(Value::Arr(l)) => l.iter().map(|v| v.py_str()).collect(),
+        _ => BTreeSet::new(),
+    };
+    assert_eq!(
+        paths, manifests,
+        "catalog-await-release's push paths must equal the set of releaseManifest values in catalog/sources.json"
+    );
+
+    let concurrency = f
+        .await_release
+        .field("concurrency")
+        .expect("catalog-await-release has concurrency:");
+    assert_eq!(
+        concurrency.field("cancel-in-progress"),
+        Some(&Value::Bool(false))
+    );
 }

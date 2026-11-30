@@ -134,6 +134,21 @@ and arms again only at the new commit. It does not arm a PR labelled
 `do-not-automerge` or `needs-human`, or a draft; it never adds or removes those
 labels. A failed arm fails the step, with a warning in the job summary.
 
+### `catalog-await-release.yaml` — await mirror tool release zips
+
+**What it does:** triggers on pushes to `main` touching a mirror-released tool's
+`.release-please-manifest.json` (currently Vitruvian Code and Vitruvian
+GitHub, matching `releaseManifest` in `catalog/sources.json`), polls the
+corresponding mirror GitHub release via `bazel run //catalog:bump -- await`
+until every expected zip and `.sha256` sidecar is uploaded, and then starts
+`catalog-bump.yaml` on `main`.
+
+**Why it exists:** mirror repositories cannot trigger workflows here without
+storing a token for `vitruvian-core`, and GitHub drops many hourly
+`catalog-bump` cron runs when busy. Polling from this repository avoids storing
+cross-repo tokens in mirrors. On timeout, the job fails red and
+`catalog-bump.yaml`'s hourly schedule remains the fallback.
+
 ## Scheduled checks
 
 ### `delivery-drift.yaml` — did every app ship what is on `main`?

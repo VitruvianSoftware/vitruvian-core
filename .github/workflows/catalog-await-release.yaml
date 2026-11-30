@@ -1,0 +1,90 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Waits for a mirror-released tool's release assets to be uploaded, then starts
+# catalog-bump on main so new releases are listed in minutes rather than
+# waiting hours for GitHub's often-dropped hourly schedule.
+#
+# Why it exists:
+#   Vitruvian Code (VitruvianSoftware/vitruvian-code) and Vitruvian GitHub
+#   (VitruvianSoftware/vitruvian-github) build and upload their release zips from
+#   their mirror repositories. Each release begins when a release-please PR
+#   merges here and updates the product's .release-please-manifest.json; the
+#   mirror then builds and attaches the zips (about 15 minutes for Code).
+#   catalog-bump's workflow_run trigger cannot fire for workflows in another
+#   repository, and GitHub drops many hourly scheduled runs when busy.
+#
+# Why wait here rather than trigger from the mirrors:
+#   Triggering catalog-bump directly from a mirror repository would require
+#   storing a token for this repository in the mirrors. Polling public releases
+#   from here avoids keeping any cross-repo token there.
+#
+# Cost:
+#   One idle Linux runner for roughly 15 minutes per mirror release. This
+#   repository is public, so GitHub-hosted Linux runners carry no billing.
+#
+# On timeout:
+#   If any pending release or asset (zip, per-arch zip, or .sha256 sidecar) is
+#   still missing after 60 minutes, the job fails red listing what was still
+#   missing, and catalog-bump's hourly schedule remains the fallback.
+name: catalog-await-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/desktop/vitruvian-code/.release-please-manifest.json
+      - apps/extensions/atrium/vitruvian-github/.release-please-manifest.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: catalog-await-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  await:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Wait for mirror release assets
+        id: await
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bazel run //catalog:bump -- await
+
+      - name: Start catalog-bump
+        if: steps.await.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run catalog-bump.yaml --ref main
