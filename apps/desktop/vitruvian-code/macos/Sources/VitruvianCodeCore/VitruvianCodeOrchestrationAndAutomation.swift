@@ -18,182 +18,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 //
-// Wave C of the Orca feature set: putting idle sessions to sleep, recurring
-// agent tasks, multi-agent orchestration runs driven over a JSON control
+// Wave C of the Orca feature set: recurring agent tasks, multi-agent orchestration runs driven over a JSON control
 // protocol, and the SSH / mobile companion bridge. Everything here is plain
 // state and pure rules; the app wires it to processes and windows.
 
 import Combine
 import Foundation
-
-// MARK: - Agent hibernation
-
-/// What the hibernation rules need to know about one open session.
-public struct VitruvianCodeHibernationCandidate: Equatable, Sendable {
-    public var sessionID: String
-    public var providerRoute: VitruvianCodeProviderRoute
-    /// The agent finished its last turn and is not producing output.
-    public var isTurnDone: Bool
-    /// The session is the one the user is looking at.
-    public var isForeground: Bool
-    /// Seconds since anything happened in the session.
-    public var idleSeconds: TimeInterval
-    /// The agent is waiting on the user to approve or deny something.
-    public var hasPendingApproval: Bool
-    /// Subagents the session started that are still running.
-    public var activeSubagentCount: Int
-    /// An orchestration run handed this session work it has not reported back on.
-    public var hasUnsettledOrchestrationDispatch: Bool
-    /// The mobile companion is driving the session right now.
-    public var isDrivenByMobile: Bool
-    /// Where the transcript was scrolled to, so waking puts it back.
-    public var scrollOffsetY: Double
-
-    public init(sessionID: String,
-                providerRoute: VitruvianCodeProviderRoute,
-                isTurnDone: Bool,
-                isForeground: Bool,
-                idleSeconds: TimeInterval,
-                hasPendingApproval: Bool = false,
-                activeSubagentCount: Int = 0,
-                hasUnsettledOrchestrationDispatch: Bool = false,
-                isDrivenByMobile: Bool = false,
-                scrollOffsetY: Double = 0) {
-        self.sessionID = sessionID
-        self.providerRoute = providerRoute
-        self.isTurnDone = isTurnDone
-        self.isForeground = isForeground
-        self.idleSeconds = idleSeconds
-        self.hasPendingApproval = hasPendingApproval
-        self.activeSubagentCount = activeSubagentCount
-        self.hasUnsettledOrchestrationDispatch = hasUnsettledOrchestrationDispatch
-        self.isDrivenByMobile = isDrivenByMobile
-        self.scrollOffsetY = scrollOffsetY
-    }
-}
-
-/// The eight safety checks a session must pass before it may be put to
-/// sleep. Failing any one keeps it awake: hibernating it would lose work or
-/// strand someone waiting on it.
-public struct VitruvianCodeHibernationEvaluator: Equatable, Sendable {
-    public enum Check: String, CaseIterable, Sendable {
-        case turnDone
-        case notForeground
-        case idleLongEnough
-        case providerResumes
-        case noPendingApproval
-        case noActiveSubagents
-        case noUnsettledDispatch
-        case notDrivenByMobile
-    }
-
-    /// How long a session must sit idle first. Thirty minutes by default.
-    public var idleThreshold: TimeInterval
-
-    public init(idleThreshold: TimeInterval = 1800) {
-        self.idleThreshold = idleThreshold
-    }
-
-    /// Whether a provider can pick a conversation back up by its id. A
-    /// session whose provider cannot would come back empty, so it is never
-    /// put to sleep. Claude Code (and Ollama, which runs it) resume with
-    /// `--resume`, OpenCode with `--session`, agy by conversation id; a
-    /// command of the user's own has no such thing.
-    public static func supportsSessionResume(_ route: VitruvianCodeProviderRoute) -> Bool {
-        switch route {
-        case .claude, .ollama, .opencode, .antigravity: return true
-        // A registry agent's session is not put to sleep: not every agent can load one back.
-        case .custom, .registry: return false
-        }
-    }
-
-    /// The checks `candidate` fails, in the order they are listed.
-    public func failedChecks(_ candidate: VitruvianCodeHibernationCandidate) -> [Check] {
-        Check.allCases.filter { !passes($0, candidate) }
-    }
-
-    public func canHibernate(_ candidate: VitruvianCodeHibernationCandidate) -> Bool {
-        failedChecks(candidate).isEmpty
-    }
-
-    public func passes(_ check: Check, _ candidate: VitruvianCodeHibernationCandidate) -> Bool {
-        switch check {
-        case .turnDone: return candidate.isTurnDone
-        case .notForeground: return !candidate.isForeground
-        case .idleLongEnough: return candidate.idleSeconds >= idleThreshold
-        case .providerResumes: return Self.supportsSessionResume(candidate.providerRoute)
-        case .noPendingApproval: return !candidate.hasPendingApproval
-        case .noActiveSubagents: return candidate.activeSubagentCount == 0
-        case .noUnsettledDispatch: return !candidate.hasUnsettledOrchestrationDispatch
-        case .notDrivenByMobile: return !candidate.isDrivenByMobile
-        }
-    }
-}
-
-/// What is kept of a session while it sleeps: enough to resume the
-/// provider's conversation and put the view back where it was.
-public struct VitruvianCodeHibernatedSessionRecord: Identifiable, Equatable, Sendable, Codable {
-    public var sessionID: String
-    public var providerID: UUID
-    public var workingDirectory: String
-    public var scrollOffsetY: Double
-    public var hibernatedAt: Date
-
-    public var id: String { sessionID }
-
-    public init(sessionID: String, providerID: UUID, workingDirectory: String,
-                scrollOffsetY: Double, hibernatedAt: Date) {
-        self.sessionID = sessionID
-        self.providerID = providerID
-        self.workingDirectory = workingDirectory
-        self.scrollOffsetY = scrollOffsetY
-        self.hibernatedAt = hibernatedAt
-    }
-}
-
-/// Keeps the list of sleeping sessions. The app asks it to hibernate a
-/// session when it goes idle and to restore one when the user focuses it.
-@MainActor
-public final class VitruvianCodeHibernationManager: ObservableObject {
-    @Published public private(set) var hibernated: [VitruvianCodeHibernatedSessionRecord] = []
-    public var evaluator: VitruvianCodeHibernationEvaluator
-    private let now: () -> Date
-
-    public init(evaluator: VitruvianCodeHibernationEvaluator = VitruvianCodeHibernationEvaluator(),
-                now: @escaping () -> Date = Date.init) {
-        self.evaluator = evaluator
-        self.now = now
-    }
-
-    public func isHibernated(_ sessionID: String) -> Bool {
-        hibernated.contains { $0.sessionID == sessionID }
-    }
-
-    /// Puts the session to sleep if it passes every check. Returns the
-    /// record kept for it, or nil when it stays awake.
-    @discardableResult
-    public func hibernateIfEligible(_ candidate: VitruvianCodeHibernationCandidate,
-                                    providerID: UUID,
-                                    workingDirectory: String) -> VitruvianCodeHibernatedSessionRecord? {
-        guard evaluator.canHibernate(candidate) else { return nil }
-        let record = VitruvianCodeHibernatedSessionRecord(sessionID: candidate.sessionID,
-                                                       providerID: providerID,
-                                                       workingDirectory: workingDirectory,
-                                                       scrollOffsetY: candidate.scrollOffsetY,
-                                                       hibernatedAt: now())
-        hibernated.removeAll { $0.sessionID == candidate.sessionID }
-        hibernated.append(record)
-        return record
-    }
-
-    /// Wakes the session: forgets it here and returns what the app needs to
-    /// resume it. Nil when it was not asleep.
-    @discardableResult
-    public func restore(sessionID: String) -> VitruvianCodeHibernatedSessionRecord? {
-        guard let index = hibernated.firstIndex(where: { $0.sessionID == sessionID }) else { return nil }
-        return hibernated.remove(at: index)
-    }
-}
 
 // MARK: - Scheduled automations
 
@@ -915,19 +745,16 @@ public struct VitruvianCodeControlResponse: Equatable, Sendable, Codable {
         public var worktreePath: String?
         /// The git arguments that create the worktree; the caller runs them.
         public var gitArguments: [String]?
-        public var hibernatedSessionIDs: [String]?
 
         public init(runs: [VitruvianCodeOrchestrationRun]? = nil, run: VitruvianCodeOrchestrationRun? = nil,
                     dispatched: [VitruvianCodeWorkerTask]? = nil, inbox: [VitruvianCodeInboxItem]? = nil,
-                    worktreePath: String? = nil, gitArguments: [String]? = nil,
-                    hibernatedSessionIDs: [String]? = nil) {
+                    worktreePath: String? = nil, gitArguments: [String]? = nil) {
             self.runs = runs
             self.run = run
             self.dispatched = dispatched
             self.inbox = inbox
             self.worktreePath = worktreePath
             self.gitArguments = gitArguments
-            self.hibernatedSessionIDs = hibernatedSessionIDs
         }
     }
 
@@ -959,8 +786,6 @@ public final class VitruvianCodeOrchestrationCoordinator: ObservableObject {
     public var worktreeRoot: String
     /// Failures a task may have before its circuit breaks.
     public var maxFailures: Int
-    /// Sessions asleep, reported by `status`. The app keeps it current.
-    public var hibernatedSessionIDs: () -> [String] = { [] }
     private let now: () -> Date
 
     public init(worktreeRoot: String, maxFailures: Int = 2, now: @escaping () -> Date = Date.init) {
@@ -991,7 +816,7 @@ public final class VitruvianCodeOrchestrationCoordinator: ObservableObject {
         switch command.method {
         case .status:
             return VitruvianCodeControlResponse(id: command.id, ok: true, result: VitruvianCodeControlResponse.Result(
-                runs: runs, hibernatedSessionIDs: hibernatedSessionIDs()))
+                runs: runs))
         case .inboxList:
             return VitruvianCodeControlResponse(id: command.id, ok: true, result: VitruvianCodeControlResponse.Result(inbox: inbox))
         case .worktreeCreate:

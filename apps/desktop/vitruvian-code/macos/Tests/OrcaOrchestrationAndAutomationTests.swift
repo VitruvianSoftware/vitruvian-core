@@ -26,86 +26,6 @@ import VitruvianCodeCore
 
 final class OrcaOrchestrationAndAutomationTests: XCTestCase {
 
-    // MARK: - Hibernation: the eight safety checks
-
-    /// A session that passes every check.
-    private func sleepy() -> VitruvianCodeHibernationCandidate {
-        VitruvianCodeHibernationCandidate(sessionID: "s-1", providerRoute: .claude, isTurnDone: true,
-                                       isForeground: false, idleSeconds: 1800, hasPendingApproval: false,
-                                       activeSubagentCount: 0, hasUnsettledOrchestrationDispatch: false,
-                                       isDrivenByMobile: false, scrollOffsetY: 412.5)
-    }
-
-    func testASessionPassingAllEightChecksHibernates() {
-        let evaluator = VitruvianCodeHibernationEvaluator()
-        XCTAssertEqual(evaluator.idleThreshold, 1800)
-        XCTAssertEqual(VitruvianCodeHibernationEvaluator.Check.allCases.count, 8)
-        XCTAssertEqual(evaluator.failedChecks(sleepy()), [])
-        XCTAssertTrue(evaluator.canHibernate(sleepy()))
-    }
-
-    func testFailingAnySingleCheckKeepsTheSessionAwake() {
-        typealias Check = VitruvianCodeHibernationEvaluator.Check
-        let breakers: [(Check, (inout VitruvianCodeHibernationCandidate) -> Void)] = [
-            (.turnDone, { $0.isTurnDone = false }),
-            (.notForeground, { $0.isForeground = true }),
-            (.idleLongEnough, { $0.idleSeconds = 1799 }),
-            (.providerResumes, { $0.providerRoute = .custom }),
-            (.noPendingApproval, { $0.hasPendingApproval = true }),
-            (.noActiveSubagents, { $0.activeSubagentCount = 1 }),
-            (.noUnsettledDispatch, { $0.hasUnsettledOrchestrationDispatch = true }),
-            (.notDrivenByMobile, { $0.isDrivenByMobile = true }),
-        ]
-        XCTAssertEqual(Set(breakers.map { $0.0 }), Set(Check.allCases), "every check is exercised")
-        let evaluator = VitruvianCodeHibernationEvaluator()
-        for (check, breakIt) in breakers {
-            var candidate = sleepy()
-            breakIt(&candidate)
-            XCTAssertEqual(evaluator.failedChecks(candidate), [check], "\(check)")
-            XCTAssertFalse(evaluator.canHibernate(candidate), "\(check)")
-        }
-    }
-
-    func testEveryResumableProviderMayHibernate() {
-        let evaluator = VitruvianCodeHibernationEvaluator()
-        for route in [VitruvianCodeProviderRoute.claude, .ollama, .opencode, .antigravity] {
-            var candidate = sleepy()
-            candidate.providerRoute = route
-            XCTAssertTrue(evaluator.canHibernate(candidate), "\(route)")
-        }
-    }
-
-    func testTheIdleThresholdCanBeChanged() {
-        var candidate = sleepy()
-        candidate.idleSeconds = 300
-        XCTAssertFalse(VitruvianCodeHibernationEvaluator().canHibernate(candidate))
-        XCTAssertTrue(VitruvianCodeHibernationEvaluator(idleThreshold: 300).canHibernate(candidate))
-    }
-
-    @MainActor
-    func testTheManagerKeepsTheScrollOffsetAndRestoresOnFocus() {
-        let asleepAt = Date(timeIntervalSince1970: 1_800_000_000)
-        let manager = VitruvianCodeHibernationManager(now: { asleepAt })
-        let provider = UUID()
-
-        var busy = sleepy()
-        busy.hasPendingApproval = true
-        XCTAssertNil(manager.hibernateIfEligible(busy, providerID: provider, workingDirectory: "/repo"))
-        XCTAssertFalse(manager.isHibernated("s-1"))
-
-        let record = manager.hibernateIfEligible(sleepy(), providerID: provider, workingDirectory: "/repo")
-        XCTAssertEqual(record, VitruvianCodeHibernatedSessionRecord(sessionID: "s-1", providerID: provider,
-                                                                 workingDirectory: "/repo", scrollOffsetY: 412.5,
-                                                                 hibernatedAt: asleepAt))
-        XCTAssertTrue(manager.isHibernated("s-1"))
-        XCTAssertEqual(manager.hibernated.count, 1)
-
-        let restored = manager.restore(sessionID: "s-1")
-        XCTAssertEqual(restored?.scrollOffsetY, 412.5)
-        XCTAssertFalse(manager.isHibernated("s-1"))
-        XCTAssertNil(manager.restore(sessionID: "s-1"), "waking twice finds nothing")
-    }
-
     // MARK: - Scheduled automations
 
     private var utc: Calendar {
@@ -347,7 +267,6 @@ final class OrcaOrchestrationAndAutomationTests: XCTestCase {
     @MainActor
     func testJSONControlCommands() throws {
         let coordinator = VitruvianCodeOrchestrationCoordinator(worktreeRoot: "/wt")
-        coordinator.hibernatedSessionIDs = { ["asleep-1"] }
 
         // A CLI caller sends a bare task list: only title and promptSpec.
         let writerID = UUID()
@@ -373,7 +292,6 @@ final class OrcaOrchestrationAndAutomationTests: XCTestCase {
         let status = try decode(coordinator.handle(json: Data(#"{"id":"3","method":"status"}"#.utf8)))
         XCTAssertTrue(status.ok)
         XCTAssertEqual(status.result?.runs?.map(\.id), [runID])
-        XCTAssertEqual(status.result?.hibernatedSessionIDs, ["asleep-1"])
 
         let inbox = coordinator.handle(VitruvianCodeControlCommand(id: "4", method: .inboxList))
         XCTAssertEqual(inbox.result?.inbox?.map(\.summary), ["wrote it"])

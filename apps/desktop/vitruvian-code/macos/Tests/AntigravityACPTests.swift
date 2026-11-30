@@ -1040,8 +1040,7 @@ final class AntigravityACPTests: XCTestCase {
         try await waitUntil("turn 2 done") { !session.isRunning }
     }
 
-    /// Hibernation's safety rules, applied to the idle stop: a subagent still at work after the
-    /// turn ended keeps the agent running, since stopping it would lose that work. The stop
+    /// A subagent still at work after the turn ended keeps the idle agent running, since stopping it would lose that work. The stop
     /// happens once the subagent is done and the chat has been idle again.
     func testIdleShutdownWaitsWhileASubagentIsStillWorking() async throws {
         let connections = LockedBox<[MockPersistentConnection]>([])

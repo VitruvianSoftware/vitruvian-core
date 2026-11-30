@@ -462,8 +462,6 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     }
     /// Unified Agent Inbox & Fleet Telemetry center.
     public let inboxCenter = VitruvianCodeInboxCenter()
-    /// 8-rule background agent hibernation manager.
-    public let hibernationManager = VitruvianCodeHibernationManager()
     /// Multi-account credential profile switcher & 5h/7d usage tracker.
     public let accountManager: VitruvianCodeAccountManager
     /// Scheduled cron/interval automation manager.
@@ -832,11 +830,8 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         mode == .chat
     }
 
-    /// Continues a past conversation: the next turn passes its id to the active provider. `owner` is
-    /// the agent the chat belongs to, when that is not the active one (an agent since removed): the
-    /// next turn then counts as a switch, so the active agent starts a new session handed the chat.
-    public func resume(_ summary: VitruvianCodeSessionSummary, configuration: VitruvianCodeConfiguration = VitruvianCodeConfiguration(),
-                       owner: UUID? = nil) {
+    /// Continues a past conversation: the next turn passes its id to the active provider.
+    public func resume(_ summary: VitruvianCodeSessionSummary, configuration: VitruvianCodeConfiguration = VitruvianCodeConfiguration()) {
         // A turn still waiting for its model is dropped, not ended.
         awaitingModel = false
         awaitingWorktree = false
@@ -871,7 +866,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         // The saved chat belongs to the agent it is opened under, which has seen all of it in
         // this session. Recording that lets a switch on the first turn be noticed: another agent
         // starts a new session handed the saved chat, and this one, coming back, resumes it.
-        handoffRuns = [HandoffRun(ordinal: 0, providerID: owner ?? effectiveProvider(for: configuration.activeProvider).id,
+        handoffRuns = [HandoffRun(ordinal: 0, providerID: effectiveProvider(for: configuration.activeProvider).id,
                                   userMessageID: nil, sessionID: summary.id, reachedAgent: true)]
         let folder = summary.workspace.trimmingCharacters(in: .whitespaces)
         resumedDirectory = !folder.isEmpty && environment.fileExists(folder)
@@ -2583,9 +2578,9 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     }
 
     /// Puts an idle chat's agent to sleep: after `idleConnectionTimeout` with no turn running, the
-    /// agent is stopped, and the next prompt resumes its session. It follows hibernation's rule
-    /// against losing work (`idleStopBlocker`): while a subagent is still at work the agent stays
-    /// up, and the check comes round after another timeout, at most `maxIdleStopDeferrals` times.
+    /// agent is stopped, and the next prompt resumes its session. Stopping it must not lose work:
+    /// while a subagent it started is still at work the agent stays up, and the check comes round
+    /// after another timeout, at most `maxIdleStopDeferrals` times.
     private func scheduleIdleConnectionShutdown(deferring: Bool = false) {
         cancelIdleConnectionShutdown()
         if !deferring { idleStopDeferrals = 0 }
@@ -2594,7 +2589,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         idleShutdownTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: nanos)
             guard !Task.isCancelled, let self, !self.isRunning, self.liveConnection != nil else { return }
-            if self.idleStopBlocker() != nil, self.idleStopDeferrals < self.maxIdleStopDeferrals {
+            if self.hasSubagentAtWork, self.idleStopDeferrals < self.maxIdleStopDeferrals {
                 self.idleStopDeferrals += 1
                 self.scheduleIdleConnectionShutdown(deferring: true)
                 return
@@ -2603,24 +2598,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         }
     }
 
-    /// The hibernation rule that keeps the idle agent up, if any. Of the eight, the timer already
-    /// covers a finished turn and the idle time. With no turn running the agent is waiting on no
-    /// approval, so a card left in the chat does not count. This chat is the only one open, so
-    /// being in front does not count. Orchestration runs work in their own sessions and no phone
-    /// drives a chat yet. The resume rule is the idle stop's own concern as before: a registry
-    /// or custom agent is stopped too, and its next turn starts how it always has. That leaves
-    /// work the stop would lose: a subagent still at work.
-    private func idleStopBlocker() -> VitruvianCodeHibernationEvaluator.Check? {
-        let candidate = VitruvianCodeHibernationCandidate(
-            sessionID: conversationID ?? "",
-            providerRoute: (activeProvider ?? .antigravity).route,
-            isTurnDone: !isRunning,
-            isForeground: false,
-            idleSeconds: idleConnectionTimeout,
-            activeSubagentCount: activeSubagents.filter(\.isRunning).count
-        )
-        let evaluator = hibernationManager.evaluator
-        return evaluator.passes(.noActiveSubagents, candidate) ? nil : .noActiveSubagents
+    /// A subagent this chat started is still running, so stopping the idle agent would lose its
+    /// work. A turn still running and an approval it waits on are covered already: the timer only
+    /// runs between turns.
+    private var hasSubagentAtWork: Bool {
+        activeSubagents.contains(where: \.isRunning)
     }
 
     private func cancelIdleConnectionShutdown() {
