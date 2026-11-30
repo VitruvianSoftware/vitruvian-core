@@ -531,7 +531,7 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     @Test func aBrokenStreamStopsThePlayer() async {
         let player = FakePlayer()
         await #expect(throws: AIVoiceError.server("gone")) {
-            try await AIVoiceSpeaker.play(chunks([Data([1, 2])], failing: AIVoiceError.server("gone")),
+            try await AIVoiceSpeaker.play(chunks([Data(count: 9_600)], failing: AIVoiceError.server("gone")),
                                           makePlayer: { player }, text: "x", started: { _ in }, log: { _ in })
         }
         #expect(player.stopped)
@@ -575,28 +575,24 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         try runtime.start(model: .clone, idle: 600)
         #expect(try String(contentsOf: layout.wantedModelFile, encoding: .utf8) == AIVoiceModel.clone.id)
         #expect(FileManager.default.fileExists(atPath: layout.activityFile.path))
-        #expect(launcher.launches == [[AIVoiceRuntime.serveFlag, "--folder", root.path, "--model", AIVoiceModel.clone.id, "--idle", "600"]])
+        #expect(launcher.launches == [[AIVoiceRuntime.serveFlag, "--folder", root.path, "--model", AIVoiceModel.clone.id,
+                                       "--idle", "600", "--door", "app"]])
         let intel = AIVoiceRuntime(layout: layout, supported: false, http: NoServer(), launcher: launcher)
         #expect(throws: AIVoiceError.unsupported) { try intel.start(model: .stock) }
     }
 
     @Test func theSupervisorsCommandLineReadsBack() {
-        let args = AIVoiceRuntime.serveArguments(folder: URL(fileURLWithPath: "/data/rt"), model: .stock, idle: 1200, owner: 42)
+        let args = AIVoiceRuntime.serveArguments(folder: URL(fileURLWithPath: "/data/rt"), model: .stock, idle: 1200, owner: 42,
+                                                 door: .extension)
         guard case .success(.serve(let options))? = AIVoiceCommand.parse(args) else {
             Issue.record("did not parse \(args)")
             return
         }
         #expect(options == AIVoiceSupervisor.Options(folder: URL(fileURLWithPath: "/data/rt", isDirectory: true),
-                                                     model: .stock, idle: 1200, owner: 42))
+                                                     model: .stock, idle: 1200, owner: 42, door: .extension))
         #expect(AIVoiceSupervisor.Options.parse(["--folder", "relative", "--model", AIVoiceModel.stock.id]) == nil)
         #expect(AIVoiceSupervisor.Options.parse(["--folder", "/x", "--model", "other/model"]) == nil)
         #expect(AIVoiceSupervisor.Options.parse(["--folder", "/x", "--model", AIVoiceModel.stock.id, "--idle", "-1"]) == nil)
-    }
-
-    @Test func theServerListensOnLoopbackOnlyAndRefusesBrowsers() {
-        let args = AIVoiceSupervisor.serverArguments(port: 4321, logFolder: URL(fileURLWithPath: "/rt/logs"))
-        #expect(args == ["-m", "mlx_audio.server", "--host", "127.0.0.1", "--port", "4321",
-                         "--allowed-origins", "http://localhost.invalid", "--log-dir", "/rt/logs"])
     }
 
     @Test func aModelInTheDownloadCacheIsFound() throws {
@@ -604,7 +600,13 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         let runtime = AIVoiceRuntime(layout: AIVoiceLayout(root: home), http: NoServer(), launcher: RecordingLauncher(),
                                      home: home, environment: [:])
         #expect(!runtime.modelDownloaded(.stock))
-        let snapshot = home.appendingPathComponent(".cache/huggingface/hub/models--mlx-community--Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16/snapshots/abc")
+        let snapshots = home.appendingPathComponent(".cache/huggingface/hub/models--mlx-community--Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16/snapshots")
+        // Another revision than the pinned one does not count.
+        let other = snapshots.appendingPathComponent("0000000000000000000000000000000000000000")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data().write(to: other.appendingPathComponent("model.safetensors"))
+        #expect(!runtime.modelDownloaded(.stock))
+        let snapshot = snapshots.appendingPathComponent(AIVoiceModel.stock.revision)
         try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
         try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
         #expect(runtime.modelDownloaded(.stock))

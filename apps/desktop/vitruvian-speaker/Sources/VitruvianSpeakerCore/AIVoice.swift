@@ -68,6 +68,17 @@ public enum AIVoiceModel: String, CaseIterable, Sendable {
 
     public var id: String { rawValue }
 
+    /// The exact Hugging Face commit each model is loaded at, so a change
+    /// upstream never changes what this Mac runs (looked up on
+    /// huggingface.co: each repository's `sha`, last changed 2026-01-25).
+    public var revision: String {
+        switch self {
+        case .stock: return "52f4770fd9726457eae3d3b6aa92047a25a10776"
+        case .clone: return "a6eb4f68e4b056f1215157bb696209bc82a6db48"
+        case .design: return "7d3824abff87e49756bb0f83fb5411de75d160c4"
+        }
+    }
+
     /// The model's folder in the Hugging Face download cache.
     public var cacheFolderName: String { "models--" + rawValue.replacingOccurrences(of: "/", with: "--") }
 }
@@ -215,19 +226,6 @@ public enum AIVoiceRequest {
         }
     }
 
-    /// A warm-up: the shortest request that loads `model`.
-    public static func warmUp(_ model: AIVoiceModel, store: AIVoiceStore, saved: [AIVoiceEntry]) -> [String: Any]? {
-        switch model {
-        case .stock:
-            return stock("Ready.", speaker: AIVoiceStock.defaultVoice.speaker)
-        case .clone:
-            guard let entry = saved.first else { return nil }
-            return clone("Ready.", referenceAudio: store.referenceURL(entry.id), referenceText: entry.transcript)
-        case .design:
-            return design("Ready.", description: "A calm, clear voice.")
-        }
-    }
-
     private static func streaming(_ text: String, model: AIVoiceModel, extra: [String: Any]) -> [String: Any] {
         var body: [String: Any] = [
             "model": model.id,
@@ -260,6 +258,10 @@ public enum AIVoiceError: LocalizedError, Equatable {
     case voiceNotFound(String)
     case server(String)
     case noAudio
+    /// No audio within `AIVoiceSpeaker.firstAudioTimeout`.
+    case firstAudioTimedOut(Double)
+    /// It failed after some of it had been heard.
+    case interrupted(String)
     case timedOut
     case clipTooShort(Double)
     case clipUnreadable(String)
@@ -275,6 +277,9 @@ public enum AIVoiceError: LocalizedError, Equatable {
         case .voiceNotFound(let id): return "The AI voice \"\(id)\" is not in the voice library."
         case .server(let why): return "The AI voice server failed: \(why)"
         case .noAudio: return "The AI voice sent no audio."
+        case .firstAudioTimedOut(let seconds):
+            return String(format: "The AI voice sent no audio within %.0f seconds.", seconds)
+        case .interrupted(let why): return "The AI voice stopped partway: \(why)"
         case .timedOut: return "The AI voice did not finish in time."
         case .clipTooShort(let seconds):
             return String(format: "The clip is %.1f seconds long; it needs at least %.0f seconds of speech.",

@@ -93,14 +93,19 @@ public final class LiveLock: @unchecked Sendable {
         fd = -1
     }
 
-    /// Whether some process holds the lock at `url`. Tries to take it
-    /// without waiting, and lets go at once if it could. No file means no
-    /// holder; the file is never created here.
+    /// Whether some process holds the lock at `url`. Takes a shared lock
+    /// without waiting, and lets go at once if it could: a holder's
+    /// exclusive lock refuses it, while two lookers at the same moment do
+    /// not refuse each other, so neither mistakes the other for a holder.
+    /// No file means no holder; the file is never created here.
     public static func isHeld(at url: URL) -> Bool {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        guard tryLock(fd) else { return errno == EWOULDBLOCK }
+        while flock(fd, LOCK_SH | LOCK_NB) != 0 {
+            if errno == EINTR { continue }
+            return errno == EWOULDBLOCK
+        }
         flock(fd, LOCK_UN)
         return false
     }

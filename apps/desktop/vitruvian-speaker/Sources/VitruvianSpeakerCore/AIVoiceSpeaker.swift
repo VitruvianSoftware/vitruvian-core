@@ -58,25 +58,32 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// How long the server may take to send the first audio.
     public static let firstAudioTimeout: TimeInterval = 15
 
+    /// Audio held before playback starts, so a slower Mac does not
+    /// stutter when the next piece is a little late: 0.15 s.
+    public static let prebufferBytes = 7_200
+
     public let runtime: AIVoiceRuntime
     public let store: AIVoiceStore
     let streamer: AIVoiceStreaming
     let makePlayer: @Sendable () throws -> PCMStreamPlaying
     let coldStartWait: TimeInterval
+    let firstAudioTimeout: TimeInterval
     let log: @Sendable (String) -> Void
 
     public init(
         runtime: AIVoiceRuntime, store: AIVoiceStore,
-        streamer: AIVoiceStreaming = URLSessionPCMStreamer(),
+        streamer: AIVoiceStreaming? = nil,
         makePlayer: @escaping @Sendable () throws -> PCMStreamPlaying = { try EnginePCMPlayer() },
         coldStartWait: TimeInterval = AIVoiceSpeaker.coldStartWait,
+        firstAudioTimeout: TimeInterval = AIVoiceSpeaker.firstAudioTimeout,
         log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") }
     ) {
         self.runtime = runtime
         self.store = store
-        self.streamer = streamer
+        self.streamer = streamer ?? UnixSocketHTTP(layout: runtime.layout)
         self.makePlayer = makePlayer
         self.coldStartWait = coldStartWait
+        self.firstAudioTimeout = firstAudioTimeout
         self.log = log
     }
 
@@ -85,6 +92,10 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         self.init(runtime: AIVoiceRuntime(profile: profile), store: AIVoiceStore(profile: profile))
     }
 
+    /// Speaks `text`. Throws when the Mac voice should say it instead: not
+    /// ready, no audio in time, a failure before anything was heard. A
+    /// failure after audio was heard throws `.interrupted`, which the
+    /// announcer does not repeat. A cancellation throws `CancellationError`.
     public func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws {
         guard runtime.supported else { throw AIVoiceError.unsupported }
         let choice = AIVoiceChoice.resolve(voiceID, saved: store.list())
@@ -93,25 +104,39 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         }
         let base = try await server(for: model)
         runtime.touch()
-        let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: LocalSpeaker.timeLimit(for: text))
-        log("Speaking on this Mac in the AI voice \(choice.displayName).")
         let limit = LocalSpeaker.timeLimit(for: text)
+        let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
+        log("Speaking on this Mac in the AI voice \(choice.displayName).")
         let streamer = self.streamer
         let makePlayer = self.makePlayer
         let log = self.log
-        // A backstop, as for the Mac voice: a stream or an output that never
-        // ends must not wedge the caller.
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
-                try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
-                                    started: started, log: log)
+        let firstAudio = min(firstAudioTimeout, limit)
+        let progress = AudioProgress()
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
+                                        started: started, log: log, progress: progress)
+                }
+                // A wedged server must not hold the speech lock: no audio
+                // within `firstAudio` gives up; then a backstop, as for the
+                // Mac voice, for a stream or output that never ends.
+                group.addTask {
+                    try await Task.sleep(for: .seconds(firstAudio))
+                    if !progress.arrived { throw AIVoiceError.firstAudioTimedOut(firstAudio) }
+                    try await Task.sleep(for: .seconds(max(0, limit - firstAudio)))
+                    throw AIVoiceError.timedOut
+                }
+                defer { group.cancelAll() }
+                try await group.next()
             }
-            group.addTask {
-                try await Task.sleep(for: .seconds(limit))
-                throw AIVoiceError.timedOut
-            }
-            defer { group.cancelAll() }
-            try await group.next()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AIVoiceError {
+            if case .interrupted = error { throw error }
+            throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
+        } catch {
+            throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         }
         runtime.touch()
     }
@@ -135,31 +160,46 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     }
 
     /// Plays `chunks` as they arrive and returns when all of it was heard.
+    /// Playback starts once `prebuffer` bytes are in (or the stream ends).
     /// Pieces are played in whole samples: an odd byte waits for the next.
     static func play(
         _ chunks: AsyncThrowingStream<Data, Error>, makePlayer: () throws -> PCMStreamPlaying, text: String,
-        started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void, clock: () -> Date = Date.init
+        started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void,
+        progress: AudioProgress = AudioProgress(), prebuffer: Int = AIVoiceSpeaker.prebufferBytes,
+        clock: () -> Date = Date.init
     ) async throws {
         let began = clock()
         let box = PlayerBox()
         var carry = Data()
+        var held = Data()
         var bytes = 0
+        func begin() async throws {
+            log(String(format: "AI voice: first audio after %.2f s.", clock().timeIntervalSince(began)))
+            await started(LocalSpeaker.estimatedSeconds(for: text))
+            try box.set(makePlayer())
+            progress.markPlaying()
+            try box.player?.enqueue(held)
+            bytes += held.count
+            held = Data()
+        }
         do {
             try await withTaskCancellationHandler {
                 for try await chunk in chunks {
+                    if !chunk.isEmpty { progress.markArrived() }
                     carry.append(chunk)
                     let whole = carry.count - carry.count % AIVoiceAudio.bytesPerSample
                     guard whole > 0 else { continue }
-                    let piece = carry.prefix(whole)
+                    let piece = Data(carry.prefix(whole))
                     carry = Data(carry.dropFirst(whole))
-                    if box.player == nil {
-                        log(String(format: "AI voice: first audio after %.2f s.", clock().timeIntervalSince(began)))
-                        await started(LocalSpeaker.estimatedSeconds(for: text))
-                        try box.set(makePlayer())
+                    if let player = box.player {
+                        try player.enqueue(piece)
+                        bytes += piece.count
+                    } else {
+                        held.append(piece)
+                        if held.count >= prebuffer { try await begin() }
                     }
-                    try box.player?.enqueue(Data(piece))
-                    bytes += piece.count
                 }
+                if box.player == nil, !held.isEmpty { try await begin() }
                 guard let player = box.player else { throw AIVoiceError.noAudio }
                 try await player.finish()
             } onCancel: {
@@ -172,6 +212,17 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         log(String(format: "AI voice: %.1f s of audio, done after %.1f s.",
                    AIVoiceAudio.seconds(ofPCMBytes: bytes), clock().timeIntervalSince(began)))
     }
+}
+
+/// Whether audio has come from the server, and whether any has played.
+final class AudioProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _arrived = false
+    private var _playing = false
+    var arrived: Bool { lock.withLock { _arrived } }
+    var playing: Bool { lock.withLock { _playing } }
+    func markArrived() { lock.withLock { _arrived = true } }
+    func markPlaying() { lock.withLock { _playing = true } }
 }
 
 /// The player, once there is one, where a cancellation can reach it.
@@ -200,50 +251,6 @@ private final class PlayerBox: @unchecked Sendable {
             return _player
         }
         player?.stop()
-    }
-}
-
-// MARK: - The real stream
-
-/// `URLSession.bytes`, gathered into pieces of about a tenth of a second.
-public struct URLSessionPCMStreamer: AIVoiceStreaming {
-    /// 0.1 s of 24 kHz 16-bit mono.
-    static let pieceBytes = 4_800
-
-    public init() {}
-
-    public func stream(_ request: URLRequest) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let (bytes, response) = try await LoopbackHTTP.session.bytes(for: request)
-                    let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if code != 200 {
-                        var body = Data()
-                        for try await byte in bytes {
-                            body.append(byte)
-                            if body.count > 2_000 { break }
-                        }
-                        throw AIVoiceError.server("HTTP \(code): \(String(decoding: body, as: UTF8.self))")
-                    }
-                    var piece = Data()
-                    piece.reserveCapacity(Self.pieceBytes)
-                    for try await byte in bytes {
-                        piece.append(byte)
-                        if piece.count >= Self.pieceBytes {
-                            continuation.yield(piece)
-                            piece = Data()
-                            piece.reserveCapacity(Self.pieceBytes)
-                        }
-                    }
-                    if !piece.isEmpty { continuation.yield(piece) }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
     }
 }
 

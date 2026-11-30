@@ -25,17 +25,22 @@ import os
 
 // The AI voice's private runtime (`<data>/ai-voice-runtime`): a Python
 // environment made with uv from a hashed lock shipped in the program
-// (`AIVoiceLock`), and mlx-audio's speech server on a free loopback port.
+// (`AIVoiceLock`), and mlx-audio's speech server on a Unix socket in a
+// folder only this account can enter (`AIVoiceTransport`).
 //
 // One supervisor process per data folder owns the server
-// (`AIVoiceSupervisor`, the hidden `--ai-voice-serve` command). Any process
-// -- the menu bar app, the extension, a short `--say` -- starts it when it
-// is not running and then talks to the server it records in `server.json`.
-// Preparing (installing, then the first model download of about 3.5 GB)
-// happens there, in the background, so no announcement ever waits for it:
-// until the voice is ready, announcements use the Mac voice. The
-// supervisor stops the server after 20 minutes without use, freeing about
-// 4 GB of memory, when the app that started it quits, and when asked.
+// (`AIVoiceSupervisor`, the hidden `--ai-voice-serve` command). The app and
+// the extension each have their own data folder, so each has its own
+// runtime, server and saved voices; only the one chosen speaks, and the
+// other's supervisor stops when the choice moves away from it. Within one
+// side, any process -- the long-lived app or extension, a short `--say` --
+// starts the supervisor when it is not running and then talks to its
+// server. Preparing (installing, then the first model download of about
+// 3.5 GB) happens there, in the background, so no announcement ever waits
+// for it: until the voice is ready, announcements use the Mac voice. At
+// most one model is loaded at a time. The supervisor stops the server after
+// 20 minutes without use, when the app that started it quits, and when
+// asked.
 
 // MARK: - Where the files are
 
@@ -63,6 +68,11 @@ public struct AIVoiceLayout: Sendable, Equatable {
     public var supervisorPIDFile: URL { root.appendingPathComponent("supervisor.pid") }
     public var logFolder: URL { root.appendingPathComponent("logs", isDirectory: true) }
     public var serverLog: URL { logFolder.appendingPathComponent("server.log") }
+    /// The server's socket folder, mode 0700: only this account gets in.
+    public var socketFolder: URL { root.appendingPathComponent("sock", isDirectory: true) }
+    public static let socketName = "server.sock"
+    /// The Python program that runs the server (`AIVoiceLauncher`).
+    public var launcherFile: URL { root.appendingPathComponent("launcher.py") }
     public var installLog: URL { logFolder.appendingPathComponent("install.log") }
     /// Where a downloaded uv goes when none is installed.
     public var uvFolder: URL { root.appendingPathComponent("uv", isDirectory: true) }
@@ -118,12 +128,13 @@ public struct AIVoiceStatus: Codable, Equatable, Sendable {
 
 /// Where the server is, as `server.json` holds it.
 public struct AIVoiceServerRecord: Codable, Equatable, Sendable {
-    public var port: Int
     public var supervisorPID: Int32
     public var pythonPID: Int32
     public var started: Date
 
-    public var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
+    /// Requests go over the socket; the host in the URL is never used.
+    public static let baseURL = URL(string: "http://localhost/")!
+    public var baseURL: URL { Self.baseURL }
 }
 
 // MARK: - When to stop
@@ -285,7 +296,10 @@ public struct AIVoiceInstaller: Sendable {
     public func commands(uv: URL) -> [[String]] {
         [
             [uv.path, "venv", "--python", Self.pythonVersion, "--clear", layout.venv.path],
-            [uv.path, "pip", "install", "--python", layout.python.path, "--require-hashes", "-r", layout.lockFile.path],
+            // Every pinned package has a wheel for macOS on Apple silicon
+            // (checked with a dry run): nothing is ever built from source.
+            [uv.path, "pip", "install", "--python", layout.python.path, "--require-hashes", "--only-binary", ":all:",
+             "-r", layout.lockFile.path],
         ]
     }
 
@@ -331,6 +345,9 @@ public struct AIVoiceRuntime: Sendable {
 
     public let layout: AIVoiceLayout
     public let supported: Bool
+    /// Which side this runtime is: its supervisor stops when the other
+    /// side is chosen.
+    public let door: VitruvianSpeakerProfile.Door
     let http: AIVoiceHTTP
     let launcher: AIVoiceLaunching
     let home: URL
@@ -339,14 +356,16 @@ public struct AIVoiceRuntime: Sendable {
 
     public init(
         layout: AIVoiceLayout, supported: Bool = AIVoicePlatform.isSupported,
-        http: AIVoiceHTTP = LoopbackHTTP(), launcher: AIVoiceLaunching = SupervisorLauncher(),
+        door: VitruvianSpeakerProfile.Door = .app,
+        http: AIVoiceHTTP? = nil, launcher: AIVoiceLaunching = SupervisorLauncher(),
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         lock: String = AIVoiceLock.requirements
     ) {
         self.layout = layout
         self.supported = supported
-        self.http = http
+        self.door = door
+        self.http = http ?? UnixSocketHTTP(layout: layout)
         self.launcher = launcher
         self.home = home
         self.environment = environment
@@ -354,7 +373,7 @@ public struct AIVoiceRuntime: Sendable {
     }
 
     public init(profile: VitruvianSpeakerProfile) {
-        self.init(layout: AIVoiceLayout(profile: profile))
+        self.init(layout: AIVoiceLayout(profile: profile), door: profile.door)
     }
 
     // MARK: The long-lived process
@@ -394,20 +413,31 @@ public struct AIVoiceRuntime: Sendable {
         (try? Data(contentsOf: layout.serverFile)).flatMap { try? Self.decoder.decode(AIVoiceServerRecord.self, from: $0) }
     }
 
-    /// Whether `model` has finished downloading into the Hugging Face cache:
+    /// Hugging Face's download cache, as huggingface_hub finds it (the
+    /// server inherits the same environment): `HF_HUB_CACHE`, else
+    /// `HF_HOME/hub`, else `XDG_CACHE_HOME/huggingface/hub`, else
+    /// `~/.cache/huggingface/hub`.
+    public static func hubCache(environment: [String: String], home: URL) -> URL {
+        func set(_ key: String) -> String? {
+            guard let value = environment[key], !value.isEmpty else { return nil }
+            return (value as NSString).expandingTildeInPath
+        }
+        if let cache = set("HF_HUB_CACHE") { return URL(fileURLWithPath: cache, isDirectory: true) }
+        if let hfHome = set("HF_HOME") { return URL(fileURLWithPath: hfHome, isDirectory: true).appendingPathComponent("hub") }
+        if let xdg = set("XDG_CACHE_HOME") {
+            return URL(fileURLWithPath: xdg, isDirectory: true).appendingPathComponent("huggingface/hub")
+        }
+        return home.appendingPathComponent(".cache/huggingface/hub")
+    }
+
+    /// Whether `model`, at its pinned revision, has finished downloading:
     /// starting from there takes seconds, not minutes.
     public func modelDownloaded(_ model: AIVoiceModel) -> Bool {
-        let hub: URL
-        if let hfHome = environment["HF_HOME"], !hfHome.isEmpty {
-            hub = URL(fileURLWithPath: hfHome).appendingPathComponent("hub")
-        } else {
-            hub = home.appendingPathComponent(".cache/huggingface/hub")
-        }
-        let snapshots = hub.appendingPathComponent(model.cacheFolderName).appendingPathComponent("snapshots")
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: snapshots.path) else { return false }
-        return names.contains { name in
-            FileManager.default.fileExists(atPath: snapshots.appendingPathComponent(name).appendingPathComponent("model.safetensors").path)
-        }
+        let snapshot = Self.hubCache(environment: environment, home: home)
+            .appendingPathComponent(model.cacheFolderName)
+            .appendingPathComponent("snapshots")
+            .appendingPathComponent(model.revision)
+        return FileManager.default.fileExists(atPath: snapshot.appendingPathComponent("model.safetensors").path)
     }
 
     /// Marks the server as used now, so it is not stopped as idle.
@@ -432,12 +462,13 @@ public struct AIVoiceRuntime: Sendable {
         touch()
         guard !supervisorAlive else { return }
         try launcher.launchSupervisor(arguments: Self.serveArguments(
-            folder: layout.root, model: model, idle: idle, owner: Self.longLivedOwner))
+            folder: layout.root, model: model, idle: idle, owner: Self.longLivedOwner, door: door))
     }
 
     /// The hidden command line that runs the supervisor.
-    public static func serveArguments(folder: URL, model: AIVoiceModel, idle: TimeInterval, owner: Int32?) -> [String] {
-        var args = [serveFlag, "--folder", folder.path, "--model", model.id, "--idle", String(Int(idle))]
+    public static func serveArguments(folder: URL, model: AIVoiceModel, idle: TimeInterval, owner: Int32?,
+                                      door: VitruvianSpeakerProfile.Door = .app) -> [String] {
+        var args = [serveFlag, "--folder", folder.path, "--model", model.id, "--idle", String(Int(idle)), "--door", door.rawValue]
         if let owner { args += ["--owner", String(owner)] }
         return args
     }
@@ -453,19 +484,22 @@ public struct AIVoiceRuntime: Sendable {
         return record.baseURL
     }
 
-    /// Waits for `model` to be ready, saying what is happening.
+    /// Waits for `model` to be ready, saying what is happening. A failure
+    /// the supervisor reports from now on ends the wait at once; one left
+    /// from an earlier run only starts a new attempt.
     public func waitUntilReady(
         model: AIVoiceModel, timeout: TimeInterval, poll: TimeInterval = 1,
         progress: @Sendable (String) -> Void = { _ in }
     ) async throws -> URL {
+        let began = Date()
         try start(model: model)
-        let deadline = Date().addingTimeInterval(timeout)
-        var lastStart = Date()
+        let deadline = began.addingTimeInterval(timeout)
+        var lastStart = began
         var said = ""
         while Date() < deadline {
             if let url = await readyServer(for: model) { return url }
             let now = status()
-            if now.phase == .failed { throw AIVoiceError.notReady(now.line) }
+            if Self.isFreshFailure(now, since: began) { throw AIVoiceError.notReady(now.line) }
             if now.line != said {
                 said = now.line
                 progress(said)
@@ -479,6 +513,11 @@ public struct AIVoiceRuntime: Sendable {
             try await Task.sleep(for: .seconds(poll))
         }
         throw AIVoiceError.timedOut
+    }
+
+    /// A failure written since `start`: it is about this attempt.
+    public static func isFreshFailure(_ status: AIVoiceStatus, since start: Date) -> Bool {
+        status.phase == .failed && status.updated >= start.addingTimeInterval(-1)
     }
 
     /// Stops the supervisor, which stops the server.
@@ -578,26 +617,9 @@ public struct URLSessionDownloader: AIVoiceDownloading {
     }
 }
 
-/// An ephemeral session that never goes through a proxy: the server is
-/// on this Mac.
-public struct LoopbackHTTP: AIVoiceHTTP {
-    public static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.connectionProxyDictionary = [:]
-        config.timeoutIntervalForResource = 3600
-        return URLSession(configuration: config)
-    }()
-
-    public init() {}
-
-    public func send(_ request: URLRequest) async throws -> (Data, Int) {
-        let (data, response) = try await Self.session.data(for: request)
-        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
-    }
-}
-
 /// Starts this program again as the supervisor, in a session of its own,
-/// so it outlives a short `--say` and a Ctrl-C in its terminal.
+/// so it outlives a short `--say` and a Ctrl-C in its terminal. Its exit is
+/// noticed by a process source and reaped then, so no thread waits on it.
 public struct SupervisorLauncher: AIVoiceLaunching {
     let program: String
 
@@ -606,6 +628,20 @@ public struct SupervisorLauncher: AIVoiceLaunching {
     }
 
     public func launchSupervisor(arguments: [String]) throws {
+        _ = try Self.spawn(program: program, arguments: arguments)
+    }
+
+    private final class Watches: @unchecked Sendable {
+        let lock = NSLock()
+        var sources: [pid_t: DispatchSourceProcess] = [:]
+    }
+
+    private static let watches = Watches()
+
+    /// Starts `program`, detached, and reaps it when it exits, then calls
+    /// `onExit`.
+    @discardableResult
+    static func spawn(program: String, arguments: [String], onExit: @escaping @Sendable () -> Void = {}) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -624,11 +660,21 @@ public struct SupervisorLauncher: AIVoiceLaunching {
         guard result == 0 else {
             throw AIVoiceError.server("could not start the AI voice supervisor (\(String(cString: strerror(result))))")
         }
-        // Reaped when it ends, so a long-lived app keeps no zombie.
         let child = pid
-        DispatchQueue.global(qos: .utility).async {
+        let source = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: .global(qos: .utility))
+        let reap: @Sendable () -> Void = {
             var status: Int32 = 0
-            _ = waitpid(child, &status, 0)
+            guard waitpid(child, &status, WNOHANG) == child else { return }
+            let source = watches.lock.withLock { watches.sources.removeValue(forKey: child) }
+            source?.cancel()
+            onExit()
         }
+        source.setEventHandler(handler: reap)
+        watches.lock.withLock { watches.sources[child] = source }
+        source.resume()
+        // It may have ended before the source was watching; waitpid reaps
+        // it once, so only one of these goes on to `onExit`.
+        reap()
+        return child
     }
 }

@@ -155,7 +155,7 @@ public enum AIVoiceCommands {
     /// as a voice the Base model can then copy.
     public static func design(
         name: String, description: String, runtime: AIVoiceRuntime, store: AIVoiceStore,
-        http: AIVoiceHTTP = LoopbackHTTP(), progress: @escaping @Sendable (String) -> Void,
+        http: AIVoiceHTTP? = nil, progress: @escaping @Sendable (String) -> Void,
         now: @escaping @Sendable () -> Date = { Date() }
     ) async -> CLIOutput {
         guard runtime.supported else { return .failure(AIVoicePlatform.unsupportedNote) }
@@ -167,7 +167,7 @@ public enum AIVoiceCommands {
             let request = try AIVoiceRequest.urlRequest(
                 base: base, body: AIVoiceRequest.design(AIVoiceCommand.referenceSentence, description: description), timeout: 300)
             runtime.touch()
-            let (data, code) = try await http.send(request)
+            let (data, code) = try await (http ?? UnixSocketHTTP(layout: runtime.layout)).send(request)
             guard code == 200 else {
                 throw AIVoiceError.server("HTTP \(code): \(String(decoding: data.prefix(300), as: UTF8.self))")
             }
@@ -175,11 +175,8 @@ public enum AIVoiceCommands {
             let wav = try normalized(designedWAV: data)
             let entry = try store.save(name: name, transcript: AIVoiceCommand.referenceSentence, source: .designed,
                                        description: description, wav: wav, now: now())
-            // The design model is not needed to speak: free its memory, and
-            // load the one that speaks saved voices.
-            var unload = URLRequest(url: modelURL(base: base, model: .design), timeoutInterval: 10)
-            unload.httpMethod = "DELETE"
-            _ = try? await http.send(unload)
+            // The design model is not needed to speak: the supervisor swaps it
+            // for the one that speaks saved voices (one model at a time).
             try? runtime.start(model: .clone)
             return CLIOutput(stdout: [
                 String(format: "Saved the AI voice \"%@\" as %@ (%.1f s reference clip; designed in %.1f s, %.1f s in all).",
@@ -214,11 +211,5 @@ public enum AIVoiceCommands {
         try data.write(to: scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
         return try AIVoiceClip.referenceWAV(from: scratch)
-    }
-
-    static func modelURL(base: URL, model: AIVoiceModel) -> URL {
-        var components = URLComponents(url: base.appendingPathComponent("v1/models"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "model_name", value: model.id)]
-        return components.url!
     }
 }
