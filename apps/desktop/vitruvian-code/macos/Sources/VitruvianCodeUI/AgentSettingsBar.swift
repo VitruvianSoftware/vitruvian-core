@@ -55,6 +55,15 @@ public enum AgentSettingsBarLogic: Sendable {
         route != .registry
     }
 
+    /// Whether the chat header shows its own model and effort pickers for `provider`. Besides a
+    /// registry agent, Claude Code running on Claude ACP takes neither: the ACP adapter's model
+    /// and effort are its own session options (T3 Code routes an ACP agent's `model` and
+    /// `thought_level` options to those controls), and the header's saved model never reaches it,
+    /// so the header showed "Auto" while the agent ran another model.
+    public static func headerShowsModelAndEffort(for provider: VitruvianCodeCLIProvider) -> Bool {
+        headerShowsModelAndEffort(for: provider.route) && provider.resolvedConnection != .claudeACP
+    }
+
     /// Plain-text display value for an `AgentConfigOption`.
     public static func displayValue(for option: AgentConfigOption) -> String {
         switch option.value {
