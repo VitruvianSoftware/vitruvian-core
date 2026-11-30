@@ -347,7 +347,9 @@ func TestUnusableWakeLogFailsClosed(t *testing.T) {
 	f.h["GET /api/1/vehicles/7SAY"] = reply(`{"response":{"state":"asleep"}}`)
 	f.h["POST /api/1/vehicles/7SAY/wake_up"] = reply(`{"response":{"state":"asleep"}}`)
 	fleet.WakeLog = filepath.Join(blocker, "wakes.json")
-	err := fleet.WaitOnline(context.Background(), "7SAY")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	err := fleet.WaitOnline(ctx, "7SAY")
 	if err == nil || !strings.Contains(err.Error(), "wake budget") {
 		t.Fatalf("err = %v", err)
 	}
