@@ -1594,25 +1594,270 @@ fn home() -> String {
     std::env::var("GITHUB_REPOSITORY").unwrap_or_else(|_| HOME_REPO.into())
 }
 
-/// `gh_release(repo, tag)`.
-pub fn gh_release(repo: &str, tag: &str) -> Res<Option<Value>> {
-    let done = std::process::Command::new("gh")
-        .args(["api", &format!("repos/{}/releases/tags/{}", repo, tag)])
-        .stdin(std::process::Stdio::inherit())
-        .output()
-        .map_err(|e| Crash::os(&e, "gh"))?;
-    if done.status.success() {
-        return Ok(Some(json::loads_bytes(&done.stdout)?));
+/// How reading a release from GitHub can fail.
+pub enum ReleaseError {
+    /// Non-2xx HTTP response (status, lowercased headers, body) reusing `crate::http::Response`.
+    Http(crate::http::Response),
+    /// Network or I/O error with no HTTP response.
+    Io(String),
+    /// Fatal non-HTTP failure (e.g. malformed JSON on 200, missing `gh` auth).
+    Other(Crash),
+}
+
+impl std::fmt::Debug for ReleaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ReleaseError::Http(resp) => f
+                .debug_struct("Http")
+                .field("code", &resp.code)
+                .field("headers", &resp.headers)
+                .field("body_len", &resp.body.len())
+                .finish(),
+            ReleaseError::Io(msg) => f.debug_tuple("Io").field(msg).finish(),
+            ReleaseError::Other(c) => f.debug_tuple("Other").field(c).finish(),
+        }
     }
-    let both: Vec<u8> = [done.stdout.clone(), done.stderr.clone()].concat();
+}
+
+fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
+    let mut i = 0;
+    while i + 1 < buf.len() {
+        if i + 3 < buf.len() && &buf[i..i + 4] == b"\r\n\r\n" {
+            return Some((i, 4));
+        }
+        if &buf[i..i + 2] == b"\n\n" {
+            return Some((i, 2));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_gh_api_response(stdout: &[u8]) -> Option<crate::http::Response> {
+    let mut rest = stdout;
+    loop {
+        if !rest.starts_with(b"HTTP/") {
+            return None;
+        }
+        let (end, sep) = find_header_end(rest)?;
+        let head = String::from_utf8_lossy(&rest[..end]);
+        let body = &rest[end + sep..];
+        let mut lines = head.lines();
+        let status_line = lines.next()?;
+        let code: u16 = status_line.split_whitespace().nth(1)?.parse().ok()?;
+        let mut headers = Vec::new();
+        for line in lines {
+            let line = line.trim_end_matches('\r');
+            if let Some((k, v)) = line.split_once(':') {
+                headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+            }
+        }
+        let is_intermediate = (100..200).contains(&code)
+            || status_line
+                .to_ascii_lowercase()
+                .contains("connection established");
+        if is_intermediate && body.starts_with(b"HTTP/") {
+            rest = body;
+            continue;
+        }
+        return Some(crate::http::Response {
+            code,
+            headers,
+            body: body.to_vec(),
+        });
+    }
+}
+
+fn extract_gh_http_status(text: &str) -> Option<u16> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 8 <= bytes.len() {
+        if text[i..].starts_with("HTTP ") {
+            let after = &text[i + 5..];
+            if after.len() >= 3 && after.as_bytes()[..3].iter().all(|b| b.is_ascii_digit()) {
+                let tail_ok = after.len() == 3
+                    || matches!(after.as_bytes()[3], b')' | b':' | b' ' | b'\r' | b'\n');
+                if tail_ok {
+                    if let Ok(code) = after[..3].parse::<u16>() {
+                        if (100..=599).contains(&code) {
+                            return Some(code);
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn first_nonempty_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .map(String::from)
+}
+
+fn parse_gh_release_output(
+    repo: &str,
+    tag: &str,
+    success: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<Option<Value>, ReleaseError> {
+    if let Some(resp) = parse_gh_api_response(stdout) {
+        if success && (200..300).contains(&resp.code) {
+            return json::loads_bytes(&resp.body)
+                .map(Some)
+                .map_err(ReleaseError::Other);
+        }
+        if resp.code == 404 {
+            return Ok(None);
+        }
+        return Err(ReleaseError::Http(resp));
+    }
+    if success {
+        return json::loads_bytes(stdout)
+            .map(Some)
+            .map_err(ReleaseError::Other);
+    }
+    let stderr_text = String::from_utf8_lossy(stderr);
+    let stdout_text = String::from_utf8_lossy(stdout);
+    if let Some(code) =
+        extract_gh_http_status(&stderr_text).or_else(|| extract_gh_http_status(&stdout_text))
+    {
+        if code == 404 {
+            return Ok(None);
+        }
+        return Err(ReleaseError::Http(crate::http::Response {
+            code,
+            headers: Vec::new(),
+            body: if !stdout.is_empty() {
+                stdout.to_vec()
+            } else {
+                stderr.to_vec()
+            },
+        }));
+    }
+    let both: Vec<u8> = [stdout, stderr].concat();
     if both.windows(9).any(|w| w == b"Not Found") {
         return Ok(None);
     }
-    eprint!("{}", String::from_utf8_lossy(&done.stderr));
-    Err(Crash::system_exit(format!(
-        "could not read the release {} of {}",
-        tag, repo
-    )))
+    let detail = first_nonempty_line(&stderr_text)
+        .or_else(|| first_nonempty_line(&stdout_text))
+        .unwrap_or_else(|| "gh api failed".to_string());
+    let lower = format!("{}\n{}", stderr_text, stdout_text).to_ascii_lowercase();
+    if lower.contains("gh auth login") || lower.contains("authentication required") {
+        return Err(ReleaseError::Other(Crash::system_exit(format!(
+            "could not read the release {} of {}: {}",
+            tag, repo, detail
+        ))));
+    }
+    Err(ReleaseError::Io(detail))
+}
+
+/// Fetches a release from GitHub via `gh api --include`, preserving HTTP status
+/// and headers so callers can distinguish transient errors from fatal ones.
+pub fn gh_release_fetch(repo: &str, tag: &str) -> Result<Option<Value>, ReleaseError> {
+    let done = std::process::Command::new("gh")
+        .args([
+            "api",
+            "--include",
+            &format!("repos/{}/releases/tags/{}", repo, tag),
+        ])
+        .stdin(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| ReleaseError::Io(format!("gh: {}", pyerr::os_error_plain(&e))))?;
+    parse_gh_release_output(repo, tag, done.status.success(), &done.stdout, &done.stderr)
+}
+
+/// `gh_release(repo, tag)`.
+pub fn gh_release(repo: &str, tag: &str) -> Res<Option<Value>> {
+    match gh_release_fetch(repo, tag) {
+        Ok(v) => Ok(v),
+        Err(ReleaseError::Other(c)) => Err(c),
+        Err(ReleaseError::Http(ref resp)) => {
+            eprintln!("{}", http_error_summary(resp));
+            Err(Crash::system_exit(format!(
+                "could not read the release {} of {}",
+                tag, repo
+            )))
+        }
+        Err(ReleaseError::Io(ref msg)) => {
+            eprintln!("{}", msg);
+            Err(Crash::system_exit(format!(
+                "could not read the release {} of {}",
+                tag, repo
+            )))
+        }
+    }
+}
+
+fn is_rate_limited_403(resp: &crate::http::Response) -> bool {
+    if resp.headers.iter().any(|(k, v)| {
+        (k.eq_ignore_ascii_case("x-ratelimit-remaining") && v.trim() == "0")
+            || v.to_ascii_lowercase().contains("rate limit")
+    }) {
+        return true;
+    }
+    String::from_utf8_lossy(&resp.body)
+        .to_ascii_lowercase()
+        .contains("rate limit")
+}
+
+fn http_error_summary(resp: &crate::http::Response) -> String {
+    if let Ok(parsed) = json::loads_bytes(&resp.body) {
+        if let Some(Value::Str(msg)) = parsed.field("message") {
+            let clean = msg.replace(['\r', '\n'], " ");
+            let clean = clean.trim();
+            if !clean.is_empty() {
+                return format!("HTTP {}: {}", resp.code, clean);
+            }
+        }
+    }
+    if resp.code == 403 && is_rate_limited_403(resp) {
+        return "HTTP 403 (rate limit)".to_string();
+    }
+    format!("HTTP {}", resp.code)
+}
+
+enum FetchAction {
+    NotFound,
+    Transient(String),
+    Fatal(Crash),
+}
+
+fn classify_release_error(repo: &str, tag: &str, err: ReleaseError) -> FetchAction {
+    match err {
+        ReleaseError::Io(msg) => {
+            let clean = msg.replace(['\r', '\n'], " ");
+            let clean = clean.trim();
+            let detail = if clean.is_empty() {
+                "network or IO error".to_string()
+            } else {
+                clean.to_string()
+            };
+            FetchAction::Transient(detail)
+        }
+        ReleaseError::Http(resp) => {
+            if resp.code == 404 {
+                return FetchAction::NotFound;
+            }
+            if (500..=599).contains(&resp.code)
+                || resp.code == 429
+                || (resp.code == 403 && is_rate_limited_403(&resp))
+            {
+                return FetchAction::Transient(http_error_summary(&resp));
+            }
+            FetchAction::Fatal(Crash::system_exit(format!(
+                "could not read the release {} of {}: {}",
+                tag,
+                repo,
+                http_error_summary(&resp)
+            )))
+        }
+        ReleaseError::Other(c) => FetchAction::Fatal(c),
+    }
 }
 
 // --- await --------------------------------------------------------------------
@@ -1691,6 +1936,7 @@ struct PendingAwait {
     expected: Vec<String>,
     release_missing: bool,
     missing: Vec<String>,
+    last_error: Option<String>,
     done: bool,
 }
 
@@ -1701,7 +1947,7 @@ pub fn await_releases(
     root: &str,
     catalog: &Value,
     sources: &Value,
-    fetch_release: &mut dyn FnMut(&str, &str) -> Res<Option<Value>>,
+    fetch_release: &mut dyn FnMut(&str, &str) -> Result<Option<Value>, ReleaseError>,
     timeout_secs: u64,
     interval_secs: u64,
     elapsed_secs: &mut dyn FnMut() -> u64,
@@ -1746,6 +1992,7 @@ pub fn await_releases(
             expected: expected.clone(),
             release_missing: true,
             missing: expected,
+            last_error: None,
             done: false,
         });
     }
@@ -1764,7 +2011,21 @@ pub fn await_releases(
             if item.done {
                 continue;
             }
-            let meta = fetch_release(&item.repo, &item.tag)?;
+            let meta = match fetch_release(&item.repo, &item.tag) {
+                Ok(m) => m,
+                Err(err) => match classify_release_error(&item.repo, &item.tag, err) {
+                    FetchAction::NotFound => None,
+                    FetchAction::Transient(detail) => {
+                        emit_line(&format!(
+                            "{} {}: transient error ({}); retrying",
+                            item.id, item.version, detail
+                        ));
+                        item.last_error = Some(detail);
+                        continue;
+                    }
+                    FetchAction::Fatal(crash) => return Err(crash),
+                },
+            };
             let (release_missing, missing) = missing_release_assets(meta.as_ref(), &item.expected)?;
             if missing.is_empty() {
                 item.done = true;
@@ -1795,23 +2056,29 @@ pub fn await_releases(
     for item in &pending {
         if !item.done {
             timed_out = true;
+            let error_suffix = match &item.last_error {
+                Some(err) => format!("; last error: {}", err),
+                None => String::new(),
+            };
             let line = if item.release_missing {
                 format!(
-                    "{} {}: timeout after {}s ({} not found; missing: {})",
+                    "{} {}: timeout after {}s ({} not found; missing: {}{})",
                     item.id,
                     item.version,
                     timeout_secs,
                     item.tag,
-                    item.missing.join(", ")
+                    item.missing.join(", "),
+                    error_suffix
                 )
             } else {
                 format!(
-                    "{} {}: timeout after {}s ({} missing: {})",
+                    "{} {}: timeout after {}s ({} missing: {}{})",
                     item.id,
                     item.version,
                     timeout_secs,
                     item.tag,
-                    item.missing.join(", ")
+                    item.missing.join(", "),
+                    error_suffix
                 )
             };
             emit_line(&line);
@@ -2645,7 +2912,7 @@ fn run(command: &str, args: &crate::argparse::Values) -> Res<i32> {
             &root,
             &catalog,
             &sources,
-            &mut gh_release,
+            &mut gh_release_fetch,
             timeout,
             interval,
             &mut || start.elapsed().as_secs(),
@@ -4028,5 +4295,295 @@ mod tests {
         write_github_output_to(&out, false).unwrap();
         let text = std::fs::read_to_string(&out).unwrap();
         assert_eq!(text, "existing=1\nready=true\nready=false\n");
+    }
+
+    fn http_err(code: u16, headers: &[(&str, &str)], body: &str) -> ReleaseError {
+        ReleaseError::Http(crate::http::Response {
+            code,
+            headers: headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            body: body.as_bytes().to_vec(),
+        })
+    }
+
+    #[test]
+    fn await_recovers_after_503() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut sleeps = Vec::new();
+        let mut emitted = Vec::new();
+        let outcome = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                if polls == 1 {
+                    Err(http_err(
+                        503,
+                        &[],
+                        r#"{"message":"Service temporarily unavailable"}"#,
+                    ))
+                } else {
+                    Ok(Some(fake_release(&[
+                        "vitruvian-code-tool-1.54.0.zip",
+                        "vitruvian-code-tool-1.54.0.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-arm64.zip",
+                        "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+                    ])))
+                }
+            },
+            300,
+            60,
+            &mut || clock.get(),
+            &mut |s| {
+                sleeps.push(s);
+                clock.set(clock.get() + s);
+            },
+            &mut |line| emitted.push(line.to_string()),
+        )
+        .unwrap();
+        assert_eq!(polls, 2);
+        assert_eq!(sleeps, vec![60]);
+        assert!(outcome.ready);
+        assert!(!outcome.timed_out);
+        assert_eq!(
+            outcome.lines,
+            vec!["dev.vitruvian.code 1.54.0: ready (v1.54.0)".to_string()]
+        );
+        assert_eq!(emitted.len(), 2);
+        assert!(emitted[0].contains("HTTP 503"), "{:?}", emitted);
+    }
+
+    #[test]
+    fn await_times_out_after_only_5xx_errors() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut emitted = Vec::new();
+        let outcome = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                match polls {
+                    1 => Err(http_err(502, &[], "")),
+                    2 => Err(http_err(503, &[], "")),
+                    _ => Err(http_err(504, &[], r#"{"message":"Gateway Timeout"}"#)),
+                }
+            },
+            120,
+            60,
+            &mut || clock.get(),
+            &mut |s| clock.set(clock.get() + s),
+            &mut |line| emitted.push(line.to_string()),
+        )
+        .unwrap();
+        assert_eq!(polls, 3);
+        assert!(!outcome.ready);
+        assert!(outcome.timed_out);
+        assert_eq!(outcome.lines.len(), 1);
+        let line = &outcome.lines[0];
+        assert!(line.contains("timeout after 120s"), "{}", line);
+        assert!(line.contains("HTTP 504: Gateway Timeout"), "{}", line);
+        for asset in [
+            "vitruvian-code-tool-1.54.0.zip",
+            "vitruvian-code-tool-1.54.0.zip.sha256",
+            "vitruvian-code-tool-1.54.0-arm64.zip",
+            "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+            "vitruvian-code-tool-1.54.0-x86_64.zip",
+            "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+        ] {
+            assert!(line.contains(asset), "missing {} in {}", asset, line);
+        }
+        assert_eq!(emitted.len(), 4);
+    }
+
+    #[test]
+    fn await_fails_immediately_on_401() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut sleeps = Vec::new();
+        let err = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                Err(http_err(401, &[], r#"{"message":"Bad credentials"}"#))
+            },
+            3600,
+            60,
+            &mut || clock.get(),
+            &mut |s| {
+                sleeps.push(s);
+                clock.set(clock.get() + s);
+            },
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(polls, 1);
+        assert!(sleeps.is_empty());
+        assert!(err.msg.contains("HTTP 401"), "{}", err.msg);
+    }
+
+    #[test]
+    fn await_retries_rate_limit_and_io_errors_and_fails_on_non_rate_limit_403_and_422() {
+        let (ws, catalog, sources) = setup_await_workspace("1.53.4", "1.54.0", false);
+        let clock = std::cell::Cell::new(0u64);
+        let mut polls = 0usize;
+        let mut emitted = Vec::new();
+        let outcome = await_releases(
+            &ws.path().to_string_lossy(),
+            &catalog,
+            &sources,
+            &mut |_, _| {
+                polls += 1;
+                match polls {
+                    1 => Err(http_err(429, &[], r#"{"message":"too many requests"}"#)),
+                    2 => Err(http_err(403, &[("x-ratelimit-remaining", "0")], "")),
+                    3 => Err(http_err(
+                        403,
+                        &[],
+                        r#"{"message":"API Rate Limit exceeded"}"#,
+                    )),
+                    4 => Err(ReleaseError::Io("connection reset by peer".into())),
+                    _ => Ok(Some(fake_release(&[
+                        "vitruvian-code-tool-1.54.0.zip",
+                        "vitruvian-code-tool-1.54.0.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-arm64.zip",
+                        "vitruvian-code-tool-1.54.0-arm64.zip.sha256",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip",
+                        "vitruvian-code-tool-1.54.0-x86_64.zip.sha256",
+                    ]))),
+                }
+            },
+            600,
+            60,
+            &mut || clock.get(),
+            &mut |s| clock.set(clock.get() + s),
+            &mut |line| emitted.push(line.to_string()),
+        )
+        .unwrap();
+        assert_eq!(polls, 5);
+        assert!(outcome.ready);
+        assert!(!outcome.timed_out);
+        assert_eq!(emitted.len(), 5);
+
+        for bad in [
+            http_err(
+                403,
+                &[("x-ratelimit-remaining", "4999")],
+                r#"{"message":"Resource not accessible by integration"}"#,
+            ),
+            http_err(422, &[], r#"{"message":"Validation Failed"}"#),
+        ] {
+            let mut bad_opt = Some(bad);
+            let mut bad_polls = 0usize;
+            let mut bad_sleeps = Vec::new();
+            let err = await_releases(
+                &ws.path().to_string_lossy(),
+                &catalog,
+                &sources,
+                &mut |_, _| {
+                    bad_polls += 1;
+                    Err(bad_opt.take().unwrap())
+                },
+                3600,
+                60,
+                &mut || 0,
+                &mut |s| bad_sleeps.push(s),
+                &mut |_| {},
+            )
+            .unwrap_err();
+            assert_eq!(bad_polls, 1, "{}", err.msg);
+            assert!(bad_sleeps.is_empty(), "{}", err.msg);
+        }
+    }
+
+    #[test]
+    fn parse_gh_release_output_classifies_headers_and_errors() {
+        let ok = parse_gh_release_output(
+            "o/r",
+            "v1.0.0",
+            true,
+            b"HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"tag_name\":\"v1.0.0\"}",
+            b"",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ok.at("tag_name").unwrap().py_str(), "v1.0.0");
+
+        let not_found = parse_gh_release_output(
+            "o/r",
+            "v1.0.0",
+            false,
+            b"HTTP/2.0 404 Not Found\r\n\r\n{\"message\":\"Not Found\"}",
+            b"gh: Not Found (HTTP 404)\n",
+        )
+        .unwrap();
+        assert!(not_found.is_none());
+
+        match parse_gh_release_output(
+            "o/r",
+            "v1.0.0",
+            false,
+            b"HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\n\r\n{\"message\":\"forbidden\"}",
+            b"gh: forbidden (HTTP 403)\n",
+        )
+        .unwrap_err()
+        {
+            ReleaseError::Http(resp) => {
+                assert_eq!(resp.code, 403);
+                assert!(is_rate_limited_403(&resp));
+            }
+            other => panic!("expected Http 403, got {:?}", other),
+        }
+
+        match parse_gh_release_output(
+            "o/r",
+            "v1.0.0",
+            false,
+            b"HTTP/2.0 503 Service Unavailable\r\n\r\n{}",
+            b"gh: HTTP 503\n",
+        )
+        .unwrap_err()
+        {
+            ReleaseError::Http(resp) => assert_eq!(resp.code, 503),
+            other => panic!("expected Http 503, got {:?}", other),
+        }
+
+        match parse_gh_release_output(
+            "o/r",
+            "v1.0.0",
+            false,
+            b"",
+            b"Get \"https://api.github.com/\": dial tcp: i/o timeout\n",
+        )
+        .unwrap_err()
+        {
+            ReleaseError::Io(msg) => assert!(msg.contains("i/o timeout"), "{}", msg),
+            other => panic!("expected Io, got {:?}", other),
+        }
+
+        match parse_gh_release_output(
+            "o/r",
+            "v1.0.0",
+            false,
+            b"",
+            b"To get started with GitHub CLI, please run:  gh auth login\n",
+        )
+        .unwrap_err()
+        {
+            ReleaseError::Other(c) => assert!(c.msg.contains("gh auth login"), "{}", c.msg),
+            other => panic!("expected Other, got {:?}", other),
+        }
     }
 }
