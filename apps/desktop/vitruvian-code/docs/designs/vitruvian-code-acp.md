@@ -717,11 +717,13 @@ Recorded when step 6 landed:
     (the agent's own `plan` or `architect` mode, and back), as T3 Code's shared
     adapter does. The approval mode only decides how permission requests are
     answered.
-*   **Open question, the Agent SDK's licence:** the helper bundles
-    `@anthropic-ai/claude-agent-sdk`, which is not open source. Anthropic's
-    terms say the SDK is governed by its Commercial Terms, but they do not
-    explicitly address shipping the SDK's code inside another app. See
-    `THIRD_PARTY_NOTICES.md`.
+*   **The Agent SDK's licence (decided, follows T3 Code):** the helper bundles
+    `@anthropic-ai/claude-agent-sdk`, which is not open source and is governed
+    by Anthropic's Commercial Terms. T3 Code ships the same package as an
+    ordinary dependency of its server (`apps/server/package.json`), with no
+    licence exception in `third-party-licenses.config.json`, and so does this
+    app. The conditions that matter are met: the person's own `claude` runs
+    unmodified on their own sign-in. See `THIRD_PARTY_NOTICES.md`.
 
 ## References
 

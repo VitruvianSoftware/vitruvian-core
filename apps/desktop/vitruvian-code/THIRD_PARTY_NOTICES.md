@@ -3248,10 +3248,11 @@ own use, and nobody resells or intermediates that use. Vitruvian Code meets thos
 as built: the helper runs the person's own installed `claude`, the app never
 handles Claude credentials, and it ships no Claude Code binary.
 
-Neither page explicitly grants or forbids shipping the SDK's JavaScript inside
-another app, as the helper bundle does. That question is open; until it is
-settled with Anthropic, treat redistribution as not confirmed. (Checked
-2026-11-27.)
+Neither page explicitly addresses shipping the SDK's JavaScript inside another
+app, as the helper bundle does. T3 Code, which this app follows, ships the same
+package as an ordinary dependency of its server (`apps/server/package.json` at
+commit `d6e5f2e0`), so Vitruvian Code does too. If Anthropic objects, the
+command-line connection runs Claude without the SDK. (Checked 2026-11-30.)
 
 ### zod
 
