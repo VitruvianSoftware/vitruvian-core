@@ -1043,10 +1043,10 @@ enum AppManagementFeatureTests {
                "the previously inaccessible file is recognized as absent only after removal")
         try? FileManager.default.removeItem(at: absentFixture)
         try? FileManager.default.removeItem(at: safetyFixture)
-        // Building the installed-apps oracle walks the application folders, and
-        // the removal guard reads it under `.leftovers` alone — with leftover
-        // rows unchecked by default, the common clean must not pay for that
-        // walk, and an empty oracle is then safe for every other row.
+        // Building the installed-apps inventory walks the application folders,
+        // and the removal guard reads it only for rows that can belong to an
+        // app — with leftover rows unchecked by default, the common clean must
+        // not pay for that walk, and each clean reads it at most once.
         let oracleRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("vitruvian-cleaner-oracle-\(UUID().uuidString)", isDirectory: true)
         let oracleCache = oracleRoot.appendingPathComponent("Library/Caches/com.vendor.editor", isDirectory: true)
@@ -1060,18 +1060,16 @@ enum AppManagementFeatureTests {
         let oracleLeftoverRow = JunkCleaner.Item(url: oraclePreference, category: .leftovers, size: 1,
                                                  detail: "com.vendor.editor", recommended: false)
         var oracleBuilds = 0
-        let cacheOracle = JunkCleaner.installedOracle(for: [oracleCacheRow]) {
-            oracleBuilds += 1
-            return ["com.vendor.editor"]
+        for ids in [Set<String>(), ["com.vendor.editor"]] {
+            let previousBuilds = oracleBuilds
+            let installedApps = JunkCleaner.cachedAppLookup {
+                oracleBuilds += 1
+                return ids
+            }
+            suite.expect(oracleBuilds == previousBuilds, "creating a clean leaves the app inventory unread")
+            suite.expect(installedApps() == ids && installedApps() == ids && oracleBuilds == previousBuilds + 1,
+                   "each clean reads its own inventory once, including an empty inventory")
         }
-        suite.expect(cacheOracle.isEmpty && oracleBuilds == 0,
-               "a clean builds the installed-apps oracle only when a leftover row is selected")
-        let leftoverOracle = JunkCleaner.installedOracle(for: [oracleCacheRow, oracleLeftoverRow]) {
-            oracleBuilds += 1
-            return ["com.vendor.editor"]
-        }
-        suite.expect(leftoverOracle == ["com.vendor.editor"] && oracleBuilds == 1,
-               "a clean with a leftover row builds the installed-apps oracle once for the whole pass")
         var pluginBuilds = 0
         let trashRow = JunkCleaner.Item(url: oracleRoot.appendingPathComponent(".Trash/old"), category: .trash,
                                         size: 1, detail: "old", recommended: true)
