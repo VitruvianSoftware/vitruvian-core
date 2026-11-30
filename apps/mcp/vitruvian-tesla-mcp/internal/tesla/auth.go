@@ -379,6 +379,12 @@ func (s *TokenStore) unsavedPath() string { return s.Path + ".unsaved" }
 // persistMem retries saving a token that is only in memory, and drops the
 // fallback file once the main file holds it.
 func (s *TokenStore) persistMem() {
+	// Same lock as a refresh, so this never races another process's save.
+	unlock, err := lockFile(s.Path + ".lock")
+	if err != nil {
+		return
+	}
+	defer unlock()
 	// Never overwrite a newer login another process saved meanwhile.
 	if t, err := LoadToken(s.Path); err == nil && !s.mem.ExpiresAt.After(t.ExpiresAt) {
 		s.mem = nil

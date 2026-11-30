@@ -80,16 +80,21 @@ const maxWakesPerMinute = 2
 // takeWake reports whether a wake may be sent to vin now, and if so counts it.
 // The budget is shared by every call on this Fleet, so parallel or
 // back-to-back commands cannot add up past the limit.
-func (f *Fleet) takeWake(vin string) bool {
+//
+// With a WakeLog it fails closed: if the shared budget cannot be read under
+// its lock or written back, no wake is sent and the error says why, rather
+// than quietly falling back to a per-process budget.
+func (f *Fleet) takeWake(vin string) (bool, error) {
 	f.wakeMu.Lock()
 	defer f.wakeMu.Unlock()
 	now := f.now()
 	if f.WakeLog != "" {
 		unlock, err := lockFile(f.WakeLog + ".lock")
-		if err == nil {
-			defer unlock()
-			f.wakes = readWakeLog(f.WakeLog)
+		if err != nil {
+			return false, fmt.Errorf("not waking the car: cannot lock the shared wake budget %s: %w", f.WakeLog, err)
 		}
+		defer unlock()
+		f.wakes = readWakeLog(f.WakeLog)
 	}
 	if f.wakes == nil {
 		f.wakes = map[string][]time.Time{}
@@ -105,12 +110,16 @@ func (f *Fleet) takeWake(vin string) bool {
 		recent = append(recent, now)
 	}
 	f.wakes[vin] = recent
-	if f.WakeLog != "" {
-		if data, err := json.Marshal(f.wakes); err == nil {
-			_ = WritePrivate(f.WakeLog, data)
+	if f.WakeLog != "" && allowed {
+		data, err := json.Marshal(f.wakes)
+		if err == nil {
+			err = WritePrivate(f.WakeLog, data)
+		}
+		if err != nil {
+			return false, fmt.Errorf("not waking the car: cannot record the wake in %s: %w", f.WakeLog, err)
 		}
 	}
-	return allowed
+	return allowed, nil
 }
 
 // readWakeLog loads the shared wake times. A missing or damaged file is an
@@ -277,7 +286,15 @@ func (f *Fleet) WaitOnline(ctx context.Context, vin string) error {
 	state := v.State
 	var lastWake time.Time
 	for {
-		if (lastWake.IsZero() || f.now().Sub(lastWake) >= rewakeEvery) && f.takeWake(vin) {
+		due := lastWake.IsZero() || f.now().Sub(lastWake) >= rewakeEvery
+		ok := false
+		if due {
+			var werr error
+			if ok, werr = f.takeWake(vin); werr != nil {
+				return werr
+			}
+		}
+		if ok {
 			lastWake = f.now()
 			s, err := f.WakeUp(ctx, vin)
 			if err != nil && !errors.Is(err, ErrAsleep) {

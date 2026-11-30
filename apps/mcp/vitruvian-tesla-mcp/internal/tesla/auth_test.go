@@ -341,3 +341,29 @@ func TestStaleMemoryNeverOverwritesANewerLogin(t *testing.T) {
 		t.Fatalf("an older in-memory token overwrote the newer login: %+v", saved)
 	}
 }
+
+func TestRetriedSaveWaitsForTheTokenLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	_ = SaveToken(path, Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now()})
+	s := &TokenStore{
+		Config: testConfig, Path: path,
+		mem: &Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)},
+	}
+
+	// Another process holds the lock, as during its own refresh.
+	unlock, err := lockFile(path + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _, _ = s.AccessToken(context.Background()); close(done) }()
+	time.Sleep(50 * time.Millisecond)
+	if saved, _ := LoadToken(path); saved.RefreshToken != "rt-1" {
+		t.Fatal("the retried save wrote tokens.json while another process held the lock")
+	}
+	unlock()
+	<-done
+	if saved, _ := LoadToken(path); saved.RefreshToken != "rt-2" {
+		t.Fatalf("after the lock was released the save did not land: %+v", saved)
+	}
+}

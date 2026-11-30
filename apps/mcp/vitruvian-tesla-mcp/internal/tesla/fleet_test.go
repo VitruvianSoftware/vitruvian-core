@@ -261,18 +261,18 @@ func TestWakeBudgetRefillsAfterAMinute(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	fleet := &Fleet{Now: func() time.Time { return now }}
 	for i := 0; i < maxWakesPerMinute; i++ {
-		if !fleet.takeWake("V") {
+		if !mustTake(t, fleet, "V") {
 			t.Fatalf("wake %d refused", i)
 		}
 	}
-	if fleet.takeWake("V") {
+	if mustTake(t, fleet, "V") {
 		t.Fatal("wake over budget allowed")
 	}
-	if !fleet.takeWake("OTHER") {
+	if !mustTake(t, fleet, "OTHER") {
 		t.Fatal("budget should be per car")
 	}
 	now = now.Add(61 * time.Second)
-	if !fleet.takeWake("V") {
+	if !mustTake(t, fleet, "V") {
 		t.Fatal("budget did not refill after a minute")
 	}
 }
@@ -306,7 +306,7 @@ func TestWakeBudgetIsSharedAcrossProcesses(t *testing.T) {
 	allowed := 0
 	for i := 0; i < 3; i++ {
 		for _, f := range []*Fleet{a, b} {
-			if f.takeWake("7SAY") {
+			if mustTake(t, f, "7SAY") {
 				allowed++
 			}
 		}
@@ -322,7 +322,36 @@ func TestDamagedWakeLogIsAnEmptyBudget(t *testing.T) {
 	if err := os.WriteFile(log, []byte("{garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !(&Fleet{WakeLog: log}).takeWake("7SAY") {
+	if !mustTake(t, &Fleet{WakeLog: log}, "7SAY") {
 		t.Fatal("a damaged wake log blocked waking for good")
+	}
+}
+
+func mustTake(t *testing.T, f *Fleet, vin string) bool {
+	t.Helper()
+	ok, err := f.takeWake(vin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+func TestUnusableWakeLogFailsClosed(t *testing.T) {
+	// The wake log's folder is a file, so it can be neither locked nor
+	// written, even by root.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, fleet := newFakeFleet(t)
+	f.h["GET /api/1/vehicles/7SAY"] = reply(`{"response":{"state":"asleep"}}`)
+	f.h["POST /api/1/vehicles/7SAY/wake_up"] = reply(`{"response":{"state":"asleep"}}`)
+	fleet.WakeLog = filepath.Join(blocker, "wakes.json")
+	err := fleet.WaitOnline(context.Background(), "7SAY")
+	if err == nil || !strings.Contains(err.Error(), "wake budget") {
+		t.Fatalf("err = %v", err)
+	}
+	if n := f.count("POST /api/1/vehicles/7SAY/wake_up"); n != 0 {
+		t.Fatalf("woke the car %d times without being able to count it", n)
 	}
 }
