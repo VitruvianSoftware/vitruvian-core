@@ -123,7 +123,10 @@ package final class JunkCleaner: ObservableObject {
         }
 
         package static func system(_ places: Places) -> Scanning {
-            Scanning(installed: { JunkCleaner.installedBundleIDs(places: places) },
+            Scanning(installed: {
+                         JunkCleaner.installedBundleIDs(places: places)
+                             .union(JunkCleaner.installedAudioPluginBundleIDs(places: places))
+                     },
                      screenshotSearch: { JunkCleaner.screenshotSearch(places: places) },
                      category: { category, installed, claimed, screenshots in
                          JunkCleaner.scan(category, installed: installed, claimed: claimed,
@@ -270,7 +273,14 @@ package final class JunkCleaner: ObservableObject {
             // One installed-apps oracle for the whole pass. `stubborn` is a
             // subset of `chosen`, so the second and third passes are covered
             // by the same test.
-            let installed = Self.installedOracle(for: chosen) { Self.installedBundleIDs(places: places) }
+            // A plugin may have been installed since the scan, even if the
+            // only selected row was a recommended cache.
+            let audioPluginIDs = Self.audioPluginOracle(for: chosen) {
+                Self.installedAudioPluginBundleIDs(places: places)
+            }
+            let installed = Self.installedOracle(for: chosen) {
+                Self.installedBundleIDs(places: places).union(audioPluginIDs)
+            }
             var freed: Int64 = 0
             var failed = 0
             var stubborn: [Item] = []
@@ -284,7 +294,8 @@ package final class JunkCleaner: ObservableObject {
             }
 
             for item in chosen where item.category != .trash {
-                guard Self.mayRemove(item, installed: installed, places: places) else {
+                guard Self.mayRemove(item, installed: installed, places: places,
+                                     audioPluginIDs: audioPluginIDs) else {
                     failed += 1
                     continue
                 }
@@ -292,7 +303,8 @@ package final class JunkCleaner: ObservableObject {
                     // Retire the job first so nothing keeps running from a
                     // plist that is about to leave; then the regular move.
                     Self.bootoutUserAgent(item.url, home: places.home)
-                    guard Self.mayRemove(item, installed: installed, places: places) else {
+                    guard Self.mayRemove(item, installed: installed, places: places,
+                                     audioPluginIDs: audioPluginIDs) else {
                         failed += 1
                         continue
                     }
@@ -314,7 +326,9 @@ package final class JunkCleaner: ObservableObject {
                 // stay put and count as failed.
                 failed += stubborn.count
             } else if !stubborn.isEmpty {
-                let stillSafe = stubborn.filter { Self.mayRemove($0, installed: installed, places: places) }
+                let stillSafe = stubborn.filter {
+                    Self.mayRemove($0, installed: installed, places: places, audioPluginIDs: audioPluginIDs)
+                }
                 failed += stubborn.count - stillSafe.count
                 Self.trashViaFinder(stillSafe.map(\.url))
                 for item in stillSafe {
@@ -345,11 +359,20 @@ package final class JunkCleaner: ObservableObject {
         chosen.contains { $0.category == .leftovers } ? build() : []
     }
 
+    /// The installed audio plugins, read again at clean time when a selected
+    /// leftover or cache row could belong to one: a plugin installed since
+    /// the scan keeps its license cache, even in a cache-only selection.
+    nonisolated
+    package static func audioPluginOracle(for chosen: [Item], build: () -> Set<String>) -> Set<String> {
+        chosen.contains { $0.category == .leftovers || $0.category == .caches } ? build() : []
+    }
+
     /// Exact match guard against ever removing a critical root, even if a
     /// scanner bug produced one. Items are already scoped by construction;
     /// this is the last line of defense.
     nonisolated
-    package static func mayRemove(_ item: Item, installed: Set<String>, places: Places) -> Bool {
+    package static func mayRemove(_ item: Item, installed: Set<String>, places: Places,
+                                  audioPluginIDs: Set<String> = []) -> Bool {
         let url = item.url
         let path = url.standardizedFileURL.path
         let home = places.home
@@ -365,6 +388,12 @@ package final class JunkCleaner: ObservableObject {
               UninstallerSupport.fileIdentity(at: url) == expectedIdentity,
               !UninstallerSupport.isSymbolicLink(url),
               url.resolvingSymlinksInPath().standardizedFileURL.path == path else { return false }
+        let isLeftoverCache = item.category == .leftovers
+            && url.deletingLastPathComponent().lastPathComponent == "Caches"
+        if item.category == .caches || isLeftoverCache {
+            guard !CleanerPolicy.isExcludedCacheEntry(url.lastPathComponent,
+                                                      audioPluginIDs: audioPluginIDs) else { return false }
+        }
         if item.category == .leftovers {
             guard isDirectLeftoverRootChild(url, places: places),
                   CleanerSupport.isAttributableBundleID(item.detail),
@@ -469,6 +498,31 @@ package final class JunkCleaner: ObservableObject {
         return ids
     }
 
+    /// Audio plugins are not apps, yet they keep preferences, support data
+    /// and licenses under their own identifiers. An installed plugin is a
+    /// living owner like an app; without it, a plugin's license reads as the
+    /// leftover of an uninstalled app.
+    nonisolated
+    package static func installedAudioPluginBundleIDs(places: Places) -> Set<String> {
+        let extensions: Set<String> = ["component", "vst", "vst3", "clap", "aaxplugin"]
+        let roots = [places.home + "/Library", places.systemLibrary].flatMap {
+            [$0 + "/Audio/Plug-Ins", $0 + "/Application Support/Avid/Audio/Plug-Ins"]
+        }
+        var ids = Set<String>()
+        for root in roots {
+            guard let enumerator = FileManager.default.enumerator(
+                at: URL(fileURLWithPath: root, isDirectory: true),
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
+            for case let url as URL in enumerator {
+                guard extensions.contains(url.pathExtension.lowercased()),
+                      let id = Bundle(url: url)?.bundleIdentifier else { continue }
+                ids.insert(id.lowercased())
+            }
+        }
+        return ids
+    }
+
     /// The final say on whether a candidate identifier has a living owner:
     /// the collected set (family match), the vendor namespace rule (suites
     /// and updaters share a namespace with sibling identifiers), and Launch
@@ -507,7 +561,9 @@ package final class JunkCleaner: ObservableObject {
         switch category {
         case .leftovers: return scanLeftovers(installed: installed, places: places)
         case .loginItems: return scanOrphanedLaunchPlists(installed: installed, places: places)
-        case .caches: return scanCaches(excluding: claimed, places: places)
+        case .caches:
+            return scanCaches(excluding: claimed, places: places,
+                              audioPluginIDs: installedAudioPluginBundleIDs(places: places))
         case .logs: return scanLogs(excluding: claimed, places: places)
         case .developer: return scanDeveloperJunk(places: places)
         case .trash: return scanTrash(places: places)
@@ -595,9 +651,11 @@ package final class JunkCleaner: ObservableObject {
         guard let entries = try? fm.contentsOfDirectory(at: root,
                                                         includingPropertiesForKeys: Array(keys),
                                                         options: []) else { return }
+        let isCacheRoot = root.lastPathComponent == "Caches"
         for url in entries {
             let entry = url.lastPathComponent
             guard !entry.hasPrefix(".") else { continue }
+            if isCacheRoot && CleanerPolicy.isExcludedCacheEntry(entry) { continue }
             let values = try? url.resourceValues(forKeys: keys)
             guard values?.isSymbolicLink != true else { continue }
             if let owner = leftoverOwner(entry: entry, url: url,
@@ -676,20 +734,21 @@ package final class JunkCleaner: ObservableObject {
     }
 
     nonisolated
-    package static func scanCaches(excluding claimed: Set<String>, places: Places) -> [Item] {
+    package static func scanCaches(excluding claimed: Set<String>, places: Places,
+                                   audioPluginIDs: Set<String> = []) -> [Item] {
         let fm = FileManager.default
         let dir = places.home + "/Library/Caches"
         guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { return [] }
         var found: [Item] = []
         for entry in entries where !entry.hasPrefix(".") {
-            guard !CleanerPolicy.isExcludedCacheEntry(entry) else { continue }
+            guard !CleanerPolicy.isExcludedCacheEntry(entry, audioPluginIDs: audioPluginIDs) else { continue }
             let url = URL(fileURLWithPath: dir).appendingPathComponent(entry)
             guard !claimed.contains(url.standardizedFileURL.path) else { continue }
             let size = directorySize(of: url, fm: fm)
             guard size > 0 else { continue }
             found.append(Item(url: url, category: .caches, size: size,
                               detail: entry,
-                              recommended: CleanerPolicy.precheckCacheEntry(entry)))
+                              recommended: CleanerPolicy.precheckCacheEntry(entry, audioPluginIDs: audioPluginIDs)))
         }
         return sorted(found)
     }
