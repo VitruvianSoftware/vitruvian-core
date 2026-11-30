@@ -443,7 +443,8 @@ final class ACPRegistryAgentsTests: XCTestCase {
     }
 
     /// Retry resumed a session the agent no longer had, and the chat again said only the generic
-    /// sentence. The agent's reason must reach the chat here too.
+    /// sentence. A refused resume now gives way to a new session (T3 Code's `resume_failed`
+    /// fallback); when the agent refuses that too, its reason must reach the chat.
     func testAFailedResumeIsShownInTheAgentsOwnWords() async throws {
         let agent = ScriptedACPAgent()
         let session = chatWithScriptedAgent(agent)
@@ -458,6 +459,8 @@ final class ACPRegistryAgentsTests: XCTestCase {
                                     "agentCapabilities": .object(["sessionCapabilities": .object(["resume": .object([:])])])])),
                 .expectClientRequest(method: "session/resume"),
                 .agentSend(Self.refused(-32602, "Invalid params: session not found: ses_gone")),
+                .expectClientRequest(method: "session/new"),
+                .agentSend(Self.refused(-32602, "Invalid params: workspace is read-only")),
             ])
         }
         session.send("hello", configuration: VitruvianCodeConfiguration(approvalMode: .yolo, activeProvider: provider),
@@ -465,7 +468,7 @@ final class ACPRegistryAgentsTests: XCTestCase {
         try await withACPTestTimeout(seconds: 5) { try await driver.value }
         for _ in 0..<2000 where session.isRunning { await Task.yield() }
         let shown = (session.messages.filter(\.isError).map(\.text) + [session.lastLiveFailure?.message ?? ""])
-        XCTAssertTrue(shown.contains { $0.contains("session not found") }, "\(shown)")
+        XCTAssertTrue(shown.contains { $0.contains("workspace is read-only") }, "\(shown)")
     }
 
     /// The registry sheet in Settings once opened as an empty box: its list was made in the same

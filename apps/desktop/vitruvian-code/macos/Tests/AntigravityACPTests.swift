@@ -1895,7 +1895,7 @@ final class AntigravityACPTests: XCTestCase {
         }
     }
 
-    func testSilentPromptTimerStopsProcessGroupWhenAgentIgnoresCancelAndNextTurnResumes() async throws {
+    func testSilentPromptTimerStopsProcessGroupWhenAgentIgnoresCancelAndNextTurnOpensANewSession() async throws {
         let connections = LockedBox<[AntigravityACPConnection]>([])
         let agents = LockedBox<[ScriptedACPAgent]>([])
 
@@ -1942,7 +1942,9 @@ final class AntigravityACPTests: XCTestCase {
         XCTAssertEqual(session.messages.last?.isError, true)
         XCTAssertEqual(session.messages.last?.text, "Agent stopped responding during the turn and was cancelled.")
 
-        // Turn 2: next prompt spawns a fresh connection and resumes the saved session
+        // Turn 2: next prompt spawns a fresh connection. Turn 1 never finished, so its session is
+        // not resumed: a retry must not reopen a session that may never have been saved (T3 Code's
+        // `ClaudeAdapterV2.ts`). A new one is opened instead.
         session.send("Resume cleanly", configuration: config, agentPath: "/fake/agy")
         try await waitUntil("agent2 launched") { agents.value.count == 2 }
         let agent2 = agents.value[1]
@@ -1957,17 +1959,17 @@ final class AntigravityACPTests: XCTestCase {
                         "agentCapabilities": .object(["sessionCapabilities": .object(["resume": .object([:])])]),
                     ]),
                 ])),
-                .expectClientRequest(method: "session/resume"),
-                .agentSend(.object(["jsonrpc": .string("2.0"), "id": .string("$id"), "result": .object(["sessionId": .string("sess-wedged-1")])])),
+                .expectClientRequest(method: "session/new"),
+                .agentSend(.object(["jsonrpc": .string("2.0"), "id": .string("$id"), "result": .object(["sessionId": .string("sess-fresh-2")])])),
                 .expectClientRequest(method: "session/prompt"),
                 .agentSend(.object(["jsonrpc": .string("2.0"), "id": .string("$id"), "result": .object(["stopReason": .string("end_turn")])])),
             ])
         }
         try await withACPTestTimeout(seconds: 3.0) { try await driver2.value }
         try await waitUntil("turn 2 done") { !session.isRunning }
-        let resumeMsg = try await agent2.clientMessage(at: 1)
-        XCTAssertEqual(resumeMsg.objectValue?["method"]?.stringValue, "session/resume")
-        XCTAssertEqual(resumeMsg.objectValue?["params"]?.objectValue?["sessionId"]?.stringValue, "sess-wedged-1")
+        let setupMsg = try await agent2.clientMessage(at: 1)
+        XCTAssertEqual(setupMsg.objectValue?["method"]?.stringValue, "session/new")
+        XCTAssertEqual(session.conversationID, "sess-fresh-2")
         await session.stopAll()
     }
 

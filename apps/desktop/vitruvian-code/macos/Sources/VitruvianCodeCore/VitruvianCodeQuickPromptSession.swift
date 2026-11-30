@@ -300,6 +300,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         var sinceOrdinal: Int
     }
     private var pendingHandoff: PendingHandoff?
+    /// Sessions the chat may resume: ones a turn reached, the agent reopened, or the chat was
+    /// opened from. A session whose first turn failed is kept as the chat's ID but not resumed,
+    /// since the agent may never have saved it (T3 Code's `ClaudeAdapterV2.ts`: "retries must not
+    /// resume sessions that failed to create").
+    private var resumableSessionIDs: Set<String> = []
     /// The chat's thread name in a handoff: the first session the chat had.
     private var handoffThreadID: String?
     /// Rows the app put in the chat, which are not part of the conversation: its notices, and a
@@ -863,6 +868,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         activeSubagents = []
         conversationID = summary.id
         handoffThreadID = summary.id
+        resumableSessionIDs.insert(summary.id)
         // The saved chat belongs to the agent it is opened under, which has seen all of it in
         // this session. Recording that lets a switch on the first turn be noticed: another agent
         // starts a new session handed the saved chat, and this one, coming back, resumes it.
@@ -1683,7 +1689,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         let blocks = Self.promptBlocks(text: handoff.text, attachments: modes.attachments)
         let sessionRequest = AgentSessionRequest(
             workingDirectory: resolvedDirectory,
-            resumeSessionID: isCustomCommand ? nil : conversationID
+            resumeSessionID: isCustomCommand ? nil : resumableConversationID
         )
 
         if let immediate = turnConnection as? any _ImmediateAgentConnection {
@@ -1771,15 +1777,21 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                 }
                 let request = AgentSessionRequest(
                     workingDirectory: resolvedDirectory,
-                    resumeSessionID: self.conversationID
+                    resumeSessionID: self.resumableConversationID
                 )
 
                 let configEventsBeforeStart = self.configOptionsEventCount
+                var turnBlocks = blocks
                 do {
                     let startedID = try await persistent.start(request)
                     guard current == self.turn else {
                         await persistent.stop()
                         return
+                    }
+                    if let replacement = self.takeStartedSession(
+                        startedID, requested: request.resumeSessionID, text: text,
+                        attachments: modes.attachments, providerID: effectiveProv.id) {
+                        turnBlocks = Self.promptBlocks(text: replacement, attachments: modes.attachments)
                     }
                     self.consecutiveRestartFailures = 0
                     self.isConnectionLockedAfterFailures = false
@@ -1863,9 +1875,9 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                         for blockedPath in mentionResolution.blockedPaths {
                             self.insertFreshSessionNotice(self.strings.mentionOutsideWorkspace(blockedPath))
                         }
-                        persistentBlocks = blocks + mentionResolution.resourcePaths.map { PromptBlock.resource(path: $0) }
+                        persistentBlocks = turnBlocks + mentionResolution.resourcePaths.map { PromptBlock.resource(path: $0) }
                     } else {
-                        persistentBlocks = blocks
+                        persistentBlocks = turnBlocks
                     }
                     self.turnStartedPrompt = true
                     let stopReason = try await persistent.prompt(persistentBlocks)
@@ -1945,6 +1957,12 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                     drain.cancel()
                     return
                 }
+                var turnBlocks = blocks
+                if !isCustomCommand, let replacement = self.takeStartedSession(
+                    startedID, requested: sessionRequest.resumeSessionID, text: text,
+                    attachments: modes.attachments, providerID: effectiveProv.id) {
+                    turnBlocks = Self.promptBlocks(text: replacement, attachments: modes.attachments)
+                }
                 if !startedID.isEmpty, !isCustomCommand {
                     self.assignConversationID(startedID)
                 }
@@ -1960,7 +1978,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                     }
                     return
                 }
-                let stopReason = try await turnConnection.prompt(blocks)
+                let stopReason = try await turnConnection.prompt(turnBlocks)
                 // The connection ends its stream when the turn ends. Take in
                 // everything it sent, to the end, before completing the turn.
                 let drained = await drain.value
@@ -2419,6 +2437,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
 
     private func resetHandoffHistory() {
         handoffRuns = []
+        resumableSessionIDs = []
         pendingHandoff = nil
         handoffThreadID = nil
         handoffNoticeIDs = []
@@ -2436,6 +2455,7 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                 pendingHandoff = PendingHandoff(providerID: providerID, strategy: .deltaSinceTargetLastSeen,
                                                 sinceOrdinal: target.ordinal)
                 conversationID = session
+                resumableSessionIDs.insert(session)
                 liveState.reset()
             } else {
                 pendingHandoff = PendingHandoff(providerID: providerID, strategy: .fullThreadSummary, sinceOrdinal: 0)
@@ -2528,14 +2548,48 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     /// prompt carried is delivered (T3 Code marks a handoff delivered only once the prompt is
     /// taken, and keeps it owed when the prompt is refused).
     private func markHandoffRunReachedAgent() {
-        guard let index = handoffRuns.indices.last, !handoffRuns[index].reachedAgent else { return }
         // A live connection's events are not tied to a turn: one that arrives before this turn's
         // prompt went out belongs to an earlier prompt, not to this one.
         if lastTurnWasPersistent && !turnStartedPrompt { return }
+        // The agent answered in this session, so it has one to resume.
+        if let conversationID, !conversationID.isEmpty { resumableSessionIDs.insert(conversationID) }
+        guard let index = handoffRuns.indices.last, !handoffRuns[index].reachedAgent else { return }
         handoffRuns[index].reachedAgent = true
         if handoffRuns[index].carriedContext, pendingHandoff?.providerID == handoffRuns[index].providerID {
             pendingHandoff = nil
         }
+    }
+
+    /// The session a new connection should resume: the chat's, once it is known to exist.
+    private var resumableConversationID: String? {
+        guard let conversationID, !conversationID.isEmpty,
+              resumableSessionIDs.contains(conversationID) else { return nil }
+        return conversationID
+    }
+
+    /// Takes in the session a connection started for a turn that asked to resume `requested`.
+    /// The same ID back means the agent reopened it. Any other means the agent could not, and
+    /// started a new session in its place (`ACPConnection`'s `resume_failed` fallback, after
+    /// T3 Code's `ProviderTurnStartService.ts`): the chat says so once, and, as on a switch to an
+    /// agent new to the chat, the new session is handed the chat so far. Returns the prompt to
+    /// send in place of the one built before the session was known, or nil to keep it.
+    private func takeStartedSession(_ started: String, requested: String?, text: String,
+                                    attachments: [VitruvianCodeAttachment], providerID: UUID) -> String? {
+        guard let requested, !requested.isEmpty, !started.isEmpty else { return nil }
+        guard started != requested else {
+            resumableSessionIDs.insert(started)
+            return nil
+        }
+        resumableSessionIDs.remove(requested)
+        liveState.reset()
+        if let index = handoffRuns.indices.last, handoffRuns[index].providerID == providerID {
+            handoffRuns[index].carriedContext = false
+            pendingHandoff = PendingHandoff(providerID: providerID, strategy: .fullThreadSummary, sinceOrdinal: 0)
+        }
+        let handoff = handoffPrompt(text, attachments: attachments, freshSession: true)
+        insertFreshSessionNotice(handoff.delivery == .none
+            ? strings.worktreeFreshSessionNotice : strings.agentSwitchHandoffNotice)
+        return handoff.text
     }
 
     private func insertFreshSessionNotice(_ text: String) {
@@ -3219,6 +3273,8 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
             }
         }
         if endedCleanly {
+            // A turn finished in this session, so the agent has it to resume.
+            if let conversationID, !conversationID.isEmpty { resumableSessionIDs.insert(conversationID) }
             lastLiveFailure = nil
             lastFailedPrompt = nil
             if !turnReceivedUsageLimit {
