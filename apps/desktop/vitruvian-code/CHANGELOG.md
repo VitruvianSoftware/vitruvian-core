@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.54.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.4...vitruvian-code-v1.54.0) (2026-11-30)
+
+
+### Features
+
+* **vitruvian-code:** add ACP registry agents from the tool's settings page ([#5627](https://github.com/VitruvianSoftware/vitruvian-core/issues/5627)) ([f7be9c6](https://github.com/VitruvianSoftware/vitruvian-core/commit/f7be9c671cb102c3504443fe4f3d6b9fa8aba6ea))
+
+
+### Bug Fixes
+
+* **vitruvian-code:** no header model picker for Claude on Claude ACP ([#5626](https://github.com/VitruvianSoftware/vitruvian-core/issues/5626)) ([17b3701](https://github.com/VitruvianSoftware/vitruvian-core/commit/17b37010420e2dd25261b867431142cc8e7707bd))
+* **vitruvian-code:** open a new session when a chat's saved one cannot be resumed ([#5628](https://github.com/VitruvianSoftware/vitruvian-core/issues/5628)) ([36de5ad](https://github.com/VitruvianSoftware/vitruvian-core/commit/36de5ad3e5c25975c322b8441c54b28bc9cfc700))
+
 ## [1.53.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.53.3...vitruvian-code-v1.53.4) (2026-11-30)
 
 
