@@ -70,6 +70,12 @@ available to apps.
     installed and its model already downloaded does an announcement wait for it, at most 20 s.
     An error, or no audio within 15 s, falls back the same way. A failure after some audio was
     heard is logged and not repeated in the Mac voice; a cancelled announcement says nothing more.
+    After the server fails (a model that cannot load, an install that cannot finish), it is not
+    started again for a while: one minute, doubling with each failure in a row up to 30 minutes.
+    Meanwhile announcements speak in the Mac voice at once; `--ai-voice-prepare`, Prepare now
+    and `--ai-voice-design` start it straight away. One model is loaded at a time; a design or
+    prepare that is waiting, and a speech in progress, keep their model loaded until they are
+    done, so requests for different models that arrive together are each served in turn.
     On a Mac without Apple silicon it is never tried.
 11. `phone_voice_engine`: defaults to `phone`, which sends only the text to the phone so Android's
     own `TextToSpeech` speaks it — no Gemini audio is generated for the phone (and Gemini is

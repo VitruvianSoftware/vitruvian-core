@@ -174,6 +174,30 @@ public struct AIVoiceHTTPParser: Sendable {
     }
 }
 
+/// A response body as it arrives. Unlike the `AsyncThrowingStream` it
+/// wraps, whose loop simply ends when the task reading it is cancelled,
+/// its loop throws `CancellationError` then: a cancelled request is never
+/// taken for one that finished.
+public struct AIVoiceAudioStream: AsyncSequence, Sendable {
+    public typealias Element = Data
+
+    let base: AsyncThrowingStream<Data, Error>
+
+    public init(_ base: AsyncThrowingStream<Data, Error>) { self.base = base }
+
+    public struct AsyncIterator: AsyncIteratorProtocol {
+        var base: AsyncThrowingStream<Data, Error>.AsyncIterator
+
+        public mutating func next() async throws -> Data? {
+            let piece = try await base.next()
+            if piece == nil { try Task.checkCancellation() }
+            return piece
+        }
+    }
+
+    public func makeAsyncIterator() -> AsyncIterator { AsyncIterator(base: base.makeAsyncIterator()) }
+}
+
 /// HTTP over the server's Unix socket, for small requests and for the
 /// streamed audio alike.
 public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
@@ -190,15 +214,22 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
         self.init(folder: layout.socketFolder)
     }
 
+    /// The whole answer. A cancellation throws `CancellationError`; it
+    /// never returns what had arrived by then as if that were all of it.
     public func send(_ request: URLRequest) async throws -> (Data, Int) {
         var body = Data()
         let status = StatusBox()
-        for try await part in run(request, failOnError: false, status: { status.set($0) }) { body.append(part) }
+        for try await part in AIVoiceAudioStream(run(request, failOnError: false, status: { status.set($0) })) {
+            body.append(part)
+        }
         return (body, status.value)
     }
 
-    public func stream(_ request: URLRequest) -> AsyncThrowingStream<Data, Error> {
-        run(request, failOnError: true, status: { _ in })
+    /// The answer as it arrives. A cancellation throws `CancellationError`
+    /// from the loop reading it, so a cancelled announcement is never taken
+    /// for one that finished.
+    public func stream(_ request: URLRequest) -> AIVoiceAudioStream {
+        AIVoiceAudioStream(run(request, failOnError: true, status: { _ in }))
     }
 
     /// The response body, piece by piece. With `failOnError`, an answer
@@ -236,6 +267,9 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
                         }
                         if n == 0 { break }
                     }
+                    // A cancel shuts the socket, which reads as the end of a
+                    // body that runs to the close: it is not the end.
+                    if connection.isCancelled { throw CancellationError() }
                     if failOnError, let code = parser.status, code != 200 {
                         throw AIVoiceError.server("HTTP \(code): \(String(decoding: errorBody.prefix(500), as: UTF8.self))")
                     }
@@ -260,14 +294,19 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
                                   shared: URL = URL(fileURLWithPath: "/tmp/vitruvian-ai-voice-\(getuid())", isDirectory: true)) throws -> String {
         let direct = folder.appendingPathComponent(name).path
         if direct.utf8.count < 104 { return direct }
-        let digest = String(AIVoiceUV.sha256Hex(Data(folder.standardizedFileURL.path.utf8)).prefix(16))
-        for links in [temporary.appendingPathComponent("vitruvian-ai-voice", isDirectory: true), shared] {
+        let digest = linkName(for: folder)
+        for links in AIVoiceSocketLinks(temporary: temporary, shared: shared).folders {
             let path = links.appendingPathComponent(digest).appendingPathComponent(name).path
             guard path.utf8.count < 104 else { continue }
             try link(folder, as: links.appendingPathComponent(digest), in: links)
             return path
         }
         throw AIVoiceError.server("the socket path is too long")
+    }
+
+    /// The name of the link to `folder`: a digest of its path.
+    static func linkName(for folder: URL) -> String {
+        String(AIVoiceUV.sha256Hex(Data(folder.standardizedFileURL.path.utf8)).prefix(16))
     }
 
     /// Points `link` at `folder`, in `links`, a 0700 folder this account owns.
@@ -368,5 +407,74 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
                 fd = -1
             }
         }
+    }
+}
+
+/// The folders `UnixSocketHTTP.socketPath` makes its short links in, and
+/// their cleanup: the supervisor removes its runtime's link when it stops,
+/// and at start sweeps links whose socket folder is gone (a data folder
+/// deleted). Only this account's own links are touched: in a link folder
+/// it owns and only it can enter, a symbolic link it owns, named as
+/// `socketPath` names them.
+public struct AIVoiceSocketLinks: Sendable, Equatable {
+    /// The parent of `vitruvian-ai-voice`: the private temporary folder.
+    public var temporary: URL
+    /// `/tmp/vitruvian-ai-voice-<uid>`, for when the first is too deep.
+    public var shared: URL
+
+    public init(temporary: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+                shared: URL = URL(fileURLWithPath: "/tmp/vitruvian-ai-voice-\(getuid())", isDirectory: true)) {
+        self.temporary = temporary
+        self.shared = shared
+    }
+
+    public static var standard: AIVoiceSocketLinks { AIVoiceSocketLinks() }
+
+    public var folders: [URL] { [temporary.appendingPathComponent("vitruvian-ai-voice", isDirectory: true), shared] }
+
+    /// Removes the link to `socketFolder`, where it points there.
+    public func remove(linkTo socketFolder: URL) {
+        let name = UnixSocketHTTP.linkName(for: socketFolder)
+        for folder in folders where Self.isPrivate(folder) {
+            let link = folder.appendingPathComponent(name)
+            guard Self.isOurLink(link),
+                  (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == socketFolder.path else { continue }
+            unlink(link.path)
+        }
+    }
+
+    /// Removes this account's links (and leftover staging links) whose
+    /// folder is gone. Returns the paths removed.
+    @discardableResult
+    public func sweepDangling() -> [String] {
+        let fm = FileManager.default
+        var removed: [String] = []
+        for folder in folders where Self.isPrivate(folder) {
+            for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where Self.isLinkName(name) {
+                let link = folder.appendingPathComponent(name)
+                guard Self.isOurLink(link), !fm.fileExists(atPath: link.path) else { continue }
+                if unlink(link.path) == 0 { removed.append(link.path) }
+            }
+        }
+        return removed
+    }
+
+    /// `socketPath`'s names: 16 hex digits, or a staging name made from one.
+    static func isLinkName(_ name: String) -> Bool {
+        name.range(of: #"^([0-9a-f]{16}|\.[0-9a-f]{16}-[0-9A-F]{8})$"#, options: .regularExpression) != nil
+    }
+
+    /// A folder this account owns that nobody else can enter.
+    static func isPrivate(_ folder: URL) -> Bool {
+        var info = stat()
+        guard lstat(folder.path, &info) == 0 else { return false }
+        return info.st_mode & S_IFMT == S_IFDIR && info.st_uid == getuid() && info.st_mode & 0o077 == 0
+    }
+
+    /// A symbolic link this account owns (not followed).
+    static func isOurLink(_ link: URL) -> Bool {
+        var info = stat()
+        guard lstat(link.path, &info) == 0 else { return false }
+        return info.st_mode & S_IFMT == S_IFLNK && info.st_uid == getuid()
     }
 }

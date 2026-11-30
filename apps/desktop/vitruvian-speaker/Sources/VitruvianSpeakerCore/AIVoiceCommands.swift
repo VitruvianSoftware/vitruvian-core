@@ -160,8 +160,12 @@ public enum AIVoiceCommands {
     ) async -> CLIOutput {
         guard runtime.supported else { return .failure(AIVoicePlatform.unsupportedNote) }
         let began = now()
+        // The claim on the design model is held until the clip is made, so
+        // a stock announcement meanwhile cannot have it swapped out.
+        let claim = runtime.hold(.design)
+        defer { claim.release() }
         do {
-            let base = try await runtime.waitUntilReady(model: .design, timeout: 55 * 60, progress: progress)
+            let base = try await runtime.waitUntilReady(model: .design, force: true, holding: claim, progress: progress)
             progress("Designing the voice")
             let designStarted = now()
             let request = try AIVoiceRequest.urlRequest(
@@ -172,6 +176,7 @@ public enum AIVoiceCommands {
                 throw AIVoiceError.server("HTTP \(code): \(String(decoding: data.prefix(300), as: UTF8.self))")
             }
             let generated = now().timeIntervalSince(designStarted)
+            claim.release()
             let wav = try normalized(designedWAV: data)
             let entry = try store.save(name: name, transcript: AIVoiceCommand.referenceSentence, source: .designed,
                                        description: description, wav: wav, now: now())
@@ -189,14 +194,15 @@ public enum AIVoiceCommands {
     }
 
     /// `--ai-voice-prepare`: installs and loads the voice `voiceID` needs,
-    /// and waits until it is ready.
+    /// and waits until it is ready. It starts at once, even during the
+    /// back-off after a failure.
     public static func prepare(voiceID: String, runtime: AIVoiceRuntime, store: AIVoiceStore,
                                progress: @escaping @Sendable (String) -> Void) async -> CLIOutput {
         guard runtime.supported else { return .failure(AIVoicePlatform.unsupportedNote) }
         let choice = AIVoiceChoice.resolve(voiceID, saved: store.list())
         let model = choice.model ?? .stock
         do {
-            _ = try await runtime.waitUntilReady(model: model, timeout: 55 * 60, progress: progress)
+            _ = try await runtime.waitUntilReady(model: model, force: true, progress: progress)
             return CLIOutput(stdout: ["The AI voice is ready (\(choice.displayName))."])
         } catch {
             return .failure(error.localizedDescription)

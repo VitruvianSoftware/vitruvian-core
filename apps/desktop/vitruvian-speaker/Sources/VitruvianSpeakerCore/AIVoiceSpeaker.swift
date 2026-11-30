@@ -34,9 +34,10 @@ public protocol AIVoiceSpeaking: Sendable {
     func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws
 }
 
-/// The audio, piece by piece, as the server sends it.
+/// The audio, piece by piece, as the server sends it. Reading it in a
+/// cancelled task throws `CancellationError`.
 public protocol AIVoiceStreaming: Sendable {
-    func stream(_ request: URLRequest) -> AsyncThrowingStream<Data, Error>
+    func stream(_ request: URLRequest) -> AIVoiceAudioStream
 }
 
 /// Plays 16-bit mono 24 kHz PCM as it is handed over.
@@ -68,6 +69,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     let makePlayer: @Sendable () throws -> PCMStreamPlaying
     let coldStartWait: TimeInterval
     let firstAudioTimeout: TimeInterval
+    let clock: AIVoiceClock
     let log: @Sendable (String) -> Void
 
     public init(
@@ -76,6 +78,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         makePlayer: @escaping @Sendable () throws -> PCMStreamPlaying = { try EnginePCMPlayer() },
         coldStartWait: TimeInterval = AIVoiceSpeaker.coldStartWait,
         firstAudioTimeout: TimeInterval = AIVoiceSpeaker.firstAudioTimeout,
+        clock: AIVoiceClock = .system,
         log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") }
     ) {
         self.runtime = runtime
@@ -84,6 +87,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         self.makePlayer = makePlayer
         self.coldStartWait = coldStartWait
         self.firstAudioTimeout = firstAudioTimeout
+        self.clock = clock
         self.log = log
     }
 
@@ -102,6 +106,11 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         guard let model = choice.model, let body = AIVoiceRequest.speech(text, choice: choice, store: store) else {
             throw AIVoiceError.voiceNotFound(voiceID)
         }
+        // While it waits for the server and while it speaks, this claim
+        // has the supervisor load this model and keep it loaded, even if a
+        // design asks for another meanwhile.
+        let claim = runtime.hold(model)
+        defer { claim.release() }
         let base = try await server(for: model)
         runtime.touch()
         let limit = LocalSpeaker.timeLimit(for: text)
@@ -111,6 +120,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         let makePlayer = self.makePlayer
         let log = self.log
         let firstAudio = min(firstAudioTimeout, limit)
+        let clock = self.clock
         let progress = AudioProgress()
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -122,9 +132,9 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 // within `firstAudio` gives up; then a backstop, as for the
                 // Mac voice, for a stream or output that never ends.
                 group.addTask {
-                    try await Task.sleep(for: .seconds(firstAudio))
+                    try await clock.sleep(firstAudio)
                     if !progress.arrived { throw AIVoiceError.firstAudioTimedOut(firstAudio) }
-                    try await Task.sleep(for: .seconds(max(0, limit - firstAudio)))
+                    try await clock.sleep(max(0, limit - firstAudio))
                     throw AIVoiceError.timedOut
                 }
                 defer { group.cancelAll() }
@@ -144,15 +154,17 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// The server, when it is ready for `model`. Otherwise asks for it and,
     /// only when it can start from the disk, waits a little; else throws
     /// "Preparing the AI voice", and the caller speaks in the Mac voice.
+    /// After a failure, while its back-off lasts, `start` throws at once
+    /// and nothing is started.
     func server(for model: AIVoiceModel) async throws -> URL {
         if let base = await runtime.readyServer(for: model) { return base }
         try runtime.start(model: model)
         guard runtime.isInstalled, runtime.modelDownloaded(model), coldStartWait > 0 else {
             throw AIVoiceError.notReady("Preparing the AI voice")
         }
-        let deadline = Date().addingTimeInterval(coldStartWait)
-        while Date() < deadline {
-            try await Task.sleep(for: .milliseconds(250))
+        let deadline = clock.now().addingTimeInterval(coldStartWait)
+        while clock.now() < deadline {
+            try await clock.sleep(0.25)
             if let base = await runtime.readyServer(for: model) { return base }
             if runtime.status().phase == .failed { break }
         }
@@ -163,7 +175,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// Playback starts once `prebuffer` bytes are in (or the stream ends).
     /// Pieces are played in whole samples: an odd byte waits for the next.
     static func play(
-        _ chunks: AsyncThrowingStream<Data, Error>, makePlayer: () throws -> PCMStreamPlaying, text: String,
+        _ chunks: AIVoiceAudioStream, makePlayer: () throws -> PCMStreamPlaying, text: String,
         started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void,
         progress: AudioProgress = AudioProgress(), prebuffer: Int = AIVoiceSpeaker.prebufferBytes,
         clock: () -> Date = Date.init

@@ -892,7 +892,7 @@ public struct SettingsView: View {
     private func prepareAIVoice(runtime: AIVoiceRuntime, options: AIVoiceOptions) {
         let model = AIVoiceChoice.resolve(configManager.config.effectiveAIVoice, saved: options.saved).model ?? .stock
         do {
-            try runtime.start(model: model)
+            try runtime.start(model: model, force: true)
         } catch {
             status(error.localizedDescription, isError: true)
         }

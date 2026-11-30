@@ -57,7 +57,45 @@ private struct NoServer: AIVoiceHTTP {
 
 private struct Streamer: AIVoiceStreaming {
     let make: @Sendable () -> AsyncThrowingStream<Data, Error>
-    func stream(_ request: URLRequest) -> AsyncThrowingStream<Data, Error> { make() }
+    func stream(_ request: URLRequest) -> AIVoiceAudioStream { AIVoiceAudioStream(make()) }
+}
+
+/// A clock that only moves when it is slept on, so a wait of minutes
+/// runs at once. `onSleep` is told the sleep's number, from 1.
+final class FakeAIVoiceClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: Date
+    private var count = 0
+    private var hook: (@Sendable (Int) -> Void)?
+
+    init(_ start: Date = Date()) { time = start }
+
+    var now: Date { lock.withLock { time } }
+    var sleeps: Int { lock.withLock { count } }
+    func onSleep(_ hook: @escaping @Sendable (Int) -> Void) { lock.withLock { self.hook = hook } }
+
+    var clock: AIVoiceClock {
+        AIVoiceClock(now: { self.now }, sleep: { seconds in
+            let (n, hook) = self.lock.withLock { () -> (Int, (@Sendable (Int) -> Void)?) in
+                self.time += seconds
+                self.count += 1
+                return (self.count, self.hook)
+            }
+            hook?(n)
+            await Task.yield()
+        })
+    }
+}
+
+/// Waits for `condition`, for as long as `seconds` on a very slow machine:
+/// a check that it happens at all, not of how fast.
+func happens(within seconds: TimeInterval = 60, _ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !condition() {
+        if Date() > deadline { return false }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return true
 }
 
 private final class Player: PCMStreamPlaying, @unchecked Sendable {
@@ -176,37 +214,42 @@ private func announcerConfig() -> SpeakerConfig {
 // MARK: - Waiting on a failure
 
 @Suite struct AIVoiceWaitTests {
+    /// On a clock that moves only when the wait sleeps: the failure
+    /// written after the third look ends the wait at the fourth, not at the
+    /// 30 s limit (600 looks). No real time is measured.
     @Test func aFreshFailureEndsTheWaitAtOnce() async throws {
         let root = try scratch()
         let layout = AIVoiceLayout(root: root)
         let held = try LiveLock.hold(at: layout.supervisorLock)
         defer { held.release() }
-        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServer(), launcher: Launches(), home: root, environment: [:])
-        let writer = Task {
-            try await Task.sleep(for: .milliseconds(200))
-            let failed = AIVoiceStatus(phase: .failed, detail: "loading the voice model failed: offline")
-            try AIVoiceRuntime.encoder.encode(failed).write(to: layout.statusFile)
+        let fake = FakeAIVoiceClock()
+        fake.onSleep { n in
+            guard n == 3 else { return }
+            let failed = AIVoiceStatus(phase: .failed, detail: "loading the voice model failed: offline", updated: fake.now)
+            try? AIVoiceRuntime.encoder.encode(failed).write(to: layout.statusFile)
         }
-        let began = Date()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServer(), launcher: Launches(), home: root,
+                                     environment: [:], clock: fake.clock)
         await #expect(throws: AIVoiceError.notReady("Error: loading the voice model failed: offline")) {
             _ = try await runtime.waitUntilReady(model: .stock, timeout: 30, poll: 0.05)
         }
-        #expect(Date().timeIntervalSince(began) < 3)
-        _ = try await writer.value
+        #expect(fake.sleeps == 3, "it ended at the failure")
     }
 
     @Test func aStaleFailureOnlyStartsANewAttempt() async throws {
         let root = try scratch()
         let layout = AIVoiceLayout(root: root)
-        let old = AIVoiceStatus(phase: .failed, detail: "offline", updated: Date().addingTimeInterval(-3600))
+        let fake = FakeAIVoiceClock()
+        let old = AIVoiceStatus(phase: .failed, detail: "offline", updated: fake.now.addingTimeInterval(-3600))
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try AIVoiceRuntime.encoder.encode(old).write(to: layout.statusFile)
         let launches = Launches()
-        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServer(), launcher: launches, home: root, environment: [:])
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServer(), launcher: launches, home: root,
+                                     environment: [:], clock: fake.clock)
         await #expect(throws: AIVoiceError.timedOut) {
-            _ = try await runtime.waitUntilReady(model: .stock, timeout: 0.6, poll: 0.05)
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 30, poll: 1)
         }
-        #expect(launches.count >= 1, "a supervisor was started for this attempt")
+        #expect(launches.count >= 2, "a supervisor was started, and started again when none came up")
         #expect(AIVoiceRuntime.isFreshFailure(old, since: Date()) == false)
         #expect(AIVoiceRuntime.isFreshFailure(AIVoiceStatus(phase: .failed), since: Date().addingTimeInterval(-5)))
     }
@@ -215,19 +258,22 @@ private func announcerConfig() -> SpeakerConfig {
 // MARK: - Speaking
 
 @Suite struct AIVoiceSpeakingRulesTests {
+    /// A stream that never sends audio ends with the first-audio error,
+    /// not the whole speech time limit's `.timedOut`. The clock's sleeps
+    /// return at once, so nothing here waits in real time.
     @Test func noFirstAudioInTimeGivesUpQuickly() async throws {
         let root = try scratch()
         let (runtime, held) = try liveRuntime(root, loaded: [.stock])
         defer { held.release() }
+        let fake = FakeAIVoiceClock()
         let speaker = AIVoiceSpeaker(
             runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
             streamer: Streamer { AsyncThrowingStream { _ in } }, makePlayer: { Player() },
-            firstAudioTimeout: 0.3, log: { _ in })
-        let began = Date()
+            firstAudioTimeout: 0.3, clock: fake.clock, log: { _ in })
         await #expect(throws: AIVoiceError.firstAudioTimedOut(0.3)) {
             try await speaker.speak("Hello there.", voiceID: "aiden") { _ in }
         }
-        #expect(Date().timeIntervalSince(began) < 3, "not the whole speech time limit")
+        #expect(fake.sleeps == 1, "it gave up after the first-audio wait alone")
     }
 
     @Test func aFailureAfterAudioWasHeardIsAnInterruption() async throws {
@@ -253,10 +299,10 @@ private func announcerConfig() -> SpeakerConfig {
         let player = Player()
         let started = EventLog()
         try await AIVoiceSpeaker.play(
-            AsyncThrowingStream { c in
+            AIVoiceAudioStream(AsyncThrowingStream { c in
                 for _ in 0..<4 { c.yield(Data(count: 4_800)) }
                 c.finish()
-            }, makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in })
+            }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in })
         #expect(player.pieces.first?.count ?? 0 >= AIVoiceSpeaker.prebufferBytes, "the first piece holds the prebuffer")
         #expect(player.pieces.reduce(0) { $0 + $1.count } == 19_200)
         #expect(started.events == ["started"])
@@ -494,14 +540,13 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         try child.run()
         AIVoiceSupervisor.rememberChild(child.processIdentifier)
         AIVoiceSupervisor.exitCleanup()
-        for _ in 0..<50 where child.isRunning { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(!child.isRunning)
+        #expect(await happens { !child.isRunning })
     }
 
     @Test func aLaunchedSupervisorIsReapedWithoutAWaitingThread() async throws {
         let exited = EventLog()
         let pid = try SupervisorLauncher.spawn(program: "/usr/bin/true", arguments: []) { exited.add("exit") }
-        for _ in 0..<100 where !exited.has("exit") { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(await happens { exited.has("exit") })
         #expect(exited.events == ["exit"])
         #expect(kill(pid, 0) == -1 && errno == ESRCH, "reaped: no zombie is left")
     }

@@ -92,11 +92,11 @@ private final class FakePlayer: PCMStreamPlaying, @unchecked Sendable {
     func stop() { stopped = true }
 }
 
-private func chunks(_ parts: [Data], failing: Error? = nil) -> AsyncThrowingStream<Data, Error> {
-    AsyncThrowingStream { continuation in
+private func chunks(_ parts: [Data], failing: Error? = nil) -> AIVoiceAudioStream {
+    AIVoiceAudioStream(AsyncThrowingStream { continuation in
         for part in parts { continuation.yield(part) }
         if let failing { continuation.finish(throwing: failing) } else { continuation.finish() }
-    }
+    })
 }
 
 /// `seconds` of a 440 Hz tone at `rate` with `channels`, as a WAV file.
@@ -486,11 +486,11 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
                                      http: NoServer(), launcher: launcher, home: root, environment: [:])
         let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                                      makePlayer: { FakePlayer() }, log: { _ in })
-        let began = Date()
+        // Nothing is installed: no waiting at all. The words say which way
+        // it went: a wait that ran out says "(the server is still starting)".
         await #expect(throws: AIVoiceError.notReady("Preparing the AI voice")) {
             try await speaker.speak("Hi.", voiceID: "aiden") { _ in }
         }
-        #expect(Date().timeIntervalSince(began) < 2, "nothing is installed: no waiting at all")
         let args = try #require(launcher.launches.first)
         #expect(args.first == AIVoiceRuntime.serveFlag)
         #expect(args.contains(AIVoiceModel.stock.id))

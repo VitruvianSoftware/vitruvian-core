@@ -53,17 +53,23 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
         public var ownerAlive: Bool?
         /// Which Vitruvian Speaker the person chose; nil when nobody has.
         public var chosen: VitruvianSpeakerProfile.Door?
+        /// The model last asked for (`wanted-model`): loaded when nobody
+        /// is waiting.
         public var wanted: AIVoiceModel
+        /// The live claims (`AIVoiceTicket`), earliest first.
+        public var waiters: [AIVoiceWaiter]
         public var stopRequested: String?
 
         public init(now: Date, lastUsed: Date? = nil, pythonRunning: Bool = true, ownerAlive: Bool? = nil,
-                    chosen: VitruvianSpeakerProfile.Door? = nil, wanted: AIVoiceModel, stopRequested: String? = nil) {
+                    chosen: VitruvianSpeakerProfile.Door? = nil, wanted: AIVoiceModel, waiters: [AIVoiceWaiter] = [],
+                    stopRequested: String? = nil) {
             self.now = now
             self.lastUsed = lastUsed
             self.pythonRunning = pythonRunning
             self.ownerAlive = ownerAlive
             self.chosen = chosen
             self.wanted = wanted
+            self.waiters = waiters
             self.stopRequested = stopRequested
         }
     }
@@ -90,12 +96,33 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
         if let chosen = inputs.chosen, chosen != door {
             return [stop("the other Vitruvian Speaker is the one in use", failed: false)]
         }
-        if policy.shouldStop(lastActivity: policy.lastActivity(used: inputs.lastUsed, started: started), now: inputs.now) {
+        // Someone waiting (a first download can take longer than the idle
+        // time) or speaking is use.
+        if inputs.waiters.isEmpty,
+           policy.shouldStop(lastActivity: policy.lastActivity(used: inputs.lastUsed, started: started), now: inputs.now) {
             return [stop("not used for \(Int(policy.idle / 60)) minutes", failed: false)]
         }
-        guard warming == nil, !loaded.contains(inputs.wanted) else { return [] }
-        warming = inputs.wanted
-        return [.warm(inputs.wanted, unload: loaded.sorted { $0.rawValue < $1.rawValue })]
+        let next = Self.next(loaded: loaded, wanted: inputs.wanted, waiters: inputs.waiters)
+        guard warming == nil, !loaded.contains(next) else { return [] }
+        warming = next
+        return [.warm(next, unload: loaded.sorted { $0.rawValue < $1.rawValue })]
+    }
+
+    /// The model to have loaded. With nobody waiting, the one last asked
+    /// for. Otherwise a loaded model someone still claims stays (a design
+    /// or a speech in progress is never cut off), and else the earliest
+    /// waiter's model is loaded, so every waiter gets its model in turn and
+    /// none is starved by later requests.
+    public static func next(loaded: Set<AIVoiceModel>, wanted: AIVoiceModel, waiters: [AIVoiceWaiter]) -> AIVoiceModel {
+        guard let earliest = waiters.min(by: { ($0.since, $0.model.rawValue) < ($1.since, $1.model.rawValue) }) else {
+            return wanted
+        }
+        if let held = loaded.sorted(by: { $0.rawValue < $1.rawValue }).first(where: { model in
+            waiters.contains { $0.model == model }
+        }) {
+            return held
+        }
+        return earliest.model
     }
 
     /// `model` was unloaded from the server.
@@ -179,6 +206,8 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     public static let startTimeout: TimeInterval = 180
     /// How long the first load of a model may take, its download included.
     public static let warmTimeout: TimeInterval = 45 * 60
+    /// How often the loop looks again.
+    public static let tick: TimeInterval = 1
 
     let options: Options
     let layout: AIVoiceLayout
@@ -186,24 +215,41 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     let runtime: AIVoiceRuntime
     let http: AIVoiceHTTP
     let doorFile: DoorFile
+    let servers: AIVoiceServerLaunching
+    let clock: AIVoiceClock
+    let links: AIVoiceSocketLinks
+    let watchesSignals: Bool
     let log: @Sendable (String) -> Void
 
     private let lock = NSLock()
     private var stopReason: String?
     private var core: AIVoiceSupervisorCore
     private var warmTask: Task<Void, Never>?
+    /// Where `server.log` ended when this server started: a failure is
+    /// explained only from what this server wrote.
+    private var logStart: UInt64 = 0
 
+    /// `servers`, `installer`, `clock`, `links` and `watchesSignals` are
+    /// for tests: a stand-in server process, an install already done, a
+    /// loop that does not wait in real time, scratch link folders, and no
+    /// signal handlers taken from the test process.
     public init(options: Options, http: AIVoiceHTTP? = nil, doorFile: DoorFile = DoorFile(),
+                installer: AIVoiceInstaller? = nil, servers: AIVoiceServerLaunching = PythonServerLauncher(),
+                clock: AIVoiceClock = .system, links: AIVoiceSocketLinks = .standard, watchesSignals: Bool = true,
                 log: @escaping @Sendable (String) -> Void = { AIVoiceRuntime.logger.notice("\($0, privacy: .public)") }) {
         self.options = options
         self.layout = AIVoiceLayout(root: options.folder)
-        self.installer = AIVoiceInstaller(layout: layout)
+        self.installer = installer ?? AIVoiceInstaller(layout: layout)
         let http = http ?? UnixSocketHTTP(layout: layout)
-        self.runtime = AIVoiceRuntime(layout: layout, door: options.door, http: http)
+        self.runtime = AIVoiceRuntime(layout: layout, door: options.door, http: http, clock: clock)
         self.http = http
         self.doorFile = doorFile
+        self.servers = servers
+        self.clock = clock
+        self.links = links
+        self.watchesSignals = watchesSignals
         self.log = log
-        self.core = AIVoiceSupervisorCore(policy: AIVoiceIdlePolicy(idle: options.idle), door: options.door, started: Date())
+        self.core = AIVoiceSupervisorCore(policy: AIVoiceIdlePolicy(idle: options.idle), door: options.door, started: clock.now())
     }
 
     /// Asks it to stop, saying why.
@@ -224,8 +270,12 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         defer { held.release() }
         try? Data(String(getpid()).utf8).write(to: layout.supervisorPIDFile, options: .atomic)
         defer { try? fm.removeItem(at: layout.supervisorPIDFile) }
-        let signals = watchSignals()
+        let signals = watchesSignals ? watchSignals() : []
         defer { signals.forEach { $0.cancel() } }
+        // Links to a socket folder that is gone (a data folder deleted) are
+        // swept now; this runtime's own link goes when it stops.
+        for removed in links.sweepDangling() { log("AI voice: removed the stale socket link \(removed).") }
+        defer { links.remove(linkTo: layout.socketFolder) }
 
         write(.preparing, "Starting")
         if !installer.isInstalled {
@@ -233,15 +283,16 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             log("AI voice: installing into \(layout.root.path).")
             let finished = DoneBox()
             let installer = self.installer
-            let install = Task { [weak self] in
+            let say: @Sendable (String) -> Void = { [weak self] step in self?.write(.preparing, step) }
+            let install = Task {
                 defer { finished.set() }
-                try await installer.install { step in self?.write(.preparing, step) }
+                try await installer.install(progress: say)
             }
             // A quit, or the app that asked going away, stops the install too.
             while !finished.done {
                 if let owner = options.owner, !Self.isAlive(owner) { requestStop("the app that started it quit") }
                 if stopping != nil { install.cancel() }
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await clock.sleep(0.25)
             }
             do {
                 try await install.value
@@ -251,8 +302,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                     return 0
                 }
                 log("AI voice: install failed: \(error.localizedDescription)")
-                write(.failed, error.localizedDescription)
-                return 1
+                return fail(error.localizedDescription)
             }
         }
         stopStaleServer()
@@ -261,32 +311,22 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             try Self.prepareSocketFolder(layout)
             try Data(AIVoiceLauncher.script.utf8).write(to: layout.launcherFile, options: .atomic)
         } catch {
-            write(.failed, "could not prepare the speech server: \(error.localizedDescription)")
-            return 1
+            return fail("could not prepare the speech server: \(error.localizedDescription)")
         }
-        let python = Process()
-        python.executableURL = layout.python
-        python.arguments = Self.serverArguments(layout: layout, parent: getpid())
-        python.currentDirectoryURL = layout.root
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
         env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-        python.environment = env
-        python.standardInput = FileHandle.nullDevice
-        let logHandle = SystemProcessRunner.appendHandle(layout.serverLog)
-        python.standardOutput = logHandle ?? FileHandle.nullDevice
-        python.standardError = logHandle ?? FileHandle.nullDevice
+        logStart = ((try? fm.attributesOfItem(atPath: layout.serverLog.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        let python: AIVoiceServerProcess
         do {
-            try python.run()
+            python = try servers.launch(layout: layout, arguments: Self.serverArguments(layout: layout, parent: getpid()),
+                                        environment: env)
         } catch {
-            write(.failed, "the speech server did not start: \(error.localizedDescription)")
-            return 1
+            return fail("the speech server did not start: \(error.localizedDescription)")
         }
-        Self.rememberChild(python.processIdentifier)
-        defer { Self.rememberChild(0) }
-        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: python.processIdentifier, started: Date())
+        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: python.pid, started: clock.now())
         try? AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile, options: .atomic)
-        log("AI voice: speech server starting on \(layout.socketFolder.path) (pid \(python.processIdentifier)).")
+        log("AI voice: speech server starting on \(layout.socketFolder.path) (pid \(python.pid)).")
 
         write(.preparing, "Starting the speech server")
         var outcome: AIVoiceSupervisorCore.Action
@@ -298,15 +338,25 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                     ?? core.stop("the speech server did not answer; see \(layout.serverLog.path)", failed: true)
             }
         }
-        warmTask?.cancel()
-        Self.terminate(python)
+        lock.withLock { warmTask }?.cancel()
+        python.stop()
         try? fm.removeItem(at: layout.serverFile)
         guard case .stop(let reason, let failed) = outcome else { return 0 }
         log("AI voice: speech server stopped (\(reason)).")
         // A failure stays the status, with its reason, for Settings and for
-        // anyone waiting on it.
-        write(failed ? .failed : .idle, reason)
-        return failed ? 1 : 0
+        // anyone waiting on it, and holds off the next start for a while.
+        if failed { return fail(reason) }
+        write(.idle, reason)
+        return 0
+    }
+
+    /// A failure: the status says why, and the next start waits out a
+    /// back-off (`AIVoiceBackoff`). Exit status 1.
+    private func fail(_ reason: String) -> Int32 {
+        let backoff = AIVoiceBackoff.after(runtime.backoff(), reason: reason, now: clock.now())
+        try? AIVoiceRuntime.encoder.encode(backoff).write(to: layout.backoffFile, options: .atomic)
+        write(.failed, reason)
+        return 1
     }
 
     /// The server's command line: the launcher, on the socket folder,
@@ -317,15 +367,15 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
 
     // MARK: The loop
 
-    private func supervise(python: Process) async -> AIVoiceSupervisorCore.Action {
+    private func supervise(python: AIVoiceServerProcess) async -> AIVoiceSupervisorCore.Action {
         while true {
             let used = (try? FileManager.default.attributesOfItem(atPath: layout.activityFile.path))?[.modificationDate] as? Date
             let wanted = (try? String(contentsOf: layout.wantedModelFile, encoding: .utf8))
                 .flatMap { AIVoiceModel(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? options.model
             let inputs = AIVoiceSupervisorCore.Inputs(
-                now: Date(), lastUsed: used, pythonRunning: python.isRunning,
+                now: clock.now(), lastUsed: used, pythonRunning: python.isRunning,
                 ownerAlive: options.owner.map(Self.isAlive), chosen: doorFile.read()?.chosen,
-                wanted: wanted, stopRequested: stopping)
+                wanted: wanted, waiters: AIVoiceTicket.live(in: layout), stopRequested: stopping)
             let actions = lock.withLock { core.tick(inputs) }
             for action in actions {
                 switch action {
@@ -336,7 +386,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                 }
             }
             if let failure = lock.withLock({ core.stopped }) { return failure }
-            try? await Task.sleep(for: .seconds(1))
+            try? await clock.sleep(Self.tick)
         }
     }
 
@@ -347,8 +397,11 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             : "Downloading the voice model (about 3.5 GB, first time only)")
         log("AI voice: loading \(model.id)\(unload.isEmpty ? "" : ", unloading \(unload.map(\.id).joined(separator: ", "))").")
         let http = self.http
+        let layout = self.layout
+        let logStart = self.logStart
+        let clock = self.clock
         let task = Task { [weak self] in
-            let began = Date()
+            let began = clock.now()
             do {
                 for other in unload {
                     var request = URLRequest(url: Self.modelURL(other), timeoutInterval: 30)
@@ -360,19 +413,78 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                 request.httpMethod = "POST"
                 let (data, code) = try await http.send(request)
                 guard code == 200 else {
-                    throw AIVoiceError.server("HTTP \(code): \(String(decoding: data.prefix(300), as: UTF8.self))")
+                    throw AIVoiceError.server(Self.loadFailure(code: code, body: data, serverLog: layout.serverLog, from: logStart))
                 }
                 guard let self else { return }
                 self.lock.withLock { self.core.warmed(model) }
-                self.log(String(format: "AI voice: %@ ready after %.1f s.", model.id, Date().timeIntervalSince(began)))
+                self.runtime.clearBackoff()
+                self.log(String(format: "AI voice: %@ ready after %.1f s.", model.id, clock.now().timeIntervalSince(began)))
                 self.write(.ready, nil)
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                self.log("AI voice: loading \(model.id) failed: \(error.localizedDescription)")
-                _ = self.lock.withLock { self.core.warmFailed(model, reason: error.localizedDescription) }
+                // The server's own reason, without "The AI voice server failed".
+                let reason: String
+                if case AIVoiceError.server(let why) = error { reason = why } else { reason = error.localizedDescription }
+                self.log("AI voice: loading \(model.id) failed: \(reason)")
+                _ = self.lock.withLock { self.core.warmFailed(model, reason: reason) }
             }
         }
         lock.withLock { warmTask = task }
+    }
+
+    /// Why a load failed, in words a person can act on. The server's own
+    /// answer when it says more than its status (`{"detail": ...}`, or
+    /// text other than the stock "Internal Server Error"); otherwise the
+    /// last error this server wrote to `server.log` (from `offset` on: a
+    /// failure of an earlier run is not this one's), such as a Python
+    /// exception's last line; and only then the bare status.
+    public static func loadFailure(code: Int, body: Data, serverLog: URL, from offset: UInt64 = 0) -> String {
+        let text = String(decoding: body.prefix(2_000), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+            for key in ["detail", "error", "message"] {
+                if let said = json[key] as? String, !said.isEmpty { return "HTTP \(code): \(clipped(said))" }
+                if let said = (json[key] as? [String: Any])?["message"] as? String, !said.isEmpty {
+                    return "HTTP \(code): \(clipped(said))"
+                }
+            }
+        }
+        let stock = HTTPURLResponse.localizedString(forStatusCode: code).lowercased()
+        let saysNothing = text.isEmpty || text.lowercased() == stock || text.lowercased() == "internal server error"
+            || text.hasPrefix("{")
+        if !saysNothing { return "HTTP \(code): \(clipped(text))" }
+        if let line = lastError(inLog: serverLog, from: offset) { return "HTTP \(code): \(line)" }
+        return "HTTP \(code): \(text.isEmpty ? stock : clipped(text)); see \(serverLog.path)"
+    }
+
+    /// The last line in the log's tail (from `offset`) that names an error:
+    /// a Python exception's last line (`ValueError: ...`,
+    /// `huggingface_hub.errors.LocalEntryNotFoundError: ...`), else an
+    /// `ERROR` line that is not uvicorn's "Exception in ASGI application".
+    static func lastError(inLog url: URL, from offset: UInt64) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let end = (try? handle.seekToEnd()) ?? 0
+        let start = max(offset <= end ? offset : 0, end > 64 * 1024 ? end - 64 * 1024 : 0)
+        try? handle.seek(toOffset: start)
+        guard let data = try? handle.readToEnd() else { return nil }
+        let lines = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let exception = #"^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception|Interrupt|Exit|Warning)(:.*)?$"#
+        if let line = lines.last(where: { $0.range(of: exception, options: .regularExpression) != nil }) {
+            return clipped(line)
+        }
+        if let line = lines.last(where: { $0.hasPrefix("ERROR") && !$0.contains("Exception in ASGI application") }) {
+            return clipped(line)
+        }
+        return nil
+    }
+
+    private static func clipped(_ text: String) -> String {
+        let one = text.replacingOccurrences(of: "\n", with: " ")
+        return one.count > 300 ? String(one.prefix(300)) + "…" : one
     }
 
     private func markUnloaded(_ model: AIVoiceModel) {
@@ -387,13 +499,13 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         return components.url!
     }
 
-    private func waitForServer(python: Process) async -> Bool {
-        let deadline = Date().addingTimeInterval(Self.startTimeout)
-        while Date() < deadline, python.isRunning, stopping == nil {
+    private func waitForServer(python: AIVoiceServerProcess) async -> Bool {
+        let deadline = clock.now().addingTimeInterval(Self.startTimeout)
+        while clock.now() < deadline, python.isRunning, stopping == nil {
             var request = URLRequest(url: AIVoiceServerRecord.baseURL, timeoutInterval: 2)
             request.httpMethod = "GET"
             if let (_, code) = try? await http.send(request), code == 200 { return true }
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await clock.sleep(0.5)
         }
         return false
     }
@@ -503,7 +615,57 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 
-    static func isAlive(_ pid: Int32) -> Bool {
+    public static func isAlive(_ pid: Int32) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
+    }
+}
+
+// MARK: - The server process
+
+/// The running speech server, as the supervisor sees it.
+public protocol AIVoiceServerProcess: AnyObject, Sendable {
+    var pid: Int32 { get }
+    var isRunning: Bool { get }
+    /// Stops it: asks, waits up to five seconds, then kills it.
+    func stop()
+}
+
+/// Starts the speech server.
+public protocol AIVoiceServerLaunching: Sendable {
+    func launch(layout: AIVoiceLayout, arguments: [String], environment: [String: String]) throws -> AIVoiceServerProcess
+}
+
+/// The runtime's Python with the launcher, its output appended to
+/// `server.log`. Remembered for the exit handler until it is stopped.
+public struct PythonServerLauncher: AIVoiceServerLaunching {
+    public init() {}
+
+    public func launch(layout: AIVoiceLayout, arguments: [String], environment: [String: String]) throws -> AIVoiceServerProcess {
+        let python = Process()
+        python.executableURL = layout.python
+        python.arguments = arguments
+        python.currentDirectoryURL = layout.root
+        python.environment = environment
+        python.standardInput = FileHandle.nullDevice
+        let logHandle = SystemProcessRunner.appendHandle(layout.serverLog)
+        python.standardOutput = logHandle ?? FileHandle.nullDevice
+        python.standardError = logHandle ?? FileHandle.nullDevice
+        try python.run()
+        AIVoiceSupervisor.rememberChild(python.processIdentifier)
+        return PythonServer(python)
+    }
+}
+
+final class PythonServer: AIVoiceServerProcess, @unchecked Sendable {
+    private let process: Process
+
+    init(_ process: Process) { self.process = process }
+
+    var pid: Int32 { process.processIdentifier }
+    var isRunning: Bool { process.isRunning }
+
+    func stop() {
+        AIVoiceSupervisor.terminate(process)
+        AIVoiceSupervisor.rememberChild(0)
     }
 }

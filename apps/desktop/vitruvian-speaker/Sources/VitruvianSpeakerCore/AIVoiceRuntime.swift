@@ -59,8 +59,14 @@ public struct AIVoiceLayout: Sendable, Equatable {
     public var serverFile: URL { root.appendingPathComponent("server.json") }
     /// Touched at each use; its age is the idle time.
     public var activityFile: URL { root.appendingPathComponent("last-used") }
-    /// The model a client wants loaded next.
+    /// The model a client last asked for: what stays loaded when nobody is
+    /// waiting (`AIVoiceTicket` holds a waiter's claim).
     public var wantedModelFile: URL { root.appendingPathComponent("wanted-model") }
+    /// One file per process waiting on, or using, a model (`AIVoiceTicket`).
+    public var requestsFolder: URL { root.appendingPathComponent("requests", isDirectory: true) }
+    /// After a failure: when the supervisor may be started again
+    /// (`AIVoiceBackoff`).
+    public var backoffFile: URL { root.appendingPathComponent("retry-after.json") }
     /// Held by the supervisor while it runs: one per data folder.
     public var supervisorLock: URL { root.appendingPathComponent("supervisor.lock") }
     /// The running supervisor's process id, so it can be stopped even
@@ -164,6 +170,149 @@ public struct AIVoiceIdlePolicy: Sendable, Equatable {
     public func remaining(lastActivity: Date, now: Date) -> TimeInterval {
         max(0, idle - now.timeIntervalSince(lastActivity))
     }
+}
+
+// MARK: - Waiters
+
+/// One process waiting on a model, or using it: `requests/<id>.json`.
+public struct AIVoiceWaiter: Codable, Equatable, Sendable {
+    public var model: AIVoiceModel
+    public var pid: Int32
+    /// When it started waiting: the earliest is served first.
+    public var since: Date
+
+    public init(model: AIVoiceModel, pid: Int32, since: Date) {
+        self.model = model
+        self.pid = pid
+        self.since = since
+    }
+}
+
+extension AIVoiceModel: Codable {}
+
+/// A process's claim on a model, as a file in `requests/`. The supervisor
+/// loads the model of every live claim in turn, and never unloads a model
+/// while a claim on it is live, so a design and a stock announcement that
+/// arrive together each get theirs (the single `wanted-model` file let the
+/// last writer win, and the other waited until its time limit). A claim is
+/// refreshed every few seconds while it is held; one whose process is gone,
+/// or that has not been refreshed for a minute, is ignored and removed.
+public final class AIVoiceTicket: @unchecked Sendable {
+    public static let refreshEvery: TimeInterval = 5
+    public static let lifetime: TimeInterval = 60
+
+    public let url: URL
+    public let waiter: AIVoiceWaiter
+    private let lock = NSLock()
+    private var heartbeat: Task<Void, Never>?
+    private var released = false
+
+    /// Writes the claim. With `refreshing`, a task touches it every
+    /// `refreshEvery` seconds until `release`.
+    public init(layout: AIVoiceLayout, model: AIVoiceModel, now: Date = Date(), pid: Int32 = getpid(),
+                refreshing: Bool = true) {
+        waiter = AIVoiceWaiter(model: model, pid: pid, since: now)
+        url = layout.requestsFolder.appendingPathComponent("\(UUID().uuidString).json")
+        let fm = FileManager.default
+        try? fm.createDirectory(at: layout.requestsFolder, withIntermediateDirectories: true)
+        try? AIVoiceRuntime.encoder.encode(waiter).write(to: url, options: .atomic)
+        guard refreshing else { return }
+        let url = self.url
+        heartbeat = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.refreshEvery))
+                if Task.isCancelled { break }
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            }
+        }
+    }
+
+    /// Lets go of the claim: the model may be unloaded now.
+    public func release() {
+        let task: Task<Void, Never>? = lock.withLock {
+            guard !released else { return nil }
+            released = true
+            return heartbeat
+        }
+        task?.cancel()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    deinit { release() }
+
+    /// The live claims in `layout`'s `requests/`; stale ones are removed.
+    public static func live(in layout: AIVoiceLayout, now: Date = Date(),
+                            isAlive: (Int32) -> Bool = AIVoiceSupervisor.isAlive) -> [AIVoiceWaiter] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: layout.requestsFolder.path) else { return [] }
+        var found: [AIVoiceWaiter] = []
+        for name in names where name.hasSuffix(".json") {
+            let file = layout.requestsFolder.appendingPathComponent(name)
+            let touched = (try? fm.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+            guard let data = try? Data(contentsOf: file),
+                  let waiter = try? AIVoiceRuntime.decoder.decode(AIVoiceWaiter.self, from: data),
+                  let touched, now.timeIntervalSince(touched) < lifetime, isAlive(waiter.pid) else {
+                try? fm.removeItem(at: file)
+                continue
+            }
+            found.append(waiter)
+        }
+        return found.sorted { ($0.since, $0.model.rawValue) < ($1.since, $1.model.rawValue) }
+    }
+}
+
+// MARK: - After a failure
+
+/// How long to leave the supervisor stopped after it failed (a model that
+/// cannot load, an install that cannot finish): announcements speak in the
+/// Mac voice at once meanwhile, instead of each starting the supervisor and
+/// Python again only to fail the same way. The wait doubles with each
+/// failure in a row, from a minute to at most half an hour; a success
+/// clears it, and asking to prepare (`--ai-voice-prepare`, Prepare now, a
+/// design) starts at once whatever it says.
+public struct AIVoiceBackoff: Codable, Equatable, Sendable {
+    public static let firstWait: TimeInterval = 60
+    public static let longestWait: TimeInterval = 30 * 60
+
+    public var failures: Int
+    public var until: Date
+    public var reason: String
+
+    public init(failures: Int, until: Date, reason: String) {
+        self.failures = failures
+        self.until = until
+        self.reason = reason
+    }
+
+    /// The back-off after one more failure.
+    public static func after(_ previous: AIVoiceBackoff?, reason: String, now: Date) -> AIVoiceBackoff {
+        let failures = (previous?.failures ?? 0) + 1
+        let wait = min(longestWait, firstWait * pow(2, Double(min(failures - 1, 16))))
+        return AIVoiceBackoff(failures: failures, until: now.addingTimeInterval(wait), reason: reason)
+    }
+
+    public func blocks(_ now: Date) -> Bool { now < until }
+
+    /// Why an announcement is not trying it now.
+    public func line(now: Date) -> String {
+        let minutes = Int((until.timeIntervalSince(now) / 60).rounded(.up))
+        return "The AI voice failed (\(reason)); it tries again in \(max(1, minutes)) min, or now with Prepare"
+    }
+}
+
+// MARK: - Time
+
+/// The time and the waiting, so a test can run a wait without waiting.
+public struct AIVoiceClock: Sendable {
+    public var now: @Sendable () -> Date
+    public var sleep: @Sendable (TimeInterval) async throws -> Void
+
+    public init(now: @escaping @Sendable () -> Date, sleep: @escaping @Sendable (TimeInterval) async throws -> Void) {
+        self.now = now
+        self.sleep = sleep
+    }
+
+    public static let system = AIVoiceClock(now: { Date() }, sleep: { try await Task.sleep(for: .seconds($0)) })
 }
 
 // MARK: - Seams (protocols so tests run nothing)
@@ -353,6 +502,7 @@ public struct AIVoiceRuntime: Sendable {
     let home: URL
     let environment: [String: String]
     let lock: String
+    let clock: AIVoiceClock
 
     public init(
         layout: AIVoiceLayout, supported: Bool = AIVoicePlatform.isSupported,
@@ -360,7 +510,8 @@ public struct AIVoiceRuntime: Sendable {
         http: AIVoiceHTTP? = nil, launcher: AIVoiceLaunching = SupervisorLauncher(),
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        lock: String = AIVoiceLock.requirements
+        lock: String = AIVoiceLock.requirements,
+        clock: AIVoiceClock = .system
     ) {
         self.layout = layout
         self.supported = supported
@@ -370,6 +521,7 @@ public struct AIVoiceRuntime: Sendable {
         self.home = home
         self.environment = environment
         self.lock = lock
+        self.clock = clock
     }
 
     public init(profile: VitruvianSpeakerProfile) {
@@ -454,16 +606,51 @@ public struct AIVoiceRuntime: Sendable {
     // MARK: Starting, asking, stopping
 
     /// Asks for `model` to be loaded, starting the supervisor if none runs.
-    /// Returns at once: preparing happens in the supervisor.
-    public func start(model: AIVoiceModel, idle: TimeInterval = AIVoiceIdlePolicy.defaultIdleSeconds) throws {
+    /// Returns at once: preparing happens in the supervisor. After a
+    /// failure, the supervisor is not started again until its back-off ends
+    /// (`AIVoiceBackoff`): this throws `.notReady` saying so, and the
+    /// announcer speaks in the Mac voice at once. `force` (asking to
+    /// prepare) clears the back-off and starts it now.
+    public func start(model: AIVoiceModel, idle: TimeInterval = AIVoiceIdlePolicy.defaultIdleSeconds,
+                      force: Bool = false) throws {
         guard supported else { throw AIVoiceError.unsupported }
         try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
         try Data(model.id.utf8).write(to: layout.wantedModelFile, options: .atomic)
         touch()
         guard !supervisorAlive else { return }
+        if force {
+            clearBackoff()
+        } else if let backoff = backoff(), backoff.blocks(clock.now()) {
+            throw AIVoiceError.notReady(backoff.line(now: clock.now()))
+        }
         try launcher.launchSupervisor(arguments: Self.serveArguments(
             folder: layout.root, model: model, idle: idle, owner: Self.longLivedOwner, door: door))
     }
+
+    /// The back-off the last failure left; nil when there is none.
+    public func backoff() -> AIVoiceBackoff? {
+        (try? Data(contentsOf: layout.backoffFile)).flatMap { try? Self.decoder.decode(AIVoiceBackoff.self, from: $0) }
+    }
+
+    public func clearBackoff() {
+        try? FileManager.default.removeItem(at: layout.backoffFile)
+    }
+
+    /// A claim on `model` while this process waits on it or uses it: the
+    /// supervisor will not unload it until `release`.
+    public func hold(_ model: AIVoiceModel, refreshing: Bool = true) -> AIVoiceTicket {
+        AIVoiceTicket(layout: layout, model: model, now: clock.now(), refreshing: refreshing)
+    }
+
+    /// How long to wait for `model`: a few minutes when the runtime is
+    /// installed and the model downloaded (loading from the disk takes
+    /// seconds), longer only when it must install or download first.
+    public func waitLimit(for model: AIVoiceModel) -> TimeInterval {
+        isInstalled && modelDownloaded(model) ? Self.loadWait : Self.downloadWait
+    }
+
+    public static let loadWait: TimeInterval = 5 * 60
+    public static let downloadWait: TimeInterval = 45 * 60
 
     /// The hidden command line that runs the supervisor.
     public static func serveArguments(folder: URL, model: AIVoiceModel, idle: TimeInterval, owner: Int32?,
@@ -484,19 +671,25 @@ public struct AIVoiceRuntime: Sendable {
         return record.baseURL
     }
 
-    /// Waits for `model` to be ready, saying what is happening. A failure
-    /// the supervisor reports from now on ends the wait at once; one left
-    /// from an earlier run only starts a new attempt.
+    /// Waits for `model` to be ready, saying what is happening, holding a
+    /// claim on it (`ticket`, or one of its own released on return) so the
+    /// supervisor loads it even when another process asks for another
+    /// model meanwhile. A failure the supervisor reports from now on ends
+    /// the wait at once; one left from an earlier run only starts a new
+    /// attempt. `timeout` defaults to `waitLimit(for:)`.
     public func waitUntilReady(
-        model: AIVoiceModel, timeout: TimeInterval, poll: TimeInterval = 1,
-        progress: @Sendable (String) -> Void = { _ in }
+        model: AIVoiceModel, timeout: TimeInterval? = nil, poll: TimeInterval = 1, force: Bool = false,
+        holding ticket: AIVoiceTicket? = nil, progress: @Sendable (String) -> Void = { _ in }
     ) async throws -> URL {
-        let began = Date()
-        try start(model: model)
-        let deadline = began.addingTimeInterval(timeout)
+        let began = clock.now()
+        let limit = timeout ?? waitLimit(for: model)
+        let claim = ticket ?? hold(model)
+        defer { if ticket == nil { claim.release() } }
+        try start(model: model, force: force)
+        let deadline = began.addingTimeInterval(limit)
         var lastStart = began
         var said = ""
-        while Date() < deadline {
+        while clock.now() < deadline {
             if let url = await readyServer(for: model) { return url }
             let now = status()
             if Self.isFreshFailure(now, since: began) { throw AIVoiceError.notReady(now.line) }
@@ -506,11 +699,11 @@ public struct AIVoiceRuntime: Sendable {
             }
             // It stopped (or never started): start it again, giving a new
             // one time to take its lock first.
-            if !supervisorAlive, now.phase != .preparing, Date().timeIntervalSince(lastStart) > 10 {
-                try start(model: model)
-                lastStart = Date()
+            if !supervisorAlive, now.phase != .preparing, clock.now().timeIntervalSince(lastStart) > 10 {
+                try start(model: model, force: force)
+                lastStart = clock.now()
             }
-            try await Task.sleep(for: .seconds(poll))
+            try await clock.sleep(poll)
         }
         throw AIVoiceError.timedOut
     }
