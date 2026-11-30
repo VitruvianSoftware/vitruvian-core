@@ -36,6 +36,10 @@ config:
   # can log in (see zitadel-apps-mcp-slack's config for how that was confirmed).
   zitadel-apps-relay:projectRoleCheck: "true"
   zitadel-apps-relay:grantUserIds: "378818267051722263"
+  # CI's machine user (zitadel-apps-deploy, the ZITADEL_MACHINE_KEY_JSON key).
+  # It is ORG_OWNER, which cannot delete apps here; the stack makes it
+  # PROJECT_OWNER of this project so approved deletes can apply.
+  zitadel-apps-relay:deployUserId: "379063537265279324"
   # Comma-separated Zitadel user ids of invited people. Each user must already
   # exist in the same org as the project (orgId above), and must not also be in
   # grantUserIds. Empty = nobody invited.

@@ -131,6 +131,13 @@ that deletes or replaces anything is refused unless a commit in the push names
 the resource on an `Allow-destroy: <urn>` line. A manual run approves nothing,
 so a delete can only apply from a reviewed, merged commit.
 
+**Deletes need project ownership.** CI's machine user (`zitadel-apps-deploy`,
+`deployUserId`) is `ORG_OWNER`, which in this Zitadel can create and change apps
+but not delete them: `project.app.delete` is only in `PROJECT_OWNER` and
+`IAM_OWNER`. The stack makes that user `PROJECT_OWNER` of this project (resource
+`deploy-owner`). Without it, an approved delete fails with `PermissionDenied`
+(`AUTH-3jknH`), which is what the first apply of PR #5621 hit.
+
 Never run the `:import` target here. The provider plans a replacement, which
 deletes the live client.
 

@@ -350,3 +350,22 @@ func TestAppsClientIsPublicWithRoleAssertion(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveDeployUserID(t *testing.T) {
+	if got, err := resolveDeployUserID(" 379063537265279324 "); err != nil || got != "379063537265279324" {
+		t.Errorf("got %q %v", got, err)
+	}
+	for _, bad := range []string{"", " ", "zitadel-apps-deploy", "3790635372652793x4", "1,2"} {
+		if _, err := resolveDeployUserID(bad); err == nil {
+			t.Errorf("%q: want refusal, got none", bad)
+		}
+	}
+}
+
+// The deploy user needs project.app.delete, which ORG_OWNER lacks here. Pin
+// the role so a "tidier" IAM_OWNER-style change, or dropping it, is a choice.
+func TestDeployMemberIsProjectOwnerOnly(t *testing.T) {
+	if got := deployMemberRoles(); !reflect.DeepEqual(got, []string{"PROJECT_OWNER"}) {
+		t.Errorf("deploy member roles: got %v, want [PROJECT_OWNER]", got)
+	}
+}
