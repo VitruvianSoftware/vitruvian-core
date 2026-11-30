@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.47.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.0...vitruvian-speaker-v1.47.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** keep a first AI voice download from stopping as idle, and close review gaps ([#5650](https://github.com/VitruvianSoftware/vitruvian-core/issues/5650)) ([d9f6486](https://github.com/VitruvianSoftware/vitruvian-core/commit/d9f6486a12b1d38d38118c1d802cbdfcb7dcbd80))
+
 ## [1.47.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.46.0...vitruvian-speaker-v1.47.0) (2026-11-30)
 
 
