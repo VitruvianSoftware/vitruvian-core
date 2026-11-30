@@ -77,6 +77,19 @@ public struct VitruvianSpeakerProfile: Sendable, Equatable {
     /// beside the settings.
     public var phoneLinkStatusURL: URL { PhoneLinkStatusFile.url(beside: settingsURL, door: door) }
 
+    /// The folder this side keeps its larger private files in, beside the
+    /// sign-ins: the app's support folder
+    /// (`~/Library/Application Support/Vitruvian Speaker`), or the
+    /// extension's data folder.
+    public var dataFolderURL: URL { secretsURL.deletingLastPathComponent() }
+
+    /// Saved AI voices (`AIVoiceStore`), `<data>/ai-voices`.
+    public var aiVoiceLibraryURL: URL { dataFolderURL.appendingPathComponent("ai-voices", isDirectory: true) }
+
+    /// The AI voice's private Python environment and server files
+    /// (`AIVoiceRuntime`), `<data>/ai-voice-runtime`.
+    public var aiVoiceRuntimeURL: URL { dataFolderURL.appendingPathComponent("ai-voice-runtime", isDirectory: true) }
+
     /// Pending announcements queued while snoozed, beside the settings.
     public var snoozeQueueURL: URL {
         settingsURL.deletingLastPathComponent().appendingPathComponent(
