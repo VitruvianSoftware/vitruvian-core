@@ -1451,6 +1451,12 @@ spec:
                     namespaces:
                       names: [relay]
                 relabel_configs:
+                # The relay pod only: the relay-db (CloudNativePG) pods in this
+                # namespace also name a port "metrics", and the cnpg job
+                # already scrapes them.
+                - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+                  regex: 'vitruvian-relay'
+                  action: keep
                 - source_labels: [__meta_kubernetes_pod_container_port_name]
                   regex: 'metrics'
                   action: keep
