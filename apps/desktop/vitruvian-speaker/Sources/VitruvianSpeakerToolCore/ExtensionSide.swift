@@ -522,6 +522,6 @@ extension VitruvianSpeakerTool.Parts {
             holdsLiveLock: holdsLiveLock,
             aiVoices: { AIVoiceStore(profile: profile).list() },
             aiVoiceStatus: { AIVoiceRuntime(profile: profile).status() },
-            prepareAIVoice: { try AIVoiceRuntime(profile: profile).start(model: $0, force: true) })
+            prepareAIVoice: { _ = try AIVoiceRuntime(profile: profile).prepareInBackground(model: $0) })
     }
 }
