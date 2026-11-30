@@ -375,14 +375,16 @@ private struct FakeProbe: PhoneLinkProbing {
         #expect(file.refreshedRead(config: phoneOnly(false), probe: off)?.connected == false)
         #expect(off.asked == 0, "phone output off: nothing is asked")
 
+        // Every probe below answers at once; a long wait keeps a busy machine
+        // from turning "answered late" into "never asked" or "still down".
         let stillDown = CountingProbe(false)
-        #expect(file.refreshedRead(config: phoneOnly(), probe: stillDown)?.connected == false)
+        #expect(file.refreshedRead(config: phoneOnly(), probe: stillDown, wait: 60)?.connected == false)
         let unreachable = CountingProbe(nil)
-        #expect(file.refreshedRead(config: phoneOnly(), probe: unreachable)?.connected == false)
+        #expect(file.refreshedRead(config: phoneOnly(), probe: unreachable, wait: 60)?.connected == false)
         #expect(stillDown.asked == 1 && unreachable.asked == 1)
 
         let back = CountingProbe(true)
-        #expect(file.refreshedRead(config: phoneOnly(), probe: back)?.connected == true)
+        #expect(file.refreshedRead(config: phoneOnly(), probe: back, wait: 60)?.connected == true)
         #expect(file.read()?.connected == true, "the outage is cleared in the file too")
     }
 
@@ -398,7 +400,10 @@ private struct FakeProbe: PhoneLinkProbing {
         engine.phoneLink.recordNotConnected(at: fixedDate)
         guard case .now(let out) = BroadcastCommand.action(
             for: ["--status"], engine: engine, parts: VitruvianSpeakerCommandLine.Parts.app(),
-            systemVoices: { [] }, phoneLinkProbe: FakeProbe(answer: true), calendar: utc) else {
+            systemVoices: { [] }, phoneLinkProbe: FakeProbe(answer: true),
+            // The fake answers at once; the default 3 s only measures how busy
+            // this machine is. A long wait keeps the test about the answer.
+            phoneLinkWait: 60, calendar: utc) else {
             Issue.record("expected .now output for --status")
             return
         }
