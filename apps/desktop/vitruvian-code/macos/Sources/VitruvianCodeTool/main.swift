@@ -138,7 +138,9 @@ let codeTool = VitruvianCodeTool(parts: .init(
         panel.allowsMultipleSelection = false
         return panel.runModal() == .OK ? panel.url?.path : nil
     },
-    playDone: { NSSound(named: "Tink")?.play() }))
+    playDone: { NSSound(named: "Tink")?.play() },
+    // The same list, installer and folder as the standalone app's registry picker.
+    registry: ACPRegistryAgentList(installer: engine.makeRegistryInstaller())))
 
 let tool = kit.tool
 /// Opens `id` without holding the app's answer for a busy main thread (a

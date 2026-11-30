@@ -36,7 +36,7 @@ A chat reaches its agent through one `AgentConnection` (`AgentConnection.swift`)
 | `ACPAuth.swift` | The agent's sign-in methods, offered on the error card |
 | `AntigravityACP.swift` | agy over ACP (`agy acp`) |
 | `ClaudeSDKConnection.swift` | Starts the bundled Node and Claude helper against the user's `claude` |
-| `ACPRegistry.swift`, `ACPRegistryAgentList.swift`, `ACPRegistryConnection.swift` | The public ACP registry: install, update, remove, and a chat with an installed agent |
+| `ACPRegistry.swift`, `ACPRegistryAgentList.swift`, `ACPRegistryConnection.swift` | The public ACP registry: install, update, remove, and a chat with an installed agent. Both settings pages (the app's picker and the tool's Agents section) save through `VitruvianCodeEngine.addRegistryAgent` / `updateRegistryAgent` / `removeRegistryAgent` |
 | `RegistryAgents/` | Per-agent handling, such as the Claude ACP adapter's subagents |
 
 Tests replay recorded sessions from `../../../testdata/acp/` and the helper's `../../claude-helper/protocol/examples/`.

@@ -110,11 +110,7 @@ struct RegistryAgentPicker: View {
         switch status {
         case .available:
             Button("Add") {
-                Task {
-                    if let provider = await list.add(agent, existing: savedProviders) {
-                        configManager.providers.append(CLIProvider(provider))
-                    }
-                }
+                Task { await configManager.addRegistryAgent(agent, with: list) }
             }
             .controlSize(.small)
         case .installing:
@@ -123,13 +119,7 @@ struct RegistryAgentPicker: View {
             Text("Added").font(.caption).foregroundStyle(.secondary)
         case .updateAvailable(_, let latest):
             Button("Update to \(latest)") {
-                Task {
-                    let saved = savedProviders
-                    guard let current = saved.first(where: { $0.registryAgent?.agentID == agent.id }),
-                          let moved = await list.update(current, to: agent, others: saved),
-                          let index = configManager.providers.firstIndex(where: { $0.id == moved.id }) else { return }
-                    configManager.providers[index] = CLIProvider(moved)
-                }
+                Task { await configManager.updateRegistryAgent(agent, with: list) }
             }
             .controlSize(.small)
         case .needsRunner(let runner):

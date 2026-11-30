@@ -131,15 +131,21 @@ public final class VitruvianCodeTool {
         public var chooseFolder: () -> String?
         /// Plays the "done" sound.
         public var playDone: () -> Void
+        /// The ACP registry's agents, which the settings page adds and
+        /// removes: the same list the standalone app's picker uses. Nil
+        /// leaves the Agents section off the page.
+        public var registry: ACPRegistryAgentList?
 
         public init(link: ToolLink, settings: ToolSettings, engine: ToolEngine, window: QuickPromptWindow,
-                    chooseFolder: @escaping () -> String? = { nil }, playDone: @escaping () -> Void = {}) {
+                    chooseFolder: @escaping () -> String? = { nil }, playDone: @escaping () -> Void = {},
+                    registry: ACPRegistryAgentList? = nil) {
             self.link = link
             self.settings = settings
             self.engine = engine
             self.window = window
             self.chooseFolder = chooseFolder
             self.playDone = playDone
+            self.registry = registry
         }
     }
 
@@ -151,6 +157,12 @@ public final class VitruvianCodeTool {
     public private(set) var draft = VitruvianCodeConfiguration()
     private var watching: Set<AnyCancellable> = []
     private var started = false
+    /// The Agents section's search and the agent picked in it.
+    public private(set) var agentSearch = ""
+    public private(set) var selectedAgent: String?
+    /// The registry work under way (reading the list, or an add, update or
+    /// remove), for a test to wait on.
+    public private(set) var agentWork: Task<Void, Never>?
 
     public init(parts: Parts) {
         self.parts = parts
@@ -158,6 +170,10 @@ public final class VitruvianCodeTool {
         parts.settings.preferenceChanged = { [weak self] key, value in self?.parts.link.setValue(value, for: key) }
         parts.settings.onApproval = { [weak self] notice in self?.turnNeedsApproval(notice) }
         parts.settings.onFinished = { [weak self] notice, visible in self?.turnFinished(notice, isChatVisible: visible) }
+        // The list says when it loads, installs or fails: the page follows.
+        parts.registry?.objectWillChange.receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.refreshSettingsPanel() }
+            .store(in: &watching)
     }
 
     // MARK: - The app's messages
@@ -304,7 +320,32 @@ public final class VitruvianCodeTool {
         openPanels.insert(Self.settingsPanel)
         parts.engine.startPolling()
         draft = parts.engine.configuration
+        if let list = parts.registry, list.agents.isEmpty, !list.isLoading { loadAgents(list) }
         return settingsTree()
+    }
+
+    private func loadAgents(_ list: ACPRegistryAgentList) {
+        agentWork = Task { [weak self] in
+            await list.load()
+            self?.refreshSettingsPanel()
+        }
+    }
+
+    /// Runs one add, update or remove, then shows the page as it ends.
+    private func agentAction(_ work: @escaping @MainActor (ACPRegistryAgentList) async -> Void) {
+        guard let list = parts.registry else { return }
+        let previous = agentWork
+        agentWork = Task { [weak self] in
+            await previous?.value
+            await work(list)
+            self?.refreshSettingsPanel()
+        }
+    }
+
+    /// The picked agent as the registry lists it now.
+    private var pickedAgent: ACPRegistry.Agent? {
+        guard let id = selectedAgent else { return nil }
+        return parts.registry?.agents.first { $0.id == id }
     }
 
     public func settingsEvent(_ event: PanelEvent) -> PanelAnswer {
@@ -335,6 +376,27 @@ public final class VitruvianCodeTool {
         case Pages.Block.save?:
             guard draft != parts.engine.configuration else { return .keep }
             if parts.engine.save(draft) { draft = parts.engine.configuration }
+        case Pages.Block.agentSearch?:
+            guard let text = event.text, text != agentSearch else { return .keep }
+            agentSearch = text
+        case Pages.Block.agents?:
+            guard let id = event.row else { return .keep }
+            selectedAgent = id
+        case Pages.Block.reloadAgents?:
+            guard let list = parts.registry else { return .keep }
+            loadAgents(list)
+        case Pages.Block.addAgent?:
+            guard let agent = pickedAgent else { return .keep }
+            let engine = parts.engine
+            agentAction { list in _ = await engine.addRegistryAgent(agent, with: list) }
+        case Pages.Block.updateAgent?:
+            guard let agent = pickedAgent else { return .keep }
+            let engine = parts.engine
+            agentAction { list in _ = await engine.updateRegistryAgent(agent, with: list) }
+        case Pages.Block.removeAgent?:
+            guard let agent = pickedAgent else { return .keep }
+            let engine = parts.engine
+            agentAction { list in await engine.removeRegistryAgent(agent.id, with: list) }
         default:
             return .keep
         }
@@ -374,7 +436,27 @@ public final class VitruvianCodeTool {
     private func settingsTree() -> UITree {
         Pages.settings(status(), draft: draft, saved: parts.engine.configuration,
                        logLines: parts.engine.logLines, language: language,
-                       supportsChoice: parts.link.supports(.choice), supportsSections: parts.link.supports(.sections))
+                       supportsChoice: parts.link.supports(.choice), supportsSections: parts.link.supports(.sections),
+                       agents: registryAgents())
+    }
+
+    /// The Agents section as the shared list and the saved providers say now.
+    public func registryAgents() -> Pages.RegistryAgents? {
+        guard let list = parts.registry else { return nil }
+        let providers = parts.engine.providers
+        return Pages.RegistryAgents(
+            rows: list.agents.map { agent in
+                Pages.RegistryAgents.Row(id: agent.id, name: agent.name, version: agent.version,
+                                         description: agent.description,
+                                         status: list.status(of: agent, providers: providers),
+                                         error: list.errors[agent.id])
+            },
+            isLoading: list.isLoading, loadError: list.loadError, search: agentSearch, selected: selectedAgent)
+    }
+
+    private func refreshSettingsPanel() {
+        guard openPanels.contains(Self.settingsPanel) else { return }
+        parts.link.render(panel: Self.settingsPanel, settingsTree())
     }
 
     /// What the pages show, read off the engine now.

@@ -609,6 +609,51 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
         }
     }
 
+    // MARK: ACP registry agents
+
+    // Every settings page adds, updates and removes registry agents through
+    // these, so the standalone's picker and the tool's page save the same
+    // provider the same way (T3 Code has one add-agent flow for all its
+    // clients). `list` installs and uninstalls; these save the result.
+
+    /// Installs `agent` through `list` and saves the provider that runs it
+    /// with the host's own. Nil when the install failed: `list.errors` says why.
+    public func addRegistryAgent(_ agent: ACPRegistry.Agent, with list: ACPRegistryAgentList) async -> VitruvianCodeCLIProvider? {
+        guard let provider = await list.add(agent, existing: providers) else { return nil }
+        host.savedProviders = host.savedProviders + [provider]
+        providersChanged()
+        return provider
+    }
+
+    /// Moves the provider that runs `agent` to the version `agent` lists,
+    /// keeping its id. Nil when no provider runs it or the install failed.
+    /// That includes the built-in Claude Code on Claude ACP, which keeps the
+    /// adapter's version (`claude-acp`) on itself.
+    public func updateRegistryAgent(_ agent: ACPRegistry.Agent, with list: ACPRegistryAgentList) async -> VitruvianCodeCLIProvider? {
+        let saved = providers
+        guard let current = saved.first(where: { $0.registryAgent?.agentID == agent.id }),
+              let moved = await list.update(current, to: agent, others: saved) else { return nil }
+        let stored = host.savedProviders
+        host.savedProviders = stored.contains { $0.id == moved.id }
+            ? stored.map { $0.id == moved.id ? moved : $0 }
+            : stored + [moved]
+        providersChanged()
+        return moved
+    }
+
+    /// Takes every provider of the user's that runs the registry agent
+    /// `agentID` out of the saved list, then removes the installed copies no
+    /// provider runs any more. A chat on one of them falls back to Antigravity.
+    public func removeRegistryAgent(_ agentID: String, with list: ACPRegistryAgentList) async {
+        let removed = host.savedProviders.filter { !$0.isBuiltIn && $0.registryAgent?.agentID == agentID }
+        guard !removed.isEmpty else { return }
+        let ids = Set(removed.map(\.id))
+        host.savedProviders = host.savedProviders.filter { !ids.contains($0.id) }
+        providersChanged()
+        let remaining = providers
+        for provider in removed { await list.removed(provider, remaining: remaining) }
+    }
+
     private func syncAvailableModels() {
         let route = configuration.activeProvider.route
         availableModels = discoveredModelsByRoute[route] ?? VitruvianCodeSupport.defaultModels(for: route)
