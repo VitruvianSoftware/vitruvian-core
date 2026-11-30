@@ -1012,6 +1012,46 @@ final class ChatSlackTests: XCTestCase {
         XCTAssertEqual(tool.setupNotice, "Gemini API key cleared")
     }
 
+    /// The AI voice, as the app's Settings shows it: the engine, the voice
+    /// (stock, then saved), its status, Prepare now and the hint.
+    func testSpeakersOffersTheAIVoiceItsStatusAndPrepareNow() throws {
+        try XCTSkipUnless(AIVoicePlatform.isSupported, "the AI voice is offered on Apple silicon only")
+        var config = saved
+        config.effectiveSpeakLocal = true
+        store.config = config
+        var prepared: [AIVoiceModel] = []
+        let narrator = AIVoiceEntry(id: "narrator-0551", name: "Narrator", transcript: "Good evening.", source: .designed, created: Date())
+        link.features = []
+        let tool = VitruvianSpeakerTool(parts: .init(
+            link: link, store: store, driver: driver, later: { $0() }, account: account, chat: chat,
+            historyURL: VitruvianSpeakerToolTests.noHistory,
+            aiVoices: { [narrator] },
+            aiVoiceStatus: { AIVoiceStatus(phase: .preparing, detail: "Loading the voice model") },
+            prepareAIVoice: { prepared.append($0) }))
+        _ = tool.settingsPage()
+        var tree = event(tool, Pages.Block.section, .tap, .string(Pages.Section.speakers.rawValue))
+        guard case .list(let engines)? = content(tree, Pages.Block.localEngine) else { return XCTFail("no engine picker") }
+        XCTAssertEqual(engines.rows.map { $0.title.text(for: "en") }, ["Apple (System)", "Gemini TTS", "AI voice (on this Mac)"])
+        XCTAssertNil(content(tree, Pages.Block.aiVoice))
+
+        tree = event(tool, Pages.Block.localEngine, .change, .string("ai"))
+        XCTAssertEqual(saved.effectiveLocalEngine, .ai)
+        XCTAssertFalse(ids(tree).contains(Pages.Block.homeCastVoice), "only Gemini casts")
+        let at = try XCTUnwrap(ids(tree).firstIndex(of: Pages.Block.localEngine))
+        XCTAssertEqual(Array(ids(tree)[(at + 1)..<(at + 3)]), [Pages.Block.aiVoice, Pages.Block.prepareAIVoice])
+        guard case .list(let voices)? = content(tree, Pages.Block.aiVoice) else { return XCTFail("no AI voice picker") }
+        XCTAssertEqual(voices.rows.map { $0.title.text(for: "en") },
+                       ["Aiden · Sunny American man", "Ryan · Lively man", "Serena · Warm, gentle woman", "Narrator (designed)"])
+        XCTAssertTrue(texts(tree).contains("Status: Preparing… Loading the voice model"))
+        XCTAssertTrue(texts(tree).contains(SettingsCatalog.aiVoiceHelp))
+        XCTAssertTrue(texts(tree).contains("Fallback Mac voice"), "the Mac voice speaks until the AI voice is ready")
+
+        event(tool, Pages.Block.aiVoice, .change, .string("narrator-0551"))
+        XCTAssertEqual(saved.effectiveAIVoice, "narrator-0551")
+        _ = tool.settingsEvent(PanelEvent(block: Pages.Block.prepareAIVoice, kind: .tap))
+        XCTAssertEqual(prepared, [.clone], "a saved voice needs the model that copies voices")
+    }
+
     func testSpeakersOffersTheGeminiVoiceKeyAndAFallbackMacVoice() throws {
         var config = saved
         config.effectiveSpeakLocal = true

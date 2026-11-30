@@ -11,7 +11,7 @@ These JSON files capture the single rulebook for Vitruvian Speaker's settings ca
 
 ## Files
 
-- `choices.json` — Every choice setting's key, label, default value, and `(value, label)` options (speech length, announcement style, style model, voice engine, Gemini voices including cloned and custom active voice, chat announce mode, and Google Chat source).
+- `choices.json` — Every choice setting's key, label, default value, and `(value, label)` options (speech length, announcement style, style model, voice engine including the AI voice, the AI voice's stock voices, Gemini voices including cloned and custom active voice, chat announce mode, and Google Chat source).
 - `limits.json` — Numeric limits, steps, defaults, and clamping cases for speaker volume, announcement volume, media pause margin, and chat poll interval.
 - `visibility.json` — `SpeakerConfig` visibility flags (`showsHomeControls`, `showsHomeCastVoice`, `showsVoiceEngine`, `usesVoiceEngine`, `geminiSpeaks`, `showsGeminiVoice`, `showsAnnouncementStyle`, `showsStyleGeminiKey`) and `SettingsCatalog` entry visibility across configurations.
 - `quiet_hours.json` — `HH:mm` parsing, same-day and overnight window evaluation, and the 48 half-hour picker options with off-grid saved times kept first.

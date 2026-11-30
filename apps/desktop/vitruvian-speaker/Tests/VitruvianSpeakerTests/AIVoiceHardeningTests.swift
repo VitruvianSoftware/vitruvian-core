@@ -1,0 +1,600 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Darwin
+import Foundation
+import Testing
+@testable import VitruvianSpeakerCore
+
+// The AI voice's hardening (PR #5639 review): failures that stay visible,
+// one model at a time, no replay after audio was heard, a first-audio time
+// limit, the Unix socket, the door, process lifetimes, and the supervisor's
+// decisions. Nothing here starts Python or touches the network; the one
+// socket is a stand-in server in a scratch folder.
+
+private func scratch() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("aiv-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private final class Launches: AIVoiceLaunching, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    func launchSupervisor(arguments: [String]) throws { lock.withLock { _count += 1 } }
+}
+
+/// A server that answers `GET /v1/models` with `loaded`.
+private struct ModelsServer: AIVoiceHTTP {
+    var loaded: [AIVoiceModel]
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let list = loaded.map { ["id": $0.id] }
+        return (try JSONSerialization.data(withJSONObject: ["object": "list", "data": list]), 200)
+    }
+}
+
+private struct NoServer: AIVoiceHTTP {
+    func send(_ request: URLRequest) async throws -> (Data, Int) { throw URLError(.cannotConnectToHost) }
+}
+
+private struct Streamer: AIVoiceStreaming {
+    let make: @Sendable () -> AsyncThrowingStream<Data, Error>
+    func stream(_ request: URLRequest) -> AIVoiceAudioStream { AIVoiceAudioStream(make()) }
+}
+
+/// A clock that only moves when it is slept on, so a wait of minutes
+/// runs at once. `onSleep` is told the sleep's number, from 1.
+final class FakeAIVoiceClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: Date
+    private var count = 0
+    private var hook: (@Sendable (Int) -> Void)?
+
+    init(_ start: Date = Date()) { time = start }
+
+    var now: Date { lock.withLock { time } }
+    var sleeps: Int { lock.withLock { count } }
+    func onSleep(_ hook: @escaping @Sendable (Int) -> Void) { lock.withLock { self.hook = hook } }
+
+    var clock: AIVoiceClock {
+        AIVoiceClock(now: { self.now }, sleep: { seconds in
+            let (n, hook) = self.lock.withLock { () -> (Int, (@Sendable (Int) -> Void)?) in
+                self.time += seconds
+                self.count += 1
+                return (self.count, self.hook)
+            }
+            hook?(n)
+            await Task.yield()
+        })
+    }
+}
+
+/// Waits for `condition`, for as long as `seconds` on a very slow machine:
+/// a check that it happens at all, not of how fast.
+func happens(within seconds: TimeInterval = 60, _ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while !condition() {
+        if Date() > deadline { return false }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return true
+}
+
+private final class Player: PCMStreamPlaying, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _pieces: [Data] = []
+    var pieces: [Data] { lock.withLock { _pieces } }
+    private(set) var stopped = false
+    func enqueue(_ pcm: Data) throws { lock.withLock { _pieces.append(pcm) } }
+    func finish() async throws {}
+    func stop() { stopped = true }
+}
+
+private final class ScriptedAIVoice: AIVoiceSpeaking, @unchecked Sendable {
+    let error: Error
+    init(_ error: Error) { self.error = error }
+    func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws {
+        await started(1)
+        throw error
+    }
+}
+
+/// A runtime whose supervisor looks alive (this test holds its lock) with
+/// `loaded` in its server.
+private func liveRuntime(_ root: URL, loaded: [AIVoiceModel]) throws -> (AIVoiceRuntime, LiveLock) {
+    let layout = AIVoiceLayout(root: root)
+    let held = try LiveLock.hold(at: layout.supervisorLock)
+    let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: getpid(), started: Date())
+    try AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile)
+    let runtime = AIVoiceRuntime(layout: layout, supported: true, http: ModelsServer(loaded: loaded),
+                                 launcher: Launches(), home: root, environment: [:])
+    return (runtime, held)
+}
+
+private func announcerConfig() -> SpeakerConfig {
+    var c = SpeakerConfig()
+    c.speakHome = false
+    c.speakLocal = true
+    c.pauseMedia = false
+    c.localEngine = .ai
+    return c
+}
+
+// MARK: - The supervisor's decisions
+
+@Suite struct AIVoiceSupervisorCoreTests {
+    let start = Date(timeIntervalSince1970: 2_000_000)
+
+    func core(door: VitruvianSpeakerProfile.Door = .app) -> AIVoiceSupervisorCore {
+        AIVoiceSupervisorCore(policy: AIVoiceIdlePolicy(), door: door, started: start)
+    }
+
+    @Test func itLoadsTheWantedModelOnce() {
+        var c = core()
+        #expect(c.tick(.init(now: start, wanted: .stock)) == [.warm(.stock, unload: [])])
+        #expect(c.tick(.init(now: start, wanted: .stock)).isEmpty, "already loading")
+        c.warmed(.stock)
+        #expect(c.tick(.init(now: start, wanted: .stock)).isEmpty, "already loaded")
+    }
+
+    @Test func aFailedLoadStopsWithItsReasonAsAFailure() {
+        var c = core()
+        _ = c.tick(.init(now: start, wanted: .stock))
+        let action = c.warmFailed(.stock, reason: "offline")
+        #expect(action == .stop(reason: "loading the voice model failed: offline", failed: true))
+        #expect(c.stopped == action)
+        #expect(c.tick(.init(now: start, wanted: .stock, stopRequested: "asked")).isEmpty, "the failure is not replaced")
+    }
+
+    @Test func atMostOneModelIsLoadedAndSwitchingBackLoadsItAgain() {
+        var c = core()
+        _ = c.tick(.init(now: start, wanted: .design))
+        c.warmed(.design)
+        // After designing: the model that speaks saved voices replaces it.
+        #expect(c.tick(.init(now: start, wanted: .clone)) == [.warm(.clone, unload: [.design])])
+        c.unloaded(.design)
+        #expect(c.loaded.isEmpty, "an unloaded model is no longer counted")
+        c.warmed(.clone)
+        #expect(c.loaded == [.clone])
+        // A second design loads the design model again: it is not still
+        // counted as loaded after it was unloaded.
+        #expect(c.tick(.init(now: start, wanted: .design)) == [.warm(.design, unload: [.clone])])
+        c.unloaded(.clone)
+        c.warmed(.design)
+        #expect(c.loaded == [.design])
+    }
+
+    @Test func itStopsWhenIdleWhenItsAppQuitsOrItsServerDies() {
+        var idle = core()
+        #expect(idle.tick(.init(now: start.addingTimeInterval(20 * 60), wanted: .stock))
+                == [.stop(reason: "not used for 20 minutes", failed: false)])
+        var used = core()
+        #expect(used.tick(.init(now: start.addingTimeInterval(20 * 60), lastUsed: start.addingTimeInterval(60), wanted: .stock))
+                == [.warm(.stock, unload: [])])
+        var owner = core()
+        #expect(owner.tick(.init(now: start, ownerAlive: false, wanted: .stock))
+                == [.stop(reason: "the app that started it quit", failed: false)])
+        var dead = core()
+        #expect(dead.tick(.init(now: start, pythonRunning: false, wanted: .stock))
+                == [.stop(reason: "the speech server stopped unexpectedly", failed: true)])
+        var asked = core()
+        #expect(asked.tick(.init(now: start, wanted: .stock, stopRequested: "asked to stop"))
+                == [.stop(reason: "asked to stop", failed: false)])
+    }
+
+    @Test func itStopsWhenTheOtherSideIsChosen() {
+        var app = core(door: .app)
+        #expect(app.tick(.init(now: start, chosen: .extension, wanted: .stock))
+                == [.stop(reason: "the other Vitruvian Speaker is the one in use", failed: false)])
+        var mine = core(door: .app)
+        #expect(mine.tick(.init(now: start, chosen: .app, wanted: .stock)) == [.warm(.stock, unload: [])])
+        var nobody = core(door: .extension)
+        #expect(nobody.tick(.init(now: start, chosen: nil, wanted: .stock)) == [.warm(.stock, unload: [])])
+    }
+}
+
+// MARK: - Waiting on a failure
+
+@Suite struct AIVoiceWaitTests {
+    /// On a clock that moves only when the wait sleeps: the failure
+    /// written after the third look ends the wait at the fourth, not at the
+    /// 30 s limit (600 looks). No real time is measured.
+    @Test func aFreshFailureEndsTheWaitAtOnce() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let held = try LiveLock.hold(at: layout.supervisorLock)
+        defer { held.release() }
+        let fake = FakeAIVoiceClock()
+        fake.onSleep { n in
+            guard n == 3 else { return }
+            let failed = AIVoiceStatus(phase: .failed, detail: "loading the voice model failed: offline", updated: fake.now)
+            try? AIVoiceRuntime.encoder.encode(failed).write(to: layout.statusFile)
+        }
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServer(), launcher: Launches(), home: root,
+                                     environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.notReady("Error: loading the voice model failed: offline")) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 30, poll: 0.05)
+        }
+        #expect(fake.sleeps == 3, "it ended at the failure")
+    }
+
+    @Test func aStaleFailureOnlyStartsANewAttempt() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let fake = FakeAIVoiceClock()
+        let old = AIVoiceStatus(phase: .failed, detail: "offline", updated: fake.now.addingTimeInterval(-3600))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try AIVoiceRuntime.encoder.encode(old).write(to: layout.statusFile)
+        let launches = Launches()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServer(), launcher: launches, home: root,
+                                     environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.timedOut) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 30, poll: 1)
+        }
+        #expect(launches.count >= 2, "a supervisor was started, and started again when none came up")
+        #expect(AIVoiceRuntime.isFreshFailure(old, since: Date()) == false)
+        #expect(AIVoiceRuntime.isFreshFailure(AIVoiceStatus(phase: .failed), since: Date().addingTimeInterval(-5)))
+    }
+}
+
+// MARK: - Speaking
+
+@Suite struct AIVoiceSpeakingRulesTests {
+    /// A stream that never sends audio ends with the first-audio error,
+    /// not the whole speech time limit's `.timedOut`. The clock's sleeps
+    /// return at once, so nothing here waits in real time.
+    @Test func noFirstAudioInTimeGivesUpQuickly() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+        defer { held.release() }
+        let fake = FakeAIVoiceClock()
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+            streamer: Streamer { AsyncThrowingStream { _ in } }, makePlayer: { Player() },
+            firstAudioTimeout: 0.3, clock: fake.clock, log: { _ in })
+        await #expect(throws: AIVoiceError.firstAudioTimedOut(0.3)) {
+            try await speaker.speak("Hello there.", voiceID: "aiden") { _ in }
+        }
+        #expect(fake.sleeps == 1, "it gave up after the first-audio wait alone")
+    }
+
+    @Test func aFailureAfterAudioWasHeardIsAnInterruption() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+        defer { held.release() }
+        let player = Player()
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+            streamer: Streamer {
+                AsyncThrowingStream { c in
+                    c.yield(Data(count: 9_600))
+                    c.finish(throwing: AIVoiceError.server("gone"))
+                }
+            }, makePlayer: { player }, log: { _ in })
+        await #expect(throws: AIVoiceError.interrupted("The AI voice server failed: gone")) {
+            try await speaker.speak("Hello there.", voiceID: "aiden") { _ in }
+        }
+        #expect(player.stopped)
+    }
+
+    @Test func playbackWaitsForAShortPrebuffer() async throws {
+        let player = Player()
+        let started = EventLog()
+        try await AIVoiceSpeaker.play(
+            AIVoiceAudioStream(AsyncThrowingStream { c in
+                for _ in 0..<4 { c.yield(Data(count: 4_800)) }
+                c.finish()
+            }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in })
+        #expect(player.pieces.first?.count ?? 0 >= AIVoiceSpeaker.prebufferBytes, "the first piece holds the prebuffer")
+        #expect(player.pieces.reduce(0) { $0 + $1.count } == 19_200)
+        #expect(started.events == ["started"])
+        #expect(AIVoiceSpeaker.prebufferBytes == 7_200, "0.15 s of 24 kHz 16-bit mono")
+    }
+
+    @Test func theAnnouncerDoesNotReplayAnInterruptedAnnouncement() async {
+        let log = EventLog(), messages = EventLog()
+        let local = FakeLocal(log: log)
+        let announcer = Announcer(home: FakeHome(log: log), local: local, media: FakeMedia(log: log),
+                                  ai: ScriptedAIVoice(AIVoiceError.interrupted("gone")), aiSupported: true,
+                                  log: { messages.add($0) })
+        let outcome = await announcer.announce("Hello there.", config: announcerConfig(), force: true)
+        #expect(outcome == .announced(home: .off, local: .spoken, phone: .off))
+        #expect(!log.has("local:start"), "the Mac voice does not say it all again")
+        #expect(messages.events.contains { $0.contains("not repeating it") })
+    }
+
+    @Test func aCancelledAnnouncementSaysNothingMore() async {
+        let log = EventLog(), messages = EventLog()
+        let local = FakeLocal(log: log)
+        let announcer = Announcer(home: FakeHome(log: log), local: local, media: FakeMedia(log: log),
+                                  ai: ScriptedAIVoice(CancellationError()), aiSupported: true,
+                                  log: { messages.add($0) })
+        let outcome = await announcer.announce("Hello there.", config: announcerConfig(), force: true)
+        #expect(outcome == .announced(home: .off, local: .failed("Cancelled."), phone: .off))
+        #expect(!log.has("local:start"))
+    }
+}
+
+/// Records what is sent, answering the design request with a WAV.
+private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _methods: [String] = []
+    var methods: [String] { lock.withLock { _methods } }
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        lock.withLock { _methods.append(request.httpMethod ?? "GET") }
+        return (AIVoiceClip.wav(int16: Array(repeating: 500, count: 24_000 * 5)), 200)
+    }
+}
+
+@Suite struct AIVoiceDesignTests {
+    /// The design command leaves models to the supervisor: it sends no
+    /// unload of its own (which the supervisor would not know of, so a
+    /// second design would wait for a model never loaded again), and asks
+    /// for the model that speaks saved voices.
+    @Test func designingAsksTheSupervisorRatherThanUnloading() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root.appendingPathComponent("rt"), loaded: [.design])
+        defer { held.release() }
+        let server = DesignServer()
+        let store = AIVoiceStore(root: root.appendingPathComponent("ai-voices"))
+        let out = await AIVoiceCommands.design(name: "Narrator", description: "deep", runtime: runtime, store: store,
+                                               http: server, progress: { _ in })
+        #expect(out.exitCode == 0, "\(out.stderr)")
+        #expect(server.methods == ["POST"])
+        #expect(try String(contentsOf: runtime.layout.wantedModelFile, encoding: .utf8) == AIVoiceModel.clone.id)
+        #expect(store.list().count == 1)
+    }
+}
+
+// MARK: - The socket
+
+@Suite struct AIVoiceSocketTests {
+    @Test func responsesAreReadChunkedByLengthOrToTheClose() throws {
+        var chunked = AIVoiceHTTPParser()
+        var body = Data()
+        for part in ["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nab", "cd\r\n3;x=1\r\nefg\r\n0\r\n\r\n"] {
+            body += try chunked.feed(Data(part.utf8)).reduce(Data(), +)
+        }
+        #expect(chunked.status == 200)
+        #expect(chunked.isComplete)
+        #expect(String(decoding: body, as: UTF8.self) == "abcdefg")
+
+        var sized = AIVoiceHTTPParser()
+        let pieces = try sized.feed(Data("HTTP/1.1 404 Not Found\r\nContent-Length: 5\r\n\r\nnope!extra".utf8))
+        #expect(sized.status == 404)
+        #expect(pieces.reduce(Data(), +) == Data("nope!".utf8))
+        #expect(sized.isComplete)
+
+        var closing = AIVoiceHTTPParser()
+        _ = try closing.feed(Data("HTTP/1.1 200 OK\r\n\r\nab".utf8))
+        #expect(try closing.finish() == [])
+
+        var cut = AIVoiceHTTPParser()
+        _ = try cut.feed(Data("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc".utf8))
+        #expect(throws: AIVoiceHTTPParser.ParseError.truncated) { try cut.finish() }
+        var junk = AIVoiceHTTPParser()
+        #expect(throws: AIVoiceHTTPParser.ParseError.self) { try junk.feed(Data("SSH-2.0\r\n\r\n".utf8)) }
+    }
+
+    @Test func requestsAreWrittenForOneUseOfTheConnection() throws {
+        var request = URLRequest(url: URL(string: "http://localhost/v1/models?model_name=a%2Fb")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let text = String(decoding: AIVoiceHTTPParser.requestBytes(request), as: UTF8.self)
+        #expect(text == "POST /v1/models?model_name=a%2Fb HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+    }
+
+    /// The client against a stand-in server on a Unix socket in a scratch
+    /// folder: a streamed answer, and an error answer.
+    @Test func theClientTalksHTTPOverTheSocket() async throws {
+        let folder = try scratch()
+        let path = folder.appendingPathComponent("s").path
+        let server = socket(AF_UNIX, SOCK_STREAM, 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in path.utf8.enumerated() { raw[i] = b } }
+        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(server, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        try #require(bound == 0, "bind \(String(cString: strerror(errno)))")
+        listen(server, 4)
+        defer { close(server) }
+        let answers = [
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n\u{1}\u{2}\r\n2\r\n\u{3}\u{4}\r\n0\r\n\r\n",
+            "HTTP/1.1 400 Bad Request\r\nContent-Length: 4\r\n\r\nbad!",
+        ]
+        let requests = EventLog()
+        Thread {
+            for answer in answers {
+                let client = accept(server, nil, nil)
+                guard client >= 0 else { return }
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                let n = read(client, &buffer, buffer.count)
+                if n > 0 { requests.add(String(decoding: buffer[0..<n], as: UTF8.self)) }
+                _ = answer.utf8CString.withUnsafeBufferPointer { write(client, $0.baseAddress, answer.utf8.count) }
+                close(client)
+            }
+        }.start()
+        let http = UnixSocketHTTP(folder: folder, name: "s")
+        var request = URLRequest(url: URL(string: "http://localhost/v1/audio/speech")!, timeoutInterval: 5)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        var audio = Data()
+        for try await piece in http.stream(request) { audio.append(piece) }
+        #expect(audio == Data([1, 2, 3, 4]))
+        #expect(requests.events.first?.hasPrefix("POST /v1/audio/speech HTTP/1.1\r\n") == true)
+        await #expect(throws: AIVoiceError.server("HTTP 400: bad!")) {
+            for try await _ in http.stream(request) {}
+        }
+        // Nothing listening: a clear failure, not a hang.
+        let nobody = UnixSocketHTTP(folder: folder, name: "missing")
+        await #expect(throws: AIVoiceError.self) { _ = try await nobody.send(request) }
+    }
+
+    @Test func aDeepDataFolderIsReachedThroughAShortPrivateLink() throws {
+        let root = try scratch()
+        let deep = root.appendingPathComponent(String(repeating: "deep-folder/", count: 8) + "sock", isDirectory: true)
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        // The test's temporary folder is deep too: the short fallback is used.
+        let shared = URL(fileURLWithPath: "/tmp/aiv-test-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: shared) }
+        let path = try UnixSocketHTTP.socketPath(folder: deep, name: "server.sock", temporary: deep, shared: shared)
+        #expect(path.utf8.count < 104)
+        #expect(path.hasPrefix(shared.path + "/"))
+        #expect(URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath().path
+                == deep.resolvingSymlinksInPath().path)
+        #expect(try FileManager.default.attributesOfItem(atPath: shared.path)[.posixPermissions] as? Int == 0o700)
+        #expect(try UnixSocketHTTP.socketPath(folder: deep, name: "server.sock", temporary: deep, shared: shared) == path,
+                "the link is reused")
+        // A folder someone else could enter is refused.
+        try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: shared.path)
+        #expect(throws: AIVoiceError.self) {
+            try UnixSocketHTTP.socketPath(folder: root.appendingPathComponent(String(repeating: "x", count: 120)),
+                                          name: "server.sock", temporary: deep, shared: shared)
+        }
+        let short = URL(fileURLWithPath: "/tmp/s", isDirectory: true)
+        #expect(try UnixSocketHTTP.socketPath(folder: short, name: "server.sock", temporary: deep, shared: shared) == "/tmp/s/server.sock")
+    }
+
+    @Test func theServerHasNoTCPPortAndOnlyOurAccountCanReachIt() throws {
+        let layout = AIVoiceLayout(root: URL(fileURLWithPath: "/data/rt"))
+        let args = AIVoiceSupervisor.serverArguments(layout: layout, parent: 77)
+        #expect(args.prefix(4) == ["-I", "/data/rt/launcher.py", "/data/rt/sock", "77"])
+        #expect(!args.contains("--port") && !args.contains("--host"))
+        let script = AIVoiceLauncher.script
+        #expect(script.contains(#"uvicorn.run(server.app, uds="server.sock""#))
+        #expect(!script.contains("port="), "no TCP listener")
+        #expect(script.contains("CORSMiddleware"), "the CORS layer is removed")
+        #expect(script.hasPrefix("# Vitruvian Speaker's AI voice server."), "the raw string keeps no stray indent")
+
+        let root = try scratch()
+        let real = AIVoiceLayout(root: root)
+        try FileManager.default.createDirectory(at: real.socketFolder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o755])
+        try Data().write(to: real.socketFolder.appendingPathComponent(AIVoiceLayout.socketName))
+        try AIVoiceSupervisor.prepareSocketFolder(real)
+        let mode = try FileManager.default.attributesOfItem(atPath: real.socketFolder.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+        #expect(!FileManager.default.fileExists(atPath: real.socketFolder.appendingPathComponent(AIVoiceLayout.socketName).path))
+    }
+
+    @Test func onlyThePinnedModelRevisionsAreLoaded() {
+        let args = AIVoiceLauncher.arguments(socketFolder: URL(fileURLWithPath: "/s"), parent: 1)
+        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16=52f4770fd9726457eae3d3b6aa92047a25a10776"))
+        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16=a6eb4f68e4b056f1215157bb696209bc82a6db48"))
+        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16=7d3824abff87e49756bb0f83fb5411de75d160c4"))
+        #expect(AIVoiceLauncher.script.contains("get_model_path(name, revision=revision)"))
+        #expect(AIVoiceLauncher.script.contains("is not a model Vitruvian Speaker uses"))
+    }
+}
+
+// MARK: - Processes
+
+@Suite struct AIVoiceProcessTests {
+    @Test func theServerWatchesItsSupervisor() {
+        #expect(AIVoiceLauncher.script.contains("os.getppid() != parent"))
+        #expect(AIVoiceLauncher.script.contains("os._exit(0)"))
+    }
+
+    @Test func aStaleServerIsStoppedOnlyWhenItIsOurs() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let stand = Process()
+        stand.executableURL = URL(fileURLWithPath: "/bin/sh")
+        stand.arguments = ["-c", "sleep 30; true", layout.launcherFile.path, layout.socketFolder.path]
+        try stand.run()
+        defer { stand.terminate() }
+        try await Task.sleep(for: .milliseconds(100))
+        let args = AIVoiceSupervisor.processArguments(stand.processIdentifier)
+        #expect(AIVoiceSupervisor.isOurServer(arguments: args, layout: layout))
+        #expect(!AIVoiceSupervisor.isOurServer(arguments: args, layout: AIVoiceLayout(root: root.appendingPathComponent("other"))))
+        // This test process is a Python-free stranger at a "reused" id.
+        #expect(!AIVoiceSupervisor.isOurServer(arguments: AIVoiceSupervisor.processArguments(getpid()), layout: layout))
+        #expect(!AIVoiceSupervisor.isOurServer(arguments: nil, layout: layout))
+    }
+
+    @Test func anExitOnTheTimeLimitPathStopsTheServer() async throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["30"]
+        try child.run()
+        AIVoiceSupervisor.rememberChild(child.processIdentifier)
+        AIVoiceSupervisor.exitCleanup()
+        #expect(await happens { !child.isRunning })
+    }
+
+    @Test func aLaunchedSupervisorIsReapedWithoutAWaitingThread() async throws {
+        let exited = EventLog()
+        let pid = try SupervisorLauncher.spawn(program: "/usr/bin/true", arguments: []) { exited.add("exit") }
+        #expect(await happens { exited.has("exit") })
+        #expect(exited.events == ["exit"])
+        #expect(kill(pid, 0) == -1 && errno == ESRCH, "reaped: no zombie is left")
+    }
+
+    @Test func twoLooksAtTheLockAtOnceDoNotSeeAHolder() throws {
+        let root = try scratch()
+        let url = root.appendingPathComponent("supervisor.lock")
+        FileManager.default.createFile(atPath: url.path, contents: Data())
+        // Another process looking at the same moment.
+        let other = open(url.path, O_RDONLY)
+        defer { close(other) }
+        #expect(flock(other, LOCK_SH | LOCK_NB) == 0)
+        #expect(!LiveLock.isHeld(at: url), "a look is not a holder")
+        flock(other, LOCK_UN)
+        let held = try LiveLock.hold(at: url)
+        #expect(LiveLock.isHeld(at: url))
+        held.release()
+    }
+}
+
+// MARK: - Installing and the download cache
+
+@Suite struct AIVoiceInstallAndCacheTests {
+    @Test func everyPackageComesAsABuiltWheel() throws {
+        let root = try scratch()
+        let installer = AIVoiceInstaller(layout: AIVoiceLayout(root: root), environment: [:], home: root, lock: "x")
+        let install = installer.commands(uv: URL(fileURLWithPath: "/bin/uv"))[1]
+        let at = try #require(install.firstIndex(of: "--only-binary"))
+        #expect(install[at + 1] == ":all:")
+    }
+
+    @Test func theDownloadCacheIsFoundWhereHuggingFaceLooks() {
+        let home = URL(fileURLWithPath: "/Users/x")
+        #expect(AIVoiceRuntime.hubCache(environment: [:], home: home).path == "/Users/x/.cache/huggingface/hub")
+        #expect(AIVoiceRuntime.hubCache(environment: ["XDG_CACHE_HOME": "/c"], home: home).path == "/c/huggingface/hub")
+        #expect(AIVoiceRuntime.hubCache(environment: ["XDG_CACHE_HOME": "/c", "HF_HOME": "/h"], home: home).path == "/h/hub")
+        #expect(AIVoiceRuntime.hubCache(environment: ["HF_HOME": "/h", "HF_HUB_CACHE": "/hub"], home: home).path == "/hub")
+        #expect(AIVoiceRuntime.hubCache(environment: ["HF_HOME": ""], home: home).path == "/Users/x/.cache/huggingface/hub")
+    }
+
+    @Test func aModelInACustomCacheIsFound() throws {
+        let root = try scratch()
+        let snapshot = root.appendingPathComponent("hub/\(AIVoiceModel.clone.cacheFolderName)/snapshots/\(AIVoiceModel.clone.revision)")
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        let runtime = AIVoiceRuntime(layout: AIVoiceLayout(root: root), http: NoServer(), launcher: Launches(),
+                                     home: URL(fileURLWithPath: "/nowhere"), environment: ["HF_HUB_CACHE": root.appendingPathComponent("hub").path])
+        #expect(runtime.modelDownloaded(.clone))
+        #expect(!runtime.modelDownloaded(.stock))
+    }
+}

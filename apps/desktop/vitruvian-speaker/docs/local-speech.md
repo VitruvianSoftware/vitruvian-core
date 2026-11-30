@@ -20,7 +20,8 @@ Vitruvian Speaker can speak an announcement on the Mac it runs on, in a natural 
 | `phone_pause_media` | bool | `false` | Pause media playing on the phone during a phone announcement. |
 | `phone_headphones_only` | bool | `false` | Only speak on the phone when wired or Bluetooth headphones are connected. |
 | `local_voice` | string | `com.apple.ttsbundle.siri_Aaron_en-US_premium` ("Aaron (Enhanced)") | `AVSpeechSynthesisVoice` identifier for the Mac. |
-| `local_engine` | `apple` / `gemini` | `apple` | What speaks on this Mac (and Cast-enabled Home speakers): a system voice, or Gemini's speech model (`gemini-3.8-flash-tts`). |
+| `local_engine` | `apple` / `gemini` / `ai` | `apple` | What speaks on this Mac (and Cast-enabled Home speakers): a system voice, Gemini's speech model (`gemini-3.8-flash-tts`), or the AI voice that runs on this Mac (`ai`, Apple silicon only; it never casts). |
+| `ai_voice` | string | `aiden` | The AI voice: a stock speaker (`aiden`, `ryan`, `serena`) or a saved voice's id from `ai-voices/` in the data folder. A saved voice that is gone speaks in the `local_voice`. |
 | `gemini_voice` | string | `Kore` | The Gemini prebuilt voice name (`Kore`, `Puck`, `Aoede`, `Charon`, `Zephyr`, `Fenrir`, `Leda`, `Orus`), a built-in custom voice (`voice_vaoo7ayczx69` `Freeman`, `voice_o1be80ujj8bb` `James`), or the ID of a custom cloned voice (`voice_…`). |
 | `custom_voices` | array | `[]` | Custom cloned voices (`{id, name, created_at}`), whose audio clips live in `voices/<id>/` alongside `secrets.json`. |
 | `announcement_style` | `verbatim` / `plain` / `briefing` / `casual` / `custom` | `verbatim` | How a coding agent's reply is worded. Anything but `verbatim` has a model say it in a sentence or two. |
@@ -63,6 +64,19 @@ available to apps.
     memory. No key, an error, or no answer within 12 s → the `local_voice` rule above speaks it
     instead, and why is logged. A paused-media hold is kept alive while Gemini answers, then held
     for the audio's exact length.
+10b. `local_engine: ai`: the announcement goes to the local AI voice server, and its audio plays
+    as it streams in. When the server is not ready it is started in the background and the
+    `local_voice` rule speaks this announcement, logging "Preparing the AI voice"; only when it is
+    installed and its model already downloaded does an announcement wait for it, at most 20 s.
+    An error, or no audio within 15 s, falls back the same way. A failure after some audio was
+    heard is logged and not repeated in the Mac voice; a cancelled announcement says nothing more.
+    After the server fails (a model that cannot load, an install that cannot finish), it is not
+    started again for a while: one minute, doubling with each failure in a row up to 30 minutes.
+    Meanwhile announcements speak in the Mac voice at once; `--ai-voice-prepare`, Prepare now
+    and `--ai-voice-design` start it straight away. One model is loaded at a time; a design or
+    prepare that is waiting, and a speech in progress, keep their model loaded until they are
+    done, so requests for different models that arrive together are each served in turn.
+    On a Mac without Apple silicon it is never tried.
 11. `phone_voice_engine`: defaults to `phone`, which sends only the text to the phone so Android's
     own `TextToSpeech` speaks it — no Gemini audio is generated for the phone (and Gemini is
     skipped completely unless Home Cast or this Mac needs Gemini audio). Choosing `gemini` sends

@@ -206,6 +206,10 @@ public struct Announcer: Sendable {
     let media: MediaPausing
     /// Speaks on this Mac when `local_engine` is Gemini.
     let gemini: GeminiSpeaking
+    /// Speaks on this Mac when `local_engine` is the AI voice.
+    let ai: AIVoiceSpeaking
+    /// Whether this Mac can run the AI voice (`AIVoicePlatform`).
+    let aiSupported: Bool
     /// Words a coding agent's reply in `announcement_style`.
     let stylist: AnnouncementStyling
     /// The saved Gemini API key, read at each announcement.
@@ -227,6 +231,8 @@ public struct Announcer: Sendable {
         cast: CastSpeaking = CastSpeaker.shared,
         media: MediaPausing = SharedMediaPause(),
         gemini: GeminiSpeaking = GeminiSpeaker(cache: .shared),
+        ai: AIVoiceSpeaking = AIVoiceSpeaker(profile: .app()),
+        aiSupported: Bool = AIVoicePlatform.isSupported,
         stylist: AnnouncementStyling? = nil,
         geminiKey: @escaping @Sendable () -> String? = { SecretStore.shared.load().geminiApiKey },
         speechLockURL: URL? = nil,
@@ -240,6 +246,8 @@ public struct Announcer: Sendable {
         self.cast = cast
         self.media = media
         self.gemini = gemini
+        self.ai = ai
+        self.aiSupported = aiSupported
         self.stylist = stylist ?? AnnouncementStylist(geminiKey: geminiKey)
         self.geminiKey = geminiKey
         self.speechLockURL = speechLockURL
@@ -521,6 +529,13 @@ public struct Announcer: Sendable {
     /// alive a second at a time, and once the audio's length is known it
     /// is held for exactly that.
     private func speakHere(_ spoken: String, config: SpeakerConfig, hold: (id: String, extra: Double)?) async -> OutputStatus {
+        if config.effectiveLocalEngine == .ai {
+            switch await speakAIVoice(spoken, config: config, hold: hold) {
+            case .spoken: return .spoken
+            case .cancelled: return .failed("Cancelled.")
+            case .useMacVoice: return await speakMacVoice(spoken, config: config)
+            }
+        }
         if config.effectiveLocalEngine == .gemini {
             let key = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if key.isEmpty {
@@ -549,6 +564,60 @@ public struct Announcer: Sendable {
             }
         }
         return await speakMacVoice(spoken, config: config)
+    }
+
+    /// What became of an announcement in the AI voice.
+    enum AIVoiceResult: Equatable {
+        case spoken
+        /// Nothing was heard: the Mac voice says it instead.
+        case useMacVoice
+        /// The announcement was cancelled: nothing more is said.
+        case cancelled
+    }
+
+    /// This Mac in the AI voice. The Mac voice says it instead, as this
+    /// says why, on a Mac that cannot run it, while it is being prepared,
+    /// or on any failure before anything was heard. Once some of it was
+    /// heard, a failure is logged and not repeated in the Mac voice: saying
+    /// the whole announcement again is worse than its end cut short. A
+    /// cancellation says nothing more. Like Gemini, the media pause is kept
+    /// alive until the first audio plays.
+    private func speakAIVoice(_ spoken: String, config: SpeakerConfig, hold: (id: String, extra: Double)?) async -> AIVoiceResult {
+        guard aiSupported else {
+            log("AI voice: \(AIVoicePlatform.unsupportedNote)")
+            return .useMacVoice
+        }
+        let media = self.media
+        let keepAlive: Task<Void, Never>? = hold.map { hold in
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if Task.isCancelled { break }
+                    await media.extend(seconds: hold.extra + 2, id: hold.id)
+                }
+            }
+        }
+        defer { keepAlive?.cancel() }
+        do {
+            try await ai.speak(spoken, voiceID: config.effectiveAIVoice) { seconds in
+                keepAlive?.cancel()
+                if let hold { await media.extend(seconds: seconds + hold.extra, id: hold.id) }
+            }
+            return .spoken
+        } catch is CancellationError {
+            log("AI voice: cancelled.")
+            return .cancelled
+        } catch AIVoiceError.interrupted(let why) {
+            log("AI voice stopped partway (\(why)); not repeating it in the Mac voice.")
+            return .spoken
+        } catch AIVoiceError.notReady(let why) {
+            if Task.isCancelled { return .cancelled }
+            log("\(why); speaking in the Mac voice meanwhile.")
+        } catch {
+            if Task.isCancelled { return .cancelled }
+            log("AI voice failed (\(error.localizedDescription)); speaking in the Mac voice.")
+        }
+        return .useMacVoice
     }
 
     private func speakMacVoice(_ spoken: String, config: SpeakerConfig) async -> OutputStatus {

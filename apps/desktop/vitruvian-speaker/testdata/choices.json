@@ -57,7 +57,8 @@
       "default_value": "apple",
       "choices": [
         { "value": "apple", "label": "Apple (System)" },
-        { "value": "gemini", "label": "Gemini TTS" }
+        { "value": "gemini", "label": "Gemini TTS" },
+        { "value": "ai", "label": "AI voice (on this Mac)" }
       ]
     },
     {
@@ -94,6 +95,17 @@
         { "value": "Orus", "label": "Orus · Crisp" },
         { "value": "voice_vaoo7ayczx69", "label": "Freeman · Custom" },
         { "value": "voice_o1be80ujj8bb", "label": "James · Custom" }
+      ]
+    },
+    {
+      "key": "ai_voice",
+      "label": "AI voice",
+      "kind": "choice",
+      "default_value": "aiden",
+      "choices": [
+        { "value": "aiden", "label": "Aiden · Sunny American man" },
+        { "value": "ryan", "label": "Ryan · Lively man" },
+        { "value": "serena", "label": "Serena · Warm, gentle woman" }
       ]
     },
     {

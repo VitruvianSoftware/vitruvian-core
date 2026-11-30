@@ -210,6 +210,8 @@ func runProgram() -> Never {
     let profile = located.profile
     VitruvianSpeakerProfile.useForThisProcess(profile)
     let engine = VitruvianSpeakerEngine(profile: profile)
+    // An AI voice server this tool starts stops when the tool does.
+    AIVoiceRuntime.markLongLivedProcess()
 
     // One long-lived process per side: it puts volumes back and holds
     // paused media for the hook's runs, which ask whether it is alive. A

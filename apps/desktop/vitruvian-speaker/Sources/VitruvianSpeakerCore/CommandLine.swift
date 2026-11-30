@@ -45,6 +45,10 @@ public enum VitruvianSpeakerCommandLine {
         case app(Result<AppCommand, UsageError>)
         /// `--chat-monitor start|stop`.
         case chatMonitor(Result<ChatMonitorAction, UsageError>)
+        /// `--ai-voice-design`, `--ai-voice-clone`, `--ai-voice-list`,
+        /// `--ai-voice-remove`, `--ai-voice-prepare`, and the hidden
+        /// `--ai-voice-serve` (`AIVoiceCommand`).
+        case aiVoice(Result<AIVoiceCommand, UsageError>)
         /// `--say <text>`; with `--no-history`, `records` is false: it speaks
         /// exactly the same but is not added to the history (a replay).
         case say(String, records: Bool = true)
@@ -121,6 +125,9 @@ public enum VitruvianSpeakerCommandLine {
            let parsed = parseAnnounceOptions(arguments.dropFirst(2)) {
             return .announce(arguments[1], parsed.agent, parsed.session)
         }
+        // The AI voice's flags come first on the line, so a description
+        // or transcript that holds another flag's name is never read as it.
+        if let parsed = AIVoiceCommand.parse(arguments) { return .aiVoice(parsed) }
         // `--no-history` belongs to `--say` alone; anywhere else it is a
         // usage error, not a command that falls through to the menu bar app.
         if arguments.contains(noHistoryFlag), !arguments.contains("--say") {
@@ -422,6 +429,34 @@ public enum VitruvianSpeakerCommandLine {
             }
         case .chatMonitor(.success(let action)):
             return .now(chatMonitor(action, profile: profile) { ChatMonitorControlNotice.post($0, name: $1) })
+        case .aiVoice(.failure(let usage)):
+            return .now(usageError(usage))
+        case .aiVoice(.success(let aiCommand)):
+            let runtime = AIVoiceRuntime(profile: profile)
+            let store = AIVoiceStore(profile: profile)
+            let progress: @Sendable (String) -> Void = { FileHandle.standardError.write(Data("\($0)\n".utf8)) }
+            switch aiCommand {
+            case .list:
+                return .now(AIVoiceCommands.list(store: store))
+            case .remove(let id):
+                return .now(AIVoiceCommands.remove(id, store: store))
+            case .clone(let name, let file, let transcript):
+                return headless { AIVoiceCommands.clone(name: name, file: file, transcript: transcript, store: store) }
+            case .design(let name, let description):
+                return headless {
+                    await AIVoiceCommands.design(
+                        name: name, description: description, runtime: runtime, store: store, progress: progress)
+                }
+            case .prepare:
+                return headless {
+                    let voice = await MainActor.run { engine.config.config.effectiveAIVoice }
+                    return await AIVoiceCommands.prepare(voiceID: voice, runtime: runtime, store: store, progress: progress)
+                }
+            case .serve(let options):
+                return headless {
+                    CLIOutput(exitCode: await AIVoiceSupervisor(options: options).run())
+                }
+            }
         case .usage(let usage):
             return .now(usageError(usage))
         case .say(let text, let records):
@@ -533,7 +568,10 @@ public enum VitruvianSpeakerCommandLine {
             return TimeLimit(seconds: 300, timedOut: timedOut)
         case .apply(.success):
             return TimeLimit(seconds: 60, timedOut: VitruvianSpeakerStateContract.timedOutOutput())
-        case .app(.success(.loginItem)), .app(.failure), .chatMonitor, .state, .apply(.failure), .help, .version, .location, .usage:
+        case .aiVoice(.success(let aiCommand)):
+            return aiCommand.timeLimit.map { TimeLimit(seconds: $0, timedOut: timedOut) }
+        case .app(.success(.loginItem)), .app(.failure), .chatMonitor, .state, .apply(.failure), .help, .version, .location, .usage,
+             .aiVoice(.failure):
             return nil
         }
     }
@@ -741,6 +779,11 @@ public enum VitruvianSpeakerCommandLine {
                 || (config.effectiveSpeakPhone && config.effectivePhoneVoiceEngine == .gemini) {
                 timeout += GeminiSpeaker.synthesisTimeout + LocalSpeaker.timeLimit(for: spoken)
             }
+            // The AI voice: a short wait for a server starting from the disk,
+            // its speech, and the Mac voice after it should it fail late.
+            if config.effectiveSpeakLocal && config.effectiveLocalEngine == .ai {
+                timeout += AIVoiceSpeaker.coldStartWait + LocalSpeaker.timeLimit(for: spoken)
+            }
         } else if config.effectiveSpeakHome && config.effectiveHomeCastVoice && config.effectiveLocalEngine == .gemini {
             timeout += GeminiSpeaker.synthesisTimeout
         }
@@ -946,6 +989,7 @@ public enum VitruvianSpeakerCommandLine {
         \(AppCommandParser.usageLines)
           --chat-monitor start|stop
                                start or stop the chat monitor in the running app
+        \(AIVoiceCommand.usageLines)
           --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
           --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
           --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin

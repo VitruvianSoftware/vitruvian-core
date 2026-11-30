@@ -257,7 +257,11 @@ public enum SettingsActions {
         case (.choice, .string(let choice)):
             let allowed = entry.choices.map(\.value)
             let isValidTargetAlias = (key == .defaultTarget && config.targets[choice] != nil)
-            guard isValidTargetAlias || allowed.contains(choice) else {
+            // Saved AI voices live in the data folder, which a catalog built
+            // from the settings alone does not read: any well-formed voice id
+            // is taken, and one that is missing speaks in the Mac voice.
+            let isSavedAIVoiceID = (key == .aiVoice && AIVoiceStore.isValidID(choice))
+            guard isValidTargetAlias || isSavedAIVoiceID || allowed.contains(choice) else {
                 throw Refusal.invalidChoice(key: key.rawValue, value: choice, allowed: allowed)
             }
             applyChoice(key, choice, to: &config)
@@ -407,6 +411,7 @@ public enum SettingsActions {
         case .defaultTarget: return .string(config.defaultTarget)
         case .localEngine: return .string(config.effectiveLocalEngine.rawValue)
         case .geminiVoice: return .string(config.effectiveGeminiVoice)
+        case .aiVoice: return .string(config.effectiveAIVoice)
         case .localVoice: return .string(config.effectiveLocalVoice)
         case .phoneVoiceEngine: return .string(config.effectivePhoneVoiceEngine.rawValue)
         case .googleChatSource: return .string(config.effectiveChatMonitor.googleChatSource.rawValue)
@@ -490,6 +495,8 @@ public enum SettingsActions {
             if let v = PhoneVoiceEngine(rawValue: choice) { config.phoneVoiceEngine = v }
         case .geminiVoice:
             config.geminiVoice = choice
+        case .aiVoice:
+            config.aiVoice = choice
         case .localVoice:
             config.localVoice = choice.isEmpty ? nil : choice
         case .googleChatSource:

@@ -278,6 +278,63 @@ The menu bar shows where announcements go ("Speaking on Lake Office + This Mac")
 The settings, the rules and the phone side are in
 [docs/local-speech.md](docs/local-speech.md).
 
+### The AI voice (on this Mac)
+
+Apple's Mac voices can sound flat. The **AI voice** is a third choice under
+*Voice engine*, next to *Apple* and *Gemini*. It is an open speech model,
+Qwen3-TTS, that runs entirely on this Mac through the Python package
+mlx-audio. Nothing you hear is sent anywhere.
+
+- **Needs a Mac with Apple silicon** (M1 or later) and about **8 GB of free
+  disk**: a private Python environment, plus the voice models at about 3.5 GB
+  each, which go in `~/.cache/huggingface`. On an Intel Mac the choice is not
+  offered; a copied settings file that asks for it speaks in the Apple voice
+  and says why.
+- **The first time takes a few minutes.** Vitruvian Speaker sets up the
+  environment with [uv](https://github.com/astral-sh/uv) from a locked,
+  hash-checked list of packages, then downloads the model. This happens in the
+  background. Until it is ready, announcements are spoken in the Apple voice,
+  so the Mac is never silent. *Prepare now* in Settings (or
+  `VitruvianSpeaker --ai-voice-prepare`) starts it early. Settings shows
+  whether it is *Not installed*, *Preparing…*, *Ready*, or what went wrong.
+- **It frees its memory when idle.** The voice runs as a small local server
+  that keeps one model in memory at a time, about 4.5 GB (measured on an M4
+  Max). It stops after 20 minutes without an announcement, when the app
+  quits, and when you switch between the app and the extension. The next
+  announcement starts it again within seconds.
+- **Only you can reach it.** The server listens on a socket file in a folder
+  only your account can open, not on a network port, so web pages and other
+  users on the Mac cannot use it.
+- **The app and the extension each keep their own.** Each has its own copy of
+  the environment and its own saved voices (in its own data folder, below);
+  the models are downloaded once and shared through `~/.cache/huggingface`.
+  Only the one you chose speaks.
+- **Any failure falls back.** If the AI voice is still starting, breaks, or
+  sends no audio within 15 seconds, that announcement is spoken in the Apple
+  voice instead. If it breaks after you have started hearing it, the rest is
+  dropped rather than the whole announcement being said again.
+
+**Voices.** Three stock voices come with it: Aiden, Ryan and Serena. You can
+also make your own, from the command line for now (making them from Settings
+is planned):
+
+```sh
+# From a description. Saves an 8-second sample of the new voice.
+VitruvianSpeaker --ai-voice-design "Narrator" "An older American man with a deep, warm voice, speaking slowly and calmly."
+
+# From 3 to 20 seconds of someone speaking, with the exact words they say.
+VitruvianSpeaker --ai-voice-clone "Mum" ~/Desktop/mum.m4a "Hello love, it's only me, ring me back when you can."
+
+VitruvianSpeaker --ai-voice-list          # stock and saved voices, with their ids
+VitruvianSpeaker --ai-voice-remove mum-1a2b
+```
+
+Then pick the voice in *Settings → Speakers*. A saved voice is a short sample
+plus its transcript; the model copies the voice in the sample. **Only clone a
+voice with the speaker's consent.** Use a clear recording of one person, with
+no music behind them, and give the transcript word for word: a wrong
+transcript makes the copy worse.
+
 ---
 
 ## Install
@@ -384,12 +441,15 @@ Google.
 | `~/.gemini/speaker_history.json` | The last 30 announcements shown in the menu. |
 | `~/.gemini/speaker_snooze_queue.json` | Queued announcements waiting while `snooze_queue` is enabled (app profile; cap 50). |
 | `~/.gemini/speaker_door.json` | Which of the two, app or extension, you chose to use, and where the extension keeps its files. The one file both read. |
+| `~/Library/Application Support/Vitruvian Speaker/ai-voices/` | Saved AI voices: one folder each, `reference.wav` and `voice.json` (name, transcript, how it was made, description, date). |
+| `~/Library/Application Support/Vitruvian Speaker/ai-voice-runtime/` | The AI voice's private Python environment, its status, and its server's log. Safe to delete: it is made again when next needed. |
 | `~/.gemini/speaker_monitor_status.json` | What the app's chat monitor is doing (running, last poll, last error, Slack identity, Google Chat reader, the Beeper networks read and skipped, the app's pid), written by the app. The extension writes its own, below, and its Vitruvian tool reads that one. Not settings: a crashed app leaves it saying "running", so a reader checks the app is up. |
 
 The extension keeps the same four things in its own data folder instead,
 `~/Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.speaker/`:
 `settings.json`, `secrets.json` (mode `0600`), `history.json` and
-`speaker_monitor_status.json`. The formats are the same as the app's. To
+`speaker_monitor_status.json`, and its own `ai-voices/` and
+`ai-voice-runtime/`. The formats are the same as the app's. To
 move settings or sign-ins between the two, use the copy offered in the
 choice (or *Copy settings from…* in Settings), not a hand copy: it follows
 rules a plain file copy does not.

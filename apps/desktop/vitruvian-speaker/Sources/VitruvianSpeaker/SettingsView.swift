@@ -54,6 +54,8 @@ public class SettingsViewModel: ObservableObject {
     @Published public var selectedTab: Tab = .general
     /// Installed English voices for the "This Mac" picker, best first.
     @Published public var macVoices: [LocalVoice] = []
+    /// Saved AI voices (`AIVoiceStore`), for the AI voice picker.
+    @Published public var aiVoices: [AIVoiceEntry] = []
     @Published public var isPreviewingVoice = false
     @Published public var snoozeDefaultPresetSelection: String = "\(SpeakerConfig.defaultSnoozeMinutes)"
     @Published public var customDefaultSnoozeText: String = "\(SpeakerConfig.defaultSnoozeMinutes)"
@@ -92,6 +94,7 @@ public class SettingsViewModel: ObservableObject {
         oauthClientSecret = s.oauthClientSecretOverride ?? ""
         hasBundledOAuthClient = VitruvianSpeakerProfile.current.shippedClient != nil
         macVoices = LocalSpeaker.shared.englishVoices()
+        aiVoices = AIVoiceStore(profile: VitruvianSpeakerProfile.current).list()
         syncSnoozeFields(from: resolvedConfig.config)
     }
 }
@@ -755,9 +758,21 @@ public struct SettingsView: View {
                     get: { configManager.config.effectiveLocalEngine.rawValue },
                     set: { configManager.applySetting(.localEngine, .string($0)) }
                 )) {
-                    ForEach(SettingsCatalog.voiceEngineChoices, id: \.value) { Text($0.label).tag($0.value) }
+                    ForEach(SettingsCatalog.voiceEngineChoices(for: configManager.config), id: \.value) {
+                        Text($0.label).tag($0.value)
+                    }
                 }
                 .accessibilityHint("What speaks on this Mac and on Home speakers when casting")
+                if let note = catalog.entry(.localEngine).note {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if SettingsCatalog.Key.aiVoice.shown(config: configManager.config) {
+                    aiVoiceControls
+                }
 
                 if SettingsCatalog.Key.geminiVoice.shown(config: configManager.config) {
                     geminiVoiceAndKeyControls
@@ -836,6 +851,50 @@ public struct SettingsView: View {
             Text("Where to speak")
         } footer: {
             Text(outputsFooter)
+        }
+    }
+
+    /// The AI voice: which voice, whether it is ready, and Prepare now.
+    @ViewBuilder
+    private var aiVoiceControls: some View {
+        let options = AIVoiceOptions(saved: viewModel.aiVoices)
+        let entry = SettingsCatalog(config: configManager.config, aiVoices: options).entry(.aiVoice)
+        Picker(entry.label, selection: Binding(
+            get: { configManager.config.effectiveAIVoice },
+            set: { configManager.applySetting(.aiVoice, .string($0)) }
+        )) {
+            ForEach(entry.choices, id: \.value) { Text($0.label).tag($0.value) }
+        }
+        .accessibilityHint("The AI voice this Mac speaks in")
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            let runtime = AIVoiceRuntime(profile: VitruvianSpeakerProfile.current)
+            let status = runtime.status()
+            HStack {
+                Text("Status: \(status.line)")
+                    .font(.caption)
+                    .foregroundStyle(status.phase == .failed ? Color.red : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Prepare now") { prepareAIVoice(runtime: runtime, options: options) }
+                    .controlSize(.small)
+                    .disabled(status.phase == .ready || status.phase == .preparing)
+                    .accessibilityHint("Installs the AI voice and loads its model now, in the background")
+            }
+        }
+        if let help = entry.help {
+            Text(help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func prepareAIVoice(runtime: AIVoiceRuntime, options: AIVoiceOptions) {
+        let model = AIVoiceChoice.resolve(configManager.config.effectiveAIVoice, saved: options.saved).model ?? .stock
+        do {
+            try runtime.start(model: model, force: true)
+        } catch {
+            status(error.localizedDescription, isError: true)
         }
     }
 

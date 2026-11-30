@@ -142,7 +142,8 @@ struct SharedRulebookCasesTests {
         #expect(spec.suite == "choices")
 
         let defaultConfig = SpeakerConfig()
-        let catalog = SettingsCatalog(config: defaultConfig)
+        // As on Apple silicon, whatever Mac runs the tests.
+        let catalog = SettingsCatalog(config: defaultConfig, aiVoices: AIVoiceOptions(supported: true))
 
         for list in spec.lists {
             let entry = try #require(catalog.entry(forKey: list.key), "Missing catalog entry for \(list.key)")
@@ -176,6 +177,9 @@ struct SharedRulebookCasesTests {
                 #expect(PhoneVoiceEngine.allCases.map {
                     SettingsCatalog.Choice(value: $0.rawValue, label: $0.label, help: $0.help(geminiVoiceName: voiceName))
                 } == expectedChoices)
+            case "ai_voice":
+                #expect(defaultConfig.effectiveAIVoice == list.default_value)
+                #expect(AIVoiceStock.all.map { SettingsCatalog.Choice(value: $0.id, label: $0.label) } == expectedChoices)
             case "gemini_voice":
                 #expect(defaultConfig.effectiveGeminiVoice == list.default_value)
                 #expect(GeminiVoice.allCases.map { SettingsCatalog.Choice(value: $0.rawValue, label: $0.label) } == expectedChoices)
@@ -391,7 +395,7 @@ struct SharedRulebookCasesTests {
             #expect(c.showsAnnouncementStyle == tc.expected.shows_announcement_style, "\(tc.name): showsAnnouncementStyle")
             #expect(c.showsStyleGeminiKey == tc.expected.shows_style_gemini_key, "\(tc.name): showsStyleGeminiKey")
 
-            let catalog = SettingsCatalog(config: c)
+            let catalog = SettingsCatalog(config: c, aiVoices: AIVoiceOptions(supported: true))
             #expect(catalog.entry(.localVoice).label == tc.expected.local_voice_label, "\(tc.name): localVoice label")
 
             let actualShown = catalog.entries.filter(\.shown).map(\.key)

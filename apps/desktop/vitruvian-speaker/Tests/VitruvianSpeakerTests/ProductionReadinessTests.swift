@@ -38,7 +38,7 @@ private func tempDir() -> URL {
 /// the files are runfiles (the test's `data` in BUILD): look in
 /// $TEST_SRCDIR/$TEST_WORKSPACE, then $RUNFILES_DIR, then the working
 /// directory, which is the runfiles root while a Bazel test runs.
-private func packageRoot(_ filePath: String = #filePath) -> URL {
+func packageRoot(_ filePath: String = #filePath) -> URL {
     func root(of file: URL) -> URL {
         file.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }

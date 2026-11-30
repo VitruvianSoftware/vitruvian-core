@@ -63,9 +63,14 @@ struct VitruvianSpeakerApp: App {
                 name: ChatMonitorControlNotice.notificationName(for: engine.profile), monitor: side.door.monitor)
             // A quit says the monitor stopped, so the status file does not
             // go on saying it runs. (A crash cannot; readers check the app.)
+            // The AI voice's server, if this app started one, stops with it:
+            // the supervisor watches this process, and a quit stops it now.
+            AIVoiceRuntime.markLongLivedProcess()
+            let aiVoice = AIVoiceRuntime(profile: engine.profile)
             _ = NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { ChatMonitorService.shared.stop() }
+                aiVoice.stop()
             }
             // What runs follows the choice (design 7.3): today's start-up
             // while the app is the one in use or nobody has picked; nothing

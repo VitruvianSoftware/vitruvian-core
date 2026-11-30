@@ -248,6 +248,15 @@ usage: VitruvianSpeaker [flag]
   --test-media-pause   pause what this Mac plays for 3 s, then resume
   --chat-monitor start|stop
                        start or stop the chat monitor in the running app
+  --ai-voice-design "<name>" "<description>"
+                       make an AI voice from a written description
+  --ai-voice-clone "<name>" <audio file> "<exact transcript>"
+                       make an AI voice from 3-20 s of someone speaking
+                       (only with their consent)
+  --ai-voice-list      list the stock and saved AI voices
+  --ai-voice-remove <id>
+                       remove a saved AI voice
+  --ai-voice-prepare   install and load the AI voice now, and wait
   --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
   --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
   --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin
