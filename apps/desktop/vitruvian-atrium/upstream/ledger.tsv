@@ -682,3 +682,34 @@ bdbbb473b4d2c1a5d44a18de8d0276d3b5c4c71d	9ffd41bf1d166e46e4e27efea1067afc99f815f
 0c46688aabfc9d53f694d3f97ba84b438069aef2	21b3a82d3be6d3316ab4fe19d8a42ea80037c6a4	2026-11-23	pending	-	fix(display): recheck the current speaker endpoint before feedback (#4366)
 75f2e3be510f78fcb61b12a7c26a102fb64ce737	8189415a07478f4b0446e7441a21ef37e8600626	2026-11-23	pending	-	fix(mic-mute): rearm stable controls after verified silence (#4367)
 21682edaac2958577267ab7d0940a7b2d1662eb7	d7f4b72e19a98eea6d04c0c907e848e16b2cee4e	2026-11-23	pending	-	fix(cleaner): preserve Swift 6.0 compatibility for cleanup checks (#4369)
+2a2636bc080183791cc02506f49a5fd22e7bd9f0	a04098e50b5fb822b3231cba9e2c12127c4c14e1	2026-11-24	pending	-	fix(agents): qualify Cursor costs in the trend caption (#4387)
+3d9b1a8b567cd40a8f0c6c24e2621bf5b6ba5028	e100b3ff71a7486fdc141fe7aa25e385c4ba16a7	2026-11-24	pending	-	fix(cleaner): recheck login items before removal (#4388)
+0bdd40d94bca6318c3672223ec47a44c8f58d060	3999148d10936578a26b397f81d7633bd725dbe1	2026-11-24	pending	-	fix(notch): retry incomplete menu bar measurements (#4394)
+5f5fd12ec366d743a13890eac3d9b2130012ca4a	36e9fbca76ca866f7a5fa322b8c41bd0805a1498	2026-11-24	pending	-	fix(switcher): retain shortcuts during inventory refresh (#4393)
+6cc598ae43da418460baa6e68eea1636ee74cc3e	d41f9c9bca08fb864c5d160d18486575bcf8e456	2026-11-24	pending	-	fix(display): verify external monitor mute state (#4389)
+7390bbcbaf77241227ab716226086bf107924d28	d7c010d9c307150fa2e4ab1ad88ee66350e98ecc	2026-11-24	pending	-	fix(fan-control): keep track of pending hardware recovery (#4391)
+ba68e1fb8ac5bb90bbe1f511d27e56d02ea42eac	f4eb13605ddfab977e400a6a62e9363325e93122	2026-11-24	pending	-	fix(fan-control): show the reason for a safety stop (#4392)
+9af3c477a08558d8093e16cc3323d6e7b3015de1	f8b68ae2fb786ae4d656c84d3fb5b31ee3f74a69	2026-11-24	pending	-	fix(fan-control): disable Apply while system recovery is pending (#4397)
+1ca3fdde8d30c8e212ed4d25a2d1c6e81ba19186	ee5c1add7ddcc44ca0b59703493e4fc2ce5964a2	2026-11-24	pending	-	fix(mic-mute): verify zero input gain before reporting mute (#4390)
+2a9297b399c77b4e5f8208ca3ff3a1606ba4d7ab	6e61a07df5c91457615ff5820e3280a3d7ad8ae5	2026-11-24	pending	-	fix(switcher): honor a newly focused window outside the inventory (#4398)
+1dfeeaaf9196f19a5379e360f91bc695837544c5	7eb0eaf9fc7136962590d6ce2894f2d538845eab	2026-11-24	skipped	touches only upstream-only paths	docs: describe recovery and interface fixes for the next update
+e61e04148d9fb22fc1bf0cc956912365a3447f28	6ac71c4c297a8a1c80305fdb84e7d8d0bf2f9562	2026-11-24	pending	-	fix(calculator): preserve the uppercase unit conversion connector (#4403)
+e6c19658a6fc47797fea690e7a04372c40c151fc	5c346f82b904e289e5032fde912100699d16647e	2026-11-24	pending	-	fix(calculator): carry rounded quantities into the larger unit (#4402)
+d113fe7ff4b813810fc888f90a1a614b0ce0f322	73b6bcf9b3d670822af63d70fd2f25fd75afbe6c	2026-11-24	pending	-	fix(audio): suppress volume feedback after output changes (#4401)
+ddcedcabc5dfad61b68cada16bb7484cf0800768	4b275bb386b77a6af5840347f2158aea11b9a770	2026-11-24	pending	-	fix(switcher): refresh all-window selection after a reported creation (#4404)
+675cb674ff5c779018e70f6699eadf4b0e97e916	59c2289b4458d6dbcdb6c6dbde2c8054c649e345	2026-11-24	pending	-	fix(fan-control): require a verified local stop before resuming a curve (#4400)
+983f45e9a35669a38b42bc44fe93cf0595a2affd	3a9bde3de67c80f8ba58d37d45a11441bec1aafb	2026-11-24	skipped	touches only upstream-only paths	docs: clarify fan recovery, window switching and unit conversions
+16ec70ce414635df1276d4f986bb6e40e3b28eb2	5306276b639eedabce2a56d796d9648400d7dfb5	2026-11-24	pending	-	fix(agents): correct API estimates for specialized models (#4396)
+02f826648d446a64997617e77a7ba0d21a758724	c296fd9ff115874ea8e2a80c6abda03ed4f5a437	2026-11-24	pending	-	fix(display): keep speaker slider feedback on its original output (#4405)
+37efb959b547e15628a9aaf9cfa5aefffd684448	e688c58efa8cf9f7ae7f11749d341b7bf251c79b	2026-11-24	pending	-	fix(switcher): preserve the focused source when switching app groups (#4407)
+e15752b5e963307c7e4de33afe7f081b797d9ecc	c4b7f181da7d8a3643ee12a65bdb650f9ce37226	2026-11-24	pending	-	fix(calculator): preserve compact compound unit conversions (#4406)
+4663095bc442cf18a8eb880fb3ed9e3b75c0e9c2	6f82632df309859d7e0d45f0bd868db763a25687	2026-11-24	pending	-	fix(switcher): keep the focused window during unrelated window discovery (#4409)
+22382c86d0f19f11277120f02f8961f8734facb5	796574b61cd67f6c7100633bf102be97474079c2	2026-11-24	pending	-	fix(screenshots): enable Undo while a caption is being edited (#4411)
+b974acbf5a4efc11cd5f660a1e2e5c2dd886ba08	39507ed4305458752f366aba0d0cf2b67f741813	2026-11-24	pending	-	fix(agents): include GPT-6.2 usage in API cost estimates (#4410)
+e07d76ec45a1c629624cb81c8176cf449e93ccd0	5f7fda3e1ea92e2e8c73cb660c40000443aa2cd0	2026-11-24	pending	-	fix(switcher): resolve a newly focused window before individual switching (#4412)
+d9680ca3227f0b41e00ed60e45dc9a95fac3f2db	cbd1f87f05b2ab4f7c381eb467e32e0d57294b60	2026-11-24	pending	-	fix: preserve window focus, monitor mute and readable settings
+232ee3029b043818a65b712f4681990eb46b4303	1090a5686367396afec8d90c3ced2820b02b0e67	2026-11-24	pending	-	fix(agents): price split Cursor response metadata
+85ad9ad4955bddffd71d710a4bab6df912dcf638	3f93e77dba8ccfe1bdeb38a76fa47d6794b95182	2026-11-25	pending	-	chore: refresh project details and update flow
+7b0c8fd46325dc85dfcf1355294e0fde2bd7fa27	95cf7a57348f3ab6211948f7e358afca2849a1cc	2026-11-25	skipped	touches only upstream-only paths	docs: update README wording
+60f2b37f9730d81e89107ed419d0cf734230963c	98139785d795e315f914a7c7438e2e5fbb6f04c1	2026-11-25	pending	-	chore: prepare 3.4.5 stable
+0f0fdd91eb80e509f737f2c4c1f8630b707f6537	3a08d31bc538995e4ce451692381a644347eb222	2026-11-25	skipped	touches only upstream-only paths	chore: reopen changelog after 3.4.5
