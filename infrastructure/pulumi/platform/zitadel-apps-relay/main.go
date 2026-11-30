@@ -77,6 +77,12 @@
 // urn:zitadel:iam:org:project:{projectId}:roles. The relay requires the role
 // key inside it. The exported roleClaim output is that claim name.
 //
+// DEPLOY USER: CI's machine user (deployUserId) is ORG_OWNER, which in this
+// Zitadel can create and change apps but not delete them (project.app.delete
+// is only in PROJECT_OWNER and IAM_OWNER). ORG_OWNER may add project members,
+// so the stack makes that user PROJECT_OWNER of this project. Without it, an
+// approved delete fails with PermissionDenied (AUTH-3jknH), as on 2026-11-30.
+//
 // APPLYING: CI only, over tailnet (the public edge 403s the management API).
 // See ../zitadel-apps/APPLYING-FROM-CI.md and
 // .github/workflows/zitadel-apps-relay-apply.yaml. Never `:import` a client
@@ -359,6 +365,18 @@ func resolveInviteUserIDs(grantIDs []string, raw string) ([]string, error) {
 	return ids, nil
 }
 
+// resolveDeployUserID reads deployUserId: required, and a Zitadel id (digits
+// only), so a typo can't grant project ownership to the wrong account.
+func resolveDeployUserID(raw string) (string, error) {
+	id := strings.TrimSpace(raw)
+	if !zitadelID.MatchString(id) {
+		return "", fmt.Errorf("%s:deployUserId must be the CI machine user's Zitadel id (digits only), got %q; refusing to apply", cfgNamespace, raw)
+	}
+	return id, nil
+}
+
+var zitadelID = regexp.MustCompile(`^[0-9]+$`)
+
 // firstDuplicate returns the first id seen twice, or "".
 func firstDuplicate(ids []string) string {
 	seen := map[string]bool{}
@@ -396,6 +414,10 @@ func main() {
 			return err
 		}
 		specs, err := clientSpecs(cfg.Get("chatgptRedirectUris"))
+		if err != nil {
+			return err
+		}
+		deployUserID, err := resolveDeployUserID(cfg.Get("deployUserId"))
 		if err != nil {
 			return err
 		}
@@ -444,6 +466,21 @@ func main() {
 			if _, err := zitadel.NewUserGrant(ctx, "grant-"+userID, grantArgs, ignoreOrg, pulumi.DependsOn([]pulumi.Resource{role})); err != nil {
 				return err
 			}
+		}
+
+		// The deploy user's ORG_OWNER cannot delete apps; PROJECT_OWNER here can
+		// (see DEPLOY USER above). Pulumi runs deletes of removed resources
+		// after creates, so a delete in the same apply sees this membership.
+		memberArgs := &zitadel.ProjectMemberArgs{
+			ProjectId: project.ID(),
+			UserId:    pulumi.String(deployUserID),
+			Roles:     pulumi.StringArray{pulumi.String("PROJECT_OWNER")},
+		}
+		if orgID != "" {
+			memberArgs.OrgId = pulumi.String(orgID)
+		}
+		if _, err := zitadel.NewProjectMember(ctx, "deploy-owner", memberArgs, ignoreOrg); err != nil {
+			return err
 		}
 
 		// Replace-triggering fields the provider does not read back; ignoring

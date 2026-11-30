@@ -350,3 +350,14 @@ func TestAppsClientIsPublicWithRoleAssertion(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveDeployUserID(t *testing.T) {
+	if got, err := resolveDeployUserID(" 379063537265279324 "); err != nil || got != "379063537265279324" {
+		t.Errorf("got %q %v", got, err)
+	}
+	for _, bad := range []string{"", " ", "zitadel-apps-deploy", "3790635372652793x4", "1,2"} {
+		if _, err := resolveDeployUserID(bad); err == nil {
+			t.Errorf("%q: want refusal, got none", bad)
+		}
+	}
+}
