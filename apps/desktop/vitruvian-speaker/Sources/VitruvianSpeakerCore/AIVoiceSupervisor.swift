@@ -123,9 +123,12 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
     /// a stream of newer requests for the loaded model never starves that
     /// waiter. A client does not start on a loaded model while an older
     /// claim on another model waits (`AIVoiceRuntime.isQueuedBehind`), so
-    /// it is not using the model when it is swapped out.
+    /// it is not using the model when it is swapped out. Claims are
+    /// ordered to the fraction of a second, and an exact tie goes to the
+    /// loaded model (`AIVoiceWaiter.servedBefore`): a model in use is never
+    /// swapped out for a tie.
     public static func next(loaded: Set<AIVoiceModel>, wanted: AIVoiceModel, waiters: [AIVoiceWaiter]) -> AIVoiceModel {
-        waiters.min(by: { ($0.since, $0.model.rawValue) < ($1.since, $1.model.rawValue) })?.model ?? wanted
+        waiters.min(by: { AIVoiceWaiter.servedBefore($0, $1, loaded: loaded) })?.model ?? wanted
     }
 
     /// `model` was unloaded from the server.

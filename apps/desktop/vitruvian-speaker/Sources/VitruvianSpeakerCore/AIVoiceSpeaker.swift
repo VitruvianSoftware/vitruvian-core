@@ -161,8 +161,9 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     func server(for model: AIVoiceModel, holding claim: AIVoiceTicket) async throws -> URL {
         let runtime = self.runtime
         func ready() async -> URL? {
-            guard !runtime.isQueuedBehind(claim) else { return nil }
-            return await runtime.readyServer(for: model)
+            guard let base = await runtime.readyServer(for: model),
+                  !runtime.isQueuedBehind(claim, modelLoaded: true) else { return nil }
+            return base
         }
         if let base = await ready() { return base }
         try runtime.start(model: model)

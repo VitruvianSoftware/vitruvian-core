@@ -354,6 +354,100 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(AIVoiceTicket.live(in: layout).isEmpty, "and let go when the wait ended")
     }
 
+    // MARK: Ties (PR #5650 QA)
+
+    /// QA's tie: a speech on the loaded stock model, and a claim on the
+    /// clone model (whose id sorts first) made later in the same second.
+    /// Cut to whole seconds the two tied, the clone claim won on its id,
+    /// and the stock model was unloaded mid-speech. Kept to the fraction of
+    /// a second, the speech's earlier claim keeps its model, on the
+    /// supervisor's side and the client's. The file keeps the precise value
+    /// beside the whole-second one an older release reads.
+    @Test func sameSecondClaimsAreOrderedToTheFractionOfASecond() throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let speaking = AIVoiceTicket(layout: layout, model: .stock, now: t0.addingTimeInterval(0.2), refreshing: false)
+        let clone = AIVoiceTicket(layout: layout, model: .clone, now: t0.addingTimeInterval(0.4), refreshing: false)
+        defer { speaking.release(); clone.release() }
+        #expect(AIVoiceModel.clone.rawValue < AIVoiceModel.stock.rawValue, "the clone model's id sorts first")
+
+        let live = AIVoiceTicket.live(in: layout)
+        #expect(live.map(\.model) == [.stock, .clone], "the earlier claim first")
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .stock, waiters: live) == .stock)
+        var c = core()
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [live[0]])) == [.warm(.stock, unload: [])])
+        c.warmed(.stock, at: t0)
+        #expect(c.tick(.init(now: t0.addingTimeInterval(1), wanted: .stock, waiters: live)).isEmpty,
+                "the speech's model is not swapped out")
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: CountingLauncher(),
+                                     home: root, environment: [:])
+        #expect(!runtime.isQueuedBehind(speaking), "the client agrees: the speech goes on")
+        #expect(runtime.isQueuedBehind(clone))
+
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: clone.url)) as? [String: Any])
+        #expect(abs(clone.waiter.order - (t0.timeIntervalSince1970 + 0.4)) < 0.001, "to the fraction of a second")
+        #expect(json["sinceExact"] as? Double == clone.waiter.order, "the precise value, as this process orders by it")
+        #expect(live.map(\.order) == [speaking.waiter.order, clone.waiter.order], "read back as is")
+        #expect(json["since"] as? String == "1970-02-04T17:20:00Z", "and the whole second an older release reads")
+    }
+
+    /// A claim an older release wrote (no `sinceExact`) still reads, in the
+    /// order of its whole second.
+    @Test func aClaimFromAnOlderReleaseStillReads() throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        try FileManager.default.createDirectory(at: layout.requestsFolder, withIntermediateDirectories: true)
+        let old = #"{"model":"\#(AIVoiceModel.design.id)","pid":\#(getpid()),"since":"1970-02-04T17:20:00Z"}"#
+        try Data(old.utf8).write(to: layout.requestsFolder.appendingPathComponent("old.json"))
+        let newer = AIVoiceTicket(layout: layout, model: .stock, now: t0.addingTimeInterval(0.5), refreshing: false)
+        defer { newer.release() }
+        let live = AIVoiceTicket.live(in: layout)
+        #expect(live.map(\.model) == [.design, .stock])
+        #expect(live.first?.sinceExact == nil && live.first?.order == t0.timeIntervalSince1970)
+    }
+
+    /// An exact tie, to the fraction of a second, goes to the model that is
+    /// loaded: a model in use is never swapped out for a tie. With nothing
+    /// loaded, the model id decides, the same on every side.
+    @Test func anExactTieGoesToTheLoadedModel() {
+        let speaking = AIVoiceWaiter(model: .stock, pid: 1, since: t0)
+        let clone = AIVoiceWaiter(model: .clone, pid: 2, since: t0)
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .stock, waiters: [clone, speaking]) == .stock)
+        #expect(AIVoiceSupervisorCore.next(loaded: [.stock], wanted: .stock, waiters: [speaking, clone]) == .stock)
+        #expect(AIVoiceSupervisorCore.next(loaded: [], wanted: .stock, waiters: [speaking, clone]) == .clone)
+        var c = core()
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [speaking])) == [.warm(.stock, unload: [])])
+        c.warmed(.stock, at: t0)
+        #expect(c.tick(.init(now: t0, wanted: .stock, waiters: [speaking, clone])).isEmpty, "not swapped out for a tie")
+    }
+
+    /// The client half of the tie: a process whose model the server has
+    /// loaded is not queued behind a claim on another model made at the
+    /// very same moment, so it starts (it would otherwise wait on a swap
+    /// the supervisor never makes, until its time limit).
+    @Test func aClientOnTheLoadedModelIsNotQueuedBehindATie() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root)
+        let held = try LiveLock.hold(at: layout.supervisorLock)
+        defer { held.release() }
+        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: getpid(), started: Date())
+        try AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile)
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: StandInModelServer(loaded: [.stock]),
+                                     launcher: CountingLauncher(), home: root, environment: [:])
+        let now = Date()
+        let mine = AIVoiceTicket(layout: layout, model: .stock, now: now, refreshing: false)
+        let clone = AIVoiceTicket(layout: layout, model: .clone, now: now, refreshing: false)
+        defer { mine.release(); clone.release() }
+        #expect(mine.waiter.order == clone.waiter.order, "an exact tie")
+        #expect(runtime.isQueuedBehind(mine), "on its own the model id would put the clone claim first")
+        #expect(!runtime.isQueuedBehind(mine, modelLoaded: true), "but its model is the one loaded")
+        let url = try await runtime.waitUntilReady(model: .stock, timeout: 2, poll: 0.01, holding: mine, started: true)
+        #expect(url == AIVoiceServerRecord.baseURL)
+        let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                                     makePlayer: { RecordingPlayer() }, log: { _ in })
+        #expect(try await speaker.server(for: .stock, holding: mine) == AIVoiceServerRecord.baseURL)
+    }
+
     @Test func designAndPrepareWaitOnlyMinutesWhenNothingMustDownload() throws {
         let root = try scratch()
         let (layout, _) = try installedLayout(root)
@@ -366,6 +460,127 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
         #expect(runtime.waitLimit(for: .design) == 5 * 60)
         #expect(AIVoiceRuntime.downloadWait <= 45 * 60)
+    }
+}
+
+// MARK: - A deliberate stop ends a prepare (PR #5650 QA)
+
+/// "Prepare now", `--ai-voice-prepare` and a design wait with `force`. A
+/// supervisor that stopped on purpose (the other Vitruvian Speaker chosen,
+/// a quit or SIGTERM, the app that started it gone, idle) ends the wait
+/// with its reason; it used to be started again every 10 s until the 5 or
+/// 45 minute limit. Only one that went away without a word is started
+/// again, a few times at most. On a clock that moves only when the wait
+/// sleeps; nothing here waits in real time.
+@Suite struct AIVoicePrepareStopTests {
+    /// The running supervisor, seen by the wait at its first looks, that
+    /// at look `at` writes `phase` with `reason` (or nothing: a crash) and
+    /// lets go of its lock.
+    private func supervisorThatStops(_ layout: AIVoiceLayout, _ fake: FakeAIVoiceClock, at look: Int,
+                                     writing status: AIVoiceStatus.Phase?, reason: String) throws {
+        try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
+        try AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: .preparing, detail: "Downloading the voice model", updated: fake.now))
+            .write(to: layout.statusFile)
+        let held = try LiveLock.hold(at: layout.supervisorLock)
+        fake.onSleep { n in
+            guard n == look else { return }
+            if let status {
+                try? AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: status, detail: reason, updated: fake.now))
+                    .write(to: layout.statusFile)
+            }
+            held.release()
+        }
+    }
+
+    @Test(arguments: zip(
+        [AIVoiceStatus.Phase.idle, .idle, .idle, .idle, .notInstalled],
+        ["the other Vitruvian Speaker is the one in use", "asked to stop", "the app that started it quit",
+         "not used for 20 minutes", "asked to stop"]))
+    func aDeliberateStopEndsTheWaitWithItsReason(phase: AIVoiceStatus.Phase, reason: String) async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: phase, reason: reason)
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.notReady("The AI voice stopped: \(reason)")) {
+            _ = try await runtime.waitUntilReady(model: .stock, poll: 1, force: true)
+        }
+        #expect(launcher.count == 0, "not started again")
+        #expect(fake.sleeps == 3, "it ended at the stop, not at the time limit")
+    }
+
+    /// Settings' and the extension's Prepare now: the door moves to the
+    /// other Vitruvian Speaker, its supervisor stops, and the prepare ends
+    /// there, its claim let go, instead of restarting it until the 45
+    /// minute limit.
+    @Test func prepareNowEndsWhenTheDoorMovesAway() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: .idle, reason: "the other Vitruvian Speaker is the one in use")
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        let preparing = try runtime.prepareInBackground(model: .stock)
+        await preparing.value
+        #expect(launcher.count == 0, "the running supervisor was asked; none was started, then or after it stopped")
+        #expect(fake.sleeps == 3)
+        #expect(AIVoiceTicket.live(in: layout).isEmpty, "the claim was let go")
+    }
+
+    /// `--ai-voice-prepare` shares the wait: it fails with the reason.
+    @Test func theCommandLinePrepareEndsWithTheReason() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 2, writing: .idle, reason: "asked to stop")
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        let output = await AIVoiceCommands.prepare(voiceID: "aiden", runtime: runtime,
+                                                   store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                                                   progress: { _ in })
+        #expect(output == .failure("The AI voice stopped: asked to stop"))
+        #expect(launcher.count == 0)
+    }
+
+    /// A supervisor that went away without a word (it crashed, leaving its
+    /// last status) is started again, but only `unexpectedRestarts` times:
+    /// then the wait says so instead of restarting until the limit.
+    @Test func anUnexpectedExitIsRestartedAFewTimesAtMost() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try supervisorThatStops(layout, fake, at: 3, writing: nil, reason: "")
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.notReady(
+            "The AI voice did not stay running after 3 restarts; see \(layout.serverLog.path)")) {
+            _ = try await runtime.waitUntilReady(model: .stock, poll: 1, force: true)
+        }
+        #expect(launcher.count == AIVoiceRuntime.unexpectedRestarts, "started again after the crash, a few times")
+        #expect(fake.sleeps < 60, "not every 10 s until the 45 minute limit")
+    }
+
+    /// A stop written by an earlier run (before this wait) is not this
+    /// supervisor's: with none seen running, the wait starts one.
+    @Test func anEarlierRunsStopIsNotThisOnes() async throws {
+        let root = try scratch()
+        let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+        let fake = FakeAIVoiceClock()
+        try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
+        try AIVoiceRuntime.encoder.encode(AIVoiceStatus(phase: .idle, detail: "asked to stop", updated: fake.now))
+            .write(to: layout.statusFile)
+        let launcher = CountingLauncher()
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: NoServerHere(), launcher: launcher,
+                                     home: root, environment: [:], clock: fake.clock)
+        await #expect(throws: AIVoiceError.timedOut) {
+            _ = try await runtime.waitUntilReady(model: .stock, timeout: 5, poll: 1, force: true)
+        }
+        #expect(launcher.count == 1, "started, not ended by the old stop")
     }
 }
 
