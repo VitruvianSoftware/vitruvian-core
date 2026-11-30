@@ -603,3 +603,54 @@ fn test_catalog_await_release_watches_every_release_manifest() {
         Some(&Value::Bool(false))
     );
 }
+
+#[test]
+fn test_catalog_await_release_starts_bump_even_on_partial_timeout() {
+    let f = Fixture::load();
+    let steps = match f
+        .await_release
+        .field("jobs")
+        .and_then(|j| j.field("await"))
+        .and_then(|job| job.field("steps"))
+    {
+        Some(Value::Arr(s)) => s,
+        _ => panic!("catalog-await-release jobs.await.steps must be a list"),
+    };
+
+    let await_step = steps
+        .iter()
+        .find(|s| s.field("id") == Some(&py::s("await")))
+        .expect("catalog-await-release must have a step with id: await");
+    assert!(
+        matches!(
+            await_step.field("continue-on-error"),
+            None | Some(Value::Bool(false))
+        ),
+        "await step must not set continue-on-error: true so the job still fails red on timeout"
+    );
+    let await_run = await_step
+        .field("run")
+        .map(|v| v.py_str())
+        .unwrap_or_default();
+    assert!(
+        await_run.contains("bazel run //catalog:bump -- await")
+            && !await_run.contains("|| true")
+            && !await_run.contains("|| :"),
+        "await step run must invoke `bazel run //catalog:bump -- await` directly so timeout exits nonzero; got {:?}",
+        await_run
+    );
+
+    let start_step = steps
+        .iter()
+        .find(|s| s.field("name") == Some(&py::s("Start catalog-bump")))
+        .expect("catalog-await-release must have a step named \"Start catalog-bump\"");
+    let cond = start_step
+        .field("if")
+        .map(|v| v.py_str())
+        .unwrap_or_default();
+    assert!(
+        cond.contains("always()") && cond.contains("steps.await.outputs.ready == 'true'"),
+        "Start catalog-bump step `if` must include `always()` and `steps.await.outputs.ready == 'true'` so ready releases still trigger catalog-bump if another times out; got {:?}",
+        cond
+    );
+}
