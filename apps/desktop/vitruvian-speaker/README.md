@@ -298,11 +298,21 @@ mlx-audio. Nothing you hear is sent anywhere.
   `VitruvianSpeaker --ai-voice-prepare`) starts it early. Settings shows
   whether it is *Not installed*, *Preparing…*, *Ready*, or what went wrong.
 - **It frees its memory when idle.** The voice runs as a small local server
-  that uses about 4 GB of memory. It stops after 20 minutes without an
-  announcement, and when the app quits. The next announcement starts it again
-  within seconds.
+  that keeps one model in memory at a time, about 4.5 GB (measured on an M4
+  Max). It stops after 20 minutes without an announcement, when the app
+  quits, and when you switch between the app and the extension. The next
+  announcement starts it again within seconds.
+- **Only you can reach it.** The server listens on a socket file in a folder
+  only your account can open, not on a network port, so web pages and other
+  users on the Mac cannot use it.
+- **The app and the extension each keep their own.** Each has its own copy of
+  the environment and its own saved voices (in its own data folder, below);
+  the models are downloaded once and shared through `~/.cache/huggingface`.
+  Only the one you chose speaks.
 - **Any failure falls back.** If the AI voice is still starting, breaks, or
-  takes too long, that announcement is spoken in the Apple voice instead.
+  sends no audio within 15 seconds, that announcement is spoken in the Apple
+  voice instead. If it breaks after you have started hearing it, the rest is
+  dropped rather than the whole announcement being said again.
 
 **Voices.** Three stock voices come with it: Aiden, Ryan and Serena. You can
 also make your own, from the command line for now (making them from Settings

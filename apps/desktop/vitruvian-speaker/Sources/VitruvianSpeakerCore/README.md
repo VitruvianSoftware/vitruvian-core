@@ -26,6 +26,8 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/S
 - `[AIVoiceSupervisor.swift:AIVoiceSupervisor]` — the process that owns the server and stops it when idle
 - `[AIVoiceSpeaker.swift:AIVoiceSpeaker]` — speaking in the AI voice, streamed as it is made
 - `[AIVoiceCommands.swift:AIVoiceCommand]` — the `--ai-voice-*` flags
+- `[AIVoiceTransport.swift:UnixSocketHTTP]` — HTTP over the server's Unix socket
+- `[AIVoiceLauncher.swift:AIVoiceLauncher]` — the Python program that serves mlx-audio on that socket
 - `[AIVoiceLock.swift:AIVoiceLock]` — the hashed package lock, a copy of `Resources/ai-voice/requirements.lock`
 - `[Announcer.swift:OutputStatus]`
 - `[Announcer.swift:AnnounceOutcome]`
@@ -45,7 +47,7 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/S
 - [AnnouncementStylist.swift:266]: `guard (200..<300).contains(http.statusCode) else {`
 - [Announcer.swift:143]: `session === URLSession.shared ? AnnouncementTiming.seconds(for: text, extra: ...`
 - [AIVoiceRuntime.swift]: installs Python packages with uv into `<data>/ai-voice-runtime`, and may download uv from GitHub (checked against a pinned SHA-256 first)
-- [AIVoiceSupervisor.swift]: runs mlx-audio's server on a loopback port; the first use of each model downloads about 3.5 GB into `~/.cache/huggingface`
+- [AIVoiceSupervisor.swift]: runs mlx-audio's server on a Unix socket in a 0700 folder (no TCP port), one model loaded at a time; the first use of each model downloads about 3.5 GB into the Hugging Face cache, at a pinned revision
 - [AIVoiceSpeaker.swift]: plays audio on this Mac through `AVAudioEngine`
 - [CastSpeaker.swift:34]: `//   3. serve the WAV from memory on a one-off HTTP URL on this Mac, at the`
 - [CastSpeaker.swift:454]: `/// A one-off HTTP server for one WAV, at one unguessable path, on every`

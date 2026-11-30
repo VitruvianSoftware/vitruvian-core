@@ -68,8 +68,9 @@ available to apps.
     as it streams in. When the server is not ready it is started in the background and the
     `local_voice` rule speaks this announcement, logging "Preparing the AI voice"; only when it is
     installed and its model already downloaded does an announcement wait for it, at most 20 s.
-    An error, or speech that runs past `local_voice`'s time limit, falls back the same way. On a
-    Mac without Apple silicon it is never tried.
+    An error, or no audio within 15 s, falls back the same way. A failure after some audio was
+    heard is logged and not repeated in the Mac voice; a cancelled announcement says nothing more.
+    On a Mac without Apple silicon it is never tried.
 11. `phone_voice_engine`: defaults to `phone`, which sends only the text to the phone so Android's
     own `TextToSpeech` speaks it — no Gemini audio is generated for the phone (and Gemini is
     skipped completely unless Home Cast or this Mac needs Gemini audio). Choosing `gemini` sends
