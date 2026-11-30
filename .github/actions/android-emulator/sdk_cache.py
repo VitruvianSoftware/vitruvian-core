@@ -32,8 +32,9 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-# Bump the v1 segment to drop a bad cache entry.
-CACHE_SCHEMA_VERSION = "v1"
+# Bump the version segment to drop a bad cache entry. v2: `licenses` left the
+# cached paths (see cached_rel_paths), so every v1 entry is unrestorable.
+CACHE_SCHEMA_VERSION = "v2"
 
 _API_LEVEL_RE = re.compile(r"^[0-9]+(\.[0-9]+)?$")
 _SYSTEM_IMAGE_RE = re.compile(
@@ -90,10 +91,14 @@ def package_specs(api_level: str, system_image: str) -> list[tuple[str, str, str
 
 
 def cached_rel_paths(api_level: str, system_image: str) -> list[str]:
-    """Return all SDK-relative paths cached for the Android emulator."""
-    return [rel for _tag, _coord, rel in package_specs(api_level, system_image)] + [
-        "licenses"
-    ]
+    """Return all SDK-relative paths cached for the Android emulator.
+
+    `licenses` is deliberately not cached. The GitHub-hosted image already
+    ships `<sdk>/licenses`, owned by root, and `clean` cannot remove it, so tar
+    could not set that directory's mode and times on restore, exited 2, and
+    actions/cache threw away the whole 1.1 GB restore on every run.
+    """
+    return [rel for _tag, _coord, rel in package_specs(api_level, system_image)]
 
 
 def build_key_prefix(
@@ -697,7 +702,6 @@ def _cmd_metadata(args: argparse.Namespace) -> int:
         ("emulator-path", str(sdk_root / specs[1][2])),
         ("platform-path", str(sdk_root / specs[2][2])),
         ("system-image-path", str(sdk_root / specs[3][2])),
-        ("licenses-path", str(sdk_root / "licenses")),
     ]
     _write_github_output(args.github_output, outputs)
     return 0
