@@ -2314,6 +2314,7 @@ final class EngineHostTests: XCTestCase {
         // session list is left out: it is not what is under test here.
         var environment = VitruvianCodeEngine.Environment.live
         environment.home = rig.home
+        environment.stateDirectory = rig.state
         environment.listSessions = { _, _, _ in [] }
         let session = VitruvianCodeQuickPromptSession(environment: environment, host: RecordingHost())
 
@@ -2399,6 +2400,7 @@ final class EngineHostTests: XCTestCase {
     private func realEnvironment(_ rig: Rig, busyTimeout: TimeInterval) -> VitruvianCodeEngine.Environment {
         var environment = VitruvianCodeEngine.Environment.live
         environment.home = rig.home
+        environment.stateDirectory = rig.state
         environment.listSessions = { _, _, _ in [] }
         environment.runSqlite = { VitruvianCodeEngine.runSqliteProcess($0, $1, $2, busyTimeout: busyTimeout) }
         return environment
@@ -2463,6 +2465,38 @@ final class EngineHostTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 1.5, "no waiting when there is nothing to wait for")
         XCTAssertEqual(sqlite(index.database, "SELECT count(*) FROM conversation_summaries;"), "0")
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: index.conversations)) ?? ["x"], [])
+    }
+
+    /// Each delete is followed by a storage sweep, so a delete an earlier
+    /// run recorded but was cut short in (row gone, files left) is finished
+    /// by the next one. A chat still in the index keeps its files, and a
+    /// leftover no recorded delete covers is kept.
+    func testADeleteFinishesAnEarlierRecordedDelete() async throws {
+        let rig = Rig(realHome: true)
+        defer { rig.tearDown() }
+        let index = try realIndex(rig)
+        XCTAssertEqual(sqlite(index.database, "INSERT INTO conversation_summaries VALUES ('keep-1', 'K');"), "")
+        for id in ["keep-1", "left-1", "stray-1"] {
+            for suffix in [".db", ".db-wal", ".db-shm"] {
+                FileManager.default.createFile(atPath: index.conversations + "/" + id + suffix, contents: Data("x".utf8))
+            }
+        }
+        // An earlier run recorded the delete of left-1 and took its row out.
+        try FileManager.default.createDirectory(atPath: rig.state, withIntermediateDirectories: true)
+        try VitruvianCodeStorageSweep.encode([.init(id: "left-1", index: index.database)])
+            .write(toFile: VitruvianCodeStorageSweep.pendingDeletesPath(stateDirectory: rig.state),
+                   atomically: true, encoding: .utf8)
+        let session = VitruvianCodeQuickPromptSession(environment: realEnvironment(rig, busyTimeout: 2),
+                                                   host: RecordingHost())
+
+        XCTAssertTrue(session.delete(conversation("busy-1"), configuration: VitruvianCodeConfiguration()))
+        let sweep = try XCTUnwrap(session.storageSweep, "a delete starts a sweep")
+        let report = await sweep.value
+
+        XCTAssertEqual(report.finishedDeletes, ["left-1"])
+        XCTAssertEqual(((try? FileManager.default.contentsOfDirectory(atPath: index.conversations)) ?? []).sorted(),
+                       ["keep-1.db", "keep-1.db-shm", "keep-1.db-wal",
+                        "stray-1.db", "stray-1.db-shm", "stray-1.db-wal"])
     }
 
     func testTheDeleteItemHasWords() {

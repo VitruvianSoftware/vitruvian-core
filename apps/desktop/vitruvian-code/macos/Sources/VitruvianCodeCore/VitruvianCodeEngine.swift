@@ -378,6 +378,7 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
     private var managedPID: Int32?
     private var pollTimer: Timer?
     private var didAutoStart = false
+    private var didSweepStorage = false
     /// The settings file the configuration held was really read from (or
     /// written to), nil while nothing has been: `load()` keeps settings
     /// only for the file they came from.
@@ -465,6 +466,7 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
     /// Once per launch, and only when asked for: a bot already running
     /// (started by the standalone app, say) is adopted instead.
     public func startOncePerLaunch() {
+        sweepStorageOncePerLaunch()
         if !didAutoStart {
             didAutoStart = true
             refreshStatus()
@@ -472,6 +474,14 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
                 start()
             }
         }
+    }
+
+    /// Once per launch: finishes any chat delete an earlier run was cut
+    /// short in, off the main thread (`VitruvianCodeStorageSweep`).
+    public func sweepStorageOncePerLaunch() {
+        guard !didSweepStorage else { return }
+        didSweepStorage = true
+        session.sweepStorage(configuration: configuration)
     }
 
     /// The bot outlives the app, as it does the standalone one; only the
@@ -2170,6 +2180,13 @@ extension VitruvianCodeEngine {
     /// there. Returns whether the row was taken out; if it was not, no
     /// file is removed.
     ///
+    /// The delete is recorded first, as T3 Code's `planThreadDeletion`
+    /// records one before any cleanup: the id goes into the pending-deletes
+    /// record in this app's state folder, then the row goes, then the files,
+    /// then the entry. If the app stops part way, the storage sweep finishes
+    /// the delete from the record (`VitruvianCodeStorageSweep`). If the
+    /// record cannot be written, nothing is deleted.
+    ///
     /// Only the built-in Antigravity provider's conversations can be
     /// deleted; any other provider is refused. So is an id that is not a
     /// plain name, because the id goes into the paths of the files removed.
@@ -2178,23 +2195,59 @@ extension VitruvianCodeEngine {
     public static func deleteSession(id: String, provider: VitruvianCodeCLIProvider,
                                      environment: Environment) -> Bool {
         guard let database = indexToDelete(id, from: provider, environment: environment),
-              environment.runSqlite(database, VitruvianCodeSessionSummary.deleteStatement(id: id), false) != nil
+              recordPendingDelete(id, index: database, environment: environment)
         else { return false }
+        guard environment.runSqlite(database, VitruvianCodeSessionSummary.deleteStatement(id: id), false) != nil else {
+            // Not deleted, and the user is told so: the record does not keep it.
+            clearPendingDelete(id, index: database, environment: environment)
+            return false
+        }
         removeConversationFiles(of: id, besideIndex: database, environment: environment)
+        clearPendingDelete(id, index: database, environment: environment)
         return true
     }
 
     /// The same, with the statement run off the main thread when the
-    /// environment can (`runSqliteOffMain`). The checks before it and the
-    /// removal of the three files after it are as above, on the main actor.
+    /// environment can (`runSqliteOffMain`). The checks and the record before
+    /// it and the removal of the three files after it are as above, on the
+    /// main actor.
     static func deleteSessionOffMain(id: String, provider: VitruvianCodeCLIProvider,
                                      environment: Environment) async -> Bool {
         guard let database = indexToDelete(id, from: provider, environment: environment),
-              await sqliteOffMain(database, VitruvianCodeSessionSummary.deleteStatement(id: id), false,
-                                  environment: environment) != nil
+              recordPendingDelete(id, index: database, environment: environment)
         else { return false }
+        guard await sqliteOffMain(database, VitruvianCodeSessionSummary.deleteStatement(id: id), false,
+                                  environment: environment) != nil else {
+            clearPendingDelete(id, index: database, environment: environment)
+            return false
+        }
         removeConversationFiles(of: id, besideIndex: database, environment: environment)
+        clearPendingDelete(id, index: database, environment: environment)
         return true
+    }
+
+    /// Step one of a delete: the id and its index into the pending-deletes
+    /// record. False if that could not be written.
+    private static func recordPendingDelete(_ id: String, index: String, environment: Environment) -> Bool {
+        let entry = VitruvianCodeStorageSweep.PendingDelete(id: id, index: index)
+        return VitruvianCodeStorageSweep.updateRecord(
+            path: VitruvianCodeStorageSweep.pendingDeletesPath(stateDirectory: environment.stateDirectory),
+            read: environment.readFile, write: environment.writePrivateFile
+        ) { entries in
+            if !entries.contains(entry) { entries.append(entry) }
+        }
+    }
+
+    /// The last step: the entry comes out of the record. If that fails, the
+    /// next sweep finds the delete already done and clears it.
+    private static func clearPendingDelete(_ id: String, index: String, environment: Environment) {
+        let entry = VitruvianCodeStorageSweep.PendingDelete(id: id, index: index)
+        VitruvianCodeStorageSweep.updateRecord(
+            path: VitruvianCodeStorageSweep.pendingDeletesPath(stateDirectory: environment.stateDirectory),
+            read: environment.readFile, write: environment.writePrivateFile
+        ) { entries in
+            entries.removeAll { $0 == entry }
+        }
     }
 
     /// The index a conversation's row may be taken out of, or nil when it
