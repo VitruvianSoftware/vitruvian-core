@@ -37,6 +37,7 @@
 /apps/embedded/vitruvian-deck/ @VitruvianSoftware/platform-team
 /apps/mcp/vitruvian-roborock-mcp/ @VitruvianSoftware/platform-team
 /apps/mcp/vitruvian-slack-mcp/ @VitruvianSoftware/mcp-slack-team @VitruvianSoftware/platform-team
+/apps/mcp/vitruvian-tesla-mcp/ @VitruvianSoftware/platform-team
 /apps/mobile/vitruvian-remote/ @VitruvianSoftware/platform-team
 /apps/mobile/vitruvian-watch/ @VitruvianSoftware/platform-team
 /apps/suites/vitruvian-tabs/ @VitruvianSoftware/tabula-team @VitruvianSoftware/platform-team

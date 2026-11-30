@@ -1,0 +1,25 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "vitruvian-tesla-mcp",
+  "description": "Tesla integration: teslactl, an MCP server and agent plugins",
+  "owner": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "plugins": [
+    {
+      "name": "vitruvian-tesla-mcp",
+      "source": "./plugin",
+      "description": "Check on and control a Tesla through the Fleet API: status, locks, climate, charging, trunks, windows, sentry mode and navigation.",
+      "version": "0.1.0",
+      "author": {
+        "name": "VitruvianSoftware",
+        "url": "https://github.com/VitruvianSoftware"
+      },
+      "homepage": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-tesla-mcp",
+      "repository": "https://github.com/VitruvianSoftware/vitruvian-core",
+      "license": "MIT",
+      "keywords": ["tesla", "ev", "car", "home-automation", "mcp"]
+    }
+  ]
+}
