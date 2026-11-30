@@ -198,6 +198,10 @@ public enum Pages {
         public var selectedHomeId: String?
         /// The English voices installed on this Mac.
         public var voices: [LocalVoice] = []
+        /// The saved AI voices, and whether the AI voice is ready: read
+        /// while the AI voice is the engine.
+        public var aiVoices: [AIVoiceEntry] = []
+        public var aiVoiceStatus: AIVoiceStatus?
         public var previewing = false
         /// A tap on a speaker removes it, rather than making it the default.
         public var removingSpeakers = false
@@ -343,6 +347,8 @@ public enum Pages {
         public static let styleModel = "styleModel"
         public static let localEngine = "localEngine"
         public static let geminiVoice = "geminiVoice"
+        public static let aiVoice = "aiVoice"
+        public static let prepareAIVoice = "prepareAIVoice"
         public static let geminiApiKey = "geminiApiKey"
         public static let saveGeminiApiKey = "saveGeminiApiKey"
         public static let clearGeminiApiKey = "clearGeminiApiKey"
@@ -1153,10 +1159,28 @@ public enum Pages {
 
     /// What speaks on this Mac.
     static func localEnginePicker(_ status: Status) -> [UIBlock] {
-        picker(Block.localEngine, title: SettingsCatalog.Key.localEngine.label(),
-               value: status.config.effectiveLocalEngine.rawValue,
-               options: SettingsCatalog.voiceEngineChoices.map { UIChoiceOption(value: $0.value, title: UIText.plain($0.label)) },
-               choice: status.offersChoice)
+        let entry = SettingsCatalog(config: status.config).entry(.localEngine)
+        var blocks = picker(Block.localEngine, title: entry.label,
+                            value: status.config.effectiveLocalEngine.rawValue,
+                            options: entry.choices.map { UIChoiceOption(value: $0.value, title: UIText.plain($0.label)) },
+                            choice: status.offersChoice)
+        if let note = entry.note { blocks.append(text(UIText.plain(note), style: .caption)) }
+        return blocks
+    }
+
+    /// The AI voice: which voice, whether it is ready, and Prepare now. The
+    /// same as the app's Settings.
+    static func aiVoiceBlocks(_ status: Status) -> [UIBlock] {
+        let entry = SettingsCatalog(config: status.config, aiVoices: AIVoiceOptions(saved: status.aiVoices)).entry(.aiVoice)
+        var blocks = picker(Block.aiVoice, title: entry.label, value: status.config.effectiveAIVoice,
+                            options: entry.choices.map { UIChoiceOption(value: $0.value, title: UIText.plain($0.label)) },
+                            choice: status.offersChoice)
+        let state = status.aiVoiceStatus ?? AIVoiceStatus(phase: .notInstalled)
+        blocks.append(text(UIText.plain("Status: \(state.line)"), style: .caption))
+        blocks.append(button(Block.prepareAIVoice, "Prepare now",
+                             enabled: state.phase != .ready && state.phase != .preparing))
+        if let help = entry.help { blocks.append(text(UIText.plain(help), style: .caption)) }
+        return blocks
     }
 
     /// What speaks on the paired phone: the phone's own text-to-speech, or Gemini.
@@ -1556,6 +1580,9 @@ public enum Pages {
             toggle(Block.speakPhone, UIText.plain(SettingsCatalog.Key.speakPhone.label()), isOn: config.effectiveSpeakPhone)
             if SettingsCatalog.Key.localEngine.shown(config: config) {
                 localEnginePicker(status)
+                if SettingsCatalog.Key.aiVoice.shown(config: config) {
+                    aiVoiceBlocks(status)
+                }
             }
             if SettingsCatalog.Key.geminiVoice.shown(config: config) {
                 geminiVoicePicker(status)

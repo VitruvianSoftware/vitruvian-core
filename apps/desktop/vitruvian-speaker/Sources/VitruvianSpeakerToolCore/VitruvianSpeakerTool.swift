@@ -176,6 +176,14 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         /// Wakes any in-process snooze queue coordinator after snooze or
         /// delivery-rule settings change from the extension.
         public var onSnoozeChanged: @Sendable () -> Void
+        /// The saved AI voices (`AIVoiceStore`); none by default, so a test
+        /// never reads this Mac's.
+        public var aiVoices: () -> [AIVoiceEntry]
+        /// Whether the AI voice is ready (`AIVoiceRuntime.status`).
+        public var aiVoiceStatus: () -> AIVoiceStatus
+        /// Starts preparing the AI voice for a model (`AIVoiceRuntime.start`).
+        /// The default does nothing, so a test never starts a server.
+        public var prepareAIVoice: (AIVoiceModel) throws -> Void
 
         public init(link: ToolLink, store: ConfigStore, driver: SpeakerDriver,
                     later: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void, now: @escaping () -> Date = Date.init,
@@ -201,7 +209,10 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                     credentialsChangedIn: @escaping (VitruvianSpeakerProfile) -> Void = { _ in },
                     volumeRestoreReport: @escaping () -> String? = { nil },
                     onSnoozeChanged: @escaping @Sendable () -> Void = {},
-                    holdsLiveLock: @escaping () -> Bool = { true }) {
+                    holdsLiveLock: @escaping () -> Bool = { true },
+                    aiVoices: @escaping () -> [AIVoiceEntry] = { [] },
+                    aiVoiceStatus: @escaping () -> AIVoiceStatus = { AIVoiceStatus(phase: .notInstalled) },
+                    prepareAIVoice: @escaping (AIVoiceModel) throws -> Void = { _ in }) {
             self.link = link
             self.store = store
             self.driver = driver
@@ -240,6 +251,9 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             self.credentialsChangedIn = credentialsChangedIn
             self.volumeRestoreReport = volumeRestoreReport
             self.onSnoozeChanged = onSnoozeChanged
+            self.aiVoices = aiVoices
+            self.aiVoiceStatus = aiVoiceStatus
+            self.prepareAIVoice = prepareAIVoice
         }
 
         /// `speaker_history.json` in the settings file's folder, where
@@ -961,8 +975,16 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                  Pages.Block.muteOwnMessages?, Pages.Block.pollInterval?,
                  Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?,
                  Pages.Block.announceSource?, Pages.Block.announcementStyle?, Pages.Block.styleModel?,
-                 Pages.Block.localEngine?, Pages.Block.phoneVoiceEngine?, Pages.Block.geminiVoice?:
+                 Pages.Block.localEngine?, Pages.Block.phoneVoiceEngine?, Pages.Block.geminiVoice?,
+                 Pages.Block.aiVoice?:
                 guard try saveSetting(event, picked: picked) else { return .keep }
+            case Pages.Block.prepareAIVoice?:
+                let model = AIVoiceChoice.resolve(config.effectiveAIVoice, saved: parts.aiVoices()).model ?? .stock
+                do {
+                    try parts.prepareAIVoice(model)
+                } catch {
+                    throw CommandRefused(error.localizedDescription)
+                }
             case let id? where Pages.Block.networkKey(id) != nil:
                 // A Beeper or Courier network's switch, saved as the others are.
                 guard try saveSetting(event, picked: picked) else { return .keep }
@@ -1149,6 +1171,9 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         case Pages.Block.geminiVoice?:
             guard let picked else { return false }
             return try applySetting(.geminiVoice, picked)
+        case Pages.Block.aiVoice?:
+            guard let picked else { return false }
+            return try applySetting(.aiVoice, picked)
         case Pages.Block.speakHome?:
             guard let isOn = event.isOn else { return false }
             _ = try applySetting(.speakHome, String(isOn))
@@ -2070,6 +2095,10 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             if settingsShows(.speakers), config.effectiveSpeakLocal {
                 if voices == nil { voices = parts.voices() }
                 status.voices = voices ?? []
+                if config.effectiveLocalEngine == .ai {
+                    status.aiVoices = parts.aiVoices()
+                    status.aiVoiceStatus = parts.aiVoiceStatus()
+                }
             }
         }
         return status
