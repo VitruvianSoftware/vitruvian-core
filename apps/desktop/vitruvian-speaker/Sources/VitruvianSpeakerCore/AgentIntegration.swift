@@ -272,15 +272,40 @@ public struct AgentIntegration {
 
     /// True when `folder` is the Antigravity plugin HomeSpeaker wrote: named
     /// `home-speaker` in its `plugin.json`, with an `--antigravity-hook` `Stop`
-    /// handler in its `hooks.json`.
+    /// handler in its `hooks.json`, and naming HomeSpeaker in one of them
+    /// (the manifest's description, or the hook's program). A folder of the
+    /// same name anyone else wrote is not.
     static func isLegacyHomeSpeakerAntigravityPlugin(_ folder: URL) -> Bool {
-        guard let manifest = try? Data(contentsOf: folder.appendingPathComponent(AgentPlugins.antigravityManifestFile)),
-              let name = (try? JSONSerialization.jsonObject(with: manifest) as? [String: Any])?["name"] as? String,
-              name == "home-speaker",
-              let hooks = try? Data(contentsOf: folder.appendingPathComponent(AgentPlugins.antigravityHooksFile)) else {
+        guard let manifestData = try? Data(contentsOf: folder.appendingPathComponent(AgentPlugins.antigravityManifestFile)),
+              let manifest = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
+              manifest["name"] as? String == "home-speaker",
+              let hooks = try? Data(contentsOf: folder.appendingPathComponent(AgentPlugins.antigravityHooksFile)),
+              let command = AgentPlugins.antigravityCommand(inHooks: hooks) else {
             return false
         }
-        return AgentPlugins.antigravityCommand(inHooks: hooks) != nil
+        let description = manifest["description"] as? String ?? ""
+        return description.contains("HomeSpeaker") || command.lowercased().contains("homespeaker")
+    }
+
+    /// Where a HomeSpeaker plugin that could not be moved to the Trash is
+    /// recorded, one path and reason per line. A recorded one no longer
+    /// makes the agent show "Update", which installing could never clear.
+    var legacyTrashFailuresURL: URL { dataFolder.appendingPathComponent("legacy-plugins-not-trashed.txt") }
+
+    private func legacyPluginURL(for agent: CodingAgent) -> URL? {
+        switch agent {
+        case .claudeCode: return nil
+        case .antigravity: return home.appendingPathComponent(Self.legacyAntigravityPluginRelativePath)
+        case .opencode: return home.appendingPathComponent(Self.legacyOpenCodePluginRelativePath)
+        }
+    }
+
+    /// True when HomeSpeaker's plugin for `agent` is there and installing
+    /// could still remove it.
+    func legacyPluginNeedsRemoving(for agent: CodingAgent) -> Bool {
+        guard hasLegacyPlugin(for: agent), let url = legacyPluginURL(for: agent) else { return false }
+        let failures = (try? String(contentsOf: legacyTrashFailuresURL, encoding: .utf8)) ?? ""
+        return !failures.split(separator: "\n").contains { $0.hasPrefix(url.path + "\t") }
     }
 
     /// True when HomeSpeaker's plugin for `agent` is still there.
@@ -297,12 +322,25 @@ public struct AgentIntegration {
     }
 
     /// Moves HomeSpeaker's plugin for `agent` to the Trash, if it is there.
-    /// True when it was moved. Never throws: a leftover must not stop an install.
+    /// True when it was moved. Never throws: a leftover must not stop an
+    /// install. A failure is written to standard error and recorded in
+    /// `legacyTrashFailuresURL`.
     @discardableResult
     func trashLegacyPlugin(for agent: CodingAgent) -> Bool {
-        guard hasLegacyPlugin(for: agent) else { return false }
-        let path = agent == .antigravity ? Self.legacyAntigravityPluginRelativePath : Self.legacyOpenCodePluginRelativePath
-        return (try? trash(home.appendingPathComponent(path))) != nil
+        guard hasLegacyPlugin(for: agent), let url = legacyPluginURL(for: agent) else { return false }
+        do {
+            try trash(url)
+            return true
+        } catch {
+            let line = "\(url.path)\t\(error.localizedDescription)\n"
+            FileHandle.standardError.write(Data("Vitruvian Speaker: could not move \(url.path) to the Trash: \(error.localizedDescription)\n".utf8))
+            try? fileManager.createDirectory(at: dataFolder, withIntermediateDirectories: true)
+            let old = (try? String(contentsOf: legacyTrashFailuresURL, encoding: .utf8)) ?? ""
+            // One line per plugin: a retry that fails again is not added twice.
+            let kept = old.split(separator: "\n").filter { !$0.hasPrefix(url.path + "\t") }.map { $0 + "\n" }.joined()
+            try? (kept + line).write(to: legacyTrashFailuresURL, atomically: true, encoding: .utf8)
+            return false
+        }
     }
 
     /// `launchctl bootout <target>`, waited for. A job that is not loaded
@@ -930,12 +968,12 @@ public struct AgentIntegration {
             let folder = agent.settingsURL(home: home)
             guard let files = try? antigravityFiles() else { return false }
             // HomeSpeaker's leftover plugin shows as an update, so installing removes it.
-            return files.allSatisfy { isCurrent($0, in: folder) } && !hasLegacyPlugin(for: .antigravity)
+            return files.allSatisfy { isCurrent($0, in: folder) } && !legacyPluginNeedsRemoving(for: .antigravity)
         case .opencode:
             let pluginMatches = (try? Data(contentsOf: agent.settingsURL(home: home)))
                 == Data(AgentPlugins.openCodePlugin(program: executablePath).utf8)
             // HomeSpeaker's leftover plugin shows as an update, so installing removes it.
-            return pluginMatches && !hasLegacyPlugin(for: .opencode)
+            return pluginMatches && !legacyPluginNeedsRemoving(for: .opencode)
                 && AgentPlugins.openCodeSkillFiles(program: executablePath, home: home).allSatisfy { isCurrent($0, in: home) }
         }
     }

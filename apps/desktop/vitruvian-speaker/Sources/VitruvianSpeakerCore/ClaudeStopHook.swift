@@ -76,10 +76,13 @@ public enum ClaudeStopHook {
     ///
     /// Rows Claude Code injects rather than sends as a prompt (`isMeta`, the
     /// compaction summary, transcript-only rows) are skipped too. A prompt's
-    /// `origin.kind`, when the row has one, says who sent it: only `human`
-    /// is a person; `task-notification`, `plugin` and the rest are
-    /// automations, whatever their text looks like. Each `stop_hook_summary`
-    /// row becomes a turn end, so the reader can tell where this turn began.
+    /// `origin.kind`, when the row has one, says who sent it
+    /// (`sentByPerson`). A message typed while a turn runs is not a user
+    /// row: Claude Code records it as a `queued_command` attachment, which
+    /// is read as a prompt too. Each `stop_hook_summary` row, and each
+    /// `[Request interrupted by user…]` row an Esc leaves (an interrupted
+    /// turn runs no `Stop` hook), becomes a turn end, so the reader can tell
+    /// where this turn began.
     public static func parseTranscript(_ text: String) -> [Entry] {
         var entries: [Entry] = []
         for line in text.split(separator: "\n") {
@@ -94,6 +97,10 @@ public enum ClaudeStopHook {
                 entries.append(Entry(role: "system", isTurnEnd: true))
                 continue
             }
+            if obj["type"] as? String == "attachment" {
+                if let entry = queuedPrompt(obj["attachment"] as? [String: Any] ?? [:]) { entries.append(entry) }
+                continue
+            }
             if let topType = obj["type"] as? String,
                topType != "user" && topType != "assistant" {
                 continue
@@ -104,13 +111,12 @@ public enum ClaudeStopHook {
             }
             guard let msg = obj["message"] as? [String: Any],
                   let role = msg["role"] as? String else { continue }
-            // nil when the row does not say; then the text decides.
-            let sentByPerson = ((obj["origin"] as? [String: Any])?["kind"] as? String).map { $0 == "human" }
+            let person = sentByPerson(obj)
             var entry = Entry(role: role)
             if let content = msg["content"] as? String {
                 entry.text = content
                 entry.isPrompt = role == "user"
-                entry.isPlainUserPrompt = role == "user" && sentByPerson != false && isHumanUserText(content)
+                entry.isPlainUserPrompt = role == "user" && person != false && isHumanUserText(content)
                 entry.mentionsBroadcast = role == "user" && isSilentUnlessExplicitPrompt(content)
             } else if let blocks = msg["content"] as? [[String: Any]] {
                 var hasText = false
@@ -130,14 +136,72 @@ public enum ClaudeStopHook {
                     }
                 }
                 entry.isPrompt = role == "user" && hasText && !hasToolResult
-                entry.isPlainUserPrompt = entry.isPrompt && sentByPerson != false && isHumanUserText(entry.text)
+                entry.isPlainUserPrompt = entry.isPrompt && person != false && isHumanUserText(entry.text)
                 if role == "user" && hasText && !hasToolResult && isSilentUnlessExplicitPrompt(entry.text) {
                     entry.mentionsBroadcast = true
                 }
             }
+            if role == "user", isInterruptMarker(entry.text) {
+                entries.append(Entry(role: "system", isTurnEnd: true))
+                continue
+            }
             entries.append(entry)
         }
         return entries
+    }
+
+    /// `origin.kind` values Claude Code gives a message no person typed in
+    /// this session: exactly the kinds Claude Code 2.1.331 itself frames as
+    /// "non-user" (background tasks and scheduled triggers, coordinators,
+    /// peers and observers, plugins, channel and Slack messages, voice calls,
+    /// and its own `unclassified`). It frames `human`, `auto-continuation`
+    /// (it carries on a turn the person started, such as an accepted plan)
+    /// and a row with no origin as the person's. A kind not listed here (one
+    /// added later) is left to the text, which reads a plain message as a
+    /// person's.
+    public static let automatedOriginKinds: Set<String> = [
+        "task-notification", "coordinator", "channel", "peer", "slack-ping", "observer", "observer-activity",
+        "plugin", "voice-call", "unclassified",
+    ]
+
+    /// `origin.kind` values Claude Code frames as the person's.
+    public static let personOriginKinds: Set<String> = ["human", "auto-continuation"]
+
+    /// Whether a row or attachment was sent by a person: true for a person's
+    /// `origin.kind`, a queued message marked `humanTurn`, or a verified
+    /// Slack turn; false for an automated kind or text Claude Code says
+    /// nobody typed (`textNotTyped`); nil when it does not say.
+    static func sentByPerson(_ obj: [String: Any]) -> Bool? {
+        if obj["textNotTyped"] as? Bool == true { return false }
+        // Claude Code's own word that the person sent it, wherever from.
+        if obj["verifiedSlackHumanTurn"] as? Bool == true || obj["humanTurn"] as? Bool == true { return true }
+        guard let kind = (obj["origin"] as? [String: Any])?["kind"] as? String else { return nil }
+        if automatedOriginKinds.contains(kind) { return false }
+        return personOriginKinds.contains(kind) ? true : nil
+    }
+
+    /// A `queued_command` attachment as a prompt: a person's message typed
+    /// mid-turn (`commandMode: "prompt"`) or a task notification delivered
+    /// into the running turn. Nil for every other attachment.
+    static func queuedPrompt(_ attachment: [String: Any]) -> Entry? {
+        guard attachment["type"] as? String == "queued_command" else { return nil }
+        let text: String
+        if let string = attachment["prompt"] as? String {
+            text = string
+        } else if let blocks = attachment["prompt"] as? [[String: Any]] {
+            text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+        } else {
+            return nil
+        }
+        let person = attachment["commandMode"] as? String == "prompt" && sentByPerson(attachment) != false
+            && isHumanUserText(text)
+        return Entry(role: "user", text: text, isPlainUserPrompt: person,
+                     mentionsBroadcast: isSilentUnlessExplicitPrompt(text), isPrompt: true)
+    }
+
+    /// The row Claude Code writes when the person presses Esc mid-turn.
+    static func isInterruptMarker(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[Request interrupted by user")
     }
 
     /// Strips Antigravity's `<USER_REQUEST>…</USER_REQUEST>` envelope (and any
@@ -180,13 +244,17 @@ public enum ClaudeStopHook {
         return false
     }
 
+    /// How the messages Claude Code injects on its own begin, when a row
+    /// carries no `origin` to say so.
+    static let automatedTextPrefixes = ["<task-notification>", "<ci-monitor-event>", "<relay from=", "<wake reason="]
+
     /// True when `text` is a person's prompt rather than an automated system
     /// injection (`<task-notification>`, `<scheduled-task>`) or a scheduled
     /// automation that handles its own broadcasting.
     public static func isHumanUserText(_ text: String) -> Bool {
         let body = unwrappedUserText(text)
         guard !body.isEmpty else { return false }
-        if body.hasPrefix("<task-notification>") || isSilentUnlessExplicitPrompt(body) {
+        if automatedTextPrefixes.contains(where: body.hasPrefix) || isSilentUnlessExplicitPrompt(body) {
             return false
         }
         return true
@@ -266,10 +334,15 @@ public enum ClaudeStopHook {
     /// transcript, which can lag: Claude Code runs `Stop` before the turn's
     /// last message reaches the file.
     public static func verdict(entries: [Entry], finalReply: String? = nil) -> Verdict {
+        // A turn end after the turn's last message is this turn's own
+        // (OpenCode's context ends with an `idle` message), not the start.
+        var entries = entries[...]
+        while entries.last?.isTurnEnd == true { entries = entries.dropLast() }
         var turnStart: Int?
         if let lastEnd = entries.lastIndex(where: \.isTurnEnd),
            let firstPrompt = entries[(lastEnd + 1)...].firstIndex(where: \.isPrompt) {
-            guard let person = entries[firstPrompt...].firstIndex(where: \.isPlainUserPrompt) else {
+            // The latest person's prompt: one typed mid-turn counts.
+            guard let person = entries[firstPrompt...].lastIndex(where: \.isPlainUserPrompt) else {
                 return .silent("turn started by an automated prompt")
             }
             turnStart = person
@@ -305,14 +378,28 @@ public enum ClaudeStopHook {
 
     /// True when the same text was spoken within `window` seconds; records
     /// this attempt either way.
+    ///
+    /// Check and record happen under an exclusive `flock` on the lock file,
+    /// so of hooks racing on the same words (two agents, or OpenCode's two
+    /// turn-end events) exactly one speaks. The file is written in place,
+    /// never replaced, so every racer locks the same file.
     public static func isDuplicate(spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory) -> Bool {
-        let lock = directory.appendingPathComponent(dedupeKey(for: spoken))
+        let path = directory.appendingPathComponent(dedupeKey(for: spoken)).path
+        let fd = open(path, O_RDWR | O_CREAT, 0o644)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        flock(fd, LOCK_EX)
+        defer { flock(fd, LOCK_UN) }
         let now = Date()
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: lock.path),
-           let mtime = attrs[.modificationDate] as? Date, now.timeIntervalSince(mtime) < window {
-            return true
+        var info = stat()
+        if fstat(fd, &info) == 0, info.st_size > 0 {
+            let mtime = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
+                + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+            if now.timeIntervalSince(mtime) < window { return true }
         }
-        try? String(now.timeIntervalSince1970).write(to: lock, atomically: true, encoding: .utf8)
+        let stamp = Array(String(now.timeIntervalSince1970).utf8)
+        ftruncate(fd, 0)
+        _ = stamp.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) }
         return false
     }
 
@@ -383,14 +470,11 @@ public enum ClaudeStopHook {
         let session = SessionOrigin.claudeCode(
             sessionID: payload["session_id"] as? String ?? "", transcriptPath: transcriptPath, cwd: payload["cwd"] as? String)
         let transcriptURL = URL(fileURLWithPath: transcriptPath)
-        guard let tail = AntigravityHook.readTailWithTruncation(of: transcriptURL, bytes: AntigravityHook.tailBytes) else {
+        // A turn longer than the tail read is read further back until its
+        // start shows; past the limit, nobody can say who started it, and
+        // the reader stays silent rather than guess.
+        guard let entries = AntigravityHook.readTurn(of: transcriptURL, parse: parseTranscript) else {
             return .silent("transcript unreadable")
-        }
-        var entries = parseTranscript(tail.text)
-        if tail.wasTruncated, !entries.contains(where: \.isPlainUserPrompt),
-           let head = AntigravityHook.readHead(of: transcriptURL),
-           parseTranscript(head).contains(where: \.isPlainUserPrompt) {
-            entries.insert(Entry(role: "user", isPlainUserPrompt: true), at: 0)
         }
         return await speakTurn(
             entries, agent: .claudeCode, finalReply: payload["last_assistant_message"] as? String,

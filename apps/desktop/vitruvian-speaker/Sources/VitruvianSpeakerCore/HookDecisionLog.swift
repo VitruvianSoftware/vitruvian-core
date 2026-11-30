@@ -91,26 +91,41 @@ public struct HookDecisionLog: Sendable {
     }
 
     /// Appends one line. Never throws: a hook must not fail over its log.
+    ///
+    /// Hooks of several agents can finish at once, so each append holds an
+    /// exclusive `flock` on `<log>.lock` across the size check, any
+    /// trimming and the write, and writes through `O_APPEND` in one call.
+    /// The log itself is trimmed in place, never replaced, so no writer
+    /// is left appending to a file that was swapped out.
     public func append(agent: CodingAgent, decision: HookDecision, date: Date = Date()) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let record = Data((Self.line(agent: agent, decision: decision, date: date) + "\n").utf8)
-        if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size + record.count > maxBytes,
-           let old = try? Data(contentsOf: url) {
-            // Keep the newest half, from a line start.
-            var kept = old.suffix(maxBytes / 2)
-            if let newline = kept.firstIndex(of: 0x0A) { kept = kept[kept.index(after: newline)...] }
-            try? (Data(kept) + record).write(to: url, options: .atomic)
-            return
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let record = Array((Self.line(agent: agent, decision: decision, date: date) + "\n").utf8)
+        let lockFD = open(url.path + ".lock", O_RDWR | O_CREAT, 0o600)
+        guard lockFD >= 0 else { return }
+        defer { close(lockFD) }
+        flock(lockFD, LOCK_EX)
+        defer { flock(lockFD, LOCK_UN) }
+        let fd = open(url.path, O_RDWR | O_CREAT | O_APPEND, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var info = stat()
+        if fstat(fd, &info) == 0, Int(info.st_size) + record.count > maxBytes {
+            trim(fd, size: Int(info.st_size))
         }
-        if !fm.fileExists(atPath: url.path) {
-            fm.createFile(atPath: url.path, contents: record, attributes: [.posixPermissions: 0o600])
-            return
-        }
-        guard let handle = try? FileHandle(forWritingTo: url) else { return }
-        defer { try? handle.close() }
-        _ = try? handle.seekToEnd()
-        try? handle.write(contentsOf: record)
+        _ = record.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    }
+
+    /// Keeps the newest half of the log, from a line start, in place.
+    private func trim(_ fd: Int32, size: Int) {
+        let keep = min(size, maxBytes / 2)
+        var buffer = [UInt8](repeating: 0, count: keep)
+        let read = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, keep, off_t(size - keep)) }
+        guard read == keep else { return }
+        var kept = buffer[...]
+        if keep < size, let newline = kept.firstIndex(of: 0x0A) { kept = kept[(newline + 1)...] }
+        ftruncate(fd, 0)
+        // O_APPEND puts this at the (now empty) end.
+        _ = Array(kept).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
 }
 

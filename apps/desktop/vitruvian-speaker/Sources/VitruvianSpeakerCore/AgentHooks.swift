@@ -49,7 +49,7 @@ public enum AntigravityHook {
                 entries.append(.init(
                     role: "user", text: content,
                     isPlainUserPrompt: ClaudeStopHook.isHumanUserText(content),
-                    mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(content)))
+                    mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(content), isPrompt: true))
             case "PLANNER_RESPONSE":
                 let calls = (obj["tool_calls"] as? [[String: Any]]) ?? []
                 entries.append(.init(
@@ -158,14 +158,8 @@ public enum AntigravityHook {
             return .silent("no transcript path in the hook input")
         }
         guard !isSubagentTranscript(path) else { return .silent("subagent transcript") }
-        let resolvedURL = transcriptURL(path)
-        guard let tail = readTailWithTruncation(of: resolvedURL, bytes: tailBytes) else { return .silent("transcript unreadable") }
-        var entries = parseTranscript(tail.text)
-        if tail.wasTruncated, !entries.contains(where: \.isPlainUserPrompt) {
-            let headURL = FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path) : resolvedURL
-            if let head = readHead(of: headURL), parseTranscript(head).contains(where: \.isPlainUserPrompt) {
-                entries.insert(.init(role: "user", isPlainUserPrompt: true), at: 0)
-            }
+        guard let entries = readTurn(of: transcriptURL(path), parse: parseTranscript) else {
+            return .silent("transcript unreadable")
         }
         let session = SessionOrigin.antigravity(transcriptPath: path, cwd: FileManager.default.currentDirectoryPath)
         return await ClaudeStopHook.speakTurn(
@@ -173,6 +167,31 @@ public enum AntigravityHook {
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, agent: .antigravity, session: session) },
             broadcaster: broadcaster)
+    }
+
+    /// The most of a transcript read back looking for the turn's start.
+    static let maxTailBytes = 32 << 20
+
+    /// The end of a transcript, parsed: the last `bytes`, read further back
+    /// (four times as much each time, up to `maxBytes`) while what was read
+    /// starts mid-file and holds no turn end. Only a turn end shows where
+    /// this turn began: a prompt alone can be one sent mid-turn. Past
+    /// `maxBytes` the entries are returned as read, and `verdict` stays
+    /// silent unless a person's prompt is among them. Nil when the file
+    /// cannot be read.
+    static func readTurn(
+        of url: URL, bytes: Int = tailBytes, maxBytes: Int = maxTailBytes,
+        parse: (String) -> [ClaudeStopHook.Entry]
+    ) -> [ClaudeStopHook.Entry]? {
+        var size = bytes
+        while true {
+            guard let tail = readTailWithTruncation(of: url, bytes: size) else { return nil }
+            let entries = parse(tail.text)
+            if !tail.wasTruncated || size >= maxBytes || entries.contains(where: \.isTurnEnd) {
+                return entries
+            }
+            size = min(size * 4, maxBytes)
+        }
     }
 
     /// The last `bytes` of a file as whole lines; nil when it cannot be read.
@@ -192,18 +211,6 @@ public enum AntigravityHook {
         // Started mid-line: drop the part line.
         if start > 0, let newline = text.firstIndex(of: "\n") { text = String(text[text.index(after: newline)...]) }
         return (text, start > 0)
-    }
-
-    /// The first `bytes` of a file as whole lines; nil when it cannot be read.
-    static func readHead(of url: URL, bytes: Int = 64 << 10) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: bytes) else { return nil }
-        var text = String(decoding: data, as: UTF8.self)
-        if data.count == bytes, let newline = text.lastIndex(of: "\n") {
-            text = String(text[..<newline])
-        }
-        return text
     }
 }
 
@@ -229,7 +236,17 @@ public enum OpenCodeHook {
                     return ClaudeStopHook.Entry(
                         role: "user", text: text,
                         isPlainUserPrompt: ClaudeStopHook.isHumanUserText(text),
-                        mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(text))
+                        mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(text), isPrompt: true)
+                case "synthetic":
+                    // Input OpenCode admits on its own and then runs a turn
+                    // for (`session.synthetic`): in 2.3.2, a background
+                    // subagent's report (`<subagent sessionID=… state=…>`),
+                    // which resumes the parent session. A prompt, but no
+                    // person's, so a turn it starts stays silent.
+                    return ClaudeStopHook.Entry(role: "user", text: (message["text"] as? String) ?? "", isPrompt: true)
+                case "idle":
+                    // OpenCode's marker between turns.
+                    return ClaudeStopHook.Entry(role: "system", isTurnEnd: true)
                 case "assistant":
                     let content = (message["content"] as? [[String: Any]]) ?? []
                     var entry = ClaudeStopHook.Entry(role: "assistant")
@@ -279,6 +296,7 @@ public enum OpenCodeHook {
                     break
                 }
             }
+            entry.isPrompt = role == "user" && hasText
             entry.isPlainUserPrompt = role == "user" && hasText && ClaudeStopHook.isHumanUserText(entry.text)
             if role == "user" && hasText && ClaudeStopHook.isSilentUnlessExplicitPrompt(entry.text) {
                 entry.mentionsBroadcast = true

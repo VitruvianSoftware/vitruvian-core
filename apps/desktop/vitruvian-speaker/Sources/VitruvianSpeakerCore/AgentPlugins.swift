@@ -225,6 +225,8 @@ public enum AgentPlugins {
     /// or `event.properties.sessionID` in 1.x), it reads the session's active context messages through
     /// `ctx.session.context({ sessionID })` and pipes them to
     /// `<program> --opencode-hook`, detached, so OpenCode never waits on it.
+    /// A turn is read once: the plugin remembers, per session, the last
+    /// message it read up to. A child session (a subagent's) is skipped.
     /// Any failure is swallowed: a plugin that throws must never break the agent.
     public static func openCodePlugin(program: String) -> String {
         let command = AgentIntegration.hookCommand(executable: program, agent: .opencode)
@@ -241,6 +243,9 @@ public enum AgentPlugins {
         const PROGRAM = \(quoted)
         const MESSAGES = 40
         const TURN_ENDS = new Set([\(turnEnds)])
+        // The last message each session was read up to: one turn is read
+        // once, even when OpenCode sends more than one turn-end event for it.
+        const READ = new Map()
 
         export default {
           id: "\(name)",
@@ -258,6 +263,10 @@ public enum AgentPlugins {
                     if (session && session.parentID) continue
                     const all = await ctx.session.context({ sessionID })
                     if (!Array.isArray(all) || all.length === 0) continue
+                    const last = all.filter((m) => m && m.type !== "idle").pop()
+                    const turn = (last && (last.id || (last.info && last.info.id))) || String(all.length)
+                    if (READ.get(sessionID) === turn) continue
+                    READ.set(sessionID, turn)
                     const child = spawn(PROGRAM, ["\(OpenCodeHook.argument)"], {
                       stdio: ["pipe", "ignore", "ignore"],
                       detached: true,

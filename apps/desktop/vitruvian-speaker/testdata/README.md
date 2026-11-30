@@ -28,4 +28,6 @@ These JSON files capture the single rulebook for Vitruvian Speaker's settings ca
 Real-shaped captures for the coding-agent hooks, redacted (every prompt and reply is replaced; only the structure is real). Read by `Tests/VitruvianSpeakerTests/AgentHookRegressionTests.swift`, not by the rulebook tests above.
 
 - `hooks/claude_code_transcript.jsonl` — rows of a Claude Code 2.1.331 session transcript holding three turns: two a person typed and one a `<task-notification>` started, each ending in a `stop_hook_summary` row.
+- `hooks/claude_code_queued_prompt.jsonl` — Claude Code 2.1.33x-shaped rows (built from real rows' keys, all text replaced): a typed turn, then a turn a `<task-notification>` started into which the person typed a message mid-turn, recorded as a `queued_command` attachment (`commandMode: "prompt"`, `origin.kind: "human"`, `humanTurn: true`). The last row is the reply the `Stop` hook has not seen yet.
+- `hooks/claude_code_interrupted_turn.jsonl` — the same shape for a turn interrupted with Esc: "Say hi." → a speaker-broadcast tool call → the `[Request interrupted by user]` row (no `stop_hook_summary`, as an interrupted turn runs no `Stop` hook) → the next typed question and its reply.
 - `hooks/opencode_context.json` — what `ctx.session.context` returned to a plugin in OpenCode 2.x for one finished turn.
