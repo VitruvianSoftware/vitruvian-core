@@ -70,6 +70,7 @@ _LIB_SRCS = [
     "src/http_tests.rs",
     "src/lib.rs",
     "src/mcp.rs",
+    "src/metrics.rs",
     "src/oauth/clients.rs",
     "src/oauth/consent.rs",
     "src/oauth/http.rs",

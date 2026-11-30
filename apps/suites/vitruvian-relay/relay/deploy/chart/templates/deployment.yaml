@@ -80,6 +80,13 @@ spec:
           env:
             - name: PORT
               value: "3000"
+            {{- if .Values.metrics.enabled }}
+            # /metrics (link ends by device, for the RelayConnectorLinkFlapping
+            # alert) on its own port, which the Service and HTTPRoute never
+            # expose: Prometheus scrapes the pod directly.
+            - name: METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            {{- end }}
             - name: PUBLIC_URL
               value: {{ printf "https://%s" .Values.hostname | quote }}
             - name: ISSUER
@@ -143,6 +150,10 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
           {{- if or .Values.persistence.enabled .Values.database.enabled }}
           volumeMounts:
             {{- if .Values.persistence.enabled }}

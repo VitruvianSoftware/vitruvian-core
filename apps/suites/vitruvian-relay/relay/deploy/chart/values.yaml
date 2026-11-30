@@ -118,6 +118,15 @@ persistence:
 # below the relay's own 75 s idle close (header_read_timeout in src/http.rs),
 # or Envoy now and then reuses a connection the relay just closed (a 503).
 # Envoy Gateway's default is 1 h.
+# Prometheus metrics on a port of their own (never routed publicly: the
+# counts name device ids). The vitruvian-relay scrape job in
+# gitops/argocd/platform/prometheus finds the container port named "metrics".
+# Off by default: turn it on with an image that serves it (an older image
+# ignores METRICS_PORT, and the scrape would sit down).
+metrics:
+  enabled: false
+  port: 9091
+
 upstreamIdleTimeout: 60s
 
 terminationGracePeriodSeconds: 10

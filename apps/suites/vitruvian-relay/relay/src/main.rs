@@ -27,6 +27,7 @@ use tokio::net::TcpListener;
 use vitruvian_mcp_auth::{verifier_requiring_role, VerifierConfig};
 use vitruvian_relay::config::{wants_version, Settings};
 use vitruvian_relay::http::{serve, App, Timing};
+use vitruvian_relay::metrics::serve_metrics;
 use vitruvian_relay::store::{purge_activity_forever, PgStore, Store, ACTIVITY_PURGE_EVERY};
 use vitruvian_relay::{log_event, stdout_log, stop_signal};
 
@@ -71,12 +72,14 @@ async fn main() {
     let connector = verifier_for(vec![settings.connector_client_id.clone()]);
     let dashboard = verifier_for(vec![settings.dashboard_client_id.clone()]);
     let port = settings.port;
+    let metrics_port = settings.metrics_port;
     let log = stdout_log();
     log_event(
         &log,
         "start",
         serde_json::json!({
             "port": port,
+            "metrics_port": metrics_port,
             "public_url": settings.public_url,
             "required_role": settings.required_role,
         }),
@@ -115,6 +118,12 @@ async fn main() {
         Timing::default(),
         log.clone(),
     );
+    if let Some(mport) = metrics_port {
+        let metrics = TcpListener::bind(("0.0.0.0", mport))
+            .await
+            .unwrap_or_else(|e| fail(format!("cannot listen on metrics port {mport}: {e}")));
+        tokio::spawn(serve_metrics(metrics, app.link_ends.clone()));
+    }
     let listener = TcpListener::bind(("0.0.0.0", port))
         .await
         .unwrap_or_else(|e| fail(format!("cannot listen on port {port}: {e}")));

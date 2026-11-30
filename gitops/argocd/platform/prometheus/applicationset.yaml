@@ -1274,6 +1274,34 @@ spec:
                     annotations:
                       summary: "Mini Party rooms server failing {{ $value | humanizePercentage }} of requests"
                       description: "Most requests to the rooms server returned 5xx for over 10m while it is up. Check its logs: bazel run //tools/gitops:logs -- -n mini-party deploy/mini-party."
+                # Vitruvian Relay (namespace relay): the connector on a person's
+                # computer holds a WebSocket to relay.vitruviansoftware.dev
+                # through Cloudflare and the tunnel. On 2026-11-23, after the
+                # cloudflared edge connections reconnected, Cloudflare reset one
+                # Mac's socket every 1-4 minutes for an evening; calls were
+                # resent so nothing visibly broke, and nobody noticed until it
+                # was found by hand (fixed by rolling cloudflared, #5459).
+                # The relay counts each link end by device and reason
+                # (relay_link_ends_total, the vitruvian-relay scrape job below).
+                # "replaced" = the connector came back while the relay still
+                # held its old socket; "read_error" = the socket was reset.
+                # More than 5 of those for one device in 15m is a flapping path.
+                # Ordinary ends (token refresh, lifetime cap, the Mac sleeping)
+                # have other reasons and are not counted here.
+                - name: vitruvian-relay
+                  rules:
+                  - alert: RelayConnectorLinkFlapping
+                    expr: |
+                      sum by (device_id) (
+                        increase(relay_link_ends_total{namespace="relay", reason=~"replaced|read_error"}[15m])
+                      ) > 5
+                    labels:
+                      severity: warning
+                      pagerduty_service: apps
+                      namespace: relay
+                    annotations:
+                      summary: "Relay link for device {{ $labels.device_id }} keeps dropping ({{ $value | humanize }} in 15m)"
+                      description: "The connector link for device {{ $labels.device_id }} ended with replaced or a read error about {{ $value | humanize }} times in the last 15m. Calls are resent, so it can look fine while it flaps. See which: bazel run //tools/gitops:logs -- -n relay deploy/vitruvian-relay (the disconnect lines). If cloudflared and Envoy log nothing, the Cloudflare edge connections are the usual cause: roll the cloudflared pods (as on 2026-11-23, #5459)."
                 # Public URLs (blackbox-http job): PublicUrlDown PAGES when a
                 # watched URL has failed every probe for 5m. The instance label
                 # is the URL; namespace comes from the target's labels.
@@ -1411,6 +1439,22 @@ spec:
                   action: drop
                 - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
                   target_label: component
+              # The Vitruvian Relay's /metrics, on its own container port named
+              # "metrics" (kept off the Service and the public route: the counts
+              # name device ids). Feeds RelayConnectorLinkFlapping.
+              - job_name: 'vitruvian-relay'
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [relay]
+                relabel_configs:
+                - source_labels: [__meta_kubernetes_pod_container_port_name]
+                  regex: 'metrics'
+                  action: keep
+                - source_labels: [__meta_kubernetes_namespace]
+                  target_label: namespace
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
               # Every CloudNativePG Postgres instance, found by the cnpg.io/podRole
               # label CNPG puts on instance pods, on the exporter port 9187. This
               # replaces per-cluster prometheus.io/scrape annotations, which the

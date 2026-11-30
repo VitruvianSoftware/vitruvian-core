@@ -27,6 +27,10 @@ use crate::oauth::AppKeys;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub port: u16,
+    /// Where `/metrics` is served, from `METRICS_PORT`: a second listener,
+    /// apart from [`Settings::port`], so the public route never reaches it
+    /// (the counts name device ids). Unset: no metrics listener.
+    pub metrics_port: Option<u16>,
     /// Public origin with no trailing slash, e.g. https://relay.ipv1337.dev
     pub public_url: String,
     pub issuer: String,
@@ -169,6 +173,16 @@ impl Settings {
                 .parse()
                 .map_err(|_| format!("PORT={v:?} is not a port number"))?,
         };
+        let metrics_port = match opt("METRICS_PORT") {
+            None => None,
+            Some(v) => Some(
+                v.parse()
+                    .map_err(|_| format!("METRICS_PORT={v:?} is not a port number"))?,
+            ),
+        };
+        if metrics_port == Some(port) {
+            return Err("METRICS_PORT must differ from PORT".into());
+        }
         let public_url = req("PUBLIC_URL")?.trim_end_matches('/').to_string();
         check_public_url(&public_url)?;
         let mcp_client_ids = csv(&req("MCP_CLIENT_IDS")?);
@@ -251,6 +265,7 @@ impl Settings {
         };
         Ok(Settings {
             port,
+            metrics_port,
             public_url,
             issuer,
             project_id: req("PROJECT_ID")?,
@@ -382,6 +397,7 @@ mod tests {
     fn settings_trim_and_default() {
         let s = load(&base()).unwrap();
         assert_eq!(s.port, 3000);
+        assert_eq!(s.metrics_port, None);
         assert_eq!(s.public_url, "https://relay.example.dev");
         assert_eq!(s.issuer, "https://auth.example.dev");
         assert_eq!(s.mcp_client_ids, vec!["claude-id", "chatgpt-id"]);
@@ -414,10 +430,12 @@ mod tests {
 
         let mut env = base();
         env.insert("PORT", "8080");
+        env.insert("METRICS_PORT", " 9091 ");
         env.insert("REQUIRED_ROLE", " relay-tester ");
         env.insert("DATABASE_CA_FILE", "/etc/relay-db-ca/ca.crt");
         let s = load(&env).unwrap();
         assert_eq!(s.port, 8080);
+        assert_eq!(s.metrics_port, Some(9091));
         assert_eq!(s.required_role, "relay-tester");
         assert_eq!(
             s.database_ca_file,
@@ -468,6 +486,12 @@ mod tests {
                 "plain http public URL",
             ),
             ("PORT", "eighty", "non-numeric port"),
+            ("METRICS_PORT", "ninety", "non-numeric metrics port"),
+            (
+                "METRICS_PORT",
+                "3000",
+                "metrics port same as the default port",
+            ),
             (
                 "PUBLIC_URL",
                 "http://localhost.example.com",
