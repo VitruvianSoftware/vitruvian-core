@@ -28,7 +28,7 @@ categories:
     items:
       - id: vitruvian-code
         name: Vitruvian Code
-        version: "1.53.3"
+        version: "1.54.1"
         summary: >-
           macOS menu bar companion for AI coding assistants. Bridges Claude Code,
           Gemini Antigravity, and local LLMs to your phone via Telegram, with
@@ -38,20 +38,20 @@ categories:
         brew_cask: vitruviansoftware/tap/nexus-agent
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-macos.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-macos.dmg
             size: 102.7 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-arm64.dmg
-            size: 52.7 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-arm64.dmg
+            size: 52.8 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-x86_64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-x86_64.dmg
             size: 55.2 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/VitruvianCode-1.53.3-macos.zip
-            size: 91.9 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-macos.zip
+            size: 92.0 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-code/releases
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-code
