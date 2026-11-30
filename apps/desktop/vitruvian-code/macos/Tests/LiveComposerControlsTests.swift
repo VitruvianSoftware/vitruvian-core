@@ -140,6 +140,43 @@ final class LiveComposerControlsTests: XCTestCase {
         }
     }
 
+    /// Claude Code on Claude ACP gets no header model or effort picker: the adapter's model is a
+    /// live session option in the settings row, and the header's saved model ("Auto") never
+    /// reached it. On the Agent SDK or the command line the header keeps both pickers.
+    func testClaudeOnClaudeACPHasNoHeaderModelOrEffortPicker() throws {
+        var claude = VitruvianCodeCLIProvider.claude
+        claude.connection = .claudeACP
+        claude.registryAgent = .init(agentID: "claude-acp", version: "0.113.0")
+        XCTAssertFalse(AgentSettingsBarLogic.headerShowsModelAndEffort(for: claude))
+
+        for connection: AgentConnectionKind? in [nil, .claudeSDK, .commandLine] {
+            claude.connection = connection
+            XCTAssertTrue(AgentSettingsBarLogic.headerShowsModelAndEffort(for: claude), "\(String(describing: connection))")
+        }
+        XCTAssertTrue(AgentSettingsBarLogic.headerShowsModelAndEffort(for: VitruvianCodeCLIProvider.antigravity))
+
+        let chatView = try uiSource("VitruvianCodeChatView.swift")
+        XCTAssertTrue(
+            chatView.contains("headerShowsModelAndEffort(\n                    for: engine.configuration.activeProvider"),
+            "the header decides from the whole provider, not just its route"
+        )
+    }
+
+    private func uiSource(_ name: String) throws -> String {
+        let relative = "apps/desktop/vitruvian-code/macos/Sources/VitruvianCodeUI/\(name)"
+        var candidates: [String] = []
+        let environment = ProcessInfo.processInfo.environment
+        if let runfiles = environment["TEST_SRCDIR"] {
+            for workspace in [environment["TEST_WORKSPACE"], "_main"].compactMap({ $0 }) {
+                candidates.append("\(runfiles)/\(workspace)/\(relative)")
+            }
+        }
+        let here = (#filePath as NSString).deletingLastPathComponent
+        candidates.append((here as NSString).deletingLastPathComponent + "/Sources/VitruvianCodeUI/\(name)")
+        let path = try XCTUnwrap(candidates.first { FileManager.default.fileExists(atPath: $0) }, "cannot find \(name)")
+        return try String(contentsOfFile: path, encoding: .utf8)
+    }
+
     // MARK: - 2. Confirm-only updates, failure preservation, disabled during turn
 
     func testLiveConfigOptionUpdatesOnlyAfterConfirmationPreservesOnFailureAndRefusesDuringTurn() async throws {

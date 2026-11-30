@@ -1370,7 +1370,9 @@ public struct VitruvianCodeChatView: View {
             HStack(spacing: 6) {
                 ChatProviderBadge(engine: engine, strings: strings)
                 let route = engine.configuration.activeProvider.route
-                let showsModelAndEffort = AgentSettingsBarLogic.headerShowsModelAndEffort(for: route)
+                let showsModelAndEffort = AgentSettingsBarLogic.headerShowsModelAndEffort(
+                    for: engine.configuration.activeProvider
+                )
                 if showsModelAndEffort {
                     ChatModelBadge(engine: engine, session: session, strings: strings)
                 }
