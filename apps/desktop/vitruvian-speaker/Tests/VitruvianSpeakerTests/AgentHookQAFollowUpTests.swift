@@ -394,4 +394,161 @@ private final class Bag<T>: @unchecked Sendable {
         let all = try #require(AntigravityHook.readTurn(of: url, bytes: 100_000, maxBytes: 32 << 20, parse: ClaudeStopHook.parseTranscript))
         #expect(ClaudeStopHook.verdict(entries: all, finalReply: "Done.") == .silent("turn started by an automated prompt"))
     }
+
+    // MARK: 8. Second-round QA
+
+    /// A message from another Claude session, as Claude Code 2.1.326 wrote
+    /// one into a transcript: the row's shape and every key kept, every id,
+    /// path and word of content replaced.
+    static let peerRow = jsonRow([
+        "parentUuid": "00000000-0000-4000-8000-000000000001", "isSidechain": false,
+        "promptId": "00000000-0000-4000-8000-000000000002", "type": "user",
+        "message": ["role": "user", "content":
+            "Another Claude session sent a message:\n<cross-session-message from=\"local_redacted\" from-name=\"redacted\">\nRedacted.\n</cross-session-message>"],
+        "isMeta": true, "uuid": "00000000-0000-4000-8000-000000000003", "timestamp": "2026-11-20T16:46:11.067Z",
+        "permissionMode": "bypassPermissions",
+        "origin": ["kind": "peer", "from": "local_redacted", "name": "redacted", "body": "Redacted.",
+                   "hostInjected": true, "fromMode": "bypass"],
+        "promptSource": "system", "queueSkipSlashCommands": true, "turnOrigin": "peer",
+        "turnPosition": ["promptIndex": 16, "turnIndex": 44], "queueSkipAttachments": true, "userType": "external",
+        "entrypoint": "claude-desktop", "cwd": "/redacted", "sessionId": "00000000-0000-4000-8000-000000000004",
+        "version": "2.1.326", "gitBranch": "main",
+    ])
+
+    /// A `<relay from=…>` row as Claude Code 2.1.326 wrote one, redacted the
+    /// same way. It has no `origin`; `textNotTyped` is its only flag.
+    static func relayRow(textNotTyped: Bool = true) -> String {
+        var obj: [String: Any] = [
+            "parentUuid": "00000000-0000-4000-8000-000000000005", "isSidechain": false,
+            "promptId": "00000000-0000-4000-8000-000000000006", "type": "user",
+            "message": ["role": "user", "content":
+                "<relay from=\"coordinator\" session=\"session_redacted\" current-time=\"2026-11-25T00:18:51Z\" reason=\"spawn\">\nRedacted.\n</relay>"],
+            "isMeta": true, "uuid": "00000000-0000-4000-8000-000000000007", "timestamp": "2026-11-25T00:18:55.922Z",
+            "permissionMode": "auto", "promptSource": "system", "queueSkipSlashCommands": true, "turnOrigin": "system",
+            "turnPromptId": "00000000-0000-4000-8000-000000000006", "turnPosition": ["promptIndex": 0, "turnIndex": 1],
+            "queueSkipAttachments": true, "turnAttributionKey": "00000000-0000-4000-8000-000000000007",
+            "userType": "external", "entrypoint": "claude-desktop", "cwd": "/redacted",
+            "sessionId": "00000000-0000-4000-8000-000000000008", "version": "2.1.326", "gitBranch": "HEAD",
+        ]
+        if textNotTyped { obj["textNotTyped"] = true }
+        return jsonRow(obj)
+    }
+
+    @Test func aTurnAnotherClaudeSessionStartedStaysSilent() async throws {
+        // The person's turn ends, then a peer's message starts a new one.
+        // Before the fix the `isMeta` row was dropped, the turn had no
+        // prompt, and the person's earlier prompt was read as its start.
+        let lines = [userRow("Question 1.", origin: "human"), replyRow("Reply 1."), stopRow, Self.peerRow]
+        #expect(verdictOf(lines, finalReply: "Answered the peer.") == .silent("turn started by an automated prompt"))
+        let onDisk = (lines + [replyRow("Answered the peer.")]).joined(separator: "\n") + "\n"
+        #expect(try await AgentHookRegressionTests.runClaude(onDisk: onDisk, lastReply: "Answered the peer.").isEmpty)
+    }
+
+    @Test func aTurnARelayStartedStaysSilent() {
+        for row in [Self.relayRow(), Self.relayRow(textNotTyped: false)] {
+            let lines = [userRow("Question 1.", origin: "human"), replyRow("Reply 1."), stopRow, row]
+            #expect(verdictOf(lines, finalReply: "Relayed.") == .silent("turn started by an automated prompt"))
+        }
+        let entries = ClaudeStopHook.parseTranscript(Self.relayRow(textNotTyped: false))
+        #expect(entries.map(\.isPrompt) == [true])
+        #expect(entries.map(\.isPlainUserPrompt) == [false])
+    }
+
+    @Test func otherMetaRowsAreStillNotPrompts() {
+        // Stop-hook feedback, a pasted image and a reminder carry no origin,
+        // or a person's: they start nothing, and the person's turn speaks.
+        let feedback = userRow("Stop hook feedback:\nRedacted.", origin: nil, extra: ["isMeta": true])
+        let image = userRow("[Image: source: /redacted.png]", origin: "human", extra: ["isMeta": true])
+        let reminder = jsonRow(["type": "user", "isMeta": true, "message": ["role": "user", "content": [
+            ["type": "text", "text": "<system-reminder>Redacted.</system-reminder>"]]]])
+        for row in [feedback, image, reminder] {
+            #expect(ClaudeStopHook.parseTranscript(row).isEmpty)
+            let lines = [userRow("Question 1.", origin: "human"), stopRow, row, replyRow("Continued.")]
+            #expect(verdictOf(lines) == .speak("Continued."))
+        }
+    }
+
+    @Test func aVerifiedSlackTurnSpeaksEvenWhenItsTextWasNotTyped() {
+        let row = userRow("Check it.", origin: "slack-ping", extra: ["verifiedSlackHumanTurn": true, "textNotTyped": true])
+        #expect(verdictOf([stopRow, row], finalReply: "Done.") == .speak("Done."))
+        // Without the verification, `textNotTyped` still silences it.
+        #expect(verdictOf([stopRow, userRow("Check it.", origin: "human", extra: ["textNotTyped": true, "humanTurn": true])],
+                          finalReply: "Done.") == .silent("turn started by an automated prompt"))
+    }
+
+    /// An Antigravity transcript of `oldBytes` of earlier steps, then the
+    /// person's prompt, then the reply; with `promptAtHead`, the prompt
+    /// comes first and the earlier steps follow it in the same turn.
+    static func antigravityTranscript(oldBytes: Int, promptAtHead: Bool) -> String {
+        let step = jsonRow(["type": "PLANNER_RESPONSE", "content": String(repeating: "x", count: 10_000), "tool_calls": []])
+        let filler = Array(repeating: step, count: oldBytes / step.utf8.count + 1)
+        let prompt = jsonRow(["type": "USER_INPUT", "content": "<USER_REQUEST>Question.</USER_REQUEST>"])
+        let reply = jsonRow(["type": "PLANNER_RESPONSE", "content": "Answer.", "tool_calls": []])
+        let lines = promptAtHead ? [prompt] + filler + [reply] : filler + [prompt, reply]
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    @Test func antigravityStopsReadingOnceThePersonsPromptIsInReach() throws {
+        let url = scratchDir().appendingPathComponent("transcript.jsonl")
+        try Self.antigravityTranscript(oldBytes: 6 << 20, promptAtHead: false).write(to: url, atomically: true, encoding: .utf8)
+        let asked = Bag<Int>()
+        let read: AntigravityHook.TailReader = { asked.add($1); return AntigravityHook.readTailWithTruncation(of: $0, bytes: $1) }
+        let entries = try #require(AntigravityHook.readAntigravityTurn(of: url, read: read))
+        // Before the fix: 4 MB, then 16 MB (the whole file), for any file
+        // over 4 MB, as no Antigravity step is a turn end.
+        #expect(asked.all == [AntigravityHook.tailBytes])
+        #expect(ClaudeStopHook.verdict(entries: entries) == .speak("Answer."))
+    }
+
+    @Test func antigravityReadsFurtherWhileThePersonsPromptIsOutOfReach() throws {
+        let url = scratchDir().appendingPathComponent("transcript.jsonl")
+        try Self.antigravityTranscript(oldBytes: 6 << 20, promptAtHead: true).write(to: url, atomically: true, encoding: .utf8)
+        let asked = Bag<Int>()
+        let read: AntigravityHook.TailReader = { asked.add($1); return AntigravityHook.readTailWithTruncation(of: $0, bytes: $1) }
+        let entries = try #require(AntigravityHook.readAntigravityTurn(of: url, read: read))
+        #expect(asked.all == [AntigravityHook.tailBytes, AntigravityHook.tailBytes * 4])
+        #expect(ClaudeStopHook.verdict(entries: entries) == .speak("Answer."))
+    }
+
+    @Test func appendersWaitForTheLogLockBeforeTrimmingOrWriting() throws {
+        // A log close to its cap, so the next appends each trim it.
+        let url = scratchDir().appendingPathComponent("d.log")
+        let maxBytes = 2_000
+        let log = HookDecisionLog(url: url, maxBytes: maxBytes)
+        var i = 0
+        while ((try? Data(contentsOf: url))?.count ?? 0) + 40 <= maxBytes {
+            log.append(agent: .opencode, decision: .silent("old n\(i)"))
+            i += 1
+        }
+        let before = try Data(contentsOf: url)
+        let newLine = HookDecisionLog.line(agent: .opencode, decision: .silent("new w0")).utf8.count + 1
+        #expect(before.count + newLine > maxBytes, "the first new line must trim")
+        // Another hook holds the lock, through a file handle of its own (an
+        // `flock` belongs to the open file, so this is what another process
+        // holding it looks like).
+        let lockFD = open(url.path + ".lock", O_RDWR | O_CREAT, 0o600)
+        try #require(lockFD >= 0)
+        flock(lockFD, LOCK_EX)
+        let done = DispatchGroup()
+        for writer in 0..<4 {
+            done.enter()
+            Thread {
+                HookDecisionLog(url: url, maxBytes: maxBytes).append(agent: .opencode, decision: .silent("new w\(writer)"))
+                done.leave()
+            }.start()
+        }
+        // Without the lock they trim and write at once, under the holder.
+        #expect(done.wait(timeout: .now() + 0.5) == .timedOut, "an append did not wait for the lock")
+        #expect(try Data(contentsOf: url) == before, "the log changed while another hook held the lock")
+        flock(lockFD, LOCK_UN)
+        close(lockFD)
+        #expect(done.wait(timeout: .now() + 10) == .success)
+        // Then each trims in turn: whole lines, under the cap, none lost.
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.utf8.count <= maxBytes)
+        #expect(text.hasSuffix("\n"))
+        let records = text.split(separator: "\n")
+        #expect(records.allSatisfy { $0.wholeMatch(of: /\S+ opencode silent (old n\d+|new w\d)/) != nil })
+        #expect(Set(records.compactMap { $0.firstMatch(of: /new w\d/).map { String($0.output) } }) == ["new w0", "new w1", "new w2", "new w3"])
+    }
 }

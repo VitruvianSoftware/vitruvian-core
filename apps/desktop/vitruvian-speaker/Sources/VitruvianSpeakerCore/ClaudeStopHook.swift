@@ -75,7 +75,9 @@ public enum ClaudeStopHook {
     /// are skipped.
     ///
     /// Rows Claude Code injects rather than sends as a prompt (`isMeta`, the
-    /// compaction summary, transcript-only rows) are skipped too. A prompt's
+    /// compaction summary, transcript-only rows) are skipped too, except an
+    /// `isMeta` row another session or a relay sent (`automatedMetaPrompt`),
+    /// which starts a turn no person asked for. A prompt's
     /// `origin.kind`, when the row has one, says who sent it
     /// (`sentByPerson`). A message typed while a turn runs is not a user
     /// row: Claude Code records it as a `queued_command` attachment, which
@@ -105,8 +107,11 @@ public enum ClaudeStopHook {
                topType != "user" && topType != "assistant" {
                 continue
             }
-            if obj["isMeta"] as? Bool == true || obj["isCompactSummary"] as? Bool == true
-                || obj["isVisibleInTranscriptOnly"] as? Bool == true {
+            if obj["isCompactSummary"] as? Bool == true || obj["isVisibleInTranscriptOnly"] as? Bool == true {
+                continue
+            }
+            if obj["isMeta"] as? Bool == true {
+                if let entry = automatedMetaPrompt(obj) { entries.append(entry) }
                 continue
             }
             guard let msg = obj["message"] as? [String: Any],
@@ -167,17 +172,42 @@ public enum ClaudeStopHook {
     /// `origin.kind` values Claude Code frames as the person's.
     public static let personOriginKinds: Set<String> = ["human", "auto-continuation"]
 
-    /// Whether a row or attachment was sent by a person: true for a person's
-    /// `origin.kind`, a queued message marked `humanTurn`, or a verified
-    /// Slack turn; false for an automated kind or text Claude Code says
+    /// Whether a row or attachment was sent by a person: true for a verified
+    /// Slack turn, a person's `origin.kind`, or a queued message marked
+    /// `humanTurn`; false for an automated kind or text Claude Code says
     /// nobody typed (`textNotTyped`); nil when it does not say.
     static func sentByPerson(_ obj: [String: Any]) -> Bool? {
+        // Claude Code's own word that the person sent it from Slack. It
+        // outranks `textNotTyped`, as in Claude Code itself: a verified Slack
+        // turn is the person's even when its text was not typed here.
+        if obj["verifiedSlackHumanTurn"] as? Bool == true { return true }
         if obj["textNotTyped"] as? Bool == true { return false }
-        // Claude Code's own word that the person sent it, wherever from.
-        if obj["verifiedSlackHumanTurn"] as? Bool == true || obj["humanTurn"] as? Bool == true { return true }
+        if obj["humanTurn"] as? Bool == true { return true }
         guard let kind = (obj["origin"] as? [String: Any])?["kind"] as? String else { return nil }
         if automatedOriginKinds.contains(kind) { return false }
         return personOriginKinds.contains(kind) ? true : nil
+    }
+
+    /// An `isMeta` row that starts a turn of its own: a message from another
+    /// Claude session (`origin.kind: "peer"`) or a `<relay from=…>`, both of
+    /// which Claude Code 2.1.33x writes as `isMeta`. It is a prompt, but no
+    /// person's, so the turn it starts stays silent. Nil for every other
+    /// `isMeta` row (Stop-hook feedback, a pasted image, a system reminder,
+    /// a skill's text): those carry no origin or a person's, and are not
+    /// prompts at all.
+    static func automatedMetaPrompt(_ obj: [String: Any]) -> Entry? {
+        guard let msg = obj["message"] as? [String: Any], msg["role"] as? String == "user" else { return nil }
+        let text: String
+        if let string = msg["content"] as? String {
+            text = string
+        } else if let blocks = msg["content"] as? [[String: Any]] {
+            text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+        } else {
+            return nil
+        }
+        let body = unwrappedUserText(text)
+        guard sentByPerson(obj) == false || automatedTextPrefixes.contains(where: body.hasPrefix) else { return nil }
+        return Entry(role: "user", text: text, isPrompt: true)
     }
 
     /// A `queued_command` attachment as a prompt: a person's message typed

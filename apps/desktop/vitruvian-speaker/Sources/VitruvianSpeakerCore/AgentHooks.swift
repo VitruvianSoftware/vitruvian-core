@@ -158,7 +158,7 @@ public enum AntigravityHook {
             return .silent("no transcript path in the hook input")
         }
         guard !isSubagentTranscript(path) else { return .silent("subagent transcript") }
-        guard let entries = readTurn(of: transcriptURL(path), parse: parseTranscript) else {
+        guard let entries = readAntigravityTurn(of: transcriptURL(path)) else {
             return .silent("transcript unreadable")
         }
         let session = SessionOrigin.antigravity(transcriptPath: path, cwd: FileManager.default.currentDirectoryPath)
@@ -172,22 +172,47 @@ public enum AntigravityHook {
     /// The most of a transcript read back looking for the turn's start.
     static let maxTailBytes = 32 << 20
 
+    /// Reads the last `bytes` of a file as whole lines, and whether earlier
+    /// bytes were skipped. Tests pass their own to count what is read.
+    typealias TailReader = (_ url: URL, _ bytes: Int) -> (text: String, wasTruncated: Bool)?
+
+    /// True when `entries` hold a turn end, which shows where this turn began.
+    static func holdsTurnEnd(_ entries: [ClaudeStopHook.Entry]) -> Bool {
+        entries.contains(where: \.isTurnEnd)
+    }
+
+    /// An Antigravity turn's start. Its transcript has no turn-end step, and
+    /// `verdict` reads such a turn from the last person's prompt, so once a
+    /// person's prompt is in reach, reading further back changes nothing.
+    static func holdsAntigravityTurnStart(_ entries: [ClaudeStopHook.Entry]) -> Bool {
+        entries.contains { $0.isTurnEnd || $0.isPlainUserPrompt }
+    }
+
+    /// The current turn of an Antigravity transcript (see `readTurn`).
+    static func readAntigravityTurn(
+        of url: URL, read: TailReader = readTailWithTruncation
+    ) -> [ClaudeStopHook.Entry]? {
+        readTurn(of: url, parse: parseTranscript, boundary: holdsAntigravityTurnStart, read: read)
+    }
+
     /// The end of a transcript, parsed: the last `bytes`, read further back
     /// (four times as much each time, up to `maxBytes`) while what was read
-    /// starts mid-file and holds no turn end. Only a turn end shows where
-    /// this turn began: a prompt alone can be one sent mid-turn. Past
-    /// `maxBytes` the entries are returned as read, and `verdict` stays
-    /// silent unless a person's prompt is among them. Nil when the file
-    /// cannot be read.
+    /// starts mid-file and holds no `boundary`. By default that is a turn
+    /// end: in Claude Code only a turn end shows where this turn began, as
+    /// a prompt alone can be one sent mid-turn. Past `maxBytes` the entries
+    /// are returned as read, and `verdict` stays silent unless a person's
+    /// prompt is among them. Nil when the file cannot be read.
     static func readTurn(
         of url: URL, bytes: Int = tailBytes, maxBytes: Int = maxTailBytes,
-        parse: (String) -> [ClaudeStopHook.Entry]
+        parse: (String) -> [ClaudeStopHook.Entry],
+        boundary: ([ClaudeStopHook.Entry]) -> Bool = holdsTurnEnd,
+        read: TailReader = readTailWithTruncation
     ) -> [ClaudeStopHook.Entry]? {
         var size = bytes
         while true {
-            guard let tail = readTailWithTruncation(of: url, bytes: size) else { return nil }
+            guard let tail = read(url, size) else { return nil }
             let entries = parse(tail.text)
-            if !tail.wasTruncated || size >= maxBytes || entries.contains(where: \.isTurnEnd) {
+            if !tail.wasTruncated || size >= maxBytes || boundary(entries) {
                 return entries
             }
             size = min(size * 4, maxBytes)
