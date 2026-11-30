@@ -497,8 +497,8 @@ public final class ACPConnection: PersistentAgentConnection {
             let resumeID = request.resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalizedResumeID = (resumeID?.isEmpty == false) ? resumeID : nil
 
-            let openAttempt: () async throws -> (ACPSessionSetupResult, String?) = {
-                if let resumeID = normalizedResumeID {
+            let openAttempt: (String?) async throws -> (ACPSessionSetupResult, String?) = { resumeTarget in
+                if let resumeID = resumeTarget {
                     if resolvedCapabilities.resumeSession {
                         let resumeParams = ACPSessionResumeParams(
                             sessionId: resumeID,
@@ -545,10 +545,31 @@ public final class ACPConnection: PersistentAgentConnection {
                 return (res, nil)
             }
 
+            // A saved session the agent cannot reopen does not end the chat: as T3 Code's
+            // `ProviderTurnStartService.ts` does on `resume_failed`, a new session is opened in its
+            // place, and the caller sees a session ID other than the one it asked for. A sign-in
+            // the agent wants is not a missing session, and a closed connection cannot open one.
+            let canReopen = resolvedCapabilities.resumeSession || resolvedCapabilities.loadSession
+            let openSession: () async throws -> (ACPSessionSetupResult, String?) = {
+                do {
+                    return try await openAttempt(normalizedResumeID)
+                } catch {
+                    guard let resumeID = normalizedResumeID, canReopen,
+                          Self.shouldOpenNewSessionAfterResumeFailure(error),
+                          !self.isStopping, !self.isStopped else {
+                        throw error
+                    }
+                    self.recordLogLine(
+                        "[acp] resume_failed for session \(resumeID): \(Self.errorDescription(error)); starting a new session"
+                    )
+                    return try await openAttempt(nil)
+                }
+            }
+
             let setupResult: ACPSessionSetupResult
             let fallbackSessionID: String?
             do {
-                (setupResult, fallbackSessionID) = try await openAttempt()
+                (setupResult, fallbackSessionID) = try await openSession()
             } catch {
                 guard Self.isAuthRequiredError(error) else {
                     throw error
@@ -571,7 +592,7 @@ public final class ACPConnection: PersistentAgentConnection {
                     )
                 }
                 do {
-                    (setupResult, fallbackSessionID) = try await openAttempt()
+                    (setupResult, fallbackSessionID) = try await openSession()
                 } catch {
                     if Self.isAuthRequiredError(error) {
                         throw ACPAuthFailureError(
@@ -1967,6 +1988,19 @@ public final class ACPConnection: PersistentAgentConnection {
         guard case ACPTransportError.rpcError(let rpc) = error else { return false }
         if rpc.code == -32000 { return true }
         return (rpc.data?.serializedJSONString() ?? "").lowercased().contains("auth_required")
+    }
+
+    /// True when a failed `session/resume` or `session/load` should give way to `session/new`:
+    /// any failure but a sign-in the agent asks for, or a connection that is gone.
+    static func shouldOpenNewSessionAfterResumeFailure(_ error: any Error) -> Bool {
+        if isAuthRequiredError(error) { return false }
+        switch error {
+        case ACPTransportError.connectionClosed, ACPTransportError.tooManyMalformedLines,
+             ACPConnectionError.alreadyStopped:
+            return false
+        default:
+            return true
+        }
     }
 
     private static func isAuthRequiredError(_ error: any Error) -> Bool {
