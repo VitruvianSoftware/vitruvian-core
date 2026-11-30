@@ -111,13 +111,30 @@ Themes are driven by `data-theme` on `<html>` (`dark` is the default board,
 | `src/tokens.css`    | The token layer: colour, type, space, motion, `@font-face` |
 | `src/tokens.json`   | The same tokens in W3C Design Tokens format, for native |
 | `src/tokens.ts`     | Typed TypeScript token constants (`VitruvianTokens`)    |
-| `src/brand/`        | Official `vitruvian-mark.svg` & `vitruvian-medallion.png` |
+| `src/brand/`        | Official `vitruvian-mark.svg` & `vitruvian-medallion.png`, plus the icon variants below |
 | `src/fonts/`        | Vendored `IBM Plex Sans` & `JetBrains Mono` `.woff2`    |
 | `src/vitruvian.css` | The single stylesheet an app imports                    |
 | `src/*.tsx`         | Components, one file per family (`Plate`, `Form`, …)    |
 | `src/*.stories.tsx` | Stories — dev-only, never built into `dist/`            |
 | `.storybook/`       | Storybook config (framework, addons, theme decorator)   |
 | `ANDROID.md`        | Mapping the tokens and components onto Jetpack Compose  |
+
+### Icon variants
+
+All three are the Atrium app icon art
+(`apps/desktop/vitruvian-atrium/Resources/Brand/AppIcon-Default.png`) cropped to
+the dark tile, with no margin around it. Each is 822×822.
+
+| File                         | Corners                     | Use it for |
+| ---------------------------- | --------------------------- | ---------- |
+| `vitruvian-icon-rounded.png` | Rounded and transparent     | Placing the tile on a page or slide that is already dark |
+| `vitruvian-icon-square.png`  | Square, filled with the tile's own grey | A square avatar or profile picture anywhere that crops to its own shape. Lossless master. |
+| `vitruvian-icon-square.jpg`  | Same as the square PNG      | The GitHub organisation avatar, exactly as uploaded. GitHub rejects pictures over 1 MB, and this one is 266 KB. |
+
+Use a square version for avatars. Most sites put a light backing behind
+avatars, so transparent corners show up as pale or white patches. For the same
+reason, never turn the rounded PNG into a JPEG: the transparent corners become
+white.
 
 ## Working on it
 
