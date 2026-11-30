@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-11-29T08:49:41Z",
+  "generated": "2026-11-30T05:09:05Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -274,14 +274,26 @@
         "zh-TW": "為 Antigravity 代理程式執行你的 Telegram 機器人，並透過快速提問隨時隨地向代理程式提問",
         "zh-HK": "為 Antigravity 代理程式執行你的 Telegram 機械人，並透過快速提問隨時隨地向代理程式提問"
       },
-      "version": "1.53.3",
+      "version": "1.53.4",
       "protocol": "2",
       "minimumAppVersion": "3.72.1",
       "source": "https://github.com/VitruvianSoftware/vitruvian-code",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.3/vitruvian-code-tool-1.53.3.zip",
-        "sha256": "8234560e283b9da0c541585643bed60306695969f2f882fde57d3b9103d9ec0c",
-        "size": 91153059
+        "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.4/vitruvian-code-tool-1.53.4.zip",
+        "sha256": "64b90862e577d5d18cbaf7463e4e091a6397227d5e5a809e3e6a5030096876ab",
+        "size": 91110403
+      },
+      "downloads": {
+        "arm64": {
+          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.4/vitruvian-code-tool-1.53.4-arm64.zip",
+          "sha256": "ee936100efedf26a3f2841cce7e5849d7e53fd62c9a181552e75f7ebc9f7fede",
+          "size": 45299374
+        },
+        "x86_64": {
+          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.53.4/vitruvian-code-tool-1.53.4-x86_64.zip",
+          "sha256": "e59c497a63557ad52fea90f987ddc2b43926af382a486899be0f0df9fdd52606",
+          "size": 47281667
+        }
       },
       "uses": ["notify", "storage"],
       "commands": [
