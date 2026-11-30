@@ -12,9 +12,15 @@
     "architectures: optional map of arm64/x86_64 zip names ({version} filled in) for per-Mac downloads.",
     "releaseWorkflow: the name of the workflow in this repository that uploads",
     "the zip; catalog-bump starts when it finishes. Only for a tool released",
-    "from this repository: one released elsewhere is picked up each hour.",
+    "from this repository: one released elsewhere has releaseManifest instead.",
+    "releaseManifest: path in this repository to the tool's release-please",
+    "manifest (.release-please-manifest.json). catalog-await-release watches",
+    "these paths on main, polls the mirror release until its zips and .sha256",
+    "sidecars are uploaded, and starts catalog-bump.",
     "//catalog:release_trigger_test fails when a row released from here has",
-    "none, or when catalog-bump's workflow_run list differs from this column.",
+    "no releaseWorkflow, when a mirror row has no releaseManifest, or when",
+    "catalog-bump's workflow_run list or catalog-await-release's push paths",
+    "differ from these columns.",
     "manual: entries that are only ever changed by hand, and why.",
     "//catalog:catalog_test fails when an entry is in neither list, or a row or a manual name is no entry."
   ],
@@ -34,7 +40,8 @@
       "tagPrefix": "v",
       "asset": "github-tool-{version}.zip",
       "uploader": "github-actions[bot]",
-      "universal": true
+      "universal": true,
+      "releaseManifest": "apps/extensions/atrium/vitruvian-github/.release-please-manifest.json"
     },
     {
       "id": "dev.vitruvian.code",
@@ -46,7 +53,8 @@
         "x86_64": "vitruvian-code-tool-{version}-x86_64.zip"
       },
       "uploader": "ipv1337",
-      "universal": true
+      "universal": true,
+      "releaseManifest": "apps/desktop/vitruvian-code/.release-please-manifest.json"
     },
     {
       "id": "dev.vitruvian.remote",

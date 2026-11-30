@@ -77,6 +77,8 @@ rust_test(
         "//:workflow_files",
         "//apps/desktop/vitruvian-atrium:Resources/Info.plist",
         "//apps/desktop/vitruvian-atrium:Sources/VitruvianAtrium/Services/Platform/External/Catalogue/CatalogueSigning.swift",
+        "//apps/desktop/vitruvian-code:release_please_manifest",
+        "//apps/extensions/atrium/vitruvian-github:release_please_manifest",
     ] + glob(["testdata/**"]),
 )
 

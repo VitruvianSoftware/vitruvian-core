@@ -106,6 +106,12 @@ filegroup(
     visibility = ["//apps/desktop/vitruvian-code/macos:__pkg__"],
 )
 
+filegroup(
+    name = "release_please_manifest",
+    srcs = [".release-please-manifest.json"],
+    visibility = ["//catalog:__pkg__"],
+)
+
 # The mirror's Sponsor button. The stripe stack's donations_pages_test.go
 # checks it opens a donate page that a Payment Link backs.
 exports_files(
