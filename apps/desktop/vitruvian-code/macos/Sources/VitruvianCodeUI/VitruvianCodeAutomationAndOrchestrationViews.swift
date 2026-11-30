@@ -34,13 +34,11 @@ public struct VitruvianCodeAutomationAndOrchestrationView: View {
 
     @ObservedObject private var coordinator: VitruvianCodeOrchestrationCoordinator
     @ObservedObject private var automations: VitruvianCodeAutomationManager
-    @ObservedObject private var hibernation: VitruvianCodeHibernationManager
     private let mobileSnapshots: [VitruvianCodeMobileSessionSnapshot]
     private let defaultProviderID: UUID
     private let executablePath: String
     private let reEnableText: String
     private let onRemoteHostsChange: ([VitruvianCodeRemoteHost]) -> Void
-    private let onWake: (VitruvianCodeHibernatedSessionRecord) -> Void
     private let onExportLaunchAgent: (VitruvianCodeScheduledTask, String) -> Void
 
     @State var tab: Tab
@@ -48,7 +46,6 @@ public struct VitruvianCodeAutomationAndOrchestrationView: View {
 
     public init(coordinator: VitruvianCodeOrchestrationCoordinator,
                 automations: VitruvianCodeAutomationManager,
-                hibernation: VitruvianCodeHibernationManager,
                 remoteHosts: [VitruvianCodeRemoteHost] = [],
                 mobileSnapshots: [VitruvianCodeMobileSessionSnapshot] = [],
                 defaultProviderID: UUID,
@@ -56,17 +53,14 @@ public struct VitruvianCodeAutomationAndOrchestrationView: View {
                 reEnableText: String = "Turn off and on, then export again",
                 initialTab: Tab = .runs,
                 onRemoteHostsChange: @escaping ([VitruvianCodeRemoteHost]) -> Void = { _ in },
-                onWake: @escaping (VitruvianCodeHibernatedSessionRecord) -> Void = { _ in },
                 onExportLaunchAgent: @escaping (VitruvianCodeScheduledTask, String) -> Void = { _, _ in }) {
         self.coordinator = coordinator
         self.automations = automations
-        self.hibernation = hibernation
         self.mobileSnapshots = mobileSnapshots
         self.defaultProviderID = defaultProviderID
         self.executablePath = executablePath
         self.reEnableText = reEnableText
         self.onRemoteHostsChange = onRemoteHostsChange
-        self.onWake = onWake
         self.onExportLaunchAgent = onExportLaunchAgent
         _tab = State(initialValue: initialTab)
         _hosts = State(initialValue: remoteHosts)
@@ -96,10 +90,8 @@ public struct VitruvianCodeAutomationAndOrchestrationView: View {
                                                   onExportLaunchAgent: onExportLaunchAgent)
                     case .remote:
                         VitruvianCodeRemoteAndMobilePane(hosts: $hosts,
-                                                      hibernation: hibernation,
                                                       mobileSnapshots: mobileSnapshots,
-                                                      onRemoteHostsChange: onRemoteHostsChange,
-                                                      onWake: onWake)
+                                                      onRemoteHostsChange: onRemoteHostsChange)
                     }
                 }
                 .padding(14)
@@ -468,14 +460,12 @@ private struct VitruvianCodeAutomationsPane: View {
     }
 }
 
-// MARK: - Remote hosts, mobile companion, sleeping sessions
+// MARK: - Remote hosts, mobile companion
 
 private struct VitruvianCodeRemoteAndMobilePane: View {
     @Binding var hosts: [VitruvianCodeRemoteHost]
-    @ObservedObject var hibernation: VitruvianCodeHibernationManager
     let mobileSnapshots: [VitruvianCodeMobileSessionSnapshot]
     let onRemoteHostsChange: ([VitruvianCodeRemoteHost]) -> Void
-    let onWake: (VitruvianCodeHibernatedSessionRecord) -> Void
 
     @State var label = ""
     @State var sshHost = ""
@@ -562,34 +552,6 @@ private struct VitruvianCodeRemoteAndMobilePane: View {
                     if snapshot.pendingApprovalSummary != nil {
                         VitruvianCodeControlRoomBadge(text: "Needs approval", tint: .orange)
                     }
-                }
-            }
-        }
-        VitruvianCodeControlRoomCard(title: "Hibernated sessions") {
-            if hibernation.hibernated.isEmpty {
-                Text("Nothing is asleep. Idle background sessions sleep after \(Int(hibernation.evaluator.idleThreshold / 60)) minutes.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(hibernation.hibernated) { record in
-                HStack(spacing: 8) {
-                    Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(record.sessionID).font(.callout.monospaced()).lineLimit(1)
-                        Text("\(record.workingDirectory) · asleep since \(record.hibernatedAt, style: .relative)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button {
-                        if let restored = hibernation.restore(sessionID: record.sessionID) {
-                            onWake(restored)
-                        }
-                    } label: {
-                        Label("Wake", systemImage: "sun.max.fill")
-                    }
-                    .controlSize(.small)
                 }
             }
         }

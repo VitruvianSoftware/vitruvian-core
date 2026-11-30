@@ -91,7 +91,6 @@ final class ACPRegistryAgentsTests: XCTestCase {
         XCTAssertEqual(provider.availableConnections, [.acp])
         XCTAssertFalse(provider.supportsWorktree)
         XCTAssertEqual(VitruvianCodeSupport.defaultModels(for: .registry), [])
-        XCTAssertFalse(VitruvianCodeHibernationEvaluator.supportsSessionResume(.registry))
 
         // A built-in provider is never routed as a registry agent, whatever it carries.
         var builtIn = VitruvianCodeCLIProvider.opencode

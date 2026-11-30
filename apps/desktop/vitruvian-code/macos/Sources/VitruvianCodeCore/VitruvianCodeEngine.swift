@@ -549,31 +549,6 @@ open class VitruvianCodeEngine: NSObject, ObservableObject {
         agentPath = locateProgram(of: configuration.activeProvider)
     }
 
-    /// Wakes a hibernated chat: in the folder it slept in, under the agent it slept under, since a
-    /// chat belongs to its agent (a switch on the first turn hands it over, as T3 Code does). As
-    /// when the user picks that agent, it is also the one new chats start with. An agent since
-    /// removed cannot resume its session: the chat opens under the active agent, still as the
-    /// removed agent's, so the first turn starts a new session handed the chat.
-    public func wake(_ record: VitruvianCodeHibernatedSessionRecord) {
-        var owner: UUID?
-        if record.providerID != configuration.activeProvider.id {
-            if let provider = providers.first(where: { $0.id == record.providerID }) {
-                updateActiveProvider(provider)
-            } else {
-                owner = record.providerID
-            }
-        }
-        if !record.workingDirectory.isEmpty {
-            var next = configuration
-            next.workingDirectory = record.workingDirectory
-            updateChatConfiguration(next)
-        }
-        let summary = session.sessions.first { $0.id == record.sessionID }
-            ?? VitruvianCodeSessionSummary(id: record.sessionID, title: record.sessionID, steps: 1,
-                                           modified: record.hibernatedAt, workspace: record.workingDirectory)
-        session.resume(summary, configuration: configuration, owner: owner)
-    }
-
     /// Switches the chat to `provider` and has the host remember it.
     public func updateActiveProvider(_ provider: VitruvianCodeCLIProvider) {
         let previous = configuration.activeProvider

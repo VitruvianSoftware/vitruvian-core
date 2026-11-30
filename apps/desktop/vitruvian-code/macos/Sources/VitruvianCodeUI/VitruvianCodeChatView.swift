@@ -2006,17 +2006,12 @@ public struct VitruvianCodeChatView: View {
             VitruvianCodeAutomationAndOrchestrationView(
                 coordinator: session.orchestrationCoordinator,
                 automations: session.automationManager,
-                hibernation: session.hibernationManager,
                 remoteHosts: session.remoteHosts,
                 defaultProviderID: engine.activeProvider.id,
                 executablePath: chrome.automationExecutablePath ?? "",
                 reEnableText: strings.automationNeedsReEnable,
                 onRemoteHostsChange: { updated in
                     session.remoteHosts = updated
-                },
-                onWake: { record in
-                    session.activeADEPanel = nil
-                    engine.wake(record)
                 },
                 onExportLaunchAgent: { task, plistXML in
                     NSPasteboard.general.clearContents()
