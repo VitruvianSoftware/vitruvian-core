@@ -626,7 +626,7 @@ dd14fcb22280c9c3161def993e3a23982b521d34	7a5e4308c90a6d0c9013e35a875daa73cf8324d
 d874193836e1c9543abf2e9f10167bfea9f9159c	94b5f9f0479238695f3056f72c079c3b0b7d076b	2026-11-19	pending	-	perf(switcher): monitor windows list in the background for fast switching (#4089)
 36767574b7b02d3d949579928660fe83c9f172ac	c7a1943272f3756296051a70e4eba04dc6b40588	2026-11-19	pending	-	perf(clipboard): search long history entries without folding them whole (#4076)
 faada18df1b90572cddc6182ce7fc04e0eb1435c	a007a5e5f3a49cd400a8d0ba2e2df1c233c79843	2026-11-18	skipped	touches only upstream-only paths	docs: record display, search and installer fixes
-3f00083320d8c52e4df4d844fb445979967457fc	5be56439b8c85162515d10e851d3837379d86bb5	2026-11-21	pending	-	fix(keyboard): keep settings open on macs without a keyboard backlight (#4274)
+3f00083320d8c52e4df4d844fb445979967457fc	5be56439b8c85162515d10e851d3837379d86bb5	2026-11-21	skipped	the fork already made the same fix (KeyboardLightBridge reads copyIDs as optional)	fix(keyboard): keep settings open on macs without a keyboard backlight (#4274)
 6c9ed174cf831a9e1000ce84e733cfd5adcf7930	ca7e0df19492cd369e3917ebfeeb13650da0db61	2026-11-22	pending	-	fix(monitor): throttle low disk space notifications (#4305)
 7c1f829c48604363d6fb61ab13a38b290aa6ccfa	081682386a353e334206e299c4d3aaea9e1656af	2026-11-22	pending	-	fix(clipboard): prefer text when a copy carries rich-text siblings (#3971)
 10b160914022a2297dfaa61c06c7ccaeb6802aac	63ebdb1b84145fe0dc45ccb8ed0a5b581b59d7b2	2026-11-22	pending	-	perf(startup): stop building services for features that are off (#4077)
@@ -663,7 +663,7 @@ db2b223082db6bd1fbacef75ae677dbad536c85d	6a60e95eb8c6f20c766d8059de11ab0c739e568
 0a77c4cff5ee6a35e958969f05153b6daa66de7a	c78e2731caf20acd120aeb18384164400c6ddf41	2026-11-23	pending	-	fix(switcher): cancel preview captures when the session ends (#4343)
 e5889631138b73d8db1c39327a66c4295692a43b	fce4be33ce27b7ccae653227981576f2d8504559	2026-11-23	pending	-	fix(agents): reconcile corrected Cursor transcript counters (#4344)
 6f404b858217e9c6f5e3c140b8affec2461ed9a3	54bace7c24685f06750a6473b8bf29fbae6ce23e	2026-11-23	pending	-	fix(agents): distinguish partial Cursor costs in the island (#4345)
-d21c5faccb3d8e637d4514e2900fb8dd81244d20	72842f4292c8837fbffd2f27ed89d80e991b3947	2026-11-23	pending	-	docs: record the regression fixes for the next stable update
+d21c5faccb3d8e637d4514e2900fb8dd81244d20	72842f4292c8837fbffd2f27ed89d80e991b3947	2026-11-23	skipped	upstream's changelog; its PRIVACY.md sentence came in with the port of 5437017b43	docs: record the regression fixes for the next stable update
 3af97042e642f7f1a7d6b36a06f1c4bace5b684e	d4a86ce74262a05c71050991db9357120b3ad30a	2026-11-23	pending	-	fix(mic-mute): verify coalesced reconnects during complete discovery (#4346)
 3e00c617d8d686da99a12a72f62c7ce015b47640	e60ba0e4b807333256cc85b2dabd7a0370b225ee	2026-11-23	pending	-	fix(cleaner): keep sibling plugin logs out of automatic cleanup (#4347)
 825523d97cbafb3a85bcfc8850d3586edf7568d2	47723c0594ac18b0869d03f347a2c19dced8dca6	2026-11-23	pending	-	fix(switcher): update the display of local application windows (#4348)
@@ -709,7 +709,7 @@ b974acbf5a4efc11cd5f660a1e2e5c2dd886ba08	39507ed4305458752f366aba0d0cf2b67f74181
 e07d76ec45a1c629624cb81c8176cf449e93ccd0	5f7fda3e1ea92e2e8c73cb660c40000443aa2cd0	2026-11-24	pending	-	fix(switcher): resolve a newly focused window before individual switching (#4412)
 d9680ca3227f0b41e00ed60e45dc9a95fac3f2db	cbd1f87f05b2ab4f7c381eb467e32e0d57294b60	2026-11-24	pending	-	fix: preserve window focus, monitor mute and readable settings
 232ee3029b043818a65b712f4681990eb46b4303	1090a5686367396afec8d90c3ced2820b02b0e67	2026-11-24	pending	-	fix(agents): price split Cursor response metadata
-85ad9ad4955bddffd71d710a4bab6df912dcf638	3f93e77dba8ccfe1bdeb38a76fa47d6794b95182	2026-11-25	pending	-	chore: refresh project details and update flow
+85ad9ad4955bddffd71d710a4bab6df912dcf638	3f93e77dba8ccfe1bdeb38a76fa47d6794b95182	2026-11-25	skipped	upstream's README and SPONSORS.md, and bumps the support-invitation version the fork never shows (AppInfo.hasCommunityChannels)	chore: refresh project details and update flow
 7b0c8fd46325dc85dfcf1355294e0fde2bd7fa27	95cf7a57348f3ab6211948f7e358afca2849a1cc	2026-11-25	skipped	touches only upstream-only paths	docs: update README wording
-60f2b37f9730d81e89107ed419d0cf734230963c	98139785d795e315f914a7c7438e2e5fbb6f04c1	2026-11-25	pending	-	chore: prepare 3.4.5 stable
+60f2b37f9730d81e89107ed419d0cf734230963c	98139785d795e315f914a7c7438e2e5fbb6f04c1	2026-11-25	skipped	upstream's 3.4.5 version bump and changelog; the fork versions through release-please	chore: prepare 3.4.5 stable
 0f0fdd91eb80e509f737f2c4c1f8630b707f6537	3a08d31bc538995e4ce451692381a644347eb222	2026-11-25	skipped	touches only upstream-only paths	chore: reopen changelog after 3.4.5
