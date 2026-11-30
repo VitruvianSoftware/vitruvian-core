@@ -23,8 +23,8 @@ flowchart LR
   v0.4.1), so there is no separate signing proxy.
 - **It does not wake the car to read it.** A sleeping car's status comes from
   Tesla's cache (no location, possibly hours old). Waking happens only for a
-  command or when asked for, at most twice a minute per car across all calls
-  (Tesla allows three, shared with your phone).
+  command or when asked for, at most twice a minute per car across every
+  `teslactl` on the machine (Tesla allows three, shared with your phone).
 - **Every command is logged** to `audit.log` before it is sent and again with
   its result. If the log cannot be written, the command is refused.
 - **Setup changes apply without a restart.** The server re-reads the config on
@@ -109,6 +109,7 @@ All in `~/.config/vitruvian/tesla-mcp/` (or `$TESLA_MCP_HOME`), directory
 | `public-key.pem` | the half you host |
 | `sessions.json` | cached signed sessions, so commands skip a handshake |
 | `audit.log` | every command sent |
+| `wakes.json` | recent wakes, so every `teslactl` process shares one wake budget |
 
 To revoke access: remove the key in the car under Controls → Locks, and
 revoke the app at [accounts.tesla.com](https://accounts.tesla.com) → Security

@@ -176,6 +176,9 @@ func (p Paths) Sessions() string { return filepath.Join(p.Dir, "sessions.json") 
 // Audit is the append-only log of every command sent to the car.
 func (p Paths) Audit() string { return filepath.Join(p.Dir, "audit.log") }
 
+// Wakes is the wake budget shared by every teslactl process.
+func (p Paths) Wakes() string { return filepath.Join(p.Dir, "wakes.json") }
+
 // LoadConfig reads the settings file. A missing file is os.ErrNotExist.
 func LoadConfig(p Paths) (Config, error) {
 	var c Config

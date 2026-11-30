@@ -299,6 +299,9 @@ func (s *TokenStore) AccessToken(ctx context.Context) (string, error) {
 	}
 	fresh := func(t Token) bool { return now().Add(refreshMargin).Before(t.ExpiresAt) }
 
+	if s.mem != nil {
+		s.persistMem()
+	}
 	if s.mem != nil && fresh(*s.mem) {
 		return s.mem.AccessToken, nil
 	}
@@ -340,11 +343,17 @@ func (s *TokenStore) AccessToken(ctx context.Context) (string, error) {
 		save = s.save
 	}
 	if err := save(s.Path, nt); err != nil {
-		// Keep going on the new token: it is the only valid one now.
+		// Keep going on the new token: it is the only valid one now. Try the
+		// fallback file at once, and the real file again on every later call.
 		s.mem = &nt
-		s.warn("could not save the refreshed Tesla login, keeping it in memory until this process exits (fix the problem or run `teslactl login` later): " + err.Error())
+		if ferr := save(s.unsavedPath(), nt); ferr == nil {
+			s.warn("could not save the refreshed Tesla login to " + s.Path + " (" + err.Error() + "); saved it to " + s.unsavedPath() + " and will move it back on the next call")
+		} else {
+			s.warn("could not save the refreshed Tesla login (" + err.Error() + "); holding it in memory and retrying on every call. If this process exits first, run `teslactl login`.")
+		}
 		return nt.AccessToken, nil
 	}
+	_ = os.Remove(s.unsavedPath())
 	s.mem = nil
 	return nt.AccessToken, nil
 }
@@ -353,8 +362,35 @@ func (s *TokenStore) AccessToken(ctx context.Context) (string, error) {
 // it could not be saved.
 func (s *TokenStore) current() (Token, error) {
 	t, err := LoadToken(s.Path)
+	// A token another process could not save to the main file.
+	if u, uerr := LoadToken(s.unsavedPath()); uerr == nil && (err != nil || u.ExpiresAt.After(t.ExpiresAt)) {
+		t, err = u, nil
+	}
 	if s.mem != nil && (err != nil || s.mem.ExpiresAt.After(t.ExpiresAt)) {
 		return *s.mem, nil
 	}
 	return t, err
+}
+
+// unsavedPath is where a refreshed token goes when the main file cannot be
+// written, so it outlives this process.
+func (s *TokenStore) unsavedPath() string { return s.Path + ".unsaved" }
+
+// persistMem retries saving a token that is only in memory, and drops the
+// fallback file once the main file holds it.
+func (s *TokenStore) persistMem() {
+	// Never overwrite a newer login another process saved meanwhile.
+	if t, err := LoadToken(s.Path); err == nil && !s.mem.ExpiresAt.After(t.ExpiresAt) {
+		s.mem = nil
+		_ = os.Remove(s.unsavedPath())
+		return
+	}
+	save := SaveToken
+	if s.save != nil {
+		save = s.save
+	}
+	if err := save(s.Path, *s.mem); err == nil {
+		s.mem = nil
+		_ = os.Remove(s.unsavedPath())
+	}
 }

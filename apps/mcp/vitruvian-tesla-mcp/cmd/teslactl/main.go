@@ -524,7 +524,7 @@ func newServer(paths tesla.Paths) (*tesla.Server, error) {
 		return store.AccessToken(ctx)
 	}
 	return &tesla.Server{
-		Fleet: &tesla.Fleet{Token: token, BaseURLFunc: func() (string, error) {
+		Fleet: &tesla.Fleet{Token: token, WakeLog: paths.Wakes(), BaseURLFunc: func() (string, error) {
 			cfg, err := current()
 			if err != nil {
 				return "", err

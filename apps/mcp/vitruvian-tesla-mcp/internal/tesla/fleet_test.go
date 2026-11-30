@@ -26,6 +26,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -293,5 +295,34 @@ func TestBaseURLFuncIsAskedEveryRequest(t *testing.T) {
 	fleet.BaseURLFunc = func() (string, error) { return "", errors.New("not set up") }
 	if _, err := fleet.Vehicles(context.Background()); err == nil || !strings.Contains(err.Error(), "not set up") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWakeBudgetIsSharedAcrossProcesses(t *testing.T) {
+	// Two Fleets with one wake log stand in for two agents each running
+	// their own `teslactl mcp`.
+	log := filepath.Join(t.TempDir(), "wakes.json")
+	a, b := &Fleet{WakeLog: log}, &Fleet{WakeLog: log}
+	allowed := 0
+	for i := 0; i < 3; i++ {
+		for _, f := range []*Fleet{a, b} {
+			if f.takeWake("7SAY") {
+				allowed++
+			}
+		}
+	}
+	if allowed != maxWakesPerMinute {
+		t.Fatalf("two processes sent %d wakes in a minute, want %d in total", allowed, maxWakesPerMinute)
+	}
+	assertMode(t, log, 0o600)
+}
+
+func TestDamagedWakeLogIsAnEmptyBudget(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "wakes.json")
+	if err := os.WriteFile(log, []byte("{garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !(&Fleet{WakeLog: log}).takeWake("7SAY") {
+		t.Fatal("a damaged wake log blocked waking for good")
 	}
 }

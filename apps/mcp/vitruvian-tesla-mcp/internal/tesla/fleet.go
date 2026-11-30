@@ -29,6 +29,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,6 +49,10 @@ type Fleet struct {
 	PollInterval time.Duration
 	// Now is the clock for the wake limiter. Defaults to time.Now.
 	Now func() time.Time
+	// WakeLog, when set, keeps the wake budget in this file under a file
+	// lock, so every teslactl process on the machine (one per agent) shares
+	// it. Without it the budget is per process.
+	WakeLog string
 
 	wakeMu sync.Mutex
 	wakes  map[string][]time.Time
@@ -79,6 +84,13 @@ func (f *Fleet) takeWake(vin string) bool {
 	f.wakeMu.Lock()
 	defer f.wakeMu.Unlock()
 	now := f.now()
+	if f.WakeLog != "" {
+		unlock, err := lockFile(f.WakeLog + ".lock")
+		if err == nil {
+			defer unlock()
+			f.wakes = readWakeLog(f.WakeLog)
+		}
+	}
 	if f.wakes == nil {
 		f.wakes = map[string][]time.Time{}
 	}
@@ -88,12 +100,28 @@ func (f *Fleet) takeWake(vin string) bool {
 			recent = append(recent, t)
 		}
 	}
-	if len(recent) >= maxWakesPerMinute {
-		f.wakes[vin] = recent
-		return false
+	allowed := len(recent) < maxWakesPerMinute
+	if allowed {
+		recent = append(recent, now)
 	}
-	f.wakes[vin] = append(recent, now)
-	return true
+	f.wakes[vin] = recent
+	if f.WakeLog != "" {
+		if data, err := json.Marshal(f.wakes); err == nil {
+			_ = WritePrivate(f.WakeLog, data)
+		}
+	}
+	return allowed
+}
+
+// readWakeLog loads the shared wake times. A missing or damaged file is an
+// empty budget: the worst case is one extra wake, never a stuck car.
+func readWakeLog(path string) map[string][]time.Time {
+	m := map[string][]time.Time{}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		_ = json.Unmarshal(data, &m)
+	}
+	return m
 }
 
 // APIError is a non-200 answer from the Fleet API.

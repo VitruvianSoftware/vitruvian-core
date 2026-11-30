@@ -267,3 +267,77 @@ func TestTokenStoreReadsConfigOnEveryRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUnsavedTokenIsSavedOnALaterCall(t *testing.T) {
+	var refreshes atomic.Int32
+	srv := tokenServer(t, func(url.Values) (int, string) {
+		refreshes.Add(1)
+		return 200, `{"access_token":"at-2","refresh_token":"rt-2","expires_in":28800}`
+	})
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	_ = SaveToken(path, Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now()})
+	failing := true
+	s := &TokenStore{
+		OAuth: OAuth{TokenURL: srv.URL}, Config: testConfig, Path: path, Warn: func(string) {},
+		save: func(p string, tok Token) error {
+			if failing {
+				return errors.New("disk full")
+			}
+			return SaveToken(p, tok)
+		},
+	}
+	if _, err := s.AccessToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	failing = false // the disk has room again
+	if _, err := s.AccessToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := LoadToken(path)
+	if err != nil || saved.RefreshToken != "rt-2" {
+		t.Fatalf("the retried save did not land: %+v %v", saved, err)
+	}
+	if refreshes.Load() != 1 {
+		t.Fatalf("refreshed %d times", refreshes.Load())
+	}
+}
+
+func TestUnsavedFallbackFileSurvivesARestart(t *testing.T) {
+	srv := tokenServer(t, func(url.Values) (int, string) {
+		return 200, `{"access_token":"at-2","refresh_token":"rt-2","expires_in":28800}`
+	})
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	_ = SaveToken(path, Token{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: time.Now()})
+	s := &TokenStore{
+		OAuth: OAuth{TokenURL: srv.URL}, Config: testConfig, Path: path, Warn: func(string) {},
+		save: func(p string, tok Token) error {
+			if p == path {
+				return errors.New("cannot replace tokens.json")
+			}
+			return SaveToken(p, tok)
+		},
+	}
+	if _, err := s.AccessToken(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A new process, with no memory of the refresh, must find rt-2 on disk.
+	restarted := &TokenStore{Config: testConfig, Path: path, OAuth: OAuth{TokenURL: "http://unused.invalid"}}
+	got, err := restarted.AccessToken(context.Background())
+	if err != nil || got != "at-2" {
+		t.Fatalf("after restart: %q, %v", got, err)
+	}
+}
+
+func TestStaleMemoryNeverOverwritesANewerLogin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	newer := Token{AccessToken: "at-3", RefreshToken: "rt-3", ExpiresAt: time.Now().Add(9 * time.Hour)}
+	_ = SaveToken(path, newer)
+	s := &TokenStore{Config: testConfig, Path: path, mem: &Token{AccessToken: "at-2", RefreshToken: "rt-2", ExpiresAt: time.Now().Add(time.Hour)}}
+	got, err := s.AccessToken(context.Background())
+	if err != nil || got != "at-3" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if saved, _ := LoadToken(path); saved.RefreshToken != "rt-3" {
+		t.Fatalf("an older in-memory token overwrote the newer login: %+v", saved)
+	}
+}
