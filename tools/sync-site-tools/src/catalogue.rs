@@ -331,6 +331,16 @@ mod tests {
             &PyStr::from("KEY="),
         )
         .unwrap();
+        let text = String::from_utf8(rendered_with.clone()).unwrap();
+        assert!(text.contains(
+            r#"download: "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.52.0/vitruvian-code-tool-1.52.0.zip""#
+        ));
+        assert!(!text.contains(
+            "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.52.0/vitruvian-code-tool-1.52.0-arm64.zip"
+        ));
+        assert!(!text.contains(
+            "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.52.0/vitruvian-code-tool-1.52.0-x86_64.zip"
+        ));
         assert_eq!(rendered_with, rendered_base);
     }
 }

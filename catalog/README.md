@@ -61,6 +61,9 @@ from the catalog exactly as for a folder a person picked.
 an older one does not show it. `downloads` is optional and holds per-architecture
 zips (`arm64`, `x86_64`) with the same rules as `download`. Newer apps install
 their architecture's zip when present and fall back to `download` otherwise.
+Both `download.size` and every `downloads.<arch>.size` are rule-checked against
+the `1..256 MB` (`FOLDER_BYTES`) limit for every tool in `tools.json`, not only
+entries with `downloads`.
 
 ## The zip
 
@@ -162,6 +165,10 @@ refuses the release and writes nothing. If every listed per-architecture zip is
 present and passes, it writes `downloads`; if any listed per-architecture asset
 is missing (or the row has no `architectures`), it removes any existing
 `downloads` key and proceeds.
+
+**Known gap:** per-architecture zips are checked statically (each Mach-O
+contains its declared architecture, signature, and folder caps), but the
+`x86_64` binary is never executed because the runner is `arm64`.
 
 **Who merges it.** When nothing changed in what the tool asks for (`uses`),
 its commands, its panels, its protocol or its publisher, the pull request may

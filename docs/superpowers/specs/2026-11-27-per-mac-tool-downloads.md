@@ -65,6 +65,10 @@ The three pieces ship independently, in any order:
 | Atrium decoding and selection | atrium | installs `download` until an entry has `downloads` |
 | Vitruvian Code release zips | code | uploads two more assets nobody reads yet |
 
+## Known gaps
+
+- Per-architecture zips are checked statically (each Mach-O contains its declared architecture, signature, and folder caps), but the `x86_64` binary is never executed because the runner is `arm64`.
+
 ## Later
 
 When the all-Macs zip no longer fits under 256 MB, there is no valid

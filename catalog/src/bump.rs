@@ -1157,7 +1157,7 @@ fn body_for(
         "",
         "**What the checks prove, and what they don't:** they prove this is the file the release's own workflow uploaded, unchanged, and that it is a tool for every Mac the app runs on; they do not prove the release's code is safe, which is what the source link above is for.",
         "",
-        "Checked by `bazel run //catalog:bump` before this opened: the uploader; the zip's size and SHA-256 against GitHub's record and the release's `.sha256`; a zip that unpacks safely; each program's oldest macOS and its architectures; the manifest's id and version; the catalog's schema and rules. **catalog-check** downloads it again and runs `vitruvian-tool validate`; auto-merge is armed only once that passes.",
+        "Checked by `bazel run //catalog:bump` before this opened: the uploader; the zip's size and SHA-256 against GitHub's record and the release's `.sha256`; a zip that unpacks safely; each program's oldest macOS and its architectures; the manifest's id and version; any present per-architecture zips by the same checks (requiring each Mach-O to contain its architecture); the catalog's schema and rules. **catalog-check** downloads it again (and each listed per-architecture zip) and runs `vitruvian-tool validate`; auto-merge is armed only once that passes.",
         "",
         "After the merge, catalog-publish signs the list and opens the pull request for the website. Opened by the catalog-bump workflow.",
     ] {
@@ -2698,6 +2698,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(res.at("status").unwrap().py_str(), "bumped");
+        let body = res.at("body").unwrap().py_str();
+        assert!(body.contains("- **Per-architecture downloads:**"));
+        assert!(body.contains("any present per-architecture zips by the same checks"));
 
         let (_, written) = rules::load(&ws.path().join(CATALOG)).unwrap();
         let entry = &written.at("tools").unwrap().as_list().unwrap()[0];
