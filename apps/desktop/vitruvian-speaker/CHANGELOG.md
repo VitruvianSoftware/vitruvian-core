@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.47.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.46.0...vitruvian-speaker-v1.47.0) (2026-11-30)
+
+
+### Features
+
+* **vitruvian-speaker:** an on-device AI voice for speaking on this Mac ([#5639](https://github.com/VitruvianSoftware/vitruvian-core/issues/5639)) ([12461f7](https://github.com/VitruvianSoftware/vitruvian-core/commit/12461f7a459195fa82ee0ef86dd1267223cce041))
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** announce the right reply for Claude Code and OpenCode ([#5640](https://github.com/VitruvianSoftware/vitruvian-core/issues/5640)) ([bd66318](https://github.com/VitruvianSoftware/vitruvian-core/commit/bd6631841a828792a3ac98a88fbf867ac491edf7))
+
 ## [1.46.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.45.3...vitruvian-speaker-v1.46.0) (2026-11-20)
 
 
