@@ -33,7 +33,7 @@ pub mod query;
 
 pub use gates::{
     check_global_impact, classify_persona_and_operation, is_docs_only, resolve_packages,
-    INERT_TOOLS,
+    scoped_toolchain_packages, INERT_TOOLS,
 };
 pub use query::{
     build_test_rdeps_query, compute_rdeps_map, compute_unit_packages, earlier_map_base,
@@ -297,8 +297,29 @@ impl<'a> Engine<'a> {
             return done(plan);
         }
 
+        // 3b. A toolchain in a package of its own reaches the packages that
+        // load its rules; when they cannot be listed, everything.
+        let toolchain_users = match scoped_toolchain_packages(&self.repo_root, &files) {
+            Ok(p) => p,
+            Err(reason) => {
+                plan.is_global_impact = true;
+                plan.sweep_reason = reason;
+                plan.persona = Some(Persona::PlatformAdmin);
+                plan.operation = Some(Operation::GlobalConfig);
+                plan.targets = Some(vec!["//...".to_string()]);
+                plan.target_count = 1;
+                plan.matrix = all_units.iter().map(entry).collect();
+                return done(plan);
+            }
+        };
+
         // 4. Changed packages.
-        let packages = resolve_packages(&self.repo_root, &files);
+        let mut packages = resolve_packages(&self.repo_root, &files);
+        if !toolchain_users.is_empty() {
+            packages.extend(toolchain_users);
+            packages.sort();
+            packages.dedup();
+        }
         plan.affected_packages = Some(packages.clone());
         if packages.is_empty() {
             let (p, o) = classify_persona_and_operation(&files, false, false);
