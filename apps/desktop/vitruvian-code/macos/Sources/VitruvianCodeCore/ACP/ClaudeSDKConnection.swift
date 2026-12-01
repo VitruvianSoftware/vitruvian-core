@@ -31,7 +31,7 @@ public enum ClaudeSDKSupport {
     /// The newest-enough `claude` the helper works with. It is the helper's own
     /// `MCP_INITIALIZE_MIN_CLAUDE_VERSION` (`claude-helper/src/agent.ts`), the version of Claude
     /// Code the bundled SDK ships; `initialize` reports it too, and a test holds the two equal.
-    public static let minimumClaudeVersion = "2.1.326"
+    public static let minimumClaudeVersion = "2.1.330"
 
     /// `CLAUDE_VERSION_CHECK_TIMEOUT_MS` in T3 Code's `ClaudeProvider.ts`: 20 seconds.
     /// `VitruvianCodeEngine.runProgram` gives a program exactly this long.

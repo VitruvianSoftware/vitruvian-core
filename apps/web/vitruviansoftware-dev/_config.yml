@@ -87,9 +87,13 @@ analytics:
   # Umami website id, from Settings > Websites on the self-hosted Umami.
   umami_website_id: "cb8f197e-5f28-4cca-8e2e-012ed0351971"
 
-# Publish the Claude Code marketplace catalog at /.claude-plugin/marketplace.json.
+# Publish the Claude Code marketplace catalog at /.claude-plugin/marketplace.json,
+# and the Tesla Fleet API command key at
+# /.well-known/appspecific/com.tesla.3p.public-key.pem (the public half of the
+# key vitruvian-tesla-mcp signs car commands with; Tesla and the car fetch it).
 include:
   - .claude-plugin
+  - .well-known
 
 # Monorepo files that are not part of the site.
 exclude:
