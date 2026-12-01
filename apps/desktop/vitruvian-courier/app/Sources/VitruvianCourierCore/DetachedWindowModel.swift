@@ -184,6 +184,7 @@ public final class DetachedWindowSession: ObservableObject {
             )
         }
 
+        self.messageActions.focus = self.focus
         let host = self.hostInbox
         let conv = self.conversation
         conv.bindInbox(host)

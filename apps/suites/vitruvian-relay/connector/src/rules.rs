@@ -34,7 +34,7 @@ use crate::config::Config;
 use crate::state::write_private;
 use crate::Result;
 
-/// The arguments that name a file or folder, in desktop-commander 0.3.1's
+/// The arguments that name a file or folder, in desktop-commander 0.3.4's
 /// tools (`paths` is a list of them).
 const PATH_ARGS: &[&str] = &[
     "path",
@@ -42,7 +42,7 @@ const PATH_ARGS: &[&str] = &[
     "source",
     "destination",
     "outputPath",
-    // Not in 0.3.1's schema at the top level (see `path_args`), but a name
+    // Not in 0.3.4's schema at the top level (see `path_args`), but a name
     // that would be a path if a later version has it there.
     "sourcePdf",
     "sourcePdfPath",
@@ -291,7 +291,7 @@ fn path_args(args: &Value) -> Vec<&str> {
     }
     // `write_pdf` edits a PDF with a list of operations in `content`; an
     // insert names another PDF to copy pages from (`sourcePdfPath`, nested
-    // in desktop-commander 0.3.1's schema), which it reads from anywhere.
+    // in desktop-commander 0.3.4's schema), which it reads from anywhere.
     if let Some(ops) = args.get("content").and_then(Value::as_array) {
         for op in ops {
             out.extend(
@@ -333,7 +333,7 @@ allowed_folders = ["~"]
 /// Arguments that turn a tool listed in `no_prompt` into something that must
 /// ask first, whatever the rules file says: present with any value but
 /// `false`. `read_file` with `isUrl` fetches the URL from this Mac, which can
-/// reach localhost and the homelab. (desktop-commander 0.3.1's other
+/// reach localhost and the homelab. (desktop-commander 0.3.4's other
 /// `no_prompt` tools have no such argument; see the Task 7 report.)
 pub const ASK_FIRST_ARGS: &[(&str, &str)] = &[("read_file", "isUrl")];
 
@@ -1287,7 +1287,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     }
 
     /// `write_pdf` can copy pages from a second PDF named inside its list of
-    /// operations (`sourcePdfPath`, desktop-commander 0.3.1): that file is
+    /// operations (`sourcePdfPath`, desktop-commander 0.3.4): that file is
     /// read from wherever it is, so it is checked like any path argument.
     #[test]
     fn write_pdf_source_outside_allowed_folders_is_refused() {
@@ -1296,7 +1296,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         std::fs::create_dir_all(home.join("work")).unwrap();
         let r = limited(&home, &["~"]);
         for args in [
-            // As in the 0.3.1 schema: nested in an operation.
+            // As in the 0.3.4 schema: nested in an operation.
             json!({"path": "~/work/a.pdf", "outputPath": "~/work/b.pdf",
                    "content": [{"type": "insert", "pageIndex": 0,
                                 "sourcePdfPath": "/etc/secret.pdf"}]}),

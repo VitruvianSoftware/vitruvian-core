@@ -45,18 +45,25 @@ public struct AIVoiceEntry: Codable, Equatable, Sendable, Identifiable {
     /// The description a designed voice was made from.
     public var description: String?
     public var created: Date
+    /// How fast the voice speaks, in words a second: `transcript`'s words
+    /// over the length of the `reference.wav` that was saved with it, worked
+    /// out when the voice was saved. Voices saved before this have none, and
+    /// `AIVoiceSpeed` measures their clip instead.
+    public var wordsPerSecond: Double?
 
-    public init(id: String, name: String, transcript: String, source: Source, description: String? = nil, created: Date) {
+    public init(id: String, name: String, transcript: String, source: Source, description: String? = nil,
+                created: Date, wordsPerSecond: Double? = nil) {
         self.id = id
         self.name = name
         self.transcript = transcript
         self.source = source
         self.description = description
         self.created = created
+        self.wordsPerSecond = wordsPerSecond
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, transcript, source, description, created
+        case name, transcript, source, description, created, wordsPerSecond
     }
 
     public init(from decoder: Decoder) throws {
@@ -67,6 +74,7 @@ public struct AIVoiceEntry: Codable, Equatable, Sendable, Identifiable {
         source = try c.decode(Source.self, forKey: .source)
         description = try c.decodeIfPresent(String.self, forKey: .description)
         created = try c.decode(Date.self, forKey: .created)
+        wordsPerSecond = try c.decodeIfPresent(Double.self, forKey: .wordsPerSecond)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -76,6 +84,7 @@ public struct AIVoiceEntry: Codable, Equatable, Sendable, Identifiable {
         try c.encode(source, forKey: .source)
         try c.encodeIfPresent(description, forKey: .description)
         try c.encode(created, forKey: .created)
+        try c.encodeIfPresent(wordsPerSecond, forKey: .wordsPerSecond)
     }
 
     /// "Narrator (designed)", for the voice picker.
@@ -135,8 +144,10 @@ public struct AIVoiceStore: Sendable {
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         let existing = Set(list().map(\.id))
         let id = Self.makeID(name: name, existing: existing, random: random)
+        // The speed of the clip and transcript as they are saved here.
+        let speed = AIVoiceSpeed.clipWordsPerSecond(transcript: transcript, clipSeconds: AIVoiceClip.duration(ofWAV: wav))
         let entry = AIVoiceEntry(id: id, name: name, transcript: transcript, source: source,
-                                 description: description, created: now)
+                                 description: description, created: now, wordsPerSecond: speed)
         let staging = root.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         do {

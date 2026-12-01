@@ -134,6 +134,48 @@ final class StorageSweepTests: XCTestCase {
         XCTAssertEqual(names(in: index.conversations), ["live-1.db", "live-1.db-shm", "live-1.db-wal"])
     }
 
+    /// agy can index one chat in both of its data folders (seen on
+    /// 2026-11-30: the desktop app's index and the CLI's both held the
+    /// chat, and its files were in the CLI's folder). A delete takes the row
+    /// and the files out of every folder, not only the first.
+    func testADeleteCoversEveryAgyDataFolder() throws {
+        let desktop = try makeIndex(".gemini/antigravity", rows: [("live-1", []), ("doomed", [])])
+        let cli = try makeIndex(".gemini/antigravity-cli", rows: [("live-2", []), ("doomed", [])])
+
+        XCTAssertTrue(VitruvianCodeEngine.deleteSession(id: "doomed", provider: .antigravity, environment: environment()))
+
+        XCTAssertEqual(rows(desktop.database), ["live-1"])
+        XCTAssertEqual(rows(cli.database), ["live-2"], "the CLI's index row goes too")
+        XCTAssertEqual(names(in: desktop.conversations), ["live-1.db", "live-1.db-shm", "live-1.db-wal"])
+        XCTAssertEqual(names(in: cli.conversations), ["live-2.db", "live-2.db-shm", "live-2.db-wal"],
+                       "the CLI's conversation files go too")
+        XCTAssertEqual(recorded(), [])
+    }
+
+    /// If one folder's index is locked, the other is still deleted, and the
+    /// locked one stays in the record for the sweep to finish.
+    func testALockedSecondIndexIsLeftForTheSweep() async throws {
+        let desktop = try makeIndex(".gemini/antigravity", rows: [("doomed", [])])
+        let cli = try makeIndex(".gemini/antigravity-cli", rows: [("doomed", [])])
+        var env = environment()
+        let realSqlite = env.runSqlite
+        env.runSqlite = { database, sql, reads in
+            sql.hasPrefix("DELETE") && database == cli.database ? nil : realSqlite(database, sql, reads)
+        }
+
+        XCTAssertTrue(VitruvianCodeEngine.deleteSession(id: "doomed", provider: .antigravity, environment: env))
+        XCTAssertEqual(rows(desktop.database), [])
+        XCTAssertEqual(rows(cli.database), ["doomed"])
+        XCTAssertEqual(recorded(), [.init(id: "doomed", index: cli.database)])
+
+        let report = await sweep()
+
+        XCTAssertEqual(report.finishedDeletes, ["doomed"])
+        XCTAssertEqual(rows(cli.database), [])
+        XCTAssertEqual(names(in: cli.conversations), [])
+        XCTAssertEqual(recorded(), [])
+    }
+
     /// With no record written, nothing is deleted.
     func testADeleteThatCannotBeRecordedDeletesNothing() throws {
         let index = try makeIndex(rows: [("doomed", [])])

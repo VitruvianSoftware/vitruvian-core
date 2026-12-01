@@ -5,7 +5,7 @@ go 1.26.10
 require (
 	github.com/VitruvianSoftware/pulumi-library/go v0.5.1
 	github.com/pulumi/pulumi-gcp/sdk/v9 v9.37.5
-	github.com/pulumi/pulumi/sdk/v3 v3.277.0
+	github.com/pulumi/pulumi/sdk/v3 v3.278.0
 	github.com/stretchr/testify v1.12.1
 )
 

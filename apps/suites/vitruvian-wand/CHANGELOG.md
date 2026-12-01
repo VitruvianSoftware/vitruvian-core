@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-wand-v0.1.2...vitruvian-wand-v0.1.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **design-system:** stack and wrap banner buttons instead of squeezing the text ([#5667](https://github.com/VitruvianSoftware/vitruvian-core/issues/5667)) ([581ade3](https://github.com/VitruvianSoftware/vitruvian-core/commit/581ade308aa69a9d3adf14773bd7454b295459be))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-wand-v0.1.1...vitruvian-wand-v0.1.2) (2026-11-22)
 
 

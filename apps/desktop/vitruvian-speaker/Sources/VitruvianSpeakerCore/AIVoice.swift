@@ -264,6 +264,11 @@ public enum AIVoiceError: LocalizedError, Equatable {
     case interrupted(String)
     case timedOut
     case clipTooShort(Double)
+    case clipTooLong(Double)
+    /// The sample a voice design made came out too long to be a reference clip.
+    case designedClipTooLong(Double)
+    /// The sample a voice design made came out too short to be a reference clip.
+    case designedClipTooShort(Double)
     case clipUnreadable(String)
     case emptyTranscript
     case emptyName
@@ -283,6 +288,15 @@ public enum AIVoiceError: LocalizedError, Equatable {
         case .timedOut: return "The AI voice did not finish in time."
         case .clipTooShort(let seconds):
             return String(format: "The clip is %.1f seconds long; it needs at least %.0f seconds of speech.",
+                          seconds, AIVoiceClip.minimumSeconds)
+        case .clipTooLong(let seconds):
+            return String(format: "The clip is %.1f seconds long; it can be at most %.0f seconds. Give a clip of up to %.0f seconds and the exact words spoken in it: the voice is copied from the clip and its transcript together, so they must match.",
+                          seconds, AIVoiceClip.maximumSeconds, AIVoiceClip.maximumSeconds)
+        case .designedClipTooLong(let seconds):
+            return String(format: "The designed voice's sample came out %.1f seconds long, and a reference clip can be at most %.0f. A description that asks for very slow speech can do this: try again with a different description.",
+                          seconds, AIVoiceClip.maximumSeconds)
+        case .designedClipTooShort(let seconds):
+            return String(format: "The designed voice's sample came out only %.1f seconds long, and a reference clip needs at least %.0f seconds of speech. Try again with a different description.",
                           seconds, AIVoiceClip.minimumSeconds)
         case .clipUnreadable(let why): return "The audio file could not be read: \(why)"
         case .emptyTranscript: return "The transcript is empty; give the exact words spoken in the clip."

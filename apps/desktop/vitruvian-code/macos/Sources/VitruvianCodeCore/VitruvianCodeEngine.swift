@@ -1504,6 +1504,10 @@ extension VitruvianCodeEngine {
                   let type = json["type"] as? String else { continue }
 
             if type == "user" {
+                // A record Claude Code adds itself (`isMeta`), such as the
+                // "[Image: source: …]" note after a pasted image, is not
+                // something the user typed.
+                let isClaudesOwn = (json["isMeta"] as? Bool) == true
                 var userText = ""
                 if let message = json["message"] as? [String: Any] {
                     if let strContent = message["content"] as? String {
@@ -1523,7 +1527,7 @@ extension VitruvianCodeEngine {
                 } else if let strContent = json["content"] as? String {
                     userText = strContent
                 }
-                let cleaned = extractUserPrompt(userText)
+                let cleaned = isClaudesOwn ? "" : extractUserPrompt(userText)
                 if !cleaned.isEmpty {
                     messages.append(VitruvianCodeChatMessage(role: .user, text: cleaned,
                                                           createdAt: recordTime(json["timestamp"])))
@@ -2177,15 +2181,25 @@ extension VitruvianCodeEngine {
     /// is taken out of the index, and then the three files agy keeps the
     /// conversation in are removed from the `conversations` folder beside
     /// that index. Its annotation and its transcript are left, as they are
-    /// there. Returns whether the row was taken out; if it was not, no
-    /// file is removed.
+    /// there.
+    ///
+    /// agy keeps two data folders (`antigravityDataDirectories`), and one
+    /// chat can be in the index of each, with its files in either. So this
+    /// is done for every index on this Mac, not only the first: on
+    /// 2026-11-30 a delete that only looked at the first left the chat's
+    /// row and files in the CLI's folder.
     ///
     /// The delete is recorded first, as T3 Code's `planThreadDeletion`
-    /// records one before any cleanup: the id goes into the pending-deletes
-    /// record in this app's state folder, then the row goes, then the files,
-    /// then the entry. If the app stops part way, the storage sweep finishes
-    /// the delete from the record (`VitruvianCodeStorageSweep`). If the
-    /// record cannot be written, nothing is deleted.
+    /// records one before any cleanup: one entry per index goes into the
+    /// pending-deletes record in this app's state folder, then the rows go,
+    /// then the files, then the entries. If the app stops part way, the
+    /// storage sweep finishes the delete from the record
+    /// (`VitruvianCodeStorageSweep`). If the record cannot be written,
+    /// nothing is deleted. Returns whether a row was taken out of at least
+    /// one index. If none was, nothing is removed and the record is
+    /// cleared, so the user is told. An index whose row could not be taken
+    /// out (agy holding it locked) while another's was keeps its entry, and
+    /// the sweep finishes it.
     ///
     /// Only the built-in Antigravity provider's conversations can be
     /// deleted; any other provider is refused. So is an id that is not a
@@ -2194,47 +2208,58 @@ extension VitruvianCodeEngine {
     @discardableResult
     public static func deleteSession(id: String, provider: VitruvianCodeCLIProvider,
                                      environment: Environment) -> Bool {
-        guard let database = indexToDelete(id, from: provider, environment: environment),
-              recordPendingDelete(id, index: database, environment: environment)
+        let indexes = indexesToDelete(id, from: provider, environment: environment)
+        guard !indexes.isEmpty, recordPendingDeletes(id, indexes: indexes, environment: environment)
         else { return false }
-        guard environment.runSqlite(database, VitruvianCodeSessionSummary.deleteStatement(id: id), false) != nil else {
-            // Not deleted, and the user is told so: the record does not keep it.
-            clearPendingDelete(id, index: database, environment: environment)
-            return false
+        let deleted = indexes.filter {
+            environment.runSqlite($0, VitruvianCodeSessionSummary.deleteStatement(id: id), false) != nil
         }
-        removeConversationFiles(of: id, besideIndex: database, environment: environment)
-        clearPendingDelete(id, index: database, environment: environment)
-        return true
+        return finishDelete(id, indexes: indexes, deleted: deleted, environment: environment)
     }
 
-    /// The same, with the statement run off the main thread when the
+    /// The same, with the statements run off the main thread when the
     /// environment can (`runSqliteOffMain`). The checks and the record before
-    /// it and the removal of the three files after it are as above, on the
+    /// them and the removal of the files after them are as above, on the
     /// main actor.
     static func deleteSessionOffMain(id: String, provider: VitruvianCodeCLIProvider,
                                      environment: Environment) async -> Bool {
-        guard let database = indexToDelete(id, from: provider, environment: environment),
-              recordPendingDelete(id, index: database, environment: environment)
+        let indexes = indexesToDelete(id, from: provider, environment: environment)
+        guard !indexes.isEmpty, recordPendingDeletes(id, indexes: indexes, environment: environment)
         else { return false }
-        guard await sqliteOffMain(database, VitruvianCodeSessionSummary.deleteStatement(id: id), false,
-                                  environment: environment) != nil else {
-            clearPendingDelete(id, index: database, environment: environment)
+        var deleted: [String] = []
+        for index in indexes
+        where await sqliteOffMain(index, VitruvianCodeSessionSummary.deleteStatement(id: id), false,
+                                  environment: environment) != nil {
+            deleted.append(index)
+        }
+        return finishDelete(id, indexes: indexes, deleted: deleted, environment: environment)
+    }
+
+    /// After the rows: the files beside each index whose row went, and
+    /// those entries out of the record. With no row gone, every entry is
+    /// cleared and nothing is removed.
+    private static func finishDelete(_ id: String, indexes: [String], deleted: [String],
+                                     environment: Environment) -> Bool {
+        guard !deleted.isEmpty else {
+            for index in indexes { clearPendingDelete(id, index: index, environment: environment) }
             return false
         }
-        removeConversationFiles(of: id, besideIndex: database, environment: environment)
-        clearPendingDelete(id, index: database, environment: environment)
+        for index in deleted {
+            removeConversationFiles(of: id, besideIndex: index, environment: environment)
+            clearPendingDelete(id, index: index, environment: environment)
+        }
         return true
     }
 
-    /// Step one of a delete: the id and its index into the pending-deletes
-    /// record. False if that could not be written.
-    private static func recordPendingDelete(_ id: String, index: String, environment: Environment) -> Bool {
-        let entry = VitruvianCodeStorageSweep.PendingDelete(id: id, index: index)
+    /// Step one of a delete: the id and each index into the pending-deletes
+    /// record, in one write. False if that could not be written.
+    private static func recordPendingDeletes(_ id: String, indexes: [String], environment: Environment) -> Bool {
+        let added = indexes.map { VitruvianCodeStorageSweep.PendingDelete(id: id, index: $0) }
         return VitruvianCodeStorageSweep.updateRecord(
             path: VitruvianCodeStorageSweep.pendingDeletesPath(stateDirectory: environment.stateDirectory),
             read: environment.readFile, write: environment.writePrivateFile
         ) { entries in
-            if !entries.contains(entry) { entries.append(entry) }
+            for entry in added where !entries.contains(entry) { entries.append(entry) }
         }
     }
 
@@ -2250,14 +2275,16 @@ extension VitruvianCodeEngine {
         }
     }
 
-    /// The index a conversation's row may be taken out of, or nil when it
-    /// may not be: another provider's, an id that is not a plain name, or
-    /// no index on this Mac.
-    private static func indexToDelete(_ id: String, from provider: VitruvianCodeCLIProvider,
-                                      environment: Environment) -> String? {
+    /// The indexes a conversation's row may be taken out of: every one of
+    /// agy's on this Mac. None for another provider's conversation or an id
+    /// that is not a plain name.
+    private static func indexesToDelete(_ id: String, from provider: VitruvianCodeCLIProvider,
+                                        environment: Environment) -> [String] {
         guard provider.id == VitruvianCodeCLIProvider.antigravity.id,
-              VitruvianCodeSessionSummary.isPlainName(id) else { return nil }
-        return antigravityIndex(environment: environment)
+              VitruvianCodeSessionSummary.isPlainName(id) else { return [] }
+        return VitruvianCodeSessionSummary.antigravityDataDirectories
+            .map { (environment.home as NSString).appendingPathComponent($0 + "/conversation_summaries.db") }
+            .filter(environment.fileExists)
     }
 
     private static func removeConversationFiles(of id: String, besideIndex database: String,

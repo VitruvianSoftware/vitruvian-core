@@ -23,9 +23,8 @@
 # this file so its templates are executed in CI. Live values are in
 # gitops/argocd/platform/relay/values.yaml.
 
-# The relay chart rendered in its NEW mode (relay.vitruviansoftware.dev, the
-# database, no volume, access by role, the dashboard), the one the digest PR
-# turns on in gitops/argocd/platform/relay/values.yaml. The ids are the real
+# The relay chart rendered as it runs live (relay.vitruviansoftware.dev, the
+# database, access by role, the dashboard). The ids are the real
 # zitadel-apps-relay outputs (they are not secrets), so the connector's
 # defaults_match_relay_stack test can compare its compiled-in defaults with
 # them. Only the digest is a placeholder: deliberately not a real image.
@@ -56,9 +55,3 @@ appSignin:
 mcpClientLabels:
   Claude: "400571151425734985"
   Gemini: "400000000000000001"
-
-database:
-  enabled: true
-
-persistence:
-  enabled: false

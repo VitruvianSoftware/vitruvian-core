@@ -54,14 +54,6 @@ mcpClientLabels:
 appSignin:
   enabled: true
 
-# The CloudNativePG cluster relay-db (gitops/argocd/platform/relay/).
-database:
-  enabled: true
-
-# The old relay's /data volume is gone. Argo CD leaves the claim (Prune=false).
-persistence:
-  enabled: false
-
 # Keep the relay off laptop nodes. In spike C (2026-11-12) both outages came
 # while the laptop node james-mbp16 went NotReady, and the pod was there again
 # on 2026-11-15. "Wired" alone isn't enough: james-mbp and james-mbp32 are wired

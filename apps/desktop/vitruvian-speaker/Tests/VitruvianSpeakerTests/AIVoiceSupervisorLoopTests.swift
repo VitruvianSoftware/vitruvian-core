@@ -998,7 +998,8 @@ private final class RecordingPlayer: PCMStreamPlaying, @unchecked Sendable {
                                      launcher: CountingLauncher(), home: root, environment: [:])
         let player = RecordingPlayer()
         let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
-                                     streamer: server.http, makePlayer: { player }, log: { _ in })
+                                     streamer: server.http, makePlayer: { player },
+                                     pacing: .fixedPrebuffer, log: { _ in })
         let task = Task { try await speaker.speak("Hello there, this is a longer sentence.", voiceID: "aiden") { _ in } }
         #expect(await happens { player.received > 0 })
         task.cancel()

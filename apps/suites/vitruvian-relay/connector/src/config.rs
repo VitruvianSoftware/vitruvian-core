@@ -239,17 +239,14 @@ mod tests {
         std::fs::read_to_string(PathBuf::from(base).join("_main").join(rel)).unwrap()
     }
 
-    /// The compiled-in defaults are the relay's new-mode values: if those
-    /// values or the chart defaults change (or these constants do), the
-    /// connector would sign in to, or call, the wrong place.
+    /// The compiled-in defaults are the relay's live values: if those values
+    /// or the chart defaults change (or these constants do), the connector
+    /// would sign in to, or call, the wrong place.
     ///
-    /// They are checked against `chart-render/vitruvian-relay.values.yaml`,
-    /// the new mode with its real ids, not against the Argo CD file alone: the
-    /// Argo CD file keeps running the old relay (the old host and client ids)
-    /// until the digest PR switches it to the new one, so it cannot be the
-    /// reference yet. This file is what the digest PR copies, so a client
-    /// recreated in the Zitadel stack still fails here. Once the Argo CD file
-    /// is on the new host it is held to the same defaults too (second half).
+    /// They are checked against both `chart-render/vitruvian-relay.values.yaml`
+    /// (the CI render, with the real ids) and the Argo CD file (what is
+    /// deployed), so a client recreated in the Zitadel stack fails here
+    /// whichever file is updated first.
     #[test]
     fn defaults_match_relay_stack() {
         let new_mode = runfile_text("tools/ci/chart-render/vitruvian-relay.values.yaml");
@@ -270,29 +267,27 @@ mod tests {
         let issuer = find_entry(&new_mode, "oidc", "issuer")
             .unwrap_or_else(|| values_entry(&chart, "oidc", "issuer"));
         assert_eq!(issuer, DEFAULT_ISSUER);
-        // The new host is named in the file itself: the chart's own default is
-        // still the old host until the old relay is gone.
         let host = top_entry(&new_mode, "hostname");
         assert_eq!(format!("https://{host}"), DEFAULT_RELAY_URL);
 
-        // What Argo CD deploys. While it still runs the old relay (another
-        // host) it is not the reference; once it has moved to this host, its
-        // ids and issuer must be the defaults as well.
+        // What Argo CD deploys: its host (or the chart default), ids and
+        // issuer must be the defaults as well.
         let live = runfile_text("gitops/argocd/platform/relay/values.yaml");
-        if find_top(&live, "hostname").as_deref() == Some(host.as_str()) {
-            assert_eq!(
-                values_entry(&live, "oidc", "connectorClientId"),
-                DEFAULT_CLIENT_ID
-            );
-            assert_eq!(values_entry(&live, "oidc", "projectId"), DEFAULT_PROJECT_ID);
-            let mcp = values_entry(&live, "oidc", "mcpClientIds");
-            assert!(
-                mcp.split(',').any(|c| c == DEFAULT_CLAUDE_CLIENT_ID),
-                "the Argo CD mcpClientIds {mcp} lacks the claude client"
-            );
-            let issuer = find_entry(&live, "oidc", "issuer")
-                .unwrap_or_else(|| values_entry(&chart, "oidc", "issuer"));
-            assert_eq!(issuer, DEFAULT_ISSUER);
-        }
+        let live_host =
+            find_top(&live, "hostname").unwrap_or_else(|| top_entry(&chart, "hostname"));
+        assert_eq!(format!("https://{live_host}"), DEFAULT_RELAY_URL);
+        assert_eq!(
+            values_entry(&live, "oidc", "connectorClientId"),
+            DEFAULT_CLIENT_ID
+        );
+        assert_eq!(values_entry(&live, "oidc", "projectId"), DEFAULT_PROJECT_ID);
+        let mcp = values_entry(&live, "oidc", "mcpClientIds");
+        assert!(
+            mcp.split(',').any(|c| c == DEFAULT_CLAUDE_CLIENT_ID),
+            "the Argo CD mcpClientIds {mcp} lacks the claude client"
+        );
+        let issuer = find_entry(&live, "oidc", "issuer")
+            .unwrap_or_else(|| values_entry(&chart, "oidc", "issuer"));
+        assert_eq!(issuer, DEFAULT_ISSUER);
     }
 }

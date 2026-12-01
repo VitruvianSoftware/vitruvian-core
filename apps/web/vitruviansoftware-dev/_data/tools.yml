@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-01T00:12:14Z"
+generated: "2026-12-01T12:23:59Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -43,11 +43,11 @@ tools:
     name: "Vitruvian Speaker"
     publisher: "VitruvianSoftware"
     summary: "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
-    version: "1.47.1"
+    version: "1.47.3"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.1/VitruvianSpeaker-1.47.1-tool.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.3/VitruvianSpeaker-1.47.3-tool.zip"
     size: "5.5 MB"
-    sha256: "9eddfbf7c663e2495ed55dbb8a44382d386af5036494ec48860487f60936d8c8"
+    sha256: "19e8acbfc9fd508a86cd8e9c43fa719ebc7f4dfb4e6f36ff12dfbf3c24325178"
     uses:
       - "Show messages and play the alert sound"
       - "Read the clipboard"
@@ -69,11 +69,11 @@ tools:
     name: "Vitruvian Code"
     publisher: "VitruvianSoftware"
     summary: "Run your Telegram bot for the Antigravity agent and ask the agent from anywhere with a Quick Prompt"
-    version: "1.54.1"
+    version: "1.54.2"
     source: "https://github.com/VitruvianSoftware/vitruvian-code"
-    download: "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/vitruvian-code-tool-1.54.1.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.2/vitruvian-code-tool-1.54.2.zip"
     size: "87.0 MB"
-    sha256: "ab4fc5492985c63c2132156d824ec4731b15886947648c0b5d7527a3bdb5f13c"
+    sha256: "d7a435b55e3c91d2e02181f74cd3187f9be091f128d337a66c97fef07b5a488a"
     uses:
       - "Show messages and play the alert sound"
       - "Save its own settings"

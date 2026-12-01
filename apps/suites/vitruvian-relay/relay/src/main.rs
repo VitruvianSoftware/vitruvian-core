@@ -84,16 +84,6 @@ async fn main() {
             "required_role": settings.required_role,
         }),
     );
-    if std::env::var_os("ALLOWED_SUBJECTS").is_some() {
-        log_event(
-            &log,
-            "setting_ignored",
-            serde_json::json!({
-                "setting": "ALLOWED_SUBJECTS",
-                "why": "access is by the Zitadel role now; remove it from the deployment",
-            }),
-        );
-    }
     let store = PgStore::connect(
         settings.database_url.expose(),
         settings.database_ca_file.as_deref(),

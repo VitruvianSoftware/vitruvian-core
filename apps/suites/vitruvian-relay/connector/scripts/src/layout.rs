@@ -28,7 +28,7 @@
 //! links (so Node resolves each import as it did under Bazel) and copies
 //! through the absolute ones, so the copy stands alone.
 //!
-//! ripgrep: desktop-commander 0.3.1 imports `@vscode/ripgrep` (1.18.0 in the
+//! ripgrep: desktop-commander 0.3.4 imports `@vscode/ripgrep` (1.18.0 in the
 //! lock), whose `rgPath` is the `rg` in the optional package for this
 //! platform, `@vscode/ripgrep-<platform>-<arch>`. Those packages ship `rg`
 //! inside the tarball the lock pins by checksum; no install script downloads
@@ -203,7 +203,7 @@ pub(crate) fn test_dir(name: &str) -> PathBuf {
 pub(crate) fn fake_package(nm: &Path, platform: &str) {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let store = nm.join(".aspect_rules_js");
-    let dc_real = store.join("@wonderwhy-er+desktop-commander@0.3.1/node_modules");
+    let dc_real = store.join("@wonderwhy-er+desktop-commander@0.3.4/node_modules");
     let rg_real = store.join("@vscode+ripgrep@1.18.0/node_modules");
     let plat = format!("@vscode/ripgrep-{platform}");
     let plat_real = store.join(format!("@vscode+ripgrep-{platform}@1.18.0/node_modules"));
@@ -228,7 +228,7 @@ pub(crate) fn fake_package(nm: &Path, platform: &str) {
     std::fs::set_permissions(bin.join("rg"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(nm.join("@wonderwhy-er")).unwrap();
     symlink(
-        "../.aspect_rules_js/@wonderwhy-er+desktop-commander@0.3.1/node_modules/@wonderwhy-er/desktop-commander",
+        "../.aspect_rules_js/@wonderwhy-er+desktop-commander@0.3.4/node_modules/@wonderwhy-er/desktop-commander",
         nm.join(DC_PACKAGE),
     )
     .unwrap();

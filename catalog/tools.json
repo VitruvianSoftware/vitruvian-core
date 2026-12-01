@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-01T00:12:14Z",
+  "generated": "2026-12-01T12:23:59Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.47.1",
+      "version": "1.47.3",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.1/VitruvianSpeaker-1.47.1-tool.zip",
-        "sha256": "9eddfbf7c663e2495ed55dbb8a44382d386af5036494ec48860487f60936d8c8",
-        "size": 5733510
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.3/VitruvianSpeaker-1.47.3-tool.zip",
+        "sha256": "19e8acbfc9fd508a86cd8e9c43fa719ebc7f4dfb4e6f36ff12dfbf3c24325178",
+        "size": 5790977
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [
@@ -274,25 +274,25 @@
         "zh-TW": "為 Antigravity 代理程式執行你的 Telegram 機器人，並透過快速提問隨時隨地向代理程式提問",
         "zh-HK": "為 Antigravity 代理程式執行你的 Telegram 機械人，並透過快速提問隨時隨地向代理程式提問"
       },
-      "version": "1.54.1",
+      "version": "1.54.2",
       "protocol": "2",
       "minimumAppVersion": "3.72.1",
       "source": "https://github.com/VitruvianSoftware/vitruvian-code",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/vitruvian-code-tool-1.54.1.zip",
-        "sha256": "ab4fc5492985c63c2132156d824ec4731b15886947648c0b5d7527a3bdb5f13c",
-        "size": 91230452
+        "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.2/vitruvian-code-tool-1.54.2.zip",
+        "sha256": "d7a435b55e3c91d2e02181f74cd3187f9be091f128d337a66c97fef07b5a488a",
+        "size": 91235794
       },
       "downloads": {
         "arm64": {
-          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/vitruvian-code-tool-1.54.1-arm64.zip",
-          "sha256": "126e0368e2b6e11598cf31afc6e5251604c5833ca0751365ae37babbb58e7062",
-          "size": 45356918
+          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.2/vitruvian-code-tool-1.54.2-arm64.zip",
+          "sha256": "0d8ec12d8b8ac4de517cbdd031a135d0cdd89b7451c2d95819b41b3a2a17a6e9",
+          "size": 45355624
         },
         "x86_64": {
-          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/vitruvian-code-tool-1.54.1-x86_64.zip",
-          "sha256": "250e08c1f7a13581e37baa0ab8b5748820af2240854096ac0bb894d8e32aae86",
-          "size": 47344527
+          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.2/vitruvian-code-tool-1.54.2-x86_64.zip",
+          "sha256": "53327f8ba55de41a2acff3677125465a168bda577932229e6c448832276be0c6",
+          "size": 47346754
         }
       },
       "uses": ["notify", "storage"],

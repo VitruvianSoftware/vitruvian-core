@@ -453,6 +453,25 @@ struct StateContractTests {
         #expect(chat["has_chat_access"] as? Bool == true)
     }
 
+    /// `--ai-voice-design` and `--ai-voice-clone` print a command for
+    /// choosing the new voice. It once lacked `contract_version`, so
+    /// running it failed with `invalid_contract_version`. This takes the
+    /// printed command, as a person would paste it, and applies it.
+    @Test("The command --ai-voice-design/--ai-voice-clone print for choosing the voice is accepted by --apply")
+    func theAIVoiceHintIsAcceptedByApply() throws {
+        let rig = try ScratchRig()
+        defer { rig.cleanup() }
+        try rig.seedGoldenFixture()
+
+        let hint = AIVoiceCommands.applyHint(voiceID: "narrator-0001")
+        #expect(hint.hasPrefix("VitruvianSpeaker --apply --json '") && hint.hasSuffix("'"))
+        let json = try #require(hint.split(separator: "'", omittingEmptySubsequences: false).dropFirst().first.map(String.init))
+
+        let out = VitruvianSpeakerCommandLine.apply(json, seam: rig.makeSeam())
+        #expect(out.exitCode == 0, "\((out.stdout + out.stderr).joined(separator: "\n"))")
+        #expect(rig.readConfig()?.aiVoice == "narrator-0001")
+    }
+
     // MARK: - 3. Every `--apply` Operation
 
     @Test("Every --apply operation mutates state through SettingsActions and returns updated state + results")

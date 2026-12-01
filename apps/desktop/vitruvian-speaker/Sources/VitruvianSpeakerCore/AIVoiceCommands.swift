@@ -113,6 +113,15 @@ extension String {
 // MARK: - What each does
 
 public enum AIVoiceCommands {
+    /// The command the clone and design commands print for choosing the new
+    /// voice from a script. `--apply` refuses a payload without
+    /// `contract_version`, so the hint carries it; a test feeds this very
+    /// text to `--apply`.
+    public static func applyHint(voiceID: String) -> String {
+        "VitruvianSpeaker --apply --json '{\"contract_version\":\(VitruvianSpeakerStateContract.contractVersion),"
+            + "\"operations\":[{\"op\":\"set\",\"key\":\"ai_voice\",\"value\":\"\(voiceID)\"}]}'"
+    }
+
     /// `--ai-voice-list`: stock voices, then saved ones.
     public static func list(store: AIVoiceStore) -> CLIOutput {
         var lines = ["Stock voices:"]
@@ -133,7 +142,7 @@ public enum AIVoiceCommands {
         }
     }
 
-    /// `--ai-voice-clone`: the clip, converted and trimmed, saved with its
+    /// `--ai-voice-clone`: the clip, converted (a clip over 20 s is refused, not cut), saved with its
     /// transcript. Needs no server.
     public static func clone(name: String, file: String, transcript: String, store: AIVoiceStore,
                              now: Date = Date()) -> CLIOutput {
@@ -143,7 +152,7 @@ public enum AIVoiceCommands {
             let seconds = AIVoiceClip.duration(ofWAV: wav) ?? 0
             return CLIOutput(stdout: [
                 String(format: "Saved the AI voice \"%@\" as %@ (%.1f s reference clip).", entry.name, entry.id, seconds),
-                "Choose it in Settings, or: VitruvianSpeaker --apply --json '{\"operations\":[{\"op\":\"set\",\"key\":\"ai_voice\",\"value\":\"\(entry.id)\"}]}'",
+                "Choose it in Settings, or: \(applyHint(voiceID: entry.id))",
             ])
         } catch {
             return .failure(error.localizedDescription)
@@ -186,7 +195,7 @@ public enum AIVoiceCommands {
             return CLIOutput(stdout: [
                 String(format: "Saved the AI voice \"%@\" as %@ (%.1f s reference clip; designed in %.1f s, %.1f s in all).",
                        entry.name, entry.id, AIVoiceClip.duration(ofWAV: wav) ?? 0, generated, now().timeIntervalSince(began)),
-                "Choose it in Settings, or: VitruvianSpeaker --apply --json '{\"operations\":[{\"op\":\"set\",\"key\":\"ai_voice\",\"value\":\"\(entry.id)\"}]}'",
+                "Choose it in Settings, or: \(applyHint(voiceID: entry.id))",
             ])
         } catch {
             return .failure(error.localizedDescription)
@@ -210,12 +219,20 @@ public enum AIVoiceCommands {
     }
 
     /// The designed clip as a reference clip: 24 kHz mono, at most 20 s,
-    /// and refused when too short.
+    /// and refused, in the design's own words, when too short or too long (a design of the fixed, short reference
+    /// sentence only runs over when the description asks for very slow speech).
     static func normalized(designedWAV data: Data) throws -> Data {
         guard AIVoiceClip.duration(ofWAV: data) != nil else { throw AIVoiceError.noAudio }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("ai-voice-\(UUID().uuidString).wav")
         try data.write(to: scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        return try AIVoiceClip.referenceWAV(from: scratch)
+        do {
+            return try AIVoiceClip.referenceWAV(from: scratch)
+        } catch AIVoiceError.clipTooLong(let seconds) {
+            // Nobody gave a clip here: it is the design that came out long.
+            throw AIVoiceError.designedClipTooLong(seconds)
+        } catch AIVoiceError.clipTooShort(let seconds) {
+            throw AIVoiceError.designedClipTooShort(seconds)
+        }
     }
 }

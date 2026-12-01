@@ -23,23 +23,26 @@ import Foundation
 
 // Reference clips for saved AI voices: whatever audio file a person gives,
 // read with AVFoundation, made 24 kHz mono 16-bit WAV (what Qwen3-TTS
-// reads), cut to at most 20 seconds, and refused under 3 seconds, which is
-// too little speech to copy a voice from.
+// reads), and refused under 3 seconds, which is too little speech to copy a
+// voice from, or over 20 seconds: the voice is copied from the whole clip
+// and its transcript, so a clip cut down to 20 seconds with the transcript
+// of all of it would give the model words that are not in the audio.
 
 public enum AIVoiceClip {
     public static let minimumSeconds: Double = 3
     public static let maximumSeconds: Double = 20
 
-    /// How many seconds of a clip `seconds` long are kept: all of it up to
-    /// the maximum, the first `maximumSeconds` after. Throws for a clip too
-    /// short to use.
+    /// How many seconds of a clip `seconds` long are kept: all of it. Throws
+    /// for a clip too short to use, and for one too long, which is refused
+    /// rather than cut (the transcript would no longer match it).
     public static func keptSeconds(of seconds: Double) throws -> Double {
         guard seconds.isFinite, seconds >= minimumSeconds else { throw AIVoiceError.clipTooShort(max(0, seconds)) }
+        guard seconds <= maximumSeconds + 0.001 else { throw AIVoiceError.clipTooLong(seconds) }
         return min(seconds, maximumSeconds)
     }
 
     /// The audio file at `url` as a reference clip: 24 kHz mono 16-bit
-    /// WAV, trimmed. Throws when it does not read or is too short.
+    /// WAV. Throws when it does not read or is too short or too long.
     public static func referenceWAV(from url: URL) throws -> Data {
         let file: AVAudioFile
         do {

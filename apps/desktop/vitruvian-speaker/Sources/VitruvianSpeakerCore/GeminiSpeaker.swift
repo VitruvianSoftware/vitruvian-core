@@ -342,7 +342,7 @@ public struct GeminiSpeaker: GeminiSpeaking {
         while i + 8 <= b.count {
             let id = String(bytes: b[i..<i + 4], encoding: .ascii)
             let size = u32(i + 4)
-            if id == "fmt ", i + 16 <= b.count { byteRate = u32(i + 16) }
+            if id == "fmt ", i + 20 <= b.count { byteRate = u32(i + 16) }
             if id == "data", let byteRate, byteRate > 0 {
                 // A streamed WAV may say 0xFFFFFFFF; what is there counts.
                 let available = min(size, b.count - (i + 8))

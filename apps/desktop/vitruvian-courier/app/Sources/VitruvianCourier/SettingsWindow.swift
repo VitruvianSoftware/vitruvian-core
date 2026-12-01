@@ -136,6 +136,8 @@ struct SettingsWindow: View {
                 model: problemReport,
                 onDismiss: { navigation.isPresentingProblemReport = false }
             )
+            // The sheet opens for what was asked: Report a Problem, or Send Feedback (which starts the description).
+            .onAppear { problemReport.begin(kind: navigation.problemReportKind) }
         }
     }
 

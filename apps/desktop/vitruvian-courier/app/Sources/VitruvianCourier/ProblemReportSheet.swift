@@ -41,7 +41,7 @@ public struct ProblemReportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(String(localized: "Report a Problem"))
+                    Text(model.kind == .feedback ? String(localized: "Send Feedback") : String(localized: "Report a Problem"))
                         .font(.headline)
                     Text(String(localized: "Saves a scrubbed diagnostic bundle on this Mac. Nothing is sent over the network."))
                         .font(.caption)
@@ -51,7 +51,8 @@ public struct ProblemReportSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(String(localized: "What happened?"))
+                Text(model.kind == .feedback ? String(localized: "What would you like to tell us?")
+                    : String(localized: "What happened?"))
                     .font(.subheadline.weight(.medium))
                 TextEditor(text: $model.descriptionText)
                     .font(.body)

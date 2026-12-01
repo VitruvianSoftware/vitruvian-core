@@ -357,8 +357,16 @@ public final class ConversationModel: ObservableObject {
     public var isAtBottom: Bool { bottom.isAtBottom }
     /// Goes up by one each time the view is asked to scroll to the newest message.
     @Published public private(set) var jumpToBottomRequest = 0
-    /// The message a keyboard action (⌘R) is about.
-    @Published public var selectedMessageID: String?
+    /// The message a keyboard action (⌘R) is about. With several selected (`selectedMessageIDs`) it is the end that
+    /// moves. Choosing one message any other way (a click, ↑, Esc) ends the several: only the extending methods
+    /// below keep `rangeAnchorID`.
+    @Published public var selectedMessageID: String? {
+        didSet { if !isExtendingSelection { rangeAnchorID = nil } }
+    }
+    /// The message the several selected began at (Shift+↑ / Shift+↓ or a Shift-click moves `selectedMessageID`
+    /// away from it); nil with none or one selected.
+    @Published public private(set) var rangeAnchorID: String?
+    private var isExtendingSelection = false
     /// Showing history that doesn't reach the newest message (the chat was opened at an older one).
     @Published public private(set) var isAwayFromLatest = false
     /// A newer page is being read, while away.
@@ -373,6 +381,13 @@ public final class ConversationModel: ObservableObject {
     public private(set) var lastOutgoingID: String?
     /// What the open chat can do (room.features); `noFeatures` until read, and for no chat.
     @Published public private(set) var features: ChatFeatures = .noFeatures
+    /// The other person in the open one-to-one chat has notifications silenced (room.silenced), for the notice above the
+    /// composer; nil when they haven't, when the network can't say, and for no chat.
+    @Published public private(set) var silenced: SilencedNotice?
+    /// Which networks can say a person has notifications silenced. The engine answers known false for every other, so
+    /// asking them would only cost a call: Slack's Do Not Disturb is the one the bridges carry.
+    public static let networksReportingSilence: Set<String> = ["slack"]
+    private var silencedSerial = 0
     /// The open chat's network, by the engine's id; "" until its row is known.
     @Published public private(set) var network = ""
     /// In a one-to-one chat, the other person's name (what quick replies fill in); nil in a group, or unknown.
@@ -1156,6 +1171,7 @@ public final class ConversationModel: ObservableObject {
         unreadThreads = []
         readUnreadThreads()
         features = .noFeatures
+        silenced = nil
         let row = room.flatMap(chat)
         learnChat(row, of: room)
         // The row may be a moment behind the engine: when it says someone is typing, read it again.
@@ -1163,6 +1179,7 @@ public final class ConversationModel: ObservableObject {
         if typingLine != nil { readTyping() }
         startReading()
         readFeatures()
+        readSilenced()
     }
 
     /// Opens a merged chat (`merge.*`), defaulting `activeReplyRoomID` to `merged.lastRoomID` (or the first room).
@@ -1336,6 +1353,37 @@ public final class ConversationModel: ObservableObject {
             // With the features known (or not to be had), Reply Privately's quote goes in.
             self.putInPrivateReply()
         }
+    }
+
+    /// Reads whether the other person of the open one-to-one chat has notifications silenced, for networks that can say.
+    /// Asked when the chat is opened, when the engine is greeted again and when the window comes to the front: not on
+    /// each room change, which a busy chat has every message (and the engine keeps what it learned for five minutes).
+    /// An answer for a chat no longer open, from an engine that is gone, or older than one already shown, is dropped; a
+    /// failure leaves what was shown (a notice that is up goes when its time passes, see `silencedNotice`).
+    private func readSilenced() {
+        silencedSerial += 1
+        let serial = silencedSerial
+        guard let room = roomID, let client = appModel.client, !room.hasPrefix("merge:"),
+              isDirectChat == true, Self.networksReportingSilence.contains(network) else {
+            silenced = nil
+            return
+        }
+        Task { [weak self] in
+            let read: SilencedResult? = try? await client.call("room.silenced", RoomParams(roomID: room))
+            guard let self, serial == self.silencedSerial, room == self.roomID, client === self.appModel.client,
+                  let read else { return }
+            self.silenced = read.known && read.silenced
+                ? SilencedNotice(name: self.otherPerson ?? self.openChatDisplayTitle ?? "",
+                                 until: read.untilMS > 0 ? Date(timeIntervalSince1970: Double(read.untilMS) / 1000) : nil)
+                : nil
+        }
+    }
+
+    /// The notice above the composer, while it is true: `silenced`, unless its time has passed.
+    public var silencedNotice: SilencedNotice? {
+        guard let silenced else { return nil }
+        if let until = silenced.until, until <= now() { return nil }
+        return silenced
     }
 
     /// My own picture for Chat Info: the one on my entry in the member list, else on a message of mine in Chat Info or
@@ -1856,6 +1904,7 @@ public final class ConversationModel: ObservableObject {
         guard let room = roomID else { return }
         learnChat(chat(room), of: room)
         readFeatures()
+        readSilenced()
         if typingLine != nil { readTyping() } // a new engine, or lost changes: whoever was typing may have stopped
         if let anchor = anchorID {
             await fetchAround(anchor, reveal: !windowLoaded)
@@ -2157,6 +2206,11 @@ public final class ConversationModel: ObservableObject {
         }.first
         if let selected = selectedMessageID, messagesByID[selected] == nil {
             selectedMessageID = nil
+        }
+        // The message the several began at went (deleted, removed): the selection is the moving end alone.
+        if let anchor = MessageRangeSelection.anchorAfterPruning(focus: selectedMessageID, anchor: rangeAnchorID,
+                                                                 in: messageIDsInOrder) {
+            rangeAnchorID = anchor
         }
         // My held messages, as the chat has them now: the composer's ⌘Z takes back the newest.
         if roomID != nil, (roomID == composer.roomID || activeReplyRoomID == composer.roomID) {
@@ -2750,6 +2804,9 @@ public final class ConversationModel: ObservableObject {
     /// The window of the open chat became key, or stopped being key (or the conversation view went away).
     public func setWindowKey(_ isKey: Bool) {
         attention.setWindowKey(isKey)
+        // Back in front: whether the other person in a Slack chat is silenced is looked at again (the engine reuses
+        // what it knows for five minutes, so this costs a call only when that has run out).
+        if isKey { readSilenced() }
     }
 
     /// The person is looking again: what waited for them is read now.
@@ -2845,6 +2902,54 @@ public final class ConversationModel: ObservableObject {
         if offered.contains(.reply) { return .reply }
         if offered.contains(.replyInThread) { return .replyInThread }
         return nil
+    }
+
+    /// The messages of the open chat, oldest first (not days, dividers or runs of membership changes).
+    private var messageIDsInOrder: [String] {
+        items.compactMap { item -> String? in if case let .message(message) = item { message.id } else { nil } }
+    }
+
+    /// Every message selected, oldest first: none, one, or from the anchor to the moving end. These are what the
+    /// Copy, Forward and Delete bar acts on.
+    public var selectedMessageIDs: [String] {
+        MessageRangeSelection.selected(focus: selectedMessageID, anchor: rangeAnchorID, in: messageIDsInOrder)
+    }
+
+    /// More than one message is selected: the Copy, Forward and Delete bar shows.
+    public var isMultiSelecting: Bool { selectedMessageIDs.count > 1 }
+
+    private func apply(_ state: MessageRangeSelection.State) {
+        isExtendingSelection = true
+        selectedMessageID = state.focus
+        rangeAnchorID = state.anchor
+        isExtendingSelection = false
+    }
+
+    /// Shift+↑ (Multi Select Previous Message): adds the message above the selection's moving end. With nothing
+    /// selected it selects the newest, as ↑ does. False with no message to select.
+    @discardableResult
+    public func extendSelectionToOlder() -> Bool { extendSelection(by: -1) }
+
+    /// Shift+↓ (Multi Select Next Message): moves the end toward the newest, taking messages out of the selection
+    /// again when it is coming back to the anchor. False with nothing selected.
+    @discardableResult
+    public func extendSelectionToNewer() -> Bool { extendSelection(by: 1) }
+
+    private func extendSelection(by step: Int) -> Bool {
+        guard !isLocked,
+              let state = MessageRangeSelection.step(focus: selectedMessageID, anchor: rangeAnchorID, by: step,
+                                                     in: messageIDsInOrder) else { return false }
+        apply(state)
+        return true
+    }
+
+    /// A Shift-click on `id`: selects from the selected message (the anchor) to it. With nothing selected it selects
+    /// `id` alone.
+    public func extendSelection(to id: String) {
+        guard !isLocked,
+              let state = MessageRangeSelection.extend(focus: selectedMessageID, anchor: rangeAnchorID, to: id,
+                                                       in: messageIDsInOrder) else { return }
+        apply(state)
     }
 
     /// ↑ with "Move focus to the message list": selects the message before the selected one, or with none selected

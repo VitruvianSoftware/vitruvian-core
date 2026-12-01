@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import com.vitruviansoftware.wand.ble.BleConnectionState
 import com.vitruviansoftware.wand.ble.DiscoveredController
 import com.vitruviansoftware.wand.core.BrightnessKind
@@ -52,6 +55,7 @@ import com.vitruviansoftware.wand.core.WandPress
 import com.vitruviansoftware.wand.core.WandSample
 import com.vitruviansoftware.wand.core.WandSettings
 import com.vitruviansoftware.wand.core.WandTriggerMode
+import com.vitruviansoftware.wand.core.wandHeader
 import com.vitruviansoftware.wand.service.WandAccessibilityService
 import com.vitruviansoftware.wand.service.WandRuntimeSnapshot
 import dev.vitruvian.design.Banner
@@ -246,10 +250,15 @@ private fun WandPanel(
     ) {
       Row(
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
+          horizontalArrangement = Arrangement.spacedBy(Space.s3),
           verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Space.s1)) {
+        // The title takes what the tag leaves and wraps; the tag keeps its full width. Without the
+        // weight a 360 dp phone cut the tag to "SERVICE INACT…".
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(Space.s1),
+        ) {
           Label(text = label)
           VText(
               text = title,
@@ -378,11 +387,14 @@ fun WandAppScreen(
         BleConnectionState.DISCONNECTED -> StatusTone.Neutral
       }
 
+  // Re-read on every configuration change, so folding or unfolding a Fold switches the bar's form.
+  val header = wandHeader(isTv = isTv, windowWidthDp = LocalConfiguration.current.screenWidthDp)
+
   Column(
       modifier = Modifier.fillMaxSize().background(Vitruvian.bg),
   ) {
     TopBar(
-        title = if (isTv) "VITRUVIAN WAND // ANDROID TV" else "VITRUVIAN WAND // AIR MOUSE",
+        title = header.title,
         showMark = !isTv,
         trailing = {
           HostChip(
@@ -393,10 +405,12 @@ fun WandAppScreen(
                 activeTab = WandTab.CONNECTION
               },
           )
-          Tag(
-              text = if (isTv) "TV MODE" else "PHONE MODE",
-              tone = if (isTv) TagTone.Accent else TagTone.Neutral,
-          )
+          if (header.showModeTag) {
+            Tag(
+                text = if (isTv) "TV MODE" else "PHONE MODE",
+                tone = if (isTv) TagTone.Accent else TagTone.Neutral,
+            )
+          }
         },
     )
 
@@ -583,6 +597,7 @@ private fun WandTabBody(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectionTab(
     isTv: Boolean,
@@ -630,18 +645,16 @@ private fun ConnectionTab(
                 "Enable Vitruvian Wand in Android Accessibility Settings so the app can render the air-mouse cursor and dispatch taps, drags, and system navigation."
               },
           actions = {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
-              VButton(
-                  label = "Enable Accessibility",
-                  onClick = onOpenAccessibilitySettings,
-                  variant = ButtonVariant.Primary,
-              )
-              VButton(
-                  label = "ADB Permission Setup",
-                  onClick = onOpenAdbScreen,
-                  variant = ButtonVariant.Secondary,
-              )
-            }
+            VButton(
+                label = "Enable Accessibility",
+                onClick = onOpenAccessibilitySettings,
+                variant = ButtonVariant.Primary,
+            )
+            VButton(
+                label = "ADB Permission Setup",
+                onClick = onOpenAdbScreen,
+                variant = ButtonVariant.Secondary,
+            )
           },
       )
     }
@@ -688,9 +701,11 @@ private fun ConnectionTab(
 
         Spacer(modifier = Modifier.height(Space.s4))
 
-        Row(
+        // Wraps rather than truncating: a folded Fold has no room for all three on one line.
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Space.s3),
+            verticalArrangement = Arrangement.spacedBy(Space.s3),
         ) {
           if (runtime.connectionState == BleConnectionState.CONNECTED) {
             VButton(
@@ -735,9 +750,10 @@ private fun ConnectionTab(
           title = "System Integration",
           meta = if (isTv) "ANDROID TV" else "PHONE / TABLET",
       ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Space.s3),
+            verticalArrangement = Arrangement.spacedBy(Space.s3),
         ) {
           VButton(
               label = "Enable Accessibility",
@@ -755,6 +771,7 @@ private fun ConnectionTab(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScanAndPairScreen(
     isTv: Boolean,
@@ -768,13 +785,21 @@ private fun ScanAndPairScreen(
       modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(Space.s4),
       verticalArrangement = Arrangement.spacedBy(Space.s4),
   ) {
-    Row(
+    // The buttons drop under the label, and wrap, when the line is too narrow for all of them.
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(Space.s3),
     ) {
-      Label(text = "SCAN & PAIR DAYDREAM CONTROLLER")
-      Row(horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
+      Label(
+          text = "SCAN & PAIR DAYDREAM CONTROLLER",
+          modifier = Modifier.align(Alignment.CenterVertically),
+      )
+      FlowRow(
+          modifier = Modifier.align(Alignment.CenterVertically),
+          horizontalArrangement = Arrangement.spacedBy(Space.s3),
+          verticalArrangement = Arrangement.spacedBy(Space.s3),
+      ) {
         VButton(
             label = "Rescan",
             onClick = onStartScan,
@@ -831,6 +856,7 @@ private fun ScanAndPairScreen(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdbPermissionScreen(
     isTv: Boolean,
@@ -846,15 +872,20 @@ private fun AdbPermissionScreen(
       modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(Space.s4),
       verticalArrangement = Arrangement.spacedBy(Space.s4),
   ) {
-    Row(
+    // The button drops under the label when the line is too narrow for all of them.
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(Space.s3),
     ) {
-      Label(text = "ANDROID TV // ADB PERMISSION SETUP")
+      Label(
+          text = "ANDROID TV // ADB PERMISSION SETUP",
+          modifier = Modifier.align(Alignment.CenterVertically),
+      )
       VButton(
           label = "Back",
           onClick = onBack,
+          modifier = Modifier.align(Alignment.CenterVertically),
           variant = ButtonVariant.Secondary,
       )
     }
@@ -873,7 +904,10 @@ private fun AdbPermissionScreen(
       Spacer(modifier = Modifier.height(Space.s3))
       Code(code = ADB_GRANT_COMMAND)
       Spacer(modifier = Modifier.height(Space.s3))
-      Row(horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
+      FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(Space.s3),
+          verticalArrangement = Arrangement.spacedBy(Space.s3),
+      ) {
         CopyButton(value = ADB_GRANT_COMMAND, label = "Copy ADB Command")
         TvFocusableSurface(isTv = isTv) {
           VButton(

@@ -53,6 +53,8 @@ public final class AIProviderStore: ObservableObject {
     @Published public private(set) var speechStatusLine: String = AppleSpeechAvailability.ready.settingsStatusLine
 
     public let settingsDetectionInterval: Duration
+    /// How the Settings detection loop waits out `settingsDetectionInterval`. A test passes a clock it moves itself.
+    private let settingsDetectionSleep: @Sendable (Duration) async throws -> Void
     public var isAppInstalled: @Sendable (AIProviderKind) -> Bool
     public var openLocalApp: @MainActor (AIProviderKind) -> Void
     private var settingsDetectionTask: Task<Void, Never>?
@@ -72,6 +74,7 @@ public final class AIProviderStore: ObservableObject {
         transport: any HTTPTransport = URLSessionHTTPTransport.shared,
         detector: LocalProviderDetector? = nil,
         settingsDetectionInterval: Duration = .seconds(30),
+        settingsDetectionSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         isAppInstalled: @escaping @Sendable (AIProviderKind) -> Bool = { kind in
             guard let url = kind.localAppURL else { return false }
             return FileManager.default.fileExists(atPath: url.path)
@@ -98,6 +101,7 @@ public final class AIProviderStore: ObservableObject {
         self.speechEngineFactory = factory
         self.voiceNoteTranscripts = VoiceNoteTranscriptStore(engineFactory: factory)
         self.settingsDetectionInterval = settingsDetectionInterval
+        self.settingsDetectionSleep = settingsDetectionSleep
         self.isAppInstalled = isAppInstalled
         self.openLocalApp = openLocalApp
         self.appleClientFactory = appleClientFactory
@@ -320,11 +324,12 @@ public final class AIProviderStore: ObservableObject {
         isSettingsDetectionActive = true
         settingsDetectionTask?.cancel()
         let interval = settingsDetectionInterval
+        let sleep = settingsDetectionSleep
         settingsDetectionTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.isSettingsDetectionActive else { return }
             await self.refresh()
             while !Task.isCancelled, self.isSettingsDetectionActive {
-                try? await Task.sleep(for: interval)
+                try? await sleep(interval)
                 guard !Task.isCancelled, self.isSettingsDetectionActive else { break }
                 await self.refreshLocalDetections()
             }

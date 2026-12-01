@@ -83,6 +83,10 @@ struct ConversationCommands: Commands {
                 .disabled(lifecycle.isLocked)
             Divider()
             // Attaching files is File ▸ Open… (⌘O), FileOpenCommandItem: one item per action (MenuBarAuditTests).
+            Button(String(localized: "Send Contact…")) {
+                ContactCardPicker.run(into: composer)
+            }
+            .disabled(!hotkeyDispatcher.canPerform("Chat: Send File") || !composer.canSendContact)
             Button(String(localized: "Download Attachments")) {
                 _ = hotkeyDispatcher.perform("Download Attachments")
             }

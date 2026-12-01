@@ -152,6 +152,8 @@ public enum SettingsSection: String, CaseIterable, Sendable {
     case privacy
     case changelog
     case reportProblem
+    /// Report a Problem, opened as feedback: the description starts "Feedback: ".
+    case sendFeedback
     case about
     /// Settings ▸ About ▸ Updates (Vitruvian Courier ▸ Check for Updates…).
     case updates
@@ -262,6 +264,11 @@ public final class AppMenuCoordinator: ObservableObject {
             settingsNavigation.openPane(.about)
         case .reportProblem:
             settingsNavigation.openPane(.about)
+            settingsNavigation.problemReportKind = .problem
+            settingsNavigation.isPresentingProblemReport = true
+        case .sendFeedback:
+            settingsNavigation.openPane(.about)
+            settingsNavigation.problemReportKind = .feedback
             settingsNavigation.isPresentingProblemReport = true
         }
         // Help ▸ Privacy & Security and Help ▸ Changelog open About at their part of it, shown and highlighted, as a

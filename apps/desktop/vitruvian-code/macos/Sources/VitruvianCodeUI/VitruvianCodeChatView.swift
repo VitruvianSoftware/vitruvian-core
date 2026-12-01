@@ -201,10 +201,11 @@ public struct VitruvianCodeChatView: View {
                     undoTurn: session.canUndoLastTurn ? { session.undoLastTurn(note: strings.undoTurnNote) } : nil
                 )
                 let showsAgentModes = engine.configuration.activeProvider.route == .registry
-                if !AgentSettingsBarLogic.visibleOptions(from: session.liveState.configOptions,
+                let agentSettings = session.agentSettings(for: engine.configuration.activeProvider)
+                if !AgentSettingsBarLogic.visibleOptions(from: agentSettings,
                                                          showsModes: showsAgentModes).isEmpty {
                     AgentSettingsBar(
-                        options: session.liveState.configOptions,
+                        options: agentSettings,
                         showsModes: showsAgentModes,
                         isDisabled: session.isRunning || session.isUpdatingLiveConfigOption,
                         errorMessage: session.liveConfigOptionError,
