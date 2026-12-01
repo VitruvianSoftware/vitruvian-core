@@ -69,6 +69,7 @@ public struct CommandBarOverlay: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("commandBar.overlay")
+        .background(numberKeys)
         .allowsHitTesting(isInteractive)
         .onAppear {
             isSearchFocused = isInteractive
@@ -109,6 +110,25 @@ public struct CommandBarOverlay: View {
                 return .handled
             }
             return .ignored
+        }
+    }
+
+    /// ⌘1 to ⌘9 (Select First 9 Commands Modifier) pick the nth result. They are buttons with key equivalents, not
+    /// key presses: a ⌘-digit goes to the window's key equivalents and then the menu bar (where ⌘1 is Go to Space)
+    /// before a text field sees it, and the window's own are asked first.
+    @ViewBuilder
+    private var numberKeys: some View {
+        if isInteractive, let chord = model.numberChord() {
+            let modifiers = EventModifiers(chord: chord)
+            ZStack {
+                ForEach(1 ... CommandBarModel.numberedRowCount, id: \.self) { number in
+                    Button("") { model.executeNumbered(number) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: modifiers)
+                }
+            }
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
@@ -274,7 +294,8 @@ public struct CommandBarOverlay: View {
                             commandRow(
                                 cmd,
                                 isSelected: index == model.selectedIndex,
-                                idPrefix: "cmd"
+                                idPrefix: "cmd",
+                                numberHint: model.numberHint(forRowAt: index)
                             )
                             .id(cmd.id)
                             .onTapGesture {
@@ -335,7 +356,8 @@ public struct CommandBarOverlay: View {
     private func commandRow(
         _ command: CourierCommand,
         isSelected: Bool,
-        idPrefix: String
+        idPrefix: String,
+        numberHint: String? = nil
     ) -> some View {
         let enabled = command.enabled
         return HStack(spacing: 10) {
@@ -381,6 +403,10 @@ public struct CommandBarOverlay: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
+
+            if let numberHint {
+                numberBadge(numberHint, row: command.id)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -392,6 +418,16 @@ public struct CommandBarOverlay: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("commandBar.\(idPrefix).\(command.id)")
+    }
+
+    /// "⌘1" to "⌘9" on the right of the first nine results: the key that picks that one.
+    private func numberBadge(_ hint: String, row: String) -> some View {
+        Text(hint)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+            .accessibilityLabel(String(localized: "Shortcut \(hint)"))
+            .accessibilityIdentifier("commandBar.numberHint.\(row)")
     }
 
     private func shortcutBadge(_ shortcut: String) -> some View {
@@ -457,6 +493,9 @@ public struct CommandBarOverlay: View {
                                     }
                                 }
                                 Spacer()
+                                if let hint = model.numberHint(forRowAt: index) {
+                                    numberBadge(hint, row: row.roomID)
+                                }
                                 Image(systemName: "arrow.turn.down.left")
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
@@ -572,5 +611,17 @@ public struct ConfettiOverlayView: View {
                 isAnimating = false
             }
         }
+    }
+}
+
+extension EventModifiers {
+    /// The modifiers of a hotkey chord, for `keyboardShortcut`.
+    init(chord: KeyChord) {
+        var modifiers: EventModifiers = []
+        if chord.command { modifiers.insert(.command) }
+        if chord.shift { modifiers.insert(.shift) }
+        if chord.option { modifiers.insert(.option) }
+        if chord.control { modifiers.insert(.control) }
+        self = modifiers
     }
 }

@@ -100,6 +100,9 @@ struct ComposerView: View {
     /// ↑ in an empty composer: edit my last message or move to the messages, as Settings ▸ Messages says. True when
     /// it was used.
     var upArrow: () -> Bool = { false }
+    /// Shift+↑ / Shift+↓ (as bound in Settings ▸ Shortcuts) in an empty composer: extends the message selection. True
+    /// when it was used.
+    var selectionKey: (KeyChord) -> Bool = { _ in false }
     @StateObject private var ui = ComposerUI()
 
     static let voiceUserVisibleStrings: [String] = [
@@ -421,6 +424,7 @@ struct ComposerView: View {
                 isSpellcheckEnabled: preferences.enableSpellcheck,
                 onEscape: { escapeFirst() || composer.escape() || escapeLast() },
                 onUpArrow: upArrow,
+                onSelectionKey: selectionKey,
                 onPasteFiles: { urls in
                     composer.attach(urls)
                     return true
@@ -1376,6 +1380,8 @@ struct ComposerTextView: NSViewRepresentable {
     let onEscape: () -> Bool
     /// ↑ in an empty box; true when it was used.
     let onUpArrow: () -> Bool
+    /// A Shift+arrow chord in an empty box; true when it extended the message selection.
+    let onSelectionKey: (KeyChord) -> Bool
     let onPasteFiles: ([URL]) -> Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -1430,6 +1436,7 @@ struct ComposerTextView: NSViewRepresentable {
                 && !composer.isThreadPaneComposer
         }
         textView.onFormat = { context.coordinator.format($0, typed: $1) }
+        textView.onSelectionKey = { [coordinator = context.coordinator] chord in coordinator.parent.onSelectionKey(chord) }
         textView.onKeyboard = { [weak composer] has in
             if composer?.hasKeyboard != has { composer?.hasKeyboard = has }
         }
@@ -1749,6 +1756,8 @@ final class PlainTextView: NSTextView {
     /// A formatting key was pressed (`typed` for `, which is also a character); false lets the key do what it
     /// otherwise does.
     var onFormat: (TextEntity.Kind, _ typed: Bool) -> Bool = { _, _ in false }
+    /// A key chord in an empty box (nothing to move the caret in): true when the app used it to select messages.
+    var onSelectionKey: (KeyChord) -> Bool = { _ in false }
     /// The box has the keyboard in the key window, or no longer has it.
     var onKeyboard: (Bool) -> Void = { _ in }
     /// The quotes and lists, whose bars and bullets are drawn in the margin.
@@ -1956,6 +1965,10 @@ final class PlainTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.command, .control, .option])
         if flags.isEmpty, event.characters == "`", selectedRange().length > 0, !hasMarkedText(), onFormat(.code, true) {
+            return
+        }
+        // With nothing typed there is no text selection to extend: Shift+↑ / Shift+↓ select messages instead.
+        if string.isEmpty, !hasMarkedText(), let chord = KeyChord(event: event), onSelectionKey(chord) {
             return
         }
         super.keyDown(with: event)

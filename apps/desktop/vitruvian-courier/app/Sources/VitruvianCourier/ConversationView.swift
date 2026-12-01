@@ -517,6 +517,10 @@ struct ConversationView: View {
                     ProblemBar(problem: problem, retry: conversation.reload)
                 }
                 ScheduledStrip(scheduled: scheduled)
+                if conversation.isMultiSelecting {
+                    MessageSelectionBar(ids: conversation.selectedMessageIDs, actions: messageActions,
+                                        cancel: { _ = conversation.deselectMessage() })
+                }
                 ConversationComposerContainer(
                     composer: composer,
                     inbox: inbox,
@@ -528,6 +532,7 @@ struct ConversationView: View {
                     chromeSignature: $composerChromeSignature,
                     closeThread: { conversation.deselectMessage() || closeThread() },
                     upArrow: upArrow,
+                    selectionKey: selectionKey,
                     redactNames: redact
                 )
             }
@@ -571,15 +576,26 @@ struct ConversationView: View {
         return conversation.selectOlderMessage()
     }
 
+    /// Shift+↑ / Shift+↓ in an empty composer (Multi Select Previous / Next Message, as bound in Settings ▸
+    /// Shortcuts): the selection takes in the message above or below. True when the key was used.
+    private func selectionKey(_ chord: KeyChord) -> Bool {
+        guard let dispatcher = composer.hotkeyDispatcher, let step = dispatcher.multiSelectStep(for: chord) else {
+            return false
+        }
+        focus.inPane = false
+        return dispatcher.perform(step < 0 ? HotkeyID.multiSelectPrevious : HotkeyID.multiSelectNext)
+    }
+
     // MARK: Requests
 
     /// The requests shown as sheets.
     private enum Sheet: Identifiable {
-        case forward(String), react(String), sendLater, quickReplyTitle
+        case forward(String), forwardMany([String]), react(String), sendLater, quickReplyTitle
 
         var id: String {
             switch self {
             case let .forward(id): "forward:\(id)"
+            case let .forwardMany(ids): "forward:\(ids.joined(separator: ","))"
             case let .react(id): "react:\(id)"
             case .sendLater: "sendLater"
             case .quickReplyTitle: "quickReplyTitle"
@@ -591,6 +607,7 @@ struct ConversationView: View {
         Binding(get: {
             switch messageActions.request {
             case let .forward(id)?: .forward(id)
+            case let .forwardMany(ids)?: .forwardMany(ids)
             case let .reactionPicker(id)?: .react(id)
             case .sendLater?: .sendLater
             case .quickReplyTitle?: .quickReplyTitle
@@ -607,12 +624,12 @@ struct ConversationView: View {
             || conversation.activeAddParticipantsRoom != nil || conversation.activeReportSpamDraft != nil
             || conversation.activeViewOnceMessage != nil || sheetRequestIsShown
             || conversation.pendingRoomConfirmation != nil
-            || { if case .confirm? = messageActions.request { return true } else { return false } }()
+            || messageActions.request?.confirmation != nil
     }
 
     private var sheetRequestIsShown: Bool {
         switch messageActions.request {
-        case .forward?, .reactionPicker?, .sendLater?, .quickReplyTitle?: true
+        case .forward?, .forwardMany?, .reactionPicker?, .sendLater?, .quickReplyTitle?: true
         default: false
         }
     }
@@ -623,6 +640,10 @@ struct ConversationView: View {
         case let .forward(id):
             ForwardPicker(model: ForwardPickerModel(appModel: appModel), networkName: inbox.networkName,
                           forward: { rooms in Task { await messageActions.forward(id, to: rooms) } },
+                          cancel: messageActions.dismissRequest)
+        case let .forwardMany(ids):
+            ForwardPicker(model: ForwardPickerModel(appModel: appModel), networkName: inbox.networkName,
+                          forward: { rooms in Task { await messageActions.forward(ids, to: rooms) } },
                           cancel: messageActions.dismissRequest)
         case let .react(id):
             ReactionPicker(react: { key in
@@ -638,20 +659,18 @@ struct ConversationView: View {
 
     private var confirming: Binding<Bool> {
         Binding(get: {
-            if case .confirm? = messageActions.request { return true }
-            return false
+            messageActions.request?.confirmation != nil
         }, set: { shown in
-            if !shown, case .confirm? = messageActions.request { messageActions.dismissRequest() }
+            if !shown, messageActions.request?.confirmation != nil { messageActions.dismissRequest() }
         })
     }
 
     private var confirmPrompt: String {
-        if case let .confirm(_, _, prompt)? = messageActions.request { return prompt }
-        return ""
+        messageActions.request?.confirmation?.prompt ?? ""
     }
 
     private var confirmTitle: String {
-        if case let .confirm(action, _, _)? = messageActions.request, action == .unsend {
+        if messageActions.request?.confirmation?.action == .unsend {
             return String(localized: "Unsend")
         }
         return String(localized: "Delete")
@@ -828,7 +847,11 @@ struct ConversationView: View {
                         earlierRow
                     }
                     ForEach(conversation.items) { item in
-                        TimelineItemView(item: item, isSelected: conversation.selectedMessageID == item.id,
+                        TimelineItemView(item: item,
+                                         isSelected: !conversation.isMultiSelecting
+                                             && conversation.selectedMessageID == item.id,
+                                         isInSelection: conversation.isMultiSelecting
+                                             && conversation.selectedMessageIDs.contains(item.id),
                                          isHighlighted: conversation.highlightedMessageID == item.id,
                                          showsSent: conversation.lastOutgoingID == item.id, actions: rowActions, ui: ui)
                             .id(item.id)
@@ -1219,7 +1242,12 @@ struct ConversationView: View {
             conversation: conversation, messageActions: messageActions, preferences: preferences,
             composer: composer, ui: ui, source: .chat, deselect: { conversation.deselectMessage() }
         ) { id in
-            conversation.selectedMessageID = id
+            // Shift-click selects from the selected message to this one, as Shift+↑ / Shift+↓ do.
+            if NSEvent.modifierFlags.contains(.shift), conversation.selectedMessageID != nil {
+                conversation.extendSelection(to: id)
+            } else {
+                conversation.selectedMessageID = id
+            }
             focus.inPane = false
         }
         if let merged = conversation.mergedChat {
@@ -1337,6 +1365,8 @@ private struct ConversationComposerContainer: View {
     @Binding var chromeSignature: String
     let closeThread: () -> Bool
     let upArrow: () -> Bool
+    /// A Shift+arrow chord in an empty composer; true when it extended the message selection.
+    let selectionKey: (KeyChord) -> Bool
     /// Names and pictures are hidden (Appearance): the placeholder names no one.
     var redactNames: Bool = false
 
@@ -1372,7 +1402,8 @@ private struct ConversationComposerContainer: View {
             ),
             escapeFirst: { inbox.escape() },
             escapeLast: closeThread,
-            upArrow: upArrow
+            upArrow: upArrow,
+            selectionKey: selectionKey
         )
         .simultaneousGesture(TapGesture().onEnded { focus.inPane = false })
         .onChange(of: currentChromeSignature, initial: true) { _, sig in

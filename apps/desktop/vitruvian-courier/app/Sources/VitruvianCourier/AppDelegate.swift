@@ -106,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onArchiveAllRead: { [weak self] in
             guard let self else { return }
             await Confirm.archiveAllRead(self.inbox)
+        },
+        onReloadApp: { [weak self] in
+            guard let self else { return }
+            Task { await self.model.reloadApp() }
         }
     )
     private var globalHotkeyMonitor: GlobalHotkeyMonitor?
@@ -244,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         messageActions.onToast = { [weak inbox] message in inbox?.announce(message) }
         messageActions.openURL = { url in NSWorkspace.shared.open(url) }
         self.messageActions = messageActions
+        // The thread pane's selection, for Copy, Forward and Delete on several of its messages.
+        messageActions.focus = messageFocus
         let scheduled = ScheduledModel(appModel: model)
         scheduled.onToast = { [weak inbox] message in inbox?.announce(message) }
         self.scheduled = scheduled
@@ -291,6 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         self.commandBar = commandBar
+        // ⌘1 to ⌘9 in the command bar: the modifier is Settings ▸ Shortcuts ▸ Select First 9 Commands Modifier.
+        commandBar.numberChord = { [hotkeys] in hotkeys.primaryChord(for: HotkeyID.selectFirstNineCommands) }
         // The inbox's buttons: Reconnect signs that account in again (the banner's account, or with none the network's
         // own sign-in), as Add does (Google Messages warns first).
         inbox.onAddNetwork = { login.showPicker() }

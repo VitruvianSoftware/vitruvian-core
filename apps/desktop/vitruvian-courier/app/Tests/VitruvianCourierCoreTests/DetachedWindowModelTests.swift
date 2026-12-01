@@ -41,6 +41,22 @@ final class DetachedWindowModelTests: XCTestCase {
         XCTAssertTrue(registry.openTargets.isEmpty)
     }
 
+    func testClosingADetachedThreadWindowsPaneEndsItsSelection() throws {
+        let appModel = makeAppModel() // the registry holds it weakly
+        let registry = DetachedWindowRegistry(appModel: appModel)
+        let target = DetachedWindowTarget.thread(roomID: "!r1", rootEventID: "$root1")
+        registry.open(target)
+        let session = try XCTUnwrap(registry.session(for: target))
+        XCTAssertTrue(session.messageActions.focus === session.focus, "the window's bar acts on its own pane selection")
+        session.focus.paneSelection = "$x"
+        session.conversation.thread.close()
+        XCTAssertNil(session.focus.paneSelection, "closing the thread clears the window's selection")
+
+        session.focus.paneSelection = "$y"
+        registry.close(target)
+        XCTAssertNil(registry.session(for: target), "a closed window's session, and so its selection, is gone")
+    }
+
     func testOpeningSameRoomTwiceFocusesExistingWindowWithoutDuplicating() {
         let appModel = makeAppModel()
         var focusedTargets: [DetachedWindowTarget] = []

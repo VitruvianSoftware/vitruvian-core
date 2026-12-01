@@ -428,38 +428,7 @@ private struct ShortcutCaptureMonitor: NSViewRepresentable {
         }
 
         private static func chord(from event: NSEvent) -> KeyChord? {
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let keyName: String
-            switch event.keyCode {
-            case 36, 76: keyName = "enter"
-            case 48: keyName = "tab"
-            case 49: keyName = "space"
-            case 51, 117: keyName = "backspace"
-            case 53: keyName = "escape"
-            case 123: keyName = "left"
-            case 124: keyName = "right"
-            case 125: keyName = "down"
-            case 126: keyName = "up"
-            default:
-                if let fnKey = KeyChord.functionKeyName(
-                    forKeyCode: event.keyCode,
-                    charactersIgnoringModifiers: event.charactersIgnoringModifiers
-                ) {
-                    keyName = fnKey
-                } else {
-                    guard let chars = event.charactersIgnoringModifiers?.lowercased(), !chars.isEmpty else {
-                        return nil
-                    }
-                    keyName = chars
-                }
-            }
-            return KeyChord(
-                key: keyName,
-                command: flags.contains(.command),
-                shift: flags.contains(.shift),
-                option: flags.contains(.option),
-                control: flags.contains(.control)
-            )
+            KeyChord(event: event)
         }
     }
 }

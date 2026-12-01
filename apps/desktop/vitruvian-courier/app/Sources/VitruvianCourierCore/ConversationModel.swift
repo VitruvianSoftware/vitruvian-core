@@ -355,8 +355,16 @@ public final class ConversationModel: ObservableObject {
     public var isAtBottom: Bool { bottom.isAtBottom }
     /// Goes up by one each time the view is asked to scroll to the newest message.
     @Published public private(set) var jumpToBottomRequest = 0
-    /// The message a keyboard action (⌘R) is about.
-    @Published public var selectedMessageID: String?
+    /// The message a keyboard action (⌘R) is about. With several selected (`selectedMessageIDs`) it is the end that
+    /// moves. Choosing one message any other way (a click, ↑, Esc) ends the several: only the extending methods
+    /// below keep `rangeAnchorID`.
+    @Published public var selectedMessageID: String? {
+        didSet { if !isExtendingSelection { rangeAnchorID = nil } }
+    }
+    /// The message the several selected began at (Shift+↑ / Shift+↓ or a Shift-click moves `selectedMessageID`
+    /// away from it); nil with none or one selected.
+    @Published public private(set) var rangeAnchorID: String?
+    private var isExtendingSelection = false
     /// Showing history that doesn't reach the newest message (the chat was opened at an older one).
     @Published public private(set) var isAwayFromLatest = false
     /// A newer page is being read, while away.
@@ -2111,6 +2119,11 @@ public final class ConversationModel: ObservableObject {
         if let selected = selectedMessageID, messagesByID[selected] == nil {
             selectedMessageID = nil
         }
+        // The message the several began at went (deleted, removed): the selection is the moving end alone.
+        if let anchor = MessageRangeSelection.anchorAfterPruning(focus: selectedMessageID, anchor: rangeAnchorID,
+                                                                 in: messageIDsInOrder) {
+            rangeAnchorID = anchor
+        }
         // My held messages, as the chat has them now: the composer's ⌘Z takes back the newest.
         if roomID != nil, (roomID == composer.roomID || activeReplyRoomID == composer.roomID) {
             composer.updateHeld(from: items)
@@ -2798,6 +2811,54 @@ public final class ConversationModel: ObservableObject {
         if offered.contains(.reply) { return .reply }
         if offered.contains(.replyInThread) { return .replyInThread }
         return nil
+    }
+
+    /// The messages of the open chat, oldest first (not days, dividers or runs of membership changes).
+    private var messageIDsInOrder: [String] {
+        items.compactMap { item -> String? in if case let .message(message) = item { message.id } else { nil } }
+    }
+
+    /// Every message selected, oldest first: none, one, or from the anchor to the moving end. These are what the
+    /// Copy, Forward and Delete bar acts on.
+    public var selectedMessageIDs: [String] {
+        MessageRangeSelection.selected(focus: selectedMessageID, anchor: rangeAnchorID, in: messageIDsInOrder)
+    }
+
+    /// More than one message is selected: the Copy, Forward and Delete bar shows.
+    public var isMultiSelecting: Bool { selectedMessageIDs.count > 1 }
+
+    private func apply(_ state: MessageRangeSelection.State) {
+        isExtendingSelection = true
+        selectedMessageID = state.focus
+        rangeAnchorID = state.anchor
+        isExtendingSelection = false
+    }
+
+    /// Shift+↑ (Multi Select Previous Message): adds the message above the selection's moving end. With nothing
+    /// selected it selects the newest, as ↑ does. False with no message to select.
+    @discardableResult
+    public func extendSelectionToOlder() -> Bool { extendSelection(by: -1) }
+
+    /// Shift+↓ (Multi Select Next Message): moves the end toward the newest, taking messages out of the selection
+    /// again when it is coming back to the anchor. False with nothing selected.
+    @discardableResult
+    public func extendSelectionToNewer() -> Bool { extendSelection(by: 1) }
+
+    private func extendSelection(by step: Int) -> Bool {
+        guard !isLocked,
+              let state = MessageRangeSelection.step(focus: selectedMessageID, anchor: rangeAnchorID, by: step,
+                                                     in: messageIDsInOrder) else { return false }
+        apply(state)
+        return true
+    }
+
+    /// A Shift-click on `id`: selects from the selected message (the anchor) to it. With nothing selected it selects
+    /// `id` alone.
+    public func extendSelection(to id: String) {
+        guard !isLocked,
+              let state = MessageRangeSelection.extend(focus: selectedMessageID, anchor: rangeAnchorID, to: id,
+                                                       in: messageIDsInOrder) else { return }
+        apply(state)
     }
 
     /// ↑ with "Move focus to the message list": selects the message before the selected one, or with none selected
