@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-wand-v0.1.3...vitruvian-wand-v0.1.4) (2026-12-01)
+
+
+### Bug Fixes
+
+* **vitruvian-wand:** show every button and chip label in full on a phone ([#5677](https://github.com/VitruvianSoftware/vitruvian-core/issues/5677)) ([f30ae88](https://github.com/VitruvianSoftware/vitruvian-core/commit/f30ae884f8aff67b48c0983d7afe119984d1525a))
+
 ## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-wand-v0.1.2...vitruvian-wand-v0.1.3) (2026-12-01)
 
 

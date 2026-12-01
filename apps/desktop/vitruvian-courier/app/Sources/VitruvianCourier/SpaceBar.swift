@@ -19,6 +19,7 @@ enum SpaceLook {
         case "low_priority": return String(localized: "Low Priority")
         case "send_later": return String(localized: "Send Later")
         case "archive": return String(localized: "Archive")
+        case SnoozeStore.spaceID: return String(localized: "Snoozed")
         default: return space.title.isEmpty ? space.spaceID : space.title
         }
     }
@@ -31,6 +32,7 @@ enum SpaceLook {
         case "low_priority": "arrow.down.to.line"
         case "send_later": "paperplane"
         case "archive": "archivebox"
+        case SnoozeStore.spaceID: "moon.zzz"
         default: "square.dashed"
         }
     }
@@ -62,22 +64,28 @@ struct SpaceBar: View {
     static let width: CGFloat = 60
 
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(spacing: 6) {
-                ForEach(Array(spaces.visible.enumerated()), id: \.element.id) { index, space in
-                    spaceIcon(space, position: index + 1)
-                        .contextMenu { menu(for: space) }
-                }
-                if !spaces.spaces.isEmpty, !spaces.spaces.contains(where: { $0.kind == .label }) {
-                    NewLabelNudge {
-                        openWindow(id: WindowID.label, value: LabelWindowTarget.new(applyTo: []))
+        // A label that is away (or outside its active hours) shows it, and the hours move on: look again every minute.
+        TimelineView(.everyMinute) { timeline in
+            ScrollView(.vertical) {
+                VStack(spacing: 6) {
+                    ForEach(Array(spaces.visible.enumerated()), id: \.element.id) { index, space in
+                        spaceIcon(space, position: index + 1, now: timeline.date)
+                            .contextMenu { menu(for: space) }
+                    }
+                    if inbox.preferences.snooze.count > 0 || inbox.isShowingSnoozed {
+                        icon(Self.snoozedSpace(count: inbox.preferences.snooze.count), shortcut: nil, now: timeline.date)
+                    }
+                    if !spaces.spaces.isEmpty, !spaces.spaces.contains(where: { $0.kind == .label }) {
+                        NewLabelNudge {
+                            openWindow(id: WindowID.label, value: LabelWindowTarget.new(applyTo: []))
+                        }
                     }
                 }
+                .padding(.vertical, 10)
+                .frame(width: Self.width)
             }
-            .padding(.vertical, 10)
-            .frame(width: Self.width)
+            .scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
         .frame(width: Self.width)
         .courierSurface(.sidebarStrip)
         .accessibilityElement(children: .contain)
@@ -87,21 +95,36 @@ struct SpaceBar: View {
     /// One icon. Its shortcut is what Go to Space would do, read from the registry the menu reads, watched so a
     /// rebind or turning it off shows at once.
     @ViewBuilder
-    private func spaceIcon(_ space: Space, position: Int) -> some View {
+    private func spaceIcon(_ space: Space, position: Int, now: Date) -> some View {
         if let hotkeys {
             ShortcutObserving(registry: hotkeys, position: position, hasSpaces: !spaces.visible.isEmpty) {
-                icon(space, shortcut: $0)
+                icon(space, shortcut: $0, now: now)
             }
         } else {
-            icon(space, shortcut: nil)
+            icon(space, shortcut: nil, now: now)
         }
     }
 
-    private func icon(_ space: Space, shortcut: String?) -> some View {
-        SpaceIcon(space: space, isShown: inbox.query.space == space.spaceID,
-                  isReconnecting: isReconnecting(space), isStarting: isStarting(space), shortcut: shortcut) {
+    private func icon(_ space: Space, shortcut: String?, now: Date) -> some View {
+        SpaceIcon(space: space, unreadChats: SpacesModel.unreadCount(of: space, mode: .allChats,
+                                                                      snoozed: inbox.preferences.snooze,
+                                                                      among: spaces.spaces),
+                  isShown: inbox.query.space == space.spaceID,
+                  isReconnecting: isReconnecting(space), isStarting: isStarting(space),
+                  isAway: Self.isAway(space, schedules: inbox.preferences.labelSchedules, now: now),
+                  shortcut: shortcut) {
             spaces.select(space.spaceID)
         }
+    }
+
+    /// The Snoozed view's icon, at the foot of the bar while any chat is snoozed: not a space the engine lists.
+    static func snoozedSpace(count: Int) -> Space {
+        Space(spaceID: SnoozeStore.spaceID, kind: .builtin, chats: count)
+    }
+
+    /// A label whose schedule keeps it quiet now (Away, or outside its active hours) wears the "Away" chip.
+    static func isAway(_ space: Space, schedules: LabelSchedules, now: Date, calendar: Calendar = .current) -> Bool {
+        space.kind == .label && schedules.isQuiet(space.labelID, at: now, calendar: calendar)
     }
 
     private func isReconnecting(_ space: Space) -> Bool {
@@ -263,9 +286,13 @@ private struct ShortcutObserving<Content: View>: View {
 /// One space on the bar.
 private struct SpaceIcon: View {
     let space: Space
+    /// The space's unread chats, less the snoozed ones (`SpacesModel.unreadCount`): the badge and the tooltip.
+    let unreadChats: Int
     let isShown: Bool
     let isReconnecting: Bool
     let isStarting: Bool
+    /// The label is away, or outside its active hours: its chats are quiet, and the chip says so.
+    var isAway = false
     /// "⌃2": the keys that open this space, when it has some.
     var shortcut: String? = nil
     let select: () -> Void
@@ -296,6 +323,18 @@ private struct SpaceIcon: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) { badge }
+                .overlay(alignment: .bottom) {
+                    if isAway {
+                        Text(String(localized: "Away"))
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.orange))
+                            .offset(y: 5)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if isReconnecting {
                         Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
@@ -352,7 +391,7 @@ private struct SpaceIcon: View {
 
     @ViewBuilder
     private var badge: some View {
-        if space.unreadChats > 0 {
+        if unreadChats > 0 {
             if space.kind == .account {
                 Circle()
                     .fill(space.muted ? Color.gray : themeAccent)
@@ -360,7 +399,7 @@ private struct SpaceIcon: View {
                     .offset(x: 2, y: -2)
                     .accessibilityHidden(true)
             } else {
-                Text(space.unreadChats > 99 ? "99+" : String(space.unreadChats))
+                Text(unreadChats > 99 ? "99+" : String(unreadChats))
                     .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
@@ -375,10 +414,11 @@ private struct SpaceIcon: View {
 
     private var detailParts: [String] {
         var parts = [SpaceLook.count(space)]
-        if space.unreadChats > 0 { parts.append(String(localized: "\(space.unreadChats) unread")) }
+        if unreadChats > 0 { parts.append(String(localized: "\(unreadChats) unread")) }
         if isStarting { parts.append(NetworkChoice.startingLabel) }
         if isReconnecting { parts.append(String(localized: "Reconnecting…")) }
         if space.muted { parts.append(String(localized: "Muted")) }
+        if isAway { parts.append(String(localized: "Away")) }
         return parts
     }
 

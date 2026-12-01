@@ -484,6 +484,14 @@ public struct CommandBarOverlay: View {
                                             .background(
                                                 Capsule().fill(Color.primary.opacity(0.08))
                                             )
+                                        if model.isSnoozed(row.roomID) {
+                                            Text(String(localized: "Snoozed"))
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Capsule().strokeBorder(.tertiary))
+                                        }
                                     }
                                     if !row.preview.isEmpty {
                                         Text(row.preview)

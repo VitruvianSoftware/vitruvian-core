@@ -274,9 +274,13 @@ public struct Login: ProtocolType, Equatable, Hashable {
     /// The phone numbers the account is known to have, as the bridge writes them (Google Messages: the phone's SIMs).
     /// [] when the network doesn't say, or from an engine before this field.
     public var ownNumbers: [String]
+    /// The user IDs an `m.mentions` names when a message mentions this account's own user, as the engine writes them
+    /// (`@me:courier.local`, and for Google Chat `@gchat_<id>:courier.local`). [] from an engine that doesn't say.
+    public var ownMentionIDs: [String]
 
     public init(accountID: String, remoteName: String = "", state: AccountState, error: String = "",
-                canCreateGroup: Bool = true, canLookupEmail: Bool = false, ownNumbers: [String] = []) {
+                canCreateGroup: Bool = true, canLookupEmail: Bool = false, ownNumbers: [String] = [],
+                ownMentionIDs: [String] = []) {
         self.accountID = accountID
         self.remoteName = remoteName
         self.state = state
@@ -284,6 +288,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         self.canCreateGroup = canCreateGroup
         self.canLookupEmail = canLookupEmail
         self.ownNumbers = ownNumbers
+        self.ownMentionIDs = ownMentionIDs
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -294,6 +299,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         case canCreateGroup = "can_create_group"
         case canLookupEmail = "can_lookup_email"
         case ownNumbers = "own_numbers"
+        case ownMentionIDs = "own_mention_ids"
     }
 
     public init(from decoder: Decoder) throws {
@@ -305,6 +311,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         canCreateGroup = try container.decodeIfPresent(Bool.self, forKey: .canCreateGroup) ?? true
         canLookupEmail = try container.decodeIfPresent(Bool.self, forKey: .canLookupEmail) ?? false
         ownNumbers = try container.decodeIfPresent([String].self, forKey: .ownNumbers) ?? []
+        ownMentionIDs = try container.decodeIfPresent([String].self, forKey: .ownMentionIDs) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -316,6 +323,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         try container.encode(canCreateGroup, forKey: .canCreateGroup)
         try container.encode(canLookupEmail, forKey: .canLookupEmail)
         try container.encode(ownNumbers, forKey: .ownNumbers)
+        try container.encode(ownMentionIDs, forKey: .ownMentionIDs)
     }
 }
 

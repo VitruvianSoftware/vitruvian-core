@@ -139,6 +139,42 @@ func (a *Actions) CanLookupEmail(network, accountID string) bool {
 	return false
 }
 
+// ownMentionIDer is a network client that writes a mention of its own user as some user ID other than the signed-in
+// user's (Google Chat names its people by their own ID in m.mentions).
+type ownMentionIDer interface {
+	OwnMentionUserIDs() []id.UserID
+}
+
+// OwnMentionIDs are the user IDs an m.mentions names when a message mentions the account `accountID` of `network`: the
+// signed-in user's (ids.Me: what a bridge writes for a mention of the login's own user), and any other the network's
+// client says it writes for it. Never empty, never repeated. A network that isn't running has no client to ask, so
+// lists only the signed-in user's.
+//
+// Not every mention is matched. A WhatsApp mention of a number the bridge can't resolve to a person (a LID with no phone
+// number known) is written as that number's ghost user ID, and so is a mention in a portal whose receiver is a different
+// login than this one: neither is the signed-in user's MXID, and WhatsApp's client names no other ID for its own user,
+// so those mentions don't match own_mention_ids (and the app doesn't treat them as a mention of me).
+func (a *Actions) OwnMentionIDs(network, accountID string) []string {
+	out := []string{string(ids.Me)}
+	h, ok := a.eng.Host(network)
+	if !ok || h.Bridge == nil {
+		return out
+	}
+	for _, l := range myLogins(h) {
+		if string(l.ID) != accountID {
+			continue
+		}
+		if c, ok := l.Client.(ownMentionIDer); ok {
+			for _, own := range c.OwnMentionUserIDs() {
+				if own != "" && !slices.Contains(out, string(own)) {
+					out = append(out, string(own))
+				}
+			}
+		}
+	}
+	return out
+}
+
 // chatHost is a chat and the running host of its network, nil when that network isn't running: then a change to the
 // chat stays in Vitruvian Courier (and is kept for the network while it starts: tellChange). An unknown chat is
 // store.ErrNotFound.

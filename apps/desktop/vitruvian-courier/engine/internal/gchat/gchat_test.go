@@ -4231,6 +4231,12 @@ func TestStartDMByEmailEndToEndThroughRPCActionsAndFakeServer(t *testing.T) {
 	require.Len(t, accounts, 1)
 	gchatAcc, _ := accounts[0].(map[string]any)
 	require.Equal(t, true, gchatAcc["can_lookup_email"], "gchat account must advertise can_lookup_email = true")
+	// The login says which user ID a mention of its own user carries: the one MentionUserID writes into m.mentions.
+	logins, _ := gchatAcc["logins"].([]any)
+	require.Len(t, logins, 1)
+	login, _ := logins[0].(map[string]any)
+	require.Equal(t, []any{"@me:courier.local", string(MentionUserID("112233445566778899001"))}, login["own_mention_ids"])
+	require.Equal(t, "@gchat_112233445566778899001:courier.local", string(MentionUserID("112233445566778899001")))
 
 	resolveRes := rpcCall(3, "people.resolve", map[string]any{
 		"network":    NetworkID,

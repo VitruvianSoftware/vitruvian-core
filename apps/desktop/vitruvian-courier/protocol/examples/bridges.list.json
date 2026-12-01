@@ -38,7 +38,8 @@
                   "error": "",
                   "can_create_group": true,
                   "can_lookup_email": false,
-                  "own_numbers": []
+                  "own_numbers": [],
+                  "own_mention_ids": ["@me:courier.local"]
                 }
               ]
             }

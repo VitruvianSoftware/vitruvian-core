@@ -71,6 +71,8 @@ struct LabelEditorWindow: View {
             if case let .edit(id) = target {
                 Divider()
                 AutoArchiveSection(spaceID: "label:\(id)", labels: labels, inbox: inbox)
+                Divider()
+                LabelScheduleSection(labelID: id, schedules: inbox.preferences.labelSchedules)
             }
             if let problem {
                 Text(problem)
@@ -416,6 +418,92 @@ struct AutoArchiveSection: View {
     private func recount() async {
         count = await inbox.archiveAllCount(readOnly: readOnly, olderThanDays: days, space: spaceID)
         counted = true
+    }
+}
+
+/// A label's schedule: the days and hours it is active, Away, and whether an @-mention gets through while it is quiet.
+/// Outside its hours, or while Away, the label's chats make no notification and no sound; they still arrive, and the
+/// space bar says "Away" on the label. On this Mac only.
+struct LabelScheduleSection: View {
+    let labelID: Int64
+    @ObservedObject var schedules: LabelSchedules
+    @State private var schedule = LabelSchedule()
+    /// The controls as they were last filled in from the store: only a change from this is the person's, and saved.
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(String(localized: "Schedule"))
+                .font(.subheadline.weight(.semibold))
+            Toggle(String(localized: "Active hours"), isOn: $schedule.activeHoursEnabled)
+                .accessibilityIdentifier("labelSchedule.activeHours")
+            if schedule.activeHoursEnabled {
+                HStack(spacing: 4) {
+                    ForEach(Self.weekdayOrder, id: \.weekday) { day in
+                        Toggle(day.symbol, isOn: dayBinding(day.weekday))
+                            .toggleStyle(.button)
+                            .accessibilityLabel(day.name)
+                    }
+                }
+                HStack(spacing: 8) {
+                    DatePicker(String(localized: "From"), selection: timeBinding(\.fromMinutes),
+                               displayedComponents: .hourAndMinute)
+                    DatePicker(String(localized: "to"), selection: timeBinding(\.toMinutes),
+                               displayedComponents: .hourAndMinute)
+                }
+            }
+            Toggle(String(localized: "Away"), isOn: $schedule.away)
+                .accessibilityIdentifier("labelSchedule.away")
+                .help(String(localized: "Keeps this label’s chats quiet until you turn Away off."))
+            Toggle(String(localized: "Mentions notify while away"), isOn: $schedule.mentionsNotifyWhileAway)
+                .accessibilityIdentifier("labelSchedule.mentions")
+                .help(String(localized: "An @-mention of you still notifies while this label is quiet."))
+            Text(String(localized: "Outside its active hours, or while Away, this label’s chats stay quiet. They still arrive. A chat with several labels is quiet when any one of them is, and an @-mention gets through only if every quiet one lets mentions through."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear {
+            schedule = schedules.schedule(for: labelID)
+            loaded = true
+        }
+        .onChange(of: schedule) { _, new in
+            guard loaded else { return }
+            schedules.set(new, for: labelID)
+        }
+    }
+
+    /// The week as the Mac's calendar starts it: `Calendar` weekday numbers (1 is Sunday), the one-letter name on the
+    /// button and the full name for VoiceOver.
+    static var weekdayOrder: [(weekday: Int, symbol: String, name: String)] {
+        let calendar = Calendar.current
+        let first = calendar.firstWeekday
+        return (0 ..< 7).map { offset in
+            let weekday = (first - 1 + offset) % 7 + 1
+            return (weekday, calendar.veryShortWeekdaySymbols[weekday - 1], calendar.weekdaySymbols[weekday - 1])
+        }
+    }
+
+    private func dayBinding(_ weekday: Int) -> Binding<Bool> {
+        Binding(
+            get: { schedule.days.contains(weekday) },
+            set: { on in
+                if on { schedule.days.insert(weekday) } else { schedule.days.remove(weekday) }
+            })
+    }
+
+    /// A time of day kept as minutes after midnight, shown by a picker that wants a date.
+    private func timeBinding(_ keyPath: WritableKeyPath<LabelSchedule, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                let calendar = Calendar.current
+                return calendar.date(byAdding: .minute, value: schedule[keyPath: keyPath],
+                                     to: calendar.startOfDay(for: Date())) ?? Date()
+            },
+            set: { date in
+                let calendar = Calendar.current
+                schedule[keyPath: keyPath] = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+            })
     }
 }
 

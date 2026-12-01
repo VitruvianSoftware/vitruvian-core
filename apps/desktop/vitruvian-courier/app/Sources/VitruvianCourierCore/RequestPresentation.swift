@@ -127,7 +127,7 @@ public struct EmptyStateGuidance: Equatable, Sendable {
             return EmptyStateGuidance(
                 actions: [.goToInbox],
                 howTo: String(localized: "Right-click Send, or choose Send Later from the + menu."))
-        case "reminders", InboxFilter.reminders.rawValue,
+        case "reminders", InboxFilter.reminders.rawValue, SnoozeStore.spaceID,
              "archive", InboxFilter.archived.rawValue,
              "low_priority", InboxFilter.lowPriority.rawValue:
             return EmptyStateGuidance(actions: [.goToInbox], howTo: nil)
