@@ -691,7 +691,12 @@ public final class MessageActionsModel: ObservableObject {
 
     /// The thread pane's selection (`MessageFocus.paneSelection`), for Copy, Forward and Delete on the pane's
     /// messages. Set where the pane and its actions are made; without it only the chat's selection is acted on.
-    public weak var focus: MessageFocus?
+    public weak var focus: MessageFocus? {
+        didSet {
+            // The pane's selection goes with its thread: closing it, changing chat or opening another ends it.
+            conversation.thread.onLeave = { [weak focus] in focus?.paneSelection = nil }
+        }
+    }
 
     /// The messages selected together in the chat or in the thread pane, oldest first.
     public func selectedMessageIDs(from source: MessageSource = .chat) -> [String] {

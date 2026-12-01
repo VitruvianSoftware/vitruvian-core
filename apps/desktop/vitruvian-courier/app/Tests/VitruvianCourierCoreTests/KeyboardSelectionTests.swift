@@ -483,6 +483,40 @@ final class KeyboardSelectionTests: XCTestCase {
         XCTAssertTrue(toasts.all.contains { $0.hasPrefix("Forwarded 3 messages") })
     }
 
+    func testOpeningAnotherChatEndsThePaneSelection() async throws {
+        let (h, _, focus, _) = try await startPane()
+        let chat = h.conversation
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: chat.thread.messageIDs)
+        XCTAssertEqual(focus.paneSelectedIDs(in: chat.thread.messageIDs), ["$t2", "$t3"])
+
+        h.script.add("!b", textEvent(id: "$b1", room: "!b", at: 1, body: "Hello"))
+        try await h.open("!b")
+        XCTAssertNil(chat.thread.rootID, "the thread closed with the chat")
+        XCTAssertNil(focus.paneSelection, "and its selection with it, in the model, whether or not the pane is on screen")
+        XCTAssertNil(focus.paneRangeAnchorID)
+        try await h.open("!a")
+        chat.openThread("$r")
+        try await waitUntil { chat.thread.message("$t3") != nil }
+        XCTAssertEqual(focus.paneSelectedIDs(in: chat.thread.messageIDs), [], "nothing stays selected from before")
+    }
+
+    func testClosingTheThreadOrOpeningAnotherEndsThePaneSelection() async throws {
+        let (h, _, focus, _) = try await startPane()
+        let chat = h.conversation
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: chat.thread.messageIDs)
+        chat.thread.close()
+        XCTAssertNil(focus.paneSelection)
+        XCTAssertNil(focus.paneRangeAnchorID)
+
+        chat.openThread("$r")
+        try await waitUntil { chat.thread.message("$t3") != nil }
+        focus.paneSelection = "$t2"
+        chat.thread.open("$t1", in: "!a")
+        XCTAssertNil(focus.paneSelection, "another thread opening lets go of the old one's selection")
+    }
+
     func testCommandCAndForwardKeyActOnTheWholePaneSelection() async throws {
         let (h, actions, focus, _) = try await startPane()
         let ids = h.conversation.thread.messageIDs
