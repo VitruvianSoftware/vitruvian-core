@@ -357,6 +357,29 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
         }
         return VitruvianCodeSlashCommand.merged(cli: cliSlashCommands)
     }
+    /// The agent's own settings for the row under the composer. They are
+    /// the open session's, so they are shown only while that session's agent
+    /// is `provider`, the one picked. After a switch to another agent the row
+    /// is empty until that agent's first turn brings its own.
+    public func agentSettings(for provider: VitruvianCodeCLIProvider) -> [AgentConfigOption] {
+        if let sessionProvider = lastTurnProviderID, sessionProvider != provider.id { return [] }
+        return liveState.configOptions
+    }
+
+    /// Whether `prompt` is one of the agent's own `/` commands (one the
+    /// agent reported, not a built-in the app runs itself), with or without
+    /// an argument.
+    func isAgentCommand(_ prompt: String) -> Bool {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/") else { return false }
+        let name = trimmed.dropFirst().split(maxSplits: 1, whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        guard !name.isEmpty, !name.contains("/") else { return false }
+        let reported = Set(agentSlashCommands.map(\.name) + cliSlashCommands.map {
+            $0.hasPrefix("/") ? String($0.dropFirst()) : $0
+        })
+        return reported.contains(name.lowercased()) || reported.contains(name)
+    }
+
     /// The commands that match the draft, empty unless it is a lone `/word`.
     public var matchingSlashCommands: [VitruvianCodeSlashCommand] {
         VitruvianCodeSlashCommand.matching(draft, in: slashCommands)
@@ -3293,7 +3316,9 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
                 lastFailedPrompt = messages.last(where: { $0.role == .user })?.text
             } else {
                 if !replyHasCard {
-                    replace(reply: strings.emptyReply, isError: false)
+                    let prompt = messages.last(where: { $0.role == .user })?.text ?? ""
+                    replace(reply: isAgentCommand(prompt) ? strings.commandFinishedEmpty : strings.emptyReply,
+                            isError: false)
                 }
                 endedCleanly = true
             }
