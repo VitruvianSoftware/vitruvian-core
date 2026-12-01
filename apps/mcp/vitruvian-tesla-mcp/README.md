@@ -56,17 +56,19 @@ release binaries.)
 
 Tesla requires all of these before the first call works.
 
-1. **Create an app** at [developer.tesla.com](https://developer.tesla.com)
+1. **Make the key and host it:** `teslactl keygen` creates `private-key.pem`
+   and `public-key.pem`. Publish `public-key.pem`, never `private-key.pem`, at
+   `https://<your-domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`.
+   It must stay up: Tesla and the car fetch it.
+2. **Create an app** at [developer.tesla.com](https://developer.tesla.com)
    (the Tesla account needs multi-factor auth). Set:
    - allowed origin `https://<your-domain>`
    - redirect URI `http://localhost:8787/callback`
    - scopes: vehicle information, vehicle location, vehicle commands, vehicle charging management
-2. **Save settings and make the key:**
+3. **Save settings:**
    `teslactl setup --client-id <id> --domain <your-domain>` (add `--region eu`
-   in Europe, `--vin` to pick a default car).
-3. **Host the public key** at
-   `https://<your-domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`.
-   Publish `public-key.pem`, never `private-key.pem`. It must stay up.
+   in Europe, `--vin` to pick a default car). It keeps the key from step 1, or
+   makes one if you skipped it.
 4. **Register and sign in:** `export TESLA_CLIENT_SECRET=...` (from the app
    page; read once, never saved), then `teslactl register` and `teslactl login`.
 5. **Pair the key:** `teslactl pair` prints `https://tesla.com/_ak/<your-domain>`.

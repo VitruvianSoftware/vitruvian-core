@@ -3031,7 +3031,7 @@ inlines the packages listed in
 
 ### @agentclientprotocol/sdk
 
-- **Version:** `2.7.0`
+- **Version:** `2.8.0`
 - **Licence:** `Apache-2.0`
 
 ```text
@@ -3229,7 +3229,7 @@ inlines the packages listed in
 
 ### @anthropic-ai/claude-agent-sdk
 
-- **Version:** `0.3.326`
+- **Version:** `0.3.330`
 - **Licence:** `SEE LICENSE IN README.md` (`LICENSE.md`)
 
 ```text

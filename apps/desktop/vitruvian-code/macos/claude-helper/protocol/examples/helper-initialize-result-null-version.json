@@ -22,7 +22,7 @@
     "_meta": {
       "vitruvian": {
         "claudeVersion": null,
-        "minClaudeVersionForMcpSecrets": "2.1.326"
+        "minClaudeVersionForMcpSecrets": "2.1.330"
       }
     }
   }

@@ -2,12 +2,12 @@
   "packages": [
     {
       "name": "@agentclientprotocol/sdk",
-      "version": "2.7.0",
+      "version": "2.8.0",
       "license": "Apache-2.0"
     },
     {
       "name": "@anthropic-ai/claude-agent-sdk",
-      "version": "0.3.326",
+      "version": "0.3.330",
       "license": "SEE LICENSE IN README.md"
     },
     {

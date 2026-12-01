@@ -169,7 +169,7 @@ _LIBRARY_CATALOG_VERSIONS = {
 # the root pnpm-workspace.yaml catalog entry; //apps/web/mini-party:
 # mirror_catalog_test fails if they drift.
 _MINI_PARTY_CATALOG_VERSIONS = {
-    "vitest": "^5.1.0",
+    "vitest": "^5.1.1",
 }
 
 def _mini_party_export_transforms():
