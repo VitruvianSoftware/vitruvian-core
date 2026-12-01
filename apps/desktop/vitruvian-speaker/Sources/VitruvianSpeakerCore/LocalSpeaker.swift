@@ -159,8 +159,11 @@ public final class LocalSpeaker: Sendable {
     /// about 2.5 to 3 words a second. Used to hold paused media.
     public static func estimatedSeconds(for text: String) -> Double {
         let words = AnnouncementTiming.spokenWords(in: text)
-        return max(1, Double(words) / 2.5)
+        return max(1, Double(words) / wordsPerSecond)
     }
+
+    /// How fast speech is taken to be, when nothing better is known.
+    public static let wordsPerSecond = 2.5
 
     /// The longest speech is allowed to take before it is given up on.
     public static func timeLimit(for text: String) -> Double {

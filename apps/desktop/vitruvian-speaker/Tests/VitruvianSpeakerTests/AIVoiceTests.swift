@@ -309,7 +309,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
 
         let json = try #require(JSONSerialization.jsonObject(
             with: Data(contentsOf: store.folder(saved.id).appendingPathComponent("voice.json"))) as? [String: Any])
-        #expect(Set(json.keys) == ["name", "transcript", "source", "description", "created"])
+        #expect(Set(json.keys) == ["name", "transcript", "source", "description", "created", "wordsPerSecond"])
+        #expect(json["wordsPerSecond"] as? Double == 0.5, "2 words in a 4 s clip")
         #expect(json["source"] as? String == "designed")
 
         #expect(try store.remove(saved.id))
@@ -361,16 +362,20 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
 // MARK: - Reference clips
 
 @Suite struct AIVoiceClipTests {
-    @Test func tooShortIsRefusedAndTooLongIsCut() throws {
+    @Test func tooShortAndTooLongAreRefusedNotCut() throws {
         #expect(throws: AIVoiceError.clipTooShort(2.5)) { try AIVoiceClip.keptSeconds(of: 2.5) }
         #expect(try AIVoiceClip.keptSeconds(of: 3) == 3)
         #expect(try AIVoiceClip.keptSeconds(of: 12) == 12)
-        #expect(try AIVoiceClip.keptSeconds(of: 45) == 20)
+        #expect(try AIVoiceClip.keptSeconds(of: 20) == 20)
+        // A clip cut to 20 s would be paired with the transcript of all of it.
+        #expect(throws: AIVoiceError.clipTooLong(45)) { try AIVoiceClip.keptSeconds(of: 45) }
+        #expect(throws: AIVoiceError.clipTooLong(20.5)) { try AIVoiceClip.keptSeconds(of: 20.5) }
+        #expect(AIVoiceError.clipTooLong(35).errorDescription?.contains("at most 20 seconds") == true)
     }
 
-    @Test func aLongStereoFileBecomesTwentySecondsOfMono24k() throws {
+    @Test func aTwentySecondStereoFileBecomesTwentySecondsOfMono24k() throws {
         let folder = try scratch()
-        let file = try toneFile(seconds: 25, in: folder)
+        let file = try toneFile(seconds: 20, in: folder)
         let wav = try AIVoiceClip.referenceWAV(from: file)
         let seconds = try #require(AIVoiceClip.duration(ofWAV: wav))
         #expect(abs(seconds - 20) < 0.05)
@@ -379,6 +384,12 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(Int(b[22]) | Int(b[23]) << 8 == 1)
         #expect(Int(b[24]) | Int(b[25]) << 8 | Int(b[26]) << 16 == 24_000)
         #expect(Int(b[34]) | Int(b[35]) << 8 == 16)
+    }
+
+    @Test func aLongerFileIsRefusedNotCut() throws {
+        let folder = try scratch()
+        let file = try toneFile(seconds: 25, in: folder)
+        #expect(throws: AIVoiceError.clipTooLong(25)) { try AIVoiceClip.referenceWAV(from: file) }
     }
 
     @Test func aShortClipIsKeptWhole() throws {
@@ -394,6 +405,36 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(throws: AIVoiceError.self) { try AIVoiceClip.referenceWAV(from: folder.appendingPathComponent("none.wav")) }
     }
 
+    /// A 35 s clone with its 80-word transcript used to be cut to 20 s and
+    /// saved with all 80 words: the clone model got audio and words that did
+    /// not match, and the voice read as 4.0 words a second instead of 2.3.
+    /// Now it is refused with a message, and nothing is saved.
+    @Test func cloningAClipOverTwentySecondsIsRefusedAndSavesNothing() throws {
+        let folder = try scratch()
+        let store = AIVoiceStore(root: folder.appendingPathComponent("ai-voices"))
+        let file = try toneFile(seconds: 35, in: folder)
+        let transcript = Array(repeating: "word", count: 80).joined(separator: " ")
+        let out = AIVoiceCommands.clone(name: "Long", file: file.path, transcript: transcript, store: store)
+        #expect(out.exitCode != 0)
+        #expect(out.stderr.joined().contains("at most 20 seconds"), "\(out.stderr)")
+        #expect(store.list().isEmpty)
+    }
+
+    /// The speed is worked out from what is saved, and kept in `voice.json`.
+    @Test func aClonedVoiceKeepsTheSpeedOfTheClipAndTranscriptThatWereSaved() throws {
+        let folder = try scratch()
+        let store = AIVoiceStore(root: folder.appendingPathComponent("ai-voices"))
+        let file = try toneFile(seconds: 12, in: folder)
+        let transcript = Array(repeating: "word", count: 30).joined(separator: " ")
+        let out = AIVoiceCommands.clone(name: "Tone", file: file.path, transcript: transcript, store: store)
+        #expect(out.exitCode == 0, "\(out.stderr)")
+        let entry = try #require(store.list().first)
+        #expect(abs((entry.wordsPerSecond ?? 0) - 2.5) < 0.01, "30 words in 12 s: \(String(describing: entry.wordsPerSecond))")
+        let json = try String(contentsOf: store.folder(entry.id).appendingPathComponent(AIVoiceStore.metadataFileName), encoding: .utf8)
+        #expect(json.contains("wordsPerSecond"), "\(json)")
+        #expect(abs(AIVoiceSpeed.wordsPerSecond(for: .saved(entry), store: store) - 2.5 * 0.85) < 0.01)
+    }
+
     @Test func cloningFromTheCommandLineSavesTheClip() throws {
         let folder = try scratch()
         let store = AIVoiceStore(root: folder.appendingPathComponent("ai-voices"))
@@ -402,6 +443,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(out.exitCode == 0)
         #expect(store.list().first?.source == .recorded)
         #expect(store.list().first?.transcript == "La la la.")
+        #expect(out.stdout.last == "Choose it in Settings, or: " + AIVoiceCommands.applyHint(voiceID: store.list()[0].id),
+                "the hint it prints is the one --apply is tested to accept")
         let short = AIVoiceCommands.clone(name: "Short", file: try toneFile(seconds: 1, in: folder).path, transcript: "x", store: store)
         #expect(short.exitCode != 0)
         #expect(store.list().count == 1)
@@ -474,9 +517,34 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     @Test func theCommandLineAllowsForTheAIVoicesTime() {
         var apple = config()
         apple.localEngine = .apple
-        let base = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: apple)
-        let ai = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: config())
+        let base = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: apple, aiVoices: noAIVoices)
+        let ai = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: config(), aiVoices: noAIVoices)
         #expect(ai > base + AIVoiceSpeaker.coldStartWait - 0.001)
+    }
+
+    /// A 50-word announcement in a slow saved voice (1.7 words a second, a
+    /// 2.0 words a second clip less the safety) gets a speech limit of about
+    /// 103 s, longer than the 75 s the Mac voice's estimate gives. The process
+    /// that runs it must be allowed that, not cut off 28 s short of it.
+    @Test func theCommandLineAllowsForASlowVoicesOwnTimeLimit() throws {
+        let folder = try scratch()
+        let store = AIVoiceStore(root: folder.appendingPathComponent("ai-voices"))
+        let clip = AIVoiceClip.wav(int16: [Int16](repeating: 0, count: 10 * AIVoiceAudio.sampleRate))
+        let slow = try store.save(name: "Fireside", transcript: Array(repeating: "slow", count: 20).joined(separator: " "),
+                                  source: .designed, wav: clip)
+        var ai = config()
+        ai.aiVoice = slow.id
+        var apple = ai
+        apple.localEngine = .apple
+        let text = Array(repeating: "word", count: 50).joined(separator: " ")
+        let base = VitruvianSpeakerCommandLine.announceTimeout(text, config: apple, aiVoices: noAIVoices)
+        let speechLimit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: 1.7)
+        #expect(speechLimit > LocalSpeaker.timeLimit(for: text) + 20, "the voice's limit is the longer: \(speechLimit)")
+        let timeout = VitruvianSpeakerCommandLine.announceTimeout(text, config: ai, aiVoices: store)
+        #expect(timeout >= base + AIVoiceSpeaker.coldStartWait + speechLimit - 0.001, "\(timeout) against \(base) and \(speechLimit)")
+        // Through the limit `--say` is given.
+        let limit = VitruvianSpeakerCommandLine.timeLimit(for: .say(text), settings: { ai }, aiVoices: store)
+        #expect((limit?.seconds ?? 0) >= base + AIVoiceSpeaker.coldStartWait + speechLimit - 0.001)
     }
 
     @Test func aVoiceThatIsNotReadyAsksForItAndThrowsWithoutWaitingForADownload() async throws {
@@ -532,7 +600,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         let player = FakePlayer()
         await #expect(throws: AIVoiceError.server("gone")) {
             try await AIVoiceSpeaker.play(chunks([Data(count: 9_600)], failing: AIVoiceError.server("gone")),
-                                          makePlayer: { player }, text: "x", started: { _ in }, log: { _ in })
+                                          makePlayer: { player }, text: "x", started: { _ in }, log: { _ in },
+                                          pacing: .fixedPrebuffer)
         }
         #expect(player.stopped)
     }
@@ -708,9 +777,9 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(VitruvianSpeakerCommandLine.parse(["--ai-voice-list"]) == .aiVoice(.success(.list)))
         // A flag's name inside `--say` text stays text.
         #expect(VitruvianSpeakerCommandLine.parse(["--say", "--ai-voice-list"]) == .say("--ai-voice-list"))
-        #expect(VitruvianSpeakerCommandLine.timeLimit(for: .aiVoice(.success(.list)), settings: { SpeakerConfig() }) == nil)
+        #expect(VitruvianSpeakerCommandLine.timeLimit(for: .aiVoice(.success(.list)), settings: { SpeakerConfig() }, aiVoices: noAIVoices) == nil)
         #expect(VitruvianSpeakerCommandLine.timeLimit(for: .aiVoice(.success(.design(name: "a", description: "b"))),
-                                                     settings: { SpeakerConfig() })?.seconds == 3600)
+                                                     settings: { SpeakerConfig() }, aiVoices: noAIVoices)?.seconds == 3600)
     }
 
     @Test func listingAndRemovingUseTheLibrary() throws {

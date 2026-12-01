@@ -1032,10 +1032,10 @@ private final class SlowGoogle: URLProtocol {
     @Test func aLoneSayHasTimeToWaitOutTheHold() {
         var config = SpeakerConfig()
         config.pauseMedia = false
-        let without = VitruvianSpeakerCommandLine.announceTimeout("hello there", config: config)
+        let without = VitruvianSpeakerCommandLine.announceTimeout("hello there", config: config, aiVoices: noAIVoices)
         config.pauseMedia = true
         config.pauseMediaExtraSeconds = 1
-        let with = VitruvianSpeakerCommandLine.announceTimeout("hello there", config: config)
+        let with = VitruvianSpeakerCommandLine.announceTimeout("hello there", config: config, aiVoices: noAIVoices)
         #expect(abs((with - without) - AnnouncementTiming.seconds(for: "hello there", extra: 1)) < 0.001)
     }
 }

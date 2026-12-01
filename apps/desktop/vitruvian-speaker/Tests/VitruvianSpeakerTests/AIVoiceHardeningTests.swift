@@ -292,6 +292,155 @@ private func announcerConfig() -> SpeakerConfig {
         #expect(fake.sleeps == 1, "it gave up after the first-audio wait alone")
     }
 
+    /// Through `speak`, with its first-audio and speech time limits on the
+    /// same clock: a 60 s announcement at half speed has its first word by
+    /// the 30 s cap (not given up on as having no audio, which only asks for
+    /// it to arrive), one pause when the cushion runs out, and is heard in
+    /// full before the speech time limit.
+    @Test func aLongAnnouncementAtHalfSpeedIsNotCutOffByTheTimeLimits() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+        defer { held.release() }
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        // Aiden measured at 3.04 words a second; the estimate is made 15% slower.
+        let spoken = text(takingSeconds: 60, at: 3.04)
+        let script = speechPieces(seconds: 60, at: 0.5)
+        let streamer = Streamer { timedStream(script, on: clock).base }
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+            streamer: streamer, makePlayer: { player }, clock: clock.clock, log: { _ in })
+        let limit = AIVoiceSpeed.timeLimit(for: spoken, wordsPerSecond: AIVoiceSpeed.wordsPerSecond(measured: 3.04))
+        try await speaker.speak(spoken, voiceID: "aiden") { _ in }
+        let first = try #require(player.pieces.first)
+        #expect(first.at > AIVoiceSpeaker.firstAudioTimeout, "it waited past the first-audio limit")
+        #expect(first.at <= 30 + 0.64, "but not past the cap on the first word")
+        #expect(try #require(player.endsAt) < limit, "and it was heard in full before the time limit (\(limit) s)")
+        #expect(player.gaps.count == 1, "with one pause: \(player.gaps)")
+        let pause = try #require(player.gaps.first)
+        // The estimate (70.6 s, for speech that takes 60 s) is made long on
+        // purpose, so the cushion is larger and the pause longer than the 36 s
+        // an exact estimate would give.
+        #expect(abs(pause - 48) < 2, "of about 48 s, 60 s in: \(pause) s")
+        #expect(player.bytes == script.count * 15_360)
+        #expect(!player.stopped)
+    }
+
+    /// 120 s of speech at half speed takes 240 s to make, and `speak` allows
+    /// 280 s. The first word is at the 30 s cap, the audio runs dry about
+    /// 60 s in, and the cut for the time limit falls at 280 - (120 + 5) = 155 s
+    /// (the speech, and 5 s over), by which what is held is enough for the
+    /// rest, so it plays through to about 246 s. With a reserve of 1.25 times the speech the cut
+    /// fell at 127 s, before that cushion was ready, and every piece after it
+    /// played as it landed: 73 gaps and 89 s of silence. One pause is about
+    /// 95 s long; no pause, with the start capped, is not possible.
+    @Test func aVeryLongAnnouncementAtHalfSpeedPausesOnceAndIsNotCutOff() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+        defer { held.release() }
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let spoken = text(takingSeconds: 120, at: 3.04)
+        let script = speechPieces(seconds: 120, at: 0.5)
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+            streamer: Streamer { timedStream(script, on: clock).base }, makePlayer: { player },
+            clock: clock.clock, log: { _ in })
+        let limit = AIVoiceSpeed.timeLimit(for: spoken, wordsPerSecond: AIVoiceSpeed.wordsPerSecond(measured: 3.04))
+        #expect(limit == 280)
+        try await speaker.speak(spoken, voiceID: "aiden") { _ in }
+        let first = try #require(player.pieces.first)
+        #expect(first.at <= 30 + 0.64)
+        #expect(player.gaps.count == 1, "\(player.gaps.count) pauses, \(player.gaps.reduce(0, +)) s of silence: \(player.gaps.prefix(5))")
+        let pause = try #require(player.gaps.first)
+        #expect(abs(pause - 104) < 3, "the pause is \(pause) s")
+        let ends = try #require(player.endsAt)
+        #expect(ends < limit - 15, "it ends at \(ends) s, with room before the \(limit) s limit")
+        #expect(player.bytes == script.count * 15_360)
+        #expect(!player.stopped)
+    }
+
+    /// The same cut, through `speak`, which is what hands `play` the time
+    /// limit. A one-word text (estimated at 1 s, so a limit of 18 s) whose
+    /// speech turns out much longer, arriving at a fifth of real time: the
+    /// more has arrived, the less time is left to hear it in, so playback
+    /// is due at 11.2 s, when the seventh piece lands. With no limit passed
+    /// it would wait for the hold limit and start at 17.6 s.
+    @Test func speakPassesTheTimeLimitSoTheCutBinds() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+        defer { held.release() }
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let script = speechPieces(20, every: 1.6)
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+            streamer: Streamer { timedStream(script, on: clock).base }, makePlayer: { player },
+            clock: clock.clock, log: { _ in })
+        // The speech time limit ends this one; how it ends is not the point.
+        _ = try? await speaker.speak("x", voiceID: "aiden") { _ in }
+        #expect(LocalSpeaker.timeLimit(for: "x") == 18)
+        let first = try #require(player.pieces.first)
+        #expect(first.at <= 11.2 + 0.01, "started at \(first.at) s")
+        #expect(first.at > 9, "and not at once: it did hold the audio back")
+    }
+
+    /// A voice told to speak slowly ("Fireside"): its reference clip has 20
+    /// words in 10 s, 2.0 words a second, so 60 s of its speech is 120 words,
+    /// which the Mac voice's 2.5 words a second would call 48 s and the
+    /// voice's own speed, less the 15% safety, calls 70.6 s. On a 60 s text
+    /// at half speed that is the difference between one pause and a stutter.
+    @Test func aSlowSavedVoiceOnALongTextAtHalfSpeedPausesAtMostOnce() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.clone])
+        defer { held.release() }
+        let store = AIVoiceStore(root: root.appendingPathComponent("ai-voices"))
+        let transcript = Array(repeating: "slow", count: 20).joined(separator: " ")
+        let reference = AIVoiceClip.wav(int16: [Int16](repeating: 0, count: 10 * AIVoiceAudio.sampleRate))
+        let voice = try store.save(name: "Fireside", transcript: transcript, source: .designed, wav: reference)
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let script = speechPieces(seconds: 60, at: 0.5)
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: store, streamer: Streamer { timedStream(script, on: clock).base },
+            makePlayer: { player }, clock: clock.clock, log: { _ in })
+        let spoken = text(takingSeconds: 60, at: 2.0)
+        try await speaker.speak(spoken, voiceID: voice.id) { _ in }
+        #expect(player.gaps.count <= 1, "\(player.gaps.count) pauses, \(player.gaps.reduce(0, +)) s of silence")
+        #expect(player.bytes == script.count * 15_360)
+        let first = try #require(player.pieces.first)
+        #expect(first.at <= 30 + 0.64)
+        #expect(try #require(player.endsAt) < 3 * 70.6 + 15, "heard in full before the voice's own time limit")
+    }
+
+    /// Serena speaks 2.54 words a second, near the Mac voice's 2.5. A voice
+    /// 10% slower than measured (and, at the edge of the safe range, 15%
+    /// slower) on long texts at half speed has one pause at most, not the
+    /// stutter an estimate that is only a few percent long gave. (At 120 s,
+    /// 20% slower would take longer than the 280 s allowed, whatever is
+    /// estimated.)
+    @Test func aVoiceTenPercentSlowerThanMeasuredStillPausesAtMostOnce() async throws {
+        for (seconds, factor) in [(60.0, 0.9), (60.0, 0.85), (120.0, 0.9)] {
+            let root = try scratch()
+            let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+            defer { held.release() }
+            let clock = TickClock()
+            let player = TimedPlayer(clock: clock)
+            // Text that is `seconds` at Serena's measured speed; spoken `factor` times as fast.
+            let spoken = text(takingSeconds: seconds, at: 2.54)
+            let script = speechPieces(seconds: seconds / factor, at: 0.5)
+            let speaker = AIVoiceSpeaker(
+                runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                streamer: Streamer { timedStream(script, on: clock).base }, makePlayer: { player },
+                clock: clock.clock, log: { _ in })
+            let label = "\(seconds) s at \(factor) of Serena's speed"
+            try await speaker.speak(spoken, voiceID: "serena") { _ in }
+            #expect(player.gaps.count <= 1, "\(label): \(player.gaps.count) pauses, \(player.gaps.reduce(0, +)) s of silence")
+            #expect(player.bytes == script.count * 15_360, "\(label)")
+            #expect(!player.stopped, "\(label)")
+        }
+    }
+
     @Test func aFailureAfterAudioWasHeardIsAnInterruption() async throws {
         let root = try scratch()
         let (runtime, held) = try liveRuntime(root, loaded: [.stock])
@@ -304,25 +453,29 @@ private func announcerConfig() -> SpeakerConfig {
                     c.yield(Data(count: 9_600))
                     c.finish(throwing: AIVoiceError.server("gone"))
                 }
-            }, makePlayer: { player }, log: { _ in })
+            }, makePlayer: { player }, pacing: .fixedPrebuffer, log: { _ in })
         await #expect(throws: AIVoiceError.interrupted("The AI voice server failed: gone")) {
             try await speaker.speak("Hello there.", voiceID: "aiden") { _ in }
         }
         #expect(player.stopped)
     }
 
-    @Test func playbackWaitsForAShortPrebuffer() async throws {
+    /// The fixed wait (no measuring of the server's speed): the first piece
+    /// is played only once 0.15 s are held, and the rest follow as they come.
+    @Test func withoutMeasuringPlaybackWaitsForTheShortPrebuffer() async throws {
         let player = Player()
         let started = EventLog()
         try await AIVoiceSpeaker.play(
             AIVoiceAudioStream(AsyncThrowingStream { c in
                 for _ in 0..<4 { c.yield(Data(count: 4_800)) }
                 c.finish()
-            }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in })
-        #expect(player.pieces.first?.count ?? 0 >= AIVoiceSpeaker.prebufferBytes, "the first piece holds the prebuffer")
-        #expect(player.pieces.reduce(0) { $0 + $1.count } == 19_200)
+            }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in },
+            pacing: .fixedPrebuffer)
+        #expect(player.pieces.map(\.count) == [9_600, 4_800, 4_800],
+                "the first 4,800 bytes are under the 7,200 prebuffer, so they waited for the second")
         #expect(started.events == ["started"])
         #expect(AIVoiceSpeaker.prebufferBytes == 7_200, "0.15 s of 24 kHz 16-bit mono")
+        #expect(AIVoicePacing.fixedPrebuffer.prebuffer == AIVoiceAudio.seconds(ofPCMBytes: AIVoiceSpeaker.prebufferBytes))
     }
 
     @Test func theAnnouncerDoesNotReplayAnInterruptedAnnouncement() async {
@@ -356,7 +509,12 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
     private var _methods: [String] = []
     private var _claims: [[AIVoiceModel]] = []
     let layout: AIVoiceLayout?
-    init(layout: AIVoiceLayout? = nil) { self.layout = layout }
+    /// Seconds of audio in the sample it answers with.
+    let sampleSeconds: Int
+    init(layout: AIVoiceLayout? = nil, sampleSeconds: Int = 5) {
+        self.layout = layout
+        self.sampleSeconds = sampleSeconds
+    }
     var methods: [String] { lock.withLock { _methods } }
     var claims: [[AIVoiceModel]] { lock.withLock { _claims } }
     func send(_ request: URLRequest) async throws -> (Data, Int) {
@@ -365,7 +523,7 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
             _methods.append(request.httpMethod ?? "GET")
             _claims.append(live)
         }
-        return (AIVoiceClip.wav(int16: Array(repeating: 500, count: 24_000 * 5)), 200)
+        return (AIVoiceClip.wav(int16: Array(repeating: 500, count: 24_000 * sampleSeconds)), 200)
     }
 }
 
@@ -386,6 +544,27 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(server.methods == ["POST"])
         #expect(try String(contentsOf: runtime.layout.wantedModelFile, encoding: .utf8) == AIVoiceModel.clone.id)
         #expect(store.list().count == 1)
+        #expect(out.stdout.last == "Choose it in Settings, or: " + AIVoiceCommands.applyHint(voiceID: store.list()[0].id),
+                "the hint it prints is the one --apply is tested to accept")
+    }
+
+    /// A description that asks for very slow speech can make the fixed
+    /// reference sentence run past 20 s. Nobody gave a clip, so the message
+    /// is about the design, not "give a clip of up to 20 seconds"; and
+    /// nothing is saved.
+    @Test func aDesignedSampleOverTwentySecondsSaysSoInTermsOfTheDesign() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root.appendingPathComponent("rt"), loaded: [.design])
+        defer { held.release() }
+        let store = AIVoiceStore(root: root.appendingPathComponent("ai-voices"))
+        let out = await AIVoiceCommands.design(name: "Fireside", description: "speaks very, very slowly", runtime: runtime,
+                                               store: store, http: DesignServer(sampleSeconds: 25), progress: { _ in })
+        #expect(out.exitCode != 0)
+        let message = out.stderr.joined(separator: "\n")
+        #expect(message.contains("designed voice's sample came out 25.0 seconds long"), "\(message)")
+        #expect(message.contains("different description"), "\(message)")
+        #expect(!message.contains("Give a clip"), "it must not ask for a clip: \(message)")
+        #expect(store.list().isEmpty)
     }
 
     /// The design holds its claim on the design model while the clip is
