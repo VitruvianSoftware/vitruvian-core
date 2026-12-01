@@ -28,7 +28,7 @@ CARGO_PKG_VERSION and both apps' crash-report release names all come from it.
 files disagree.
 """
 
-VITRUVIAN_WAND_VERSION = "0.1.3"  # x-release-please-version
+VITRUVIAN_WAND_VERSION = "0.1.4"  # x-release-please-version
 
 def _version_code(version):
     parts = version.split(".")
