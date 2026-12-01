@@ -273,4 +273,43 @@ final class CallsAndContactsViewTests: XCTestCase {
         XCTAssertTrue(add.accessibilityPerformPress?() ?? false)
         XCTAssertEqual(opened, [file])
     }
+
+    // MARK: - The draft says what it shares
+
+    func testTheDraftChipOfAContactSaysWhatWillBeShared() async throws {
+        let file = try vcardFile()
+        ContactCardCache.shared.removeAllForTesting()
+        let attachment = ComposerAttachment(url: file, size: 80)
+        let (window, host) = hosted(PendingAttachmentChip(attachment: attachment, remove: {}),
+                                    size: NSSize(width: 360, height: 90))
+        defer { window.contentView = nil }
+        var line: String?
+        for _ in 0 ..< 100 where line == nil {
+            pump(host, for: 0.02)
+            try await Task.sleep(for: .milliseconds(50))
+            if let node = identified("composer.contactSummary", in: host) {
+                // SwiftUI's text may be offered as its label, value, title or description: whichever holds the words.
+                line = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"].lazy.compactMap { key in
+                    (node as? NSObject)?.value(forKey: key) as? String
+                }.first { !$0.isEmpty }
+            }
+        }
+        XCTAssertEqual(line, "Shares Ana Example: 1 phone number")
+    }
+
+    func testTheDraftChipOfAnyOtherFileSaysNothingExtra() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("courier-chip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: file)
+        let (window, host) = hosted(PendingAttachmentChip(attachment: ComposerAttachment(url: file, size: 5), remove: {}),
+                                    size: NSSize(width: 360, height: 90))
+        defer { window.contentView = nil }
+        for _ in 0 ..< 10 {
+            pump(host, for: 0.02)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(identified("composer.contactSummary", in: host))
+    }
 }

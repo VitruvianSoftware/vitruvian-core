@@ -11,12 +11,43 @@ public struct ContactCard: Equatable, Sendable {
     public var organization: String
     public var phones: [String]
     public var emails: [String]
+    /// How many postal addresses the card holds.
+    public var addressCount: Int
+    /// The card has a birthday.
+    public var hasBirthday: Bool
+    /// The card has a picture.
+    public var hasPhoto: Bool
 
-    public init(name: String, organization: String = "", phones: [String] = [], emails: [String] = []) {
+    public init(name: String, organization: String = "", phones: [String] = [], emails: [String] = [],
+                addressCount: Int = 0, hasBirthday: Bool = false, hasPhoto: Bool = false) {
         self.name = name
         self.organization = organization
         self.phones = phones
         self.emails = emails
+        self.addressCount = addressCount
+        self.hasBirthday = hasBirthday
+        self.hasPhoto = hasPhoto
+    }
+
+    /// What sending this card shares, for the draft's chip: the name, then each kind of detail it holds ("2 phone
+    /// numbers", "1 email", "photo"...). Only what the file really holds is listed, so the person sees what goes out.
+    public var shareLine: String {
+        var parts: [String] = []
+        if !phones.isEmpty {
+            parts.append(phones.count == 1 ? String(localized: "1 phone number")
+                : String(localized: "\(phones.count) phone numbers"))
+        }
+        if !emails.isEmpty {
+            parts.append(emails.count == 1 ? String(localized: "1 email") : String(localized: "\(emails.count) emails"))
+        }
+        if addressCount > 0 {
+            parts.append(addressCount == 1 ? String(localized: "1 address") : String(localized: "\(addressCount) addresses"))
+        }
+        if hasBirthday { parts.append(String(localized: "birthday")) }
+        if hasPhoto { parts.append(String(localized: "photo")) }
+        let who = name.isEmpty ? String(localized: "Contact") : name
+        if parts.isEmpty { return String(localized: "Shares \(who): name only") }
+        return String(localized: "Shares \(who): \(parts.joined(separator: ", "))")
     }
 
     /// Whether a file is a vCard: by its type, or its extension when the network gave no useful type.
@@ -37,17 +68,28 @@ public struct ContactCard: Equatable, Sendable {
             name: name.isEmpty ? org : name,
             organization: name.isEmpty ? "" : org,
             phones: contact.phoneNumbers.map { $0.value.stringValue },
-            emails: contact.emailAddresses.map { $0.value as String })
+            emails: contact.emailAddresses.map { $0.value as String },
+            addressCount: contact.postalAddresses.count,
+            hasBirthday: contact.birthday != nil,
+            hasPhoto: contact.imageData != nil)
         return card.name.isEmpty && card.phones.isEmpty && card.emails.isEmpty ? nil : card
     }
 
-    /// The vCard at `path`, when it is a small file that reads as one (a contact card is a few kilobytes: anything
-    /// big is not read).
+    /// The vCard at `path`, when it is a small regular file that reads as one (a contact card is a few kilobytes:
+    /// anything big is not read). The file is opened once and everything is judged on that open file: a symlink is
+    /// refused (`O_NOFOLLOW`), so is anything that isn't a regular file (a pipe or a device, which `O_NONBLOCK` keeps
+    /// from holding the open), and the size limit is enforced on the handle and on what is read from it, so a file that
+    /// is swapped or grows between a check and the read can't get past it.
     public static func read(atPath path: String) -> ContactCard? {
-        guard !path.isEmpty,
-              let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue,
-              size > 0, size <= maxFileBytes,
-              let data = FileManager.default.contents(atPath: path) else { return nil }
+        guard !path.isEmpty else { return nil }
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size > 0, info.st_size <= off_t(maxFileBytes) else { return nil }
+        guard let data = try? handle.read(upToCount: maxFileBytes + 1), !data.isEmpty, data.count <= maxFileBytes
+        else { return nil }
         return parse(data)
     }
 
@@ -108,10 +150,21 @@ public struct ContactCard: Equatable, Sendable {
     /// and the launch sweep removes what is left from a session that ended first.
     public static func writeVCard(for contact: CNContact, under directory: URL = PhotoEditScratch.defaultDirectory) throws -> URL {
         let data = try vCardData(for: contact)
+        let fileManager = FileManager.default
+        // A card holds a person's numbers and addresses: only this user may open the folders and the file. The
+        // creation modes are set at creation, not changed after, so the file is never readable by others, even briefly.
+        if !fileManager.fileExists(atPath: directory.path) {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o700])
+        }
         let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: false,
+                                        attributes: [.posixPermissions: 0o700])
         let url = folder.appendingPathComponent(fileName(for: contact))
-        try data.write(to: url, options: .atomic)
+        guard fileManager.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            try? fileManager.removeItem(at: folder)
+            throw CocoaError(.fileWriteUnknown)
+        }
         return url
     }
 }

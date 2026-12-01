@@ -285,4 +285,90 @@ final class ContactCardTests: XCTestCase {
         XCTAssertTrue(back.phones.isEmpty, "a name never becomes a phone number")
         XCTAssertEqual(back.emails, ["ana@example.com"])
     }
+
+    // MARK: - Hardening: who can read the file, and what is read
+
+    private func mode(_ url: URL) throws -> Int {
+        try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber).intValue
+    }
+
+    func testTheVCardAndItsFoldersAreForThisUserOnly() throws {
+        let base = try temporaryDirectory()
+        let root = base.appendingPathComponent("not-yet-made") // made by the write, not by the test
+        let contact = CNMutableContact()
+        contact.givenName = "Ana"
+        let url = try ContactCard.writeVCard(for: contact, under: root)
+        XCTAssertEqual(try mode(url), 0o600, "the card: read and write for this user only")
+        XCTAssertEqual(try mode(url.deletingLastPathComponent()), 0o700, "its folder")
+        XCTAssertEqual(try mode(root), 0o700, "and the folder made for it")
+        // A second card goes in the existing root, and is as private.
+        let second = try ContactCard.writeVCard(for: contact, under: root)
+        XCTAssertEqual(try mode(second), 0o600)
+        XCTAssertEqual(try mode(second.deletingLastPathComponent()), 0o700)
+    }
+
+    func testASymlinkIsNeverFollowedAndOnlyARegularFileIsRead() throws {
+        let directory = try temporaryDirectory()
+        let real = directory.appendingPathComponent("Ana.vcf")
+        try Data(vcf.utf8).write(to: real)
+        XCTAssertEqual(ContactCard.read(atPath: real.path)?.name, "Ana Example", "the file itself reads")
+
+        let link = directory.appendingPathComponent("Link.vcf")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        XCTAssertNil(ContactCard.read(atPath: link.path), "a symlink to a card is not followed")
+        let dangling = directory.appendingPathComponent("Dangling.vcf")
+        try FileManager.default.createSymbolicLink(atPath: dangling.path, withDestinationPath: "/nonexistent/x.vcf")
+        XCTAssertNil(ContactCard.read(atPath: dangling.path))
+
+        // A pipe is no card, and opening it must not hang waiting for a writer.
+        let pipe = directory.appendingPathComponent("Pipe.vcf")
+        XCTAssertEqual(mkfifo(pipe.path, 0o600), 0)
+        let finished = expectation(description: "a pipe is refused, not waited on")
+        DispatchQueue.global().async {
+            XCTAssertNil(ContactCard.read(atPath: pipe.path))
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 5)
+    }
+
+    func testTheSizeLimitIsEnforcedOnTheOpenedFile() throws {
+        let directory = try temporaryDirectory()
+        let exact = directory.appendingPathComponent("Exact.vcf")
+        // A card followed by blank lines up to exactly the limit still reads; one byte more does not.
+        var data = Data("BEGIN:VCARD\nVERSION:3.0\nFN:Ana Example\nEND:VCARD\n".utf8)
+        data.append(contentsOf: [UInt8](repeating: 0x0A, count: ContactCard.maxFileBytes - data.count))
+        try data.write(to: exact)
+        XCTAssertEqual(try XCTUnwrap(FileManager.default.attributesOfItem(atPath: exact.path)[.size] as? NSNumber).intValue,
+                       ContactCard.maxFileBytes)
+        XCTAssertNotNil(ContactCard.read(atPath: exact.path), "exactly the limit reads")
+        let over = directory.appendingPathComponent("Over.vcf")
+        try (data + Data([0x0A])).write(to: over)
+        XCTAssertNil(ContactCard.read(atPath: over.path), "one byte over is refused")
+    }
+
+    // MARK: - What the draft says it shares
+
+    func testTheShareLineSaysWhatTheFileHolds() throws {
+        let photo = TestImages.jpeg(width: 8, height: 8).base64EncodedString()
+        let full = """
+            BEGIN:VCARD
+            VERSION:3.0
+            FN:Ana Example
+            TEL:+15550100101
+            TEL:+15550100102
+            EMAIL:ana@example.com
+            ADR:;;1 Main St;Town;;12345;USA
+            BDAY:1990-04-05
+            PHOTO;ENCODING=b;TYPE=JPEG:\(photo)
+            END:VCARD
+            """
+        let card = try XCTUnwrap(ContactCard.parse(Data(full.utf8)))
+        XCTAssertEqual(card.shareLine, "Shares Ana Example: 2 phone numbers, 1 email, 1 address, birthday, photo")
+
+        let some = try XCTUnwrap(ContactCard.parse(Data(vcf.utf8)))
+        XCTAssertEqual(some.shareLine, "Shares Ana Example: 2 phone numbers, 1 email", "no photo is not claimed")
+
+        let bare = try XCTUnwrap(ContactCard.parse(Data("BEGIN:VCARD\nVERSION:3.0\nFN:Bo\nEND:VCARD".utf8)))
+        XCTAssertEqual(bare.shareLine, "Shares Bo: name only")
+    }
 }
