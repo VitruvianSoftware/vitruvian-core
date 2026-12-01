@@ -25,6 +25,12 @@
 //! The Kotlin toolchain lives in its own package (`tools/toolchains/kotlin`)
 //! so the presubmit planner can scope a change to it, and that package is
 //! registered only once it holds a toolchain, which is the step this guards.
+//!
+//! "Declares" is read generously, from the BUILD file and every repository
+//! .bzl file it loads: any identifier in code that contains `toolchain`
+//! (an alias or a plural included), or any loaded symbol named so. What it
+//! cannot see is a macro from another repository whose name does not
+//! mention `toolchain`; its body is not in this repository to read.
 
 use std::fs;
 use std::path::Path;
@@ -85,28 +91,134 @@ fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// Whether a BUILD file calls a rule or macro whose name ends in `toolchain`
-/// (`toolchain`, `define_kt_toolchain`, `cc_toolchain`, ...). Names in
-/// comments, docstrings and `load()` strings do not count.
-pub fn declares_toolchain(build: &str) -> bool {
-    let (code, _) = lex(build);
+/// The identifiers in lexed code.
+fn identifiers(code: &str) -> Vec<&str> {
     let b = code.as_bytes();
-    let needle = b"toolchain";
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if is_ident(b[i]) {
+            let start = i;
+            while i < b.len() && is_ident(b[i]) {
+                i += 1;
+            }
+            out.push(&code[start..i]);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The literal indices inside each call to `name(...)` in lexed code.
+fn call_literals(code: &str, name: &str) -> Vec<Vec<usize>> {
+    let open = format!("{name}(");
+    let mut out = Vec::new();
     let mut pos = 0;
-    while let Some(off) = code[pos..].find("toolchain") {
-        let at = pos + off;
-        let after = at + needle.len();
-        pos = after;
-        if after < b.len() && is_ident(b[after]) {
+    while let Some(off) = code[pos..].find(&open) {
+        let start = pos + off;
+        pos = start + open.len();
+        if start > 0 && is_ident(code.as_bytes()[start - 1]) {
             continue;
         }
-        let mut j = after;
-        while j < b.len() && (b[j] == b' ' || b[j] == b'\t') {
-            j += 1;
+        let mut depth = 1;
+        let mut end = code.len();
+        for (k, ch) in code[pos..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = pos + k;
+                        break;
+                    }
+                }
+                _ => {}
+            }
         }
-        if j < b.len() && b[j] == b'(' {
+        let idx = code[pos..end]
+            .split('"')
+            .filter_map(|part| part.parse::<usize>().ok())
+            .collect();
+        out.push(idx);
+        pos = end;
+    }
+    out
+}
+
+/// What one BUILD or .bzl file says about toolchains: whether it mentions
+/// one itself, and the repository .bzl files it loads (as repo paths).
+struct FileScan {
+    mentions: bool,
+    loads: Vec<String>,
+}
+
+/// A `load()` label as a path in this repository, or None for another
+/// repository's file. `pkg` is the package of the file doing the loading.
+fn load_path(label: &str, pkg: &str) -> Option<String> {
+    let l = label.strip_prefix('@').unwrap_or(label);
+    if let Some(rest) = l.strip_prefix(':') {
+        return Some(format!("{pkg}/{rest}"));
+    }
+    let rest = l.strip_prefix("//")?;
+    let (p, f) = rest.split_once(':')?;
+    Some(if p.is_empty() {
+        f.to_string()
+    } else {
+        format!("{p}/{f}")
+    })
+}
+
+/// A file mentions a toolchain when its code (not its comments or strings)
+/// names an identifier containing `toolchain` (`toolchain`,
+/// `define_kt_toolchain`, an alias's target, a plural), or when it loads a
+/// symbol whose name contains it (`mk = "define_kt_toolchain"`). Only
+/// `toolchain_type` is left out: it declares no toolchain. This is meant to
+/// over-match: a false hit asks for a harmless registration, a miss leaves a
+/// toolchain silently unused.
+fn scan_file(text: &str, pkg: &str) -> FileScan {
+    let (code, lits) = lex(text);
+    let mut mentions = identifiers(&code)
+        .iter()
+        .any(|id| id.contains("toolchain") && *id != "toolchain_type");
+    let mut loads = Vec::new();
+    for call in call_literals(&code, "load") {
+        let mut it = call.iter().filter_map(|i| lits.get(*i));
+        let Some(file) = it.next() else { continue };
+        if it.any(|sym| sym.contains("toolchain") && sym != "toolchain_type") {
+            mentions = true;
+        }
+        if let Some(path) = load_path(file, pkg) {
+            loads.push(path);
+        }
+    }
+    FileScan { mentions, loads }
+}
+
+/// Whether package `pkg`'s BUILD file declares, or may declare, a toolchain:
+/// it mentions one, or a repository .bzl file it loads does, directly or
+/// through further loads. A loaded file that cannot be read counts.
+fn may_declare(pkg: &str, build: &str, read_bzl: &dyn Fn(&str) -> Option<String>) -> bool {
+    let first = scan_file(build, pkg);
+    if first.mentions {
+        return true;
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut todo = first.loads;
+    while let Some(path) = todo.pop() {
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path.clone());
+        let Some(text) = read_bzl(&path) else {
+            return true;
+        };
+        let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        let f = scan_file(&text, dir);
+        if f.mentions {
             return true;
         }
+        todo.extend(f.loads);
     }
     false
 }
@@ -114,44 +226,11 @@ pub fn declares_toolchain(build: &str) -> bool {
 /// The labels listed in every `register_toolchains(...)` call.
 pub fn registered_patterns(module: &str) -> Vec<String> {
     let (code, lits) = lex(module);
-    let mut out = Vec::new();
-    let mut pos = 0;
-    while let Some(off) = code[pos..].find("register_toolchains(") {
-        let start = pos + off;
-        if start > 0 && is_ident(code.as_bytes()[start - 1]) {
-            pos = start + 1;
-            continue;
-        }
-        let body_start = start + "register_toolchains(".len();
-        let mut depth = 1;
-        let mut end = code.len();
-        for (k, ch) in code[body_start..].char_indices() {
-            match ch {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = body_start + k;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let body = &code[body_start..end];
-        for part in body.split('"') {
-            if let Ok(idx) = part.parse::<usize>() {
-                if let Some(l) = lits.get(idx) {
-                    out.push(l.clone());
-                }
-            }
-        }
-        pos = end.min(code.len());
-        if pos == start {
-            break;
-        }
-    }
-    out
+    call_literals(&code, "register_toolchains")
+        .into_iter()
+        .flatten()
+        .filter_map(|i| lits.get(i).cloned())
+        .collect()
 }
 
 /// Whether a registered pattern covers every toolchain in package `pkg`.
@@ -170,13 +249,18 @@ fn covers(pattern: &str, pkg: &str) -> bool {
     false
 }
 
-/// The packages (as `tools/toolchains/...`) that declare a toolchain but
-/// that no `register_toolchains` pattern in `module` covers.
-pub fn problems(module: &str, packages: &[(String, String)]) -> Vec<String> {
+/// The packages (as `tools/toolchains/...`) that declare, or may declare, a
+/// toolchain but that no `register_toolchains` pattern in `module` covers.
+/// `read_bzl` reads a repository .bzl file by its repo path.
+pub fn problems(
+    module: &str,
+    packages: &[(String, String)],
+    read_bzl: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
     let patterns = registered_patterns(module);
     packages
         .iter()
-        .filter(|(_, build)| declares_toolchain(build))
+        .filter(|(pkg, build)| may_declare(pkg, build, read_bzl))
         .filter(|(pkg, _)| !patterns.iter().any(|p| covers(p, pkg)))
         .map(|(pkg, _)| pkg.clone())
         .collect()
@@ -250,16 +334,18 @@ pub fn check_toolchain_registration(ctx: &Context) {
             return;
         }
     };
-    let bad = problems(&module, &packages);
+    let root = ctx.root.clone();
+    let read_bzl = move |path: &str| fs::read_to_string(format!("{root}/{path}")).ok();
+    let bad = problems(&module, &packages, &read_bzl);
     if bad.is_empty() {
         let declaring = packages
             .iter()
-            .filter(|(_, b)| declares_toolchain(b))
+            .filter(|(p, b)| may_declare(p, b, &read_bzl))
             .count();
         ctx.emit_ok(
             GROUP,
             TOOLCHAINS,
-            &format!("{declaring} package(s) declare a toolchain"),
+            &format!("{declaring} package(s) may declare a toolchain"),
             "every one registered",
             "every toolchain package under tools/toolchains is in register_toolchains",
         );
@@ -269,7 +355,7 @@ pub fn check_toolchain_registration(ctx: &Context) {
         ctx.emit_fail(
             GROUP,
             &format!("{pkg}/BUILD"),
-            "declares a toolchain, not registered",
+            "may declare a toolchain, not registered",
             &format!("\"//{pkg}:all\" in register_toolchains"),
             "an unregistered toolchain is silently unused: the rule set's own default applies instead",
             &format!("add \"//{pkg}:all\" to register_toolchains in MODULE.bazel"),
@@ -290,15 +376,21 @@ mod tests {
     const KOTLIN_DOC: &str = "\"\"\"The Kotlin toolchain.\n\nPut define_kt_toolchain here; MODULE.bazel lists it in register_toolchains.\n\"\"\"\n";
     const KOTLIN_TC: &str = "load(\"@rules_kotlin//kotlin:core.bzl\", \"define_kt_toolchain\")\n\ndefine_kt_toolchain(\n    name = \"kotlin_toolchain\",\n    jvm_target = \"11\",\n)\n";
 
+    fn mentions(text: &str) -> bool {
+        scan_file(text, "tools/toolchains/kotlin").mentions
+    }
+
     #[test]
-    fn a_docstring_or_load_is_not_a_declaration() {
-        assert!(!declares_toolchain(KOTLIN_DOC));
-        assert!(!declares_toolchain(
-            "load(\"@rules_kotlin//kotlin:core.bzl\", \"define_kt_toolchain\")\n# define_kt_toolchain(name = \"x\")\n"
+    fn a_docstring_or_comment_is_not_a_declaration() {
+        assert!(!mentions(KOTLIN_DOC));
+        assert!(!mentions("# define_kt_toolchain(name = \"x\")\n"));
+        assert!(mentions(KOTLIN_TC));
+        assert!(mentions("toolchain (\n    name = \"t\",\n)\n"));
+        assert!(!mentions("toolchain_type(name = \"t\")\n"));
+        // Loading a toolchain macro is enough: it is there to be called.
+        assert!(mentions(
+            "load(\"@rules_kotlin//kotlin:core.bzl\", \"define_kt_toolchain\")\n"
         ));
-        assert!(declares_toolchain(KOTLIN_TC));
-        assert!(declares_toolchain("toolchain (\n    name = \"t\",\n)\n"));
-        assert!(!declares_toolchain("toolchain_type(name = \"t\")\n"));
     }
 
     #[test]
@@ -311,13 +403,22 @@ mod tests {
                 &format!("{KOTLIN_DOC}{KOTLIN_TC}"),
             ),
         ]);
-        assert_eq!(problems(module, &p), vec!["tools/toolchains/kotlin"]);
+        assert_eq!(
+            problems(module, &p, &no_bzl),
+            vec!["tools/toolchains/kotlin"]
+        );
         // Mentioned only in a comment is not registered.
         let module = "register_toolchains(\n    \"//tools/toolchains:all\",\n    # \"//tools/toolchains/kotlin:all\",\n)\n";
-        assert_eq!(problems(module, &p), vec!["tools/toolchains/kotlin"]);
+        assert_eq!(
+            problems(module, &p, &no_bzl),
+            vec!["tools/toolchains/kotlin"]
+        );
         // Named outside register_toolchains is not registered either.
         let module = "register_toolchains(\"//tools/toolchains:all\")\nx = \"//tools/toolchains/kotlin:all\"\n";
-        assert_eq!(problems(module, &p), vec!["tools/toolchains/kotlin"]);
+        assert_eq!(
+            problems(module, &p, &no_bzl),
+            vec!["tools/toolchains/kotlin"]
+        );
     }
 
     #[test]
@@ -336,17 +437,66 @@ mod tests {
             "register_toolchains(\"//tools/toolchains/kotlin:*\")\n",
             "register_toolchains(\"@//tools/toolchains/kotlin:all\")\n",
         ] {
-            assert!(problems(module, &p).is_empty(), "{module}");
+            assert!(problems(module, &p, &no_bzl).is_empty(), "{module}");
         }
         // A package that declares nothing needs no registration.
         let empty = pkgs(&[("tools/toolchains/kotlin", KOTLIN_DOC)]);
-        assert!(problems("", &empty).is_empty());
+        assert!(problems("", &empty, &no_bzl).is_empty());
+    }
+
+    fn no_bzl(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn an_alias_a_renamed_load_or_a_plural_still_counts() {
+        for build in [
+            // An alias of a toolchain macro, with no load naming it here.
+            "_mk = define_kt_toolchain\n_mk(name = \"k\")\n",
+            "load(\"@rules_kotlin//kotlin:core.bzl\", mk = \"define_kt_toolchain\")\nmk(name = \"k\")\n",
+            "define_kt_toolchains(name = \"k\")\n",
+        ] {
+            let p = pkgs(&[("tools/toolchains/kotlin", build)]);
+            assert_eq!(
+                problems("", &p, &no_bzl),
+                vec!["tools/toolchains/kotlin"],
+                "{build}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_macro_in_a_bzl_file_counts() {
+        let build = "load(\":defs.bzl\", \"kotlin_setup\")\nkotlin_setup()\n";
+        let p = pkgs(&[("tools/toolchains/kotlin", build)]);
+        let bzl = |path: &str| -> Option<String> {
+            match path {
+                "tools/toolchains/kotlin/defs.bzl" => {
+                    Some("load(\"//tools/toolchains/kotlin/impl:inner.bzl\", \"inner\")\ndef kotlin_setup():\n    inner()\n".into())
+                }
+                "tools/toolchains/kotlin/impl/inner.bzl" => Some(
+                    "load(\"@rules_kotlin//kotlin:core.bzl\", \"define_kt_toolchain\")\ndef inner():\n    define_kt_toolchain(name = \"k\")\n".into(),
+                ),
+                _ => None,
+            }
+        };
+        assert_eq!(problems("", &p, &bzl), vec!["tools/toolchains/kotlin"]);
+        // A loaded file that cannot be read counts too: it might declare one.
+        assert_eq!(problems("", &p, &no_bzl), vec!["tools/toolchains/kotlin"]);
+        // A macro file with nothing toolchain-like in it does not.
+        let plain = |_: &str| -> Option<String> { Some("def kotlin_setup():\n    pass\n".into()) };
+        assert!(problems("", &p, &plain).is_empty());
     }
 
     #[test]
     fn the_shared_package_is_checked_too() {
         let p = pkgs(&[("tools/toolchains", KOTLIN_TC)]);
-        assert_eq!(problems("", &p), vec!["tools/toolchains"]);
-        assert!(problems("register_toolchains(\"//tools/toolchains:all\")", &p).is_empty());
+        assert_eq!(problems("", &p, &no_bzl), vec!["tools/toolchains"]);
+        assert!(problems(
+            "register_toolchains(\"//tools/toolchains:all\")",
+            &p,
+            &no_bzl
+        )
+        .is_empty());
     }
 }
