@@ -459,13 +459,6 @@ type loginJSON struct {
 	OwnNumbers []string `json:"own_numbers"`
 }
 
-// ownNumbers are the account's phone numbers exactly as the bridge reports them (trimmed, never rewritten here: a
-// number the phone writes with its country code has it, one without is read by the bridge and the phone in the phone's
-// own region).
-func (d *Deps) ownNumbers(st bridgeState) []string {
-	return st.ownNumbers()
-}
-
 // bridgeState is the part of a bridge state (status.BridgeState) the protocol shows.
 type bridgeState struct {
 	StateEvent string `json:"state_event"`
@@ -557,7 +550,7 @@ func (d *Deps) buildAccounts(ctx context.Context) ([]account, error) {
 				Error:          st.errorText(),
 				CanCreateGroup: canGroup,
 				CanLookupEmail: canEmail,
-				OwnNumbers:     d.ownNumbers(st),
+				OwnNumbers:     st.ownNumbers(),
 			})
 		}
 		if len(a.Logins) > 0 {

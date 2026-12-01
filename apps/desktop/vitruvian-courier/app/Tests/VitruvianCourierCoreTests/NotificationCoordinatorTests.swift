@@ -218,6 +218,72 @@ final class NotificationCoordinatorTests: XCTestCase {
         await finish(h)
     }
 
+    /// A chat with 30 threads that have unread replies costs a read of a thread only when that thread has a new reply:
+    /// the old ones are a baseline, and an event that is no thread's reply reads none.
+    func testOnlyAThreadWithANewReplyIsRead() async throws {
+        let store = installFollows()
+        store.followAll(in: "!a")
+        let h = try await start()
+        func listing(raised: Int? = nil) -> [[String: Any]] {
+            (0 ..< 30).map { (i: Int) -> [String: Any] in
+                ["root_id": "$r\(i)", "unread": i == raised ? 2 : 1, "unread_mentions_me": false,
+                 "first_unread_id": "$u\(i)"]
+            }
+        }
+        func threadReads() -> Int { h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count }
+        func pass(_ id: String) async throws {
+            let passes = h.server.receivedMethods().filter { $0 == "thread.unread" }.count
+            h.clock.advance(seconds: 1)
+            h.script.events["!a"] = [message(id, ts: connectedMillis + 2000, text: "in the chat")]
+            h.server.notify(["kind": "event", "room_id": "!a", "event_id": id])
+            try await waitUntil { h.server.receivedMethods().filter { $0 == "thread.unread" }.count > passes }
+            try await waitUntil { h.coordinator.isQuietForTesting }
+        }
+
+        // The first look at the chat: 30 threads with an unread reply each are what it already had.
+        h.script.unreadThreads["!a"] = listing()
+        try await pass("$m1")
+        XCTAssertEqual(threadReads(), 0, "a thread seen for the first time is a baseline")
+
+        // One thread has a new reply.
+        h.script.unreadThreads["!a"] = listing(raised: 7)
+        h.script.threadEvents["$r7"] = [threadMessage("$new", root: "$r7", ts: connectedMillis + 3000)]
+        try await pass("$m2")
+        XCTAssertEqual(threadReads(), 1, "that thread, and only it")
+        XCTAssertEqual(h.server.receivedParams("room.events").last?["thread"] as? String, "$r7")
+        XCTAssertEqual(h.delivery.delivered.map(\.eventID), ["$m1", "$m2", "$new"], "the chat's messages, and the thread's reply once")
+
+        // Another event, no new reply anywhere: no thread is read.
+        try await pass("$m3")
+        XCTAssertEqual(threadReads(), 1)
+        await finish(h)
+    }
+
+    /// A pass reads at most five threads, even when more have new replies.
+    func testAPassReadsAtMostFiveThreads() async throws {
+        let store = installFollows()
+        store.followAll(in: "!a")
+        let h = try await start()
+        func listing(_ unread: Int) -> [[String: Any]] {
+            (0 ..< 12).map { (n: Int) -> [String: Any] in ["root_id": "$r\(n)", "unread": unread, "unread_mentions_me": false, "first_unread_id": "$u\(n)"] }
+        }
+        h.script.unreadThreads["!a"] = listing(1)
+        h.script.events["!a"] = [message("$m1", ts: connectedMillis + 2000, text: "baseline")]
+        h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$m1"])
+        try await waitUntil { h.server.receivedMethods().filter { $0 == "thread.unread" }.count == 1 }
+        try await waitUntil { h.coordinator.isQuietForTesting }
+
+        h.script.unreadThreads["!a"] = listing(2)
+        h.clock.advance(seconds: 1)
+        h.script.events["!a"] = [message("$m2", ts: connectedMillis + 3000, text: "all grew")]
+        h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$m2"])
+        try await waitUntil { h.server.receivedMethods().filter { $0 == "thread.unread" }.count == 2 }
+        try await waitUntil { h.coordinator.isQuietForTesting }
+        XCTAssertEqual(h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count,
+                       NotificationCoordinator.maxThreadReadsPerPass)
+        await finish(h)
+    }
+
     /// A reply sent to the channel and to its thread is on the chat's page and in the thread: one notification.
     func testAReplyAlsoSentToTheChannelNotifiesOnce() async throws {
         let store = installFollows()
