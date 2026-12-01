@@ -105,7 +105,7 @@ rust_test(
     size = "medium",
     crate = ":vitruvian_relay_connector",
     data = [
-        "testdata/dc-0.3.1-tools.json",
+        "testdata/dc-0.3.4-tools.json",
         ":fake_mcp",
         "//apps/suites/vitruvian-relay/connector/dc:package.json",
         "//apps/suites/vitruvian-relay/connector/dc:pnpm-lock.yaml",
