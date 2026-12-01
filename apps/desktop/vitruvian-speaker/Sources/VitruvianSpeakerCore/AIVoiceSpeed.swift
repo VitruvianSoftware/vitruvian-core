@@ -1,0 +1,107 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+
+// How long an announcement will be in the AI voice, which the pacing
+// (`AIVoicePacer`) needs before any audio has come: the cushion it holds back
+// is sized from the speech still to come. Words a second differs a lot
+// between voices (measured on the dev Mac, with Qwen3-TTS: Aiden 3.04, Ryan
+// 2.87, Serena 2.54; the saved Velvet voice about 2.9; a designed voice told
+// to speak slowly can be slower than any of them), and at half speed a long
+// text stutters if the estimate is only 10% short. So the estimate is made
+// from the voice itself, and made to err long: a long estimate only costs a
+// longer start wait, which `AIVoicePacing.maxStartWait` bounds, where a short
+// one costs gaps.
+
+public enum AIVoiceSpeed {
+    /// The stock voices' speed, in words a second: one 28-word text, spoken
+    /// by each on an M4 Max (2026-11-30).
+    public static let stockWordsPerSecond: [String: Double] = [
+        "aiden": 3.04,
+        "ryan": 2.87,
+        "serena": 2.54,
+    ]
+
+    /// The speed taken for a voice that cannot be measured: the one the Mac
+    /// voice's estimate uses (`LocalSpeaker.estimatedSeconds`).
+    public static let unmeasuredWordsPerSecond = LocalSpeaker.wordsPerSecond
+
+    /// What the measured speed is multiplied by: the voice is taken to speak
+    /// 15% slower than measured, since a text is not the one measured and
+    /// load changes the voice's pace a little. It is the safe range: a voice
+    /// up to 15% slower than measured gets no gaps from the estimate. A
+    /// voice 20% slower than measured stutters on long texts at half speed.
+    public static let safety = 0.85
+
+    /// The speeds ever used, after `safety`: 1.2 to 3.5 words a second. A
+    /// clip that says a voice speaks faster or slower than that is more
+    /// likely an odd clip than an odd voice.
+    public static let bounds: ClosedRange<Double> = 1.2...3.5
+
+    /// The speed `choice` speaks at, in words a second, as measured; nil when
+    /// it cannot be told. A stock voice has a measured speed. A saved voice
+    /// speaks at about the speed of its reference clip: its transcript's
+    /// words over the clip's length (`reference.wav`, read here, so voices
+    /// saved before this existed have one too).
+    public static func measuredWordsPerSecond(of choice: AIVoiceChoice, store: AIVoiceStore) -> Double? {
+        switch choice {
+        case .stock(let stock):
+            return stockWordsPerSecond[stock.id]
+        case .saved(let entry):
+            let clip = (try? Data(contentsOf: store.referenceURL(entry.id))).flatMap(AIVoiceClip.duration(ofWAV:))
+            return clipWordsPerSecond(transcript: entry.transcript, clipSeconds: clip)
+        case .missing:
+            return nil
+        }
+    }
+
+    /// `transcript`'s words over `clipSeconds`; nil for no transcript, or a
+    /// clip that is missing, unreadable or shorter than a reference clip may
+    /// be (`AIVoiceClip.minimumSeconds`).
+    public static func clipWordsPerSecond(transcript: String, clipSeconds: Double?) -> Double? {
+        guard let clipSeconds, clipSeconds.isFinite, clipSeconds >= AIVoiceClip.minimumSeconds else { return nil }
+        let words = AnnouncementTiming.spokenWords(in: transcript)
+        guard words > 0 else { return nil }
+        return Double(words) / clipSeconds
+    }
+
+    /// The speed to size the wait from: `measured` less the safety, kept in
+    /// `bounds`; the Mac voice's speed less the safety when there is none.
+    public static func wordsPerSecond(measured: Double?) -> Double {
+        let base = measured.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? unmeasuredWordsPerSecond
+        return min(bounds.upperBound, max(bounds.lowerBound, base * safety))
+    }
+
+    public static func wordsPerSecond(for choice: AIVoiceChoice, store: AIVoiceStore) -> Double {
+        wordsPerSecond(measured: measuredWordsPerSecond(of: choice, store: store))
+    }
+
+    /// Seconds `text` takes at `wordsPerSecond`, at least one.
+    public static func estimatedSeconds(for text: String, wordsPerSecond: Double) -> Double {
+        max(1, Double(AnnouncementTiming.spokenWords(in: text)) / wordsPerSecond)
+    }
+
+    /// The longest speech in `text` is allowed to take: as `LocalSpeaker.timeLimit`,
+    /// from this voice's estimate.
+    public static func timeLimit(for text: String, wordsPerSecond: Double) -> TimeInterval {
+        min(estimatedSeconds(for: text, wordsPerSecond: wordsPerSecond) * 3 + 15, 280)
+    }
+}

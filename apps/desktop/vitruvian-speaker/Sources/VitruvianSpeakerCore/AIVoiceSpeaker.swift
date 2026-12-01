@@ -117,7 +117,10 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         defer { claim.release() }
         let base = try await server(for: model, holding: claim)
         runtime.touch()
-        let limit = LocalSpeaker.timeLimit(for: text)
+        // How long this voice takes, from the voice itself, sizes the wait
+        // and the time limit alike.
+        let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
+        let limit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: speed)
         let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
         log("Speaking on this Mac in the AI voice \(choice.displayName).")
         let streamer = self.streamer
@@ -132,7 +135,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 group.addTask {
                     try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
                                         started: started, log: log, progress: progress,
-                                        pacing: pacing, timeLimit: limit, clock: clock)
+                                        pacing: pacing, timeLimit: limit, wordsPerSecond: speed, clock: clock)
                 }
                 // A wedged server must not hold the speech lock: no audio
                 // within `firstAudio` gives up; then a backstop, as for the
@@ -213,11 +216,12 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         _ chunks: AIVoiceAudioStream, makePlayer: () throws -> PCMStreamPlaying, text: String,
         started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void,
         progress: AudioProgress = AudioProgress(), pacing: AIVoicePacing = .standard,
-        timeLimit: TimeInterval? = nil, clock: AIVoiceClock = .system
+        timeLimit: TimeInterval? = nil, wordsPerSecond: Double = LocalSpeaker.wordsPerSecond,
+        clock: AIVoiceClock = .system
     ) async throws {
         let began = clock.now()
         let box = PlayerBox()
-        let estimate = LocalSpeaker.estimatedSeconds(for: text)
+        let estimate = AIVoiceSpeed.estimatedSeconds(for: text, wordsPerSecond: wordsPerSecond)
         var pacer = AIVoicePacer(pacing: pacing, estimate: estimate, began: began, timeLimit: timeLimit)
         var carry = Data()
         var held = Data()

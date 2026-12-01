@@ -203,7 +203,9 @@ func speechPieces(seconds: Double, at speed: Double) -> [(after: TimeInterval, s
     speechPieces(Int((seconds / 0.32).rounded()), every: 0.32 / speed)
 }
 
-/// Text that `LocalSpeaker.estimatedSeconds` puts at `seconds` (to 0.4 s).
-func text(takingSeconds seconds: Double) -> String {
-    Array(repeating: "word", count: Int((seconds * 2.5).rounded())).joined(separator: " ")
+/// Text of as many words as `wordsPerSecond` makes `seconds` of speech (the
+/// Mac voice's 2.5 by default, which is what `LocalSpeaker.estimatedSeconds`
+/// uses).
+func text(takingSeconds seconds: Double, at wordsPerSecond: Double = LocalSpeaker.wordsPerSecond) -> String {
+    Array(repeating: "word", count: Int((seconds * wordsPerSecond).rounded())).joined(separator: " ")
 }

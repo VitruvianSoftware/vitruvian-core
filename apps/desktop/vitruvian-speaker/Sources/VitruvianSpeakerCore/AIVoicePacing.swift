@@ -67,8 +67,9 @@ public struct AIVoicePacing: Sendable, Equatable {
     /// well-cushioned pause later, rather than a minute of silence first.
     public var maxStartWait: TimeInterval
     /// Playback must start with time left to be heard before the speech
-    /// time limit (`LocalSpeaker.timeLimit`) ends it: the speech it should
-    /// make, times this, plus `limitReserve` seconds. The speech is not
+    /// time limit (`LocalSpeaker.timeLimit`) ends it: the speech still to be
+    /// heard (all of it for the first word; what is left after the audio ran
+    /// dry), times this, plus `limitReserve` seconds. The speech is not
     /// given more than its own length: playing is gap-free only if what has
     /// been held covers what is still to come, which takes until the cut, and
     /// a longer reserve (it was 1.25) moved the cut so early for a long text
@@ -128,6 +129,8 @@ struct AIVoicePacer {
     private var arrivals: [(at: Date, total: Double)] = []
     private var waitingSince: Date?
     private var playsUntil: Date?
+    /// Seconds of audio handed to the player so far.
+    private var handed: Double = 0
 
     init(pacing: AIVoicePacing = .standard, estimate: Double, began: Date = Date(), timeLimit: TimeInterval? = nil) {
         self.pacing = pacing
@@ -161,7 +164,9 @@ struct AIVoicePacer {
         var due = since.addingTimeInterval(holdLimit(starting: starting))
         if starting { due = min(due, began.addingTimeInterval(pacing.maxStartWait)) }
         if let timeLimit {
-            let speech = max(estimate, arrived) * pacing.speechReserve + pacing.limitReserve
+            // What is still to be heard: not what has been played already.
+            let toCome = max(estimate, arrived) - handed
+            let speech = toCome * pacing.speechReserve + pacing.limitReserve
             due = min(due, began.addingTimeInterval(timeLimit - speech))
         }
         return due
@@ -181,6 +186,7 @@ struct AIVoicePacer {
 
     /// `seconds` of audio went to the player at `now`.
     mutating func scheduled(_ seconds: Double, at now: Date) {
+        handed += seconds
         playsUntil = max(playsUntil ?? now, now).addingTimeInterval(seconds)
     }
 
