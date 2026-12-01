@@ -355,6 +355,14 @@ pub fn resolve_packages(repo_root: &str, files: &[String]) -> Vec<String> {
         if clean.is_empty() {
             continue;
         }
+        // A scoped toolchain's own package is left out: its users come from
+        // scoped_toolchain_packages. No test depends on a toolchain in the
+        // graph bazel query sees, and a dependency map does not know a
+        // package that held no targets at the diff base, so naming it would
+        // only push the plan off the map onto the broader live rule.
+        if scoped_toolchain(clean).is_some() {
+            continue;
+        }
         if ROOT_NPM_FILES.contains(&clean) {
             set.insert("//:all".to_string());
             if clean == ".npmrc" {

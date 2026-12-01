@@ -1463,7 +1463,6 @@ fn kotlin_toolchain_change_runs_only_the_kotlin_units() {
         Some(v(&[
             "//apps/mobile/remote:all",
             "//packages/design-system/android:all",
-            "//tools/toolchains/kotlin:all",
         ]))
     );
     let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
@@ -1514,4 +1513,65 @@ fn kotlin_toolchain_change_runs_everything_when_it_cannot_tell_who_compiles_kotl
         "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and tools/android/defs.bzl wraps @rules_kotlin//, so its users cannot be told apart"
     );
     assert_eq!(p.matrix.len(), 4);
+}
+
+#[test]
+fn kotlin_toolchain_change_stays_on_the_dependency_map() {
+    // The map knows the Kotlin packages but not the toolchain's own package
+    // (a package with no targets at the diff base is not in it). Planning
+    // must stay on the map, where a Mac unit wakes only for packages its own
+    // targets reach. On the live query a Mac unit declared above an Android
+    // package (as vitruvian-wand's is) wakes for any test below it; here the
+    // live query fails, so falling off the map would sweep everything.
+    let d = kotlin_repo("kotlin-map");
+    write(
+        &d,
+        "packages/design-system/BUILD",
+        r#"pipeline_unit(name = "design-system-macos", tier = "L1", persona = "frontend", runner = "xcode-27", test_targets = ["//packages/design-system/macos:mac_test"])"#,
+    );
+    let root = d.to_str().unwrap();
+    let runner = Mock::failing();
+    let mut e = Engine::new(root, &runner);
+    let mut tests = BTreeMap::new();
+    tests.insert(
+        "packages/design-system/android".to_string(),
+        v(&[
+            "//packages/design-system/android:unit_tests",
+            "//apps/mobile/remote:remote_test",
+        ]),
+    );
+    tests.insert(
+        "apps/mobile/remote".to_string(),
+        v(&["//apps/mobile/remote:remote_test"]),
+    );
+    let mut up = BTreeMap::new();
+    up.insert(
+        "design-system-macos".to_string(),
+        v(&["packages/design-system/macos"]),
+    );
+    up.insert("code-macos".to_string(), v(&["apps/desktop/code/macos"]));
+    e.rdeps_map = Some(RdepsMap {
+        schema: RDEPS_MAP_SCHEMA,
+        commit: "abc".into(),
+        packages: Some(v(&[
+            "",
+            "apps/desktop/code/macos",
+            "apps/mobile/remote",
+            "packages/design-system",
+            "packages/design-system/android",
+            "packages/design-system/macos",
+            "packages/sdk",
+            "tools/toolchains",
+        ])),
+        tests: Some(tests),
+        unit_packages: Some(up),
+    });
+    let p = e
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert_eq!(p.plan_source, PLAN_SOURCE_MAP, "{}", p.plan_source_note);
+    let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["design-system-android", "remote"]);
 }
