@@ -373,7 +373,7 @@ export function parseVitruvianMcpStatusParams(
  * them on the command line, where any local user can read their env and
  * headers. A test keeps this in step with the SDK's package.json.
  */
-export const MCP_INITIALIZE_MIN_CLAUDE_VERSION = "2.1.326";
+export const MCP_INITIALIZE_MIN_CLAUDE_VERSION = "2.1.330";
 
 /** At most this many sessions open at once, so a misbehaving client can't grow the map without end. */
 export const MAX_OPEN_SESSIONS = 32;

@@ -797,7 +797,7 @@ final class ClaudeSDKConnectionTests: XCTestCase {
         XCTAssertEqual(connection.installedClaudeVersion, "2.1.200")
         await recorder.wait("a warning naming the installed version and the minimum") { event in
             if case .notice(let severity, let title, _) = event {
-                return severity == "warning" && title.contains("v2.1.200") && title.contains("v2.1.326")
+                return severity == "warning" && title.contains("v2.1.200") && title.contains("v2.1.330")
             }
             return false
         }
