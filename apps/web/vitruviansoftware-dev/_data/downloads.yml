@@ -28,7 +28,7 @@ categories:
     items:
       - id: vitruvian-code
         name: Vitruvian Code
-        version: "1.54.1"
+        version: "1.55.0"
         summary: >-
           macOS menu bar companion for AI coding assistants. Bridges Claude Code,
           Gemini Antigravity, and local LLMs to your phone via Telegram, with
@@ -90,7 +90,7 @@ categories:
 
       - id: vitruvian-speaker
         name: Vitruvian Speaker
-        version: "1.46.0"
+        version: "1.47.3"
         summary: >-
           A macOS menu bar app that announces agent summaries, chat notifications, and spoken
           briefings aloud on Google Home, Nest speakers, or local system speech synthesis with quiet hours.
@@ -98,20 +98,20 @@ categories:
         brew_cask: vitruviansoftware/tap/vitruvian-speaker
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.46.0/VitruvianSpeaker-1.46.0-universal.dmg
-            size: 6.2 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.3/VitruvianSpeaker-1.47.3-universal.dmg
+            size: 7.1 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.46.0/VitruvianSpeaker-1.46.0-arm64.dmg
-            size: 4.0 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.3/VitruvianSpeaker-1.47.3-arm64.dmg
+            size: 4.5 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.46.0/VitruvianSpeaker-1.46.0-x86_64.dmg
-            size: 4.2 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.3/VitruvianSpeaker-1.47.3-x86_64.dmg
+            size: 4.6 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.46.0/VitruvianSpeaker-1.46.0-universal.zip
-            size: 6.2 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.47.3/VitruvianSpeaker-1.47.3-universal.zip
+            size: 7.1 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-speaker
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker
@@ -168,7 +168,7 @@ categories:
 
       - id: vitruvian-wand
         name: Vitruvian Wand
-        version: "0.1.2"
+        version: "0.1.4"
         summary: >-
           Turn a Google Daydream controller into a wireless air mouse. Swipe the touchpad or
           wave the controller to move the pointer, and set every button to clicks, shortcuts or
@@ -178,25 +178,25 @@ categories:
         brew_cask: vitruviansoftware/tap/vitruvian-wand
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.2/VitruvianWand-0.1.2-universal.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.4/VitruvianWand-0.1.4-universal.dmg
             size: 14.0 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.2/VitruvianWand-0.1.2-arm64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.4/VitruvianWand-0.1.4-arm64.dmg
             size: 6.7 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.2/VitruvianWand-0.1.2-x86_64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.4/VitruvianWand-0.1.4-x86_64.dmg
             size: 7.4 MB
             arch: x86_64
           - label: Linux x86_64 tar.gz
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.2/VitruvianWand-0.1.2-linux-x86_64.tar.gz
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.4/VitruvianWand-0.1.4-linux-x86_64.tar.gz
             size: 11.7 MB
             arch: x86_64
           - label: Android APK
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.2/VitruvianWand-0.1.2.apk
-            size: 9.3 MB
-        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-wand-v0.1.2
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-wand-v0.1.4/VitruvianWand-0.1.4.apk
+            size: 12.6 MB
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-wand-v0.1.4
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-wand
 
       - id: vitruvian-watch
