@@ -50,12 +50,14 @@ filegroup(
 )
 
 # The overlay rules -- where a long option list opens, what a tap on it does,
-# and how much padding keeps an overlay clear of the bars and keyboard -- are
-# plain Kotlin with no Compose in them. They are their own JVM library, which
+# how much padding keeps an overlay clear of the bars and keyboard, and when a
+# banner moves its actions under its text -- are plain Kotlin with no Compose
+# in them. They are their own JVM library, which
 # :lib depends on rather than compiling a second copy, and a plain JUnit test
 # pins them: no device, no emulator.
 OVERLAY_RULES = [
     "src/main/kotlin/dev/vitruvian/design/A11y.kt",
+    "src/main/kotlin/dev/vitruvian/design/BannerLayout.kt",
     "src/main/kotlin/dev/vitruvian/design/OptionList.kt",
     "src/main/kotlin/dev/vitruvian/design/SafeArea.kt",
 ]
@@ -122,6 +124,17 @@ kt_jvm_test(
         ":overlay_rules",
         "@maven//:androidx_compose_ui_ui_graphics",
         "@maven//:androidx_compose_ui_ui_unit",
+        "@maven//:junit_junit",
+    ],
+)
+
+kt_jvm_test(
+    name = "banner_layout_test",
+    size = "small",
+    srcs = ["src/test/kotlin/dev/vitruvian/design/BannerLayoutTest.kt"],
+    test_class = "dev.vitruvian.design.BannerLayoutTest",
+    deps = [
+        ":overlay_rules",
         "@maven//:junit_junit",
     ],
 )
@@ -204,6 +217,7 @@ pipeline_unit(
     runner = "ubuntu-26.04",
     test_targets = [
         ":a11y_test",
+        ":banner_layout_test",
         ":lib",
         ":option_list_test",
         ":parity_test",
