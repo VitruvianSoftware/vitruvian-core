@@ -301,7 +301,9 @@ private func announcerConfig() -> SpeakerConfig {
             runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
             streamer: Streamer {
                 AsyncThrowingStream { c in
-                    c.yield(Data(count: 9_600))
+                    // Two pieces: playback starts once the second shows how fast they come.
+                    c.yield(Data(count: 15_360))
+                    c.yield(Data(count: 15_360))
                     c.finish(throwing: AIVoiceError.server("gone"))
                 }
             }, makePlayer: { player }, log: { _ in })
@@ -386,6 +388,8 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(server.methods == ["POST"])
         #expect(try String(contentsOf: runtime.layout.wantedModelFile, encoding: .utf8) == AIVoiceModel.clone.id)
         #expect(store.list().count == 1)
+        #expect(out.stdout.last == "Choose it in Settings, or: " + AIVoiceCommands.applyHint(voiceID: store.list()[0].id),
+                "the hint it prints is the one --apply is tested to accept")
     }
 
     /// The design holds its claim on the design model while the clip is

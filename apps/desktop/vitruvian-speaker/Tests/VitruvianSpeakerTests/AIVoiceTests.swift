@@ -402,6 +402,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(out.exitCode == 0)
         #expect(store.list().first?.source == .recorded)
         #expect(store.list().first?.transcript == "La la la.")
+        #expect(out.stdout.last == "Choose it in Settings, or: " + AIVoiceCommands.applyHint(voiceID: store.list()[0].id),
+                "the hint it prints is the one --apply is tested to accept")
         let short = AIVoiceCommands.clone(name: "Short", file: try toneFile(seconds: 1, in: folder).path, transcript: "x", store: store)
         #expect(short.exitCode != 0)
         #expect(store.list().count == 1)
@@ -531,7 +533,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     @Test func aBrokenStreamStopsThePlayer() async {
         let player = FakePlayer()
         await #expect(throws: AIVoiceError.server("gone")) {
-            try await AIVoiceSpeaker.play(chunks([Data(count: 9_600)], failing: AIVoiceError.server("gone")),
+            // Two pieces: playback starts once the second shows how fast they come.
+            try await AIVoiceSpeaker.play(chunks([Data(count: 15_360), Data(count: 15_360)], failing: AIVoiceError.server("gone")),
                                           makePlayer: { player }, text: "x", started: { _ in }, log: { _ in })
         }
         #expect(player.stopped)
