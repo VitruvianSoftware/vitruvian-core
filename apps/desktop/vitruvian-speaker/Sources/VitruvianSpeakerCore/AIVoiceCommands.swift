@@ -219,7 +219,7 @@ public enum AIVoiceCommands {
     }
 
     /// The designed clip as a reference clip: 24 kHz mono, at most 20 s,
-    /// and refused when too short or too long (a design of the fixed, short reference
+    /// and refused, in the design's own words, when too short or too long (a design of the fixed, short reference
     /// sentence only runs over when the description asks for very slow speech).
     static func normalized(designedWAV data: Data) throws -> Data {
         guard AIVoiceClip.duration(ofWAV: data) != nil else { throw AIVoiceError.noAudio }
@@ -231,6 +231,8 @@ public enum AIVoiceCommands {
         } catch AIVoiceError.clipTooLong(let seconds) {
             // Nobody gave a clip here: it is the design that came out long.
             throw AIVoiceError.designedClipTooLong(seconds)
+        } catch AIVoiceError.clipTooShort(let seconds) {
+            throw AIVoiceError.designedClipTooShort(seconds)
         }
     }
 }

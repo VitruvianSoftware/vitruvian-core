@@ -267,6 +267,8 @@ public enum AIVoiceError: LocalizedError, Equatable {
     case clipTooLong(Double)
     /// The sample a voice design made came out too long to be a reference clip.
     case designedClipTooLong(Double)
+    /// The sample a voice design made came out too short to be a reference clip.
+    case designedClipTooShort(Double)
     case clipUnreadable(String)
     case emptyTranscript
     case emptyName
@@ -293,6 +295,9 @@ public enum AIVoiceError: LocalizedError, Equatable {
         case .designedClipTooLong(let seconds):
             return String(format: "The designed voice's sample came out %.1f seconds long, and a reference clip can be at most %.0f. A description that asks for very slow speech can do this: try again with a different description.",
                           seconds, AIVoiceClip.maximumSeconds)
+        case .designedClipTooShort(let seconds):
+            return String(format: "The designed voice's sample came out only %.1f seconds long, and a reference clip needs at least %.0f seconds of speech. Try again with a different description.",
+                          seconds, AIVoiceClip.minimumSeconds)
         case .clipUnreadable(let why): return "The audio file could not be read: \(why)"
         case .emptyTranscript: return "The transcript is empty; give the exact words spoken in the clip."
         case .emptyName: return "Give the voice a name."

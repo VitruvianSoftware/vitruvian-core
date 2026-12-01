@@ -567,6 +567,23 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(store.list().isEmpty)
     }
 
+    /// The same for a sample too short to copy a voice from: nobody gave a
+    /// clip, so the message must not say "The clip is ...".
+    @Test func aDesignedSampleUnderThreeSecondsSaysSoInTermsOfTheDesign() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root.appendingPathComponent("rt"), loaded: [.design])
+        defer { held.release() }
+        let store = AIVoiceStore(root: root.appendingPathComponent("ai-voices"))
+        let out = await AIVoiceCommands.design(name: "Terse", description: "curt", runtime: runtime,
+                                               store: store, http: DesignServer(sampleSeconds: 2), progress: { _ in })
+        #expect(out.exitCode != 0)
+        let message = out.stderr.joined(separator: "\n")
+        #expect(message.contains("designed voice's sample came out only 2.0 seconds long"), "\(message)")
+        #expect(message.contains("different description"), "\(message)")
+        #expect(!message.contains("The clip is"), "\(message)")
+        #expect(store.list().isEmpty)
+    }
+
     /// The design holds its claim on the design model while the clip is
     /// made, not only while it waits for the model: otherwise a stock
     /// announcement meanwhile could have it swapped out mid-design.
