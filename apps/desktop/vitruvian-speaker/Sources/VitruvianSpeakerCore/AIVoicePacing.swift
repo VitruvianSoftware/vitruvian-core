@@ -68,7 +68,14 @@ public struct AIVoicePacing: Sendable, Equatable {
     public var maxStartWait: TimeInterval
     /// Playback must start with time left to be heard before the speech
     /// time limit (`LocalSpeaker.timeLimit`) ends it: the speech it should
-    /// make, times this, plus `limitReserve` seconds.
+    /// make, times this, plus `limitReserve` seconds. The speech is not
+    /// given more than its own length: playing is gap-free only if what has
+    /// been held covers what is still to come, which takes until the cut, and
+    /// a longer reserve (it was 1.25) moved the cut so early for a long text
+    /// that each piece after it played as it landed, a stutter of dozens of
+    /// gaps. The estimate runs high for real speech (words / 2.5 against 2.96
+    /// words a second measured), so a reserve of exactly the speech is not
+    /// short of it.
     public var speechReserve: Double
     public var limitReserve: TimeInterval
     /// A piece that lands this long after the audio ran out is a gap.
@@ -83,7 +90,7 @@ public struct AIVoicePacing: Sendable, Equatable {
                 minimumMeasured: Double = 0.25, window: TimeInterval = 3, maxWait: TimeInterval = 15,
                 waitPerSpeechSecond: Double = 1.5, maxWaitCeiling: TimeInterval = 120,
                 maxStartWait: TimeInterval = 30,
-                speechReserve: Double = 1.25, limitReserve: TimeInterval = 3,
+                speechReserve: Double = 1.0, limitReserve: TimeInterval = 5,
                 dryTolerance: TimeInterval = 0.02, adaptive: Bool = true) {
         self.prebuffer = prebuffer
         self.margin = margin

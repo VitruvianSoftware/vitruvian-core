@@ -218,6 +218,14 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         #expect(first.at <= 30 + 0.64, "the first word came at \(first.at) s")
         #expect(first.at > 20, "with the cushion it had by then")
         #expect(player.gaps.count == 1, "one pause, not a stutter: \(player.gaps)")
+        // The trade-off, in numbers: the 120 s the server needs for 60 s of
+        // speech cannot be hidden, only placed. 30 s of it is before the
+        // first word (the cap) and about 36 s is a pause 60 s in, when the
+        // 15 s cushion has run out: 66 s of silence in all, against the 60 s
+        // there has to be.
+        let pause = try #require(player.gaps.first)
+        #expect(abs(pause - 36) < 1.5, "the pause is \(pause) s")
+        #expect(abs(first.at + pause - 66) < 3, "silence in all: \(first.at + pause) s")
         #expect(messages.events.filter { $0.contains("ran dry") }.count == 1)
         #expect(player.bytes == script.count * 15_360)
     }
@@ -263,7 +271,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let player = TimedPlayer(clock: clock)
         let limit = 20.0
         try await play(timedStream(speechPieces(31, every: 0.64), on: clock), on: clock, into: player, timeLimit: limit)
-        let latest = limit - (10 * AIVoicePacing.standard.speechReserve + AIVoicePacing.standard.limitReserve)
+        let latest = limit - (10 + 5)
         let first = try #require(player.pieces.first)
         #expect(first.at <= latest + 0.64, "started by \(latest) s (and the piece in flight), not at \(first.at)")
         #expect(first.at > 1, "but it did wait for a cushion")
@@ -337,7 +345,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     /// The deadline moves as audio arrives (the speech is taken to be at least
     /// as long as what has come, so the time left for it shrinks), so the
     /// timer is set again. A timer left as it was set at the first piece would
-    /// fire at 13.75 s; the sixth piece has made it due at 12.6 s, which is
+    /// fire at 12 s; the sixth piece has made it due at 11.08 s, which is
     /// when a server that then goes silent has its audio played.
     @Test func theTimerIsSetAgainWhenTheDeadlineMovesWithArrivingAudio() async throws {
         let clock = TickClock()
@@ -351,8 +359,8 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         task.cancel()
         _ = await task.result
         let first = try #require(player.pieces.first)
-        // 18 s less (1.25 * 1.92 s of audio + 3 s) for it to be heard in.
-        #expect(abs(first.at - 12.6) < 0.01, "played at \(first.at) s")
+        // 18 s less (1.92 s of audio + 5 s) for it to be heard in.
+        #expect(abs(first.at - 11.08) < 0.01, "played at \(first.at) s")
     }
 
     /// The same silence before playback ever started.
@@ -447,7 +455,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         func dryPacer(timeLimit: TimeInterval?) -> (AIVoicePacer, Date) {
             var pacer = AIVoicePacer(estimate: 1, began: t0, timeLimit: timeLimit)
             var t = t0
-            for _ in 0..<8 { t += 1.6; pacer.arrive(0.32, at: t) }   // 2.56 s of a 1 s text, at a fifth of real time, 12.8 s in
+            for _ in 0..<7 { t += 1.6; pacer.arrive(0.32, at: t) }   // 2.24 s of a 1 s text, at a fifth of real time, 11.2 s in
             pacer.scheduled(0.32, at: t)
             pacer.beginWaiting(at: t)
             return (pacer, t)
@@ -475,6 +483,22 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         #expect(gaps.dropFirst().allSatisfy { $0 < 0.33 }, "none of them a pause for a cushion: \(gaps)")
     }
 
+    /// The estimate is a guess, so some audio is always taken to be coming:
+    /// at least half a second, whether the estimate is nearly used up or
+    /// already passed. Without it the cushion for the last audio would be
+    /// nothing, and the audio would run dry just before the end.
+    @Test func atLeastHalfASecondIsAlwaysTakenToBeStillComing() {
+        var nearlyUsedUp = AIVoicePacer(estimate: 10, began: t0)
+        nearlyUsedUp.arrive(9.9, at: t0)
+        #expect(nearlyUsedUp.remaining == 0.5, "the estimate says 0.1 s")
+        var passed = AIVoicePacer(estimate: 0.2, began: t0)
+        passed.arrive(0.32, at: t0)
+        #expect(passed.remaining == 0.5, "a text of 0.2 s has had 0.32 s")
+        var plenty = AIVoicePacer(estimate: 10, began: t0)
+        plenty.arrive(2, at: t0)
+        #expect(plenty.remaining == 8, "and the estimate is used as it is when it says more")
+    }
+
     @Test func aTextThatRunsLongIsNotTakenForOneThatIsDone() {
         var pacer = AIVoicePacer(estimate: 1, began: t0)
         pacer.arrive(3, at: t0)
@@ -488,6 +512,6 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         #expect(pacer.deadline == t0.addingTimeInterval(1 + 15))
         var limited = AIVoicePacer(estimate: 10, began: t0, timeLimit: 25)
         limited.arrive(0.32, at: t0.addingTimeInterval(1))
-        #expect(limited.deadline == t0.addingTimeInterval(25 - (10 * 1.25 + 3)), "time left for 10 s of speech and a margin")
+        #expect(limited.deadline == t0.addingTimeInterval(25 - (10 + 5)), "time left for 10 s of speech and a margin")
     }
 }
