@@ -111,16 +111,27 @@ fn identifiers(code: &str) -> Vec<&str> {
 }
 
 /// The literal indices inside each call to `name(...)` in lexed code.
+/// Whitespace, line breaks included, may sit between the name and `(`.
 fn call_literals(code: &str, name: &str) -> Vec<Vec<usize>> {
-    let open = format!("{name}(");
+    let b = code.as_bytes();
     let mut out = Vec::new();
     let mut pos = 0;
-    while let Some(off) = code[pos..].find(&open) {
+    while let Some(off) = code[pos..].find(name) {
         let start = pos + off;
-        pos = start + open.len();
-        if start > 0 && is_ident(code.as_bytes()[start - 1]) {
+        pos = start + name.len();
+        if start > 0 && is_ident(b[start - 1]) {
             continue;
         }
+        if pos < b.len() && is_ident(b[pos]) {
+            continue;
+        }
+        while pos < b.len() && b[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= b.len() || b[pos] != b'(' {
+            continue;
+        }
+        pos += 1;
         let mut depth = 1;
         let mut end = code.len();
         for (k, ch) in code[pos..].char_indices() {
@@ -156,7 +167,8 @@ struct FileScan {
 /// A `load()` label as a path in this repository, or None for another
 /// repository's file. `pkg` is the package of the file doing the loading.
 fn load_path(label: &str, pkg: &str) -> Option<String> {
-    let l = label.strip_prefix('@').unwrap_or(label);
+    // `@//` and `@@//` are this repository; `@name//` is another one.
+    let l = label.trim_start_matches('@');
     if let Some(rest) = l.strip_prefix(':') {
         return Some(format!("{pkg}/{rest}"));
     }
@@ -235,7 +247,7 @@ pub fn registered_patterns(module: &str) -> Vec<String> {
 
 /// Whether a registered pattern covers every toolchain in package `pkg`.
 fn covers(pattern: &str, pkg: &str) -> bool {
-    let p = pattern.strip_prefix('@').unwrap_or(pattern);
+    let p = pattern.trim_start_matches('@');
     let Some(p) = p.strip_prefix("//") else {
         return false;
     };
@@ -486,6 +498,34 @@ mod tests {
         // A macro file with nothing toolchain-like in it does not.
         let plain = |_: &str| -> Option<String> { Some("def kotlin_setup():\n    pass\n".into()) };
         assert!(problems("", &p, &plain).is_empty());
+    }
+
+    #[test]
+    fn every_spelling_of_a_load_or_registration_is_read() {
+        let bzl = |path: &str| -> Option<String> {
+            (path == "tools/toolchains/kotlin/defs.bzl")
+                .then(|| "def kotlin_setup():\n    native.toolchain(name = \"k\")\n".to_string())
+        };
+        for build in [
+            // The main repository's canonical label.
+            "load(\"@@//tools/toolchains/kotlin:defs.bzl\", \"kotlin_setup\")\nkotlin_setup()\n",
+            // Space, or a line break, before the parenthesis.
+            "load (\"//tools/toolchains/kotlin:defs.bzl\", \"kotlin_setup\")\nkotlin_setup()\n",
+            "load\n(\":defs.bzl\", \"kotlin_setup\")\nkotlin_setup()\n",
+        ] {
+            let p = pkgs(&[("tools/toolchains/kotlin", build)]);
+            assert_eq!(
+                problems("", &p, &bzl),
+                vec!["tools/toolchains/kotlin"],
+                "{build}"
+            );
+            for module in [
+                "register_toolchains (\"//tools/toolchains/kotlin:all\")\n",
+                "register_toolchains(\"@@//tools/toolchains/kotlin:all\")\n",
+            ] {
+                assert!(problems(module, &p, &bzl).is_empty(), "{module}");
+            }
+        }
     }
 
     #[test]
