@@ -443,15 +443,11 @@ mod tests {
         );
     }
 
-    /// Access is by role now: the old list of people is not a setting any
-    /// more, and a blank role means the default, never "no role".
+    /// Access is by role: a blank role means the default, never "no role".
     #[test]
-    fn access_is_by_role_not_a_list_of_people() {
+    fn a_blank_role_means_the_default_role() {
         let mut env = base();
-        env.insert("ALLOWED_SUBJECTS", "someone");
-        let s = load(&env).unwrap();
-        assert_eq!(s.required_role, "relay-user");
-        assert!(!format!("{s:?}").contains("someone"));
+        assert_eq!(load(&env).unwrap().required_role, "relay-user");
         env.insert("REQUIRED_ROLE", "  ");
         assert_eq!(load(&env).unwrap().required_role, "relay-user");
     }

@@ -91,27 +91,15 @@ pub const VALUE_CONTROLS: &[ValueControl] = &[
         good_with: &[],
         expect: "connectionIdleTimeout: \"{v}\"",
     },
-    // Who may sign in: with the role empty (and no user list in the CI values)
-    // there is no check at all, which must refuse (_helpers.tpl
-    // whoMaySignIn); a role renders as REQUIRED_ROLE's value.
+    // Who may sign in: the role is the only check, so an empty one must refuse
+    // the render (_helpers.tpl requiredRole: no role would admit every account
+    // in the instance); a role renders as REQUIRED_ROLE's value.
     ValueControl {
         chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
         path: "oidc.requiredRole",
         bad: &[""],
         good: &["relay-user", "relay-tester"],
         good_with: &[],
-        expect: "value: \"{v}\"",
-    },
-    // Both checks at once must refuse too: the new relay would ignore the user
-    // list without saying so. The CI values already set requiredRole, so any
-    // user list is "both". A list alone (the role cleared) is the old relay's
-    // check and renders as ALLOWED_SUBJECTS's value.
-    ValueControl {
-        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
-        path: "oidc.allowedSubjects",
-        bad: &["378818267051722263"],
-        good: &["398000000000000001"],
-        good_with: &[("oidc.requiredRole", "")],
         expect: "value: \"{v}\"",
     },
     // App sign-in (appSignin.enabled in the CI values) needs the apps client's

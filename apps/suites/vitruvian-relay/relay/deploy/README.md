@@ -23,9 +23,7 @@ SOFTWARE.
 # Deploying the relay
 
 The relay runs on the homelab cluster, public at
-`https://relay.vitruviansoftware.dev` once the new image is live (see
-[Two modes](#two-modes-and-the-switch-between-them)); until then at
-`https://relay.ipv1337.dev`.
+`https://relay.vitruviansoftware.dev`.
 
 - **Image:** `Dockerfile` here, built and pushed to
   `ghcr.io/vitruviansoftware/vitruvian-relay` by
@@ -43,11 +41,6 @@ The relay runs on the homelab cluster, public at
   against `relay-db-ca`. It creates its own tables at start. The relay keeps no
   content: the tables hold names, sizes, times and outcomes, never arguments or
   results.
-- **The old device file** (`/data/devices.json` on a 1 GiB `nfs` volume) is
-  only for the old image (`persistence.enabled`). The new relay does not read
-  it: people sign in and register again. When the digest PR turns the volume
-  off, the claim stops being rendered and Argo CD leaves it (and its data) in
-  place (`Prune=false`); delete it by hand later, once nothing needs the file.
 - **Idle connections:** a `BackendTrafficPolicy` makes Envoy drop an idle
   upstream connection after 60 s, before the relay's own 75 s close.
   Cloudflare's tunnel talks to Envoy, not to the pod, so nothing else needs
@@ -59,31 +52,14 @@ Gemini signs in through the relay's own sign-in (app sign-in, below), so a new
 Gemini user or relay URL needs no Zitadel change. Claude's callback is fixed
 and needs nothing either.
 
-## Two modes, and the switch between them
+## Who may sign in
 
-Argo CD deploys the chart and the values file from `main` the moment a PR merges,
-but the new image only exists after that merge (the image workflow builds it
-from `main`). So the chart can run either relay, chosen by values whose defaults
-are the old one, and the move is two steps (expand, then switch):
+Access is by the Zitadel project role `relay-user` (`oidc.requiredRole`, passed
+to the relay as `REQUIRED_ROLE`). It is the only check, so the chart refuses to
+render without it: an empty role would admit every account in the instance.
+`//tools/ci:chart_render` pins that refusal.
 
-| | Old relay (the defaults) | New relay (the digest PR) |
-|---|---|---|
-| `hostname` | `relay.ipv1337.dev` | `relay.vitruviansoftware.dev` |
-| `database.enabled` | off: no `DATABASE_URL`, no path to `relay-db` | on |
-| `persistence.enabled` | on: `/data` volume, read-write, `DATA_DIR` | off: no volume |
-| `oidc.allowedSubjects` / `oidc.requiredRole` | the user list | the role (`relay-user`) |
-| `oidc.dashboardClientId`, `mcpClientLabels` | empty: no dashboard, no dashboard paths in the HTTPRoute | set |
-
-The cluster, its backups and the sealed secrets deploy in the first step either
-way: they are additions the old relay never looks at.
-
-Step two is a values-only PR (`gitops/argocd/platform/relay/values.yaml`): the
-new image digest and the new-mode values, which is the file
-`tools/ci/chart-render/vitruvian-relay.values.yaml` plus the digest and the node
-affinity. It moves the hostname, so external-dns drops the `relay.ipv1337.dev`
-record and the HTTPRoute stops serving that name in the same sync.
-
-### App sign-in (Gemini with one URL), off until switched on
+## App sign-in (Gemini with one URL), off until switched on
 
 `appSignin.enabled` (default off) makes the relay an OAuth server for AI apps
 that register themselves, so a person pastes one URL into Gemini and leaves the
@@ -111,7 +87,7 @@ The CI render values turn the switch on (with a placeholder client id) so the
 templates and their refusals are tested; the live values do not copy that block
 until the values PR.
 
-#### Turning app sign-in on, in order
+### Turning app sign-in on, in order
 
 1. **Merge** the change that adds app sign-in. Nothing is live yet: the switch
    is off, so the relay behaves as before.
@@ -136,7 +112,7 @@ mcpClientLabels:
   Gemini: "<appsClientId>"
 ```
 
-#### Cutting off access
+### Cutting off access
 
 There is no per-app revoke yet. An Allow gives that Gemini account a token for
 every computer on the person's account, so to cut access off:
@@ -151,7 +127,7 @@ every computer on the person's account, so to cut access off:
 See "Known limits" in
 [the design](../../../../../docs/superpowers/specs/2026-11-22-relay-app-sign-in-design.md).
 
-### The new hostname
+## The hostname
 
 `relay.vitruviansoftware.dev` is published the way `storybook.`, `stats.` and
 `mini-games-rooms.vitruviansoftware.dev` already are: the chart's `DNSEndpoint`
@@ -160,7 +136,3 @@ creates it (its `domainFilters` include `vitruviansoftware.dev`), and the tunnel
 hands the request to the Gateway's plain HTTP listener, which routes by `Host`.
 Cloudflare's edge terminates TLS, so there is no certificate in the cluster to
 add. Nothing in a Pulumi or Cloudflare stack changes.
-
-Once the old relay is gone, remove the old-mode values from the chart (the
-`allowedSubjects` check, `persistence`, the `database.enabled` switch) and make
-the new defaults the chart's.
