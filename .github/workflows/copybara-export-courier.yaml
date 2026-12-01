@@ -31,7 +31,7 @@ name: Copybara Export (courier)
 on:
     push:
         branches: [main]
-        paths: ["apps/desktop/vitruvian-courier/**", "tools/copybara/copy.bara.sky"]
+        paths: ["apps/desktop/vitruvian-courier/**", "packages/syntax-highlight/**", "tools/copybara/copy.bara.sky"]
     workflow_dispatch:
         inputs:
             copybara-options:

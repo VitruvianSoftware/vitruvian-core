@@ -14,6 +14,11 @@ import PackageDescription
 let package = Package(
     name: "VitruvianCourier",
     platforms: [.macOS(.v14)],
+    dependencies: [
+        // The colours of a message's fenced code blocks, shared with Vitruvian Code (BUILD's
+        // //packages/syntax-highlight:SyntaxHighlight).
+        .package(path: "../../../../packages/syntax-highlight"),
+    ],
     targets: [
         .target(
             name: "VitruvianCourierCore",
@@ -21,7 +26,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "VitruvianCourier",
-            dependencies: ["VitruvianCourierCore"],
+            dependencies: [
+                "VitruvianCourierCore",
+                .product(name: "SyntaxHighlight", package: "syntax-highlight"),
+            ],
             path: "Sources/VitruvianCourier"
         ),
         .testTarget(

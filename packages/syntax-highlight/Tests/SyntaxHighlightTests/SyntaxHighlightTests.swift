@@ -18,16 +18,16 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import VitruvianCodeUI
+import SyntaxHighlight
 import XCTest
 
-/// The code-block highlighter, and running a shell block.
+/// The code-block highlighter.
 final class SyntaxHighlightTests: XCTestCase {
-    typealias Kind = VitruvianCodeSyntaxHighlighter.Token.Kind
+    typealias Kind = SyntaxHighlighter.Token.Kind
 
     private func kinds(_ code: String, _ language: String?) -> [String: Kind] {
         var result: [String: Kind] = [:]
-        for token in VitruvianCodeSyntaxHighlighter.tokens(code: code, language: language) {
+        for token in SyntaxHighlighter.tokens(code: code, language: language) {
             result[token.text] = token.kind
         }
         return result
@@ -100,54 +100,42 @@ final class SyntaxHighlightTests: XCTestCase {
     }
 
     func testUnknownLanguageIsPlainAndHighlightKeepsTheText() {
-        XCTAssertTrue(VitruvianCodeSyntaxHighlighter.tokens(code: "let x = 1", language: "brainfuck").isEmpty)
+        XCTAssertTrue(SyntaxHighlighter.tokens(code: "let x = 1", language: "brainfuck").isEmpty)
         for language in ["swift", "python", "bash", "json", "yaml", "diff", nil] {
             let code = "let x = \"é😀\" // ü\n# z\n+ 1"
-            XCTAssertEqual(String(VitruvianCodeSyntaxHighlighter.highlight(code: code, language: language).characters), code)
+            XCTAssertEqual(String(SyntaxHighlighter.highlight(code: code, language: language).characters), code)
         }
     }
 
     func testShellLanguages() {
-        XCTAssertTrue(VitruvianCodeSyntaxHighlighter.isShell("bash"))
-        XCTAssertTrue(VitruvianCodeSyntaxHighlighter.isShell("Console"))
-        XCTAssertFalse(VitruvianCodeSyntaxHighlighter.isShell("swift"))
-        XCTAssertFalse(VitruvianCodeSyntaxHighlighter.isShell(nil))
+        XCTAssertTrue(SyntaxHighlighter.isShell("bash"))
+        XCTAssertTrue(SyntaxHighlighter.isShell("Console"))
+        XCTAssertFalse(SyntaxHighlighter.isShell("swift"))
+        XCTAssertFalse(SyntaxHighlighter.isShell(nil))
     }
 
-    func testConsoleTranscriptRunsOnlyThePromptedLines() {
-        XCTAssertEqual(VitruvianCodeShellSnippet.runnableScript(from: "$ ls -la\ntotal 0\n$ pwd\n/x"), "ls -la\npwd")
-        XCTAssertEqual(VitruvianCodeShellSnippet.runnableScript(from: "brew update\nbrew upgrade"), "brew update\nbrew upgrade")
+    /// Strings and `${` that never close make the rules re-scan from every opener. Past the cap the code is plain at
+    /// once, so these cost nothing (the test asserts the cap, not a stopwatch).
+    func testLongCodeIsReturnedPlainWithoutScanning() {
+        let hostile: [(String, String)] = [
+            ("go", "`"), ("javascript", "`"), ("swift", "`"), ("sh", "\""), ("sh", "${"), ("python", "\"\"\""),
+        ]
+        for (language, opener) in hostile {
+            let code = String(repeating: opener + "a ", count: 20_000 / (opener.count + 2))
+            XCTAssertGreaterThan(code.utf16.count, SyntaxHighlighter.maximumLength)
+            XCTAssertFalse(SyntaxHighlighter.isColourable(code))
+            XCTAssertEqual(SyntaxHighlighter.tokens(code: code, language: language), [], "\(language) \(opener)")
+            XCTAssertEqual(String(SyntaxHighlighter.highlight(code: code, language: language).characters), code)
+        }
     }
 
-    func testCommandFileDeletesItselfAndQuotesTheFolder() {
-        let file = VitruvianCodeShellSnippet.commandFile(script: "make", directory: "/it's here")
-        let lines = file.components(separatedBy: "\n")
-        XCTAssertTrue(lines[0].hasPrefix("#!"))
-        XCTAssertEqual(lines[1], "rm -f -- \"$0\"")
-        XCTAssertEqual(lines[2], "cd -- '/it'\\''s here' || exit 1")
-        XCTAssertTrue(file.hasSuffix("make\n"))
-        XCTAssertFalse(VitruvianCodeShellSnippet.commandFile(script: "ls", directory: nil).contains("cd --"))
-    }
-
-    func testRunAsksFirst() {
-        let start = Date(timeIntervalSince1970: 1000)
-        XCTAssertFalse(VitruvianCodeRunSnippetGuard.clickRuns(firstClick: nil, now: start))
-        XCTAssertTrue(VitruvianCodeRunSnippetGuard.clickRuns(firstClick: start, now: start.addingTimeInterval(2.9)))
-        XCTAssertFalse(VitruvianCodeRunSnippetGuard.clickRuns(firstClick: start, now: start.addingTimeInterval(3)))
-        XCTAssertFalse(VitruvianCodeRunSnippetGuard.clickRuns(firstClick: start, now: start.addingTimeInterval(-1)))
-    }
-
-    func testThinkingPill() {
-        let strings = VitruvianCodeChatStrings()
-        XCTAssertNil(VitruvianCodeThinkingPill.label(durationMs: nil, tokens: nil, isStreaming: true, strings: strings))
-        XCTAssertEqual(VitruvianCodeThinkingPill.label(durationMs: 4200, tokens: 320, isStreaming: false, strings: strings),
-                       "Thought for 4s · 320 tok")
-        XCTAssertEqual(VitruvianCodeThinkingPill.label(durationMs: nil, tokens: 420, isStreaming: true, strings: strings),
-                       "Thinking… · 420 tok")
-        XCTAssertEqual(VitruvianCodeThinkingPill.label(durationMs: nil, tokens: 420, isStreaming: false, strings: strings),
-                       "Thought · 420 tok")
-        XCTAssertEqual(VitruvianCodeThinkingPill.duration(400), "<1s")
-        XCTAssertEqual(VitruvianCodeThinkingPill.duration(65_000), "1m 5s")
-        XCTAssertEqual(VitruvianCodeThinkingPill.duration(120_000), "2m")
+    func testACodeBlockOfNormalLengthIsStillColoured() {
+        let line = "let name = \"hello\" // greet\nvar n = 42\n"
+        let code = String(repeating: line, count: 1_500 / line.utf16.count)
+        XCTAssertLessThanOrEqual(code.utf16.count, SyntaxHighlighter.maximumLength)
+        XCTAssertGreaterThan(code.utf16.count, 1_300)
+        XCTAssertTrue(SyntaxHighlighter.isColourable(code))
+        let kinds = Set(SyntaxHighlighter.tokens(code: code, language: "swift").map(\.kind))
+        XCTAssertTrue(kinds.isSuperset(of: [.keyword, .string, .comment, .number]))
     }
 }

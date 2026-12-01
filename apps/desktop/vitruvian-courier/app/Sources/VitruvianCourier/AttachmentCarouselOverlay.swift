@@ -392,6 +392,8 @@ public struct AttachmentCarouselOverlay: View {
                 height: item.height,
                 durationMS: item.durationMS,
                 isGIF: item.isGIF,
+                // Opening a GIF in the viewer is a request to play it, whatever Autoplay GIFs says for the timeline.
+                autoplaysGIF: true,
                 onPopOutPiP: {
                     PictureInPictureController.shared.show(
                         PiPVideoItem(

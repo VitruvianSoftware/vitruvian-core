@@ -214,9 +214,9 @@ final class RichTextTests: XCTestCase {
         // A numbered list that starts later than 1, on its own, is still a numbered list.
         XCTAssertEqual(parse("<ol start=\"3\"><li>c</li></ol>"),
                        RichText(text: "c", entities: [entity(.orderedList, 0, 1)]))
-        // A code block keeps its lines, and nothing styles code.
+        // A code block keeps its lines, and nothing styles code. The class names its language, for the colours.
         XCTAssertEqual(parse("<pre><code class=\"language-go\">a &lt; b\n<b>c</b></code></pre>"),
-                       RichText(text: "a < b\nc", entities: [entity(.pre, 0, 7)]))
+                       RichText(text: "a < b\nc", entities: [TextEntity(kind: .pre, offset: 0, length: 7, language: "go")]))
     }
 
     /// A numbered list's start comes from the network: the largest number there is must not crash Vitruvian Courier when the

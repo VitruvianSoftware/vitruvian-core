@@ -1377,6 +1377,10 @@
         "user_id": {
           "type": "string?",
           "doc": "For a mention: a member's Matrix ID (room.members), or @room for everyone."
+        },
+        "language": {
+          "type": "string?",
+          "doc": "For a code block (pre): the language its fence names, such as swift, for its colours. Up to 32 letters, digits and _ + # . -; any other value is ignored. Sent as class=\"language-swift\" on the code tag."
         }
       }
     },

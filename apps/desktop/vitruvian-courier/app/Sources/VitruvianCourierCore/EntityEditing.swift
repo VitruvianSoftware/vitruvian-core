@@ -166,7 +166,7 @@ public enum EntityEditing {
                 while end > start, isBreak(end - 1) { end -= 1 }
                 while end < length, !isBreak(end) { end += 1 }
                 guard end > start else { continue }
-                blocks.append(TextEntity(kind: entity.kind, offset: start, length: end - start))
+                blocks.append(TextEntity(kind: entity.kind, offset: start, length: end - start, language: entity.language))
             } else if entity.kind == .code {
                 atoms.append(entity)
             } else if entity.kind == .link || entity.kind == .mention {
@@ -187,7 +187,8 @@ public enum EntityEditing {
             }) {
                 let first = min(keptBlocks[index].offset, block.offset)
                 let last = max(keptBlocks[index].offset + keptBlocks[index].length, block.offset + block.length)
-                keptBlocks[index] = TextEntity(kind: block.kind, offset: first, length: last - first)
+                keptBlocks[index] = TextEntity(kind: block.kind, offset: first, length: last - first,
+                                               language: keptBlocks[index].language ?? block.language)
                 continue
             }
             if keptBlocks.contains(where: { $0.offset < block.offset + block.length && block.offset < $0.offset + $0.length }) {
@@ -255,6 +256,8 @@ public enum EntityEditing {
         var to = span.location + span.length
         // Overlapping blocks of the kind, and ones on the line just before or after, become one.
         var kept: [TextEntity] = []
+        // A code block that takes in another keeps the language of the first that has one.
+        var language: String?
         for entity in result {
             let first = entity.offset
             let last = entity.offset + entity.length
@@ -265,11 +268,12 @@ public enum EntityEditing {
             if touches {
                 from = min(from, first)
                 to = max(to, last)
+                language = language ?? entity.language
             } else {
                 kept.append(entity)
             }
         }
-        kept.append(TextEntity(kind: kind, offset: from, length: to - from))
+        kept.append(TextEntity(kind: kind, offset: from, length: to - from, language: language))
         result = kept
         return result.sorted(by: TextEntity.precedes)
     }
@@ -287,10 +291,10 @@ public enum EntityEditing {
                 continue
             }
             if first < from - 1 {
-                result.append(TextEntity(kind: entity.kind, offset: first, length: from - 1 - first))
+                result.append(TextEntity(kind: entity.kind, offset: first, length: from - 1 - first, language: entity.language))
             }
             if last > to + 1 {
-                result.append(TextEntity(kind: entity.kind, offset: to + 1, length: last - to - 1))
+                result.append(TextEntity(kind: entity.kind, offset: to + 1, length: last - to - 1, language: entity.language))
             }
         }
         return result.sorted(by: TextEntity.precedes)

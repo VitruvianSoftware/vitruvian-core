@@ -320,6 +320,8 @@ public final class AppearancePreferences: ObservableObject {
         static let reduceTransparency = "courier.appearance.reduceTransparency"
         static let useLiquidGlass = "courier.appearance.useLiquidGlass"
         static let enableMessageAnimations = "courier.appearance.enableMessageAnimations"
+        static let autoplayGIFs = MotionSettings.autoplayGIFsKey
+        static let animateAvatarsAndEmoji = MotionSettings.animateAvatarsAndEmojiKey
         static let balanceMessageText = "courier.appearance.balanceMessageText"
         static let usePointerCursor = "courier.appearance.usePointerCursor"
         static let showFeedbackWidget = "courier.appearance.showFeedbackWidget"
@@ -564,6 +566,36 @@ public final class AppearancePreferences: ObservableObject {
         }
     }
 
+    /// Settings ▸ Appearance ▸ Autoplay GIFs. Until chosen it follows this Mac's Reduce motion setting. Off, a GIF shows
+    /// its first frame and a play badge, and plays when it is pointed at or clicked.
+    @Published public var autoplayGIFs: MotionChoice {
+        didSet {
+            guard !isInitializing else { return }
+            guard AppLockGate.shared.canPerform(.settingsChange) else {
+                isInitializing = true
+                autoplayGIFs = oldValue
+                isInitializing = false
+                return
+            }
+            defaults.set(autoplayGIFs.rawValue, forKey: Keys.autoplayGIFs)
+        }
+    }
+
+    /// Settings ▸ Appearance ▸ Animate avatars and emoji: animated avatars, stickers and emoji. Until chosen it follows
+    /// Reduce motion. Off, they show a still frame.
+    @Published public var animateAvatarsAndEmoji: MotionChoice {
+        didSet {
+            guard !isInitializing else { return }
+            guard AppLockGate.shared.canPerform(.settingsChange) else {
+                isInitializing = true
+                animateAvatarsAndEmoji = oldValue
+                isInitializing = false
+                return
+            }
+            defaults.set(animateAvatarsAndEmoji.rawValue, forKey: Keys.animateAvatarsAndEmoji)
+        }
+    }
+
     @Published public var balanceMessageText: Bool {
         didSet {
             guard !isInitializing else { return }
@@ -756,6 +788,8 @@ public final class AppearancePreferences: ObservableObject {
         self.reduceTransparency = defaults.object(forKey: Keys.reduceTransparency) as? Bool ?? false
         self.useLiquidGlass = defaults.object(forKey: Keys.useLiquidGlass) as? Bool ?? true
         self.enableMessageAnimations = defaults.object(forKey: Keys.enableMessageAnimations) as? Bool ?? true
+        self.autoplayGIFs = MotionSettings.choice(forKey: Keys.autoplayGIFs, in: defaults)
+        self.animateAvatarsAndEmoji = MotionSettings.choice(forKey: Keys.animateAvatarsAndEmoji, in: defaults)
         self.balanceMessageText = defaults.object(forKey: Keys.balanceMessageText) as? Bool ?? true
         self.usePointerCursor = defaults.object(forKey: Keys.usePointerCursor) as? Bool ?? false
         self.showFeedbackWidget = defaults.object(forKey: Keys.showFeedbackWidget) as? Bool ?? false

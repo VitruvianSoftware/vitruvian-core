@@ -36,6 +36,12 @@ let package = Package(
         // `picker: "folder"` came with 1.9.0 (`atrium-extension/src/version_test.rs` holds
         // this line to it).
         .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.0"),
+        // The code blocks' syntax colours, shared with Vitruvian Courier. It
+        // lives outside this folder (packages/syntax-highlight), so the mirror
+        // gets its own copy at ../syntax-highlight and tools/copybara/copy.bara.sky
+        // rewrites this path to match; mirror_build_test lays the files out the
+        // same way before it runs `swift build`.
+        .package(path: "../../../../packages/syntax-highlight"),
     ],
     targets: [
         // MUST MIRROR apps/desktop/vitruvian-code/macos/BUILD. These sources have TWO build
@@ -58,7 +64,10 @@ let package = Package(
         // VitruvianCodeMermaidPage looks for it by that name.
         .target(
             name: "VitruvianCodeUI",
-            dependencies: ["VitruvianCodeCore"],
+            dependencies: [
+                "VitruvianCodeCore",
+                .product(name: "SyntaxHighlight", package: "syntax-highlight"),
+            ],
             path: "Sources/VitruvianCodeUI",
             resources: [
                 .copy("Resources/mermaid.min.js"),

@@ -390,6 +390,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The language this run started in, noted before Settings can change it: the Language row offers a restart
+        // when the choice differs from it.
+        _ = LanguagePreference.launchSelection
         menuCoordinator.onOpenCommandBar = { [weak self] in
             self?.commandBar.toggle()
         }

@@ -60,6 +60,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'packages/syntax-highlight/**'
       - 'apps/desktop/vitruvian-code/macos/Package.swift'
       - 'apps/desktop/vitruvian-code/macos/Sources/**'
       - 'apps/desktop/vitruvian-code/macos/Tests/**'
@@ -75,6 +76,7 @@ on:
       - '.github/workflows/vitruvian-code-mirror-toolchain.yaml'
   pull_request:
     paths:
+      - 'packages/syntax-highlight/**'
       - 'apps/desktop/vitruvian-code/macos/Package.swift'
       - 'apps/desktop/vitruvian-code/macos/Sources/**'
       - 'apps/desktop/vitruvian-code/macos/Tests/**'

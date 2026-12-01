@@ -2083,7 +2083,8 @@ extension EnvironmentValues {
     }
 }
 
-/// Links and future detected dates in a message's text. Only web and mail links and future dates are marked.
+/// Links, flight numbers and future detected dates in a message's text. Only web and mail links, flight numbers and
+/// future dates are marked.
 enum LinkedText {
     private final class Box { let value: AttributedString; init(_ value: AttributedString) { self.value = value } }
 
@@ -2126,7 +2127,9 @@ enum LinkedText {
         if let known = cache.object(forKey: cacheKey) { return known.value }
         var result = AttributedString(text)
         let whole = NSRange(text.startIndex..., in: text)
+        var addressRanges: [NSRange] = []
         for match in SharedLinkDetector.matches(in: text, range: whole) {
+            addressRanges.append(match.range)
             guard let url = match.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? ""),
                   let range = Range(match.range, in: text), let target = Range(range, in: result) else { continue }
             result[target].link = url
@@ -2141,13 +2144,21 @@ enum LinkedText {
                 }
             }
         }
+        if detectDates {
+            // Flight numbers ("UA 123") open the flight's live page.
+            for flight in FlightNumbers.find(in: text, excluding: addressRanges) {
+                guard let range = Range(flight.range, in: text), let target = Range(range, in: result),
+                      result[target].link == nil else { continue }
+                result[target].link = flight.trackURL
+            }
+        }
         cache.setObject(Box(result), forKey: cacheKey)
         return result
     }
 }
 
 /// AppKit `NSImageView` wrapper with transparent background and Reduce Motion-aware animation control.
-private struct BorderlessAnimatedNSImageView: NSViewRepresentable {
+struct BorderlessAnimatedNSImageView: NSViewRepresentable {
     let image: NSImage
     let animates: Bool
     let scaling: NSImageScaling
@@ -2162,6 +2173,7 @@ private struct BorderlessAnimatedNSImageView: NSViewRepresentable {
         view.canDrawSubviewsIntoLayer = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        if !animates { image.showFirstFrame() }
         view.image = image
         return view
     }
@@ -2172,6 +2184,11 @@ private struct BorderlessAnimatedNSImageView: NSViewRepresentable {
         nsView.imageScaling = scaling
         nsView.image = image
         nsView.animates = animates
+        // Holding still means the first frame, not wherever the animation stopped.
+        if !animates {
+            image.showFirstFrame()
+            nsView.needsDisplay = true
+        }
     }
 }
 
@@ -2185,7 +2202,7 @@ public struct StickerAttachmentView: View {
     public let sticker: StickerAttachment
     public var onOpenLightbox: (String) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    private var motion = CourierMotion()
     @State private var loadedNSImage: NSImage?
     @State private var asyncCGImage: CGImage?
 
@@ -2239,10 +2256,6 @@ public struct StickerAttachmentView: View {
         Self.resolveLocalPath(message: message, sticker: sticker)
     }
 
-    private var reduceMotionEnabled: Bool {
-        accessibilityReduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    }
-
     public var body: some View {
         if message.showsMediaRemovedPlaceholder {
             RemovedMediaPlaceholderView(message: message)
@@ -2254,7 +2267,8 @@ public struct StickerAttachmentView: View {
     @ViewBuilder
     private var stickerContent: some View {
         let size = frameSize
-        let animate = Self.shouldAnimate(reduceMotion: reduceMotionEnabled)
+        // Settings ▸ Appearance ▸ Animate avatars and emoji (until chosen, Reduce motion decides).
+        let animate = motion.animatesAvatarsAndEmoji
         ZStack {
             if let nsImage = loadedNSImage {
                 BorderlessAnimatedNSImageView(
@@ -2330,7 +2344,9 @@ public struct GIFAttachmentView: View {
     public var onPopOutPiP: () -> Void
     public var onOpenLightbox: (String) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    private var motion = CourierMotion()
+    /// Pointed at or clicked: a GIF that does not autoplay plays while pointed at, and from a click.
+    @State private var interaction = GIFInteraction()
     @State private var loadedNSImage: NSImage?
     @State private var asyncCGImage: CGImage?
     /// Set once the header size is read, so the view draws again at it.
@@ -2402,9 +2418,8 @@ public struct GIFAttachmentView: View {
     @ViewBuilder
     private var gifContent: some View {
         let size = frameSize(for: loadedNSImage)
-        let animate = Self.shouldAnimate(
-            reduceMotion: accessibilityReduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        )
+        let autoplays = motion.autoplaysGIFs
+        let animate = interaction.plays(autoplay: autoplays)
         ZStack(alignment: .topLeading) {
             if isVideoGIF {
                 InlineVideoPlayer(
@@ -2417,6 +2432,7 @@ public struct GIFAttachmentView: View {
                     height: gif.height ?? message.height,
                     durationMS: message.durationMS,
                     isGIF: true,
+                    autoplaysGIF: autoplays,
                     onPopOutPiP: onPopOutPiP,
                     onOpenLightbox: { onOpenLightbox(message.id) },
                     initialIsPlaying: animate,
@@ -2431,7 +2447,8 @@ public struct GIFAttachmentView: View {
                 .frame(width: size.width, height: size.height)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    onOpenLightbox(message.id)
+                    // A GIF holding still plays on a click; one that is playing opens the viewer.
+                    if interaction.click(autoplay: autoplays) { onOpenLightbox(message.id) }
                 }
             } else if let cgImage = asyncCGImage {
                 Image(decorative: cgImage, scale: 2.0, orientation: .up)
@@ -2460,9 +2477,16 @@ public struct GIFAttachmentView: View {
                 .background(Capsule().fill(Color.black.opacity(0.68)))
                 .padding(8)
                 .allowsHitTesting(false)
+
+            // A picture GIF holding still says it can be played (a video GIF draws its own badge).
+            if !isVideoGIF, loadedNSImage != nil, GIFPlayback.showsPlayBadge(autoplay: autoplays, playing: animate) {
+                GIFPlayBadge()
+                    .frame(width: size.width, height: size.height)
+            }
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .onHover { interaction.pointer(isInside: $0) }
         .task(id: resolvedPath) {
             guard !isVideoGIF,
                   loadedNSImage == nil,

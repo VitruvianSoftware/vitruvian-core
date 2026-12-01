@@ -18,10 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 //
-// Shared by the standalone Vitruvian Code app and the Code feature of the
-// Vitruvian desktop app. Written for Vitruvian and released under MIT by its
-// copyright holder on 2026-10-09 (apps/desktop/vitruvian-atrium/UPSTREAM.md).
-
+// Shared by Vitruvian Code and Vitruvian Courier. It began as Vitruvian Code's
+// own highlighter (written for Vitruvian and released under MIT by its
+// copyright holder on 2026-10-09, apps/desktop/vitruvian-atrium/UPSTREAM.md)
+// and moved here when Courier needed the same colours.
 
 import AppKit
 import Foundation
@@ -32,7 +32,7 @@ import SwiftUI
 /// and the added and removed lines of a diff. It reads tokens with regular
 /// expressions, not a grammar, so it can be wrong at the edges; it is only
 /// ever colour.
-public enum VitruvianCodeSyntaxHighlighter {
+public enum SyntaxHighlighter {
     public struct Token: Equatable, Sendable {
         public enum Kind: String, Equatable, Sendable {
             case keyword, string, comment, number, type, key, variable, added, removed, meta
@@ -76,8 +76,20 @@ public enum VitruvianCodeSyntaxHighlighter {
         }
     }
 
+    /// The longest code (in UTF-16 units) that is coloured; longer code is returned plain.
+    public static let maximumLength = 2_000
+
+    /// Whether `code` is short enough to be coloured.
+    public static func isColourable(_ code: String) -> Bool {
+        code.utf16.count <= maximumLength
+    }
+
     /// The tokens worth colouring, in order, none overlapping.
     public static func tokens(code: String, language: String?) -> [Token] {
+        // Past the cap the code is plain. The rules are regular expressions, and some inputs (a string or `${` that is
+        // never closed) make them re-scan to the end of the text from every opener: seconds at 20,000 characters.
+        // A reply's code block is short; a pasted file is not worth that.
+        guard isColourable(code) else { return [] }
         guard let family = family(for: language) else { return [] }
         let ns = code as NSString
         if case .diff = family { return diffTokens(ns) }
@@ -264,69 +276,4 @@ public enum VitruvianCodeSyntaxHighlighter {
         "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if", "in", "local",
         "readonly", "return", "select", "then", "until", "while", "sudo", "cd", "echo", "set", "unset", "source",
     ]
-}
-
-/// Running a shell snippet from a reply in Terminal.
-public enum VitruvianCodeShellSnippet {
-    /// The commands a block holds. A console transcript, where commands
-    /// follow a `$ ` or `% ` prompt among the lines they printed, is its
-    /// prompted lines without the prompt; any other block is run as written.
-    public static func runnableScript(from code: String) -> String {
-        let lines = code.components(separatedBy: "\n")
-        let prompts = ["$ ", "% "]
-        let prompted = lines.compactMap { line -> String? in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard let prompt = prompts.first(where: { trimmed.hasPrefix($0) }) else { return nil }
-            return String(trimmed.dropFirst(prompt.count))
-        }
-        return prompted.isEmpty ? code : prompted.joined(separator: "\n")
-    }
-
-    /// The `.command` file Terminal runs: a login shell, so the person's
-    /// PATH is set, in `directory` when there is one. The file deletes
-    /// itself as it starts.
-    public static func commandFile(script: String, directory: String?) -> String {
-        var text = "#!/bin/zsh -l\nrm -f -- \"$0\"\n"
-        if let directory, !directory.isEmpty {
-            text += "cd -- '\(directory.replacingOccurrences(of: "'", with: "'\\''"))' || exit 1\n"
-        }
-        text += "clear\n"
-        text += script
-        if !script.hasSuffix("\n") { text += "\n" }
-        return text
-    }
-
-    /// Writes the snippet to a private `.command` file in the temporary
-    /// folder and opens it, which runs it in Terminal.
-    @MainActor
-    @discardableResult
-    public static func runInTerminal(_ code: String, directory: String?) -> Bool {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vitruvian-code-snippet-\(UUID().uuidString).command")
-        let contents = commandFile(script: runnableScript(from: code), directory: directory)
-        guard FileManager.default.createFile(
-            atPath: url.path,
-            contents: Data(contents.utf8),
-            attributes: [.posixPermissions: NSNumber(value: Int16(0o700))]
-        ) else { return false }
-        return NSWorkspace.shared.open(url)
-    }
-}
-
-/// The two clicks of Run, as Clear All's (`VitruvianCodeClearAllGuard`): the
-/// first turns the button into a question, a second within `window`
-/// seconds runs the snippet.
-public enum VitruvianCodeRunSnippetGuard {
-    public static let window: TimeInterval = 3
-
-    public static func isArmed(firstClick: Date?, now: Date) -> Bool {
-        guard let firstClick else { return false }
-        let waited = now.timeIntervalSince(firstClick)
-        return waited >= 0 && waited < window
-    }
-
-    /// True when a click at `now` runs; otherwise it is a first click.
-    public static func clickRuns(firstClick: Date?, now: Date) -> Bool {
-        isArmed(firstClick: firstClick, now: now)
-    }
 }

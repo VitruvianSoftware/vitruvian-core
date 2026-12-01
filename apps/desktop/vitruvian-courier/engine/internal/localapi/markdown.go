@@ -82,6 +82,12 @@ func (b *builder) block(md string) {
 		start := b.units
 		b.write(body[:end])
 		b.add(richtext.Pre, start, "")
+		// The opening fence's info string, when it is one word, names the language (```go).
+		if info := strings.TrimSpace(rest[:nl]); info != "" && !strings.ContainsFunc(info, unicode.IsSpace) && len(b.ents) > 0 {
+			if last := &b.ents[len(b.ents)-1]; last.Kind == richtext.Pre && last.Offset == start {
+				last.Language = info
+			}
+		}
 		if after != "" {
 			b.write("\n")
 		}

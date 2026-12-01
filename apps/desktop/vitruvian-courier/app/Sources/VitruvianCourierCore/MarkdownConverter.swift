@@ -56,9 +56,10 @@ public enum MarkdownConverter {
         // What is taken out: every marker, and for a fence round a block, the line break after the opening fence and
         // before the closing one, which belong to the fence.
         var removed: [NSRange] = []
-        var styled: [(kind: TextEntity.Kind, content: NSRange)] = []
+        var styled: [(kind: TextEntity.Kind, content: NSRange, language: String?)] = []
         for span in chosen {
             var content = span.content
+            var language: String?
             var kind: TextEntity.Kind
             switch span.kind {
             case .bold: kind = .bold
@@ -72,7 +73,14 @@ public enum MarkdownConverter {
                 let body = string.substring(with: content)
                 if body.contains("\n") {
                     kind = .pre
-                    if body.hasPrefix("\n") {
+                    // A fence's info string (```swift) names the language: the first line, when it is one word the
+                    // engine takes as a language and code follows it. It is not code, so it goes with the fence.
+                    if let info = fenceLanguage(of: body) {
+                        language = info
+                        removed.append(NSRange(location: content.location, length: (info as NSString).length + 1))
+                        content = NSRange(location: content.location + (info as NSString).length + 1,
+                                          length: content.length - (info as NSString).length - 1)
+                    } else if body.hasPrefix("\n") {
                         removed.append(NSRange(location: content.location, length: 1))
                         content = NSRange(location: content.location + 1, length: content.length - 1)
                     }
@@ -82,7 +90,7 @@ public enum MarkdownConverter {
                     }
                 }
             }
-            if content.length > 0 { styled.append((kind, content)) }
+            if content.length > 0 { styled.append((kind, content, language)) }
         }
         removed.sort { $0.location < $1.location }
 
@@ -106,20 +114,40 @@ public enum MarkdownConverter {
             return position - removedBefore[low]
         }
         var added: [TextEntity] = []
-        for (kind, content) in styled {
+        // The code blocks a fence gave a language, by where they ended up.
+        var named: [(offset: Int, length: Int, language: String)] = []
+        for (kind, content, language) in styled {
             let start = map(content.location)
             let stop = map(content.location + content.length)
             guard stop > start else { continue }
             if kind.isBlock {
                 ranged.entities = EntityEditing.adding(kind, in: NSRange(location: start, length: stop - start), of: updated,
                                                        entities: ranged.entities)
+                if let language { named.append((start, stop - start, language)) }
             } else {
                 added.append(TextEntity(kind: kind, offset: start, length: stop - start))
             }
         }
         ranged.entities = merging(added, into: ranged.entities)
         ranged.entities = EntityEditing.fitted(ranged.entities, to: updated)
+        for name in named {
+            if let at = ranged.entities.firstIndex(where: { $0.kind == .pre && $0.offset == name.offset && $0.length == name.length }) {
+                ranged.entities[at].language = name.language
+            }
+        }
         return ranged
+    }
+
+    /// The language a fenced block's opening line names: `swift` in "```swift\nlet x = 1\n```", whose `body` is
+    /// everything between the fences. Nil when the opening line is empty, is more than one word, is not a name the
+    /// engine takes, or nothing but blank lines follows it.
+    static func fenceLanguage(of body: String) -> String? {
+        guard let newline = body.firstIndex(of: "\n") else { return nil }
+        let info = String(body[body.startIndex ..< newline])
+        guard RichTextHTML.isSafeLanguage(info) else { return nil }
+        let rest = body[body.index(after: newline)...]
+        guard !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return info
     }
 
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
@@ -223,7 +251,8 @@ public enum MarkdownConverter {
                 else { continue }
                 let body = string.substring(with: entity.range)
                 let fence = String(repeating: "`", count: max(3, longestRun(of: "`", in: body) + 1))
-                inserts.append((entity.offset, 1, -entity.length, index, fence + "\n"))
+                let language = entity.language.flatMap { RichTextHTML.isSafeLanguage($0) ? $0 : nil } ?? ""
+                inserts.append((entity.offset, 1, -entity.length, index, fence + language + "\n"))
                 inserts.append((entity.offset + entity.length, 0, entity.length, index, "\n" + fence))
                 continue
             }
