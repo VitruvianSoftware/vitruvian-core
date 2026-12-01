@@ -1492,7 +1492,7 @@ fn kotlin_toolchain_change_runs_everything_when_it_cannot_tell_who_compiles_kotl
     assert!(p.is_global_impact && !p.is_degraded);
     assert_eq!(
         p.sweep_reason,
-        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and no package loads @rules_kotlin//"
+        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and no package loads rules_kotlin"
     );
     assert_eq!(p.matrix.len(), 1);
 
@@ -1510,7 +1510,7 @@ fn kotlin_toolchain_change_runs_everything_when_it_cannot_tell_who_compiles_kotl
     assert!(p.is_global_impact);
     assert_eq!(
         p.sweep_reason,
-        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and tools/android/defs.bzl wraps @rules_kotlin//, so its users cannot be told apart"
+        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and tools/android/defs.bzl wraps rules_kotlin, so its users cannot be told apart"
     );
     assert_eq!(p.matrix.len(), 4);
 }
@@ -1549,7 +1549,11 @@ fn kotlin_toolchain_change_stays_on_the_dependency_map() {
         "design-system-macos".to_string(),
         v(&["packages/design-system/macos"]),
     );
-    up.insert("code-macos".to_string(), v(&["apps/desktop/code/macos"]));
+    // A Mac unit whose own targets reach a Kotlin package does wake.
+    up.insert(
+        "code-macos".to_string(),
+        v(&["apps/desktop/code/macos", "packages/design-system/android"]),
+    );
     e.rdeps_map = Some(RdepsMap {
         schema: RDEPS_MAP_SCHEMA,
         commit: "abc".into(),
@@ -1571,6 +1575,85 @@ fn kotlin_toolchain_change_stays_on_the_dependency_map() {
         .unwrap();
     assert!(!p.is_global_impact, "{}", p.sweep_reason);
     assert_eq!(p.plan_source, PLAN_SOURCE_MAP, "{}", p.plan_source_note);
+    let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["code-macos", "design-system-android", "remote"]);
+}
+
+#[test]
+fn kotlin_consumers_are_found_however_the_load_is_spelled() {
+    // The canonical spellings Bazel prints (`@@rules_kotlin+//`) and the
+    // old WORKSPACE name load the same rules.
+    let d = kotlin_repo("kotlin-spelling");
+    write(
+        &d,
+        "apps/canonical/BUILD",
+        "load(\"@@rules_kotlin+//kotlin:jvm.bzl\", \"kt_jvm_test\")\n",
+    );
+    write(
+        &d,
+        "apps/legacy/BUILD.bazel",
+        "load(\"@io_bazel_rules_kotlin//kotlin:jvm.bzl\", \"kt_jvm_test\")\n",
+    );
+    let got =
+        scoped_toolchain_packages(d.to_str().unwrap(), &v(&["tools/toolchains/kotlin/BUILD"]))
+            .unwrap();
+    assert_eq!(
+        got,
+        v(&[
+            "//apps/canonical:all",
+            "//apps/legacy:all",
+            "//apps/mobile/remote:all",
+            "//packages/design-system/android:all",
+        ])
+    );
+}
+
+#[test]
+fn a_macro_beside_the_kotlin_toolchain_runs_everything() {
+    // The toolchain's own BUILD file is not a consumer, but a .bzl file in
+    // its package that wraps the rules hides its users like any other.
+    let d = kotlin_repo("kotlin-macro-beside");
+    write(
+        &d,
+        "tools/toolchains/kotlin/defs.bzl",
+        "load(\"@rules_kotlin//kotlin:jvm.bzl\", \"kt_jvm_library\")\n",
+    );
+    let runner = kotlin_runner();
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(p.is_global_impact);
+    assert_eq!(
+        p.sweep_reason,
+        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and tools/toolchains/kotlin/defs.bzl wraps rules_kotlin, so its users cannot be told apart"
+    );
+}
+
+#[test]
+fn a_dot_slash_path_is_read_like_the_plain_one() {
+    for (f, want) in [
+        (
+            "./MODULE.bazel",
+            "root build/toolchain config changed: MODULE.bazel",
+        ),
+        (
+            "./tools/toolchains/BUILD",
+            "core toolchain directory changed: tools/toolchains/BUILD",
+        ),
+    ] {
+        assert_eq!(
+            check_global_impact(&v(&[f])),
+            (true, want.to_string()),
+            "{f}"
+        );
+    }
+    let d = kotlin_repo("kotlin-dot-slash");
+    let runner = kotlin_runner();
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["./tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
     let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
     names.sort();
     assert_eq!(names, vec!["design-system-android", "remote"]);

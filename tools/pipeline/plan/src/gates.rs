@@ -148,19 +148,29 @@ struct ScopedToolchain {
     name: &'static str,
     /// Its package, with a trailing slash.
     dir: &'static str,
-    /// The repository its rules load from. A BUILD file that loads from it
-    /// compiles with this toolchain.
-    rules: &'static str,
+    /// The name of the repository its rules load from. A BUILD file that
+    /// names it compiles with this toolchain. It is matched as plain text, so
+    /// every spelling of the label counts (`@rules_kotlin//`,
+    /// `@@rules_kotlin+//`, `@io_bazel_rules_kotlin//`), and so does a
+    /// mention in a comment: a wrong match runs more, never less.
+    repo: &'static str,
 }
 
 /// Registered in MODULE.bazel (`register_toolchains`) one package each.
 const SCOPED_TOOLCHAINS: &[ScopedToolchain] = &[ScopedToolchain {
     name: "Kotlin",
     dir: "tools/toolchains/kotlin/",
-    rules: "@rules_kotlin//",
+    repo: "rules_kotlin",
 }];
 
+/// A changed path without a leading `./` or `/`.
+fn clean_path(f: &str) -> &str {
+    let f = f.strip_prefix("./").unwrap_or(f);
+    f.strip_prefix('/').unwrap_or(f)
+}
+
 fn scoped_toolchain(f: &str) -> Option<&'static ScopedToolchain> {
+    let f = clean_path(f);
     SCOPED_TOOLCHAINS.iter().find(|t| f.starts_with(t.dir))
 }
 
@@ -168,7 +178,8 @@ fn scoped_toolchain(f: &str) -> Option<&'static ScopedToolchain> {
 /// why.
 pub fn check_global_impact(files: &[String]) -> (bool, String) {
     for f in files {
-        if GLOBAL_FILES.contains(&f.as_str()) {
+        let f = clean_path(f);
+        if GLOBAL_FILES.contains(&f) {
             return (true, format!("root build/toolchain config changed: {f}"));
         }
         if scoped_toolchain(f).is_some() {
@@ -397,6 +408,7 @@ pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Ve
     let mut out = BTreeSet::new();
     let mut seen: Vec<&str> = Vec::new();
     for f in files {
+        let f = clean_path(f);
         let Some(t) = scoped_toolchain(f) else {
             continue;
         };
@@ -407,7 +419,7 @@ pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Ve
         let mut scan = RulesScan {
             root: repo_root.to_string(),
             toolchain_dir: t.dir.trim_end_matches('/').to_string(),
-            rules: t.rules,
+            repo: t.repo,
             packages: BTreeSet::new(),
             wrappers: Vec::new(),
             errs: Vec::new(),
@@ -420,11 +432,11 @@ pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Ve
         if let Some(w) = scan.wrappers.first() {
             return Err(why(format!(
                 "{w} wraps {}, so its users cannot be told apart",
-                t.rules
+                t.repo
             )));
         }
         if scan.packages.is_empty() {
-            return Err(why(format!("no package loads {}", t.rules)));
+            return Err(why(format!("no package loads {}", t.repo)));
         }
         out.extend(scan.packages);
     }
@@ -436,7 +448,7 @@ pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Ve
 struct RulesScan {
     root: String,
     toolchain_dir: String,
-    rules: &'static str,
+    repo: &'static str,
     packages: BTreeSet<String>,
     wrappers: Vec<String>,
     errs: Vec<String>,
@@ -454,9 +466,6 @@ impl RulesScan {
         }
         // Bazel's output links at the top of the workspace.
         if name.starts_with("bazel-") && !rel.contains('/') && !rel.is_empty() {
-            return;
-        }
-        if rel == self.toolchain_dir {
             return;
         }
         let rd = match fs::read_dir(p) {
@@ -499,14 +508,19 @@ impl RulesScan {
                 return;
             }
         };
-        if !content.contains(self.rules) {
+        if !content.contains(self.repo) {
             return;
         }
         if !is_build {
+            // A macro anywhere, the toolchain's own package included.
             self.wrappers.push(rel.to_string());
             return;
         }
         let dir = path::dir(rel);
+        if dir == self.toolchain_dir {
+            // The toolchain itself, not a user of it.
+            return;
+        }
         let pkg = if dir == "." { "" } else { dir.as_str() };
         self.packages.insert(format!("//{pkg}:all"));
     }

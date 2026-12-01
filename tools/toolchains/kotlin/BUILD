@@ -22,10 +22,11 @@
 
 A change here reaches only the packages that compile Kotlin. The presubmit
 planner (tools/pipeline/plan, SCOPED_TOOLCHAINS in gates.rs) runs the units of
-every package whose BUILD file loads @rules_kotlin//, and nothing else. A
+every package whose BUILD file names rules_kotlin, and nothing else. A
 change to the shared //tools/toolchains package runs every unit instead.
 
-Put define_kt_toolchain here, not in //tools/toolchains. MODULE.bazel
-registers this package with register_toolchains, ahead of rules_kotlin's own
-default.
+Put define_kt_toolchain here, not in //tools/toolchains. MODULE.bazel lists
+//tools/toolchains/kotlin:all in register_toolchains, so every toolchain
+declared here is registered, ahead of rules_kotlin's own default. Until one
+is declared, that entry registers nothing and rules_kotlin's default applies.
 """
