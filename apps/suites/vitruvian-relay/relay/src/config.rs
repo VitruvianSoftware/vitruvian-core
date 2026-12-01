@@ -31,7 +31,7 @@ pub struct Settings {
     /// apart from [`Settings::port`], so the public route never reaches it
     /// (the counts name device ids). Unset: no metrics listener.
     pub metrics_port: Option<u16>,
-    /// Public origin with no trailing slash, e.g. https://relay.ipv1337.dev
+    /// Public origin with no trailing slash, e.g. https://relay.vitruviansoftware.dev
     pub public_url: String,
     pub issuer: String,
     pub project_id: String,

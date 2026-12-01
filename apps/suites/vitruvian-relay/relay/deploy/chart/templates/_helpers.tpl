@@ -35,7 +35,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/*
 Every value below fails the render when missing rather than defaulting: an
-unset client id or subject list must never mean "let everyone in".
+unset client id or role must never mean "let everyone in".
 */}}
 {{- define "vitruvian-relay.imageRef" -}}
 {{- $raw := required "image.digest is required: pin the image by digest, never a tag" .Values.image.digest | toString -}}

@@ -18,6 +18,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+-->
 
 
 # Deploying the relay
@@ -31,8 +32,8 @@ The relay runs on the homelab cluster, public at
   touches the relay workspace or `packages/mcp-auth`. The run's
   summary prints the digest to pin.
 - **Chart:** `chart/` (`vitruvian-relay`). It refuses to render without the
-  image digest, the Zitadel ids and who may sign in. CI renders it in its new
-  mode with `tools/ci/chart-render/vitruvian-relay.values.yaml` (the real client
+  image digest, the Zitadel ids and the role a person must hold. CI renders it
+  with `tools/ci/chart-render/vitruvian-relay.values.yaml` (the real client
   ids, a placeholder digest): `bazel run //tools/ci:chart_render`.
 - **Devices and call history** live in Postgres: the CloudNativePG cluster
   `relay-db` in the `relay` namespace (3 instances, nightly backups to MinIO;
