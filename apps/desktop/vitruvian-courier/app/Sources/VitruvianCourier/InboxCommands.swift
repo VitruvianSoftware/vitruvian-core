@@ -355,6 +355,12 @@ struct InboxCommands: Commands {
         return allArchived ? String(localized: "Unarchive") : String(localized: "Archive")
     }
 
+    /// Snooze… for a chat in the inbox, Unsnooze for one in the Snoozed view.
+    var snoozeMenuTitle: String {
+        guard !lifecycle.isLocked else { return String(localized: "Snooze…") }
+        return inbox.targetsAreSnoozed() ? String(localized: "Unsnooze") : String(localized: "Snooze…")
+    }
+
     var markReadMenuTitle: String {
         guard !lifecycle.isLocked else { return String(localized: "Mark as Read") }
         return inbox.toggleReadMarksRead ? String(localized: "Mark as Read") : String(localized: "Mark as Unread")
@@ -411,6 +417,20 @@ struct InboxCommands: Commands {
         }
         .registryShortcut("Remind Later", in: hotkeys)
         .disabled(!hotkeyDispatcher.canPerform("Remind Later"))
+        Button(snoozeMenuTitle) {
+            if inbox.targetsAreSnoozed() {
+                Task { await inbox.unsnooze() }
+            } else {
+                _ = bringMainWindowForward()
+                inbox.snoozeRequest = ReminderRequest(ids: inbox.targets)
+            }
+        }
+        .disabled(inbox.targets.isEmpty || !inbox.isEntitled(.reminders))
+        Button(String(localized: "Dismiss All Reminders…")) {
+            _ = bringMainWindowForward()
+            Task { await Confirm.dismissAllReminders(inbox) }
+        }
+        .disabled(!inbox.isEntitled(.reminders))
     }
 
     @ViewBuilder

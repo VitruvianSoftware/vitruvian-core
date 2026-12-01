@@ -173,6 +173,10 @@
         "can_lookup_email": {
           "type": "bool",
           "doc": "Whether this account's connector advertises ProvisioningCapabilities.ResolveIdentifier.LookupEmail and its bridge client implements IdentifierResolvingNetworkAPI. False while the network isn't running."
+        },
+        "own_mention_ids": {
+          "type": "string[]",
+          "doc": "The user IDs an m.mentions names when a message mentions this account's own user: the signed-in user's (@me:courier.local) and, for a network that names people by its own ID (Google Chat's @gchat_<id>:courier.local), the one it writes. The same value the engine writes into m.mentions, so a mention of the person is recognised by comparing. Never empty; only the signed-in user's while the network isn't running."
         }
       }
     },

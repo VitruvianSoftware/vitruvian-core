@@ -142,6 +142,7 @@ struct ChatMenuActions {
         context.showsKeys = showsKeys
         context.lowPriorityEntitled = inbox.isEntitled(.lowPriority)
         context.remindersEntitled = inbox.isEntitled(.reminders)
+        context.isSnoozed = inbox.targetsAreSnoozed(ids)
         if context.remindersEntitled {
             context.reminderPresets = ReminderPresets.presets(
                 now: Date(), calendar: .current, lastUsed: inbox.preferences.lastUsedReminder,
@@ -199,6 +200,8 @@ struct ChatMenuActions {
             inbox.customReminder = request
             ui.customReminder = request
         case .dismissReminder: Task { await inbox.dismissReminder(ids: ids) }
+        case .snooze: inbox.snoozeRequest = ReminderRequest(ids: ids ?? inbox.targets)
+        case .unsnooze: Task { await inbox.unsnooze(ids: ids) }
         case let .openInNewWindow(roomID):
             if let onOpenInNewWindow { onOpenInNewWindow(roomID) } else { openDetachedWindow?(.chat(roomID: roomID)) }
         case let .chatTheme(roomID, title):
@@ -515,6 +518,20 @@ enum Confirm {
             guard ask(question, action: command.title) else { return }
         }
         command.run()
+    }
+
+    /// Dismiss All Reminders…: "Dismiss 6 reminders?", counted from the Reminders list, and only on OK are they all
+    /// cleared (with Undo in the toast). With none to dismiss it beeps; when the count can't be had it asks without one.
+    static func dismissAllReminders(_ inbox: InboxModel) async {
+        let reminders = await inbox.chatsWithReminders()
+        if reminders?.isEmpty == true {
+            NSSound.beep()
+            return
+        }
+        guard ask(ReminderDismissal.question(count: reminders?.count),
+                  detail: ReminderDismissal.detail(fired: reminders.map(ReminderDismissal.firedCount) ?? 0),
+                  action: String(localized: "Dismiss All")) else { return }
+        await inbox.dismissAllReminders(known: reminders)
     }
 
     /// ⌘⇧E: "Archive N read chats?" for the space shown, counted as below.

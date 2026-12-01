@@ -373,6 +373,7 @@ private struct SearchSectionView: View {
                                   chatTitle: { inbox.chatTitle(for: $0, fetchedRow: search.hitRows[$0.roomID]) },
                                   isBookmark: section.kind == .bookmarks,
                                   scopedToSingleChat: search.isScopedToSingleChat,
+                                  isSnoozed: { inbox.preferences.snooze.isSnoozed($0) },
                                   composerPreferences: composerPreferences)
                         .id(item.id)
                         .contentShape(Rectangle())

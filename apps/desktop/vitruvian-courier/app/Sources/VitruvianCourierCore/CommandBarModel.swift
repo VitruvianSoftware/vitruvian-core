@@ -32,6 +32,8 @@ public final class CommandBarModel: ObservableObject {
     public var commandsProvider: @MainActor () -> [CourierCommand]
     public var recentChatsProvider: @MainActor () -> [InboxRow]
     public var onSelectRecentChat: @MainActor (String) -> Void
+    /// Whether a chat is snoozed: its row says so, though it is not in the inbox.
+    public var isSnoozed: @MainActor (String) -> Bool = { _ in false }
     private var lockCancellable: AnyCancellable?
 
     public init(
@@ -240,6 +242,17 @@ public final class CommandBarModel: ObservableObject {
             }
             return lhs.index < rhs.index
         }.map(\.command)
+    }
+
+    /// The chats the bar lists: the recently viewed ones (else the top of the inbox), and the snoozed ones, which are out
+    /// of the inbox but stay findable here, marked.
+    public static func chats(inboxRows: [InboxRow], recentlyViewed: [String], snoozed: [InboxRow]) -> [InboxRow] {
+        let byID = Dictionary(inboxRows.map { ($0.roomID, $0) }, uniquingKeysWith: { first, _ in first })
+        let recents = recentlyViewed.compactMap { byID[$0] }
+        var listed = recents.isEmpty ? Array(inboxRows.prefix(15)) : recents
+        let have = Set(listed.map(\.roomID))
+        listed += snoozed.filter { !have.contains($0.roomID) }
+        return listed
     }
 
     public var displayedRecentChats: [InboxRow] {

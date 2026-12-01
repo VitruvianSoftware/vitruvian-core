@@ -89,7 +89,7 @@ struct MainWindow: View {
     private var coversTimeline: Bool {
         search.phase != .closed || commandBar.isPresented || hotkeys.isShortcutsSheetPresented
             || conversation.carousel.isPresented || login.screen != .closed
-            || ui.customReminder != nil || inbox.customReminder != nil
+            || ui.customReminder != nil || inbox.customReminder != nil || inbox.snoozeRequest != nil
             || inbox.startNewChatDraft != nil || inbox.mergedChatEditorDraft != nil
     }
 
@@ -219,6 +219,9 @@ struct MainWindow: View {
                 .chatRoomSheets(conversation)
                 .sheet(item: customReminderBinding) { request in
                     CustomReminderSheet(request: request, inbox: inbox)
+                }
+                .sheet(item: $inbox.snoozeRequest) { request in
+                    SnoozeSheet(request: request, inbox: inbox)
                 }
                 // Edit with AI…, from the photo viewer or a photo's menu. Here, not in the chat, so it still works
                 // over the viewer, which disables the content behind it.

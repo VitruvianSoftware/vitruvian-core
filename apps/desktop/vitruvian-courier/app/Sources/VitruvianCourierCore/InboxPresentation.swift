@@ -436,6 +436,9 @@ public struct EmptyState: Equatable, Sendable {
         case "requests": return of(.requests)
         case "reminders": return of(.reminders)
         case "send_later": return of(.sendLater)
+        case SnoozeStore.spaceID:
+            return EmptyState(title: String(localized: "No snoozed chats"),
+                              line: String(localized: "Right-click a chat and choose Snooze. It leaves your inbox, quietly, and comes back at the time you pick."))
         case let space where space.hasPrefix("label:"):
             return EmptyState(title: String(localized: "No chats with this label"),
                               line: String(localized: "Right-click a chat and choose Label."))

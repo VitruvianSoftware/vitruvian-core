@@ -192,6 +192,20 @@ public final class InboxModel: ObservableObject {
     @Published public var customReminder: ReminderRequest?
     /// Whether the ⌘L Remind Me popover is presented.
     @Published public var isRemindPopoverPresented = false
+    /// The chats the Snooze… sheet is open for, fixed when it was chosen.
+    @Published public var snoozeRequest: ReminderRequest?
+    /// The time now, for snoozes; tests give one they move.
+    public var snoozeNow: () -> Date = { Date() }
+    /// Waits between looks at which snoozes are due; tests give one they can open.
+    public var snoozeSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+        try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+    }
+    /// A snooze ended: the chat is back, unread. The app points it at the notification.
+    public var onSnoozeEnded: @MainActor (InboxRow) -> Void = { _ in }
+    private var snoozeTicker: Task<Void, Never>?
+    private var snoozeSubscription: AnyCancellable?
+    private var snoozeViewSubscription: AnyCancellable?
+    private var labelSchedulesSubscription: AnyCancellable?
     /// Whether the ⌘⌥A Filter by Account popover is presented.
     @Published public var isAccountPopoverPresented = false
     /// Known merged chats keyed by `mergeID` (`merge:xyz`), owned by `AppModel.mergedChats`.
@@ -338,6 +352,19 @@ public final class InboxModel: ObservableObject {
                 self?.observedLifecycle = notification.object as? SystemLifecycleModel
                 self?.dismissAllPresentations()
             }
+        // The views watch this model; a snooze changes what they show. The Snoozed view lists the store, so it is
+        // read again when the store changes.
+        snoozeSubscription = preferences.snooze.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        labelSchedulesSubscription = preferences.labelSchedules.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+        snoozeViewSubscription = preferences.snooze.$snoozed.dropFirst().sink { [weak self] _ in
+            guard let self, self.query.space == SnoozeStore.spaceID else { return }
+            self.requestRead(waiting: false)
+        }
+        if followsAppSelection {
+            appModel.onConnect { [weak self] _ in await self?.wakeDueSnoozes() }
+            ensureSnoozeTicker()
+        }
     }
 
     /// Clears all sheets, popovers, and bulk-selection mode owned by `InboxModel`.
@@ -347,6 +374,7 @@ public final class InboxModel: ObservableObject {
         startNewChatDraft = nil
         mergedChatEditorDraft = nil
         customReminder = nil
+        snoozeRequest = nil
         isRemindPopoverPresented = false
         isAccountPopoverPresented = false
         if isSelecting {
@@ -534,6 +562,7 @@ public final class InboxModel: ObservableObject {
         }
         if let roomID {
             recordRecentlyViewed(roomID)
+            markSeenAfterSnooze(roomID)
         }
         // A lookup still out for the chat left behind isn't cancelled: a draft may be waiting on its answer.
         lookedUpRow = nil
@@ -862,9 +891,10 @@ public final class InboxModel: ObservableObject {
             var seenRooms = Set(self.rows.map(\.roomID))
             var seenIDs = Set(self.rows.map(\.id))
             let isAccountSpace = self.query.space.hasPrefix("account:")
+            let listed: [InboxRow] = self.dropSnoozed(from: result.rooms, inSpace: self.query.space)
             let pageRows: [InboxRow] = isAccountSpace
-                ? result.rooms.map { var r = $0; r.mergeID = ""; return r }
-                : result.rooms
+                ? listed.map { var r = $0; r.mergeID = ""; return r }
+                : listed
             let combined = self.rows + pageRows.filter {
                 seenRooms.insert($0.roomID).inserted && seenIDs.insert($0.id).inserted
             }
@@ -1390,6 +1420,278 @@ public final class InboxModel: ObservableObject {
         requestRead(waiting: false)
     }
 
+    // MARK: - Dismiss all reminders
+
+    /// The chats that have a reminder, set or fired: the engine's Reminders space, whatever the view shows now (no
+    /// filters, no sort), so the confirmation's count, the toast's and Undo's are the chats `reminder.clearAll` clears,
+    /// archived ones too. Snoozed chats are in it (the Reminders view lists them: `dropSnoozed`). Nil when the engine
+    /// can't be asked.
+    public func chatsWithReminders() async -> [InboxRow]? {
+        guard let client = appModel.client else { return nil }
+        let view = InboxQuery(space: "reminders")
+        var found: [InboxRow] = []
+        var seen = Set<String>()
+        var cursor: String?
+        repeat {
+            let result: InboxResult
+            do {
+                result = try await client.call("inbox.list", view.params(cursor: cursor, limit: Self.refreshPageSize))
+            } catch {
+                return nil
+            }
+            guard client === appModel.client else { return nil }
+            for row in result.rooms where seen.insert(row.roomID).inserted { found.append(row) }
+            cursor = result.rooms.isEmpty ? nil : result.nextCursor
+        } while cursor != nil
+        return found
+    }
+
+    /// Ends every reminder (reminder.clearAll), with Undo, and says how many. The reminders are read again just before
+    /// they are cleared (`known`, from the confirmation, is used only if that read fails). Undo sets the ones that had not
+    /// gone off again, exactly as they were; one that had already fired stays dismissed (it can't be set in the past, and
+    /// setting it ahead would make it go off again). Returns how many were ended.
+    @discardableResult
+    public func dismissAllReminders(known: [InboxRow]? = nil) async -> Int {
+        guard !isLocked else { return 0 }
+        guard entitlement.isEntitled(.reminders) else {
+            denied()
+            return 0
+        }
+        dismissToast()
+        guard let client = appModel.client else { return 0 }
+        let before: [InboxRow]
+        if let fresh = await chatsWithReminders() { before = fresh } else { before = known ?? [] }
+        do {
+            let _: Empty = try await client.call("reminder.clearAll", Empty())
+        } catch {
+            fail(error)
+            requestRead(waiting: false)
+            return 0
+        }
+        finishBulk()
+        if !before.isEmpty {
+            let message = ReminderDismissal.dismissedMessage(total: before.count, fired: ReminderDismissal.firedCount(before))
+            let now = Self.millis(Date())
+            let pending = before.compactMap { row in
+                row.reminder.flatMap { !$0.fired && $0.dueAt > now ? (id: row.roomID, reminder: $0) : nil }
+            }
+            if pending.isEmpty {
+                showToast(message)
+            } else {
+                showToast(message) { [weak self] in
+                    await self?.restoreAllReminders(pending)
+                }
+            }
+        }
+        requestRead(waiting: false)
+        return before.count
+    }
+
+    /// Undo of Dismiss All: every reminder that had not gone off is set again, with the time and condition it had. Says
+    /// how many came back.
+    private func restoreAllReminders(_ items: [(id: String, reminder: Reminder)]) async {
+        guard let client = appModel.client else { return }
+        let now = Self.millis(Date())
+        var groups: [Reminder: [String]] = [:]
+        for item in items where item.reminder.dueAt > now {
+            groups[Reminder(dueAt: item.reminder.dueAt, condition: item.reminder.condition), default: []].append(item.id)
+        }
+        var restored = 0
+        for (reminder, ids) in groups {
+            for chunk in ids.chunked(Self.batchSize) {
+                let done: Empty? = try? await client.call("reminder.set", ReminderParams(
+                    roomIDs: chunk, dueAt: reminder.dueAt, condition: reminder.condition))
+                if done != nil { restored += chunk.count }
+            }
+        }
+        showToast(ReminderDismissal.restoredMessage(count: restored))
+    }
+
+    // MARK: - Snooze
+
+    /// How often, at most, the snoozes are looked at: a Mac that slept through a snooze's time wakes it within this.
+    static let snoozeLookInterval: TimeInterval = 30
+
+    /// Snoozes the targets until `due`: they leave the inbox and make no sound until then; at that time they come back
+    /// at the top, unread, with a notification. Nothing is asked of a network. Undo takes the snooze off. Needs the
+    /// plan that includes reminders, as Remind Me does.
+    public func snooze(until due: Date, ids: [String]? = nil) async {
+        guard entitlement.isEntitled(.reminders) else {
+            denied()
+            return
+        }
+        let rawIDs = beginAction(ids)
+        let expandedIDs = expandRoomIDs(rawIDs)
+        guard !expandedIDs.isEmpty else { return }
+        var byRoom = await rowsBeforeAction(expandedIDs, mergedMemberSet: mergedMemberRoomSet(for: rawIDs))
+        let missing = expandedIDs.filter { byRoom[$0] == nil }
+        if !missing.isEmpty, let client = appModel.client {
+            for chunk in missing.chunked(Self.batchSize) {
+                if let result: InboxResult = try? await client.call("inbox.list", InboxListParams(roomIDs: chunk)) {
+                    for row in result.rooms { byRoom[row.roomID] = row }
+                }
+            }
+        }
+        let chats = expandedIDs.compactMap { byRoom[$0] }
+        guard !chats.isEmpty else { return }
+        let now = snoozeNow()
+        let until = max(due, now.addingTimeInterval(60))
+        let leavingSet = Set(rawIDs).union(expandedIDs)
+        let next = neighbor(for: preferences.afterArchive, leaving: leavingSet, fallBack: true)
+        let openWasLeaving = leavingSet.contains(where: { isOpen($0) })
+        preferences.snooze.snooze(chats, until: until, now: now)
+        finishBulk()
+        if query.space != SnoozeStore.spaceID {
+            rows = rows.filter { !($0.mergeID.isEmpty && preferences.snooze.isSnoozed($0.roomID)) }
+        }
+        if openWasLeaving { apply(next) }
+        let time = TimePhrase.describe(until, now: now)
+        let roomIDs = chats.map(\.roomID)
+        showToast(String(localized: "Snoozed until \(time)")) { [weak self] in
+            self?.preferences.snooze.unsnooze(roomIDs)
+            self?.requestRead(waiting: false)
+        }
+        ensureSnoozeTicker()
+        requestRead(waiting: false)
+    }
+
+    /// Takes the snooze off the targets (the Snoozed view's Unsnooze): they are in the inbox again, as they were.
+    public func unsnooze(ids: [String]? = nil) async {
+        let expandedIDs = expandRoomIDs(beginAction(ids))
+        let ended = preferences.snooze.unsnooze(expandedIDs)
+        finishBulk()
+        guard !ended.isEmpty else { return }
+        let count = visibleChatCount(for: ended.map(\.roomID))
+        showToast(count == 1 ? String(localized: "Unsnoozed 1 chat") : String(localized: "Unsnoozed \(count) chats"))
+        requestRead(waiting: false)
+    }
+
+    /// The targets are snoozed (all of them): the menu offers Unsnooze in place of Snooze.
+    public func targetsAreSnoozed(_ ids: [String]? = nil) -> Bool {
+        let expanded = expandRoomIDs(ids ?? targets)
+        return !expanded.isEmpty && expanded.allSatisfy(preferences.snooze.isSnoozed)
+    }
+
+    /// Whether the Snoozed view is the place shown.
+    public var isShowingSnoozed: Bool { query.space == SnoozeStore.spaceID }
+
+    /// What a row says under its name: "Snoozed until …", or "Back from snooze" for a chat a snooze just returned.
+    public func snoozeHint(for row: InboxRow) -> String? {
+        preferences.snooze.hint(for: row.roomID)
+            ?? mergedChats[row.mergeID]?.roomIDs.lazy.compactMap { self.preferences.snooze.hint(for: $0) }.first
+    }
+
+    /// Ends the snoozes that are due: each chat is marked unread (a mark that stays on this Mac), comes back to the top
+    /// of the inbox, and tells the person. Does nothing with no engine up, so a snooze that came due while Vitruvian
+    /// Courier was closed is told once it is.
+    public func wakeDueSnoozes() async {
+        guard appModel.client != nil else { return }
+        let due = preferences.snooze.expire(now: snoozeNow())
+        guard !due.isEmpty else { return }
+        _ = try? await changeEach("room.setMarkedUnread", due.map(\.roomID)) { RoomsFlagParams(roomIDs: $0, on: true) }
+        for entry in due { onSnoozeEnded(entry.row) }
+        requestRead(waiting: false)
+    }
+
+    /// Looks at the snoozes in the background while there are any, from the main window's model only (one of them
+    /// wakes a chat and tells the person once).
+    private func ensureSnoozeTicker() {
+        guard followsAppSelection, snoozeTicker == nil, !preferences.snooze.isEmpty else { return }
+        let sleeper = snoozeSleep
+        snoozeTicker = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let wait = await self?.tickSnoozes() ?? nil else { return }
+                await sleeper(wait)
+            }
+        }
+    }
+
+    /// One look: wakes what is due, and answers how long until the next look, or nil when nothing is snoozed.
+    private func tickSnoozes() async -> TimeInterval? {
+        await wakeDueSnoozes()
+        guard let next = preferences.snooze.nextDue else {
+            snoozeTicker = nil
+            return nil
+        }
+        return min(max(next.timeIntervalSince(snoozeNow()), 1), Self.snoozeLookInterval)
+    }
+
+    /// The snoozed chats are out of every list but the Snoozed one; what the engine listed of them keeps their picture
+    /// in the store fresh. Chats back from snooze that haven't been looked at come first in the inbox.
+    private func applySnooze(to listed: [InboxRow], query: InboxQuery, client: EngineClient) async -> [InboxRow] {
+        let store = preferences.snooze
+        for row in listed where store.isSnoozed(row.roomID) { store.refresh(row) }
+        // A snoozed chat further down than the pages read is asked for by id, so the picture the Dock badge and the
+        // Snoozed view rely on is the engine's now, not what it was when the chat was snoozed.
+        if query.space == "inbox", query.filters.isEmpty {
+            let listedIDs = Set(listed.map(\.roomID))
+            let unseen = store.ordered.map(\.roomID).filter { !listedIDs.contains($0) }
+            for chunk in unseen.chunked(Self.batchSize) {
+                guard let result: InboxResult = try? await client.call("inbox.list", InboxListParams(roomIDs: chunk))
+                else { continue }
+                for row in result.rooms { store.refresh(row) }
+            }
+        }
+        var visible = dropSnoozed(from: listed, inSpace: query.space)
+        guard query.space == "inbox", !store.returned.isEmpty else { return visible }
+        // A chat that came back may be further down than the pages read: it is looked up by id.
+        let have = Set(visible.map(\.roomID))
+        let missing = store.returned.keys.filter { !have.contains($0) }.sorted()
+        if !missing.isEmpty, query.filters.isEmpty {
+            for chunk in missing.chunked(Self.batchSize) {
+                guard let result: InboxResult = try? await client.call("inbox.list", InboxListParams(roomIDs: chunk))
+                else { continue }
+                for row in result.rooms where !row.archived && !row.hidden && !row.lowPriority && !row.request {
+                    visible.append(row)
+                }
+            }
+        }
+        let pinnedCount = visible.prefix { $0.pinned }.count
+        let back = visible[pinnedCount...].filter { store.returned[$0.roomID] != nil }
+            .sorted { (store.returned[$0.roomID] ?? .distantPast) > (store.returned[$1.roomID] ?? .distantPast) }
+        guard !back.isEmpty else { return visible }
+        let backIDs = Set(back.map(\.roomID))
+        let rest = visible[pinnedCount...].filter { !backIDs.contains($0.roomID) }
+        return Array(visible[..<pinnedCount]) + back + rest
+    }
+
+    /// A snoozed chat is out of every list but the Snoozed one, except the Reminders: that view is the list Dismiss All
+    /// Reminders clears, snoozed chats' reminders included, so it shows (and counts) them, marked "Snoozed until …".
+    private func dropSnoozed(from listed: [InboxRow], inSpace space: String) -> [InboxRow] {
+        let store = preferences.snooze
+        guard !store.isEmpty, space != "reminders" else { return listed }
+        return listed.filter { !store.isSnoozed($0.roomID) }
+    }
+
+    /// The Snoozed view: the snoozed chats, those that come back first, as the engine has them now where it answers
+    /// and as they were when snoozed where it doesn't.
+    private func readSnoozed(with client: EngineClient, generation: Int) async -> Bool {
+        let store = preferences.snooze
+        let ids = store.ordered.map(\.roomID)
+        for chunk in ids.chunked(Self.batchSize) {
+            if let result: InboxResult = try? await client.call("inbox.list", InboxListParams(roomIDs: chunk)) {
+                for row in result.rooms { store.refresh(row) }
+            }
+        }
+        guard client === appModel.client, generation == queryGeneration else { return true }
+        let listed = Self.collapseMergedRows(store.ordered.map(\.row), mergedChats: mergedChats)
+        if rows != listed { rows = listed }
+        nextCursor = nil
+        if hasMore { hasMore = false }
+        firstPageOnly = false
+        listVersion += 1
+        if !isLoaded { isLoaded = true }
+        return true
+    }
+
+    /// The chat was opened: it is no longer "back from snooze". For a merged chat, every member.
+    private func markSeenAfterSnooze(_ roomID: String) {
+        let store = preferences.snooze
+        guard !store.returned.isEmpty else { return }
+        store.markSeen(roomID)
+        for member in mergedChats[roomID]?.roomIDs ?? [] { store.markSeen(member) }
+    }
+
     /// Accepts the targets' message requests: they move to the inbox, and a network that takes accepts hears it.
     public func acceptRequest(ids: [String]? = nil) async {
         let ids = beginAction(ids)
@@ -1720,7 +2022,11 @@ public final class InboxModel: ObservableObject {
                 memberLookupAttempted.removeAll()
             }
             requestRead(waiting: true)
-        case .event, .status, .read, .spaces, .typing, .reminder, .scheduled, .receipt:
+        case let .read(roomID, _):
+            // A chat that is read is no longer "back from snooze".
+            preferences.snooze.markSeen(roomID)
+            requestRead(waiting: true)
+        case .event, .status, .spaces, .typing, .reminder, .scheduled, .receipt:
             requestRead(waiting: true)
         case .resync:
             memberLookupAttempted.removeAll()
@@ -1772,6 +2078,7 @@ public final class InboxModel: ObservableObject {
         guard let client = appModel.client else { return true }
         let generation = queryGeneration
         let query = self.query
+        if query.space == SnoozeStore.spaceID { return await readSnoozed(with: client, generation: generation) }
         let wanted = firstPageOnly ? Self.pageSize : max(rows.count, Self.pageSize)
         var collected: [InboxRow] = []
         var seen = Set<String>()
@@ -1793,6 +2100,8 @@ public final class InboxModel: ObservableObject {
             cursor = result.nextCursor
             if result.rooms.isEmpty { break } // never spin on a page with nothing in it
         } while cursor != nil && collected.count < wanted
+        collected = await applySnooze(to: collected, query: query, client: client)
+        guard client === appModel.client, generation == queryGeneration else { return true }
         if collected.contains(where: { !$0.mergeID.isEmpty || $0.roomID.hasPrefix("merge:") }) || !mergedChats.isEmpty {
             if let merges: MergeListResult = try? await client.call("merge.list", Empty()),
                client === appModel.client, generation == queryGeneration {

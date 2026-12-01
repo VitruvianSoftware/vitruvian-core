@@ -53,6 +53,7 @@ go_test(
         "members_test.go",
         "older_history_test.go",
         "older_history_walk_test.go",
+        "own_mention_test.go",
         "rooms.go",
         "send.go",
         "sync.go",

@@ -1,6 +1,7 @@
 // Copyright 2026 VitruvianSoftware
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import Combine
 import Foundation
 
 /// The system's notification centre, as the coordinator uses it. The app's adapter is `UNUserNotificationCenter`;
@@ -202,6 +203,7 @@ public final class NotificationCoordinator {
     /// Most recent extracted OTP code per chat (in-memory only), for the "Copy Code" notification button.
     private var latestOTPByRoom: [String: String] = [:]
     private var lockObserver: NSObjectProtocol?
+    private var snoozeObserver: AnyCancellable?
 
     /// The UserDefaults key of the scheduled messages already told about.
     public static let toldScheduledKey = "courier.notifications.toldScheduled"
@@ -278,6 +280,14 @@ public final class NotificationCoordinator {
         }
         if isCurrentlyLocked {
             delivery.clearAll()
+        }
+        // A chat just snoozed is quiet from then on: what was waiting to be told, and what is on screen, goes.
+        snoozeObserver = preferences.snooze.didSnooze.sink { [weak self] roomIDs in
+            for roomID in roomIDs {
+                self?.cancelTimers(forRoomID: roomID)
+                self?.latestOTPByRoom.removeValue(forKey: roomID)
+                self?.delivery.clear(roomID: roomID)
+            }
         }
     }
 
@@ -396,7 +406,7 @@ public final class NotificationCoordinator {
             endTypingBurst(roomID)
             return
         }
-        guard !typingTold.contains(roomID), let context = context(),
+        guard !typingTold.contains(roomID), !isQuietLocally(row, event: nil), let context = context(),
               NotificationPolicy.shouldNotifyTyping(room: row, context: context, on: preferences.typingNotifications)
         else { return }
         typingTold.insert(roomID)
@@ -492,6 +502,24 @@ public final class NotificationCoordinator {
 
     private static func toldPrefix(_ roomID: String) -> String { roomID + "\t" }
 
+    // MARK: - Snooze and label schedules
+
+    /// Whether this Mac keeps `room` quiet for now: it is snoozed, or one of its labels is away or outside its active
+    /// hours (an @-mention in `event` still gets through where the label lets it).
+    private func isQuietLocally(_ room: InboxRow, event: Event?) -> Bool {
+        if preferences.snooze.isSnoozed(room.roomID) { return true }
+        return preferences.labelSchedules.silences(
+            room: room,
+            mentionsMe: event.map { NotificationPolicy.mentionsMe($0, ownIDs: OwnMentionIDs.userIDs(for: room, accounts: appModel.accounts)) }
+                ?? false,
+            at: clock())
+    }
+
+    /// One notification for a snooze that ended: "Back from snooze".
+    public func announceSnoozeEnded(_ room: InboxRow) {
+        deliverRespectingLock(NotificationPolicy.snoozeEndedContent(room: room))
+    }
+
     // MARK: - Reminders
 
     /// One notification for a reminder that came due, whatever the chat's state: muted, low priority and hidden
@@ -560,6 +588,8 @@ public final class NotificationCoordinator {
             incomingCalls?.observe(event, in: room, me: context.me, notifies: decision.shouldNotify)
             if let networkRead, Timeline.isIncomingMessage(event),
                (event.ts, event.seq) <= (networkRead.ts, networkRead.seq) { continue }
+            // Snoozed, or in a label that is quiet now: no sound and no notification, whatever else says yes.
+            if !event.mine, event.sender != context.me, isQuietLocally(room, event: event) { continue }
             playSoundEffectIfEligible(
                 for: event,
                 in: room,

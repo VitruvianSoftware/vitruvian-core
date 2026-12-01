@@ -151,6 +151,11 @@ public final class InboxPreferences: ObservableObject {
         }
     }
     public let notifications: NotificationPreferences
+    /// The chats snoozed on this Mac, and the ones just back from it. One for every window, so they share it with the
+    /// settings.
+    public let snooze: SnoozeStore
+    /// When each label's chats may notify (Active hours, Away).
+    public let labelSchedules: LabelSchedules
 
     /// The key a setting is kept under.
     public static func key(_ name: String) -> String { "courier.inbox." + name }
@@ -174,6 +179,8 @@ public final class InboxPreferences: ObservableObject {
         self.defaults = defaults
         let notifPrefs = NotificationPreferences(defaults: defaults)
         self.notifications = notifPrefs
+        self.snooze = SnoozeStore(defaults: defaults)
+        self.labelSchedules = LabelSchedules(defaults: defaults)
         func bool(_ name: String, _ fallback: Bool) -> Bool {
             defaults.object(forKey: Self.key(name)) as? Bool ?? fallback
         }

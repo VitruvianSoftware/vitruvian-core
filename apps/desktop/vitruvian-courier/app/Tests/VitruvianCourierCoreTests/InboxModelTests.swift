@@ -2248,11 +2248,21 @@ final class InboxScript: @unchecked Sendable {
                 return ["rooms": ids.compactMap { id in all.first { $0["room_id"] as? String == id } },
                         "next_cursor": NSNull()]
             }
+            // The Reminders space: every chat that has a reminder, archived ones too. Filters narrow it, and the
+            // Reminders filter narrows the inbox (the script applies filters only to those two lists).
+            let hasReminder: ([String: Any]) -> Bool = { !($0["reminder"] is NSNull) }
+            let filters = params["filters"] as? [String] ?? []
+            var source = _rooms
+            if params["space"] as? String == "reminders" || filters.contains("reminders") {
+                source = params["space"] as? String == "reminders" ? (_rooms + _archived).filter(hasReminder)
+                    : _rooms.filter(hasReminder)
+                if filters.contains("unread") { source = source.filter { ($0["unread"] as? Int ?? 0) > 0 } }
+            }
             let offset = (params["cursor"] as? String).flatMap { Int($0.dropFirst(2)) } ?? 0
             let limit = min(params["limit"] as? Int ?? 200, _pageCap ?? Int.max)
-            let end = min(offset + limit, _rooms.count)
-            let rooms = offset < end ? Array(_rooms[offset ..< end]) : []
-            return ["rooms": rooms, "next_cursor": end < _rooms.count ? "o:\(end)" as Any : NSNull()]
+            let end = min(offset + limit, source.count)
+            let rooms = offset < end ? Array(source[offset ..< end]) : []
+            return ["rooms": rooms, "next_cursor": end < source.count ? "o:\(end)" as Any : NSNull()]
         }
     }
 

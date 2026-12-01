@@ -758,6 +758,15 @@ public enum NotificationPolicy {
             body: String(localized: "You asked to be reminded about this chat."), category: .reminder)
     }
 
+    /// What the notification for a snooze that ended says: the chat's name and "Back from snooze". Like a reminder's, it
+    /// has an id of its own and comes whatever the chat's mute says: the person asked for it.
+    public static func snoozeEndedContent(room: InboxRow) -> NotificationContent {
+        NotificationContent(
+            eventID: "snooze-" + room.roomID + "-" + UUID().uuidString, roomID: room.roomID,
+            title: room.name.isEmpty ? String(localized: "Vitruvian Courier") : NetworkTag.stripped(room.name), subtitle: nil,
+            body: String(localized: "Back from snooze"), category: .reminder)
+    }
+
     /// A scheduled message that won't go by itself: canceled because they wrote first, or missed while Vitruvian Courier was
     /// closed. The chat's name comes from its row; without one, "the chat".
     public static func scheduledContent(_ message: ScheduledMessage, room: InboxRow?) -> NotificationContent {

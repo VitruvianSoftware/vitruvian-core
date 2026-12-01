@@ -93,6 +93,24 @@ func ParseMessageID(id networkid.MessageID) (topicID, msgID string) {
 	return "", s
 }
 
+// MentionUserID is the user ID an inbound message's m.mentions names for the Google Chat user with this Gaia ID.
+func MentionUserID(gaiaID string) id.UserID {
+	return id.UserID(fmt.Sprintf("@gchat_%s:courier.local", gaiaID))
+}
+
+// OwnMentionUserIDs are the user IDs m.mentions carries when a message mentions this login's own user: what
+// accounts.list reports as the login's own_mention_ids, written by the same function as the mentions themselves.
+func (c *Client) OwnMentionUserIDs() []id.UserID {
+	if c.UserLogin == nil {
+		return nil
+	}
+	gaiaID := ParseUserLoginID(c.UserLogin.ID)
+	if gaiaID == "" {
+		return nil
+	}
+	return []id.UserID{MentionUserID(gaiaID)}
+}
+
 // MakeUserID encodes a Gaia ID into networkid.UserID(gaiaID).
 func MakeUserID(gaiaID string) networkid.UserID {
 	return networkid.UserID(gaiaID)
@@ -720,7 +738,7 @@ func (c *Client) convertParsedMessage(ctx context.Context, pm parsedMessage) (*b
 	if conv.MentionAll || len(conv.Mentions) > 0 {
 		mentions := &event.Mentions{Room: conv.MentionAll}
 		for _, gaiaID := range conv.Mentions {
-			mentions.UserIDs = append(mentions.UserIDs, id.UserID(fmt.Sprintf("@gchat_%s:courier.local", gaiaID)))
+			mentions.UserIDs = append(mentions.UserIDs, MentionUserID(gaiaID))
 		}
 		content.Mentions = mentions
 	}

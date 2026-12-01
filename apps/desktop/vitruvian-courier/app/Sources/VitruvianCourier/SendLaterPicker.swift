@@ -13,10 +13,14 @@ struct SendLaterPicker: View {
     let done: () -> Void
     /// The moment the picker opened, for its suggestions; tests and snapshots give their own.
     var now = Date()
+    /// The time when something is confirmed: "in 2 hours" is two hours from then, not from when the picker opened.
+    var clock: () -> Date = { Date() }
     @State private var date = Date()
     @State private var condition = SendLaterCondition.ifNoReply
     @State private var problem: String?
     @State private var started = false
+    /// A time typed in words ("tomorrow at 9"); once it is understood it wins over the picker below.
+    @State private var typed = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -39,6 +43,7 @@ struct SendLaterPicker: View {
                 }
             }
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+            TimePhraseField(text: $typed, now: clock, onSubmit: { schedule(at: $0) })
             DatePicker(String(localized: "When"), selection: $date, in: range,
                        displayedComponents: [.date, .hourAndMinute])
                 .datePickerStyle(.graphical)
@@ -62,15 +67,26 @@ struct SendLaterPicker: View {
                 Spacer()
                 Button(String(localized: "Cancel"), role: .cancel, action: done)
                     .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Schedule")) { schedule(at: date) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(composer.isScheduling)
+                Button(String(localized: "Schedule")) {
+                    switch TimePhrase.choice(of: typed, now: clock()) {
+                    case let .typed(due): schedule(at: due)
+                    case .picker: schedule(at: date)
+                    case .blocked: break
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(composer.isScheduling || TimePhrase.choice(of: typed, now: clock()) == .blocked)
             }
         }
         .padding(20)
         .frame(width: 340)
         // A new pick clears what was said of the last.
         .onChange(of: date) { _, _ in problem = nil }
+        // What was typed shows in the picker too, so the two never disagree.
+        .onChange(of: typed) { _, words in
+            problem = nil
+            if case let .typed(due) = TimePhrase.choice(of: words, now: clock()) { date = due }
+        }
         .onAppear {
             guard !started else { return }
             started = true

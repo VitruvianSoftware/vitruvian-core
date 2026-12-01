@@ -117,15 +117,7 @@ struct InboxList: View {
             Color.clear
                 .frame(width: 1, height: 36)
                 .popover(isPresented: $ui.remindPopover, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(String(localized: "Remind Me"))
-                            .font(.headline)
-                            .padding(.bottom, 4)
-                        RemindMeItems(inbox: inbox, ui: ui, ids: nil) { ui.remindPopover = false }
-                            .buttonStyle(.borderless)
-                    }
-                    .padding(14)
-                    .frame(minWidth: 220, alignment: .leading)
+                    RemindPopoverContent(inbox: inbox, ui: ui) { ui.remindPopover = false }
                 }
             Spacer()
             Color.clear
@@ -156,7 +148,8 @@ struct InboxList: View {
     }
 
     private var spaceTitle: String {
-        spaces.spaces.first { $0.spaceID == inbox.query.space }.map(SpaceLook.title) ?? String(localized: "Inbox")
+        if inbox.isShowingSnoozed { return String(localized: "Snoozed") }
+        return spaces.spaces.first { $0.spaceID == inbox.query.space }.map(SpaceLook.title) ?? String(localized: "Inbox")
     }
 
     // MARK: Chats
@@ -232,6 +225,7 @@ struct InboxList: View {
             row: row,
             displayTitleOverride: inbox.displayTitle(for: row),
             requestHandle: inbox.requestHandle(for: row),
+            snoozeHint: inbox.snoozeHint(for: row),
             networkName: inbox.networkName(row.network),
             mergedNetworks: inbox.mergedNetworks(for: row),
             now: now, style: style,
@@ -563,11 +557,17 @@ struct InboxHeaderButtons: View {
             button(String(localized: "New Chat"), symbol: "square.and.pencil", keys: "⌘N") {
                 inbox.openStartNewChat()
             }
+            // The Reminders view's own button: every reminder at once, after asking.
+            if ReminderDismissal.isShowingReminders(inbox.query), inbox.isEntitled(.reminders) {
+                button(String(localized: "Dismiss All Reminders"), symbol: "alarm.waves.left.and.right", keys: nil) {
+                    Task { await Confirm.dismissAllReminders(inbox) }
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private func button(_ title: String, symbol: String, keys: String, action: @escaping () -> Void) -> some View {
+    private func button(_ title: String, symbol: String, keys: String?, action: @escaping () -> Void) -> some View {
         if inToolbar {
             Button(action: action) { Label(title, systemImage: symbol).labelStyle(.iconOnly) }
                 .courierTooltip(title, shortcut: keys, edge: .bottom)
@@ -580,7 +580,7 @@ struct InboxHeaderButtons: View {
 private struct InboxHeaderIconButton: View {
     let title: String
     let symbol: String
-    let keys: String
+    let keys: String?
     let action: () -> Void
     @State private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion

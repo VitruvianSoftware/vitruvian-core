@@ -1040,6 +1040,30 @@ public enum CommandSet {
                 inbox?.isRemindPopoverPresented = true
             },
             CourierCommand(
+                id: "chat.snooze",
+                title: String(localized: "Snooze…"),
+                category: .chat,
+                keywords: ["snooze", "later", "quiet", "hide", "mute", "remind"],
+                icon: "moon.zzz",
+                shortcut: nil,
+                isEnabled: { hasTargets() && inbox?.isEntitled(.reminders) == true && inbox?.targetsAreSnoozed() != true }
+            ) {
+                guard let inbox, !inbox.targets.isEmpty else { return }
+                inbox.snoozeRequest = ReminderRequest(ids: inbox.targets)
+            },
+            CourierCommand(
+                id: "chat.unsnooze",
+                title: String(localized: "Unsnooze"),
+                category: .chat,
+                keywords: ["snooze", "snoozed", "unsnooze", "back", "inbox"],
+                icon: "moon.zzz.fill",
+                shortcut: nil,
+                isEnabled: { inbox?.targetsAreSnoozed() == true }
+            ) {
+                guard let inbox else { return }
+                Task { await inbox.unsnooze() }
+            },
+            CourierCommand(
                 id: "chat.label",
                 title: String(localized: "Label…"),
                 category: .chat,
@@ -1126,7 +1150,32 @@ public enum CommandSet {
             "Mark all chats as read",
         ]
         appendAll(inboxList.filter { !bulkInboxIDs.contains($0.id) })
+        let remindersCount = spaces?.spaces.first(where: { $0.spaceID == "reminders" })?.chats
         appendAll([
+            CourierCommand(
+                id: "inbox.showSnoozed",
+                title: String(localized: "Show snoozed chats"),
+                category: .inbox,
+                keywords: ["snoozed", "snooze", "unsnooze", "later"],
+                icon: "moon.zzz",
+                shortcut: nil,
+                isEnabled: { spaces != nil }
+            ) {
+                spaces?.select(SnoozeStore.spaceID)
+            },
+            CourierCommand(
+                id: "inbox.dismissAllReminders",
+                title: String(localized: "Dismiss all reminders"),
+                category: .inbox,
+                keywords: ["reminders", "dismiss", "clear", "remind"],
+                icon: "alarm.waves.left.and.right",
+                shortcut: nil,
+                confirmation: ReminderDismissal.question(count: remindersCount),
+                isEnabled: { inbox?.isEntitled(.reminders) == true && (remindersCount ?? 1) > 0 }
+            ) {
+                guard let inbox else { return }
+                Task { await inbox.dismissAllReminders() }
+            },
             CourierCommand(
                 id: "inbox.createNewChat",
                 title: String(localized: "Create new chat"),

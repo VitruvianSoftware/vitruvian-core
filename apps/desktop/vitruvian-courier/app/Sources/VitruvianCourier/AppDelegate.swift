@@ -290,14 +290,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lifecycle: lifecycle,
             recentChatsProvider: { [weak inbox] in
                 guard let inbox else { return [] }
-                let byID = Dictionary(uniqueKeysWithValues: inbox.rows.map { ($0.roomID, $0) })
-                let recents = inbox.recentlyViewedRoomIDs.compactMap { byID[$0] }
-                return recents.isEmpty ? Array(inbox.rows.prefix(15)) : recents
+                return CommandBarModel.chats(inboxRows: inbox.rows, recentlyViewed: inbox.recentlyViewedRoomIDs,
+                                             snoozed: inbox.preferences.snooze.ordered.map(\.row))
             },
             onSelectRecentChat: { [weak inbox] roomID in
                 inbox?.select(roomID)
             }
         )
+        commandBar.isSnoozed = { [weak inbox] in inbox?.preferences.snooze.isSnoozed($0) ?? false }
         self.commandBar = commandBar
         // ⌘1 to ⌘9 in the command bar: the modifier is Settings ▸ Shortcuts ▸ Select First 9 Commands Modifier.
         commandBar.numberChord = { [hotkeys] in hotkeys.primaryChord(for: HotkeyID.selectFirstNineCommands) }
@@ -428,7 +428,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         hideTypingQuestion = HideTypingQuestion(conversation: conversation, present: Self.askToHideTyping)
-        dockBadge = DockBadge(spaces: spaces, dockPreferences: dockPreferences, lifecycle: lifecycle)
+        dockBadge = DockBadge(spaces: spaces, dockPreferences: dockPreferences, lifecycle: lifecycle,
+                              snooze: inbox.preferences.snooze)
         configureStatusItemObservers()
         let coordinator = NotificationCoordinator(
             appModel: model, delivery: notifier,
@@ -448,6 +449,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             incomingCalls: incomingCalls)
         notifier.coordinator = coordinator
         notifications = coordinator
+        // A snooze that ends: the chat is back, with a notification.
+        inbox.onSnoozeEnded = { [weak coordinator] row in coordinator?.announceSnoozeEnded(row) }
         coordinator.start()
         model.start()
         if lifecycle.shouldHideMainWindowOnLaunch {
@@ -495,7 +498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
         guard let button = item.button else { return }
-        let count = isLocked ? 0 : SpacesModel.badgeCount(of: spacesList, mode: badgeMode)
+        let count = isLocked ? 0 : SpacesModel.badgeCount(of: spacesList, mode: badgeMode, snoozed: inbox.preferences.snooze)
         let symbolName = count > 0 ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: String(localized: "Vitruvian Courier"))
         image?.isTemplate = true
@@ -527,7 +530,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if lifecycle.isLocked {
             unreadTitle = String(localized: "Vitruvian Courier is locked")
         } else {
-            let count = SpacesModel.badgeCount(of: spaces.spaces, mode: dockPreferences.badgeMode)
+            let count = SpacesModel.badgeCount(of: spaces.spaces, mode: dockPreferences.badgeMode,
+                                               snoozed: inbox.preferences.snooze)
             switch count {
             case 0: unreadTitle = String(localized: "No unread chats")
             case 1: unreadTitle = String(localized: "1 unread chat")

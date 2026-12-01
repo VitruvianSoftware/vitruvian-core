@@ -455,6 +455,8 @@ type loginJSON struct {
 	Error          string `json:"error"`
 	CanCreateGroup bool   `json:"can_create_group"`
 	CanLookupEmail bool   `json:"can_lookup_email"`
+	// OwnMentionIDs are the user IDs an m.mentions names when a message mentions this account's own user. Never null.
+	OwnMentionIDs []string `json:"own_mention_ids"`
 }
 
 // bridgeState is the part of a bridge state (status.BridgeState) the protocol shows.
@@ -519,9 +521,11 @@ func (d *Deps) buildAccounts(ctx context.Context) ([]account, error) {
 		for _, l := range logins {
 			st := readState(l.State)
 			var canGroup, canEmail bool
+			own := []string{string(ids.Me)}
 			if d.Actions != nil {
 				canGroup = d.Actions.CanCreateGroup(n.Name, l.LoginID)
 				canEmail = d.Actions.CanLookupEmail(n.Name, l.LoginID)
+				own = d.Actions.OwnMentionIDs(n.Name, l.LoginID)
 			}
 			a.Logins = append(a.Logins, loginJSON{
 				AccountID:      l.LoginID,
@@ -530,6 +534,7 @@ func (d *Deps) buildAccounts(ctx context.Context) ([]account, error) {
 				Error:          st.errorText(),
 				CanCreateGroup: canGroup,
 				CanLookupEmail: canEmail,
+				OwnMentionIDs:  own,
 			})
 		}
 		if len(a.Logins) > 0 {
