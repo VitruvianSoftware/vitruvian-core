@@ -155,8 +155,13 @@ public final class ThreadModel: ObservableObject {
         composer.open(nil)
     }
 
+    /// Told whenever the pane lets go of its thread (it closes, the chat changes, or another thread opens): the
+    /// thread pane's selection (`MessageFocus`) ends then, so it never comes back with a later thread.
+    public var onLeave: (@MainActor () -> Void)?
+
     /// Keeps what was typed in the open thread, and forgets what was loaded.
     private func leaveThread() {
+        onLeave?()
         if let room = roomID, let root = rootID {
             if case .editing = composer.mode { _ = composer.escape() }
             if !composer.text.isEmpty {
@@ -428,6 +433,11 @@ public final class ThreadModel: ObservableObject {
 
     /// An event the pane has loaded, as the engine wrote it; nil when it hasn't.
     func event(_ eventID: String) -> Event? { events[eventID] }
+
+    /// The messages of the pane (the root and its replies), oldest first: what Shift+↑ / Shift+↓ select among.
+    public var messageIDs: [String] {
+        items.compactMap { item -> String? in if case let .message(message) = item { message.id } else { nil } }
+    }
 
     /// A message of the pane, as loaded.
     func message(_ eventID: String) -> TimelineMessage? {

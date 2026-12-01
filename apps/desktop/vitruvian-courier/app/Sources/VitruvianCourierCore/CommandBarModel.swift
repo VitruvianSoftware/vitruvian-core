@@ -269,6 +269,37 @@ public final class CommandBarModel: ObservableObject {
         execute(commands[selectedIndex])
     }
 
+    // MARK: - Number keys
+
+    /// How many results the number keys reach: ⌘1 to ⌘9 take the first nine.
+    public static let numberedRowCount = 9
+
+    /// The modifier that goes with 1–9 to pick a result (Settings ▸ Shortcuts ▸ Select First 9 Commands Modifier);
+    /// nil while that shortcut is off. The app sets it from the hotkey registry.
+    public var numberChord: @MainActor () -> KeyChord? = { KeyChord(key: "", command: true) }
+
+    /// The hint on the result at `index` (0 is the first): "⌘1" for the first, up to "⌘9"; nil past the ninth or
+    /// while the shortcut is off.
+    public func numberHint(forRowAt index: Int) -> String? {
+        guard (0 ..< Self.numberedRowCount).contains(index), let chord = numberChord() else { return nil }
+        return KeyChord(key: String(index + 1), command: chord.command, shift: chord.shift,
+                        option: chord.option, control: chord.control).symbols
+    }
+
+    /// The number key `number` (1–9) with the modifier: runs the nth result of what is showing (a command, or in the
+    /// recent-chats list a chat). False when there is no such result, or the shortcut is off.
+    @discardableResult
+    public func executeNumbered(_ number: Int) -> Bool {
+        guard !isLocked, isPresented, numberChord() != nil, (1 ... Self.numberedRowCount).contains(number) else {
+            return false
+        }
+        let count = mode == .recentChats ? displayedRecentChats.count : displayedCommands.count
+        guard number <= count else { return false }
+        selectedIndex = number - 1
+        executeSelected()
+        return true
+    }
+
     public func execute(_ command: CourierCommand) {
         guard !isLocked else { return }
         guard command.isEnabled() else {

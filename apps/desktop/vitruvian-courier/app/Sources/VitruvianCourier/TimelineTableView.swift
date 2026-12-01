@@ -428,6 +428,8 @@ struct TimelineRowEntry {
     let item: TimelineItem?
     let topControl: TimelineTopControlState?
     let isSelected: Bool
+    /// One of several selected together: tinted like the selected message, with no action bar.
+    let isInSelection: Bool
     let isHighlighted: Bool
     let showsSent: Bool
     let isRaised: Bool
@@ -445,6 +447,7 @@ struct TimelineRowEntry {
             item: nil,
             topControl: state,
             isSelected: false,
+            isInSelection: false,
             isHighlighted: false,
             showsSent: false,
             isRaised: false,
@@ -457,6 +460,7 @@ struct TimelineRowEntry {
     static func item(
         _ item: TimelineItem,
         isSelected: Bool,
+        isInSelection: Bool = false,
         isHighlighted: Bool,
         showsSent: Bool,
         actions: MessageActions,
@@ -480,6 +484,7 @@ struct TimelineRowEntry {
         var visualHasher = Hasher()
         visualHasher.combine(rev)
         visualHasher.combine(isSelected)
+        visualHasher.combine(isInSelection)
         visualHasher.combine(isHighlighted)
         visualHasher.combine(showsSent)
         visualHasher.combine(isPickingReaction)
@@ -495,6 +500,7 @@ struct TimelineRowEntry {
             item: item,
             topControl: nil,
             isSelected: isSelected,
+            isInSelection: isInSelection,
             isHighlighted: isHighlighted,
             showsSent: showsSent,
             isRaised: raised,
@@ -507,6 +513,7 @@ struct TimelineRowEntry {
 struct TimelineHostedRow: View {
     let item: TimelineItem
     let isSelected: Bool
+    var isInSelection = false
     let isHighlighted: Bool
     let showsSent: Bool
     let actions: MessageActions
@@ -526,6 +533,7 @@ struct TimelineHostedRow: View {
         TimelineItemView(
             item: item,
             isSelected: isSelected,
+            isInSelection: isInSelection,
             isHighlighted: isHighlighted,
             showsSent: showsSent,
             actions: actions,
@@ -1230,6 +1238,10 @@ struct TimelineTableView: NSViewRepresentable {
         private var lastItems: [TimelineItem] = []
         private var lastTopControl: TimelineTopControlState = .none
         private var lastSelectedID: String?
+        /// The messages tinted as one of several selected together, and the moving end of the selection the table
+        /// last scrolled to.
+        private var lastRangeIDs: Set<String> = []
+        private var lastFocusID: String?
         private var lastHighlightedID: String?
         private var lastLastOutgoingID: String?
         private var lastHeightEnvSignature = 0
@@ -1648,6 +1660,7 @@ struct TimelineTableView: NSViewRepresentable {
             return TimelineHostedRow(
                 item: item,
                 isSelected: entry.isSelected,
+                isInSelection: entry.isInSelection,
                 isHighlighted: entry.isHighlighted,
                 showsSent: entry.showsSent,
                 actions: overrideActions ?? parent.actions,
@@ -1935,7 +1948,10 @@ struct TimelineTableView: NSViewRepresentable {
             let conversation = view.conversation
                 let items = conversation.items
             let topControl = currentTopControl(conversation: conversation)
-            let selectedID = conversation.selectedMessageID
+            // With several selected, none shows the action bar: they are all tinted (`rangeIDs`) instead.
+            let multiSelecting = conversation.isMultiSelecting
+            let selectedID = multiSelecting ? nil : conversation.selectedMessageID
+            let rangeIDs: Set<String> = multiSelecting ? Set(conversation.selectedMessageIDs) : []
             let highlightedID = conversation.highlightedMessageID
             let lastOutgoingID = conversation.lastOutgoingID
             let actionsHeightSig = computeActionsHeightSignature(view: view, items: items)
@@ -1957,6 +1973,7 @@ struct TimelineTableView: NSViewRepresentable {
                 || transcriptsSig != lastTranscriptsSignature
 
             let selectionOrVisualChanged = selectedID != lastSelectedID
+                || rangeIDs != lastRangeIDs
                 || highlightedID != lastHighlightedID
                 || lastOutgoingID != lastLastOutgoingID
                 || pickingID != lastPickingReactionID
@@ -1967,6 +1984,7 @@ struct TimelineTableView: NSViewRepresentable {
                     items: items,
                     topControl: topControl,
                     selectedID: selectedID,
+                    rangeIDs: rangeIDs,
                     highlightedID: highlightedID,
                     lastOutgoingID: lastOutgoingID,
                     pickingID: pickingID,
@@ -1978,6 +1996,7 @@ struct TimelineTableView: NSViewRepresentable {
                     items: items,
                     topControl: topControl,
                     selectedID: selectedID,
+                    rangeIDs: rangeIDs,
                     highlightedID: highlightedID,
                     lastOutgoingID: lastOutgoingID,
                     pickingID: pickingID,
@@ -1985,6 +2004,8 @@ struct TimelineTableView: NSViewRepresentable {
                 )
             }
 
+            keepSelectionEndInView(conversation.selectedMessageID)
+            lastRangeIDs = rangeIDs
             lastItems = items
             lastTopControl = topControl
             lastSelectedID = selectedID
@@ -2018,6 +2039,7 @@ struct TimelineTableView: NSViewRepresentable {
             items: [TimelineItem],
             topControl: TimelineTopControlState,
             selectedID: String?,
+            rangeIDs: Set<String>,
             highlightedID: String?,
             lastOutgoingID: String?,
             pickingID: String?,
@@ -2035,6 +2057,7 @@ struct TimelineTableView: NSViewRepresentable {
                     .item(
                         item,
                         isSelected: selectedID == id,
+                        isInSelection: rangeIDs.contains(id),
                         isHighlighted: highlightedID == id,
                         showsSent: lastOutgoingID == id,
                         actions: view.actions,
@@ -2239,6 +2262,7 @@ struct TimelineTableView: NSViewRepresentable {
             items: [TimelineItem],
             topControl: TimelineTopControlState,
             selectedID: String?,
+            rangeIDs: Set<String>,
             highlightedID: String?,
             lastOutgoingID: String?,
             pickingID: String?,
@@ -2251,6 +2275,8 @@ struct TimelineTableView: NSViewRepresentable {
                        lastLastOutgoingID, lastOutgoingID, lastPickingReactionID, pickingID].compactMap({ $0 }) {
                 targetIDs.insert(id)
             }
+            // Rows that joined or left the tinted selection.
+            targetIDs.formUnion(rangeIDs.symmetricDifference(lastRangeIDs))
 
             // If a global theme/cover/colorScheme setting changed, update currently visible rows cleanly.
             if nonHeightVisualGlobalChanged {
@@ -2278,6 +2304,7 @@ struct TimelineTableView: NSViewRepresentable {
                 let newEntry = TimelineRowEntry.item(
                     item,
                     isSelected: selectedID == id,
+                    isInSelection: rangeIDs.contains(id),
                     isHighlighted: highlightedID == id,
                     showsSent: lastOutgoingID == id,
                     actions: view.actions,
@@ -2681,6 +2708,21 @@ struct TimelineTableView: NSViewRepresentable {
             }
         }
 
+        /// The keyboard moved the selection (↑, Shift+↑, Shift+↓) to `id`: when its row is not fully on screen the
+        /// chat scrolls to it, so the selection never moves out of sight. A click on a visible row changes nothing.
+        private func keepSelectionEndInView(_ id: String?) {
+            defer { lastFocusID = id }
+            guard let id, id != lastFocusID, hasPositionedInitially, let row = rowByID[id],
+                  row < tableView.numberOfRows else { return }
+            let scrollView = containerView.scrollView
+            let bounds = scrollView.contentView.bounds
+            let insets = scrollView.contentInsets
+            let visible = NSRect(x: bounds.minX, y: bounds.minY + insets.top, width: bounds.width,
+                                 height: max(0, bounds.height - insets.top - insets.bottom))
+            guard !visible.contains(tableView.rect(ofRow: row)) else { return }
+            scrollToRow(id: id, preferCenter: true)
+        }
+
         private func scrollToRow(id: String, preferCenter: Bool) {
             guard let row = rowByID[id] else { return }
             isApplyingProgrammaticUpdate = true
@@ -2877,6 +2919,7 @@ struct TimelineTableView: NSViewRepresentable {
                 entries[row] = TimelineRowEntry.item(
                     item,
                     isSelected: entries[row].isSelected,
+                    isInSelection: entries[row].isInSelection,
                     isHighlighted: entries[row].isHighlighted,
                     showsSent: entries[row].showsSent,
                     actions: parent.actions,
@@ -2920,6 +2963,7 @@ struct TimelineTableView: NSViewRepresentable {
                 let newEntry = TimelineRowEntry.item(
                     item,
                     isSelected: oldEntry.isSelected,
+                    isInSelection: oldEntry.isInSelection,
                     isHighlighted: oldEntry.isHighlighted,
                     showsSent: oldEntry.showsSent,
                     actions: parent.actions,

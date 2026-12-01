@@ -180,6 +180,14 @@ public enum HotkeyID {
     public static let zoomIn = "Zoom In"
     public static let zoomOut = "Zoom Out"
     public static let resetZoom = "Reset Zoom"
+    /// Shift+↑ / Shift+↓ with a message selected: extend the selection to the older / newer message.
+    public static let multiSelectPrevious = "Multi Select Previous Message"
+    public static let multiSelectNext = "Multi Select Next Message"
+    /// The modifier that, held with 1–9 in the command bar, picks the nth result.
+    public static let selectFirstNineCommands = "Select First 9 Commands Modifier"
+    public static let showUnreadThreads = "Show Unread Threads"
+    public static let reloadApp = "Reload App"
+    public static let sendFeedback = "Send Feedback"
 }
 
 /// Single source of truth for Vitruvian Courier's keyboard shortcuts, read by the macOS menu bar, the `⌘/` Keyboard
@@ -251,6 +259,18 @@ public final class HotkeyRegistry: ObservableObject {
             title: "Report a Problem",
             category: "General",
             defaultChords: [KeyChord(key: "p", command: true, shift: true)]
+        ),
+        HotkeyDefinition(
+            id: HotkeyID.sendFeedback,
+            title: "Send Feedback",
+            category: "General",
+            defaultChords: [KeyChord(key: "/", command: true, option: true)]
+        ),
+        HotkeyDefinition(
+            id: HotkeyID.reloadApp,
+            title: "Reload App",
+            category: "General",
+            defaultChords: [KeyChord(key: "r", command: true, shift: true, option: true)]
         ),
         HotkeyDefinition(
             id: "Toggle Incognito Mode",
@@ -345,6 +365,12 @@ public final class HotkeyRegistry: ObservableObject {
             defaultChords: [KeyChord(key: "", control: true)]
         ),
         HotkeyDefinition(
+            id: HotkeyID.selectFirstNineCommands,
+            title: "Select First 9 Commands Modifier",
+            category: "Navigation",
+            defaultChords: [KeyChord(key: "", command: true)]
+        ),
+        HotkeyDefinition(
             id: "Select Next Chat",
             title: "Select Next Chat",
             category: "Navigation",
@@ -367,6 +393,12 @@ public final class HotkeyRegistry: ObservableObject {
             title: "Select Next Unread Chat",
             category: "Navigation",
             defaultChords: [KeyChord(key: "u", command: true)]
+        ),
+        HotkeyDefinition(
+            id: HotkeyID.showUnreadThreads,
+            title: "Show Unread Threads",
+            category: "Navigation",
+            defaultChords: [KeyChord(key: "u", command: true, option: true)]
         ),
         HotkeyDefinition(
             id: "History: Next Chat",
@@ -571,6 +603,18 @@ public final class HotkeyRegistry: ObservableObject {
             defaultChords: [KeyChord(key: "s", command: true, shift: true, option: true)]
         ),
         HotkeyDefinition(
+            id: HotkeyID.multiSelectPrevious,
+            title: "Multi Select Previous Message",
+            category: "Message",
+            defaultChords: [KeyChord(key: "up", shift: true)]
+        ),
+        HotkeyDefinition(
+            id: HotkeyID.multiSelectNext,
+            title: "Multi Select Next Message",
+            category: "Message",
+            defaultChords: [KeyChord(key: "down", shift: true)]
+        ),
+        HotkeyDefinition(
             id: HotkeyID.talkToType,
             title: "Talk to Type",
             category: "Message",
@@ -665,6 +709,14 @@ public final class HotkeyRegistry: ObservableObject {
         cancelRecording()
     }
 
+    /// The step (-1 older, +1 newer) a pressed key extends the message selection by, from the chords bound to Multi
+    /// Select Previous / Next Message; nil when the key is neither (or the shortcut is off).
+    public func multiSelectStep(for chord: KeyChord) -> Int? {
+        if chords(for: HotkeyID.multiSelectPrevious).contains(chord) { return -1 }
+        if chords(for: HotkeyID.multiSelectNext).contains(chord) { return 1 }
+        return nil
+    }
+
     public func definition(for id: String) -> HotkeyDefinition? {
         Self.allDefinitions.first { $0.id == id }
     }
@@ -747,7 +799,7 @@ public final class HotkeyRegistry: ObservableObject {
 
         let allowsSingleEnter = (id == "Send Message" || id == "Message: Quote or Edit Selected Message")
             && chord.key.lowercased() == "enter"
-        let isModifierOnlyAction = (id == "Switch First 9 Spaces Modifier" || id == "Switch First 9 Chats Modifier")
+        let isModifierOnlyAction = Self.isModifierOnlyDefinition(id)
             && chord.key.isEmpty && (chord.command || chord.control || chord.option)
 
         if !chord.hasRequiredModifier && !allowsSingleEnter && !isModifierOnlyAction {
@@ -893,11 +945,16 @@ public final class HotkeyRegistry: ObservableObject {
 
     public static func isModifierOnlyDefinition(_ id: String) -> Bool {
         id == "Switch First 9 Spaces Modifier" || id == "Switch First 9 Chats Modifier"
+            || id == HotkeyID.selectFirstNineCommands
     }
 
     private static func isContextualPair(_ firstID: String, _ secondID: String) -> Bool {
         let pair = Set([firstID, secondID])
+        // The command bar covers the window while it is open, so its number keys never meet the spaces' (⌘ by default)
+        // or the chats' (⌃): the same modifier does one thing in the bar and another outside it.
         return pair == Set(["Scroll to the bottom of a chat", "Show Replies"])
+            || pair == Set([HotkeyID.selectFirstNineCommands, "Switch First 9 Spaces Modifier"])
+            || pair == Set([HotkeyID.selectFirstNineCommands, "Switch First 9 Chats Modifier"])
             || pair == Set(["Message: Quote or Edit Selected Message", "Send Message"])
     }
 
@@ -989,12 +1046,15 @@ public final class HotkeyDispatcher: ObservableObject {
     public var onArchiveAllRead: @MainActor () async -> Void
     /// Performs the responder-chain undo when neither a held send nor an undoable toast is active (`⌘Z`).
     public var onFallbackUndo: @MainActor () -> Void
+    /// Reconnects the engine and reads everything again (`⌘⇧⌥R`). Never restarts the process.
+    public var onReloadApp: @MainActor () -> Void
 
     @Published public private(set) var attachFilesInvocationCount: Int = 0
     @Published public private(set) var remindLaterInvocationCount: Int = 0
     @Published public private(set) var filterByAccountInvocationCount: Int = 0
     @Published public private(set) var archiveAllReadInvocationCount: Int = 0
     @Published public private(set) var fallbackUndoInvocationCount: Int = 0
+    @Published public private(set) var reloadAppInvocationCount: Int = 0
 
     private var overlayDismissals: Set<AnyCancellable> = []
 
@@ -1037,6 +1097,9 @@ public final class HotkeyDispatcher: ObservableObject {
         "Select Previous Account",
         "Switch First 9 Spaces Modifier",
         "Report a Problem",
+        HotkeyID.sendFeedback,
+        HotkeyID.reloadApp,
+        HotkeyID.showUnreadThreads,
         "Keyboard Shortcuts",
         HotkeyID.commandBar,
         HotkeyID.zoomIn,
@@ -1092,6 +1155,13 @@ public final class HotkeyDispatcher: ObservableObject {
         "Send Message",
         "Insert New Line",
         "Message: Quote or Edit Selected Message",
+        HotkeyID.multiSelectPrevious,
+        HotkeyID.multiSelectNext,
+    ]
+
+    /// Shortcut IDs read by the command bar's own key handling (`CommandBarOverlay`).
+    public static let commandBarShortcutIDs: [String] = [
+        HotkeyID.selectFirstNineCommands,
     ]
 
     /// Union of every shortcut ID wired into the live menus, window shortcuts, and composer Return handler.
@@ -1100,6 +1170,7 @@ public final class HotkeyDispatcher: ObservableObject {
         ids.formUnion(conversationMenuShortcutIDs)
         ids.formUnion(windowShortcutBindings.map(\.hotkeyID))
         ids.formUnion(composerShortcutIDs)
+        ids.formUnion(commandBarShortcutIDs)
         return ids
     }
 
@@ -1122,7 +1193,8 @@ public final class HotkeyDispatcher: ObservableObject {
         onArchiveAllRead: (@MainActor () async -> Void)? = nil,
         onFallbackUndo: @escaping @MainActor () -> Void = {
             NSApp?.sendAction(Selector(("undo:")), to: nil, from: nil)
-        }
+        },
+        onReloadApp: @escaping @MainActor () -> Void = {}
     ) {
         self.inbox = inbox
         self.spaces = spaces
@@ -1143,6 +1215,7 @@ public final class HotkeyDispatcher: ObservableObject {
             _ = await inbox?.archiveAllRead()
         }
         self.onFallbackUndo = onFallbackUndo
+        self.onReloadApp = onReloadApp
 
         conversation.composer.hotkeyDispatcher = self
         conversation.composer.hotkeys = hotkeys
@@ -1256,6 +1329,8 @@ public final class HotkeyDispatcher: ObservableObject {
              "Minimize To Menu Bar",
              "Quit App",
              "Report a Problem",
+             HotkeyID.sendFeedback,
+             HotkeyID.reloadApp,
              "Toggle Sidebar",
              "Toggle Space Bar",
              "Cycle Filters",
@@ -1288,6 +1363,15 @@ public final class HotkeyDispatcher: ObservableObject {
 
         case "Select Next Unread Chat":
             return inbox.rows.contains { $0.unread > 0 }
+
+        case HotkeyID.showUnreadThreads:
+            return !conversation.unreadThreads.isEmpty
+
+        case HotkeyID.multiSelectPrevious, HotkeyID.multiSelectNext:
+            return conversation.roomID != nil && !conversation.isLocked
+
+        case HotkeyID.selectFirstNineCommands:
+            return commandBar?.isPresented ?? false
 
         case "History: Next Chat", "History: Previous Chat":
             return inbox.recentlyViewedRoomIDs.count > 1
@@ -1389,6 +1473,30 @@ public final class HotkeyDispatcher: ObservableObject {
         return true
     }
 
+    /// Executes the Select First 9 Commands action for `number` (`1...9`): the command bar's nth result.
+    @discardableResult
+    public func performCommandBarNumber(_ number: Int) -> Bool {
+        guard canPerform(HotkeyID.selectFirstNineCommands), (1...9).contains(number) else { return false }
+        return commandBar?.executeNumbered(number) ?? false
+    }
+
+    /// Shift+↑ / Shift+↓: the selection of the thread pane (`inPane`, with a thread open) or of the chat takes in the
+    /// next message up or down. Both follow the same rules (`MessageRangeSelection`). False when not used.
+    @discardableResult
+    public func extendMessageSelection(by step: Int, inPane: Bool) -> Bool {
+        guard !lifecycle.isLocked else { return false }
+        if inPane, conversation.thread.roomID != nil {
+            return focus.extendPaneSelection(by: step, in: conversation.thread.messageIDs)
+        }
+        return step < 0 ? conversation.extendSelectionToOlder() : conversation.extendSelectionToNewer()
+    }
+
+    /// The step (-1 older, +1 newer) a pressed key extends the message selection by, from the chords bound to
+    /// Multi Select Previous / Next Message; nil when the key is neither (or the shortcut is off).
+    public func multiSelectStep(for chord: KeyChord) -> Int? {
+        hotkeys.multiSelectStep(for: chord)
+    }
+
     /// Executes the shortcut `id` (with optional `reverse` for `Cycle Chats (hold shift to reverse)`).
     /// Returns `true` when the shortcut was allowed and dispatched, or `false` when blocked by lock,
     /// entitlement, disabled state, or unsatisfied precondition.
@@ -1466,6 +1574,30 @@ public final class HotkeyDispatcher: ObservableObject {
 
         case "Report a Problem":
             menuCoordinator.openSettings(.reportProblem)
+            return true
+
+        case HotkeyID.sendFeedback:
+            menuCoordinator.openSettings(.sendFeedback)
+            return true
+
+        case HotkeyID.reloadApp:
+            reloadAppInvocationCount += 1
+            onReloadApp()
+            return true
+
+        case HotkeyID.showUnreadThreads:
+            _ = bringMainWindowForward()
+            conversation.showNextUnreadThread()
+            return true
+
+        case HotkeyID.multiSelectPrevious:
+            return extendMessageSelection(by: -1, inPane: focus.inPane)
+
+        case HotkeyID.multiSelectNext:
+            return extendMessageSelection(by: 1, inPane: focus.inPane)
+
+        case HotkeyID.selectFirstNineCommands:
+            // The modifier alone does nothing; the digit that goes with it is `performCommandBarNumber`.
             return true
 
         case "Toggle Incognito Mode":
@@ -1670,7 +1802,8 @@ public final class HotkeyDispatcher: ObservableObject {
             return true
 
         case "Message: Forward":
-            if let selectedMessage, selectedMessage.source == .thread {
+            if let selectedMessage, selectedMessage.source == .thread,
+               !focus.isMultiSelectingInPane(in: conversation.thread.messageIDs) {
                 Task { await messageActions.perform(.forward, on: selectedMessage.id, from: .thread) }
             } else {
                 messageActions.forwardSelected()
