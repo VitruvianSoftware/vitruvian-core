@@ -907,6 +907,7 @@ struct AvatarView: View {
     let identity: String
     var size: CGFloat = 40
     @State private var loaded: LoadedImage?
+    private var motion = CourierMotion()
 
     private var effectiveImage: NSImage? {
         guard !path.isEmpty else { return nil }
@@ -917,9 +918,15 @@ struct AvatarView: View {
     var body: some View {
         ZStack {
             if let effectiveImage {
-                Image(nsImage: effectiveImage)
-                    .resizable()
-                    .scaledToFill()
+                if effectiveImage.isAnimated, motion.animatesAvatarsAndEmoji {
+                    // An animated picture (a GIF avatar) moves, unless Settings ▸ Appearance ▸ Animate avatars and emoji
+                    // is off or, until chosen, Reduce motion is on.
+                    BorderlessAnimatedNSImageView(image: effectiveImage, animates: true, scaling: .scaleProportionallyUpOrDown)
+                } else {
+                    Image(nsImage: stillImage(effectiveImage))
+                        .resizable()
+                        .scaledToFill()
+                }
             } else {
                 Circle().fill(Self.color(for: identity))
                 if !initials.isEmpty {
@@ -942,6 +949,13 @@ struct AvatarView: View {
                 loaded = LoadedImage(path: path, image: fetched)
             }
         }
+    }
+
+    /// `image` as a still: an animated picture is put back on its first frame, so it is drawn the same wherever it
+    /// last stopped.
+    private func stillImage(_ image: NSImage) -> NSImage {
+        if image.isAnimated { image.showFirstFrame() }
+        return image
     }
 
     /// The one placeholder colour for an identity, the same in every run and on every screen.

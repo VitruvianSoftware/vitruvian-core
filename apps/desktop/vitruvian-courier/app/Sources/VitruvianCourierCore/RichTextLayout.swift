@@ -14,6 +14,14 @@ public enum RichTextLayout {
 
         public let kind: Kind
         public let lines: [[Run]]
+        /// A code block's language, as its fence names it (`swift`), when it has one.
+        public let language: String?
+
+        init(kind: Kind, lines: [[Run]], language: String? = nil) {
+            self.kind = kind
+            self.lines = lines
+            self.language = language
+        }
     }
 
     /// Text of one style. A link's or a mention's text is one run of its own.
@@ -94,7 +102,10 @@ public enum RichTextLayout {
         var currentLines: [[Run]] = []
 
         func flush() {
-            if let kind = currentKind, !currentLines.isEmpty { blocks.append(Block(kind: kind, lines: currentLines)) }
+            if let kind = currentKind, !currentLines.isEmpty {
+                let language = kind == .code ? currentEntity?.language : nil
+                blocks.append(Block(kind: kind, lines: currentLines, language: language))
+            }
             currentLines = []
         }
 

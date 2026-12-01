@@ -774,21 +774,28 @@ public struct ImageErrorCard: View {
 /// AppKit animated `NSImageView` wrapper for looping muted GIF playback (`isGIF == true`).
 private struct AnimatedGIFImageView: NSViewRepresentable {
     let image: NSImage
+    /// Whether it moves; false holds the first frame (Settings ▸ Appearance ▸ Autoplay GIFs).
+    var animates = true
 
     func makeNSView(context _: Context) -> NSImageView {
         let view = NSImageView()
         view.imageScaling = .scaleProportionallyUpOrDown
-        view.animates = true
+        view.animates = animates
         view.canDrawSubviewsIntoLayer = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        if !animates { image.showFirstFrame() }
         view.image = image
         return view
     }
 
     func updateNSView(_ nsView: NSImageView, context _: Context) {
         nsView.image = image
-        nsView.animates = true
+        nsView.animates = animates
+        if !animates {
+            image.showFirstFrame()
+            nsView.needsDisplay = true
+        }
     }
 }
 
@@ -814,6 +821,11 @@ public struct EnhancedImageView: View {
     public var forceErrorState: Bool
     public var onOpenLightbox: (String) -> Void
 
+    private var motion = CourierMotion()
+    /// The pointer is over a GIF that does not autoplay, which plays while it is.
+    @State private var isPointedAt = false
+    /// A GIF holding still was clicked: it plays from then on.
+    @State private var wasClicked = false
     @State private var loadedMedia: LoadedMedia?
     @State private var failedPath: String?
     /// The picture's real pixel size read from disk, when the message carries no width/height (common for bridged images).
@@ -890,14 +902,21 @@ public struct EnhancedImageView: View {
             .overlay { mediaStack }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
+            .onHover { isPointedAt = $0 }
             .onTapGesture {
                 guard !isFailed else { return }
-                onOpenLightbox(message.id)
+                // A GIF holding still plays on a click; a playing one, and any other picture, opens the viewer.
+                if message.isGIF, !gifPlays { wasClicked = true } else { onOpenLightbox(message.id) }
             }
             .task(id: "\(message.mediaPath)|\(message.thumbnailPath ?? "")|\(message.isGIF)") { await loadImage() }
             .accessibilityElement()
             .accessibilityLabel(message.fileName.isEmpty ? String(localized: "Image") : message.fileName)
             .accessibilityAddTraits(.isImage)
+    }
+
+    /// A GIF here moves: autoplay is on, or it is pointed at or was clicked.
+    private var gifPlays: Bool {
+        GIFPlayback.plays(autoplay: motion.autoplaysGIFs, hovering: isPointedAt, clicked: wasClicked)
     }
 
     @ViewBuilder
@@ -907,7 +926,7 @@ public struct EnhancedImageView: View {
                 ImageErrorCard(fileName: message.fileName, size: size)
             } else if !forceBlurHashPlaceholder, let preloadedImage {
                 if message.isGIF {
-                    AnimatedGIFImageView(image: preloadedImage)
+                    AnimatedGIFImageView(image: preloadedImage, animates: gifPlays)
                 } else {
                     Image(nsImage: preloadedImage)
                         .resizable()
@@ -915,7 +934,7 @@ public struct EnhancedImageView: View {
                 }
                 badgesOverlay
             } else if !forceBlurHashPlaceholder, let loadedAnimatedImage = currentAnimatedImage {
-                AnimatedGIFImageView(image: loadedAnimatedImage)
+                AnimatedGIFImageView(image: loadedAnimatedImage, animates: gifPlays)
                 badgesOverlay
             } else if !forceBlurHashPlaceholder, let loadedCGImage = currentCGImage {
                 Image(decorative: loadedCGImage, scale: 2)
@@ -1017,6 +1036,10 @@ public struct EnhancedImageView: View {
                 Spacer(minLength: 0)
             }
             Spacer(minLength: 0)
+            if message.isGIF, GIFPlayback.showsPlayBadge(autoplay: motion.autoplaysGIFs, playing: gifPlays) {
+                GIFPlayBadge()
+                Spacer(minLength: 0)
+            }
             HStack {
                 Spacer(minLength: 0)
                 if message.isTranscoded {

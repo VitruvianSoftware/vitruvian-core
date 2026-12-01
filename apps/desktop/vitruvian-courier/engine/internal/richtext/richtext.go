@@ -56,6 +56,28 @@ type Entity struct {
 	Length int    `json:"length"`            // UTF-16 code units
 	URL    string `json:"url,omitempty"`     // link: http, https or mailto only
 	UserID string `json:"user_id,omitempty"` // mention: a member's Matrix ID, or "@room"
+	// Language is a code block's language, as its fence names it ("swift"): a word of letters, digits and
+	// _ + # . - up to MaxLanguage long. Another value is ignored, not refused: a message is never turned
+	// away for a label that only decides its colours.
+	Language string `json:"language,omitempty"`
+}
+
+// MaxLanguage is the longest language name a code block carries.
+const MaxLanguage = 32
+
+// validLanguage is a name worth writing as class="language-<name>".
+func validLanguage(s string) bool {
+	if s == "" || len(s) > MaxLanguage {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '+', r == '#', r == '.', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // MaxEntities is the most ranges one message may carry.
@@ -133,6 +155,7 @@ type atom struct {
 type block struct {
 	kind        Kind
 	first, last int
+	language    string // a code block's language, when it has a valid one
 }
 
 type doc struct {
@@ -196,7 +219,7 @@ func parse(text string, ents []Entity, strict bool) (*doc, error) {
 	for i, e := range ents {
 		s, reason := d.fit(e, unit, units)
 		if reason == "" && isBlock(e.Kind) {
-			reason = d.addBlock(e.Kind, s)
+			reason = d.addBlock(e, s)
 		}
 		if reason != "" {
 			if strict {
@@ -287,8 +310,11 @@ func (d *doc) fit(e Entity, unit []int, units int) (span, string) {
 	return s, ""
 }
 
-func (d *doc) addBlock(kind Kind, s span) string {
-	b := block{kind: kind, first: d.lineOf[s.start], last: d.lineOf[s.end-1]}
+func (d *doc) addBlock(e Entity, s span) string {
+	b := block{kind: e.Kind, first: d.lineOf[s.start], last: d.lineOf[s.end-1]}
+	if e.Kind == Pre && validLanguage(e.Language) {
+		b.language = e.Language
+	}
 	if slices.ContainsFunc(d.blockOf[b.first:b.last+1], func(i int) bool { return i >= 0 }) {
 		return "two blocks on one line"
 	}
@@ -481,7 +507,11 @@ func (r *renderer) html() string {
 func (r *renderer) block(b block, first, last int) {
 	switch b.kind {
 	case Pre:
-		r.tag("<pre><code>")
+		if b.language != "" {
+			r.tag(`<pre><code class="language-` + b.language + `">`)
+		} else {
+			r.tag("<pre><code>")
+		}
 		for l := first; l <= last; l++ {
 			if l > first {
 				r.b.WriteByte('\n')

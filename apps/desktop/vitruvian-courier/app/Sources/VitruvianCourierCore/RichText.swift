@@ -77,6 +77,34 @@ public enum RichTextHTML {
         return RichText(text: reader.out, entities: Self.sendable(reader.entities, in: reader.out))
     }
 
+    // MARK: - Code block languages
+
+    /// The longest language name a code block carries (richtext.MaxLanguage).
+    public static let maxLanguageLength = 32
+
+    /// A name the engine takes as a code block's language: letters, digits and `_ + # . -`, up to
+    /// `maxLanguageLength` of them.
+    public static func isSafeLanguage(_ name: String) -> Bool {
+        guard !name.isEmpty, name.utf8.count <= maxLanguageLength else { return false }
+        return name.unicodeScalars.allSatisfy { scalar in
+            switch scalar {
+            case "a" ... "z", "A" ... "Z", "0" ... "9", "_", "+", "#", ".", "-": true
+            default: false
+            }
+        }
+    }
+
+    /// The language a `class` attribute names (`language-swift`, or `lang-swift`), when it is a name the engine takes.
+    static func language(inClass value: String) -> String? {
+        for token in value.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }) {
+            for prefix in ["language-", "lang-"] where token.hasPrefix(prefix) {
+                let name = String(token.dropFirst(prefix.count))
+                if isSafeLanguage(name) { return name }
+            }
+        }
+        return nil
+    }
+
     // MARK: - Ranges the engine takes
 
     private static let styles: Set<TextEntity.Kind> = [.bold, .italic, .strikethrough, .spoiler]
@@ -219,6 +247,8 @@ private struct HTMLReader {
         var kind: TextEntity.Kind?
         var url: String?
         var userID: String?
+        /// A `pre`: the language its `<code class="language-x">` names.
+        var language: String?
         /// Where its first text went; nil until it has some.
         var start: Int?
         var isBlock = false
@@ -504,7 +534,13 @@ private struct HTMLReader {
         case "strong", "b": element.kind = .bold
         case "em", "i": element.kind = .italic
         case "del", "s", "strike": element.kind = .strikethrough
-        case "code": element.kind = inPre ? nil : .code
+        case "code":
+            element.kind = inPre ? nil : .code
+            // The language of a fenced block: `<pre><code class="language-swift">`, how Matrix clients write it.
+            if inPre, let pre = open.lastIndex(where: { $0.name == "pre" }), open[pre].language == nil,
+               let language = RichTextHTML.language(inClass: attributes["class"] ?? "") {
+                open[pre].language = language
+            }
         case "span": element.kind = attributes["data-mx-spoiler"] != nil ? .spoiler : nil
         case "a": link(attributes["href"] ?? "", into: &element)
         case "pre": element.kind = .pre; element.isBlock = true
@@ -576,7 +612,7 @@ private struct HTMLReader {
                     lastList = (carried, kind, length, element.first &+ element.items)
                 } else {
                     entities.append(TextEntity(kind: kind, offset: start, length: length - start, url: element.url,
-                                               userID: element.userID))
+                                               userID: element.userID, language: element.language))
                     if isList { lastList = (entities.count - 1, kind, length, element.first &+ element.items) }
                 }
             }

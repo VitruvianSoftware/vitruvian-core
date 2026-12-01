@@ -37,6 +37,8 @@ swift_library(
     deps = [
         ":VitruvianCourierCore",
         "//packages/sentry-lite:SentryLite",
+        # The colours of a message's fenced code blocks (shared with Vitruvian Code).
+        "//packages/syntax-highlight:SyntaxHighlight",
     ],
 )
 
@@ -53,7 +55,10 @@ swift_library(
     module_name = "VitruvianCourier",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":VitruvianCourierCore"],
+    deps = [
+        ":VitruvianCourierCore",
+        "//packages/syntax-highlight:SyntaxHighlight",
+    ],
 )
 
 # ProtocolConformanceTests reads the protocol's definition and examples, the

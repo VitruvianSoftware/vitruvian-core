@@ -134,6 +134,7 @@ struct GeneralSettingsPane: View {
     @State private var sweepCount: Int?
     @State private var counted: Bool = false
     @State private var generalProblem: String?
+    @StateObject private var language = LanguagePreference()
 
     private var activeVoiceRecorder: VoiceRecorderModel {
         voiceRecorder ?? conversation.composer.voiceRecorder
@@ -633,7 +634,40 @@ struct GeneralSettingsPane: View {
                 }
             }
             .settingAnchor("general.timeFormat", highlighted: highlightedSettingID)
+
+            languageRow
         }
+    }
+
+    /// Settings ▸ General ▸ Language: System, or one of the languages Vitruvian Courier is written in. It takes
+    /// effect when the app starts again, so a change offers a restart.
+    private var languageRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(
+                SettingsNavigationModel.title(for: "general.language"),
+                selection: $language.selection
+            ) {
+                Text(String(localized: "System")).tag(LanguagePreference.systemID)
+                ForEach(language.choices) { choice in
+                    Text(choice.name).tag(choice.id)
+                }
+            }
+            if language.needsRestart {
+                HStack(spacing: 8) {
+                    Text(String(localized: "Restart Vitruvian Courier to change the language"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button(String(localized: "Restart")) { language.restart() }
+                        .controlSize(.small)
+                }
+                if let problem = language.restartProblem {
+                    Text(problem).font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+        .settingAnchor("general.language", highlighted: highlightedSettingID)
     }
 }
 
@@ -672,6 +706,25 @@ struct AppearanceSettingsPane: View {
                 }
             }
         }
+    }
+
+    /// A motion switch: it shows what is in effect (the person's choice, or until they choose, where Reduce motion in
+    /// System Settings puts it), and turning it is a choice.
+    private func motionBinding(_ choice: ReferenceWritableKeyPath<AppearancePreferences, MotionChoice>) -> Binding<Bool> {
+        Binding(
+            get: {
+                appearance[keyPath: choice].resolved(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            },
+            set: { appearance[keyPath: choice] = MotionChoice.choice(isOn: $0) }
+        )
+    }
+
+    /// The line under a motion switch: what it does while off, or that it still follows Reduce motion.
+    private func motionFootnote(_ choice: MotionChoice, off: String) -> String? {
+        if choice == .system {
+            return String(localized: "Follows Reduce motion in System Settings until you change it.")
+        }
+        return choice == .off ? off : nil
     }
 
     private var themeAndWallpaperSection: some View {
@@ -914,6 +967,22 @@ struct AppearanceSettingsPane: View {
                 isOn: $appearance.enableMessageAnimations
             )
             .settingAnchor("appearance.enableMessageAnimations", highlighted: highlightedSettingID)
+
+            SettingsSwitchRow(
+                SettingsNavigationModel.title(for: "appearance.autoplayGIFs"),
+                isOn: motionBinding(\.autoplayGIFs),
+                footnote: motionFootnote(appearance.autoplayGIFs,
+                                         off: String(localized: "GIFs show their first frame and play when you point at them or click them."))
+            )
+            .settingAnchor("appearance.autoplayGIFs", highlighted: highlightedSettingID)
+
+            SettingsSwitchRow(
+                SettingsNavigationModel.title(for: "appearance.animateAvatarsAndEmoji"),
+                isOn: motionBinding(\.animateAvatarsAndEmoji),
+                footnote: motionFootnote(appearance.animateAvatarsAndEmoji,
+                                         off: String(localized: "Animated avatars, stickers and emoji hold still."))
+            )
+            .settingAnchor("appearance.animateAvatarsAndEmoji", highlighted: highlightedSettingID)
 
             SettingsSwitchRow(
                 SettingsNavigationModel.title(for: "appearance.balanceMessageText"),

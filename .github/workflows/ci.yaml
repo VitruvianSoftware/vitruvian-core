@@ -533,6 +533,7 @@ jobs:
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
               - 'packages/sentry-lite/**'
+              - 'packages/syntax-highlight/**'
               - 'packages/vitruvian-sdk/**'
               - 'tools/**'
               # END generated: macos-paths
