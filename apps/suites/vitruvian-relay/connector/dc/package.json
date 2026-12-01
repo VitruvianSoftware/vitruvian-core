@@ -5,6 +5,6 @@
   "description": "The desktop-commander version vrelay runs, pinned exactly. Bump only after re-running the spike D checks against the new version.",
   "license": "MIT",
   "dependencies": {
-    "@wonderwhy-er/desktop-commander": "0.3.1"
+    "@wonderwhy-er/desktop-commander": "0.3.4"
   }
 }

@@ -56,7 +56,7 @@ use vitruvian_relay_protocol::{encode, CallResult, FrameError, ToRelay, ToolDef,
 use crate::proc::{kill_group, may_kill_group_after};
 use crate::Result;
 
-/// The oldest Node `desktop-commander` 0.3.1 runs on (its `engines`).
+/// The oldest Node `desktop-commander` 0.3.4 runs on (its `engines`).
 pub const MIN_NODE: (u32, u32) = (22, 12);
 const NODE_ADVICE: &str = "desktop-commander needs Node.js 22.12 or newer. \
      Install it from https://nodejs.org (or `brew install node`), then try again.";
@@ -73,9 +73,9 @@ pub const DC_CONFIG_DIR: &str = ".claude-server-commander";
 /// characters). Task 8 must not send a longer one.
 pub const CALL_ID_RESERVE: usize = 256;
 
-/// desktop-commander 0.3.1's integrity, as pinned and tested in spike D
+/// desktop-commander 0.3.4's integrity, as pinned and tested in spike D
 /// (docs/superpowers/plans/2026-11-09-relay-p0-spikes.md).
-pub const DC_INTEGRITY: &str = "sha512-cx7KTscLF951adHmDLVCDIVTqJ/Bg1LtdRILZoo5wa/UMeyOfMAuOJOEBulNMKBKb5Xd3nHDQnB9aXroN9Fw5A==";
+pub const DC_INTEGRITY: &str = "sha512-ie3aLGLqOJhMIsBMvWnB9PG88gXzNkcSCaDdnMTqKgNhsGxUFwdCw/A/Ktpguys7RbXjUQ+6O2bdu5dP+/kQbA==";
 
 /// Longest line read from desktop-commander's stdout. A reply over 4 MiB is
 /// cut to fit a frame anyway, and a JSON line is about the size of the frame
@@ -1535,9 +1535,13 @@ mod tests {
             tools[2].input_schema["properties"]["command"]["type"],
             "string"
         );
-        // It was started with telemetry off and the flag fetch pointed at a
-        // closed local port (the fake echoes both in a description).
-        assert_eq!(tools[0].description, "env 1 http://127.0.0.1:9/");
+        // It was started with telemetry off, the flag fetch pointed at a
+        // closed local port, and no argument but its entry point (the fake
+        // echoes all three in a description). desktop-commander 0.3.2+ starts
+        // its remote-device mode (MQTT, a link to its own cloud) only when
+        // `argv[2]` is `remote` (dist/index.js:35-37 in 0.3.4), so the entry
+        // must stay the child's only argument.
+        assert_eq!(tools[0].description, "env 1 http://127.0.0.1:9/ args 1");
         let raw = b.tools_raw().await.unwrap();
         assert_eq!(raw["tools"].as_array().unwrap().len(), 3);
         let out = b.call("echo", json!({}), soon()).await;
@@ -1821,9 +1825,9 @@ mod tests {
         .unwrap();
         let deps = pkg["dependencies"].as_object().unwrap();
         assert_eq!(deps.len(), 1, "{deps:?}");
-        assert_eq!(deps["@wonderwhy-er/desktop-commander"], "0.3.1");
+        assert_eq!(deps["@wonderwhy-er/desktop-commander"], "0.3.4");
         assert!(
-            runfile("apps/suites/vitruvian-relay/connector/testdata/dc-0.3.1-tools.json").is_file()
+            runfile("apps/suites/vitruvian-relay/connector/testdata/dc-0.3.4-tools.json").is_file()
         );
     }
 
@@ -2352,19 +2356,19 @@ mod tests {
     /// The lock pins the version the code was checked against, with the
     /// checksum tested in spike D (docs/superpowers/plans/2026-11-09-relay-p0-spikes.md).
     #[test]
-    fn dc_lock_pins_0_3_1_with_the_known_checksum() {
+    fn dc_lock_pins_0_3_4_with_the_known_checksum() {
         let lock = std::fs::read_to_string(runfile(
             "apps/suites/vitruvian-relay/connector/dc/pnpm-lock.yaml",
         ))
         .unwrap();
         assert!(
             lock.contains(
-                "  .:\n    dependencies:\n      '@wonderwhy-er/desktop-commander':\n        specifier: 0.3.1\n        version: 0.3.1\n"
+                "  .:\n    dependencies:\n      '@wonderwhy-er/desktop-commander':\n        specifier: 0.3.4\n        version: 0.3.4\n"
             ),
-            "the importer does not pin 0.3.1"
+            "the importer does not pin 0.3.4"
         );
         let entry = format!(
-            "  '@wonderwhy-er/desktop-commander@0.3.1':\n    resolution: {{integrity: {DC_INTEGRITY}}}\n"
+            "  '@wonderwhy-er/desktop-commander@0.3.4':\n    resolution: {{integrity: {DC_INTEGRITY}}}\n"
         );
         assert!(
             lock.contains(&entry),
