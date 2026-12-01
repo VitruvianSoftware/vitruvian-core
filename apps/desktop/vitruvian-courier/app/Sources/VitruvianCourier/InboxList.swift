@@ -231,6 +231,7 @@ struct InboxList: View {
         InboxRowView(
             row: row,
             displayTitleOverride: inbox.displayTitle(for: row),
+            accountTagOverride: inbox.accountTag(for: row),
             requestHandle: inbox.requestHandle(for: row),
             networkName: inbox.networkName(row.network),
             mergedNetworks: inbox.mergedNetworks(for: row),

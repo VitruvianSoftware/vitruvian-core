@@ -1,0 +1,72 @@
+// Copyright 2026 VitruvianSoftware
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import Foundation
+
+/// "Message yourself": the chat a person has with themselves, on the networks that have one. Each network's bridge
+/// starts it the way it starts a chat with anyone else, from the person's own ID on that network, so all the app has to
+/// know is what to ask for.
+///
+/// Signal calls it Note to Self, Telegram Saved Messages. WhatsApp has the person's own number, and Slack a direct
+/// message with yourself. The other networks have no such chat, or their bridge doesn't say who the person is, so they
+/// are left out rather than offered and failing.
+public enum SelfChat {
+    /// The networks that have a self chat.
+    public static let networks: Set<String> = ["signal", "telegram", "whatsapp", "slack"]
+
+    /// What to ask `people.resolve` for to reach the account's own chat; nil when the network has none or the account's
+    /// ID or number isn't known.
+    public static func identifier(network: String, login: Login) -> String? {
+        switch network {
+        case "signal", "telegram", "slack":
+            // The account's ID on these networks is the person's own user ID.
+            return login.accountID.isEmpty ? nil : login.accountID
+        case "whatsapp":
+            // The account is named by its phone number, "+1 555 0100".
+            let digits = login.remoteName.filter(\.isNumber)
+            guard login.remoteName.hasPrefix("+"), digits.count >= 7 else { return nil }
+            return "+" + digits
+        default:
+            return nil
+        }
+    }
+
+    /// What the network calls the chat, for the command's second line.
+    public static func chatKind(network: String) -> String? {
+        switch network {
+        case "signal": String(localized: "Note to Self")
+        case "telegram": String(localized: "Saved Messages")
+        case "whatsapp": String(localized: "Your own number")
+        case "slack": String(localized: "Message to yourself")
+        default: nil
+        }
+    }
+
+    /// One account that can message itself.
+    public struct Target: Equatable, Sendable {
+        public let network: String
+        public let displayName: String
+        public let accountID: String
+        public let remoteName: String
+        public let identifier: String
+        /// More than one connected account is on this network, so the account is named in the command.
+        public let needsAccountName: Bool
+
+        public var id: String { "chat.messageYourself.\(network).\(accountID)" }
+    }
+
+    /// The connected accounts that have a self chat, in the engine's order.
+    public static func targets(accounts: [Account]) -> [Target] {
+        var out: [Target] = []
+        for account in accounts where networks.contains(account.network) {
+            let connected = account.logins.filter { $0.state == .connected }
+            for login in connected {
+                guard let identifier = identifier(network: account.network, login: login) else { continue }
+                out.append(Target(network: account.network, displayName: account.displayName, accountID: login.accountID,
+                                  remoteName: login.remoteName, identifier: identifier,
+                                  needsAccountName: connected.count > 1))
+            }
+        }
+        return out
+    }
+}

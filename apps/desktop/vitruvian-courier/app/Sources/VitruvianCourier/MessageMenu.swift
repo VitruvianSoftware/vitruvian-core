@@ -440,7 +440,8 @@ enum MessageRowActions {
                     isReadingAloud: messageActions.readAloud.isReadingOnVitruvianSpeaker,
                     hasSummarizableLink: preferences.showLinkPreviews
                         && ArticleSummaryRequest.first(in: message, isEmbed: ArticleSummaryControls.isEmbed) != nil,
-                    canEditPhoto: conversation.offersPhotoEdit(for: message)
+                    canEditPhoto: conversation.offersPhotoEdit(for: message),
+                    followsThread: conversation.isFollowingThread(message.id)
                 )
             },
             perform: { command, id in
@@ -448,6 +449,7 @@ enum MessageRowActions {
                 switch command {
                 case let .action(action): perform(action, id)
                 case .showReplies: conversation.openThread(id)
+                case let .followThread(follow): conversation.setFollowingThread(id, to: follow)
                 case .copyMessageDetails: messageActions.copyMessageDetails(id, from: source)
                 case .reportProblem: messageActions.reportProblem(for: id, from: source)
                 case .translate:

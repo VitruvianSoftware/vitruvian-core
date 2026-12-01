@@ -1105,9 +1105,9 @@ public enum CommandSet {
             },
             CourierCommand(
                 id: "chat.clearOverride",
-                title: String(localized: "Clear Chat Override"),
+                title: String(localized: "Reset Name and Photo"),
                 category: .chat,
-                keywords: ["reset", "override", "local name", "local avatar"],
+                keywords: ["reset", "override", "clear", "local name", "local avatar"],
                 icon: "arrow.counterclockwise",
                 shortcut: nil,
                 isEnabled: hasOpenRoom
@@ -1116,6 +1116,9 @@ public enum CommandSet {
                 Task { _ = await conversation.resetLocalOverride() }
             },
         ])
+        appendAll(Self.localOverrideCommands(conversation: conversation, hasOpenRoom: hasOpenRoom))
+        appendAll(Self.threadFollowCommands(conversation: conversation))
+        if let inbox { appendAll(Self.messageYourself(inbox)) }
 
         // 3. Existing CommandSet.inbox group (navigation + chat/inbox actions + bulk actions at bottom)
         let inboxList = (inbox != nil && spaces != nil) ? Self.inbox(inbox!, spaces!) : []

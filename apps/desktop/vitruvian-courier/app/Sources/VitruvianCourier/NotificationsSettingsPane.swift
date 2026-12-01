@@ -206,7 +206,8 @@ struct NotificationsSettingsPane: View {
                             id: key,
                             network: account.network,
                             displayTitle: displayTitle,
-                            remoteName: login.remoteName
+                            remoteName: AccountNicknameStore.shared.label(
+                                network: account.network, accountID: login.accountID, fallback: login.remoteName)
                         )
                     )
                 }

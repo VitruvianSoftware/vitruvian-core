@@ -551,12 +551,16 @@ public final class NotificationCoordinator {
                 accountKey: accountKey
             )
 
+            let followedThread = ThreadFollowStore.installed.flatMap { store in
+                Timeline.threadRoot(of: event).map { store.isFollowing(root: $0, in: event.roomID) }
+            }
             let decision = NotificationPolicy.evaluate(
                 event: event,
                 room: room,
                 context: context,
                 preferences: notifPrefs,
-                accountKey: accountKey
+                accountKey: accountKey,
+                followedThread: followedThread
             )
             guard decision.shouldNotify, let content = decision.content else { continue }
             if let otpCode = decision.otpCode, !context.isAppLocked, !isCurrentlyLocked {
@@ -604,6 +608,10 @@ public final class NotificationCoordinator {
             }
         } else {
             guard !NotificationPolicy.isMuted(room), !room.lowPriority, !room.hidden else { return }
+            // A reply in a thread that isn't followed is as quiet as its notification.
+            if let follows = ThreadFollowStore.installed, let root = Timeline.threadRoot(of: event),
+               !follows.delivers(root: root, in: event.roomID,
+                                 mentionsMe: ThreadFollowing.mentionsMe(event, me: context.me)) { return }
             let allowRequests = preferences.requestNotificationsEnabled && context.requestNotifications
             guard !room.request || allowRequests else { return }
             if room.isDirect {
