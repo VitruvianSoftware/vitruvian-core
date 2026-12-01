@@ -127,6 +127,14 @@ impl Ctx {
         let t = sh::env_or_empty("CLOUDSDK_AUTH_ACCESS_TOKEN");
         if !t.is_empty() && !self.is_credential(&t) {
             self.env_set("CLOUDSDK_AUTH_ACCESS_TOKEN", b"");
+            // This process too, not only later shells: every gcloud it starts
+            // inherits its environment, and gcloud lets a non-empty
+            // CLOUDSDK_AUTH_ACCESS_TOKEN win over --access-token-file and the
+            // activated account. Left set, every secret read at session start
+            // failed with "UNAUTHENTICATED ... reason: CREDENTIALS_MISSING"
+            // (2026-12-01), while a shell that had sourced session.env read
+            // them all.
+            std::env::remove_var("CLOUDSDK_AUTH_ACCESS_TOKEN");
             note("cleared a placeholder CLOUDSDK_AUTH_ACCESS_TOKEN (would have masked the real identity)");
         }
     }
@@ -173,10 +181,18 @@ impl Ctx {
     /// One `<name>: attempt n/N: <gcloud's last line>` per failed read, 0600.
     /// gcloud's error text names the secret and the reason, never a value.
     fn log_secret_error(&self, name: &str, attempt: u32, tries: u32, stderr: &[u8]) {
-        let why = sh::lines(stderr)
+        // gcloud's ERROR: line names the cause; its last line is often only
+        // "reason: ...". Fall back to the last non-blank line.
+        let lines = sh::lines(stderr);
+        let why = lines
             .iter()
-            .rev()
-            .find(|l| !l.iter().all(|b| b.is_ascii_whitespace()))
+            .find(|l| l.starts_with(b"ERROR:"))
+            .or_else(|| {
+                lines
+                    .iter()
+                    .rev()
+                    .find(|l| !l.iter().all(|b| b.is_ascii_whitespace()))
+            })
             .map(|l| sh::lossy(l))
             .unwrap_or_else(|| "no output from gcloud".to_string());
         let _ = sh::private_dir(&self.state_dir);
@@ -199,7 +215,11 @@ impl Ctx {
     fn gcloud_secret_once(&self, p: &Profile, name: &str) -> Result<Vec<u8>, Vec<u8>> {
         let mut cmd = Command::new(&self.gcloud_bin);
         match &self.esc_token_file {
-            Some(f) => cmd.arg(format!("--access-token-file={}", sh::path_str(f))),
+            // The ESC token is the identity this read must use: drop any
+            // ambient token, which gcloud would otherwise prefer to the file.
+            Some(f) => cmd
+                .arg(format!("--access-token-file={}", sh::path_str(f)))
+                .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN"),
             None => cmd.arg(format!("--account={}", p.sa_account)),
         };
         cmd.arg(format!("--project={}", p.sa_project))
