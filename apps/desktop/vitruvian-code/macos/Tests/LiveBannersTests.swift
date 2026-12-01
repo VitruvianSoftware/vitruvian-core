@@ -583,7 +583,7 @@ final class LiveBannersTests: XCTestCase {
             providerID: Self.claudeSDKProvider.id,
             secrets: nil,
             modeProvider: { (.standard, false) },
-            versionProbe: { "2.1.326" },
+            versionProbe: { "2.1.330" },
             processFactory: helperAgent.makeProcessFactory()
         )
         let helperEvents = ACPEventStreamReader(helperConn.events)
@@ -630,7 +630,7 @@ final class LiveBannersTests: XCTestCase {
             providerID: Self.claudeSDKProvider.id,
             secrets: nil,
             modeProvider: { (.standard, false) },
-            versionProbe: { "2.1.326" },
+            versionProbe: { "2.1.330" },
             processFactory: claudeAgent.makeProcessFactory()
         )
         let claudeEvents = ACPEventStreamReader(claudeConn.events)

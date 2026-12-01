@@ -286,7 +286,7 @@ describe("bundled claude-helper.mjs isolated load check", () => {
     mkdirSync(isolatedHome, { recursive: true });
     writeFileSync(
       fakeClaude,
-      "#!/bin/sh\necho '2.1.326 (Claude Code)'\n",
+      "#!/bin/sh\necho '2.1.330 (Claude Code)'\n",
       "utf8",
     );
     chmodSync(fakeClaude, 0o755);
@@ -376,7 +376,7 @@ describe("bundled claude-helper.mjs isolated load check", () => {
       expect(initResponse.agentInfo?.name).toBe("vitruvian-claude-helper");
       expect(initResponse._meta).toEqual({
         vitruvian: {
-          claudeVersion: "2.1.326",
+          claudeVersion: "2.1.330",
           minClaudeVersionForMcpSecrets:
             expect.stringMatching(/^\d+\.\d+\.\d+$/),
         },
