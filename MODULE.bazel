@@ -1099,6 +1099,7 @@ maven.install(
         "androidx.lifecycle:lifecycle-runtime-compose-android:2.11.1",
         "androidx.lifecycle:lifecycle-runtime-ktx:2.11.1",
         "androidx.lifecycle:lifecycle-viewmodel:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1",
         "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.11.1",
         "androidx.navigationevent:navigationevent:1.2.0",
         "androidx.navigationevent:navigationevent-android:1.2.0",
@@ -1106,6 +1107,19 @@ maven.install(
         "androidx.navigationevent:navigationevent-compose-android:1.2.0",
         "androidx.savedstate:savedstate:1.5.0",
         "androidx.savedstate:savedstate-ktx:1.5.0",
+        # Also not used directly: older transitive pulls (profileinstaller,
+        # emoji2, Sentry and ML Kit reach these) that left each family split
+        # across versions, e.g. lifecycle-process 2.4.1 beside lifecycle
+        # 2.11.1 and core-ktx behind core. Pinned at the latest stable so
+        # every androidx family resolves to one version.
+        "androidx.annotation:annotation-experimental:1.6.0",
+        "androidx.core:core:1.19.1",
+        "androidx.core:core-ktx:1.19.1",
+        "androidx.emoji2:emoji2-views-helper:1.7.0",
+        "androidx.graphics:graphics-shapes:1.1.0",
+        "androidx.lifecycle:lifecycle-common-java8:2.11.1",
+        "androidx.lifecycle:lifecycle-livedata:2.11.1",
+        "androidx.lifecycle:lifecycle-process:2.11.1",
         # Not used directly. androidx.collection sits outside the Compose BOM,
         # and the graph pulls in incompatible opinions about it (activity
         # wants 1.0.0, an older collection-ktx hard-pins [1.2.0], collection
