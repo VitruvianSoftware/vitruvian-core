@@ -48,6 +48,7 @@ import (
 const usage = `teslactl %s: control a Tesla from a terminal or an AI agent.
 
 One-time setup, in order:
+  keygen    Create the command-signing key, so it can be hosted before the app exists.
   setup     --client-id ID --domain HOST [--region na|eu|cn] [--vin VIN]
             Save the app settings and create the command-signing key.
   register  Tell Tesla which domain holds the public key (needs TESLA_CLIENT_SECRET).
@@ -78,6 +79,8 @@ func main() {
 
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "keygen":
+		err = runKeygen(paths, os.Stdout)
 	case "setup":
 		err = runSetup(paths, rest)
 	case "register":
@@ -157,6 +160,24 @@ Next:
      teslactl login
   4. teslactl pair, and open the link on the phone with the Tesla app.
 `, cfg.RedirectURI(), cfg.Domain, paths.PublicKey(), cfg.PublicKeyURL())
+	return nil
+}
+
+// runKeygen creates the command key on its own. The key does not depend on the
+// client id, and Tesla's registration checks the hosted public key, so making
+// it first lets the key go up while the developer app is still being created.
+// It never replaces an existing key: that would unpair the car.
+func runKeygen(paths tesla.Paths, out io.Writer) error {
+	created, err := tesla.EnsureKeyPair(paths)
+	if err != nil {
+		return err
+	}
+	if created {
+		fmt.Fprintf(out, "Created the command key %s (keep it private: it can unlock the car once paired)\n", paths.PrivateKey())
+	} else {
+		fmt.Fprintf(out, "Kept the existing command key %s\n", paths.PrivateKey())
+	}
+	fmt.Fprintf(out, "Host %s at https://<domain>/.well-known/appspecific/com.tesla.3p.public-key.pem\n", paths.PublicKey())
 	return nil
 }
 

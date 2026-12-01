@@ -21,6 +21,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -167,5 +168,47 @@ func TestServerStartsDespiteABrokenConfig(t *testing.T) {
 	}
 	if isErr, _ := callText(t, cs, "list_vehicles"); !isErr {
 		t.Fatal("list_vehicles worked with a broken config")
+	}
+}
+
+// The key is made before the Tesla app exists, hosted, and then setup must keep
+// it: a replaced key would no longer match the hosted file or the car.
+func TestKeygenBeforeSetupKeepsTheSameKey(t *testing.T) {
+	paths := tesla.Paths{Dir: t.TempDir()}
+	var out bytes.Buffer
+	if err := runKeygen(paths, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Created the command key") {
+		t.Fatalf("first keygen: %q", out.String())
+	}
+	info, err := os.Stat(paths.PrivateKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("private key mode %o, want 600", mode)
+	}
+	hosted, err := os.ReadFile(paths.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if err := runKeygen(paths, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Kept the existing command key") {
+		t.Fatalf("second keygen: %q", out.String())
+	}
+	if err := runSetup(paths, []string{"--client-id", "id", "--domain", "example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(paths.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(hosted, after) {
+		t.Fatal("setup after keygen replaced the key, so the hosted copy no longer matches")
 	}
 }
