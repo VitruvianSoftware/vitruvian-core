@@ -298,6 +298,9 @@ struct PendingAttachmentChip: View {
 
     @State private var loadedPreview: NSImage?
     @State private var loadedIcon: NSImage?
+    /// For a contact card (.vcf): what sending it shares ("Shares Ana Example: 2 phone numbers, 1 email, photo"), read
+    /// from the file itself in the background, so what the draft says is what goes out.
+    @State private var contactLine: String?
 
     private var exceedsNetworkLimit: Bool {
         guard let maxSizeBytes, maxSizeBytes > 0 else { return false }
@@ -362,6 +365,15 @@ struct PendingAttachmentChip: View {
                             .lineLimit(1)
                     }
                 }
+                if let contactLine {
+                    Text(contactLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(contactLine)
+                        .accessibilityIdentifier("composer.contactSummary")
+                }
             }
             .frame(maxWidth: 220, alignment: .leading)
             Button(action: remove) {
@@ -386,6 +398,13 @@ struct PendingAttachmentChip: View {
         .task(id: attachment.url) {
             loadedPreview = nil
             loadedIcon = nil
+            contactLine = nil
+            if ContactCard.isVCard(fileName: attachment.fileName, mimeType: "") {
+                // Read off the main thread; the line appears when the card has been read.
+                contactLine = await ContactCardCache.shared.load(fileName: attachment.fileName, mimeType: "text/vcard",
+                                                                 path: attachment.url.path)?.shareLine
+                    ?? ContactCardCache.shared.cached(path: attachment.url.path)?.shareLine
+            }
             let key = attachment.url.path as NSString
             if isImageAttachment {
                 if let cached = Self.previewCache.object(forKey: key) {
@@ -408,6 +427,13 @@ struct PendingAttachmentChip: View {
                 let icon = NSWorkspace.shared.icon(forFile: attachment.url.path)
                 Self.iconCache.setObject(icon, forKey: key)
                 loadedIcon = icon
+            }
+        }
+        // Another view may be the one reading the card: its answer comes as a file fact for this path.
+        .onReceive(NotificationCenter.default.publisher(for: ImagePixelSizeReader.didLearnSizeNotification)) { note in
+            if contactLine == nil, let path = note.userInfo?[ImagePixelSizeReader.pathUserInfoKey] as? String,
+               path == attachment.url.path {
+                contactLine = ContactCardCache.shared.cached(path: path)?.shareLine
             }
         }
         .accessibilityElement(children: .contain)

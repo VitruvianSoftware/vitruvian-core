@@ -406,7 +406,9 @@ struct FileMessageContent: View {
     var body: some View {
         let _ = contentRevision
         Group {
-            if InlinePDFView.canDisplay(message) {
+            if let card = ContactCardCache.shared.cached(path: message.mediaPath) {
+                ContactCardView(card: card, fileURL: URL(fileURLWithPath: message.mediaPath), onBubble: message.mine)
+            } else if InlinePDFView.canDisplay(message) {
                 InlinePDFView(message: message)
                     .id(message.id)
             } else {
@@ -419,5 +421,14 @@ struct FileMessageContent: View {
             }
         }
         .id(factTick)
+        // A vCard is read in the background. This row draws again when it is ready (the notification the cache posts
+        // for the timeline's other rows may come before this one is listening, so the row doesn't rely on it).
+        .task(id: message.mediaPath) {
+            guard ContactCardCache.shared.cached(path: message.mediaPath) == nil else { return }
+            if await ContactCardCache.shared.load(fileName: message.fileName, mimeType: message.mimeType,
+                                                  path: message.mediaPath) != nil {
+                factTick += 1
+            }
+        }
     }
 }

@@ -188,6 +188,8 @@ public struct UserHoverCard: View {
                 .controlSize(.small)
             }
 
+            PersonCallMenu(links: PersonCallLinks(name: member.name, identifiers: member.identifiers), bordered: true)
+
             Button {
                 copyToPasteboard(primaryHandle)
             } label: {

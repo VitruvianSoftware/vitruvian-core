@@ -379,6 +379,13 @@ public final class ConversationModel: ObservableObject {
     public private(set) var lastOutgoingID: String?
     /// What the open chat can do (room.features); `noFeatures` until read, and for no chat.
     @Published public private(set) var features: ChatFeatures = .noFeatures
+    /// The other person in the open one-to-one chat has notifications silenced (room.silenced), for the notice above the
+    /// composer; nil when they haven't, when the network can't say, and for no chat.
+    @Published public private(set) var silenced: SilencedNotice?
+    /// Which networks can say a person has notifications silenced. The engine answers known false for every other, so
+    /// asking them would only cost a call: Slack's Do Not Disturb is the one the bridges carry.
+    public static let networksReportingSilence: Set<String> = ["slack"]
+    private var silencedSerial = 0
     /// The open chat's network, by the engine's id; "" until its row is known.
     @Published public private(set) var network = ""
     /// In a one-to-one chat, the other person's name (what quick replies fill in); nil in a group, or unknown.
@@ -1156,6 +1163,7 @@ public final class ConversationModel: ObservableObject {
         unreadThreads = []
         readUnreadThreads()
         features = .noFeatures
+        silenced = nil
         let row = room.flatMap(chat)
         learnChat(row, of: room)
         // The row may be a moment behind the engine: when it says someone is typing, read it again.
@@ -1163,6 +1171,7 @@ public final class ConversationModel: ObservableObject {
         if typingLine != nil { readTyping() }
         startReading()
         readFeatures()
+        readSilenced()
     }
 
     /// Opens a merged chat (`merge.*`), defaulting `activeReplyRoomID` to `merged.lastRoomID` (or the first room).
@@ -1336,6 +1345,37 @@ public final class ConversationModel: ObservableObject {
             // With the features known (or not to be had), Reply Privately's quote goes in.
             self.putInPrivateReply()
         }
+    }
+
+    /// Reads whether the other person of the open one-to-one chat has notifications silenced, for networks that can say.
+    /// Asked when the chat is opened, when the engine is greeted again and when the window comes to the front: not on
+    /// each room change, which a busy chat has every message (and the engine keeps what it learned for five minutes).
+    /// An answer for a chat no longer open, from an engine that is gone, or older than one already shown, is dropped; a
+    /// failure leaves what was shown (a notice that is up goes when its time passes, see `silencedNotice`).
+    private func readSilenced() {
+        silencedSerial += 1
+        let serial = silencedSerial
+        guard let room = roomID, let client = appModel.client, !room.hasPrefix("merge:"),
+              isDirectChat == true, Self.networksReportingSilence.contains(network) else {
+            silenced = nil
+            return
+        }
+        Task { [weak self] in
+            let read: SilencedResult? = try? await client.call("room.silenced", RoomParams(roomID: room))
+            guard let self, serial == self.silencedSerial, room == self.roomID, client === self.appModel.client,
+                  let read else { return }
+            self.silenced = read.known && read.silenced
+                ? SilencedNotice(name: self.otherPerson ?? self.openChatDisplayTitle ?? "",
+                                 until: read.untilMS > 0 ? Date(timeIntervalSince1970: Double(read.untilMS) / 1000) : nil)
+                : nil
+        }
+    }
+
+    /// The notice above the composer, while it is true: `silenced`, unless its time has passed.
+    public var silencedNotice: SilencedNotice? {
+        guard let silenced else { return nil }
+        if let until = silenced.until, until <= now() { return nil }
+        return silenced
     }
 
     /// My own picture for Chat Info: the one on my entry in the member list, else on a message of mine in Chat Info or
@@ -1817,6 +1857,7 @@ public final class ConversationModel: ObservableObject {
         guard let room = roomID else { return }
         learnChat(chat(room), of: room)
         readFeatures()
+        readSilenced()
         if typingLine != nil { readTyping() } // a new engine, or lost changes: whoever was typing may have stopped
         if let anchor = anchorID {
             await fetchAround(anchor, reveal: !windowLoaded)
@@ -2716,6 +2757,9 @@ public final class ConversationModel: ObservableObject {
     /// The window of the open chat became key, or stopped being key (or the conversation view went away).
     public func setWindowKey(_ isKey: Bool) {
         attention.setWindowKey(isKey)
+        // Back in front: whether the other person in a Slack chat is silenced is looked at again (the engine reuses
+        // what it knows for five minutes, so this costs a call only when that has run out).
+        if isKey { readSilenced() }
     }
 
     /// The person is looking again: what waited for them is read now.

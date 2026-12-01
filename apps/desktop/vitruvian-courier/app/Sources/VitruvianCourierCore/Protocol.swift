@@ -4365,6 +4365,30 @@ public struct RoomLink: ProtocolType, Equatable, Hashable, Identifiable {
     }
 }
 
+/// room.silenced's answer: whether the other person in a one-to-one chat has notifications silenced now.
+public struct SilencedResult: ProtocolType, Equatable, Sendable {
+    public static let protocolName = "SilencedResult"
+    public static var fieldNames: [String] { CodingKeys.allCases.map(\.rawValue) }
+    /// The network said. False for every network without the data, a group, and a lookup that failed.
+    public var known: Bool
+    /// They are silenced now. Only meaningful when `known`.
+    public var silenced: Bool
+    /// When the silence ends, in milliseconds since the epoch; 0 when not silenced or no end is given.
+    public var untilMS: Int64
+
+    public init(known: Bool, silenced: Bool, untilMS: Int64 = 0) {
+        self.known = known
+        self.silenced = silenced
+        self.untilMS = untilMS
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case known
+        case silenced
+        case untilMS = "until_ms"
+    }
+}
+
 public struct RoomInfoResult: ProtocolType, Equatable {
     public static let protocolName = "RoomInfoResult"
     public static var fieldNames: [String] { CodingKeys.allCases.map(\.rawValue) }
@@ -5694,6 +5718,7 @@ public enum ProtocolMethods {
         "room.loadOlder": .userInitiatedMutation,
         "article.read": .userInitiatedMutation,
         "room.features": .readOnlyOrBackground,
+        "room.silenced": .readOnlyOrBackground,
         "room.markRead": .userInitiatedMutation,
         "thread.markRead": .userInitiatedMutation,
         "thread.unread": .readOnlyOrBackground,
@@ -5830,6 +5855,7 @@ public enum ProtocolMethods {
         "message.retry": (EventParams.self, Empty.self),
         "message.discard": (EventParams.self, Empty.self),
         "room.features": (RoomParams.self, ChatFeatures.self),
+        "room.silenced": (RoomParams.self, SilencedResult.self),
         "room.members": (MembersParams.self, MembersResult.self),
         "room.setDisappearing": (DisappearingParams.self, Empty.self),
         "message.edit": (EditParams.self, Sent.self),
@@ -5916,7 +5942,7 @@ public enum ProtocolMethods {
         LoginStartParams.self, LoginSubmitParams.self, LoginParams.self, LoginStep.self, LoginDisplay.self,
         LoginField.self, LoginCookies.self, LoginCookieField.self, LoginCookieSource.self, Changed.self,
         ProtocolMismatchData.self, InvalidParamsData.self,
-        RoomInfoParams.self, RoomLink.self, RoomInfoResult.self, RoomLocalOverrideParams.self, RoomExportParams.self,
+        RoomInfoParams.self, RoomLink.self, SilencedResult.self, RoomInfoResult.self, RoomLocalOverrideParams.self, RoomExportParams.self,
         RoomExportResult.self, ReportSpamParams.self, RoomTextParams.self, RoomAvatarParams.self,
         RoomInviteParams.self, RoomKickParams.self, RoomAdminParams.self, PeopleContactsParams.self,
         ContactCandidate.self, PeopleContactsResult.self, PeopleResolveParams.self, CreateGroupParams.self,

@@ -120,6 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether the person is looking at the open chat: marking it read and keeping its notifications quiet use it.
     let attention: Attention
     let windowOpener = MainWindowOpener()
+    /// The banner for a call that is ringing: the notification coordinator tells it, the main window shows it.
+    let incomingCalls = IncomingCallModel()
     /// Settings ▸ About ▸ Updates and Vitruvian Courier ▸ Check for Updates…: checks at launch and daily, and installs a newer
     /// release only once its checksum, signatures and notarization check out.
     let updates = UpdateModel(
@@ -442,7 +444,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The inbox's own object, which Settings changes: a copy would ignore the change until the next launch.
             preferences: inbox.preferences,
             clipboard: PasteboardClipboardSink(),
-            soundEffects: SoundEffectPlayer())
+            soundEffects: SoundEffectPlayer(),
+            incomingCalls: incomingCalls)
         notifier.coordinator = coordinator
         notifications = coordinator
         coordinator.start()

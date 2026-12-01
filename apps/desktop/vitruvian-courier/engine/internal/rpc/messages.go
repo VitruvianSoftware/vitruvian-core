@@ -235,6 +235,42 @@ func roomFeatures(ctx context.Context, d *Deps, raw json.RawMessage) (any, error
 	return d.toChatFeatures(ctx, *p.RoomID, f)
 }
 
+// roomSilenced says whether the other person of a one-to-one chat has their notifications silenced now (Slack's Do
+// Not Disturb; every other network, a group, and a chat whose network can't be asked answer known false).
+func roomSilenced(ctx context.Context, d *Deps, raw json.RawMessage) (any, error) {
+	var p struct {
+		RoomID *string `json:"room_id"`
+	}
+	if err := decode(raw, &p); err != nil {
+		return nil, err
+	}
+	if err := required("room_id", p.RoomID); err != nil {
+		return nil, err
+	}
+	if _, err := d.room(ctx, *p.RoomID); err != nil {
+		return nil, err
+	}
+	if d.Actions == nil {
+		return nil, errMissing
+	}
+	st, err := d.Actions.Silenced(ctx, *p.RoomID)
+	if err != nil {
+		return nil, err
+	}
+	out := silencedJSON{Known: st.Known, Silenced: st.Known && st.Silenced}
+	if out.Silenced && !st.Until.IsZero() {
+		out.UntilMS = st.Until.UnixMilli()
+	}
+	return out, nil
+}
+
+// silencedJSON is room.silenced's SilencedResult.
+type silencedJSON struct {
+	Known    bool  `json:"known"`
+	Silenced bool  `json:"silenced"`
+	UntilMS  int64 `json:"until_ms"`
+}
+
 // currentTimer is the chat's stored com.beeper.disappearing_timer state, the timer Send gives new messages; nil
 // when it has none, or one that is off.
 func (d *Deps) currentTimer(ctx context.Context, roomID string) (*disappearingTimerJSON, error) {

@@ -168,6 +168,8 @@ public final class NotificationCoordinator {
     private let scheduler: any NotificationTimerScheduling
     private let clipboard: (any ClipboardSink)?
     private let soundEffects: (any SoundEffectPlaying)?
+    /// Where a call that rings is told, for the banner at the top of the window; nil shows none.
+    private let incomingCalls: IncomingCallModel?
     private var seen = SeenEvents()
     /// Chats with a read waiting for its window, or in flight.
     private var scheduled: Set<String> = []
@@ -226,6 +228,7 @@ public final class NotificationCoordinator {
     ///   - sleep: waits `window`.
     ///   - clock: the time now; tests give one they move.
     ///   - defaults: where what was told about scheduled messages is kept; tests give a suite of their own.
+    ///   - incomingCalls: the banner for a call that is ringing; each new ringing call notice is shown there.
     public init(appModel: AppModel, delivery: any NotificationDelivering,
                 row: @escaping @MainActor (String) -> InboxRow?, isLooking: @escaping @MainActor () -> Bool,
                 isAwayFromLatest: @escaping @MainActor () -> Bool = { false },
@@ -239,8 +242,10 @@ public final class NotificationCoordinator {
                 clock: @escaping @Sendable () -> Date = { Date() }, defaults: UserDefaults = .standard,
                 scheduler: (any NotificationTimerScheduling)? = nil,
                 clipboard: (any ClipboardSink)? = nil,
-                soundEffects: (any SoundEffectPlaying)? = nil) {
+                soundEffects: (any SoundEffectPlaying)? = nil,
+                incomingCalls: IncomingCallModel? = nil) {
         self.appModel = appModel
+        self.incomingCalls = incomingCalls
         self.delivery = delivery
         self.preferences = preferences
         self.entitlement = entitlement
@@ -541,6 +546,18 @@ public final class NotificationCoordinator {
                 endTypingBurst(room.roomID)
             }
             guard !deleted.contains(event.eventID) else { continue }
+            // The same decision as a notification's, made once: a banner for a call follows it, so every setting and
+            // schedule the policy knows (notifications off, account off, mute, Low Priority, the chat in front...)
+            // holds for the banner too. A ringing call isn't a message to read, so the network's read position doesn't
+            // decide it.
+            let decision = NotificationPolicy.evaluate(
+                event: event,
+                room: room,
+                context: context,
+                preferences: notifPrefs,
+                accountKey: accountKey
+            )
+            incomingCalls?.observe(event, in: room, me: context.me, notifies: decision.shouldNotify)
             if let networkRead, Timeline.isIncomingMessage(event),
                (event.ts, event.seq) <= (networkRead.ts, networkRead.seq) { continue }
             playSoundEffectIfEligible(
@@ -551,13 +568,6 @@ public final class NotificationCoordinator {
                 accountKey: accountKey
             )
 
-            let decision = NotificationPolicy.evaluate(
-                event: event,
-                room: room,
-                context: context,
-                preferences: notifPrefs,
-                accountKey: accountKey
-            )
             guard decision.shouldNotify, let content = decision.content else { continue }
             if let otpCode = decision.otpCode, !context.isAppLocked, !isCurrentlyLocked {
                 latestOTPByRoom[room.roomID] = otpCode

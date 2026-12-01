@@ -811,6 +811,11 @@ struct ComposerView: View {
                     composer.text = "/location "
                 }
             }
+        case .contact:
+            toolKeyButton(
+                item, symbolName: "person.crop.circle", tooltip: String(localized: "Send Contact…"),
+                accessibilityTitle: String(localized: "Send Contact"), height: height, isFirst: isFirst
+            ) { ContactCardPicker.run(into: composer) }
         case .ai:
             ComposerToolKeyButton(
                 symbolName: "sparkles",

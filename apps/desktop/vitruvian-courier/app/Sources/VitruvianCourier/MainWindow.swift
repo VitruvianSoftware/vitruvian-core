@@ -69,6 +69,8 @@ struct MainWindow: View {
     @ObservedObject var commandBar: CommandBarModel
     @ObservedObject var appearance: AppearancePreferences
     var onOpenShortcutsSettings: () -> Void = {}
+    /// The banner for a call that is ringing, at the top of the window; nil shows none.
+    var incomingCalls: IncomingCallModel? = nil
     /// View ▸ Hide Sidebar and Show Sidebar: the chat list's column follows its `isSidebarVisible`.
     var menuCoordinator: AppMenuCoordinator? = nil
     @Environment(\.openWindow) private var openWindow
@@ -115,6 +117,12 @@ struct MainWindow: View {
             }
             .overlay {
                 CommandBarOverlayHost(model: commandBar)
+            }
+            .overlay(alignment: .top) {
+                if let incomingCalls, !lifecycle.isLocked {
+                    IncomingCallOverlay(calls: incomingCalls, isKeyWindow: controlActiveState == .key,
+                                        openChat: { inbox.select($0) })
+                }
             }
             .overlay {
                 ConfettiOverlayView(triggerCount: appearance.confettiTriggerCount)
