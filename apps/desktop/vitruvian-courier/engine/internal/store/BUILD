@@ -62,6 +62,7 @@ go_test(
         "callnotes_test.go",
         "chatstate_test.go",
         "deletes_test.go",
+        "e164_test.go",
         "events_test.go",
         "history_test.go",
         "inbox_test.go",

@@ -344,7 +344,10 @@ public final class NotificationCoordinator {
         guard let client = appModel.client else { return }
         let page: EventsPage? = try? await client.call(
             "room.events", RoomEventsParams(roomID: roomID, limit: Self.pageSize))
-        guard let page, client === appModel.client else { return }
+        guard var page, client === appModel.client else { return }
+        // The chat's own page leaves out a reply that stays in its thread, so those are read from their threads.
+        page.events = Self.newestFirst(page.events + (await threadReplies(in: roomID, client: client)))
+        guard client === appModel.client else { return }
         // The row is the inbox's when it has the chat. The engine's own row is read besides, for the position the
         // network last said I had read up to (`networkRead`) as it is now: a message at or before it was read elsewhere
         // (on the phone, or in a batch of history that came in already read) and is not news. A read made on this Mac
@@ -359,6 +362,28 @@ public final class NotificationCoordinator {
             guard client === appModel.client else { return }
         }
         announce(page.events, in: chat, networkRead: fresh?.networkRead)
+    }
+
+    /// The newest replies of the chat's threads with unread replies (`thread.unread`), each thread read on its own
+    /// (`room.events` with `thread`): what the chat's page doesn't carry. Only replies that stay in their thread are
+    /// taken: one also sent to the channel is on the chat's page already, and the same event is announced once.
+    private func threadReplies(in roomID: String, client: EngineClient) async -> [Event] {
+        guard !roomID.hasPrefix("merge:"),
+              let unread: UnreadThreadsResult = try? await client.call("thread.unread", RoomParams(roomID: roomID))
+        else { return [] }
+        var replies: [Event] = []
+        for thread in unread.threads {
+            let page: EventsPage? = try? await client.call(
+                "room.events", RoomEventsParams(roomID: roomID, thread: thread.rootID, limit: Self.pageSize))
+            replies += (page?.events ?? []).filter { Timeline.threadRoot(of: $0) != nil }
+        }
+        return replies
+    }
+
+    /// `events` newest first, each once.
+    private static func newestFirst(_ events: [Event]) -> [Event] {
+        var seen = Set<String>()
+        return events.filter { seen.insert($0.eventID).inserted }.sorted { ($0.ts, $0.seq) > ($1.ts, $1.seq) }
     }
 
     /// The chat's row, wherever it is (archived, hidden, in another space). Nil when the engine doesn't have it.

@@ -330,8 +330,10 @@ final class ChatsAndAccountsTests: XCTestCase {
                                                 logins: [Login(accountID: "me@example.com/1", remoteName: "me@example.com",
                                                                state: .connected, ownNumbers: numbers)])])
         }
-        XCTAssertEqual(gmessages(["(555) 010-0199"]).first?.identifier, "5550100199")
-        XCTAssertEqual(gmessages(["+1 555 010 0199", "(555) 010-0100"]).first?.identifier, "+15550100199", "the first SIM")
+        XCTAssertEqual(gmessages(["5550100199"]).first?.identifier, "5550100199", "no country code known: as the phone reads it")
+        XCTAssertEqual(gmessages(["+15550100199", "+442079460958"]).first?.identifier, "+15550100199", "the first SIM")
+        XCTAssertEqual(gmessages(["+15550100199", "+442079460958"]).first?.identifiers, ["+15550100199", "+442079460958"],
+                       "each SIM, in turn")
         XCTAssertTrue(gmessages([]).isEmpty, "the bridge named no number: nothing to offer, whatever the chats are called")
         XCTAssertTrue(gmessages(["123"]).isEmpty)
         XCTAssertEqual(SelfChat.chatKind(network: "signal"), "Note to Self")
@@ -470,17 +472,19 @@ final class ChatsAndAccountsTests: XCTestCase {
         XCTAssertTrue(CommandSet.messageYourself(h.inbox).isEmpty, "no number from the bridge: nothing offered")
 
         var withNumber = login("me@example.com/1", "me@example.com", "CONNECTED")
-        withNumber["own_numbers"] = ["(555) 010-0199"]
+        withNumber["own_numbers"] = ["+15550100199", "+442079460958"]
         h.script.accounts = [account("gmessages", "CONNECTED", logins: [withNumber])]
         h.server.notify(["kind": "bridge", "network": "gmessages"])
         try await waitUntil { !CommandSet.messageYourself(h.inbox).isEmpty }
         let command = try XCTUnwrap(CommandSet.messageYourself(h.inbox).first)
         XCTAssertEqual(command.title, "Message yourself on gmessages display")
 
-        h.script.resolvedRoomID = "!self"
+        // The first SIM's number gives no chat; the second's does.
+        h.script.resolvedRooms = ["+442079460958": "!self"]
         command.run()
-        try await waitUntil { h.count("people.resolve") == 1 }
-        XCTAssertEqual(h.server.receivedParams("people.resolve").first?["identifier"] as? String, "5550100199")
+        try await waitUntil { h.app.selectedRoomID == "!self" }
+        XCTAssertEqual(h.server.receivedParams("people.resolve").compactMap { $0["identifier"] as? String },
+                       ["+15550100199", "+442079460958"], "E.164, each SIM in turn")
         XCTAssertEqual(h.server.receivedParams("people.resolve").first?["network"] as? String, "gmessages")
     }
 

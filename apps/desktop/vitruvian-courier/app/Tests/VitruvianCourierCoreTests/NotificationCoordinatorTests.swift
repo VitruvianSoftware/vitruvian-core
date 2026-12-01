@@ -127,14 +127,30 @@ final class NotificationCoordinatorTests: XCTestCase {
         return store
     }
 
-    private func replyArrives(_ h: Harness, _ event: [String: Any]) {
+    /// A reply arrives in the thread rooted at `root`, as the engine delivers one: the chat's own page doesn't have it;
+    /// the thread does, and `thread.unread` says the thread has a new reply.
+    private func replyArrives(_ h: Harness, _ event: [String: Any], root: String = "$root", alsoInChat: Bool = false) {
         h.clock.advance(seconds: 5)
-        h.script.events["!a"] = [event]
+        h.script.threadEvents[root, default: []].insert(event, at: 0)
+        h.script.unreadThreads["!a"] = [["root_id": root, "unread": 1, "unread_mentions_me": false,
+                                         "first_unread_id": event["event_id"] as? String ?? ""]]
+        h.script.events["!a"] = alsoInChat ? [event] : []
         h.server.notify(["kind": "event", "room_id": "!a", "event_id": event["event_id"] as? String ?? ""])
     }
 
+    /// The stand-in is the engine's in what matters here: a thread reply is not on the chat's own page.
+    func testThreadRepliesAreNotOnTheChatsOwnPage() async throws {
+        let h = try await start()
+        h.script.events["!a"] = [threadMessage("$t1", root: "$root", ts: connectedMillis + 3000),
+                                 message("$m", ts: connectedMillis + 2000, text: "in the chat")]
+        let page: EventsPage = try await XCTUnwrap(h.app.client).call(
+            "room.events", RoomEventsParams(roomID: "!a", limit: 10))
+        XCTAssertEqual(page.events.map(\.eventID), ["$m"])
+        await finish(h)
+    }
+
     /// A thread the person started before follows were kept: nothing is stored for it, but its replies notify from the
-    /// first one, not from the next time the person writes in it.
+    /// first one, not from the next time the person writes in it. The reply reaches the app through its thread.
     func testAReplyInAThreadIStartedNotifiesWithNothingFollowedYet() async throws {
         let store = installFollows()
         let h = try await start()
@@ -142,6 +158,7 @@ final class NotificationCoordinatorTests: XCTestCase {
         replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
         try await waitUntil { h.delivery.delivered.count == 1 }
         XCTAssertEqual(h.delivery.delivered[0].threadRootID, "$root")
+        XCTAssertEqual(h.delivery.delivered[0].eventID, "$t1")
         XCTAssertTrue(store.isFollowing(root: "$root", in: "!a"), "found to be mine, so followed from here on")
         await finish(h)
     }
@@ -159,22 +176,62 @@ final class NotificationCoordinatorTests: XCTestCase {
         await finish(h)
     }
 
+    func testAReplyInAFollowedThreadNotifiesWithoutAnyLookingUp() async throws {
+        let store = installFollows()
+        store.follow(root: "$root", in: "!a")
+        let h = try await start()
+        replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
+        try await waitUntil { h.delivery.delivered.count == 1 }
+        await finish(h)
+    }
+
     func testAReplyInSomeoneElsesThreadIsQuietUnlessItMentionsMe() async throws {
         let store = installFollows()
         let h = try await start()
         h.script.threadEvents["$root"] = [message("$root", ts: connectedMillis - 5000, text: "not mine")]
         replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
-        try await settle(h)
+        try await waitUntil { h.server.receivedParams("thread.unread").count >= 1 }
+        try await waitUntil { h.coordinator.isQuietForTesting }
         XCTAssertTrue(h.delivery.delivered.isEmpty, "a thread that is not mine and not followed is quiet")
         XCTAssertFalse(store.isFollowing(root: "$root", in: "!a"))
         XCTAssertFalse(store.isUnknown(root: "$root", in: "!a"), "looked at once, so not looked at again")
-        let looked = h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count
-        XCTAssertEqual(looked, 1)
+        // The settle read (limit 50) happened once; later reads of the thread are the coordinator's own (limit 10).
+        let settles = { h.server.receivedParams("room.events").filter { $0["thread"] != nil && $0["limit"] as? Int == 50 }.count }
+        XCTAssertEqual(settles(), 1)
 
         replyArrives(h, threadMessage("$t2", root: "$root", ts: connectedMillis + 4000, mentionsMe: true))
         try await waitUntil { h.delivery.delivered.count == 1 }
-        XCTAssertEqual(h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count, looked,
-                       "the thread is not read again")
+        XCTAssertEqual(h.delivery.delivered[0].eventID, "$t2")
+        XCTAssertEqual(settles(), 1, "the thread is not looked at again")
+        await finish(h)
+    }
+
+    func testAReplyInAMutedChatsThreadStaysQuiet() async throws {
+        let store = installFollows()
+        store.follow(root: "$root", in: "!a")
+        let h = try await start()
+        h.window.rows["!a"] = inboxRow("!a", name: "Chat A", muted: true)
+        replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
+        try await waitUntil { h.server.receivedParams("thread.unread").count >= 1 }
+        try await waitUntil { h.coordinator.isQuietForTesting }
+        XCTAssertTrue(h.delivery.delivered.isEmpty)
+        await finish(h)
+    }
+
+    /// A reply sent to the channel and to its thread is on the chat's page and in the thread: one notification.
+    func testAReplyAlsoSentToTheChannelNotifiesOnce() async throws {
+        let store = installFollows()
+        store.follow(root: "$root", in: "!a")
+        let h = try await start()
+        var both = threadMessage("$t1", root: "$root", ts: connectedMillis + 3000)
+        var content = both["content"] as? [String: Any] ?? [:]
+        content["com.beeper.broadcast_outside_thread"] = true
+        both["content"] = content
+        replyArrives(h, both, alsoInChat: true)
+        try await waitUntil { h.delivery.delivered.count == 1 }
+        h.server.notify(["kind": "event", "room_id": "!a", "event_id": "$t1"])
+        try await settle(h, fetches: 2)
+        XCTAssertEqual(h.delivery.delivered.count, 1)
         await finish(h)
     }
 
@@ -1826,6 +1883,21 @@ final class NotificationScript: @unchecked Sendable {
     private var _scheduled: [String: [[String: Any]]] = [:]
     private var _threadEvents: [String: [[String: Any]]] = [:]
 
+    private var _unreadThreads: [String: [[String: Any]]] = [:]
+
+    /// thread.unread's answer, by chat.
+    var unreadThreads: [String: [[String: Any]]] {
+        get { lock.withLock { _unreadThreads } }
+        set { lock.withLock { _unreadThreads = newValue } }
+    }
+
+    /// A reply in a thread that wasn't also sent to the channel (what the engine's main timeline leaves out).
+    static func staysInThread(_ event: [String: Any]) -> Bool {
+        let content = event["content"] as? [String: Any]
+        let link = content?["m.relates_to"] as? [String: Any]
+        return link?["rel_type"] as? String == "m.thread" && content?["com.beeper.broadcast_outside_thread"] as? Bool != true
+    }
+
     /// What room.events answers for a thread, by its root (the replies and the root itself).
     var threadEvents: [String: [[String: Any]]] {
         get { lock.withLock { _threadEvents } }
@@ -1874,7 +1946,12 @@ final class NotificationScript: @unchecked Sendable {
             if let root = params?["thread"] as? String {
                 return .result(["events": threadEvents[root] ?? [], "before": NSNull(), "after": NSNull()])
             }
-            return .result(["events": events[room] ?? [], "before": NSNull(), "after": NSNull()])
+            // As the engine's: the chat's own page has no reply that stays in its thread.
+            let main = (events[room] ?? []).filter { !Self.staysInThread($0) }
+            return .result(["events": main, "before": NSNull(), "after": NSNull()])
+        case "thread.unread":
+            let room = params?["room_id"] as? String ?? ""
+            return .result(["threads": unreadThreads[room] ?? []])
         case "message.send":
             return failSend ? .error(code: -32000, message: "example failure") : .result(["event_id": "$sent"])
         case "scheduled.list":

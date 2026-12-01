@@ -28,14 +28,20 @@ public enum SelfChat {
             guard login.remoteName.hasPrefix("+"), digits.count >= 7 else { return nil }
             return "+" + digits
         case "gmessages":
-            // The phone's own number, "(555) 010-0199" as the bridge writes it, as digits (and a leading + when it has
-            // one): the way the bridge takes any number, and Google answers with the thread it has for it.
-            guard let number = login.ownNumbers.first else { return nil }
+            return identifiers(network: network, login: login).first
+        default:
+            return nil
+        }
+    }
+
+    /// Everything to try, in turn, to reach the account's own chat: one identifier, except for Google Messages, which
+    /// has one per SIM (`Login.ownNumbers`, in international form where the engine knows the country code).
+    public static func identifiers(network: String, login: Login) -> [String] {
+        guard network == "gmessages" else { return identifier(network: network, login: login).map { [$0] } ?? [] }
+        return login.ownNumbers.compactMap { number in
             let digits = number.filter(\.isNumber)
             guard digits.count >= 7 else { return nil }
             return (number.trimmingCharacters(in: .whitespaces).hasPrefix("+") ? "+" : "") + digits
-        default:
-            return nil
         }
     }
 
@@ -58,6 +64,8 @@ public enum SelfChat {
         public let accountID: String
         public let remoteName: String
         public let identifier: String
+        /// Every identifier to try, in turn (`identifier` first).
+        public let identifiers: [String]
         /// More than one connected account is on this network, so the account is named in the command.
         public let needsAccountName: Bool
 
@@ -70,9 +78,10 @@ public enum SelfChat {
         for account in accounts where networks.contains(account.network) {
             let connected = account.logins.filter { $0.state == .connected }
             for login in connected {
-                guard let identifier = identifier(network: account.network, login: login) else { continue }
+                let identifiers = identifiers(network: account.network, login: login)
+                guard let identifier = identifiers.first else { continue }
                 out.append(Target(network: account.network, displayName: account.displayName, accountID: login.accountID,
-                                  remoteName: login.remoteName, identifier: identifier,
+                                  remoteName: login.remoteName, identifier: identifier, identifiers: identifiers,
                                   needsAccountName: connected.count > 1))
             }
         }

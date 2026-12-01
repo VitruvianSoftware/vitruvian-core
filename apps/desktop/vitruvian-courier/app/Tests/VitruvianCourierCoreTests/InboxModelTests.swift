@@ -2081,6 +2081,13 @@ final class InboxScript: @unchecked Sendable {
         set { lock.withLock { _failRoomLookups = newValue } }
     }
 
+    private var _resolvedRooms: [String: String] = [:]
+    /// The room people.resolve answers with for one identifier (else `resolvedRoomID`).
+    var resolvedRooms: [String: String] {
+        get { lock.withLock { _resolvedRooms } }
+        set { lock.withLock { _resolvedRooms = newValue } }
+    }
+
     private var _resolvedRoomID: String?
     /// The room people.resolve answers with.
     var resolvedRoomID: String? {
@@ -2253,7 +2260,8 @@ final class InboxScript: @unchecked Sendable {
             return .result([
                 "user_id": "@me:courier.local", "name": "Me", "avatar_path": "",
                 "network": params?["network"] as? String ?? "", "account_id": params?["account_id"] as? String ?? "",
-                "identifiers": [String](), "room_id": resolvedRoomID.map { $0 as Any } ?? NSNull(),
+                "identifiers": [String](),
+                "room_id": (resolvedRooms[params?["identifier"] as? String ?? ""] ?? resolvedRoomID).map { $0 as Any } ?? NSNull(),
             ])
         default: return .result([String: Any]())
         }

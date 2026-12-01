@@ -212,6 +212,32 @@ final class ThreadFollowTests: XCTestCase {
         XCTAssertEqual(looked, 1, "and not read again by the next read of the chat's threads")
     }
 
+    /// A thread that couldn't be found out about (the engine didn't answer) is not asked about again for an hour, so
+    /// the replies that come don't each cost a read.
+    func testAThreadThatCouldNotBeSettledIsNotAskedAboutAgainForAnHour() async throws {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+        let store = ThreadFollowStore(defaults: defaults.defaults, now: { now })
+        let h = try await startConversation(
+            ["!a": [threadRoot(id: "$q", room: "!a", at: 1, replies: 1, unread: 1)]],
+            features: ["!a": featuresJSON(replyIsThread: true)],
+            rows: ["!a": chatRow("!a", name: "Team", network: "slack", direct: false)])
+        harnesses.append(h)
+        h.script.overrides["room.events"] = .error(code: -32000, message: "example failure")
+        let client = try XCTUnwrap(h.app.client)
+        func reads() -> Int { h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count }
+
+        for _ in 0 ..< 5 { await store.settle(root: "$q", in: "!a", client: client) }
+        XCTAssertEqual(reads(), 1, "five replies, one attempt")
+        XCTAssertTrue(store.isUnknown(root: "$q", in: "!a"), "still not known")
+
+        now = now.addingTimeInterval(ThreadFollowStore.retryDelay - 1)
+        await store.settle(root: "$q", in: "!a", client: client)
+        XCTAssertEqual(reads(), 1)
+        now = now.addingTimeInterval(2)
+        await store.settle(root: "$q", in: "!a", client: client)
+        XCTAssertEqual(reads(), 2, "an hour later it is tried again")
+    }
+
     func testTheNewRepliesLineListsFollowedThreadsAndThoseThatMentionMe() async throws {
         let h = try await startChat()
         try await waitUntil { h.conversation.unreadThreadsBanner != nil }

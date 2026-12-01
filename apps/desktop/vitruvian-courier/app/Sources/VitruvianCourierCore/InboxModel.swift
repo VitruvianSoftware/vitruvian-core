@@ -2119,24 +2119,28 @@ public final class InboxModel: ObservableObject {
     /// Self, Saved Messages…), the way any chat is started from an ID: `people.resolve` with the account's own.
     public func messageYourself(_ target: SelfChat.Target) async {
         guard !isLocked, let client = appModel.client else { return }
-        do {
-            let contact: ContactCandidate = try await client.call(
-                "people.resolve",
-                PeopleResolveParams(network: target.network, accountID: target.accountID,
-                                    identifier: target.identifier, startChat: true)
-            )
-            guard client === appModel.client else { return }
-            guard let roomID = contact.roomID, !roomID.isEmpty else {
-                showToast(String(localized: "Couldn’t open your chat with yourself on \(target.displayName)."))
-                return
+        let failure = String(localized: "Couldn’t open your chat with yourself on \(target.displayName).")
+        var lastError: Error?
+        // One identifier, or for Google Messages one per SIM: each in turn, until one gives a chat.
+        for identifier in target.identifiers {
+            do {
+                let contact: ContactCandidate = try await client.call(
+                    "people.resolve",
+                    PeopleResolveParams(network: target.network, accountID: target.accountID,
+                                        identifier: identifier, startChat: true)
+                )
+                guard client === appModel.client else { return }
+                if let roomID = contact.roomID, !roomID.isEmpty {
+                    requestRead(waiting: false)
+                    select(roomID)
+                    return
+                }
+            } catch {
+                lastError = error
             }
-            requestRead(waiting: false)
-            select(roomID)
-        } catch {
-            showToast(EngineErrorText.text(
-                for: error, network: target.network,
-                fallback: String(localized: "Couldn’t open your chat with yourself on \(target.displayName).")))
         }
+        guard client === appModel.client else { return }
+        showToast(lastError.map { EngineErrorText.text(for: $0, network: target.network, fallback: failure) } ?? failure)
     }
 
     /// Resolves `action.query` on `action.network` / `action.accountID` via `people.resolve(startChat: true)`.

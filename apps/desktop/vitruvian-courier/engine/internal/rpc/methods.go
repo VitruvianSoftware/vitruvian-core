@@ -454,8 +454,40 @@ type loginJSON struct {
 	Error          string `json:"error"`
 	CanCreateGroup bool   `json:"can_create_group"`
 	CanLookupEmail bool   `json:"can_lookup_email"`
-	// OwnNumbers are the phone numbers the account is known to have (Google Messages: its SIMs'), [] for any other.
+	// OwnNumbers are the phone numbers the account is known to have (Google Messages: its SIMs'), in international
+	// form where that is known, [] for any other.
 	OwnNumbers []string `json:"own_numbers"`
+}
+
+// ownNumbers are the account's phone numbers in international form (+ country code and number) where that is known:
+// a number the bridge writes with its "+" is that; one without is given its country code from a number of that network
+// with the same ending (the account's own chat has it), and is left as the bridge wrote it, digits only, when none is
+// known (the phone reads it in its own region).
+func (d *Deps) ownNumbers(ctx context.Context, network string, st bridgeState) []string {
+	out := []string{}
+	for _, raw := range st.ownNumbers() {
+		digits := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, raw)
+		if digits == "" {
+			continue
+		}
+		number := digits
+		if strings.HasPrefix(strings.TrimSpace(raw), "+") {
+			number = "+" + digits
+		} else if d.Store != nil {
+			if e164, ok, err := d.Store.KnownE164(ctx, network, digits); err == nil && ok {
+				number = e164
+			}
+		}
+		if !slices.Contains(out, number) {
+			out = append(out, number)
+		}
+	}
+	return out
 }
 
 // bridgeState is the part of a bridge state (status.BridgeState) the protocol shows.
@@ -549,7 +581,7 @@ func (d *Deps) buildAccounts(ctx context.Context) ([]account, error) {
 				Error:          st.errorText(),
 				CanCreateGroup: canGroup,
 				CanLookupEmail: canEmail,
-				OwnNumbers:     st.ownNumbers(),
+				OwnNumbers:     d.ownNumbers(ctx, n.Name, st),
 			})
 		}
 		if len(a.Logins) > 0 {

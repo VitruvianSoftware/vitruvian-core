@@ -1201,7 +1201,22 @@ func TestAccountsSayStarting(t *testing.T) {
 			`"info":{"sims":[{"phone_number":"(555) 010-0199"},{"phone_number":" "},{"phone_number":"(555) 010-0199"}]}}`,
 		login.ID, time.Now().Unix(),
 	))))
-	require.Equal(t, []string{"(555) 010-0199"}, ownNumbers())
+	require.Equal(t, []string{"5550100199"}, ownNumbers(), "no country code known: digits, as the phone reads them")
+
+	// The number of the account's own thread, which carries the country code, gives the SIM its code.
+	require.NoError(t, s.UpsertProfile(ctx, store.Profile{
+		UserID: "@fake_self:courier.local", DisplayName: "Me",
+		Identifiers: []string{"tel:+15550100199"},
+	}))
+	require.Equal(t, []string{"+15550100199"}, ownNumbers())
+
+	// Several SIMs: each, in the phone's order; one written with its + is taken as it is.
+	require.NoError(t, s.SetLoginState(ctx, "fake", string(login.ID), json.RawMessage(fmt.Sprintf(
+		`{"state_event":"CONNECTED","remote_id":%q,"timestamp":%d,`+
+			`"info":{"sims":[{"phone_number":"+44 20 7946 0958"},{"phone_number":"(555) 010-0199"}]}}`,
+		login.ID, time.Now().Unix(),
+	))))
+	require.Equal(t, []string{"+442079460958", "+15550100199"}, ownNumbers())
 }
 
 // The bridge's own state (login ID "") is the account's only while no login has spoken since it: it is UNCONFIGURED

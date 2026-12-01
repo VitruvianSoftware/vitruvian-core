@@ -45,9 +45,16 @@ public final class ThreadFollowStore: ObservableObject {
 
     @Published private var saved: Saved
     private let defaults: UserDefaults
+    private let now: () -> Date
+    /// Threads `settle` couldn't find out about (the engine didn't answer, or the thread is too long to read through),
+    /// by chat and root, and when to try again.
+    private var retryAt: [String: Date] = [:]
+    /// How long after a failed attempt a thread is looked at again.
+    public static let retryDelay: TimeInterval = 3600
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
+        self.now = now
         if let data = defaults.data(forKey: Self.defaultsKey), let decoded = try? JSONDecoder().decode(Saved.self, from: data) {
             saved = decoded
         } else {
@@ -173,6 +180,11 @@ extension ThreadFollowStore {
     /// leaves one the engine couldn't be asked about unknown, to be asked again.
     public func settle(root rootID: String, in roomID: String, client: EngineClient) async {
         guard isUnknown(root: rootID, in: roomID) else { return }
+        // One that couldn't be found out is not tried again for an hour, so a thread with many replies, or an engine
+        // that isn't answering, doesn't cost up to ten reads for each reply that comes.
+        let key = roomID + "\t" + rootID
+        if let retry = retryAt[key], retry > now() { return }
+        retryAt[key] = now().addingTimeInterval(Self.retryDelay)
         var cursor: Cursor?
         for _ in 0 ..< Self.participationPages {
             let page: EventsPage
@@ -183,11 +195,13 @@ extension ThreadFollowStore {
                 return
             }
             if Self.isMine(page.events) {
+                retryAt[key] = nil
                 autoFollow(root: rootID, in: roomID)
                 return
             }
             guard let next = page.before, next != cursor else {
                 // The oldest page, which ends with the root: nobody of mine is in it.
+                retryAt[key] = nil
                 markChecked(root: rootID, in: roomID)
                 return
             }
