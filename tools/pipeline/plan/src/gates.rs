@@ -140,12 +140,40 @@ fn is_inert_tool(f: &str) -> bool {
     rest == "repin" || INERT_TOOLS.iter().any(|d| rest.starts_with(d))
 }
 
+/// A toolchain kept in a package of its own, so a change to it reaches only
+/// the packages that use its rules instead of every unit. A toolchain in the
+/// shared `tools/toolchains` package is not one: it may reach anything.
+struct ScopedToolchain {
+    /// What the sweep reason calls it.
+    name: &'static str,
+    /// Its package, with a trailing slash.
+    dir: &'static str,
+    /// The repository its rules load from. A BUILD file that loads from it
+    /// compiles with this toolchain.
+    rules: &'static str,
+}
+
+/// Registered in MODULE.bazel (`register_toolchains`) one package each.
+const SCOPED_TOOLCHAINS: &[ScopedToolchain] = &[ScopedToolchain {
+    name: "Kotlin",
+    dir: "tools/toolchains/kotlin/",
+    rules: "@rules_kotlin//",
+}];
+
+fn scoped_toolchain(f: &str) -> Option<&'static ScopedToolchain> {
+    SCOPED_TOOLCHAINS.iter().find(|t| f.starts_with(t.dir))
+}
+
 /// Whether any file touches root toolchains or global build configs, and
 /// why.
 pub fn check_global_impact(files: &[String]) -> (bool, String) {
     for f in files {
         if GLOBAL_FILES.contains(&f.as_str()) {
             return (true, format!("root build/toolchain config changed: {f}"));
+        }
+        if scoped_toolchain(f).is_some() {
+            // Its users are found by scoped_toolchain_packages.
+            continue;
         }
         if f.starts_with("tools/") && !is_inert_tool(f) {
             return (true, format!("core toolchain directory changed: {f}"));
@@ -350,4 +378,128 @@ pub fn resolve_packages(repo_root: &str, files: &[String]) -> Vec<String> {
         }
     }
     set.into_iter().collect()
+}
+
+/// The packages a change to a scoped toolchain reaches: every package whose
+/// BUILD file loads the toolchain's rules, sorted. Err is the reason to run
+/// everything instead: no package loads them (the scan must not conclude
+/// "nothing"), a `.bzl` file wraps them (its users cannot be told apart), or
+/// a file could not be read.
+pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Vec<String>, String> {
+    let mut out = BTreeSet::new();
+    let mut seen: Vec<&str> = Vec::new();
+    for f in files {
+        let Some(t) = scoped_toolchain(f) else {
+            continue;
+        };
+        if seen.contains(&t.name) {
+            continue;
+        }
+        seen.push(t.name);
+        let mut scan = RulesScan {
+            root: repo_root.to_string(),
+            toolchain_dir: t.dir.trim_end_matches('/').to_string(),
+            rules: t.rules,
+            packages: BTreeSet::new(),
+            wrappers: Vec::new(),
+            errs: Vec::new(),
+        };
+        scan.walk(repo_root, "", true);
+        let why = |what: String| format!("{} toolchain changed ({f}) and {what}", t.name);
+        if let Some(e) = scan.errs.first() {
+            return Err(why(format!("{e}, so its users cannot be listed")));
+        }
+        if let Some(w) = scan.wrappers.first() {
+            return Err(why(format!(
+                "{w} wraps {}, so its users cannot be told apart",
+                t.rules
+            )));
+        }
+        if scan.packages.is_empty() {
+            return Err(why(format!("no package loads {}", t.rules)));
+        }
+        out.extend(scan.packages);
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// One walk of the repository for the files that load a toolchain's rules,
+/// skipping what unitfile::discover skips.
+struct RulesScan {
+    root: String,
+    toolchain_dir: String,
+    rules: &'static str,
+    packages: BTreeSet<String>,
+    wrappers: Vec<String>,
+    errs: Vec<String>,
+}
+
+impl RulesScan {
+    fn walk(&mut self, p: &str, rel: &str, is_dir: bool) {
+        let name = path::base(p);
+        if !is_dir {
+            self.visit(p, rel, &name);
+            return;
+        }
+        if name == ".git" || name == "node_modules" || name == ".claude" {
+            return;
+        }
+        // Bazel's output links at the top of the workspace.
+        if name.starts_with("bazel-") && !rel.contains('/') && !rel.is_empty() {
+            return;
+        }
+        if rel == self.toolchain_dir {
+            return;
+        }
+        let rd = match fs::read_dir(p) {
+            Ok(rd) => rd,
+            Err(e) => {
+                self.errs.push(format!(
+                    "cannot read {}: {e}",
+                    if rel.is_empty() { "." } else { rel }
+                ));
+                return;
+            }
+        };
+        let mut names: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        for n in names {
+            let child = path::join(&[p, &n]);
+            let child_rel = if rel.is_empty() {
+                n.clone()
+            } else {
+                format!("{rel}/{n}")
+            };
+            if let Ok(m) = fs::symlink_metadata(&child) {
+                self.walk(&child, &child_rel, m.is_dir());
+            }
+        }
+    }
+
+    fn visit(&mut self, p: &str, rel: &str, name: &str) {
+        let is_build = name == "BUILD" || name == "BUILD.bazel";
+        if !is_build && !name.ends_with(".bzl") {
+            return;
+        }
+        let content = match fs::read_to_string(p) {
+            Ok(c) => c,
+            Err(e) => {
+                self.errs.push(format!("cannot read {rel}: {e}"));
+                return;
+            }
+        };
+        if !content.contains(self.rules) {
+            return;
+        }
+        if !is_build {
+            self.wrappers.push(rel.to_string());
+            return;
+        }
+        let dir = path::dir(rel);
+        let pkg = if dir == "." { "" } else { dir.as_str() };
+        self.packages.insert(format!("//{pkg}:all"));
+    }
 }
