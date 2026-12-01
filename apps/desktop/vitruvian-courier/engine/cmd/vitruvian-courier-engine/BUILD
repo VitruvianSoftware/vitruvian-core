@@ -61,6 +61,9 @@ go_binary(
 
 go_test(
     name = "vitruvian-courier-engine_test",
+    # Large (15 min): under the race lane on a busy runner the backfill test alone has run past 3 minutes while
+    # still making steady progress; it fails on a stall, not on time, and needs room to finish.
+    size = "large",
     srcs = [
         "main_test.go",
         "mcpstdio_test.go",
