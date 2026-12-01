@@ -1073,20 +1073,83 @@ maven.install(
         "androidx.compose.ui:ui-text",
         "androidx.compose.ui:ui-tooling-preview",
         "androidx.compose.ui:ui-unit",
-        # Outside the Compose BOM, so pinned explicitly and chosen to agree
-        # with Compose 1.7.5's own transitive requirements.
-        "androidx.activity:activity-compose:1.9.3",
-        "androidx.annotation:annotation:1.9.1",
-        "androidx.emoji2:emoji2:1.3.0",
-        "androidx.lifecycle:lifecycle-common:2.8.7",
-        "androidx.lifecycle:lifecycle-runtime:2.8.7",
+        # Outside the Compose BOM, so pinned explicitly at the latest stable
+        # release, and chosen to agree with Compose 1.13's own transitive
+        # requirements (Compose 1.13 asks for lifecycle 2.10 at minimum).
+        "androidx.activity:activity-compose:1.13.0",
+        "androidx.annotation:annotation:1.11.0",
+        "androidx.emoji2:emoji2:1.7.0",
+        "androidx.lifecycle:lifecycle-common:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime:2.11.1",
+        # Not used directly. The graph pulls in several incompatible hard pins
+        # on these (activity-compose 1.13 wants activity [1.13.0] while
+        # compose-ui-android reaches activity-ktx 1.7.0 and so activity
+        # [1.7.0]; lifecycle-runtime-compose-android 2.10.0 hard-pins
+        # lifecycle-runtime-android [2.10.0] against lifecycle-runtime 2.11.1;
+        # navigationevent-android is wanted at 1.0.0 and 1.1.0; savedstate at
+        # [1.3.1] and [1.5.0]; arch core at 2.1.0 and 2.2.0). Naming each one
+        # at its latest stable release lets version_conflict_policy = "pinned"
+        # settle them, and keeps each androidx family on a single version.
+        "androidx.activity:activity:1.13.0",
+        "androidx.activity:activity-ktx:1.13.0",
+        "androidx.arch.core:core-common:2.2.0",
+        "androidx.arch.core:core-runtime:2.2.0",
+        "androidx.lifecycle:lifecycle-runtime-android:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-compose:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-compose-android:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-ktx:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.11.1",
+        "androidx.navigationevent:navigationevent:1.2.0",
+        "androidx.navigationevent:navigationevent-android:1.2.0",
+        "androidx.navigationevent:navigationevent-compose:1.2.0",
+        "androidx.navigationevent:navigationevent-compose-android:1.2.0",
+        "androidx.savedstate:savedstate:1.5.0",
+        "androidx.savedstate:savedstate-ktx:1.5.0",
+        # Also not used directly: older transitive pulls (profileinstaller,
+        # emoji2, Sentry and ML Kit reach these) that left each family split
+        # across versions, e.g. lifecycle-process 2.4.1 beside lifecycle
+        # 2.11.1 and core-ktx behind core. Pinned at the latest stable so
+        # every androidx family resolves to one version.
+        "androidx.annotation:annotation-experimental:1.6.0",
+        "androidx.core:core:1.19.1",
+        "androidx.core:core-ktx:1.19.1",
+        "androidx.emoji2:emoji2-views-helper:1.7.0",
+        "androidx.graphics:graphics-shapes:1.1.0",
+        "androidx.lifecycle:lifecycle-common-java8:2.11.1",
+        "androidx.lifecycle:lifecycle-livedata:2.11.1",
+        "androidx.lifecycle:lifecycle-process:2.11.1",
+        # The rest of the androidx graph, reached only transitively (Sentry,
+        # ML Kit, emoji2, profileinstaller and Compose itself pull these),
+        # named so that it too is on its latest stable release rather than
+        # whatever floor an older dependency happened to ask for (fragment
+        # was 1.3.6, appcompat 1.6.1).
+        "androidx.appcompat:appcompat:1.8.0",
+        "androidx.appcompat:appcompat-resources:1.8.0",
+        "androidx.autofill:autofill:1.3.0",
+        "androidx.concurrent:concurrent-futures:1.3.0",
+        "androidx.customview:customview:1.2.0",
+        "androidx.customview:customview-poolingcontainer:1.1.0",
+        "androidx.drawerlayout:drawerlayout:1.2.0",
+        "androidx.fragment:fragment:1.9.1",
+        "androidx.loader:loader:1.2.0",
+        "androidx.profileinstaller:profileinstaller:1.4.1",
+        "androidx.startup:startup-runtime:1.2.0",
+        "androidx.tracing:tracing:2.0.5",
+        "androidx.vectordrawable:vectordrawable:1.2.0",
+        "androidx.vectordrawable:vectordrawable-animated:1.2.0",
+        "androidx.versionedparcelable:versionedparcelable:1.2.1",
+        "androidx.viewpager:viewpager:1.1.0",
         # Not used directly. androidx.collection sits outside the Compose BOM,
-        # and the graph pulls in three incompatible opinions about it
-        # (activity wants 1.0.0, an older collection-ktx hard-pins [1.2.0],
-        # compose runtime-android wants collection-jvm 1.4.4). Pinning the
-        # pair at 1.4.4 -- what Compose 1.7.5 actually asks for -- settles it.
-        "androidx.collection:collection:1.4.4",
-        "androidx.collection:collection-ktx:1.4.4",
+        # and the graph pulls in incompatible opinions about it (activity
+        # wants 1.0.0, an older collection-ktx hard-pins [1.2.0], collection
+        # 1.4.4 hard-pins collection-jvm [1.4.4], compose runtime-android
+        # wants collection-jvm 1.6.0). Pinning the pair at the latest stable
+        # release, 1.7.0, settles it; it is a superset of the 1.6.0 Compose
+        # 1.13.0 asks for and needs only kotlin-stdlib 2.1.20.
+        "androidx.collection:collection:1.7.0",
+        "androidx.collection:collection-ktx:1.7.0",
         # Not used directly, and it must be stated or the app crashes on
         # launch. activity, compose-ui and lifecycle-runtime each pull
         # androidx.profileinstaller, which pulls androidx.concurrent:
@@ -1103,9 +1166,9 @@ maven.install(
         # roughly 3 MB for one interface.
         "com.google.guava:listenablefuture:1.0",
         # Foldables: WindowInfoTracker/FoldingFeature and WindowSizeClass.
-        "androidx.window:window:1.3.0",
-        "androidx.window:window-core:1.3.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0",
+        "androidx.window:window:1.5.1",
+        "androidx.window:window-core:1.5.1",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
         # Sentry SDK for mobile and desktop Kotlin apps
         "io.sentry:sentry:8.64.0",
         "io.sentry:sentry-android-core:8.64.0",
@@ -1127,9 +1190,8 @@ maven.install(
         "org.jetbrains.kotlin:kotlin-stdlib:2.4.21",
         "org.jetbrains.kotlin:kotlin-stdlib-common:2.4.21",
     ],
-    # 2024.11.00 is the BOM for Compose 1.7.5.
-    # BOM upgrade tracked separately.
-    boms = ["androidx.compose:compose-bom:2024.11.00"],
+    # 2026.11.01 is the BOM for Compose 1.13.x.
+    boms = ["androidx.compose:compose-bom:2026.11.01"],
     lock_file = "//:maven_install.json",
     repositories = [
         "https://maven.google.com",
@@ -1449,4 +1511,7 @@ oci.pull(
 )
 use_repo(oci, "nodejs_base", "nodejs_base_linux_amd64", "nodejs_base_linux_arm64_v8")
 
-register_toolchains("//tools/toolchains:all")
+register_toolchains(
+    "//tools/toolchains:all",
+    "//tools/toolchains/kotlin:all",
+)
