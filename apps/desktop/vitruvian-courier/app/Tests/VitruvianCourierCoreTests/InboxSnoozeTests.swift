@@ -318,6 +318,68 @@ final class InboxSnoozeTests: XCTestCase {
         XCTAssertEqual(ReminderDismissal.question(count: reminders?.count), "Dismiss 3 reminders?")
     }
 
+    /// The count, the toast and Undo are the engine's Reminders space, whatever the inbox is showing: with a filter on,
+    /// or in the inbox with the Reminders filter, or with an archived chat that has a reminder (reminder.clearAll
+    /// clears that one too).
+    func testDismissAllCountsEveryReminderWhateverTheViewFilters() async throws {
+        let h = try await start(rooms: [withReminder("!a", ts: 300), room("!b", ts: 200, unread: 1), withReminder("!c", ts: 100)])
+        // Unread, and a reminder: only !a would show with the Unread filter on.
+        var unread = withReminder("!a", ts: 300)
+        unread["unread"] = 1
+        h.script.rooms = [unread, room("!b", ts: 200, unread: 1), withReminder("!c", ts: 100)]
+        h.script.archivedRooms = [withReminder("!d", ts: 10)]
+
+        func ids() async throws -> [String] {
+            let found = await h.inbox.chatsWithReminders()
+            return try XCTUnwrap(found).map(\.roomID).sorted()
+        }
+        // The Reminders space with the Unread filter.
+        h.inbox.query = InboxQuery(space: "reminders", filters: [.unread])
+        var listed = try await ids()
+        XCTAssertEqual(listed, ["!a", "!c", "!d"], "Reminders space + Unread filter")
+        // The inbox with the Reminders filter (which leaves out the archived chat).
+        h.inbox.query = InboxQuery(space: "inbox", filters: [.reminders])
+        listed = try await ids()
+        XCTAssertEqual(listed, ["!a", "!c", "!d"], "inbox + Reminders filter")
+        // The Reminders space sorted another way.
+        h.inbox.query = InboxQuery(space: "reminders", filters: [], sort: .oldest)
+        listed = try await ids()
+        XCTAssertEqual(listed, ["!a", "!c", "!d"])
+        // The request itself: the Reminders space, no filters, no sort.
+        let before = h.server.receivedParams("inbox.list").count
+        _ = await h.inbox.chatsWithReminders()
+        let asked = try XCTUnwrap(h.server.receivedParams("inbox.list").dropFirst(before).last)
+        XCTAssertEqual(asked["space"] as? String, "reminders")
+        XCTAssertNil(asked["filters"])
+        XCTAssertNil(asked["sort"])
+
+        let reminders = await h.inbox.chatsWithReminders()
+        let count = await h.inbox.dismissAllReminders(known: try XCTUnwrap(reminders))
+        XCTAssertEqual(count, 3, "the toast's count is what reminder.clearAll cleared")
+        await h.inbox.undo()
+        let restored = h.server.receivedParams("reminder.set").flatMap { $0["room_ids"] as? [String] ?? [] }.sorted()
+        XCTAssertEqual(restored, ["!a", "!c", "!d"], "Undo puts back all three, the archived chat's too")
+    }
+
+    /// One rule for the view and the count: the Reminders view lists a snoozed chat that has a reminder (marked), so
+    /// it is in the count and in Undo. Every other list still leaves snoozed chats out.
+    func testTheRemindersViewShowsSnoozedChatsSoTheCountAndTheViewAgree() async throws {
+        let h = try await start(rooms: [withReminder("!a", ts: 300), withReminder("!b", ts: 200), room("!c", ts: 100)])
+        await h.inbox.snooze(until: Date().addingTimeInterval(3600), ids: ["!b"])
+        XCTAssertEqual(h.inbox.rows.map(\.roomID), ["!a", "!c"], "the inbox leaves it out")
+
+        h.inbox.query = InboxQuery(space: "reminders")
+        try await waitUntil { h.inbox.rows.map(\.roomID) == ["!a", "!b"] }
+        XCTAssertNotNil(h.inbox.snoozeHint(for: try XCTUnwrap(h.inbox.rows.last)), "marked as snoozed")
+        let reminders = await h.inbox.chatsWithReminders()
+        let found = try XCTUnwrap(reminders)
+        XCTAssertEqual(found.map(\.roomID), h.inbox.rows.map(\.roomID), "the count is the view's own list")
+        let count = await h.inbox.dismissAllReminders(known: found)
+        XCTAssertEqual(count, 2)
+        await h.inbox.undo()
+        XCTAssertEqual(h.server.receivedParams("reminder.set").flatMap { $0["room_ids"] as? [String] ?? [] }.sorted(), ["!a", "!b"])
+    }
+
     func testDismissAllRemindersWithNoneSaysNothing() async throws {
         let h = try await start(rooms: abc())
         let reminders = await h.inbox.chatsWithReminders()

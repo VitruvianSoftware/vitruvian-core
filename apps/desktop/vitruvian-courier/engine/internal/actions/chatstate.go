@@ -149,6 +149,11 @@ type ownMentionIDer interface {
 // signed-in user's (ids.Me: what a bridge writes for a mention of the login's own user), and any other the network's
 // client says it writes for it. Never empty, never repeated. A network that isn't running has no client to ask, so
 // lists only the signed-in user's.
+//
+// Not every mention is matched. A WhatsApp mention of a number the bridge can't resolve to a person (a LID with no phone
+// number known) is written as that number's ghost user ID, and so is a mention in a portal whose receiver is a different
+// login than this one: neither is the signed-in user's MXID, and WhatsApp's client names no other ID for its own user,
+// so those mentions don't match own_mention_ids (and the app doesn't treat them as a mention of me).
 func (a *Actions) OwnMentionIDs(network, accountID string) []string {
 	out := []string{string(ids.Me)}
 	h, ok := a.eng.Host(network)

@@ -891,7 +891,7 @@ public final class InboxModel: ObservableObject {
             var seenRooms = Set(self.rows.map(\.roomID))
             var seenIDs = Set(self.rows.map(\.id))
             let isAccountSpace = self.query.space.hasPrefix("account:")
-            let listed: [InboxRow] = self.dropSnoozed(from: result.rooms)
+            let listed: [InboxRow] = self.dropSnoozed(from: result.rooms, inSpace: self.query.space)
             let pageRows: [InboxRow] = isAccountSpace
                 ? listed.map { var r = $0; r.mergeID = ""; return r }
                 : listed
@@ -1422,12 +1422,13 @@ public final class InboxModel: ObservableObject {
 
     // MARK: - Dismiss all reminders
 
-    /// The chats that have a reminder, set or fired, as the engine lists them in the Reminders view: the list the view
-    /// shows now (its space, or the Reminders filter) or else the Reminders space. Nil when the engine can't be asked.
-    /// The count the confirmation gives is this list's, so it matches what the view shows.
+    /// The chats that have a reminder, set or fired: the engine's Reminders space, whatever the view shows now (no
+    /// filters, no sort), so the confirmation's count, the toast's and Undo's are the chats `reminder.clearAll` clears,
+    /// archived ones too. Snoozed chats are in it (the Reminders view lists them: `dropSnoozed`). Nil when the engine
+    /// can't be asked.
     public func chatsWithReminders() async -> [InboxRow]? {
         guard let client = appModel.client else { return nil }
-        let view = ReminderDismissal.isShowingReminders(query) ? query : InboxQuery(space: "reminders")
+        let view = InboxQuery(space: "reminders")
         var found: [InboxRow] = []
         var seen = Set<String>()
         var cursor: String?
@@ -1631,7 +1632,7 @@ public final class InboxModel: ObservableObject {
                 for row in result.rooms { store.refresh(row) }
             }
         }
-        var visible = dropSnoozed(from: listed)
+        var visible = dropSnoozed(from: listed, inSpace: query.space)
         guard query.space == "inbox", !store.returned.isEmpty else { return visible }
         // A chat that came back may be further down than the pages read: it is looked up by id.
         let have = Set(visible.map(\.roomID))
@@ -1654,9 +1655,11 @@ public final class InboxModel: ObservableObject {
         return Array(visible[..<pinnedCount]) + back + rest
     }
 
-    private func dropSnoozed(from listed: [InboxRow]) -> [InboxRow] {
+    /// A snoozed chat is out of every list but the Snoozed one, except the Reminders: that view is the list Dismiss All
+    /// Reminders clears, snoozed chats' reminders included, so it shows (and counts) them, marked "Snoozed until …".
+    private func dropSnoozed(from listed: [InboxRow], inSpace space: String) -> [InboxRow] {
         let store = preferences.snooze
-        guard !store.isEmpty else { return listed }
+        guard !store.isEmpty, space != "reminders" else { return listed }
         return listed.filter { !store.isSnoozed($0.roomID) }
     }
 

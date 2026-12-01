@@ -86,24 +86,44 @@ public final class SnoozeStore: ObservableObject {
         snoozed.values.filter { $0.row.unread > 0 || $0.row.markedUnread }.count
     }
 
-    /// The snoozed chats that `space` would have counted unread: those in it (the inbox has every one that is in the
-    /// inbox, an account's those on its network, a label's those with the label), with something unread, and when
-    /// `attentionOnly` not muted. The one count the Dock, the menu bar and the space bar all take off.
-    public func unreadCount(in space: Space, attentionOnly: Bool) -> Int {
+    /// The snoozed chats that `space` would have counted unread: those the engine counts in it, with something unread,
+    /// and when `attentionOnly` not muted. The one count the Dock, the menu bar and the space bar all take off.
+    /// - Parameter spaces: every space, for the Show in Inbox settings of a chat's account and labels.
+    public func unreadCount(in space: Space, among spaces: [Space] = [], attentionOnly: Bool) -> Int {
         snoozed.values.filter { entry in
             let row = entry.row
-            guard Self.belongs(row, to: space), row.unread > 0 || row.markedUnread else { return false }
+            guard Self.engineCounts(row, in: space, among: spaces), row.unread > 0 || row.markedUnread else { return false }
             return !attentionOnly || (!row.muted && row.mutedBy == .none)
         }.count
     }
 
-    private static func belongs(_ row: InboxRow, to space: Space) -> Bool {
+    /// Whether the engine counts a chat in a space: the rules of spaceCountsSQL (engine/internal/store/spaces.go).
+    /// - The inbox: the chat's place is the inbox (not hidden, a request, low priority or archived: placeSQL, in that
+    ///   order of precedence), and its account and every label allow it there (Show in Inbox: shownInInboxSQL).
+    /// - An account's space, a label's space: the place is the inbox, whatever Show in Inbox says (scopedPlaceRule).
+    /// - Any other built-in space: none here (a snoozed chat is not taken off Archive, Requests and the rest).
+    /// A sub-account's own Show in Inbox setting isn't known to the app, so it isn't applied.
+    static func engineCounts(_ row: InboxRow, in space: Space, among spaces: [Space]) -> Bool {
+        guard !row.hidden, !row.request, !row.lowPriority, !row.archived else { return false }
         switch space.kind {
         case .account: return row.network == space.network
         case .label: return row.labels.contains(space.labelID)
         default:
-            return space.spaceID == "inbox" && !row.archived && !row.lowPriority && !row.hidden && !row.request
+            guard space.spaceID == "inbox" else { return false }
+            let account = spaces.first { $0.kind == .account && $0.network == row.network }
+            guard allows(account?.showInInbox, direct: row.isDirect) else { return false }
+            return row.labels.allSatisfy { id in
+                allows(spaces.first { $0.kind == .label && $0.labelID == id }?.showInInbox, direct: row.isDirect)
+            }
         }
+    }
+
+    /// showAllowsSQL: all lets a chat in, dms only a one-to-one chat, none never. No setting is all.
+    private static func allows(_ setting: ShowInInbox?, direct: Bool) -> Bool {
+        guard let setting else { return true }
+        if setting == ShowInInbox.none { return false }
+        if setting == ShowInInbox.dms { return direct }
+        return true
     }
 
     /// The snoozed chats the Dock badge would have counted: unread, and not muted.

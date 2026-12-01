@@ -107,7 +107,8 @@ struct SpaceBar: View {
 
     private func icon(_ space: Space, shortcut: String?, now: Date) -> some View {
         SpaceIcon(space: space, unreadChats: SpacesModel.unreadCount(of: space, mode: .allChats,
-                                                                      snoozed: inbox.preferences.snooze),
+                                                                      snoozed: inbox.preferences.snooze,
+                                                                      among: spaces.spaces),
                   isShown: inbox.query.space == space.spaceID,
                   isReconnecting: isReconnecting(space), isStarting: isStarting(space),
                   isAway: Self.isAway(space, schedules: inbox.preferences.labelSchedules, now: now),

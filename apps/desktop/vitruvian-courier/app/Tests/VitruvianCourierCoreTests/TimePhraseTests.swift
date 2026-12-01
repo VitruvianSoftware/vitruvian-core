@@ -130,6 +130,19 @@ final class TimePhraseTests: XCTestCase {
         XCTAssertEqual(read("today at 5pm"), date(2026, 12, 1, 17))
     }
 
+    /// "9 o'clock" is a bare time of day, as "9" and "at 3" are: it rolls to tomorrow, and is no time that has passed.
+    func testOClockIsABareTimeOfDay() {
+        XCTAssertEqual(read("9 o'clock"), date(2026, 12, 2, 9))
+        XCTAssertEqual(read("9 o’clock"), date(2026, 12, 2, 9), "a curly apostrophe")
+        XCTAssertEqual(read("at 9 oclock"), date(2026, 12, 2, 9))
+        XCTAssertEqual(read("9 o'clock"), read("9"))
+        XCTAssertEqual(read("3 o'clock"), date(2026, 12, 1, 15), "3 is the afternoon, still to come")
+        XCTAssertEqual(read("at 2 o'clock"), date(2026, 12, 2, 14), "14:00 has gone: tomorrow's")
+        XCTAssertEqual(read("tomorrow at 9 o'clock"), date(2026, 12, 2, 9))
+        guard case .ready = status("9 o'clock") else { return XCTFail("9 o'clock is a time to come, not one that has passed") }
+        XCTAssertEqual(TimePhrase.choice(of: "9 o'clock", now: now, calendar: calendar), .typed(date(2026, 12, 2, 9)))
+    }
+
     private func status(_ text: String, now: Date? = nil) -> TimePhrase.Status {
         TimePhrase.status(of: text, now: now ?? self.now, calendar: calendar, locale: Locale(identifier: "en_US"))
     }

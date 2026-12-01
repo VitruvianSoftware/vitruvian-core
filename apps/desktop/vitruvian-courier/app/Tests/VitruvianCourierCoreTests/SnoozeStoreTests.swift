@@ -121,6 +121,58 @@ final class SnoozeStoreTests: XCTestCase {
         XCTAssertEqual(SpacesModel.badgeCount(of: [inbox], mode: .unreadChats, snoozed: store), 0)
     }
 
+    /// The engine counts a chat in an account's or a label's space only if its place is the inbox (spaceCountsSQL's
+    /// scopedPlaceRule), and in the inbox only if its account and labels also allow it (Show in Inbox). A snoozed chat
+    /// is taken off a count only where the engine counted it.
+    @MainActor
+    func testASnoozedChatIsTakenOffOnlyWhereTheEngineCountedIt() {
+        func snoozedRow(_ id: String, network: String = "signal", labels: [Int64] = [7], direct: Bool = true,
+                        archived: Bool = false, lowPriority: Bool = false, hidden: Bool = false,
+                        request: Bool = false) -> InboxRow {
+            var row = InboxRow(roomID: id, network: network, name: id, avatarPath: "", isDirect: direct, lastTS: 1,
+                               preview: "", previewKind: .text, previewMine: false, unread: 1, muted: false,
+                               archived: archived, lowPriority: lowPriority, hidden: hidden, request: request)
+            row.labels = labels
+            return row
+        }
+        func count(_ rows: [InboxRow], in space: Space, among spaces: [Space] = []) -> Int {
+            let store = SnoozeStore()
+            store.snooze(rows, until: now.addingTimeInterval(3600), now: now)
+            return store.unreadCount(in: space, among: spaces, attentionOnly: false)
+        }
+        let label = Space(spaceID: "label:7", kind: .label, labelID: 7)
+        let account = Space(spaceID: "account:signal", kind: .account, network: "signal")
+        let inbox = Space(spaceID: "inbox", kind: .builtin)
+        // An archived, low priority, hidden or request chat is not in the inbox place: not counted in an account's
+        // space or a label's, so not taken off.
+        for place in [snoozedRow("!x", archived: true), snoozedRow("!x", lowPriority: true), snoozedRow("!x", hidden: true),
+                      snoozedRow("!x", request: true)] {
+            XCTAssertEqual(count([place], in: label), 0)
+            XCTAssertEqual(count([place], in: account), 0)
+            XCTAssertEqual(count([place], in: inbox), 0)
+        }
+        // In the inbox place it is.
+        XCTAssertEqual(count([snoozedRow("!x")], in: label), 1)
+        XCTAssertEqual(count([snoozedRow("!x")], in: account), 1)
+        XCTAssertEqual(count([snoozedRow("!x")], in: inbox), 1)
+        XCTAssertEqual(count([snoozedRow("!x", network: "whatsapp")], in: account), 0, "another network")
+        XCTAssertEqual(count([snoozedRow("!x", labels: [8])], in: label), 0, "another label")
+        // Show in Inbox decides the inbox's count only: not an account's or a label's.
+        let noneAccount = Space(spaceID: "account:signal", kind: .account, network: "signal", showInInbox: .none)
+        XCTAssertEqual(count([snoozedRow("!x")], in: inbox, among: [noneAccount]), 0, "the account keeps its chats out of the inbox")
+        XCTAssertEqual(count([snoozedRow("!x")], in: noneAccount, among: [noneAccount]), 1, "but its own space counts them")
+        let dmsLabel = Space(spaceID: "label:7", kind: .label, labelID: 7, showInInbox: .dms)
+        XCTAssertEqual(count([snoozedRow("!x", direct: true)], in: inbox, among: [dmsLabel]), 1)
+        XCTAssertEqual(count([snoozedRow("!x", direct: false)], in: inbox, among: [dmsLabel]), 0, "a group is not let in by Only DMs")
+        XCTAssertEqual(count([snoozedRow("!x", direct: false)], in: dmsLabel, among: [dmsLabel]), 1)
+        let noneLabel = Space(spaceID: "label:7", kind: .label, labelID: 7, showInInbox: .none)
+        XCTAssertEqual(count([snoozedRow("!x", labels: [7, 8])], in: inbox, among: [noneLabel]), 0, "any label can keep it out")
+        let all = Space(spaceID: "label:7", kind: .label, labelID: 7, showInInbox: .all)
+        XCTAssertEqual(count([snoozedRow("!x")], in: inbox, among: [all]), 1)
+        // Other built-in spaces are not adjusted.
+        XCTAssertEqual(count([snoozedRow("!x", archived: true)], in: Space(spaceID: "archive", kind: .builtin)), 0)
+    }
+
     func testASnoozeSurvivesARestart() throws {
         let suite = defaults()
         let first = SnoozeStore(defaults: suite)

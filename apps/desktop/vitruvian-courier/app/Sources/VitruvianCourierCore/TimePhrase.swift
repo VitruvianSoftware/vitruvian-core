@@ -154,6 +154,10 @@ public enum TimePhrase {
         for (from, to) in [("a.m.", "am"), ("p.m.", "pm"), ("@", " at "), (",", " "), (";", " "), ("!", " "), ("?", " ")] {
             text = text.replacingOccurrences(of: from, with: to)
         }
+        // "9 o'clock" is "9".
+        if let regex = try? NSRegularExpression(pattern: #"(\d{1,2})\s*o['’]?clock"#) {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        }
         var words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         if let last = words.last, last.hasSuffix("."), last.count > 1 { words[words.count - 1] = String(last.dropLast()) }
         return words.joined(separator: " ")
