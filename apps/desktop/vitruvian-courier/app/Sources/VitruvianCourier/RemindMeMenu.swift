@@ -88,11 +88,14 @@ struct CustomReminderSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var date = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
     @State private var condition = RemindCondition.ifNoReply
+    /// A time typed in words ("tomorrow at 9"); once it is understood it wins over the picker below.
+    @State private var typed = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(String(localized: "Remind Me"))
                 .font(.headline)
+            TimePhraseField(text: $typed, onSubmit: { setReminder(at: $0) })
             DatePicker(String(localized: "When"), selection: $date, in: range,
                        displayedComponents: [.date, .hourAndMinute])
                 .datePickerStyle(.graphical)
@@ -108,16 +111,29 @@ struct CustomReminderSheet: View {
                 Button(String(localized: "Cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(String(localized: "Set Reminder")) {
-                    let due = max(date, Date().addingTimeInterval(60))
-                    Task { await inbox.remind(at: due, condition: condition, ids: request.ids) }
-                    dismiss()
+                    switch TimePhrase.choice(of: typed) {
+                    case let .typed(due): setReminder(at: due)
+                    case .picker: setReminder(at: date)
+                    case .blocked: break
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
+                .disabled(TimePhrase.choice(of: typed) == .blocked)
             }
         }
         .padding(20)
         .frame(width: 340)
         .onAppear { condition = inbox.preferences.remindDefault }
+        // What was typed shows in the picker too, so the two never disagree.
+        .onChange(of: typed) { _, words in
+            if case let .typed(due) = TimePhrase.choice(of: words) { date = due }
+        }
+    }
+
+    private func setReminder(at time: Date) {
+        let due = max(time, Date().addingTimeInterval(60))
+        Task { await inbox.remind(at: due, condition: condition, ids: request.ids) }
+        dismiss()
     }
 
     /// From a minute from now to five years ahead: the engine takes no more.
@@ -125,6 +141,35 @@ struct CustomReminderSheet: View {
         let now = Date()
         let last = Calendar.current.date(byAdding: DateComponents(year: 5, day: -1), to: now) ?? now
         return now.addingTimeInterval(60) ... last
+    }
+}
+
+/// The ⌘L popover: a field for a time typed in words, then the suggested times.
+struct RemindPopoverContent: View {
+    @ObservedObject var inbox: InboxModel
+    let ui: InboxUI
+    /// Closes the popover.
+    let done: () -> Void
+    @State private var typed = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(String(localized: "Remind Me"))
+                .font(.headline)
+                .padding(.bottom, 4)
+            if inbox.isEntitled(.reminders) {
+                TimePhraseField(text: $typed, onSubmit: { due in
+                    let condition = inbox.preferences.remindDefault
+                    Task { await inbox.remind(at: max(due, Date().addingTimeInterval(60)), condition: condition) }
+                    done()
+                })
+                .padding(.bottom, 4)
+            }
+            RemindMeItems(inbox: inbox, ui: ui, ids: nil, done: done)
+                .buttonStyle(.borderless)
+        }
+        .padding(14)
+        .frame(minWidth: 260, alignment: .leading)
     }
 }
 

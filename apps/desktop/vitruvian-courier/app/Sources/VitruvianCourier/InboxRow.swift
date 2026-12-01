@@ -56,6 +56,9 @@ struct InboxRowView<HoverMenu: View>: View {
     var displayTitleOverride: String? = nil
     /// A request's sender handle from the engine, when it has one: tells apart strangers the bridge could not name.
     var requestHandle: String = ""
+    /// "Snoozed until …" for a chat in the Snoozed view, "Back from snooze" for one a snooze just returned; nil for any
+    /// other. It takes the place of the preview.
+    var snoozeHint: String? = nil
     let networkName: String
     /// When this row represents a merged chat, the networks of its member rooms (`>= 2`).
     var mergedNetworks: [String] = []
@@ -330,6 +333,9 @@ struct InboxRowView<HoverMenu: View>: View {
                 Text(typing)
             }
             .foregroundStyle(themeAccent)
+        } else if let snoozeHint {
+            Label(snoozeHint, systemImage: "moon.zzz")
+                .foregroundStyle(themeAccent)
         } else if row.request, case let .text(line) = requestDetail {
             Text(line)
                 .foregroundStyle(themeAccent)

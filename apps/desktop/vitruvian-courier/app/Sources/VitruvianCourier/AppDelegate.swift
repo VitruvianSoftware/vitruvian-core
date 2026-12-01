@@ -418,7 +418,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         hideTypingQuestion = HideTypingQuestion(conversation: conversation, present: Self.askToHideTyping)
-        dockBadge = DockBadge(spaces: spaces, dockPreferences: dockPreferences, lifecycle: lifecycle)
+        dockBadge = DockBadge(spaces: spaces, dockPreferences: dockPreferences, lifecycle: lifecycle,
+                              snooze: inbox.preferences.snooze)
         configureStatusItemObservers()
         let coordinator = NotificationCoordinator(
             appModel: model, delivery: notifier,
@@ -437,6 +438,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             soundEffects: SoundEffectPlayer())
         notifier.coordinator = coordinator
         notifications = coordinator
+        // A snooze that ends: the chat is back, with a notification.
+        inbox.onSnoozeEnded = { [weak coordinator] row in coordinator?.announceSnoozeEnded(row) }
         coordinator.start()
         model.start()
         if lifecycle.shouldHideMainWindowOnLaunch {
@@ -484,7 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = statusItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
         guard let button = item.button else { return }
-        let count = isLocked ? 0 : SpacesModel.badgeCount(of: spacesList, mode: badgeMode)
+        let count = isLocked ? 0 : SpacesModel.badgeCount(of: spacesList, mode: badgeMode, snoozed: inbox.preferences.snooze)
         let symbolName = count > 0 ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: String(localized: "Vitruvian Courier"))
         image?.isTemplate = true
@@ -516,7 +519,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if lifecycle.isLocked {
             unreadTitle = String(localized: "Vitruvian Courier is locked")
         } else {
-            let count = SpacesModel.badgeCount(of: spaces.spaces, mode: dockPreferences.badgeMode)
+            let count = SpacesModel.badgeCount(of: spaces.spaces, mode: dockPreferences.badgeMode,
+                                               snoozed: inbox.preferences.snooze)
             switch count {
             case 0: unreadTitle = String(localized: "No unread chats")
             case 1: unreadTitle = String(localized: "1 unread chat")

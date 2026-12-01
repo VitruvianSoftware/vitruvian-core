@@ -23,6 +23,8 @@ public enum ChatMenuCommand: Equatable, Sendable {
     case remind(presetTitle: String)
     case remindCustom
     case dismissReminder
+    case snooze
+    case unsnooze
     case openInNewWindow(roomID: String)
     case chatTheme(roomID: String, chatTitle: String)
     case copyChatName(String)
@@ -88,6 +90,8 @@ public struct ChatMenuContext {
     public var showsKeys = true
     public var lowPriorityEntitled = true
     public var remindersEntitled = true
+    /// Every chat the menu is on is snoozed (the Snoozed view): it offers Unsnooze in place of Snooze.
+    public var isSnoozed = false
     /// The Remind Me suggestions, by title ("In an Hour", "Tomorrow").
     public var reminderPresets: [String] = []
     public var labels: [(id: Int64, title: String)] = []
@@ -225,6 +229,16 @@ public enum ChatMenuPlan {
         main.append(ChatMenuItem("remind", String(localized: "Remind Me"),
                                  help: String(localized: "Brings the chat back to your inbox at the time you pick."),
                                  children: remindItems))
+
+        // Snooze: out of the inbox, quietly, until a time.
+        if context.isSnoozed {
+            main.append(ChatMenuItem("unsnooze", String(localized: "Unsnooze"),
+                                     help: String(localized: "Puts the chat back in your inbox now."), command: .unsnooze))
+        } else if context.remindersEntitled {
+            main.append(ChatMenuItem("snooze", String(localized: "Snooze…"),
+                                     help: String(localized: "Takes the chat out of your inbox, quietly, until the time you pick."),
+                                     command: .snooze))
+        }
 
         // 18 of 02 §3.4.1, with Copy ▸: one chat at a time.
         if rows.count == 1 {

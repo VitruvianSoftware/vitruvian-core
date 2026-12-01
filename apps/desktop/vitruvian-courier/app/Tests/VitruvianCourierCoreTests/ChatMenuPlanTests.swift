@@ -160,7 +160,7 @@ final class ChatMenuPlanTests: XCTestCase {
             sections.map { $0.map(\.title) },
             [
                 ["Archive", "Mute", "Mark as Unread", "Pin", "Search…", "Hide", "Move to Low Priority", "Label", "Remind Me",
-                 "Open in New Window", "Chat Theme…", "Copy"],
+                 "Snooze…", "Open in New Window", "Chat Theme…", "Copy"],
                 ["Begin Selecting"],
                 ["Merge with Another Chat…", "Edit Chat…", "Delete Chat…", "Report as Spam…"],
             ]

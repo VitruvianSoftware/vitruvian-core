@@ -79,16 +79,21 @@ final class DockBadge {
     init(
         spaces: SpacesModel,
         dockPreferences: DockAndTrayPreferences,
-        lifecycle: SystemLifecycleModel
+        lifecycle: SystemLifecycleModel,
+        snooze: SnoozeStore? = nil
     ) {
-        subscription = Publishers.CombineLatest3(
+        // A snooze or a chat coming back changes the count: the engine's own doesn't know of it.
+        let snoozeChanges: AnyPublisher<Void, Never> = snooze.map { $0.$snoozed.map { _ in () }.eraseToAnyPublisher() }
+            ?? Just(()).eraseToAnyPublisher()
+        subscription = Publishers.CombineLatest4(
             spaces.$spaces,
             dockPreferences.$badgeMode,
-            lifecycle.$isLocked
+            lifecycle.$isLocked,
+            snoozeChanges
         )
-        .map { spacesList, mode, isLocked -> String? in
+        .map { spacesList, mode, isLocked, _ -> String? in
             guard !isLocked else { return nil }
-            let count = SpacesModel.badgeCount(of: spacesList, mode: mode)
+            let count = SpacesModel.badgeCount(of: spacesList, mode: mode, snoozed: snooze)
             return NotificationPolicy.badgeLabel(count: count)
         }
         .removeDuplicates()

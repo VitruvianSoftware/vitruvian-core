@@ -65,6 +65,15 @@ struct SelectionBar: View {
             .accessibilityLabel(String(localized: "Remind Me"))
             icon("alarm.waves.left.and.right", String(localized: "Dismiss Reminder")) { await inbox.dismissReminder() }
                 .disabled(!rows.contains { $0.reminder != nil })
+            if inbox.targetsAreSnoozed() {
+                icon("moon.zzz.fill", String(localized: "Unsnooze")) { await inbox.unsnooze() }
+            } else {
+                icon("moon.zzz", String(localized: "Snooze…"),
+                     help: String(localized: "Takes the chats out of your inbox, quietly, until the time you pick.")) {
+                    inbox.snoozeRequest = ReminderRequest(ids: inbox.targets)
+                }
+                .disabled(!inbox.isEntitled(.reminders))
+            }
             if all(\.archived) {
                 icon("tray.and.arrow.up.fill", String(localized: "Unarchive")) { await inbox.archive(false) }
             } else {

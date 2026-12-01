@@ -29,24 +29,30 @@ public final class SpacesModel: ObservableObject {
     /// The Dock badge and the menu bar's count: the inbox's unread chats that nothing mutes, as the engine counts
     /// them (its inbox entry's attention_chats). It follows the inbox space, never the space or filters shown, and
     /// is 0 before the bar is read.
-    public var badgeCount: Int { Self.badgeCount(of: spaces) }
+    public var badgeCount: Int { Self.badgeCount(of: spaces, mode: .unreadChats, snoozed: inbox.preferences.snooze) }
 
     /// badgeCount each time it changes, starting with the current one.
     public var badgeCountPublisher: AnyPublisher<Int, Never> {
-        $spaces.map(Self.badgeCount(of:)).removeDuplicates().eraseToAnyPublisher()
+        let snooze = inbox.preferences.snooze
+        return Publishers.CombineLatest($spaces, snooze.$snoozed)
+            .map { spaces, _ in Self.badgeCount(of: spaces, mode: .unreadChats, snoozed: snooze) }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
     }
 
     public static func badgeCount(of spaces: [Space]) -> Int {
         badgeCount(of: spaces, mode: .unreadChats)
     }
 
-    public static func badgeCount(of spaces: [Space], mode: DockBadgeMode) -> Int {
+    /// - Parameter snoozed: the chats snoozed on this Mac. The engine counts them, as it knows nothing of a snooze; a
+    ///   snoozed chat makes no badge, so what it would have counted is taken off.
+    public static func badgeCount(of spaces: [Space], mode: DockBadgeMode, snoozed: SnoozeStore? = nil) -> Int {
         guard let inbox = spaces.first(where: { $0.spaceID == "inbox" }) else { return 0 }
         switch mode {
         case .unreadChats:
-            return inbox.attentionChats
+            return max(0, inbox.attentionChats - (snoozed?.attentionCount ?? 0))
         case .allChats:
-            return inbox.unreadChats
+            return max(0, inbox.unreadChats - (snoozed?.unreadCount ?? 0))
         case .none:
             return 0
         }

@@ -138,6 +138,9 @@ struct DetachedSpaceWindowView: View {
             ) { request in
                 CustomReminderSheet(request: request, inbox: inbox)
             }
+            .sheet(item: $inbox.snoozeRequest) { request in
+                SnoozeSheet(request: request, inbox: inbox)
+            }
             .sheet(
                 isPresented: Binding(
                     get: { inbox.startNewChatDraft != nil },
