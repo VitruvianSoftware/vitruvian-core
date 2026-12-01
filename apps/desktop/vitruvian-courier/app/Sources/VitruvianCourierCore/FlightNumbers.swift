@@ -13,11 +13,19 @@ public struct FlightNumber: Equatable, Hashable, Sendable {
     /// Where it stands in the text, in UTF-16 units.
     public let range: NSRange
 
-    public init(airline: String, digits: String, range: NSRange) {
+    /// Nil unless `airline` is two upper-case letters or digits and `digits` is one to four digits (ASCII): what goes
+    /// into the address, so nothing else ever does.
+    public init?(airline: String, digits: String, range: NSRange) {
+        func ascii(_ s: String, _ allowed: (UInt8) -> Bool) -> Bool { s.utf8.allSatisfy(allowed) }
+        guard airline.utf8.count == 2, ascii(airline, { ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x30 && $0 <= 0x39) }),
+              (1 ... 4).contains(digits.utf8.count), ascii(digits, { $0 >= 0x30 && $0 <= 0x39 }) else { return nil }
         self.airline = airline
         self.digits = digits
         self.range = range
     }
+
+    /// FlightAware's front page: where a link goes if an address could not be made (it always can, from a valid code).
+    static let flightAwareHome = URL(string: "https://www.flightaware.com")! // a literal that is a valid address
 
     /// The code FlightAware takes: "UA123".
     public var code: String { airline + digits }
@@ -27,7 +35,7 @@ public struct FlightNumber: Equatable, Hashable, Sendable {
 
     /// The flight's live page.
     public var trackURL: URL {
-        URL(string: "https://www.flightaware.com/live/flight/\(code)") ?? URL(fileURLWithPath: "/")
+        URL(string: "https://www.flightaware.com/live/flight/\(code)") ?? Self.flightAwareHome
     }
 }
 
@@ -36,7 +44,8 @@ public struct FlightNumber: Equatable, Hashable, Sendable {
 /// same rules, because two letters and a number are written for many things that are not flights ("PR 5666", "VS 2022",
 /// "AC 220 volts", "UL 94", "CX 2024"):
 ///
-/// - A number that reads as a year (four digits, 1900 to 2099) is never a flight.
+/// - A number that reads as a year (four digits, 1900 to 2099) is never a flight, even beside a flight word: "flight
+///   UA 2024" is skipped, a real UA 2024 being rarer than a year written after a code. (UA 2100 and UA 1899 are flights.)
 /// - A code that is also an everyday or technical abbreviation (`ambiguousCodes`) is a flight only with a flight word
 ///   within a few words of it ("flight", "boarding", "gate", "lands").
 /// - The pattern reads a code that is not one of the carriers in `patternAirlines` only with a flight word near it.
@@ -53,7 +62,7 @@ public enum FlightNumbers {
     static let patternAirlines: Set<String> = [
         "AA", "AF", "AY", "AZ", "B6", "BA", "CX", "CZ", "DL", "EI", "EK", "F9", "FR", "G4", "IB", "JL", "KE", "KQ", "LH",
         "LX", "MH", "MU", "NH", "NK", "NZ", "OZ", "QF", "QR", "QX", "RJ", "SK", "SQ", "TK", "TP", "UA", "VA", "VN", "VY",
-        "WN", "WS", "W6",
+        "WN", "WS", "W6", "KL", "BR", "SU",
     ]
 
     /// Codes that are also words, abbreviations, standards or products (PR 5666, VS 2022, AC 220 volts, UL 94, Mac OS
@@ -61,7 +70,7 @@ public enum FlightNumbers {
     /// rarely means a flight, so one needs a flight word near it.
     static let ambiguousCodes: Set<String> = [
         "PR", "OS", "AC", "VS", "UL", "MS", "IT", "TV", "US", "EU", "UK", "CA", "AS", "AI", "LA", "SA", "EW", "HA", "ET",
-        "TG", "LO", "SN", "FI", "KL", "CI", "GA", "BR", "SU", "SY", "SV", "XL", "ZH", "HU", "EY", "DY", "AV", "AK", "ID",
+        "TG", "LO", "SN", "FI", "CI", "GA", "SY", "SV", "XL", "ZH", "HU", "EY", "DY", "AV", "AK", "ID",
         "IP", "PC", "PS", "HD", "UX", "UI", "QA", "GB", "MB", "KB", "TB", "PO", "PM", "AM",
     ]
 
@@ -115,14 +124,14 @@ public enum FlightNumbers {
             let digits = (matched as NSString).substring(with: parts.range(at: 2))
             guard !notAirlines.contains(airline), !isYear(digits) else { continue }
             if ambiguousCodes.contains(airline), !hasFlightWord(near: match.range, in: ns) { continue }
-            found.append(FlightNumber(airline: airline, digits: digits, range: match.range))
+            if let flight = FlightNumber(airline: airline, digits: digits, range: match.range) { found.append(flight) }
         }
         for match in pattern?.matches(in: text, options: [], range: whole) ?? [] where free(match.range) {
             let airline = ns.substring(with: match.range(at: 1))
             let digits = ns.substring(with: match.range(at: 2))
             guard !notAirlines.contains(airline), !isYear(digits) else { continue }
             guard patternAirlines.contains(airline) || hasFlightWord(near: match.range, in: ns) else { continue }
-            found.append(FlightNumber(airline: airline, digits: digits, range: match.range))
+            if let flight = FlightNumber(airline: airline, digits: digits, range: match.range) { found.append(flight) }
         }
         return found.sorted { $0.range.location < $1.range.location }
     }

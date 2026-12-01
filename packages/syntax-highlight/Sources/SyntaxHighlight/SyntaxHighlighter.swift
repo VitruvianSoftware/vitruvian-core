@@ -76,8 +76,20 @@ public enum SyntaxHighlighter {
         }
     }
 
+    /// The longest code (in UTF-16 units) that is coloured; longer code is returned plain.
+    public static let maximumLength = 2_000
+
+    /// Whether `code` is short enough to be coloured.
+    public static func isColourable(_ code: String) -> Bool {
+        code.utf16.count <= maximumLength
+    }
+
     /// The tokens worth colouring, in order, none overlapping.
     public static func tokens(code: String, language: String?) -> [Token] {
+        // Past the cap the code is plain. The rules are regular expressions, and some inputs (a string or `${` that is
+        // never closed) make them re-scan to the end of the text from every opener: seconds at 20,000 characters.
+        // A reply's code block is short; a pasted file is not worth that.
+        guard isColourable(code) else { return [] }
         guard let family = family(for: language) else { return [] }
         let ns = code as NSString
         if case .diff = family { return diffTokens(ns) }

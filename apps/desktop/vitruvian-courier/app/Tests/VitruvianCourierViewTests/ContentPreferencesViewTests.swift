@@ -197,6 +197,15 @@ final class ContentPreferencesViewTests: XCTestCase {
         XCTAssertTrue(CourierMotion.currentAutoplaysGIFs, "and the starting state follows the saved setting")
     }
 
+    /// The viewer (AttachmentCarouselOverlay) opens a GIF as an explicit request to play it: it passes `true`.
+    func testAPlayerToldToAutoplayPlaysWhateverTheSettingSays() {
+        UserDefaults.standard.set("off", forKey: MotionSettings.autoplayGIFsKey)
+        let viewer = InlineVideoPlayer(messageID: "$v", roomID: "!r", mediaPath: "/none.mp4", thumbnailPath: nil,
+                                       blurhash: nil, width: 100, height: 60, durationMS: 1000, isGIF: true,
+                                       autoplaysGIF: true, onPopOutPiP: {}, onOpenLightbox: {})
+        XCTAssertTrue(viewer.playsByItself, "told to autoplay, it plays with Autoplay GIFs off")
+    }
+
     // MARK: Code blocks
 
     private func bitmap(_ name: String, _ suffix: String) throws -> NSBitmapImageRep {
@@ -227,6 +236,8 @@ final class ContentPreferencesViewTests: XCTestCase {
 
     func testAFencedBlockWithALanguageIsColoured() throws {
         for (name, language) in [("code-swift", "swift"), ("code-plain", nil), ("code-unknown", "brainfuck")] {
+            // The view draws plain until the colours arrive from the background; have them ready for the snapshot.
+            _ = CodeBlockText.attributed(code: codeBlock(language).text, language: language, coloured: true)
             _ = try Snapshot.render(name, width: 360) {
                 RichTextView(rich: codeBlock(language), onBubble: false, revealed: .constant(false)).padding(12)
             }
@@ -251,6 +262,37 @@ final class ContentPreferencesViewTests: XCTestCase {
         XCTAssertTrue(mine.runs.allSatisfy { $0.foregroundColor == nil }, "no syntax colours on my own bubble")
         let theirs = CodeBlockText.attributed(code: "let x = 1", language: "swift", coloured: true)
         XCTAssertTrue(theirs.runs.contains { $0.foregroundColor != nil })
+    }
+
+    func testColoursAreWorkedOutOffTheMainThreadAndKept() async {
+        let code = "let unique\(UUID().uuidString.prefix(8)) = 1 // note"
+        XCTAssertNil(CodeBlockText.cached(code: code, language: "swift"), "nothing is worked out until asked")
+        let result = await CodeBlockText.colouredInBackground(code: code, language: "swift")
+        XCTAssertTrue(result.runs.contains { $0.foregroundColor != nil }, "the colours arrive")
+        XCTAssertNotNil(CodeBlockText.cached(code: code, language: "swift"), "and are kept by text and language")
+        XCTAssertNil(CodeBlockText.cached(code: code, language: "go"), "a language of its own")
+    }
+
+    /// A string that never closes makes the highlighter's rules re-scan from every opener (seconds at 20,000
+    /// characters). Past the cap the block is drawn plain at once: the test asserts the cap, not a stopwatch.
+    func testHostileBlocksAreNeverScanned() async {
+        for (language, opener) in [("go", "`"), ("javascript", "`"), ("swift", "`"), ("sh", "\""), ("sh", "${")] {
+            let code = String(repeating: opener + "a ", count: 20_000 / (opener.count + 2))
+            XCTAssertFalse(CodeBlockText.isWorthColouring(code: code, language: language), "\(language) \(opener)")
+            XCTAssertNil(CodeBlockText.cached(code: code, language: language))
+            let plain = CodeBlockText.attributed(code: code, language: language, coloured: true)
+            XCTAssertTrue(plain.runs.allSatisfy { $0.foregroundColor == nil }, "plain")
+            let later = await CodeBlockText.colouredInBackground(code: code, language: language)
+            XCTAssertTrue(later.runs.allSatisfy { $0.foregroundColor == nil })
+        }
+        XCTAssertEqual(CodeBlockText.maximumColouredLength, 2_000)
+    }
+
+    func testABlockOfFifteenHundredCharactersIsStillColoured() {
+        let line = "let name = \"hi\" // greet 42\n"
+        let code = String(repeating: line, count: 1_500 / line.utf16.count)
+        XCTAssertTrue(CodeBlockText.isWorthColouring(code: code, language: "swift"))
+        XCTAssertTrue(CodeBlockText.isColoured(code: code, language: "swift"))
     }
 
     func testAVeryLongBlockIsNotColoured() {

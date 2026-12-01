@@ -113,4 +113,29 @@ final class SyntaxHighlightTests: XCTestCase {
         XCTAssertFalse(SyntaxHighlighter.isShell("swift"))
         XCTAssertFalse(SyntaxHighlighter.isShell(nil))
     }
+
+    /// Strings and `${` that never close make the rules re-scan from every opener. Past the cap the code is plain at
+    /// once, so these cost nothing (the test asserts the cap, not a stopwatch).
+    func testLongCodeIsReturnedPlainWithoutScanning() {
+        let hostile: [(String, String)] = [
+            ("go", "`"), ("javascript", "`"), ("swift", "`"), ("sh", "\""), ("sh", "${"), ("python", "\"\"\""),
+        ]
+        for (language, opener) in hostile {
+            let code = String(repeating: opener + "a ", count: 20_000 / (opener.count + 2))
+            XCTAssertGreaterThan(code.utf16.count, SyntaxHighlighter.maximumLength)
+            XCTAssertFalse(SyntaxHighlighter.isColourable(code))
+            XCTAssertEqual(SyntaxHighlighter.tokens(code: code, language: language), [], "\(language) \(opener)")
+            XCTAssertEqual(String(SyntaxHighlighter.highlight(code: code, language: language).characters), code)
+        }
+    }
+
+    func testACodeBlockOfNormalLengthIsStillColoured() {
+        let line = "let name = \"hello\" // greet\nvar n = 42\n"
+        let code = String(repeating: line, count: 1_500 / line.utf16.count)
+        XCTAssertLessThanOrEqual(code.utf16.count, SyntaxHighlighter.maximumLength)
+        XCTAssertGreaterThan(code.utf16.count, 1_300)
+        XCTAssertTrue(SyntaxHighlighter.isColourable(code))
+        let kinds = Set(SyntaxHighlighter.tokens(code: code, language: "swift").map(\.kind))
+        XCTAssertTrue(kinds.isSuperset(of: [.keyword, .string, .comment, .number]))
+    }
 }
