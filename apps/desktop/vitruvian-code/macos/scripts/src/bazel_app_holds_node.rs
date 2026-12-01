@@ -147,7 +147,7 @@ fn check_acp_initialize(
         "\"id\":1",
         "\"protocolVersion\":1",
         "\"vitruvian-claude-helper\"",
-        "\"claudeVersion\":\"2.1.326\"",
+        "\"claudeVersion\":\"2.1.330\"",
         "\"minClaudeVersionForMcpSecrets\"",
         "\"loadSession\":false",
         "\"authMethods\":[]",
@@ -260,7 +260,7 @@ pub fn verify_unpacked_app(
         check_node_version(node, &want_version_tag, &isolated_root, &isolated_home)?;
 
         let fake_claude = isolated_root.join("fake-claude.sh");
-        fs::write(&fake_claude, "#!/bin/sh\necho '2.1.326 (Claude Code)'\n")
+        fs::write(&fake_claude, "#!/bin/sh\necho '2.1.330 (Claude Code)'\n")
             .map_err(|e| format!("cannot write fake claude: {}", e))?;
         fs::set_permissions(&fake_claude, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("cannot chmod fake claude: {}", e))?;

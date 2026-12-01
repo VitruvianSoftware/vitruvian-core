@@ -102,7 +102,7 @@ describe("claude-helper security regressions", () => {
       fakeClaudePath,
       [
         "#!/bin/sh",
-        `if [ "$1" = "--version" ]; then echo "2.1.326 (Claude Code)"; exit 0; fi`,
+        `if [ "$1" = "--version" ]; then echo "2.1.330 (Claude Code)"; exit 0; fi`,
         `printf '%s\\n' "$@" > "${argvDumpPath}"`,
         "exit 0",
       ].join("\n"),
