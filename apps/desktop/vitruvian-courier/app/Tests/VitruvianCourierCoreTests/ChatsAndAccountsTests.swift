@@ -330,7 +330,8 @@ final class ChatsAndAccountsTests: XCTestCase {
                                                 logins: [Login(accountID: "me@example.com/1", remoteName: "me@example.com",
                                                                state: .connected, ownNumbers: numbers)])])
         }
-        XCTAssertEqual(gmessages(["5550100199"]).first?.identifier, "5550100199", "no country code known: as the phone reads it")
+        XCTAssertEqual(gmessages(["(555) 010-0199"]).first?.identifier, "(555) 010-0199",
+                       "a national number is passed through exactly as the bridge reports it")
         XCTAssertEqual(gmessages(["+15550100199", "+442079460958"]).first?.identifier, "+15550100199", "the first SIM")
         XCTAssertEqual(gmessages(["+15550100199", "+442079460958"]).first?.identifiers, ["+15550100199", "+442079460958"],
                        "each SIM, in turn")

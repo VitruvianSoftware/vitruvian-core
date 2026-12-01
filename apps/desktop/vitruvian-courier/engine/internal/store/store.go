@@ -569,49 +569,6 @@ func (s *Store) GetProfile(ctx context.Context, userID string) (Profile, bool, e
 	return p, true, nil
 }
 
-// KnownE164 finds the international form of a national phone number among the phone identifiers ("tel:+…") of
-// network's people: the one number made of a country code of one to three digits followed by exactly national. ok is
-// false when none is, or when the codes found differ. It is how an account's own number, which a bridge may write
-// without its country code, gets one: its own thread's ghost has the full number.
-func (s *Store) KnownE164(ctx context.Context, network, national string) (string, bool, error) {
-	if national == "" || strings.Trim(national, "0123456789") != "" {
-		return "", false, nil
-	}
-	prefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(network)
-	rows, err := s.db.Query(ctx, `SELECT identifiers_json FROM profiles
-		WHERE user_id LIKE $1 ESCAPE '\' AND identifiers_json LIKE $2`, "@"+prefix+`\_%`, "%"+national+"%")
-	if err != nil {
-		return "", false, err
-	}
-	defer rows.Close()
-	found := ""
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return "", false, err
-		}
-		var identifiers []string
-		if json.Unmarshal([]byte(raw), &identifiers) != nil {
-			continue
-		}
-		for _, id := range identifiers {
-			digits, ok := strings.CutPrefix(id, "tel:+")
-			if !ok || strings.Trim(digits, "0123456789") != "" {
-				continue
-			}
-			code, ok := strings.CutSuffix(digits, national)
-			if !ok || len(code) < 1 || len(code) > 3 {
-				continue
-			}
-			if found != "" && found != "+"+digits {
-				return "", false, rows.Err() // two different country codes: not known
-			}
-			found = "+" + digits
-		}
-	}
-	return found, found != "", rows.Err()
-}
-
 // SetRoomLocalOverride sets or clears the user's local ("Just for Me") name and avatar URI for roomID.
 func (s *Store) SetRoomLocalOverride(ctx context.Context, roomID, localName, localAvatarURI string) error {
 	err := s.db.DoTxn(ctx, nil, func(ctx context.Context) error {

@@ -176,7 +176,7 @@
         },
         "own_numbers": {
           "type": "string[]",
-          "doc": "The phone numbers this account is known to have, in international form (\"+15550100199\") where the engine knows the country code, else as the bridge writes the digits (Google Messages: the phone's SIMs). [] for a network that doesn't say. Used to message yourself where the network has no ID for you."
+          "doc": "The phone numbers this account is known to have, exactly as the bridge writes them (Google Messages: the phone's SIMs, \"(555) 010-0199\" or \"+1 555 010 0199\"); never rewritten by the engine. [] for a network that doesn't say. Used to message yourself where the network has no ID for you."
         }
       }
     },

@@ -38,10 +38,11 @@ public enum SelfChat {
     /// has one per SIM (`Login.ownNumbers`, in international form where the engine knows the country code).
     public static func identifiers(network: String, login: Login) -> [String] {
         guard network == "gmessages" else { return identifier(network: network, login: login).map { [$0] } ?? [] }
+        // As the bridge reports each SIM's number, never rewritten: the bridge and the phone read a national number in the
+        // phone's own region. Only numbers too short to be one are left out.
         return login.ownNumbers.compactMap { number in
-            let digits = number.filter(\.isNumber)
-            guard digits.count >= 7 else { return nil }
-            return (number.trimmingCharacters(in: .whitespaces).hasPrefix("+") ? "+" : "") + digits
+            let trimmed = number.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.filter(\.isNumber).count >= 7 ? trimmed : nil
         }
     }
 
