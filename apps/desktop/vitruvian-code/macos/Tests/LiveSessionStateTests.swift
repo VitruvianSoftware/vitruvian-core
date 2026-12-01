@@ -922,6 +922,78 @@ final class LiveSessionStateTests: XCTestCase {
         await session.stopAll()
     }
 
+    // MARK: - An agent command that sends no text
+
+    /// agy's own `/compact` runs and sends no text back. The chat said "The
+    /// agent returned no reply." (1.54.1 click-through), which reads as if
+    /// nothing happened. A turn that ran one of the agent's own commands says
+    /// the command finished instead; any other empty turn is unchanged.
+    func testAnAgentCommandWithNoTextSaysItFinished() async throws {
+        let connections = LiveStateLockedBox<[LiveStateMockConnection]>([])
+        let env = makeSessionEnvironment(makeConnection: { spec in
+            let conn = LiveStateMockConnection(spec: spec)
+            connections.withValue { $0.append(conn) }
+            return conn
+        })
+        let host = LiveStateMockHost()
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: host)
+        session.takeCheckpoint = { _ in nil }
+        let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: Self.agyACPProvider)
+        let strings = VitruvianCodeHostStrings()
+
+        session.send("Turn 1", configuration: config, agentPath: "/fake/agy")
+        try await waitUntil("conn1 prompts") { connections.value.first?.promptCalls.count == 1 }
+        let conn = connections.value[0]
+        conn.emit(.slashCommands(["compact", "clear", "help"]))
+        conn.emit(.finished(status: "completed", response: "", error: nil, conversationID: "s-cmd-1"))
+        conn.finishPrompt(with: .endTurn)
+        try await waitUntil("turn 1 done") { !session.isRunning }
+        XCTAssertEqual(session.messages.last?.text, strings.emptyReply, "an ordinary empty turn is unchanged")
+
+        session.send("/compact", configuration: config, agentPath: "/fake/agy")
+        try await waitUntil("conn prompts again") { conn.promptCalls.count == 2 }
+        conn.emit(.finished(status: "completed", response: "", error: nil, conversationID: "s-cmd-1"))
+        conn.finishPrompt(with: .endTurn)
+        try await waitUntil("turn 2 done") { !session.isRunning }
+        XCTAssertEqual(session.messages.last?.text, strings.commandFinishedEmpty)
+        await session.stopAll()
+    }
+
+    // MARK: - The agent settings row follows the picked agent
+
+    /// The row under the composer shows the agent's own settings. After the
+    /// chat is switched to another agent, the old agent's (agy's model
+    /// "gemini-4-hydrogen") stayed on it until the next turn, seen in the
+    /// 1.54.1 click-through. The row is the open session's only while that
+    /// session's agent is the one picked.
+    func testAgentSettingsRowIsEmptyOnceAnotherAgentIsPicked() async throws {
+        let connections = LiveStateLockedBox<[LiveStateMockConnection]>([])
+        let env = makeSessionEnvironment(makeConnection: { spec in
+            let conn = LiveStateMockConnection(spec: spec)
+            connections.withValue { $0.append(conn) }
+            return conn
+        })
+        let session = VitruvianCodeQuickPromptSession(environment: env, host: LiveStateMockHost())
+        session.takeCheckpoint = { _ in nil }
+        let agy = Self.agyACPProvider
+        let config = VitruvianCodeConfiguration(approvalMode: .standard, activeProvider: agy)
+        let options = [AgentConfigOption(id: "model", name: "Model", value: .string("gemini-4-hydrogen"),
+                                         options: ["gemini-4-hydrogen", "gemini-4-neon"], category: "model")]
+
+        session.send("Turn 1", configuration: config, agentPath: "/fake/agy")
+        try await waitUntil("conn1 prompts") { connections.value.first?.promptCalls.count == 1 }
+        let conn1 = connections.value[0]
+        conn1.emit(.configOptions(options))
+        try await waitUntil("options set") { !session.liveState.configOptions.isEmpty }
+        conn1.emit(.finished(status: "completed", response: "OK", error: nil, conversationID: "s-row-1"))
+        conn1.finishPrompt(with: .endTurn)
+        try await waitUntil("turn 1 done") { !session.isRunning }
+
+        XCTAssertEqual(session.agentSettings(for: agy).map(\.id), ["model"], "agy is still the picked agent")
+        XCTAssertEqual(session.agentSettings(for: .claude), [], "Claude picked: agy's settings are not shown")
+        await session.stopAll()
+    }
+
     // MARK: - 4. Slash Commands Cleared
 
     func testSlashCommandsClearedOnNewChatResumeAndConnectionChange() async throws {

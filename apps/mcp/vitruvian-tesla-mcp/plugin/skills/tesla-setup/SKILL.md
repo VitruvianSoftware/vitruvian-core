@@ -24,18 +24,20 @@ If the tesla tools are missing, or the MCP server "failed to connect",
 
 Call `get_setup_status` first and skip the steps it reports done.
 
-1. **Create the app.** At https://developer.tesla.com (signed in with the
+1. **Make the key and host it:** `teslactl keygen` creates
+   `private-key.pem` and `public-key.pem`. Host the public key so
+   `https://<domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`
+   serves `public-key.pem` exactly, on a domain the user controls. Never
+   publish `private-key.pem`.
+2. **Create the app.** At https://developer.tesla.com (signed in with the
    Tesla account, multi-factor auth on), create an application:
-   - Allowed origin: `https://<domain>`, a domain the user controls.
+   - Allowed origin: `https://<domain>`.
    - Redirect URI: `http://localhost:8787/callback`.
    - Scopes: vehicle information, vehicle location, vehicle commands,
      vehicle charging management.
    - Note the client id and client secret.
-2. **Save settings and make the key:**
-   `teslactl setup --client-id <id> --domain <domain>` (add `--region eu` in
-   Europe). This creates `private-key.pem` and `public-key.pem`.
-3. **Host the public key** so `https://<domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`
-   serves `public-key.pem` exactly. Never publish `private-key.pem`.
+3. **Save settings:** `teslactl setup --client-id <id> --domain <domain>`
+   (add `--region eu` in Europe). It keeps the key from step 1.
 4. **Register and log in:** `export TESLA_CLIENT_SECRET=...`, then
    `teslactl register` and `teslactl login` (it opens the browser).
 5. **Pair the key:** `teslactl pair` prints `https://tesla.com/_ak/<domain>`.

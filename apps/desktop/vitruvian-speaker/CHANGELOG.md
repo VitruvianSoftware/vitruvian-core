@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.47.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.2...vitruvian-speaker-v1.47.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** word a too-short designed sample as a design problem ([#5679](https://github.com/VitruvianSoftware/vitruvian-core/issues/5679)) ([28b9246](https://github.com/VitruvianSoftware/vitruvian-core/commit/28b9246753c8f0f9b992bd7e9e0e3e4e7a74fab2))
+
+## [1.47.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.1...vitruvian-speaker-v1.47.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** play the AI voice without gaps when the Mac is busy ([#5661](https://github.com/VitruvianSoftware/vitruvian-core/issues/5661)) ([09462e5](https://github.com/VitruvianSoftware/vitruvian-core/commit/09462e54933876e5176e441a4e71ce96e7600ff0))
+
 ## [1.47.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.0...vitruvian-speaker-v1.47.1) (2026-11-30)
 
 

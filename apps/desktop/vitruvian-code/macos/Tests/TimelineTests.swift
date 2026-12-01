@@ -269,6 +269,20 @@ final class TimelineTests: XCTestCase {
 
     // MARK: - Transcript times
 
+    /// Claude Code writes a pasted image's file path as a user record of its
+    /// own, marked `isMeta`. A reopened chat showed it as a bubble reading
+    /// "[Image: source: /private/tmp/…]" (1.54.1 click-through). Records
+    /// Claude adds itself are not something the user typed.
+    func testAReopenedClaudeChatLeavesOutClaudesOwnRecords() throws {
+        let transcript = """
+        {"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}},{"type":"text","text":"Describe the attached image."}]}}
+        {"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"[Image: source: /private/tmp/x/images/1.png]"}]}}
+        {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"A chat window."}]}}
+        """
+        let messages = try XCTUnwrap(VitruvianCodeEngine.parseClaudeTranscript(transcript))
+        XCTAssertEqual(messages.map(\.text), ["Describe the attached image.", "A chat window."])
+    }
+
     func testAClaudeTranscriptGivesEachMessageItsRecordsTime() throws {
         let transcript = """
         {"type":"user","timestamp":"2026-10-22T01:20:49.851Z","message":{"role":"user","content":"Fix it"}}

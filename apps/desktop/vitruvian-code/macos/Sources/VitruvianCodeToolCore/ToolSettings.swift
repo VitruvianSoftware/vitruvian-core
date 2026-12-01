@@ -352,6 +352,7 @@ public final class ToolSettings: VitruvianCodeHost {
                               agentFailed: Words.text("agentFailed", language),
                               replyStopped: Words.text("replyStopped", language),
                               emptyReply: Words.text("emptyReply", language),
+                              commandFinishedEmpty: Words.text("commandFinishedEmpty", language),
                               worktreeCreationFailed: Words.text("worktreeCreationFailed", language),
                               worktreeFreshSessionNotice: Words.text("worktreeFreshSessionNotice", language),
                               agentSwitchHandoffNotice: Words.text("agentSwitchHandoffNotice", language),

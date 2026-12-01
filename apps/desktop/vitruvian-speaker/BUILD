@@ -73,7 +73,11 @@ swift_library(
     module_name = "VitruvianSpeaker",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":VitruvianSpeakerCore"],
+    # App.swift imports SentryLite, as VitruvianSpeakerLib does.
+    deps = [
+        ":VitruvianSpeakerCore",
+        "//packages/sentry-lite:SentryLite",
+    ],
 )
 
 # A render harness, not a test of how anything looks: it draws Settings ›

@@ -13,6 +13,7 @@ public enum ComposerToolKind: String, CaseIterable, Equatable, Hashable, Sendabl
     case sendLater
     case poll
     case location
+    case contact
     case ai
 
     public var id: String { rawValue }
@@ -212,6 +213,17 @@ extension ComposerModel {
         return nil
     }
 
+    /// Whether Send Contact… can be used now: a chat is open, the app isn't locked, nothing is being edited, and the
+    /// chat takes files (a contact goes as a .vcf file). The `+` row's tool and Message ▸ Send Contact… both ask this.
+    public var canSendContact: Bool {
+        let locked = isLocked || hotkeyDispatcher?.lifecycle.isLocked == true
+        let editing: Bool = {
+            if case .editing = mode { return true }
+            return false
+        }()
+        return roomID != nil && !locked && !editing && features.supportsFileSendForComposer
+    }
+
     /// Tools shown in the expanded `+` tool row in exact order. Tools unsupported by the active
     /// chat/network are omitted; tools that require prerequisites (like Send Later on an empty draft)
     /// remain visible with `isEnabled == false` and a human-readable `disabledReason`.
@@ -254,6 +266,10 @@ extension ComposerModel {
         }
         if !editing, features.supportsLocationShareForComposer {
             items.append(ComposerToolItem(kind: .location, isEnabled: hasRoom && !locked))
+        }
+        // A contact goes as a .vcf file, so it is offered where files are.
+        if !editing, features.supportsFileSendForComposer {
+            items.append(ComposerToolItem(kind: .contact, isEnabled: canSendContact))
         }
         items.append(ComposerToolItem(kind: .ai, isEnabled: hasRoom && !locked))
 

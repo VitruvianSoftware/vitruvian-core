@@ -1372,3 +1372,289 @@ fn dependency_map_knows_the_root_package() {
     let bare = tmp("npm-map-bare");
     assert_eq!(map_packages(bare.to_str().unwrap(), "\na\n"), v(&["a"]));
 }
+
+/// A repository with a dedicated Kotlin toolchain package, two Kotlin
+/// packages (one an Android library the other depends on), a Mac unit and a
+/// Linux unit that compile no Kotlin.
+fn kotlin_repo(tag: &str) -> PathBuf {
+    let d = tmp(tag);
+    write(&d, "BUILD", "");
+    write(&d, "tools/toolchains/BUILD", "\"Shared toolchains\"\n");
+    write(
+        &d,
+        "tools/toolchains/kotlin/BUILD",
+        "load(\"@rules_kotlin//kotlin:core.bzl\", \"define_kt_toolchain\")\n\ndefine_kt_toolchain(name = \"kotlin_toolchain\", jvm_target = \"11\")\n",
+    );
+    write(
+        &d,
+        "packages/design-system/android/BUILD",
+        r#"load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+pipeline_unit(name = "design-system-android", tier = "L1", persona = "frontend", runner = "ubuntu-26.04", test_targets = [":unit_tests"])"#,
+    );
+    write(
+        &d,
+        "apps/mobile/remote/BUILD",
+        r#"load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_test")
+pipeline_unit(name = "remote", tier = "L1", persona = "frontend", runner = "ubuntu-26.04", test_targets = [":remote_test"])"#,
+    );
+    write(
+        &d,
+        "apps/desktop/code/macos/BUILD",
+        r#"pipeline_unit(name = "code-macos", tier = "L1", persona = "frontend", runner = "xcode-27", test_targets = [":mac_test"])"#,
+    );
+    write(
+        &d,
+        "packages/sdk/BUILD",
+        r#"pipeline_unit(name = "sdk", tier = "L1", persona = "backend", runner = "ubuntu-26.04", test_targets = [":sdk_test"])"#,
+    );
+    // Not ours: a vendored tree is never a Kotlin package of this repo.
+    write(
+        &d,
+        "node_modules/dep/BUILD",
+        "load(\"@rules_kotlin//kotlin:jvm.bzl\", \"kt_jvm_library\")\n",
+    );
+    d
+}
+
+fn kotlin_runner() -> Mock {
+    Mock::new(&[
+        (
+            "//packages/design-system/android:all",
+            &[
+                "//packages/design-system/android:unit_tests",
+                "//apps/mobile/remote:remote_test",
+            ],
+        ),
+        (
+            "//apps/mobile/remote:all",
+            &["//apps/mobile/remote:remote_test"],
+        ),
+    ])
+}
+
+#[test]
+fn kotlin_toolchain_package_is_not_a_global_change() {
+    assert_eq!(
+        check_global_impact(&v(&["tools/toolchains/kotlin/BUILD"])),
+        (false, String::new())
+    );
+    // The shared toolchains package is still the safe default: a toolchain
+    // without a package of its own may reach anything.
+    assert_eq!(
+        check_global_impact(&v(&["tools/toolchains/BUILD"])),
+        (
+            true,
+            "core toolchain directory changed: tools/toolchains/BUILD".to_string()
+        )
+    );
+}
+
+#[test]
+fn kotlin_toolchain_change_runs_only_the_kotlin_units() {
+    let d = kotlin_repo("kotlin-plan");
+    let root = d.to_str().unwrap();
+    let runner = kotlin_runner();
+    let p = Engine::new(root, &runner)
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert_eq!(
+        p.affected_packages,
+        Some(v(&[
+            "//apps/mobile/remote:all",
+            "//packages/design-system/android:all",
+        ]))
+    );
+    let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["design-system-android", "remote"]);
+}
+
+#[test]
+fn kotlin_toolchain_change_runs_everything_when_it_cannot_tell_who_compiles_kotlin() {
+    // No package loads rules_kotlin: the scan must not conclude "nothing".
+    let d = tmp("kotlin-none");
+    write(&d, "BUILD", "");
+    write(
+        &d,
+        "tools/toolchains/kotlin/BUILD",
+        "load(\"@rules_kotlin//kotlin:core.bzl\", \"define_kt_toolchain\")\n",
+    );
+    write(
+        &d,
+        "packages/sdk/BUILD",
+        r#"pipeline_unit(name = "sdk", tier = "L1", persona = "backend", runner = "ubuntu-26.04", test_targets = [":sdk_test"])"#,
+    );
+    let runner = Mock::new(&[]);
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(p.is_global_impact && !p.is_degraded);
+    assert_eq!(
+        p.sweep_reason,
+        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and no package loads rules_kotlin"
+    );
+    assert_eq!(p.matrix.len(), 1);
+
+    // A macro file that wraps Kotlin rules hides which packages use them.
+    let d = kotlin_repo("kotlin-macro");
+    write(
+        &d,
+        "tools/android/defs.bzl",
+        "load(\"@rules_kotlin//kotlin:android.bzl\", \"kt_android_library\")\n",
+    );
+    let runner = kotlin_runner();
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(p.is_global_impact);
+    assert_eq!(
+        p.sweep_reason,
+        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and tools/android/defs.bzl wraps rules_kotlin, so its users cannot be told apart"
+    );
+    assert_eq!(p.matrix.len(), 4);
+}
+
+#[test]
+fn kotlin_toolchain_change_stays_on_the_dependency_map() {
+    // The map knows the Kotlin packages but not the toolchain's own package
+    // (a package with no targets at the diff base is not in it). Planning
+    // must stay on the map, where a Mac unit wakes only for packages its own
+    // targets reach. On the live query a Mac unit declared above an Android
+    // package (as vitruvian-wand's is) wakes for any test below it; here the
+    // live query fails, so falling off the map would sweep everything.
+    let d = kotlin_repo("kotlin-map");
+    write(
+        &d,
+        "packages/design-system/BUILD",
+        r#"pipeline_unit(name = "design-system-macos", tier = "L1", persona = "frontend", runner = "xcode-27", test_targets = ["//packages/design-system/macos:mac_test"])"#,
+    );
+    let root = d.to_str().unwrap();
+    let runner = Mock::failing();
+    let mut e = Engine::new(root, &runner);
+    let mut tests = BTreeMap::new();
+    tests.insert(
+        "packages/design-system/android".to_string(),
+        v(&[
+            "//packages/design-system/android:unit_tests",
+            "//apps/mobile/remote:remote_test",
+        ]),
+    );
+    tests.insert(
+        "apps/mobile/remote".to_string(),
+        v(&["//apps/mobile/remote:remote_test"]),
+    );
+    let mut up = BTreeMap::new();
+    up.insert(
+        "design-system-macos".to_string(),
+        v(&["packages/design-system/macos"]),
+    );
+    // A Mac unit whose own targets reach a Kotlin package does wake.
+    up.insert(
+        "code-macos".to_string(),
+        v(&["apps/desktop/code/macos", "packages/design-system/android"]),
+    );
+    e.rdeps_map = Some(RdepsMap {
+        schema: RDEPS_MAP_SCHEMA,
+        commit: "abc".into(),
+        packages: Some(v(&[
+            "",
+            "apps/desktop/code/macos",
+            "apps/mobile/remote",
+            "packages/design-system",
+            "packages/design-system/android",
+            "packages/design-system/macos",
+            "packages/sdk",
+            "tools/toolchains",
+        ])),
+        tests: Some(tests),
+        unit_packages: Some(up),
+    });
+    let p = e
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert_eq!(p.plan_source, PLAN_SOURCE_MAP, "{}", p.plan_source_note);
+    let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["code-macos", "design-system-android", "remote"]);
+}
+
+#[test]
+fn kotlin_consumers_are_found_however_the_load_is_spelled() {
+    // The canonical spellings Bazel prints (`@@rules_kotlin+//`) and the
+    // old WORKSPACE name load the same rules.
+    let d = kotlin_repo("kotlin-spelling");
+    write(
+        &d,
+        "apps/canonical/BUILD",
+        "load(\"@@rules_kotlin+//kotlin:jvm.bzl\", \"kt_jvm_test\")\n",
+    );
+    write(
+        &d,
+        "apps/legacy/BUILD.bazel",
+        "load(\"@io_bazel_rules_kotlin//kotlin:jvm.bzl\", \"kt_jvm_test\")\n",
+    );
+    let got =
+        scoped_toolchain_packages(d.to_str().unwrap(), &v(&["tools/toolchains/kotlin/BUILD"]))
+            .unwrap();
+    assert_eq!(
+        got,
+        v(&[
+            "//apps/canonical:all",
+            "//apps/legacy:all",
+            "//apps/mobile/remote:all",
+            "//packages/design-system/android:all",
+        ])
+    );
+}
+
+#[test]
+fn a_macro_beside_the_kotlin_toolchain_runs_everything() {
+    // The toolchain's own BUILD file is not a consumer, but a .bzl file in
+    // its package that wraps the rules hides its users like any other.
+    let d = kotlin_repo("kotlin-macro-beside");
+    write(
+        &d,
+        "tools/toolchains/kotlin/defs.bzl",
+        "load(\"@rules_kotlin//kotlin:jvm.bzl\", \"kt_jvm_library\")\n",
+    );
+    let runner = kotlin_runner();
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(p.is_global_impact);
+    assert_eq!(
+        p.sweep_reason,
+        "Kotlin toolchain changed (tools/toolchains/kotlin/BUILD) and tools/toolchains/kotlin/defs.bzl wraps rules_kotlin, so its users cannot be told apart"
+    );
+}
+
+#[test]
+fn a_dot_slash_path_is_read_like_the_plain_one() {
+    for (f, want) in [
+        (
+            "./MODULE.bazel",
+            "root build/toolchain config changed: MODULE.bazel",
+        ),
+        (
+            "./tools/toolchains/BUILD",
+            "core toolchain directory changed: tools/toolchains/BUILD",
+        ),
+    ] {
+        assert_eq!(
+            check_global_impact(&v(&[f])),
+            (true, want.to_string()),
+            "{f}"
+        );
+    }
+    let d = kotlin_repo("kotlin-dot-slash");
+    let runner = kotlin_runner();
+    let p = Engine::new(d.to_str().unwrap(), &runner)
+        .compute_plan(v(&["./tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
+        .unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    let mut names: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["design-system-android", "remote"]);
+}

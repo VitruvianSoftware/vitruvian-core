@@ -212,6 +212,7 @@ var methods = map[string]handler{
 	"room.directChat":       roomDirectChat,
 	"room.info":             roomInfo,
 	"room.setLocalOverride": roomSetLocalOverride,
+	"room.silenced":         roomSilenced,
 	"room.export":           roomExport,
 	"room.reportSpam":       roomReportSpam,
 	"room.setName":          roomSetName,

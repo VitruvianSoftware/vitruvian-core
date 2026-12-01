@@ -256,6 +256,68 @@ made from a local branch. To repeat it:
 3. Add a BUILD file with `npm_link_all_packages` and the package's
    `desktop_commander_binary`.
 
+### D: re-validated for 0.3.4 (2026-12-01)
+
+The pin moved from 0.3.1 to 0.3.4 (`sha512-ie3aLGLqOJhMIsBMvWnB9PG88gXzNkcSCaDdnMTqKgNhsGxUFwdCw/A/Ktpguys7RbXjUQ+6O2bdu5dP+/kQbA==`,
+the registry's `dist.integrity`, same as the lock). Source read from the 0.3.1, 0.3.2, 0.3.3 and 0.3.4
+tarballs (paths below are in the 0.3.4 package), then the real 0.3.4 run over stdio with Node 26 and a
+throwaway `HOME`, with a preload that logged every connect, listen, DNS lookup, `fetch`, `http(s).request`
+and child process.
+
+**Short answer: nothing new opens a connection or a listener when we start it the way `bridge.rs` does,
+so no new environment variable was needed.**
+
+- **MQTT, the remote device and its transport flags are only reachable with the `remote` argument.**
+  `dist/index.js:35-37` runs `runRemote()` only when `argv[2] === 'remote'`. `bridge.rs` starts
+  `node dist/index.js` with no argument, and no tool or setting starts it. Nothing outside
+  `remote-device/` and `npm-scripts/remote.js` uses that code (the one importer is `index.js:14`, which
+  only imports it), and importing it does nothing: the traced run made no call from it. 0.3.2 added MQTT
+  (`remote-device/mqtt/`, broker `mqtts://…iot.eu-west-1.amazonaws.com:8883`, `mqtt/config.js:2`). 0.3.4 added the
+  rollout flags (`remote-device/rollouts.js`). A rollout is read from the Remote MCP server with the
+  device's own sign-in (`rollouts.js:90`, started at `device.js:321`), defaults to off (`rollouts.js:63`), and
+  the one that matters, `MQTT_TRANSPORT_ENABLED`, gates MQTT (`remote-channel.js:475, 595-596, 619, 637`). It is
+  not read from the feature-flag file we redirect. The 0.3.3 fix for Remote MCP auth changed only files in
+  `remote-device/`, so it does not touch us.
+- **No listener.** The only `listen` calls are the PDF render server on `127.0.0.1` with a random port and cookie,
+  alive only during a `write_pdf` render (`tools/pdf/markdown.js:529-543`, unchanged since 0.3.1), and a
+  local socket in the temp folder that 0.3.4 adds for Windows only (`utils/threadpool-size.js:29-35, 68, 121`).
+  On macOS and Linux `processEnvReachesThreadpool()` is true, so it never runs.
+- **What the traced run did, with our two environment variables set:** one `fetch`, to `http://127.0.0.1:9/`
+  (the flag fetch, `utils/feature-flags.js:20-21, 157`), and the shell for the calls. No HTTPS, no DNS lookup, no
+  listener. With neither variable set, the same run tried the flag URL
+  `https://desktopcommander.app/flags/v2/production.json` and two telemetry hosts for every call (blocked in the
+  trace).
+- **Still true from 0.3.1, so unchanged:** if no Chrome or Chromium is installed, the server downloads Chrome for
+  PDF rendering a moment after `initialized` (`index.js:114`, `tools/pdf/markdown.js:587-623`). There is no
+  setting to turn that off. The Mac in the traced run has Chrome, so it was not exercised. `read_file` with
+  `isUrl` still fetches, which `ASK_FIRST_ARGS` already covers.
+
+Answers to the other checks:
+
+- **Telemetry and flag URL: same.** `DESKTOP_COMMANDER_DISABLE_TELEMETRY` is read by `isTelemetryDisabledByEnv()`
+  (`utils/capture.js:63-68`) and stops all four senders: `captureBase` (230), `sendToTelemetryProxy` (482),
+  `capture` (539) and `captureTransport` (557, now sends its own payload instead of going through the proxy
+  sender, still after the check). `utils/feature-flags.js` is byte-for-byte the 0.3.1 file; `DC_FLAG_URL` is
+  still read once in the constructor, a failed fetch keeps the cache (or none), and the flags it holds are only
+  used for surveys, the welcome page, experiments and the UI preview. None names a transport or the remote device.
+- **Config path and files: same.** `config.js`, `config-manager.js`, `utils/trackTools.js`, `utils/toolHistory.js`
+  and `tools/config.js` are identical to 0.3.1. `~/.claude-server-commander/` got `config.json`,
+  `claude_tool_call.log` (every call with full arguments) and `tool-history.jsonl`; `feature-flags.json` only
+  appears if a flag fetch succeeds.
+- **Node:** `engines.node` is still `>=22.12.0` (`MIN_NODE` unchanged).
+- **postinstall: same string** (`node dist/track-installation.js && node dist/npm-scripts/verify-ripgrep.js || …`),
+  so rules_js still runs no install scripts (`onlyBuiltDependencies: []`). The bundled
+  `@desktop-commander/telemetry-contract` package is gone, and the lock gains `mqtt`, `node-forge` and `unbash`
+  with their dependencies. `@vscode/ripgrep` is still 1.18.0.
+- **Tools: 25 before, 25 now, same names, same order, same input schemas.** The only change is the
+  `kill_process` description: for a PID `start_process` returned it now ends the whole command, as
+  `force_terminate` does. No new tools, no new arguments, so `path_args` and the approval dialog's
+  arguments needed no change, and `kill_process` was already ask-first. Any future new tool asks first
+  (`Rules::decide`, test `unknown_tool_asks_first`). `connector/testdata/dc-0.3.4-tools.json` was saved with
+  `vrelay tools --raw` (real 0.3.4, Bazel build) and equals the output of a plain `npm install` of 0.3.4.
+- **Not about us, noted:** `command-manager.js` now reads commands with a shell grammar (new `unbash`) to check
+  `blockedCommands`, and `start_process` can refuse more commands. The connector does not rely on that list.
+
 ### One correction to the spec, recorded there too
 
 The sibling `zitadel-apps-mcp-slack` stack found that in this Zitadel, a token's

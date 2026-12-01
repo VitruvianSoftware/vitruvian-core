@@ -31,7 +31,7 @@ pub struct Settings {
     /// apart from [`Settings::port`], so the public route never reaches it
     /// (the counts name device ids). Unset: no metrics listener.
     pub metrics_port: Option<u16>,
-    /// Public origin with no trailing slash, e.g. https://relay.ipv1337.dev
+    /// Public origin with no trailing slash, e.g. https://relay.vitruviansoftware.dev
     pub public_url: String,
     pub issuer: String,
     pub project_id: String,
@@ -443,15 +443,11 @@ mod tests {
         );
     }
 
-    /// Access is by role now: the old list of people is not a setting any
-    /// more, and a blank role means the default, never "no role".
+    /// Access is by role: a blank role means the default, never "no role".
     #[test]
-    fn access_is_by_role_not_a_list_of_people() {
+    fn a_blank_role_means_the_default_role() {
         let mut env = base();
-        env.insert("ALLOWED_SUBJECTS", "someone");
-        let s = load(&env).unwrap();
-        assert_eq!(s.required_role, "relay-user");
-        assert!(!format!("{s:?}").contains("someone"));
+        assert_eq!(load(&env).unwrap().required_role, "relay-user");
         env.insert("REQUIRED_ROLE", "  ");
         assert_eq!(load(&env).unwrap().required_role, "relay-user");
     }

@@ -460,7 +460,7 @@ pub enum Need {
 use Need::{Optional, Required};
 
 /// The tools [`summary_keys`] knows, checked against the pinned
-/// desktop-commander 0.3.1 schemas (`testdata/dc-0.3.1-tools.json`).
+/// desktop-commander 0.3.4 schemas (`testdata/dc-0.3.4-tools.json`).
 pub const SUMMARY_TOOLS: &[&str] = &[
     "read_file",
     "start_process",
@@ -476,7 +476,7 @@ pub const SUMMARY_TOOLS: &[&str] = &[
 ];
 
 /// The arguments the dialog shows for `tool`, in order: everything that says
-/// what runs or where. Names are desktop-commander 0.3.1's (dispatched by
+/// what runs or where. Names are desktop-commander 0.3.4's (dispatched by
 /// exact, case-sensitive name).
 pub fn summary_keys(tool: &str) -> &'static [(&'static str, Need)] {
     match tool {
@@ -1192,7 +1192,7 @@ mod tests {
     fn pinned_schemas() -> std::collections::HashMap<String, Value> {
         let base = std::env::var("TEST_SRCDIR").expect("run under bazel test");
         let path = PathBuf::from(base)
-            .join("_main/apps/suites/vitruvian-relay/connector/testdata/dc-0.3.1-tools.json");
+            .join("_main/apps/suites/vitruvian-relay/connector/testdata/dc-0.3.4-tools.json");
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         raw["tools"]
             .as_array()
@@ -1210,11 +1210,11 @@ mod tests {
     #[test]
     fn summary_keys_exist_in_pinned_schemas() {
         let schemas = pinned_schemas();
-        assert_eq!(schemas.len(), 25, "desktop-commander 0.3.1 lists 25 tools");
+        assert_eq!(schemas.len(), 25, "desktop-commander 0.3.4 lists 25 tools");
         for tool in SUMMARY_TOOLS {
             let schema = schemas
                 .get(*tool)
-                .unwrap_or_else(|| panic!("{tool} is not a desktop-commander 0.3.1 tool"));
+                .unwrap_or_else(|| panic!("{tool} is not a desktop-commander 0.3.4 tool"));
             let required: Vec<&str> = schema["required"]
                 .as_array()
                 .map(|r| r.iter().filter_map(Value::as_str).collect())
@@ -1391,7 +1391,7 @@ mod tests {
         for (tool, arg) in crate::rules::ASK_FIRST_ARGS {
             assert!(
                 schemas[*tool]["properties"].get(*arg).is_some(),
-                "{tool}.{arg} is not in the 0.3.1 schema"
+                "{tool}.{arg} is not in the 0.3.4 schema"
             );
             assert!(
                 summary_keys(tool).iter().any(|(k, _)| k == arg),

@@ -822,7 +822,8 @@ public enum BroadcastCommand {
                 }
             }
 
-            let timeoutSeconds = VitruvianSpeakerCommandLine.announceTimeout(message, config: effectiveConfig)
+            let timeoutSeconds = VitruvianSpeakerCommandLine.announceTimeout(
+                message, config: effectiveConfig, aiVoices: AIVoiceStore(profile: targetEngine.profile))
             let source = BroadcastSource.inferred(from: environment)
             let session = SessionOrigin.fromEnvironment(environment, agent: source.agent)
             let announcer = announcerOverride ?? targetEngine.announcer

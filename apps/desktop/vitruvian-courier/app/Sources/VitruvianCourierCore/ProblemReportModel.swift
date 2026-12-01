@@ -510,6 +510,16 @@ public struct UnavailableReportUploader: ReportUploader {
     }
 }
 
+/// What the Report a Problem sheet is opened for.
+public enum ProblemReportKind: Equatable, Sendable {
+    case problem
+    /// Send Feedback (`⌘⌥/`): the same sheet, the description started with "Feedback: ".
+    case feedback
+
+    /// What a feedback report's description starts with.
+    public static var feedbackPrefill: String { String(localized: "Feedback: ") }
+}
+
 /// Model for the local-only **Report a Problem** sheet (`⌘⇧P`).
 ///
 /// Builds a local diagnostic bundle containing `report.json`, `bridges.json`, `stderr-scrubbed.log`, and any
@@ -536,6 +546,8 @@ public final class ProblemReportModel: ObservableObject {
     @Published public private(set) var errorText: String?
     @Published public private(set) var previewJSONText: String = "{}"
     @Published public private(set) var previewStderrText: String = ""
+    /// A problem, or feedback (Send Feedback): the sheet's title and the description it starts with.
+    @Published public private(set) var kind: ProblemReportKind = .problem
 
     public let contextRoomID: String?
     public let contextEventID: String?
@@ -553,6 +565,19 @@ public final class ProblemReportModel: ObservableObject {
         self.contextEventID = contextEventID
         self.reportUploader = reportUploader
         rebuildPreviewText()
+    }
+
+    /// The sheet opens for `kind`. Feedback starts the description with "Feedback: " unless the person has already
+    /// written something; going back to a problem takes that start away again, and only that.
+    public func begin(kind newKind: ProblemReportKind) {
+        kind = newKind
+        let prefill = ProblemReportKind.feedbackPrefill
+        switch newKind {
+        case .feedback:
+            if descriptionText.isEmpty { descriptionText = prefill }
+        case .problem:
+            if descriptionText == prefill { descriptionText = "" }
+        }
     }
 
     /// Invokes the `ReportUploader` seam and populates `uploadNotice` with the disposition message.

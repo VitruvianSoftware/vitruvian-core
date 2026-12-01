@@ -417,6 +417,7 @@ func TestGoStructJSONKeysMatchProtocol(t *testing.T) {
 		{"FileKindFeatures", *fk},
 		{"MediaCapFeature", mc},
 		{"Member", store.MemberHit{}},
+		{"SilencedResult", silencedJSON{}},
 		// HistoryOff is left out when the network has no such setting, so the sample carries it.
 		{"RoomInfoResult", actions.RoomInfo{HistoryOff: func() *bool { off := true; return &off }()}},
 		{"ContactCandidate", actions.ContactCandidate{RoomID: "!r:courier.local"}},
@@ -1064,6 +1065,9 @@ func prepare(t *testing.T, w *world, name string, params map[string]any) {
 			raw, ok, err := w.s.GetState(ctx, w.room, "com.beeper.disappearing_timer", "")
 			return err == nil && ok && strings.Contains(string(raw), `"timer":604800000`)
 		}, 10*time.Second, 10*time.Millisecond, "the bridge never stored the week-long timer")
+		params["room_id"] = w.room
+	case "room.silenced":
+		w.direct(t)
 		params["room_id"] = w.room
 	case "room.members":
 		require.NoError(t, w.s.SetMember(ctx, w.room, "@whatsapp_ana:courier.local", json.RawMessage(`{"membership":"join","displayname":"Ana Example"}`)))

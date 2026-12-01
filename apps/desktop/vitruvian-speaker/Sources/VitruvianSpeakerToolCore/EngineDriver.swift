@@ -138,7 +138,8 @@ public final class EngineDriver: SpeakerDriver, Sendable {
         Task.detached {
             let command = Self.command(for: job)
             let limit = await MainActor.run {
-                VitruvianSpeakerCommandLine.timeLimit(for: command, settings: { engine.config.config })
+                VitruvianSpeakerCommandLine.timeLimit(for: command, settings: { engine.config.config },
+                                                      aiVoices: AIVoiceStore(profile: engine.profile))
             }
             // The clock starts before the work does, so work that answers at
             // once cannot get ahead of it.

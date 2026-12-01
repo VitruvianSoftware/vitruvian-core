@@ -3168,7 +3168,7 @@ final class ViewSnapshotTests: XCTestCase {
                 visited.insert(button.accessibilityIdentifier())
             }
         }
-        for kind in [ComposerToolKind.attachFile, .photo, .gif, .sticker, .voiceNote, .sendLater, .poll, .location, .ai] {
+        for kind in [ComposerToolKind.attachFile, .photo, .gif, .sticker, .voiceNote, .sendLater, .poll, .location, .contact, .ai] {
             XCTAssertTrue(visited.contains(kind.accessibilityIdentifier), "Tab never reached \(kind)")
         }
 

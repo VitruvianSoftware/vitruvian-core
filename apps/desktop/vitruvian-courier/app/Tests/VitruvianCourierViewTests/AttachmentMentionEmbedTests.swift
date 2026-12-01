@@ -289,12 +289,19 @@ final class AttachmentMentionEmbedTests: XCTestCase {
         }
     }
 
-    /// Pumps the run loop until the view has drawn some red (a picture arrived), or a few seconds pass: it returns the
-    /// moment the picture is there instead of always waiting the longest.
-    private func settleUntilRed(_ view: NSView) {
-        for _ in 0 ..< 1500 {
+    /// Pumps the run loop until the view has drawn some red (a picture arrived), and, when `titleOf` is given, until that
+    /// video's title and channel are kept too. It returns the moment both are there instead of always waiting the
+    /// longest. The title is fetched by a task of its own, so a picture on screen does not mean it has come; and it
+    /// must be waited for here, while the card is still on screen: once the render ends the card goes, and its
+    /// fetch is cancelled. The timeout is only a backstop for a test that would otherwise hang.
+    private func settleUntilRed(_ view: NSView) { settleUntilRed(view, titleOf: nil) }
+
+    private func settleUntilRed(_ view: NSView, titleOf videoID: String?) {
+        let deadline = Date(timeIntervalSinceNow: 30)
+        while Date() < deadline {
             RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
             view.layoutSubtreeIfNeeded()
+            if let videoID, EmbedThumbnail.cachedMetadata(videoID: videoID) == nil { continue }
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
             view.cacheDisplay(in: view.bounds, to: rep)
             if count(rep, where: { $0.redComponent > 0.85 && $0.greenComponent < 0.4 && $0.blueComponent < 0.4 }) > 50 { return }
@@ -348,7 +355,7 @@ final class AttachmentMentionEmbedTests: XCTestCase {
         }
 
         // Allowed: the picture and oEmbed metadata are fetched when title is absent.
-        try Snapshot.render("embed-remote-on", width: 360, prepare: settleUntilRed) {
+        try Snapshot.render("embed-remote-on", width: 360, prepare: { self.settleUntilRed($0, titleOf: "Zx9Qk3LmN-_") }) {
             EmbedConsentCard(messageID: "$e", descriptor: descriptor, isLoaded: false, allowsRemoteThumbnail: true,
                              session: session, onLoadEmbed: {}).padding(14)
         }
@@ -583,7 +590,7 @@ final class AttachmentMentionEmbedTests: XCTestCase {
         let rowItem = try XCTUnwrap(Fixture.items([ytEventNoTitle], isDirect: true).first { if case .message = $0 { true } else { false } })
         var rowActions = VitruvianCourier.MessageActions(now: { Fixture.now })
         rowActions.loadExternalEmbedsAutomatically = false
-        try Snapshot.render("message-row-yt-off", width: 420, prepare: settleUntilRed) {
+        try Snapshot.render("message-row-yt-off", width: 420, prepare: { self.settleUntilRed($0, titleOf: "K9mPq2LwX-_") }) {
             TimelineItemView(item: rowItem, isSelected: false, showsSent: false, actions: rowActions, ui: MessageUI())
         }
         XCTAssertTrue(

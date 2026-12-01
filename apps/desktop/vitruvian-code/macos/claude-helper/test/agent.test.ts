@@ -293,7 +293,7 @@ function createConnectedHarness(options: ClaudeHelperAgentOptions): Harness {
   // Hermetic by default: never run a real `claude --version`. The default is
   // the oldest claude that takes MCP servers over stdin.
   const { app } = createClaudeHelperApp({
-    detectVersionFn: async () => "2.1.326",
+    detectVersionFn: async () => "2.1.330",
     ...options,
   });
   const receivedUpdates: SessionNotification[] = [];
@@ -419,7 +419,7 @@ describe("ClaudeHelperAgent over real ACP streams", () => {
       expect(res._meta).toEqual({
         vitruvian: {
           claudeVersion: "2.1.45",
-          minClaudeVersionForMcpSecrets: "2.1.326",
+          minClaudeVersionForMcpSecrets: "2.1.330",
         },
       });
     } finally {
@@ -440,7 +440,7 @@ describe("ClaudeHelperAgent over real ACP streams", () => {
       expect(res._meta).toEqual({
         vitruvian: {
           claudeVersion: null,
-          minClaudeVersionForMcpSecrets: "2.1.326",
+          minClaudeVersionForMcpSecrets: "2.1.330",
         },
       });
     } finally {
@@ -1723,7 +1723,7 @@ describe("ClaudeHelperAgent over real ACP streams", () => {
       secrets: boolean;
       expect: "initialize" | "argv" | "error";
     }> = [
-      { version: "2.1.326", secrets: true, expect: "initialize" },
+      { version: "2.1.330", secrets: true, expect: "initialize" },
       { version: "2.2.0", secrets: false, expect: "initialize" },
       { version: "2.1.322", secrets: false, expect: "argv" },
       { version: "2.1.322", secrets: true, expect: "error" },

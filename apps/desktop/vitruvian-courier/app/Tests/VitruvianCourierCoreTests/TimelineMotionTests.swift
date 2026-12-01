@@ -90,11 +90,28 @@ final class TimelineMotionTests: XCTestCase {
         h.server.receivedParams("room.events").compactMap { $0["room_id"] as? String }
     }
 
+    /// The methods asked of the engine that name one of `rooms`, in the order they came. Opening a chat sends the
+    /// engine a few calls of its own (marking it read, for one) that are not awaited, so they reach the engine at
+    /// whatever moment the machine allows: a count taken when the open returns cannot say which calls are whose.
+    /// Asking by chat tells what a hover or the warm-up asked of the chats it read ahead, whatever the open chat sent.
+    private func methodsAsked(_ h: ConversationHarness, about rooms: Set<String>) -> [String] {
+        h.server.received.compactMap { request in
+            guard let method = request["method"] as? String,
+                  let params = request["params"],
+                  JSONSerialization.isValidJSONObject(params),
+                  let data = try? JSONSerialization.data(withJSONObject: params),
+                  let text = String(data: data, encoding: .utf8),
+                  rooms.contains(where: { text.contains("\"\($0)\"") })
+            else { return nil }
+            return method
+        }
+    }
+
     func testHoverReadsTheFirstPageAfter80msAndThenOpeningShowsItAtOnce() async throws {
         let time = FakeTime()
         let h = try await start(fiveChats(), sleep: { try await time.sleep(for: $0) })
         try await h.open("!a")
-        let before = h.server.receivedMethods().count
+        XCTAssertEqual(methodsAsked(h, about: ["!b"]), [], "nothing was asked about !b before the pointer reached it")
 
         h.conversation.hoverPrefetch("!b", inside: true)
         try await waitUntil { time.pendingSleeps == [0.08] }
@@ -104,8 +121,8 @@ final class TimelineMotionTests: XCTestCase {
         time.advance(0.001)
         try await waitUntil { h.conversation.prefetchedRoomsForTesting == ["!b"] }
 
-        // Read-only: the only thing asked of the engine was the page itself.
-        XCTAssertEqual(Array(h.server.receivedMethods().dropFirst(before)), ["room.events"])
+        // Read-only: the only thing asked of the engine about !b was the page itself.
+        XCTAssertEqual(methodsAsked(h, about: ["!b"]), ["room.events"])
 
         // Opening it draws its messages in the same turn, while the newest page is read again.
         h.script.hold("!b")
@@ -165,17 +182,18 @@ final class TimelineMotionTests: XCTestCase {
         for room in rooms { events[room] = history(2, room: room) }
         let h = try await start(events, sleep: { try await time.sleep(for: $0) })
         try await h.open("!r1")
-        let before = h.server.receivedMethods().count
 
         h.conversation.warmFirstPages(of: rooms) // the open chat is in the list: skipped
-        for _ in 0 ..< 60 {
-            if time.pendingSleeps.isEmpty { try await Task.sleep(for: .milliseconds(30)) }
+        // Moves the clock on at every look until the warm-up has read what it will read: a fixed number of turns
+        // would end sooner than the reads when the machine is busy.
+        try await waitUntil {
             time.advance(3)
+            return h.conversation.prefetchedRoomsForTesting.count == ConversationModel.prefetchLimit - 1
         }
-        try await waitUntil { h.conversation.prefetchedRoomsForTesting.count == ConversationModel.prefetchLimit - 1 }
         XCTAssertFalse(h.conversation.prefetchedRoomsForTesting.contains("!r1"))
         XCTAssertLessThanOrEqual(h.conversation.prefetchedRoomsForTesting.count, ConversationModel.prefetchLimit)
-        let after = Array(h.server.receivedMethods().dropFirst(before))
+        // The open chat is left out: what it sends of its own (marking it read) is not the warm-up's.
+        let after = methodsAsked(h, about: Set(rooms).subtracting(["!r1"]))
         XCTAssertTrue(after.allSatisfy { $0 == "room.events" }, "read-only: \(Set(after))")
         XCTAssertLessThanOrEqual(after.count, ConversationModel.prefetchLimit)
     }
@@ -245,11 +263,10 @@ final class TimelineMotionTests: XCTestCase {
         try await waitUntil { h.conversation.prefetchedRoomsForTesting.contains("!h") }
         XCTAssertEqual(roomEventsRooms(h).filter { ["!w1", "!w2", "!w3", "!h"].contains($0) }, ["!w1", "!h"],
                        "the hover goes before the next of the warm-up")
-        for _ in 0 ..< 10 {
-            if time.pendingSleeps.isEmpty { try await Task.sleep(for: .milliseconds(30)) }
+        try await waitUntil {
             time.advance(1)
+            return h.conversation.prefetchedRoomsForTesting.count == 4
         }
-        try await waitUntil { h.conversation.prefetchedRoomsForTesting.count == 4 }
     }
 
     /// A page read ahead is dropped when anything changes in its chat, so opening it never shows a message that was

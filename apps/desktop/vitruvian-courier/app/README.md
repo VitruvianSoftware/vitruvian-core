@@ -164,7 +164,7 @@ The injector signs the app after it writes the plist, and it signs it the way th
 - **Extra flags.** `VITRUVIAN_COURIER_SIGN_FLAGS` adds flags to both signatures, split on spaces.
 - **Entitlements.** `Resources/VitruvianCourier.entitlements` holds only what the hardened runtime needs before macOS will even ask the person. Vitruvian Courier is not sandboxed (it ships directly, not through the Mac App Store), and its engine, a Go program with Signal's Rust library linked in, runs under the hardened runtime without any exception. Without these, the hardened runtime refuses the resource silently, with no prompt:
   - `com.apple.security.device.audio-input`: recording voice notes (milestone 4.5b) and Talk to Type. macOS still asks the person first.
-  - `com.apple.security.personal-information.addressbook`: matching people with your Contacts and "Save to Contacts" (4.5a). macOS still asks first.
+  - `com.apple.security.personal-information.addressbook`: matching people with your Contacts, "Save to Contacts" (4.5a) and Send Contact… (the picker needs no permission; Contacts is asked only if the chosen contact has to be read again to be written as a vCard). macOS still asks first.
   - `com.apple.security.personal-information.calendars`: the Calendar pane and "Add to Calendar" (4.5a). macOS still asks first.
   `inject_app_credentials_test` fails if any of the three goes missing. A new entitlement goes in that file and one line here: what it is and why.
 

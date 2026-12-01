@@ -159,7 +159,7 @@ describe("dist/main.js process-level stdio", () => {
     expect(run.initResponse._meta).toEqual({
       vitruvian: {
         claudeVersion: "2.1.45",
-        minClaudeVersionForMcpSecrets: "2.1.326",
+        minClaudeVersionForMcpSecrets: "2.1.330",
       },
     });
     expect(run.stderr).toBe("");
@@ -182,7 +182,7 @@ describe("dist/main.js process-level stdio", () => {
     expect(run.initResponse._meta).toEqual({
       vitruvian: {
         claudeVersion: null,
-        minClaudeVersionForMcpSecrets: "2.1.326",
+        minClaudeVersionForMcpSecrets: "2.1.330",
       },
     });
     expect(run.stderr).toBe("");

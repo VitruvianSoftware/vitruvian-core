@@ -109,6 +109,9 @@ public struct VitruvianCodeHostStrings: Sendable {
     public var replyStopped: String
     /// The turn ended well with nothing to show.
     public var emptyReply: String
+    /// A turn that ran one of the agent's own `/` commands ended well with
+    /// nothing to show. agy's `/compact` does this: it works and sends no text.
+    public var commandFinishedEmpty: String
     /// What the provider is called when no engine is there to name it.
     public var fallbackProviderName: String
     /// The line a resumed session opens with when its transcript cannot be
@@ -175,6 +178,7 @@ public struct VitruvianCodeHostStrings: Sendable {
                  agentFailed: String = "The agent stopped with an error.",
                  replyStopped: String = "Reply stopped.",
                  emptyReply: String = "The agent returned no reply.",
+                 commandFinishedEmpty: String = "The agent finished the command without a reply.",
                  fallbackProviderName: String = "Agent",
                  resumedPrefix: String = "Resumed “",
                  resumedAfterTitle: String = "”",
@@ -215,6 +219,7 @@ public struct VitruvianCodeHostStrings: Sendable {
         self.agentFailed = agentFailed
         self.replyStopped = replyStopped
         self.emptyReply = emptyReply
+        self.commandFinishedEmpty = commandFinishedEmpty
         self.fallbackProviderName = fallbackProviderName
         self.resumedPrefix = resumedPrefix
         self.resumedAfterTitle = resumedAfterTitle

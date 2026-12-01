@@ -194,6 +194,13 @@ struct InboxCommands: Commands {
             .registryShortcut(HotkeyID.resetZoom, in: hotkeys)
             .disabled(!hotkeyDispatcher.canPerform(HotkeyID.resetZoom))
             Divider()
+            // Reconnects the engine and reads everything again; the app itself keeps running.
+            Button(String(localized: "Reload App")) {
+                dispatch(HotkeyID.reloadApp)
+            }
+            .registryShortcut(HotkeyID.reloadApp, in: hotkeys)
+            .disabled(!hotkeyDispatcher.canPerform(HotkeyID.reloadApp))
+            Divider()
         }
         CommandMenu(String(localized: "Chat")) {
             Button(String(localized: "Next Chat")) { dispatch("Select Next Chat") }
@@ -205,6 +212,9 @@ struct InboxCommands: Commands {
             Button(String(localized: "Next Unread Chat")) { dispatch("Select Next Unread Chat") }
                 .registryShortcut("Select Next Unread Chat", in: hotkeys)
                 .disabled(!hotkeyDispatcher.canPerform("Select Next Unread Chat"))
+            Button(String(localized: "Show Unread Threads")) { dispatch(HotkeyID.showUnreadThreads) }
+                .registryShortcut(HotkeyID.showUnreadThreads, in: hotkeys)
+                .disabled(!hotkeyDispatcher.canPerform(HotkeyID.showUnreadThreads))
             Button(String(localized: "Previous Viewed Chat")) { dispatch("History: Previous Chat") }
                 .registryShortcut("History: Previous Chat", in: hotkeys)
                 .disabled(!hotkeyDispatcher.canPerform("History: Previous Chat"))
@@ -253,6 +263,12 @@ struct InboxCommands: Commands {
             }
             .registryShortcut("Report a Problem", in: hotkeys)
             .disabled(!hotkeyDispatcher.canPerform("Report a Problem"))
+
+            Button(String(localized: "Send Feedback…")) {
+                dispatch(HotkeyID.sendFeedback)
+            }
+            .registryShortcut(HotkeyID.sendFeedback, in: hotkeys)
+            .disabled(!hotkeyDispatcher.canPerform(HotkeyID.sendFeedback))
 
             Button(String(localized: "Keyboard Shortcuts")) {
                 dispatch("Keyboard Shortcuts")

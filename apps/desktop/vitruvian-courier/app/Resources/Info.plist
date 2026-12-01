@@ -28,7 +28,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSContactsUsageDescription</key>
-	<string>Vitruvian Courier matches people in your chats with your contacts on this Mac. Your contacts never leave this Mac.</string>
+	<string>Vitruvian Courier matches people in your chats with your contacts on this Mac, and reads a contact you choose to send as a contact card. Your contacts never leave this Mac except the card you send.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Vitruvian Courier shows your schedule in the calendar pane and adds events from dates in your messages. Your calendar never leaves this Mac.</string>
 	<key>NSDownloadsFolderUsageDescription</key>

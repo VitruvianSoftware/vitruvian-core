@@ -805,11 +805,16 @@ final class AIProvidersTests: XCTestCase {
             throw URLError(.cannotConnectToHost)
         }
         let keyStore = AIKeyStore(store: InMemoryCredentialStore(["openAI": "test-openai-key"]))
+        // The loop waits on a clock the test moves, so no round depends on how fast this machine is. Every probe goes
+        // through `transport`, so nothing listening on this Mac's localhost can change what the test sees.
+        let interval = 30.0
+        let time = FakeTime()
         let store = AIProviderStore(
             preferences: prefs,
             keyStore: keyStore,
             transport: transport,
-            settingsDetectionInterval: .milliseconds(40)
+            settingsDetectionInterval: .seconds(interval),
+            settingsDetectionSleep: { try await time.sleep(for: $0) }
         )
 
         // While Settings is closed and AI is off: zero requests
@@ -819,7 +824,8 @@ final class AIProvidersTests: XCTestCase {
         // Opening Settings ▸ AI starts local-only detection even while AI is Off
         store.startSettingsDetection()
         XCTAssertTrue(store.isSettingsDetectionActive)
-        try await Task.sleep(for: .milliseconds(100))
+        // The first round is over when the loop is waiting out its interval.
+        try await waitUntil { time.pendingSleeps == [interval] }
 
         XCTAssertEqual(store.detections[.ollama], .running(models: ["llama3.2:latest"]))
         XCTAssertFalse(store.provider.isAvailable, "Provider stays unavailable while AI is Off")
@@ -828,13 +834,26 @@ final class AIProvidersTests: XCTestCase {
             XCTAssertEqual(req.url?.host, "127.0.0.1", "Settings detection when AI is off must only hit localhost")
         }
 
-        // Closing Settings stops periodic detection; subsequent refresh while AI is off makes zero new requests
+        // The loop is periodic: when the interval has passed it probes again, then waits again.
+        let afterFirstRound = transport.requests.count
+        time.advance(interval)
+        try await waitUntil { time.pendingSleeps == [interval] }
+        XCTAssertGreaterThan(transport.requests.count, afterFirstRound, "another round ran when the interval passed")
+        for req in transport.requests {
+            XCTAssertEqual(req.url?.host, "127.0.0.1", "Settings detection when AI is off must only hit localhost")
+        }
+
+        // Closing Settings stops periodic detection (the loop's wait ends); subsequent refresh while AI is off makes
+        // zero new requests, even when the clock moves on.
         store.stopSettingsDetection()
         XCTAssertFalse(store.isSettingsDetectionActive)
+        try await waitUntil { time.pendingSleeps.isEmpty }
         transport.reset()
-        try await Task.sleep(for: .milliseconds(100))
+        time.advance(interval * 2)
+        for _ in 0 ..< 20 { await Task.yield() }
         await store.refresh()
         XCTAssertTrue(transport.requests.isEmpty, "With Settings closed and AI off, zero requests must be made")
+        XCTAssertTrue(time.pendingSleeps.isEmpty, "the loop does not wait again once Settings is closed")
     }
 
     func testAIProviderStoreRebuildsWhenEnabledAndTestConnects() async throws {

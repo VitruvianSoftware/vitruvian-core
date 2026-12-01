@@ -33,11 +33,12 @@ import os
 ///
 /// A delete goes in four steps, and an interruption after any of them is
 /// finished by the next sweep:
-/// 1. the chat's id, and the index it is in, are written to a record of
-///    pending deletes in this app's own state folder (`pendingDeletesFile`);
-/// 2. its row is taken out of agy's index;
+/// 1. the chat's id is written to a record of
+///    pending deletes in this app's own state folder (`pendingDeletesFile`),
+///    once for each of agy's indexes on this Mac;
+/// 2. its row is taken out of each index;
 /// 3. its three files (`<id>.db`, `-wal`, `-shm`) are removed from the
-///    `conversations` folder beside that index;
+///    `conversations` folder beside each index whose row went;
 /// 4. its entry is taken out of the record.
 ///
 /// The sweep runs once at launch and after each delete, off the main

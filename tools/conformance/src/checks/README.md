@@ -27,6 +27,7 @@ Component package providing implementation for `tools/conformance/src/checks`.
 - `[ci.rs:repository_restore_problems]`
 - `[ci.rs:llvm_restore_branch_problems]`
 - `[maven_pin.rs:check_maven_lock_files]`
+- `[toolchain_registration.rs:check_toolchain_registration]`
 
 ## Invariants
 - [brew.rs:192]: `assert!(problems(text).is_empty(), "{:?}", problems(text));`

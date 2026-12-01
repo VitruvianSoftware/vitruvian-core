@@ -20,7 +20,7 @@
 
 // The installer's search check, run by the installed `node`: finds `rg`
 // from desktop-commander's real entry point (argv[1]) exactly as
-// desktop-commander 0.3.1 does (`import('@vscode/ripgrep')`'s `rgPath`,
+// desktop-commander 0.3.4 does (`import('@vscode/ripgrep')`'s `rgPath`,
 // dist/utils/ripgrep-resolver.js), runs `rg --version`, and prints its path.
 // Embedded in the installer and run by package_layout_test against the real
 // package.

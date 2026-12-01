@@ -259,6 +259,7 @@ final class EngineClientTests: XCTestCase {
             "search.query",
             "room.events",
             "room.features",
+            "room.silenced",
             "room.members",
             "thread.unread",
             "scheduled.list",

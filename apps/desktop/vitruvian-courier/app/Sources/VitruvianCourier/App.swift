@@ -24,6 +24,7 @@ struct CourierApp: App {
                            delegate.settingsNavigation.openPane(.hotkeys)
                            delegate.menuCoordinator.openSettings(.shortcuts)
                        },
+                       incomingCalls: delegate.incomingCalls,
                        menuCoordinator: delegate.menuCoordinator)
                 .background(OpenWindowRegistrar(opener: delegate.windowOpener))
         }
