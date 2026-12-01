@@ -1120,6 +1120,27 @@ maven.install(
         "androidx.lifecycle:lifecycle-common-java8:2.11.1",
         "androidx.lifecycle:lifecycle-livedata:2.11.1",
         "androidx.lifecycle:lifecycle-process:2.11.1",
+        # The rest of the androidx graph, reached only transitively (Sentry,
+        # ML Kit, emoji2, profileinstaller and Compose itself pull these),
+        # named so that it too is on its latest stable release rather than
+        # whatever floor an older dependency happened to ask for (fragment
+        # was 1.3.6, appcompat 1.6.1).
+        "androidx.appcompat:appcompat:1.8.0",
+        "androidx.appcompat:appcompat-resources:1.8.0",
+        "androidx.autofill:autofill:1.3.0",
+        "androidx.concurrent:concurrent-futures:1.3.0",
+        "androidx.customview:customview:1.2.0",
+        "androidx.customview:customview-poolingcontainer:1.1.0",
+        "androidx.drawerlayout:drawerlayout:1.2.0",
+        "androidx.fragment:fragment:1.9.1",
+        "androidx.loader:loader:1.2.0",
+        "androidx.profileinstaller:profileinstaller:1.4.1",
+        "androidx.startup:startup-runtime:1.2.0",
+        "androidx.tracing:tracing:2.0.5",
+        "androidx.vectordrawable:vectordrawable:1.2.0",
+        "androidx.vectordrawable:vectordrawable-animated:1.2.0",
+        "androidx.versionedparcelable:versionedparcelable:1.2.1",
+        "androidx.viewpager:viewpager:1.1.0",
         # Not used directly. androidx.collection sits outside the Compose BOM,
         # and the graph pulls in incompatible opinions about it (activity
         # wants 1.0.0, an older collection-ktx hard-pins [1.2.0], collection

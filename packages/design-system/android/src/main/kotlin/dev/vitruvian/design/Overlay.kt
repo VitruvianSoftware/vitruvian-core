@@ -232,15 +232,15 @@ private fun SheetFrame(
  * A full-window overlay [Dialog] that hands [content] the padding that keeps it clear of the status
  * bar, navigation bar or taskbar, display cutout and keyboard.
  *
- * Not `WindowInsets.safeDrawing` read inside the dialog: under Compose 1.7 (BOM 2024.11.00, since
- * upgraded to Compose 1.13 and not re-measured) every inset read zero in a dialog window, measured
- * on a Pixel Fold emulator, while the window itself still runs under the navigation bar -- which is
- * how the last option of a long list ended up beneath the gesture bar. So the safe area is read
- * where it is reported, in the host window around the dialog, and turned into padding by where the
- * dialog's content actually sits on screen ([SafeArea]). That is exact whichever way the platform
- * lays the dialog window out: a band the window already avoids (it starts below the status bar
- * today) costs no padding, and a keyboard the window has already been resized away from is not
- * counted twice.
+ * Not `WindowInsets.safeDrawing` read inside the dialog: under Compose 1.7 (BOM 2024.11.00) every
+ * inset read zero in a dialog window, measured on a Pixel Fold emulator (not yet re-measured on the
+ * Fold under Compose 1.13; on a Pixel 7 emulator under 1.13 the padding this produces was checked
+ * correct), while the window itself still runs under the navigation bar -- which is how the last
+ * option of a long list ended up beneath the gesture bar. So the safe area is read where it is
+ * reported, in the host window around the dialog, and turned into padding by where the dialog's
+ * content actually sits on screen ([SafeArea]). That is exact whichever way the platform lays the
+ * dialog window out: a band the window already avoids (it starts below the status bar today) costs
+ * no padding, and a keyboard the window has already been resized away from is not counted twice.
  *
  * An overlay opened from inside another (a select in the macro editor's sheet) inherits the outer
  * overlay's safe area through [LocalOverlaySafeArea], since its host is a dialog window too and
