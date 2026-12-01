@@ -30,5 +30,6 @@ registered yet: the change that declares the first toolchain here also adds
 "//tools/toolchains/kotlin:all" to register_toolchains in MODULE.bazel, which
 puts it ahead of rules_kotlin's own default. Until then rules_kotlin's default
 applies. (Registering it ahead of time would change MODULE.bazel, and a
-MODULE.bazel change runs every unit.)
+MODULE.bazel change runs every unit.) //tools/conformance:check fails if a
+toolchain is declared here and not registered.
 """

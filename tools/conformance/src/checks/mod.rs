@@ -36,6 +36,7 @@ mod node_toolcache;
 mod release_dequeue;
 mod security;
 mod swift_tests;
+mod toolchain_registration;
 mod versions;
 
 use crate::Context;
@@ -118,6 +119,7 @@ pub fn run_all(ctx: &Context) {
 
     swift_tests::check_test_preferences(ctx);
     maven_pin::check_maven_lock_files(ctx);
+    toolchain_registration::check_toolchain_registration(ctx);
 }
 
 /// The workflow-label check alone: `bazel run //tools/conformance:workflow-labels`.
