@@ -406,7 +406,10 @@ struct FileMessageContent: View {
     var body: some View {
         let _ = contentRevision
         Group {
-            if InlinePDFView.canDisplay(message) {
+            if let card = ContactCardCache.shared.card(fileName: message.fileName, mimeType: message.mimeType,
+                                                        path: message.mediaPath) {
+                ContactCardView(card: card, fileURL: URL(fileURLWithPath: message.mediaPath), onBubble: message.mine)
+            } else if InlinePDFView.canDisplay(message) {
                 InlinePDFView(message: message)
                     .id(message.id)
             } else {

@@ -13,6 +13,7 @@ public enum ComposerToolKind: String, CaseIterable, Equatable, Hashable, Sendabl
     case sendLater
     case poll
     case location
+    case contact
     case ai
 
     public var id: String { rawValue }
@@ -254,6 +255,10 @@ extension ComposerModel {
         }
         if !editing, features.supportsLocationShareForComposer {
             items.append(ComposerToolItem(kind: .location, isEnabled: hasRoom && !locked))
+        }
+        // A contact goes as a .vcf file, so it is offered where files are.
+        if !editing, features.supportsFileSendForComposer {
+            items.append(ComposerToolItem(kind: .contact, isEnabled: hasRoom && !locked))
         }
         items.append(ComposerToolItem(kind: .ai, isEnabled: hasRoom && !locked))
 

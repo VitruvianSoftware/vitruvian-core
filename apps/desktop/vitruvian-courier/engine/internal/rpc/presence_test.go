@@ -847,3 +847,29 @@ func TestRPCRoomInfoGroupActionsAndReportSpam(t *testing.T) {
 	require.Equal(t, "network refused", we.Message)
 	require.Empty(t, we.Data)
 }
+
+// room.silenced is answered by Slack alone. On the fake network (any other network's case) a one-to-one chat, a
+// group and a chat of no network that can be asked all say known false, never "not silenced"; an unknown chat is
+// refused and the chat is required.
+func TestRoomSilencedIsKnownOnlyWhereTheNetworkSays(t *testing.T) {
+	w := newWorld(t)
+	c := dial(t, w.path)
+	c.hello()
+	type silenced struct {
+		Known    bool  `json:"known"`
+		Silenced bool  `json:"silenced"`
+		UntilMS  int64 `json:"until_ms"`
+	}
+	var group silenced
+	c.ok("room.silenced", map[string]any{"room_id": w.room}, &group)
+	require.Equal(t, silenced{}, group, "a group has no one other person")
+
+	w.direct(t)
+	var dm silenced
+	c.ok("room.silenced", map[string]any{"room_id": w.room}, &dm)
+	require.Equal(t, silenced{}, dm, "WhatsApp's bridge says nothing of the other person's notifications")
+
+	e := c.fails(CodeInvalidParams, "room.silenced", map[string]any{})
+	require.Equal(t, "room_id is required", reason(t, e))
+	c.fails(CodeNotFound, "room.silenced", map[string]any{"room_id": "!nope:courier.local"})
+}

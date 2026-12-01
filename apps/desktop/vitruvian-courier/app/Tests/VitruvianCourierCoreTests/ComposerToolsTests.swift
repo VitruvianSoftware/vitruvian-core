@@ -78,7 +78,7 @@ final class ComposerToolsTests: XCTestCase {
         let items = composer.toolRowItems()
         XCTAssertEqual(
             items.map(\.kind),
-            [.attachFile, .photo, .gif, .voiceNote, .sendLater, .poll, .ai]
+            [.attachFile, .photo, .gif, .voiceNote, .sendLater, .poll, .contact, .ai]
         )
         XCTAssertTrue(items.allSatisfy(\.isEnabled))
         XCTAssertTrue(items.allSatisfy { $0.disabledReason == nil })
@@ -108,14 +108,14 @@ final class ComposerToolsTests: XCTestCase {
         composer.features = fileAndVoice
         XCTAssertEqual(
             composer.toolRowItems().map(\.kind),
-            [.attachFile, .voiceNote, .sendLater, .ai]
+            [.attachFile, .voiceNote, .sendLater, .contact, .ai]
         )
 
         // Unknown features (.noFeatures, source == .none) keeps media fallbacks, omits poll and location.
         composer.features = .noFeatures
         XCTAssertEqual(
             composer.toolRowItems().map(\.kind),
-            [.attachFile, .photo, .gif, .sticker, .voiceNote, .sendLater, .ai]
+            [.attachFile, .photo, .gif, .sticker, .voiceNote, .sendLater, .contact, .ai]
         )
     }
 
@@ -193,7 +193,7 @@ final class ComposerToolsTests: XCTestCase {
         composer.text = "Hello"
         XCTAssertEqual(
             composer.toolRowItems().map(\.kind),
-            [.attachFile, .photo, .gif, .sticker, .voiceNote, .sendLater, .poll, .location, .ai]
+            [.attachFile, .photo, .gif, .sticker, .voiceNote, .sendLater, .poll, .location, .contact, .ai]
         )
         XCTAssertTrue(composer.toolRowItems().allSatisfy(\.isEnabled))
 
@@ -288,7 +288,7 @@ final class ComposerToolsTests: XCTestCase {
         composer.startThread("$root")
         XCTAssertEqual(
             composer.toolRowItems().map(\.kind),
-            [.attachFile, .photo, .gif, .voiceNote, .ai]
+            [.attachFile, .photo, .gif, .voiceNote, .contact, .ai]
         )
 
         composer.endThread()

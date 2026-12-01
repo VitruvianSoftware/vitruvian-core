@@ -2051,6 +2051,22 @@
         }
       }
     },
+    "SilencedResult": {
+      "fields": {
+        "known": {
+          "type": "bool",
+          "doc": "True when the network said. False for every network without the data, a group, and a lookup that failed."
+        },
+        "silenced": {
+          "type": "bool",
+          "doc": "True when the other person has notifications silenced now. Only meaningful when known."
+        },
+        "until_ms": {
+          "type": "int",
+          "doc": "When the silence ends, in milliseconds since the epoch; 0 when not silenced or the network gave no end."
+        }
+      }
+    },
     "RoomInfoResult": {
       "fields": {
         "room_id": { "type": "string", "doc": "The chat." },
@@ -3002,6 +3018,12 @@
       "doc": "What a person can do in a chat, and its disappearing timer now. Read it again on a room change.",
       "params": "RoomParams",
       "result": "ChatFeatures",
+      "errors": [-32020]
+    },
+    "room.silenced": {
+      "doc": "Whether the other person in a one-to-one chat has their notifications silenced now, for the \"<Name> has notifications silenced\" notice above the composer. Only Slack can say (its Do Not Disturb window); every other network, a group, a chat whose network isn't connected and a failed lookup answer known false, and the app shows nothing. Read it when the chat opens and again on a room change.",
+      "params": "RoomParams",
+      "result": "SilencedResult",
       "errors": [-32020]
     },
     "room.members": {

@@ -517,6 +517,7 @@ struct ConversationView: View {
                     ProblemBar(problem: problem, retry: conversation.reload)
                 }
                 ScheduledStrip(scheduled: scheduled)
+                SilencedNoticeView(conversation: conversation)
                 ConversationComposerContainer(
                     composer: composer,
                     inbox: inbox,

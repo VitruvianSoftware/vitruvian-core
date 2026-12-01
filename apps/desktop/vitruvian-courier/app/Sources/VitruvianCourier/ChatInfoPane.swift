@@ -696,6 +696,10 @@ public struct ChatInfoPane: View {
                 ForEach(ChatInfoPresentation.contactRows(for: directOtherMember)) { row in
                     ChatInfoContactRowView(row: row)
                 }
+                // Call, FaceTime and FaceTime Audio, when a phone number or an email is known for them.
+                if let other = directOtherMember {
+                    PersonCallMenu(links: PersonCallLinks(name: other.name, identifiers: other.identifiers))
+                }
                 // The chat's name on this Mac only: the inbox, the header and the notifications all show it.
                 Button(action: onEditTitleAndAvatar) {
                     HStack(spacing: 6) {
