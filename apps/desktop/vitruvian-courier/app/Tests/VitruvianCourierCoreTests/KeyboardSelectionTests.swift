@@ -132,6 +132,41 @@ final class KeyboardSelectionTests: XCTestCase {
         XCTAssertEqual(chat.selectedMessageIDs, ["$3", "$4"], "from the same anchor, the other way")
     }
 
+    func testOpeningAnotherChatEndsTheSelection() async throws {
+        let (h, _, _) = try await start()
+        let chat = h.conversation
+        _ = chat.extendSelectionToOlder()
+        _ = chat.extendSelectionToOlder()
+        XCTAssertTrue(chat.isMultiSelecting)
+
+        h.script.add("!b", textEvent(id: "$b1", room: "!b", at: 1, body: "Hello"))
+        try await h.open("!b")
+        XCTAssertEqual(chat.selectedMessageIDs, [], "nothing stays selected from the other chat")
+        XCTAssertNil(chat.rangeAnchorID)
+        XCTAssertFalse(chat.isMultiSelecting)
+    }
+
+    func testMessagesArrivingWhileSeveralAreSelectedLeaveTheSelectionAlone() async throws {
+        let (h, _, _) = try await start()
+        let chat = h.conversation
+        chat.selectedMessageID = "$3"
+        _ = chat.extendSelectionToOlder()
+        XCTAssertEqual(chat.selectedMessageIDs, ["$2", "$3"])
+
+        h.script.add("!a", textEvent(id: "$5", room: "!a", at: 5, body: "Five"))
+        chat.refresh()
+        try await waitUntil { h.messageIDs(chat.items).contains("$5") }
+        XCTAssertEqual(chat.selectedMessageIDs, ["$2", "$3"], "the new message is not pulled in")
+        XCTAssertTrue(chat.isMultiSelecting)
+
+        // Shift+↓ then walks toward it, one at a time, without skipping.
+        XCTAssertTrue(chat.extendSelectionToNewer())
+        XCTAssertEqual(chat.selectedMessageIDs, ["$3"])
+        XCTAssertTrue(chat.extendSelectionToNewer())
+        XCTAssertTrue(chat.extendSelectionToNewer())
+        XCTAssertEqual(chat.selectedMessageIDs, ["$3", "$4", "$5"])
+    }
+
     // MARK: - Copy, Forward, Delete
 
     func testCopyWritesEverySelectedMessageInChatOrder() async throws {
