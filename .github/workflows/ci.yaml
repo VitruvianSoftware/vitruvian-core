@@ -132,69 +132,6 @@ jobs:
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/queued.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Pull requests only, and only when the PR carries the `agent-fast-lane`
-  # label (#3418, Step 2b): may this PR skip the heavy test and build jobs?
-  # Yes only for a PR from a branch in this repository, opened by one of our
-  # agent apps (checked by bot user id), with the label; see
-  # tools/ci/src/agent_fast_lane/lib.rs. The merge queue still runs everything on the
-  # exact code that lands, so main stays protected; the cost is measured as
-  # queue failures on #3418. The fast checks (license-check, lint-naming here,
-  # and the separate secret-scan, osv-scan, conformance, tidy and actionlint
-  # workflows) never read this.
-  #
-  # It builds the rule from a checkout of the PR's BASE commit and reads the
-  # agent roster from there too, so both come from main and a PR cannot
-  # rewrite what lets it skip. Only the build action comes from the PR. Unlabelled
-  # PRs, the merge queue and pushes skip this job without taking a runner. If
-  # it fails, `skip` is empty and everything runs.
-  fast-lane:
-    name: agent-fast-lane
-    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'agent-fast-lane')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    outputs:
-      skip: ${{ steps.decide.outputs.verdict == 'fast' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/actions/build-ci-tool
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          sparse-checkout: |
-            tools/ci/src/agent_fast_lane
-            tools/shell-compat
-            tools/agent-app
-      - name: Build the base commit's fast-lane rule
-        id: rule
-        continue-on-error: true
-        uses: ./.github/actions/build-ci-tool
-        with:
-          tool: agent_fast_lane
-          source-root: base
-      - name: May this PR skip the heavy jobs?
-        id: decide
-        continue-on-error: true
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
-          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          AGENTS_TSV: base/tools/agent-app/agents.tsv
-          FAST_LANE_BIN: ${{ steps.rule.outputs.path }}
-        run: |
-          "$FAST_LANE_BIN" | tee "$RUNNER_TEMP/fast-lane.out"
-          {
-            echo "### Agent fast lane?"
-            echo ""
-            echo "- verdict: $(sed -n 's/^verdict=//p' "$RUNNER_TEMP/fast-lane.out")"
-            echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/fast-lane.out")"
-          } >> "$GITHUB_STEP_SUMMARY"
-
   build-test:
     # Release-bot PRs skip this job on the PR (#3268 follow-up). A release PR
     # only bumps versions and the changelog of code main already tested, and
@@ -203,9 +140,9 @@ jobs:
     # still satisfies the required check. Only the bot's own same-repo
     # release-please branches qualify; the merge_group and push lanes are
     # untouched.
-    needs: [queued, fast-lane]
+    needs: queued
     if: >-
-      ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' &&
+      ${{ !cancelled() && needs.queued.outputs.hit != 'true' &&
           !(github.event_name == 'pull_request' &&
             startsWith(github.head_ref, 'release-please--') &&
             github.event.pull_request.user.type == 'Bot' &&
@@ -461,8 +398,8 @@ jobs:
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
   detect-macos:
-    needs: [queued, fast-lane]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' }}
+    needs: queued
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
     # Hosted Linux, not vitruvian-queue: path-only filter with no Bazel, and
     # upstream of build-macos. Keeping it off the bounded 8-runner Bazel pool
     # stops multi-wave priority inversion in the merge queue.
@@ -552,9 +489,9 @@ jobs:
     # upstream: on a pull request `queued` is skipped, and an implicit
     # success() looks at every job up the chain, so it would skip this job
     # too, although detect-macos ran.
-    needs: [queued, fast-lane, detect-macos]
+    needs: [queued, detect-macos]
     if: >-
-      ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' && needs.detect-macos.result == 'success' && (
+      ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.detect-macos.result == 'success' && (
       (github.event_name == 'push' && needs.detect-macos.outputs.relevant != 'false') ||
       (github.event_name == 'merge_group' && needs.detect-macos.outputs.macos != 'false') ||
       (github.event_name == 'pull_request' && needs.detect-macos.outputs.macos == 'true' &&
@@ -668,8 +605,8 @@ jobs:
     # failed/was cancelled. This keeps the macOS-runner claim off the majority of
     # PRs that touch no macOS path (#821) WITHOUT the skipped-required-check
     # ambiguity this repo avoids -- the required job itself always runs + reports.
-    needs: [queued, fast-lane, detect-macos, macos-build]
-    if: ${{ always() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' }}
+    needs: [queued, detect-macos, macos-build]
+    if: ${{ always() && needs.queued.outputs.hit != 'true' }}
     # Hosted Linux, not vitruvian-queue: a 1-second shell check with no checkout
     # or Bazel that unlocks only after detect-macos/macos-build finish (same
     # head-of-line blocking rationale as presubmit.yaml's gate job).
@@ -1104,10 +1041,6 @@ jobs:
     # uncomputable diff base yields relevant=true. The whole-graph floor is
     # unchanged -- periodic-full-sweep.yaml still runs `bazel build //...` +
     # `bazel test //...` nightly.
-    #
-    # It runs on agent-fast-lane PRs too: license-check and lint-naming run on
-    # those PRs and read it. The fast-lane jobs below still skip on their own
-    # `needs.fast-lane.outputs.skip` test.
     needs: queued
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' }}
     # Hosted Linux, not vitruvian-queue: path-only filter with no Bazel that
@@ -1464,8 +1397,8 @@ jobs:
     # example-build is not: a failing example test has to block the merge.
     # Each test step checks its own path filter, so an IaC-only change does
     # not pay for the examples, and the reverse.
-    needs: [queued, fast-lane, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.go-test-iac == 'true' || needs.changes.outputs.go-test-examples == 'true') }}
+    needs: [queued, changes]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.go-test-iac == 'true' || needs.changes.outputs.go-test-examples == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -1538,8 +1471,8 @@ jobs:
     #
     # Skips at the job level when `changes` says there is no Go to race-test
     # (a skipped job still satisfies the required check; see `changes`).
-    needs: [queued, fast-lane, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.go-race == 'true') }}
+    needs: [queued, changes]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.go-race == 'true') }}
     runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 30
     env:
@@ -1602,8 +1535,8 @@ jobs:
     # Own job (not folded into go-test-infra) + generous timeout because it is
     # ~27 standalone modules each pulling the Pulumi SDK; runs only when the
     # example -- or a library it consumes -- actually changes (see `changes`).
-    needs: [queued, fast-lane, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.example-build == 'true') }}
+    needs: [queued, changes]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.example-build == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -1654,8 +1587,8 @@ jobs:
     # in-tree input is the template itself -- the envsubst vars are dummies and
     # butane comes from a container image -- so `changes` gates it on exactly
     # that file (plus this workflow).
-    needs: [queued, fast-lane, changes]
-    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.fast-lane.outputs.skip != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.validate-butane == 'true') }}
+    needs: [queued, changes]
+    if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.validate-butane == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:

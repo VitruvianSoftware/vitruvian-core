@@ -526,7 +526,7 @@ jobs:
               # END generated: macos-paths
 
   macos-build:
-    needs: [queued, fast-lane, detect-macos]
+    needs: [queued, detect-macos]
     runs-on: xcode-27
     steps:
       - name: Build macOS app

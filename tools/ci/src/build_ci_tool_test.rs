@@ -973,8 +973,8 @@ fn a_tool_built_without_its_dep_fails_the_step() {
     assert!(!s.out.status.success(), "{}", text(&s.out.stderr));
 }
 
-/// The changed-paths gate, the LLVM cache composites, the merge-queue lookup,
-/// the fast lanes and the queue-runner watcher (#4173): building from another
+/// The changed-paths gate, the LLVM cache composites, the merge-queue lookup
+/// and the queue-runner watcher (#4173): building from another checkout,
 /// checkout, refusing a runner with no rustc or a binary that will not start,
 /// which files each caller's checkout must hold, and the LLVM cache wiring the
 /// former llvm-cache-key-test workflow checked (#2242, #2456).
@@ -1041,17 +1041,17 @@ mod callers_and_wiring {
         )
     }
 
-    /// The fast lanes build from a checkout of the base commit: a relative
+    /// `source-root` builds from a checkout of another commit: a relative
     /// source-root, resolved against the workspace like the composite's own
     /// working directory. The workspace itself holds no sources here, so the
-    /// build can only have read the base copy.
+    /// build can only have read the `source-root` copy.
     #[test]
     fn source_root_builds_from_another_checkout() {
-        let tools: BTreeSet<String> = ["agent_fast_lane".to_string()].into_iter().collect();
+        let tools: BTreeSet<String> = ["relevant_paths".to_string()].into_iter().collect();
         let base = workspace(&tools);
         let ws = tmp();
         std::os::unix::fs::symlink(&base, ws.join("base")).unwrap();
-        let (out, gho) = step("agent_fast_lane", &ws, "base", &path_first(&rustc_shim()));
+        let (out, gho) = step("relevant_paths", &ws, "base", &path_first(&rustc_shim()));
         assert!(
             out.status.success(),
             "{}{}",
@@ -1059,12 +1059,11 @@ mod callers_and_wiring {
             text(&out.stderr)
         );
         let bin = PathBuf::from(gho.trim().strip_prefix("path=").expect("path= output"));
-        let o = Command::new(&bin)
-            .env_clear()
-            .env("EVENT_NAME", "push")
-            .output()
-            .unwrap();
-        assert!(text(&o.stdout).contains("verdict=full"), "{o:?}");
+        let o = Command::new(&bin).env_clear().output().unwrap();
+        assert!(
+            text(&o.stdout).contains("relevant-paths: relevant=true"),
+            "{o:?}"
+        );
     }
 
     /// A runner with no rustc, self-hosted included, fails at once naming the
@@ -1376,9 +1375,7 @@ mod callers_and_wiring {
                 }
                 for (root, file) in needs {
                     checked += 1;
-                    // Fast-lane roots in presubmit come from `git show` into
-                    // RUNNER_TEMP, not a checkout; that list is pinned in
-                    // agent_fast_lane_test.
+                    // Any dynamic checkout expression using `${{` is skipped here.
                     if root.starts_with("${{") {
                         continue;
                     }

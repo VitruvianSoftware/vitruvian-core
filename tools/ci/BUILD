@@ -53,7 +53,6 @@ rust_test(
 # checks each result answers like the Bazel-built binary. TOOLS must list the
 # tools the workflows build; the test fails when the two differ.
 _BUILD_CI_TOOLS = [
-    "agent_fast_lane",
     "backstage_boot_smoke",
     "changelog_summary",
     "chart_render",
@@ -2074,91 +2073,6 @@ rust_test(
     env = {"BIN": "$(rootpath :foundation_leaf_guard)"},
     rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
-)
-
-# fast-lane-report
-rust_library(
-    name = "fast_lane_report_lib",
-    srcs = ["src/fast_lane_report/lib.rs"],
-    crate_name = "fast_lane_report",
-    crate_root = "src/fast_lane_report/lib.rs",
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
-    deps = [
-        "//tools/shell-compat:shell_compat",
-    ],
-)
-
-rust_binary(
-    name = "fast_lane_report",
-    srcs = ["src/fast_lane_report/main.rs"],
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":fast_lane_report_lib",
-        "//tools/shell-compat:shell_compat",
-    ],
-)
-
-rust_test(
-    name = "fast_lane_report_lib_test",
-    size = "small",
-    crate = ":fast_lane_report_lib",
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
-)
-
-# agent-fast-lane
-rust_library(
-    name = "agent_fast_lane_lib",
-    srcs = ["src/agent_fast_lane/lib.rs"],
-    crate_name = "agent_fast_lane",
-    crate_root = "src/agent_fast_lane/lib.rs",
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
-    deps = [
-        "//tools/shell-compat:shell_compat",
-    ],
-)
-
-rust_binary(
-    name = "agent_fast_lane",
-    srcs = ["src/agent_fast_lane/main.rs"],
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":agent_fast_lane_lib",
-        "//tools/shell-compat:shell_compat",
-    ],
-)
-
-# Black-box: the REAL binary against the real agent roster, plus how ci.yaml
-# and presubmit.yaml build it from the base commit. Ported case for case from
-# the former agent-fast-lane_test.sh.
-rust_test(
-    name = "agent_fast_lane_test",
-    size = "small",
-    srcs = ["src/agent_fast_lane/tests.rs"],
-    data = [
-        ":agent_fast_lane",
-        "//:workflow_files",
-        # Its runfiles carry tools/agent-app/agents.tsv, the real roster.
-        "//tools/agent-app:agent-app-sh",
-    ],
-    edition = "2021",
-    env = {"BIN": "$(rootpath :agent_fast_lane)"},
-    rustc_flags = ["-Copt-level=3"],
-    deps = [":ci_testkit"],
-)
-
-rust_test(
-    name = "agent_fast_lane_lib_test",
-    size = "small",
-    crate = ":agent_fast_lane_lib",
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # gcp-secret-or-fail
