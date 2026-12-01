@@ -351,6 +351,13 @@ public final class SettingsNavigationModel: ObservableObject {
             title: "Time Format",
             keywords: ["time format", "12-hour", "24-hour", "clock"]
         ),
+        SettingDefinition(
+            id: "general.language",
+            pane: .general,
+            section: "Startup & Security",
+            title: "Language",
+            keywords: ["language", "locale", "translation", "localization", "restart", "system language"]
+        ),
 
         // MARK: Appearance
         SettingDefinition(
@@ -415,6 +422,20 @@ public final class SettingsNavigationModel: ObservableObject {
             section: "Display & Typography",
             title: "Enable message animations",
             keywords: ["message animations", "animations", "effects", "motion"]
+        ),
+        SettingDefinition(
+            id: "appearance.autoplayGIFs",
+            pane: .appearance,
+            section: "Display & Typography",
+            title: "Autoplay GIFs",
+            keywords: ["autoplay gifs", "gif", "gifs", "animation", "animated", "play", "reduce motion", "motion"]
+        ),
+        SettingDefinition(
+            id: "appearance.animateAvatarsAndEmoji",
+            pane: .appearance,
+            section: "Display & Typography",
+            title: "Animate avatars and emoji",
+            keywords: ["animate avatars", "animate emoji", "animated avatars", "animated stickers", "stickers", "reduce motion", "motion"]
         ),
         SettingDefinition(
             id: "appearance.balanceMessageText",
@@ -996,6 +1017,7 @@ public final class SettingsNavigationModel: ObservableObject {
         "general.requireTouchID",
         "general.lockTimeout",
         "general.timeFormat",
+        "general.language",
         // AppearanceSettingsPane
         "appearance.themeMode",
         "appearance.themePreset",
@@ -1006,6 +1028,8 @@ public final class SettingsNavigationModel: ObservableObject {
         "appearance.reduceTransparency",
         "appearance.liquidGlass",
         "appearance.enableMessageAnimations",
+        "appearance.autoplayGIFs",
+        "appearance.animateAvatarsAndEmoji",
         "appearance.balanceMessageText",
         "appearance.usePointerCursor",
         "appearance.showFeedbackWidget",

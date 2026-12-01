@@ -441,7 +441,8 @@ enum MessageRowActions {
                     hasSummarizableLink: preferences.showLinkPreviews
                         && ArticleSummaryRequest.first(in: message, isEmbed: ArticleSummaryControls.isEmbed) != nil,
                     canEditPhoto: conversation.offersPhotoEdit(for: message),
-                    followsThread: conversation.isFollowingThread(message.id)
+                    followsThread: conversation.isFollowingThread(message.id),
+                    flights: FlightNumbers.find(in: message.rich)
                 )
             },
             perform: { command, id in
@@ -485,6 +486,7 @@ enum MessageRowActions {
                         from: source
                     )
                 case .editPhoto: conversation.editPhotoWithAI(messageID: id, from: source)
+                case let .trackFlight(url): NSWorkspace.shared.open(url)
                 case .more, .info: break
                 }
             },

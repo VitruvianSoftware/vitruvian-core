@@ -167,6 +167,13 @@ final class InlineVideoPlayerModel: ObservableObject {
         player?.pause()
     }
 
+    /// Back to the first frame, held still: a GIF that is not autoplaying when the pointer leaves it.
+    func rewindAndPause() {
+        pause()
+        elapsedMS = 0
+        player?.seek(to: .zero)
+    }
+
     func toggleMute() {
         isMuted.toggle()
         player?.isMuted = isMuted
@@ -241,6 +248,14 @@ public struct InlineVideoPlayer: View {
     public let height: Int?
     public let durationMS: Int?
     public let isGIF: Bool
+    /// A GIF-style video plays by itself (Settings ▸ Appearance ▸ Autoplay GIFs). When it does not, it holds on its
+    /// first frame with a play badge, and plays while it is pointed at, or from a click.
+    /// Nil reads Settings itself (`CourierMotion`): a GIF-flagged video in a bubble passes nothing and still obeys it.
+    public let autoplaysGIF: Bool?
+    private var motion = CourierMotion()
+
+    /// Whether this GIF plays by itself now: what it was told, or else the Autoplay GIFs setting.
+    var playsByItself: Bool { autoplaysGIF ?? motion.autoplaysGIFs }
     public let onPopOutPiP: () -> Void
     public let onOpenLightbox: () -> Void
     public var preloadedPoster: NSImage?
@@ -261,6 +276,7 @@ public struct InlineVideoPlayer: View {
         height: Int?,
         durationMS: Int?,
         isGIF: Bool,
+        autoplaysGIF: Bool? = nil,
         onPopOutPiP: @escaping () -> Void,
         onOpenLightbox: @escaping () -> Void,
         preloadedPoster: NSImage? = nil,
@@ -279,12 +295,13 @@ public struct InlineVideoPlayer: View {
         self.height = height
         self.durationMS = durationMS
         self.isGIF = isGIF
+        self.autoplaysGIF = autoplaysGIF
         self.onPopOutPiP = onPopOutPiP
         self.onOpenLightbox = onOpenLightbox
         self.preloadedPoster = preloadedPoster
 
         let autoPlay = Self.shouldAutoplayMuted(isGIF: isGIF)
-        let playing = initialIsPlaying ?? autoPlay
+        let playing = initialIsPlaying ?? (autoPlay && (autoplaysGIF ?? CourierMotion.currentAutoplaysGIFs))
         let muted = initialIsMuted ?? autoPlay
         let totalMS = max(durationMS ?? 0, 0)
         _model = StateObject(
@@ -379,13 +396,21 @@ public struct InlineVideoPlayer: View {
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovering = hovering
+            // A GIF that does not autoplay plays while it is pointed at.
+            if isGIF, !playsByItself {
+                if hovering { model.play() } else { model.rewindAndPause() }
+            }
+        }
+        .onChange(of: playsByItself) { _, autoplays in
+            guard isGIF else { return }
+            if autoplays { model.play() } else { model.rewindAndPause() }
         }
         .task(id: mediaPath) {
             model.configure(
                 mediaPath: mediaPath,
                 fallbackDurationMS: durationMS,
                 isGIF: isGIF,
-                autoStartGIF: preloadedPoster == nil
+                autoStartGIF: preloadedPoster == nil && playsByItself
             )
             guard preloadedPoster == nil, let posterPath = localPosterPath else { return }
             if let thumbnail = await ThumbnailLoader.shared.thumbnail(atPath: posterPath) {
@@ -442,7 +467,8 @@ public struct InlineVideoPlayer: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if isGIF {
-                        onOpenLightbox()
+                        // A GIF that is holding still plays on a click (a trackpad has no hover to start it).
+                        if !playsByItself, !model.isPlaying { model.play() } else { onOpenLightbox() }
                     } else {
                         model.togglePlayPause()
                     }
@@ -467,6 +493,11 @@ public struct InlineVideoPlayer: View {
                 Spacer(minLength: 0)
             }
             .padding(6)
+
+            // A GIF that is not autoplaying and not playing: a badge says it can be played.
+            if isGIF, GIFPlayback.showsPlayBadge(autoplay: playsByItself, playing: model.isPlaying) {
+                GIFPlayBadge()
+            }
 
             // Center Play badge when paused and transport bar is not yet shown
             if !isGIF && !shouldShowTransportBar {

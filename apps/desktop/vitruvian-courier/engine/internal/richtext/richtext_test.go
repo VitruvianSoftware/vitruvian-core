@@ -340,3 +340,37 @@ func TestEntityJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"link","offset":1,"length":2,"url":"https://x.test"}`, string(raw))
 }
+
+func TestCodeBlockLanguage(t *testing.T) {
+	text := "look:\nlet x = 1\ndone"
+	block := func(language string) []Entity {
+		return []Entity{{Kind: Pre, Offset: 6, Length: 9, Language: language}}
+	}
+	t.Run("is the class of the code tag", func(t *testing.T) {
+		got := Render(text, block("c++"), keepAll)
+		assert.Equal(t, `look:<pre><code class="language-c++">let x = 1</code></pre>done`, got.HTML)
+		assert.Equal(t, text, got.Body)
+	})
+	t.Run("is not written when the chat keeps no code blocks", func(t *testing.T) {
+		got := Render(text, block("swift"), keepNone)
+		assert.Equal(t, "", got.HTML)
+		assert.Equal(t, text, got.Body)
+	})
+	t.Run("that is not a name is ignored, not refused", func(t *testing.T) {
+		for _, language := range []string{`"><script>`, "has space", "é", strings.Repeat("a", MaxLanguage+1)} {
+			require.NoError(t, Check(text, block(language)), language)
+			got := Render(text, block(language), keepAll)
+			assert.Equal(t, "look:<pre><code>let x = 1</code></pre>done", got.HTML, language)
+		}
+	})
+	t.Run("only belongs to a code block", func(t *testing.T) {
+		got := Render(text, []Entity{{Kind: Quote, Offset: 6, Length: 9, Language: "swift"}}, keepAll)
+		assert.Equal(t, "look:<blockquote>let x = 1</blockquote>done", got.HTML)
+	})
+}
+
+func TestEntityJSONLanguage(t *testing.T) {
+	raw, err := json.Marshal(Entity{Kind: Pre, Offset: 0, Length: 4, Language: "go"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"type":"pre","offset":0,"length":4,"language":"go"}`, string(raw))
+}

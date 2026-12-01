@@ -24,6 +24,7 @@
 
 import AppKit
 import SwiftUI
+import SyntaxHighlight
 import WebKit
 
 /// An interactive card rendering a Mermaid diagram with Diagram and Source toggle modes.
@@ -179,7 +180,7 @@ struct VitruvianCodeCodeBlockView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if VitruvianCodeSyntaxHighlighter.isShell(language) {
+                if SyntaxHighlighter.isShell(language) {
                     runButton
                 }
                 Button {
@@ -227,7 +228,7 @@ struct VitruvianCodeCodeBlockView: View {
                 }
             }
             .accessibilityHidden(true)
-            Text(VitruvianCodeSyntaxHighlighter.highlight(code: bodyText, language: language))
+            Text(SyntaxHighlighter.highlight(code: bodyText, language: language))
                 .font(Self.font)
                 .foregroundStyle(Color.primary)
                 .textSelection(.enabled)

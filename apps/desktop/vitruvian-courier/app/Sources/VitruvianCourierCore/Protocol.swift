@@ -2949,13 +2949,17 @@ public struct TextEntity: ProtocolType, Equatable, Hashable {
     public var url: String?
     /// For a mention: a member's Matrix ID, or "@room". Left out of the wire when nil or empty.
     public var userID: String?
+    /// For a code block (`pre`): the language its fence names (`swift`), for its colours. Left out of the wire when
+    /// nil or empty; the engine ignores a name that is not up to 32 letters, digits and `_ + # . -`.
+    public var language: String?
 
-    public init(kind: Kind, offset: Int, length: Int, url: String? = nil, userID: String? = nil) {
+    public init(kind: Kind, offset: Int, length: Int, url: String? = nil, userID: String? = nil, language: String? = nil) {
         self.kind = kind
         self.offset = offset
         self.length = length
         self.url = url
         self.userID = userID
+        self.language = language
     }
 
     /// The range, as NSString counts.
@@ -2969,7 +2973,7 @@ public struct TextEntity: ProtocolType, Equatable, Hashable {
         let left = order.firstIndex(of: lhs.kind) ?? 0
         let right = order.firstIndex(of: rhs.kind) ?? 0
         if left != right { return left < right }
-        return (lhs.url ?? "", lhs.userID ?? "") < (rhs.url ?? "", rhs.userID ?? "")
+        return (lhs.url ?? "", lhs.userID ?? "", lhs.language ?? "") < (rhs.url ?? "", rhs.userID ?? "", rhs.language ?? "")
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -2978,6 +2982,7 @@ public struct TextEntity: ProtocolType, Equatable, Hashable {
         case length
         case url
         case userID = "user_id"
+        case language
     }
 
     public init(from decoder: Decoder) throws {
@@ -2987,6 +2992,7 @@ public struct TextEntity: ProtocolType, Equatable, Hashable {
         length = try container.decode(Int.self, forKey: .length)
         url = try container.decodeIfPresent(String.self, forKey: .url)
         userID = try container.decodeIfPresent(String.self, forKey: .userID)
+        language = try container.decodeIfPresent(String.self, forKey: .language)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2997,6 +3003,7 @@ public struct TextEntity: ProtocolType, Equatable, Hashable {
         // The engine leaves these out when empty, and refuses neither form; "" is never sent.
         if let url, !url.isEmpty { try container.encode(url, forKey: .url) }
         if let userID, !userID.isEmpty { try container.encode(userID, forKey: .userID) }
+        if let language, !language.isEmpty { try container.encode(language, forKey: .language) }
     }
 }
 

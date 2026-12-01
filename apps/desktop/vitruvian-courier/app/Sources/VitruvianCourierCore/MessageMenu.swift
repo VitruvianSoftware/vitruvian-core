@@ -48,6 +48,8 @@ public struct MessageMenuItem: Equatable, Sendable, Identifiable {
         case translate
         /// Translates the message inline into a specific target language.
         case translateTo(String)
+        /// Opens a flight number's live page ("Track Flight UA 123"). The address is the command's own.
+        case trackFlight(URL)
         /// Summarizes the article behind the message's first link, in a panel under its card (`ArticleSummaryModel`).
         case summarizeLink
         /// Transcribes a voice note inline below its waveform (`VoiceNoteTranscriptStore`).
@@ -95,12 +97,15 @@ public struct MessageMenuItem: Equatable, Sendable, Identifiable {
 ///      thread's root); React…; Edit… (⌘T)
 ///   2. Copy (⌘C); Forward… (⌘⇧F)
 ///   3. Bookmark / Remove Bookmark; Mark as Unread ("From this message. On this Mac only."); Mark as played;
-///      More ▸ (Copy with Timestamp, Insert as Draft, Open Link, Summarize Link, Edit with AI… (on a photo, when AI
+///      More ▸ (Copy with Timestamp, Insert as Draft, Open Link, Track Flight UA 123, Summarize Link, Edit with AI… (on a photo, when AI
 ///      is on), Read Aloud, Transcribe, Translate, Translate Into…, Edit History, Report a Problem…, Copy Message Details)
 ///   4. Unsend; Delete for Me… (or "Delete from This Mac and Your Phone…")
 ///   5. greyed lines: "Sent …" or "Received …", and "Disappears in …"
 /// An action the chat shows greyed is there, off, with why (`Unavailable.reason`).
 public enum MessageMenu {
+    /// The most "Track Flight" lines one message's menu has.
+    public static let maximumFlightItems = 3
+
     /// - Parameters:
     ///   - available: what the message offers (`ConversationModel.availableActions(for:)`).
     ///   - disappearsIn: the countdown line ("Disappears in 1 hour"), when its timer runs.
@@ -117,7 +122,8 @@ public enum MessageMenu {
                                 isReadingAloud: Bool = false,
                                 hasSummarizableLink: Bool = false,
                                 canEditPhoto: Bool = false,
-                                followsThread: Bool? = nil) -> [[MessageMenuItem]] {
+                                followsThread: Bool? = nil,
+                                flights: [FlightNumber] = []) -> [[MessageMenuItem]] {
         let offered = Set(available.actions)
         let greyed = Dictionary(available.unavailable.map { ($0.action, $0.reason) }, uniquingKeysWith: { a, _ in a })
 
@@ -156,6 +162,18 @@ public enum MessageMenu {
         // 3. Doing something with the message (plus secondary actions tucked into "More").
         var using = [item(.bookmark), item(.removeBookmark), item(.markUnread), item(.markAsPlayed)].compactMap { $0 }
         var moreItems = [item(.copyWithTimestamp), item(.insertAsDraft), item(.openFirstLink)].compactMap { $0 }
+        // Track Flight: one line for each flight number in the message (the first few), on FlightAware.
+        for flight in FlightNumbers.distinct(flights).prefix(maximumFlightItems) {
+            moreItems.append(
+                MessageMenuItem(
+                    command: .trackFlight(flight.trackURL),
+                    title: String(localized: "Track Flight \(flight.title)"),
+                    key: nil,
+                    isEnabled: true,
+                    help: nil
+                )
+            )
+        }
         // Summarize Link: only for a message with a link to an article, and with "Show link previews" on (the caller
         // says both in `hasSummarizableLink`). Greyed, with why, until an AI service is set up, as Translate is.
         if hasSummarizableLink {

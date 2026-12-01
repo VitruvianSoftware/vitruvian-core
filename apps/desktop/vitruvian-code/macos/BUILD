@@ -52,7 +52,11 @@ swift_library(
         "//apps/desktop/vitruvian-atrium:__pkg__",
         "//apps/desktop/vitruvian-code:__subpackages__",
     ],
-    deps = [":VitruvianCodeCore"],
+    deps = [
+        ":VitruvianCodeCore",
+        # The code blocks' colours; Vitruvian Courier uses it too.
+        "//packages/syntax-highlight:SyntaxHighlight",
+    ],
 )
 
 # As `shared_sources`: what VitruvianCodeUI compiles and what Vitruvian's pin
@@ -425,6 +429,7 @@ rust_test(
     data = [
         "Package.swift",
         ":bundle-app",
+        "//packages/syntax-highlight:mirror_files",
         ":node_helper",
         "//apps/desktop/vitruvian-code/macos/claude-helper:bundle_files",
         # The contract tests read the helper's protocol examples.

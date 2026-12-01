@@ -78,7 +78,11 @@ struct RichTextView: View {
             .padding(.leading, 4)
         case .code:
             ScrollView(.horizontal, showsIndicators: true) {
-                Text(block.lines.map { $0.map(\.text).joined() }.joined(separator: "\n"))
+                ColouredCodeText(
+                    code: block.lines.map { $0.map(\.text).joined() }.joined(separator: "\n"),
+                    language: block.language,
+                    coloured: !onBubble
+                )
                     .font(.system(size: round(pointSize * 12 / 13 * 2) / 2, design: .monospaced)) // the callout style
                     .textSelection(.enabled)
                     .fixedSize()

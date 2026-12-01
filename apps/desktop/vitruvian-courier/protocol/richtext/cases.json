@@ -42,6 +42,16 @@
       "body": "look:\nfunc main() {\n}\ndone"
     },
     {
+      "name": "code block with a language",
+      "text": "look:\nlet x = 1\ndone",
+      "entities": [
+        { "type": "pre", "offset": 6, "length": 9, "language": "swift" }
+      ],
+      "keep": ["pre"],
+      "html": "look:<pre><code class=\"language-swift\">let x = 1</code></pre>done",
+      "body": "look:\nlet x = 1\ndone"
+    },
+    {
       "name": "quote",
       "text": "she said\nsee you soon\nok",
       "entities": [{ "type": "blockquote", "offset": 9, "length": 12 }],
