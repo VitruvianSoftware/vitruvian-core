@@ -1110,11 +1110,11 @@ maven.install(
         # and the graph pulls in incompatible opinions about it (activity
         # wants 1.0.0, an older collection-ktx hard-pins [1.2.0], collection
         # 1.4.4 hard-pins collection-jvm [1.4.4], compose runtime-android
-        # wants collection-jvm 1.6.0). Pinning the pair at 1.6.0 -- what
-        # Compose 1.13.0 actually asks for -- settles it. (1.7.0 is
-        # out; move there when Compose's own POM does.)
-        "androidx.collection:collection:1.6.0",
-        "androidx.collection:collection-ktx:1.6.0",
+        # wants collection-jvm 1.6.0). Pinning the pair at the latest stable
+        # release, 1.7.0, settles it; it is a superset of the 1.6.0 Compose
+        # 1.13.0 asks for and needs only kotlin-stdlib 2.1.20.
+        "androidx.collection:collection:1.7.0",
+        "androidx.collection:collection-ktx:1.7.0",
         # Not used directly, and it must be stated or the app crashes on
         # launch. activity, compose-ui and lifecycle-runtime each pull
         # androidx.profileinstaller, which pulls androidx.concurrent:
