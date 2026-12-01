@@ -219,12 +219,18 @@ public enum AIVoiceCommands {
     }
 
     /// The designed clip as a reference clip: 24 kHz mono, at most 20 s,
-    /// and refused when too short.
+    /// and refused when too short or too long (a design of the fixed, short reference
+    /// sentence only runs over when the description asks for very slow speech).
     static func normalized(designedWAV data: Data) throws -> Data {
         guard AIVoiceClip.duration(ofWAV: data) != nil else { throw AIVoiceError.noAudio }
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("ai-voice-\(UUID().uuidString).wav")
         try data.write(to: scratch)
         defer { try? FileManager.default.removeItem(at: scratch) }
-        return try AIVoiceClip.referenceWAV(from: scratch)
+        do {
+            return try AIVoiceClip.referenceWAV(from: scratch)
+        } catch AIVoiceError.clipTooLong(let seconds) {
+            // Nobody gave a clip here: it is the design that came out long.
+            throw AIVoiceError.designedClipTooLong(seconds)
+        }
     }
 }

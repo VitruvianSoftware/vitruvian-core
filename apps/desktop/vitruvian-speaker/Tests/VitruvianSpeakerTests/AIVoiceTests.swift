@@ -517,8 +517,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     @Test func theCommandLineAllowsForTheAIVoicesTime() {
         var apple = config()
         apple.localEngine = .apple
-        let base = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: apple)
-        let ai = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: config())
+        let base = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: apple, aiVoices: noAIVoices)
+        let ai = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: config(), aiVoices: noAIVoices)
         #expect(ai > base + AIVoiceSpeaker.coldStartWait - 0.001)
     }
 
@@ -537,7 +537,7 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         var apple = ai
         apple.localEngine = .apple
         let text = Array(repeating: "word", count: 50).joined(separator: " ")
-        let base = VitruvianSpeakerCommandLine.announceTimeout(text, config: apple)
+        let base = VitruvianSpeakerCommandLine.announceTimeout(text, config: apple, aiVoices: noAIVoices)
         let speechLimit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: 1.7)
         #expect(speechLimit > LocalSpeaker.timeLimit(for: text) + 20, "the voice's limit is the longer: \(speechLimit)")
         let timeout = VitruvianSpeakerCommandLine.announceTimeout(text, config: ai, aiVoices: store)
@@ -777,9 +777,9 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(VitruvianSpeakerCommandLine.parse(["--ai-voice-list"]) == .aiVoice(.success(.list)))
         // A flag's name inside `--say` text stays text.
         #expect(VitruvianSpeakerCommandLine.parse(["--say", "--ai-voice-list"]) == .say("--ai-voice-list"))
-        #expect(VitruvianSpeakerCommandLine.timeLimit(for: .aiVoice(.success(.list)), settings: { SpeakerConfig() }) == nil)
+        #expect(VitruvianSpeakerCommandLine.timeLimit(for: .aiVoice(.success(.list)), settings: { SpeakerConfig() }, aiVoices: noAIVoices) == nil)
         #expect(VitruvianSpeakerCommandLine.timeLimit(for: .aiVoice(.success(.design(name: "a", description: "b"))),
-                                                     settings: { SpeakerConfig() })?.seconds == 3600)
+                                                     settings: { SpeakerConfig() }, aiVoices: noAIVoices)?.seconds == 3600)
     }
 
     @Test func listingAndRemovingUseTheLibrary() throws {

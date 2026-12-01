@@ -707,12 +707,12 @@ private func macConfig(engine: LocalVoiceEngine = .gemini, home: Bool = false, p
 
     @Test func theTimeLimitCoversTheRewordingAndGemini() {
         var c = macConfig(engine: .apple)
-        let base = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c, restyle: true)
+        let base = VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c, restyle: true, aiVoices: noAIVoices)
         c.effectiveAnnouncementStyle = .plain
-        #expect(VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c, restyle: true) == base + AnnouncementStylist.worstCaseSeconds)
-        #expect(VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c) == base, "--say is never reworded")
+        #expect(VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c, restyle: true, aiVoices: noAIVoices) == base + AnnouncementStylist.worstCaseSeconds)
+        #expect(VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c, aiVoices: noAIVoices) == base, "--say is never reworded")
         c.effectiveLocalEngine = .gemini
-        #expect(VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c) > base + GeminiSpeaker.synthesisTimeout)
+        #expect(VitruvianSpeakerCommandLine.announceTimeout("Hello there.", config: c, aiVoices: noAIVoices) > base + GeminiSpeaker.synthesisTimeout)
     }
 }
 

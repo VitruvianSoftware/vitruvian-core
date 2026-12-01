@@ -104,9 +104,6 @@ public struct AIVoiceStore: Sendable {
         self.root = root
     }
 
-    /// A library with no voices in it, for when there is none to read.
-    public static let empty = AIVoiceStore(root: URL(fileURLWithPath: "/nonexistent/ai-voices"))
-
     public init(profile: VitruvianSpeakerProfile) {
         self.init(root: profile.aiVoiceLibraryURL)
     }

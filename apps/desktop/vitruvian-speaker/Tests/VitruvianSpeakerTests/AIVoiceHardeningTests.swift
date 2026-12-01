@@ -509,7 +509,12 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
     private var _methods: [String] = []
     private var _claims: [[AIVoiceModel]] = []
     let layout: AIVoiceLayout?
-    init(layout: AIVoiceLayout? = nil) { self.layout = layout }
+    /// Seconds of audio in the sample it answers with.
+    let sampleSeconds: Int
+    init(layout: AIVoiceLayout? = nil, sampleSeconds: Int = 5) {
+        self.layout = layout
+        self.sampleSeconds = sampleSeconds
+    }
     var methods: [String] { lock.withLock { _methods } }
     var claims: [[AIVoiceModel]] { lock.withLock { _claims } }
     func send(_ request: URLRequest) async throws -> (Data, Int) {
@@ -518,7 +523,7 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
             _methods.append(request.httpMethod ?? "GET")
             _claims.append(live)
         }
-        return (AIVoiceClip.wav(int16: Array(repeating: 500, count: 24_000 * 5)), 200)
+        return (AIVoiceClip.wav(int16: Array(repeating: 500, count: 24_000 * sampleSeconds)), 200)
     }
 }
 
@@ -541,6 +546,25 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(store.list().count == 1)
         #expect(out.stdout.last == "Choose it in Settings, or: " + AIVoiceCommands.applyHint(voiceID: store.list()[0].id),
                 "the hint it prints is the one --apply is tested to accept")
+    }
+
+    /// A description that asks for very slow speech can make the fixed
+    /// reference sentence run past 20 s. Nobody gave a clip, so the message
+    /// is about the design, not "give a clip of up to 20 seconds"; and
+    /// nothing is saved.
+    @Test func aDesignedSampleOverTwentySecondsSaysSoInTermsOfTheDesign() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root.appendingPathComponent("rt"), loaded: [.design])
+        defer { held.release() }
+        let store = AIVoiceStore(root: root.appendingPathComponent("ai-voices"))
+        let out = await AIVoiceCommands.design(name: "Fireside", description: "speaks very, very slowly", runtime: runtime,
+                                               store: store, http: DesignServer(sampleSeconds: 25), progress: { _ in })
+        #expect(out.exitCode != 0)
+        let message = out.stderr.joined(separator: "\n")
+        #expect(message.contains("designed voice's sample came out 25.0 seconds long"), "\(message)")
+        #expect(message.contains("different description"), "\(message)")
+        #expect(!message.contains("Give a clip"), "it must not ask for a clip: \(message)")
+        #expect(store.list().isEmpty)
     }
 
     /// The design holds its claim on the design model while the clip is

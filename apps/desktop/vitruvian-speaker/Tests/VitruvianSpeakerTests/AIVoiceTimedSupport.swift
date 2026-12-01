@@ -209,3 +209,6 @@ func speechPieces(seconds: Double, at speed: Double) -> [(after: TimeInterval, s
 func text(takingSeconds seconds: Double, at wordsPerSecond: Double = LocalSpeaker.wordsPerSecond) -> String {
     Array(repeating: "word", count: Int((seconds * wordsPerSecond).rounded())).joined(separator: " ")
 }
+
+/// A voice library with nothing in it, for tests of what does not depend on the voices.
+let noAIVoices = AIVoiceStore(root: URL(fileURLWithPath: "/nonexistent/ai-voices"))

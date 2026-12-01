@@ -540,7 +540,7 @@ public enum VitruvianSpeakerCommandLine {
     /// `settings` is asked for only by `--say` and `--announce`, whose limit
     /// grows with this Mac's speech; every other command reads none.
     public static func timeLimit(for command: Command, settings: () -> SpeakerConfig,
-                                 aiVoices: AIVoiceStore = .empty) -> TimeLimit? {
+                                 aiVoices: AIVoiceStore) -> TimeLimit? {
         let timedOut = CLIOutput.failure("timed out")
         switch command {
         case .announce(let text, _, _):
@@ -768,7 +768,7 @@ public enum VitruvianSpeakerCommandLine {
     /// time limits; the reworded text is never longer than the speech
     /// length allows, so the rest still holds.
     static func announceTimeout(_ text: String, config: SpeakerConfig, restyle: Bool = false,
-                                aiVoices: AIVoiceStore = .empty) -> TimeInterval {
+                                aiVoices: AIVoiceStore) -> TimeInterval {
         var timeout: TimeInterval = 20
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         if restyle && AnnouncementStylist.rewrites(config) {
