@@ -130,6 +130,13 @@ final class TimedPlayer: PCMStreamPlaying, @unchecked Sendable {
     func finish() async throws {}
     func stop() { lock.withLock { _stopped = true } }
 
+    /// When the last piece handed over has been played, by the same model.
+    var endsAt: TimeInterval? {
+        var until: TimeInterval?
+        for piece in pieces { until = max(until ?? piece.at, piece.at) + piece.seconds }
+        return until
+    }
+
     /// The length of each silence between one piece ending and the next being
     /// handed over, as a speaker that plays what it has, in order, at normal
     /// speed would leave.

@@ -224,7 +224,6 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         var bytes = 0
         var pauses = 0
         var dry = false
-        var waiting = false
 
         // The audio is read one piece at a time, each when asked for, in a
         // task of its own, so that the loop below can also be woken by the
@@ -247,6 +246,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
             }
         }
         var timer: Task<Void, Never>?
+        var armedFor: Date?
         var generation = 0
         func cleanUp() {
             reader.cancel()
@@ -256,11 +256,13 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         }
 
         /// Audio is being held back: wake the loop when it may be no longer.
-        func startWaiting() {
+        /// Called again as audio arrives, since the deadline moves with it;
+        /// the timer is set again only when it did.
+        func armTimer() {
+            guard let due = pacer.deadline, due != armedFor || timer == nil else { return }
             timer?.cancel()
             generation += 1
-            waiting = true
-            guard let due = pacer.deadline else { return }
+            armedFor = due
             let mine = generation
             let delay = max(0, due.timeIntervalSince(clock.now()))
             timer = Task {
@@ -271,8 +273,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         func stopWaiting() {
             timer?.cancel()
             timer = nil
+            armedFor = nil
             generation += 1
-            waiting = false
         }
         func hand(_ pcm: Data) throws {
             try box.player?.enqueue(pcm)
@@ -312,7 +314,6 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 dry = true
                 pauses += 1
                 pacer.beginWaiting(at: now)
-                startWaiting()
                 log(String(format: "AI voice: ran dry %.1f s in; holding the audio until there is a cushion.",
                            now.timeIntervalSince(began)))
             }
@@ -321,9 +322,11 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 try hand(piece)
                 return
             }
-            if !waiting { startWaiting() }
             held.append(piece)
-            guard pacer.mayPlay(held: AIVoiceAudio.seconds(ofPCMBytes: held.count), resuming: dry, at: now) else { return }
+            guard pacer.mayPlay(held: AIVoiceAudio.seconds(ofPCMBytes: held.count), resuming: dry, at: now) else {
+                armTimer()
+                return
+            }
             if dry { try resume() } else { try await begin() }
         }
 

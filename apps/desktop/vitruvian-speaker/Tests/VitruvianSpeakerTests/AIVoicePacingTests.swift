@@ -186,11 +186,11 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
 // MARK: - Long texts, wrong estimates, stalls, the time limits
 
 @Suite struct AIVoiceLongSpeechTests {
-    /// Gap-free at half speed does not depend on how long the text is: the
-    /// wait before the first word grows with it, as it must, since the
-    /// cushion for all of it is made no faster than that.
-    @Test(arguments: [20.0, 60.0])
-    func aLongTextAtHalfSpeedStillHasNoGaps(seconds: Double) async throws {
+    /// The common case, a sentence or two (10 to 20 s of speech), is
+    /// gap-free at half speed, and starts well inside the 30 s cap on the
+    /// first word: the cushion for all of it is made no faster than that.
+    @Test(arguments: [10.0, 20.0])
+    func aShortTextAtHalfSpeedHasNoGapsAndStartsUnderTheCap(seconds: Double) async throws {
         let clock = TickClock()
         let player = TimedPlayer(clock: clock)
         let script = speechPieces(seconds: seconds, at: 0.5)
@@ -198,17 +198,61 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         #expect(player.gaps.isEmpty, "\(player.gaps.count) gaps, \(player.gaps.reduce(0, +)) s of silence")
         #expect(player.bytes == script.count * 15_360)
         let first = try #require(player.pieces.first)
+        #expect(first.at <= 30, "the first word came at \(first.at) s")
         #expect(first.at < clock.elapsed - seconds / 4, "and it still spoke while the rest was being made")
     }
 
-    /// The wait is held to the length of the text, up to a ceiling.
-    @Test func theLongestWaitGrowsWithTheTextUpToACeiling() {
-        func limit(_ estimate: Double) -> TimeInterval { AIVoicePacer(estimate: estimate).holdLimit }
-        #expect(limit(1) == 15, "never under 15 s")
-        #expect(limit(10) == 15)
-        #expect(limit(20) == 30)
-        #expect(limit(60) == 90)
-        #expect(limit(500) == AIVoicePacing.standard.maxWaitCeiling)
+    /// The product decision: the first word is never waited for beyond 30 s,
+    /// however long the text. A 60 s announcement at half speed would take
+    /// about 71 s to be gap-free; instead it starts by 30 s and, when that
+    /// cushion (15 s of speech) runs out, takes one pause with a cushion for
+    /// the rest, not a stutter.
+    @Test func aLongTextAtHalfSpeedStartsByTheCapAndPausesOnce() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let messages = EventLog()
+        let script = speechPieces(seconds: 60, at: 0.5)
+        try await play(timedStream(script, on: clock), text: text(takingSeconds: 60), on: clock, into: player,
+                       log: { messages.add($0) })
+        let first = try #require(player.pieces.first)
+        #expect(first.at <= 30 + 0.64, "the first word came at \(first.at) s")
+        #expect(first.at > 20, "with the cushion it had by then")
+        #expect(player.gaps.count == 1, "one pause, not a stutter: \(player.gaps)")
+        #expect(messages.events.filter { $0.contains("ran dry") }.count == 1)
+        #expect(player.bytes == script.count * 15_360)
+    }
+
+    /// The cap is on the first word; a pause after the audio ran dry may
+    /// wait for as long as the text needs, up to the longer ceiling.
+    @Test func theLongestWaitGrowsWithTheTextUpToItsCeilings() {
+        func limit(_ estimate: Double, starting: Bool) -> TimeInterval {
+            AIVoicePacer(estimate: estimate).holdLimit(starting: starting)
+        }
+        #expect(limit(1, starting: false) == 15, "never under 15 s")
+        #expect(limit(10, starting: false) == 15)
+        #expect(limit(20, starting: false) == 30)
+        #expect(limit(60, starting: false) == 90)
+        #expect(limit(500, starting: false) == AIVoicePacing.standard.maxWaitCeiling)
+        #expect(limit(10, starting: true) == 15)
+        #expect(limit(20, starting: true) == 30)
+        #expect(limit(60, starting: true) == 30, "the first word is not waited for past the cap")
+        #expect(limit(500, starting: true) == 30)
+    }
+
+    @Test func theCapOnTheFirstWordIsThirtySeconds() {
+        #expect(AIVoicePacing.standard.maxStartWait == 30)
+    }
+
+    /// The first word is due 30 s after the speech began, not 30 s after the
+    /// first audio, which on a busy Mac can itself be late.
+    @Test func theCapIsCountedFromTheStartOfTheSpeech() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var pacer = AIVoicePacer(estimate: 60, began: t0)
+        pacer.arrive(0.32, at: t0.addingTimeInterval(10))
+        #expect(pacer.deadline == t0.addingTimeInterval(30))
+        pacer.scheduled(0.32, at: t0.addingTimeInterval(30))
+        pacer.beginWaiting(at: t0.addingTimeInterval(50))
+        #expect(pacer.deadline == t0.addingTimeInterval(50 + 90), "after it ran dry, the longer wait counts from there")
     }
 
     /// The wait is also cut so that the speech can be heard before the time
@@ -290,6 +334,27 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         #expect(abs(heard - 10 * 0.32) < 0.001, "all ten pieces that came were played, not just the first: \(heard) s")
     }
 
+    /// The deadline moves as audio arrives (the speech is taken to be at least
+    /// as long as what has come, so the time left for it shrinks), so the
+    /// timer is set again. A timer left as it was set at the first piece would
+    /// fire at 13.75 s; the sixth piece has made it due at 12.6 s, which is
+    /// when a server that then goes silent has its audio played.
+    @Test func theTimerIsSetAgainWhenTheDeadlineMovesWithArrivingAudio() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let ended = Flag()
+        // A one-word text (1 s), 18 s to speak it, audio at a fifth of real time, six pieces, then silence.
+        let stream = timedStream(speechPieces(6, every: 1.6), on: clock, stalling: ended)
+        let task = Task { try await play(stream, text: "x", on: clock, into: player, timeLimit: 18) }
+        for await _ in player.handedOver { break }
+        #expect(!ended.isSet)
+        task.cancel()
+        _ = await task.result
+        let first = try #require(player.pieces.first)
+        // 18 s less (1.25 * 1.92 s of audio + 3 s) for it to be heard in.
+        #expect(abs(first.at - 12.6) < 0.01, "played at \(first.at) s")
+    }
+
     /// The same silence before playback ever started.
     @Test func heldAudioIsPlayedWhenTheServerGoesSilentBeforeItStarted() async throws {
         let clock = TickClock()
@@ -311,7 +376,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test func theSpeedIsNotKnownFromOnePiece() throws {
-        var pacer = AIVoicePacer(estimate: 10)
+        var pacer = AIVoicePacer(estimate: 10, began: t0)
         pacer.arrive(0.32, at: t0)
         #expect(pacer.rate(at: t0) == nil)
         #expect(!pacer.mayPlay(held: 0.32, resuming: false, at: t0))
@@ -321,7 +386,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     }
 
     @Test func aCushionCoversWhatTheRestTakesToMakeLessWhatItTakesToPlay() {
-        var pacer = AIVoicePacer(estimate: 10.32)
+        var pacer = AIVoicePacer(estimate: 10.32, began: t0)
         pacer.arrive(0.32, at: t0)
         pacer.arrive(0.32, at: t0.addingTimeInterval(0.64))
         // 0.64 s in; 9.68 s to come at 0.5x with a fifth's margin: 9.68 * (2.4 - 1) + 0.3.
@@ -330,7 +395,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     }
 
     @Test func noCushionIsNeededWhenItIsMadeComfortablyFasterThanItIsSaid() {
-        var pacer = AIVoicePacer(estimate: 10)
+        var pacer = AIVoicePacer(estimate: 10, began: t0)
         pacer.arrive(0.32, at: t0)
         pacer.arrive(0.32, at: t0.addingTimeInterval(0.1))
         #expect(pacer.cushion(at: t0.addingTimeInterval(0.1)) == 0)
@@ -340,7 +405,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     }
 
     @Test func withoutMeasuringItPlaysAfterThePrebufferAlone() {
-        var pacer = AIVoicePacer(pacing: .fixedPrebuffer, estimate: 10)
+        var pacer = AIVoicePacer(pacing: .fixedPrebuffer, estimate: 10, began: t0)
         pacer.arrive(0.32, at: t0)
         #expect(pacer.mayPlay(held: 0.32, resuming: false, at: t0))
         #expect(!pacer.mayPlay(held: 0.1, resuming: false, at: t0))
@@ -349,14 +414,14 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     }
 
     @Test func audioThatComesAllAtOnceIsFast() {
-        var pacer = AIVoicePacer(estimate: 10)
+        var pacer = AIVoicePacer(estimate: 10, began: t0)
         pacer.arrive(0.32, at: t0)
         pacer.arrive(0.32, at: t0)
         #expect(pacer.rate(at: t0) == .infinity)
     }
 
     @Test func theRecentSpeedCountsWhenItIsSlowerThanTheWholeStream() throws {
-        var pacer = AIVoicePacer(estimate: 20)
+        var pacer = AIVoicePacer(estimate: 20, began: t0)
         var t = t0
         pacer.arrive(0.32, at: t)
         for _ in 0..<10 { t += 0.08; pacer.arrive(0.32, at: t) }   // 4x for a second
@@ -366,7 +431,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     }
 
     @Test func playingEndsWhenWhatWasHandedOverIsPlayed() {
-        var pacer = AIVoicePacer(estimate: 10)
+        var pacer = AIVoicePacer(estimate: 10, began: t0)
         #expect(!pacer.ranDry(at: t0), "nothing has played, so nothing ran dry")
         pacer.scheduled(1, at: t0)
         pacer.scheduled(1, at: t0.addingTimeInterval(0.5))   // queued behind the first
@@ -374,8 +439,44 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         #expect(pacer.ranDry(at: t0.addingTimeInterval(2.1)))
     }
 
+    /// More audio has come than was estimated, so the time left to hear it in
+    /// is already gone: the deadline is in the past and nothing is held back
+    /// (each piece plays as it lands). Holding more back would only cut more
+    /// of the speech off.
+    @Test func whenTheTimeLimitCanNoLongerBeMetNothingIsHeldBack() throws {
+        func dryPacer(timeLimit: TimeInterval?) -> (AIVoicePacer, Date) {
+            var pacer = AIVoicePacer(estimate: 1, began: t0, timeLimit: timeLimit)
+            var t = t0
+            for _ in 0..<8 { t += 1.6; pacer.arrive(0.32, at: t) }   // 2.56 s of a 1 s text, at a fifth of real time, 12.8 s in
+            pacer.scheduled(0.32, at: t)
+            pacer.beginWaiting(at: t)
+            return (pacer, t)
+        }
+        let (limited, t) = dryPacer(timeLimit: 18)
+        #expect(try #require(limited.deadline) < t, "the deadline is already past")
+        #expect(limited.mayPlay(held: 0.32, resuming: true, at: t), "so it plays what it has, with no cushion")
+        let (unlimited, later) = dryPacer(timeLimit: nil)
+        #expect(!unlimited.mayPlay(held: 0.32, resuming: true, at: later), "with no limit it would hold the audio back for a cushion")
+    }
+
+    /// Played through: after the audio ran dry once and was held for a
+    /// cushion, a second dry spell comes when the deadline is already past,
+    /// and from then on each piece plays as it lands, not held back for a
+    /// pause that could only end in the speech being cut off.
+    @Test func afterTheTimeLimitCanNoLongerBeMetPiecesPlayAsTheyLand() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        // A one-word text (1 s) with 18 s to say it in; the speech runs to 9.9 s at half speed.
+        try await play(timedStream(speechPieces(31, every: 0.64), on: clock), text: "x", on: clock, into: player, timeLimit: 18)
+        #expect(player.bytes == 31 * 15_360)
+        let gaps = player.gaps
+        #expect(gaps.first ?? 0 > 1, "one pause for a cushion while there was time: \(gaps)")
+        #expect(gaps.count >= 5, "then the stutter: \(gaps)")
+        #expect(gaps.dropFirst().allSatisfy { $0 < 0.33 }, "none of them a pause for a cushion: \(gaps)")
+    }
+
     @Test func aTextThatRunsLongIsNotTakenForOneThatIsDone() {
-        var pacer = AIVoicePacer(estimate: 1)
+        var pacer = AIVoicePacer(estimate: 1, began: t0)
         pacer.arrive(3, at: t0)
         #expect(pacer.remaining >= 1.5, "half as much again as has come so far")
     }
