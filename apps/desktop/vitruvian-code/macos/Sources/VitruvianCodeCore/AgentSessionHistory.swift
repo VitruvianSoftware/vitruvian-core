@@ -140,7 +140,7 @@ public enum AgentSessionHistory {
             }
             let local = known[id]
             let modified = parseDate(session.updatedAt) ?? local?.modified
-            let title = cleanTitle(session.title) ?? local?.title ?? ""
+            let title = listedTitle(session.title, local: local?.title)
             return VitruvianCodeSessionSummary(
                 id: id,
                 title: String(title.prefix(100)),
@@ -195,6 +195,23 @@ public enum AgentSessionHistory {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+
+    /// The row's title: the agent's, or the transcript reader's when the
+    /// agent gave none. Agents title a session from its first prompt, and
+    /// a chat switched to another agent sends that agent the earlier chat
+    /// ahead of the user's text ("Context handoff (…)"). Such a title shows
+    /// what the user typed; when the agent's copy is cut short and cannot be
+    /// read, the transcript reader's title is used, and with none the row is
+    /// untitled rather than headed by the handoff.
+    static func listedTitle(_ raw: String?, local: String?) -> String {
+        let marker = "Context handoff ("
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard trimmed.hasPrefix(marker) else { return cleanTitle(raw) ?? local ?? "" }
+        let typed = AgentContextHandoff.userText(fromPrompt: trimmed)
+        if typed != trimmed, let title = cleanTitle(typed) { return title }
+        if let local, !local.hasPrefix(marker) { return local }
+        return ""
     }
 
     /// The first line of a title, trimmed and bounded; nil when nothing is left.

@@ -1504,6 +1504,10 @@ extension VitruvianCodeEngine {
                   let type = json["type"] as? String else { continue }
 
             if type == "user" {
+                // A record Claude Code adds itself (`isMeta`), such as the
+                // "[Image: source: …]" note after a pasted image, is not
+                // something the user typed.
+                let isClaudesOwn = (json["isMeta"] as? Bool) == true
                 var userText = ""
                 if let message = json["message"] as? [String: Any] {
                     if let strContent = message["content"] as? String {
@@ -1523,7 +1527,7 @@ extension VitruvianCodeEngine {
                 } else if let strContent = json["content"] as? String {
                     userText = strContent
                 }
-                let cleaned = extractUserPrompt(userText)
+                let cleaned = isClaudesOwn ? "" : extractUserPrompt(userText)
                 if !cleaned.isEmpty {
                     messages.append(VitruvianCodeChatMessage(role: .user, text: cleaned,
                                                           createdAt: recordTime(json["timestamp"])))

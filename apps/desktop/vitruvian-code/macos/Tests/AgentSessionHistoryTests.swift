@@ -209,6 +209,32 @@ final class AgentSessionHistoryTests: XCTestCase {
 
     // MARK: - Rows
 
+    /// A chat switched to another agent sends that agent the earlier chat
+    /// ahead of the user's text, and agents title a session from its first
+    /// prompt. The Claude ACP adapter listed one as "Context handoff
+    /// (full_thread_summary): Provider context handoff. Thread: …" in the
+    /// 1.54.1 click-through. The row shows what the user typed instead.
+    func testAHandoffPromptTitleShowsWhatTheUserTyped() {
+        let whole = AgentContextHandoff.withInlineContext(
+            AgentContextHandoff.renderHistory([], context: "Context handoff (full_thread_summary):\nProvider context handoff. Thread: t1. Covered app runs: 1-1.\nSelected 0 intact items; omitted 0 items."),
+            userText: "Reply with ok again.")
+        XCTAssertTrue(whole.hasPrefix("Context handoff ("), "the prompt the switched-to agent gets")
+        // The adapter's title is the prompt on one line and cut short, so it
+        // cannot be parsed; the transcript reader's own row is used.
+        let cut = "Context handoff (full_thread_summary): Provider context handoff. Thread: t1. Cov"
+        let local = VitruvianCodeSessionSummary(id: "with-local", title: "Reply with ok again.", preview: "",
+                                                steps: 2, modified: nil, isArchived: false, workspace: "")
+        let rows = AgentSessionHistory.summaries(
+            listed: [AgentListedSession(id: "whole", title: whole),
+                     AgentListedSession(id: "with-local", title: cut),
+                     AgentListedSession(id: "no-local", title: cut)],
+            directory: "", home: "/h", transcriptRows: [local])
+        let titles = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.title) })
+        XCTAssertEqual(titles["whole"], "Reply with ok again.")
+        XCTAssertEqual(titles["with-local"], "Reply with ok again.")
+        XCTAssertEqual(titles["no-local"], "", "untitled rather than the handoff header")
+    }
+
     func testRowsTakeTheAgentsTitlesTimesAndFoldersAndKeepTheFolderRule() {
         let transcriptRows = [
             VitruvianCodeSessionSummary(id: "s-1", title: "Old title", preview: "first prompt", steps: 7,
