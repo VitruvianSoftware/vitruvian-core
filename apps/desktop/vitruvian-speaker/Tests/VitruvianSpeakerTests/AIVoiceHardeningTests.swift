@@ -292,6 +292,32 @@ private func announcerConfig() -> SpeakerConfig {
         #expect(fake.sleeps == 1, "it gave up after the first-audio wait alone")
     }
 
+    /// Through `speak`, with its first-audio and speech time limits on the
+    /// same clock: a 60 s announcement at half speed, which has to be held
+    /// back for over a minute to be gap-free, is neither given up on as
+    /// having no audio, nor cut off by the speech time limit.
+    @Test func aLongAnnouncementAtHalfSpeedIsNotCutOffByTheTimeLimits() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root, loaded: [.stock])
+        defer { held.release() }
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let spoken = text(takingSeconds: 60)
+        let script = speechPieces(seconds: 60, at: 0.5)
+        let streamer = Streamer { timedStream(script, on: clock).base }
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+            streamer: streamer, makePlayer: { player }, clock: clock.clock, log: { _ in })
+        let limit = LocalSpeaker.timeLimit(for: spoken)
+        try await speaker.speak(spoken, voiceID: "aiden") { _ in }
+        let first = try #require(player.pieces.first)
+        #expect(first.at > AIVoiceSpeaker.firstAudioTimeout, "it waited past the first-audio limit, which only asks for audio to arrive")
+        #expect(first.at + 60 < limit, "and could be heard in full before the time limit (\(limit) s)")
+        #expect(player.gaps.isEmpty)
+        #expect(player.bytes == script.count * 15_360)
+        #expect(!player.stopped)
+    }
+
     @Test func aFailureAfterAudioWasHeardIsAnInterruption() async throws {
         let root = try scratch()
         let (runtime, held) = try liveRuntime(root, loaded: [.stock])
@@ -301,30 +327,32 @@ private func announcerConfig() -> SpeakerConfig {
             runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
             streamer: Streamer {
                 AsyncThrowingStream { c in
-                    // Two pieces: playback starts once the second shows how fast they come.
-                    c.yield(Data(count: 15_360))
-                    c.yield(Data(count: 15_360))
+                    c.yield(Data(count: 9_600))
                     c.finish(throwing: AIVoiceError.server("gone"))
                 }
-            }, makePlayer: { player }, log: { _ in })
+            }, makePlayer: { player }, pacing: .fixedPrebuffer, log: { _ in })
         await #expect(throws: AIVoiceError.interrupted("The AI voice server failed: gone")) {
             try await speaker.speak("Hello there.", voiceID: "aiden") { _ in }
         }
         #expect(player.stopped)
     }
 
-    @Test func playbackWaitsForAShortPrebuffer() async throws {
+    /// The fixed wait (no measuring of the server's speed): the first piece
+    /// is played only once 0.15 s are held, and the rest follow as they come.
+    @Test func withoutMeasuringPlaybackWaitsForTheShortPrebuffer() async throws {
         let player = Player()
         let started = EventLog()
         try await AIVoiceSpeaker.play(
             AIVoiceAudioStream(AsyncThrowingStream { c in
                 for _ in 0..<4 { c.yield(Data(count: 4_800)) }
                 c.finish()
-            }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in })
-        #expect(player.pieces.first?.count ?? 0 >= AIVoiceSpeaker.prebufferBytes, "the first piece holds the prebuffer")
-        #expect(player.pieces.reduce(0) { $0 + $1.count } == 19_200)
+            }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in },
+            pacing: .fixedPrebuffer)
+        #expect(player.pieces.map(\.count) == [9_600, 4_800, 4_800],
+                "the first 4,800 bytes are under the 7,200 prebuffer, so they waited for the second")
         #expect(started.events == ["started"])
         #expect(AIVoiceSpeaker.prebufferBytes == 7_200, "0.15 s of 24 kHz 16-bit mono")
+        #expect(AIVoicePacing.fixedPrebuffer.prebuffer == AIVoiceAudio.seconds(ofPCMBytes: AIVoiceSpeaker.prebufferBytes))
     }
 
     @Test func theAnnouncerDoesNotReplayAnInterruptedAnnouncement() async {

@@ -132,7 +132,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 group.addTask {
                     try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
                                         started: started, log: log, progress: progress,
-                                        pacing: pacing, clock: clock.now)
+                                        pacing: pacing, timeLimit: limit, clock: clock)
                 }
                 // A wedged server must not hold the speech lock: no audio
                 // within `firstAudio` gives up; then a backstop, as for the
@@ -185,6 +185,16 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         throw AIVoiceError.notReady("Preparing the AI voice (the server is still starting)")
     }
 
+    /// What the playing loop is told, one at a time, so that nothing it
+    /// decides is raced: a piece of audio, the end of the stream, a failure,
+    /// or that the time audio may be held back until has come.
+    private enum PlaybackEvent: Sendable {
+        case chunk(Data)
+        case end
+        case failed(Error)
+        case deadline(Int)
+    }
+
     /// Plays `chunks` as they arrive and returns when all of it was heard.
     ///
     /// Playback does not start with the first piece. It starts once the
@@ -193,35 +203,89 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// `prebuffer`, when the server is comfortably faster than speech; later,
     /// with a longer cushion, when it is slower. If playback still runs dry,
     /// the next pieces are held until there is a cushion again, so there is
-    /// one pause rather than a stutter. The end of the stream always plays
-    /// what is held. Pieces are played in whole samples: an odd byte waits
-    /// for the next.
+    /// one pause rather than a stutter. Held audio is played at the end of
+    /// the stream, and also when the time it may be held back for is up,
+    /// even if no more audio comes (a timer on `clock`). `timeLimit` is the
+    /// speech's own time limit; audio is never held back past the point
+    /// where it could no longer be heard in full before it. Pieces are
+    /// played in whole samples: an odd byte waits for the next.
     static func play(
         _ chunks: AIVoiceAudioStream, makePlayer: () throws -> PCMStreamPlaying, text: String,
         started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void,
-        progress: AudioProgress = AudioProgress(), prebuffer: Int = AIVoiceSpeaker.prebufferBytes,
-        pacing: AIVoicePacing? = nil, clock: () -> Date = Date.init
+        progress: AudioProgress = AudioProgress(), pacing: AIVoicePacing = .standard,
+        timeLimit: TimeInterval? = nil, clock: AIVoiceClock = .system
     ) async throws {
-        let began = clock()
+        let began = clock.now()
         let box = PlayerBox()
         let estimate = LocalSpeaker.estimatedSeconds(for: text)
-        var chosen = pacing ?? .standard
-        if pacing == nil { chosen.prebuffer = AIVoiceAudio.seconds(ofPCMBytes: prebuffer) }
-        var pacer = AIVoicePacer(pacing: chosen, estimate: estimate)
+        var pacer = AIVoicePacer(pacing: pacing, estimate: estimate, began: began, timeLimit: timeLimit)
         var carry = Data()
         var held = Data()
         var bytes = 0
         var pauses = 0
+        var dry = false
+        var waiting = false
+
+        // The audio is read one piece at a time, each when asked for, in a
+        // task of its own, so that the loop below can also be woken by the
+        // timer and never reads the clock after a later piece moved it.
+        let (events, sink) = AsyncStream.makeStream(of: PlaybackEvent.self)
+        let (demand, wantMore) = AsyncStream.makeStream(of: Void.self)
+        let reader = Task {
+            var iterator = chunks.makeAsyncIterator()
+            for await _ in demand {
+                do {
+                    guard let chunk = try await iterator.next() else {
+                        sink.yield(.end)
+                        return
+                    }
+                    sink.yield(.chunk(chunk))
+                } catch {
+                    sink.yield(.failed(error))
+                    return
+                }
+            }
+        }
+        var timer: Task<Void, Never>?
+        var generation = 0
+        func cleanUp() {
+            reader.cancel()
+            timer?.cancel()
+            wantMore.finish()
+            sink.finish()
+        }
+
+        /// Audio is being held back: wake the loop when it may be no longer.
+        func startWaiting() {
+            timer?.cancel()
+            generation += 1
+            waiting = true
+            guard let due = pacer.deadline else { return }
+            let mine = generation
+            let delay = max(0, due.timeIntervalSince(clock.now()))
+            timer = Task {
+                do { try await clock.sleep(delay) } catch { return }
+                sink.yield(.deadline(mine))
+            }
+        }
+        func stopWaiting() {
+            timer?.cancel()
+            timer = nil
+            generation += 1
+            waiting = false
+        }
         func hand(_ pcm: Data) throws {
             try box.player?.enqueue(pcm)
             bytes += pcm.count
-            pacer.scheduled(AIVoiceAudio.seconds(ofPCMBytes: pcm.count), at: clock())
+            pacer.scheduled(AIVoiceAudio.seconds(ofPCMBytes: pcm.count), at: clock.now())
         }
-        func begin() async throws {
-            let now = clock()
-            log(String(format: "AI voice: first audio after %.2f s; playing with %.1f s held%@.",
+        func begin(timedOut: Bool = false) async throws {
+            stopWaiting()
+            let now = clock.now()
+            log(String(format: "AI voice: first audio after %.2f s; playing with %.1f s held%@%@.",
                        now.timeIntervalSince(began), AIVoiceAudio.seconds(ofPCMBytes: held.count),
-                       pacer.rate(at: now).map { String(format: ", the server making %.2f s of audio a second", $0) } ?? ""))
+                       pacer.rate(at: now).map { String(format: ", the server making %.2f s of audio a second", $0) } ?? "",
+                       timedOut ? ", as long as it can be held back" : ""))
             await started(estimate)
             try box.set(makePlayer())
             progress.markPlaying()
@@ -229,45 +293,66 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
             held = Data()
         }
         func resume() throws {
+            stopWaiting()
+            dry = false
             try hand(held)
             held = Data()
         }
-        var dry = false
+        func handle(_ chunk: Data) async throws {
+            let now = clock.now()
+            if !chunk.isEmpty { progress.markArrived() }
+            carry.append(chunk)
+            let whole = carry.count - carry.count % AIVoiceAudio.bytesPerSample
+            guard whole > 0 else { return }
+            let piece = Data(carry.prefix(whole))
+            carry = Data(carry.dropFirst(whole))
+            // Whether the audio ran out before this piece came: that pause
+            // has happened; hold what comes until it need not happen again.
+            if box.player != nil, !dry, pacer.ranDry(at: now) {
+                dry = true
+                pauses += 1
+                pacer.beginWaiting(at: now)
+                startWaiting()
+                log(String(format: "AI voice: ran dry %.1f s in; holding the audio until there is a cushion.",
+                           now.timeIntervalSince(began)))
+            }
+            pacer.arrive(AIVoiceAudio.seconds(ofPCMBytes: piece.count), at: now)
+            if box.player != nil, !dry {
+                try hand(piece)
+                return
+            }
+            if !waiting { startWaiting() }
+            held.append(piece)
+            guard pacer.mayPlay(held: AIVoiceAudio.seconds(ofPCMBytes: held.count), resuming: dry, at: now) else { return }
+            if dry { try resume() } else { try await begin() }
+        }
+
         do {
             try await withTaskCancellationHandler {
-                for try await chunk in chunks {
-                    let now = clock()
-                    if !chunk.isEmpty { progress.markArrived() }
-                    carry.append(chunk)
-                    let whole = carry.count - carry.count % AIVoiceAudio.bytesPerSample
-                    guard whole > 0 else { continue }
-                    let piece = Data(carry.prefix(whole))
-                    carry = Data(carry.dropFirst(whole))
-                    // Whether the audio ran out before this piece came: that
-                    // pause has happened; hold what comes until it need not
-                    // happen again.
-                    if box.player != nil, !dry, pacer.ranDry(at: now) {
-                        dry = true
-                        pauses += 1
-                        pacer.beginWaiting(at: now)
-                        log(String(format: "AI voice: ran dry %.1f s in; holding the audio until there is a cushion.",
-                                   now.timeIntervalSince(began)))
-                    }
-                    pacer.arrive(AIVoiceAudio.seconds(ofPCMBytes: piece.count), at: now)
-                    if box.player != nil, !dry {
-                        try hand(piece)
-                        continue
-                    }
-                    held.append(piece)
-                    let heldSeconds = AIVoiceAudio.seconds(ofPCMBytes: held.count)
-                    guard pacer.mayPlay(held: heldSeconds, resuming: dry, at: now) else { continue }
-                    if dry {
-                        dry = false
-                        try resume()
-                    } else {
-                        try await begin()
+                wantMore.yield(())
+                loop: for await event in events {
+                    switch event {
+                    case .failed(let error):
+                        throw error
+                    case .end:
+                        break loop
+                    case .deadline(let issued):
+                        // Stale when what it was for has already been played.
+                        guard issued == generation, !held.isEmpty else { continue }
+                        if dry {
+                            log(String(format: "AI voice: nothing more came in %.1f s; playing what is held.",
+                                       clock.now().timeIntervalSince(began)))
+                            try resume()
+                        } else if box.player == nil {
+                            try await begin(timedOut: true)
+                        }
+                    case .chunk(let chunk):
+                        try await handle(chunk)
+                        wantMore.yield(())
                     }
                 }
+                // The loop ends early only when this task was cancelled.
+                try Task.checkCancellation()
                 if !held.isEmpty {
                     if box.player == nil { try await begin() } else { try resume() }
                 }
@@ -275,13 +360,18 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 try await player.finish()
             } onCancel: {
                 box.stop()
+                reader.cancel()
+                wantMore.finish()
+                sink.finish()
             }
         } catch {
+            cleanUp()
             box.stop()
             throw error
         }
+        cleanUp()
         log(String(format: "AI voice: %.1f s of audio, done after %.1f s%@.",
-                   AIVoiceAudio.seconds(ofPCMBytes: bytes), clock().timeIntervalSince(began),
+                   AIVoiceAudio.seconds(ofPCMBytes: bytes), clock.now().timeIntervalSince(began),
                    pauses == 0 ? "" : ", paused \(pauses) time\(pauses == 1 ? "" : "s") to catch up"))
     }
 }

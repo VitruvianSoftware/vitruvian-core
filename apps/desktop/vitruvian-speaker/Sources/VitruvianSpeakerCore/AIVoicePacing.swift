@@ -48,10 +48,23 @@ public struct AIVoicePacing: Sendable, Equatable {
     /// The recent speed is measured over this many seconds, as well as over
     /// the whole stream; the slower of the two is used.
     public var window: TimeInterval
-    /// The longest to hold playback back, from the first audio (or from the
-    /// moment it ran dry): after that it plays whatever there is, because a
-    /// stutter is better than minutes of silence.
+    /// The least time playback may be held back for, from the first audio
+    /// (or from the moment it ran dry): after that it plays whatever there
+    /// is, because a stutter is better than minutes of silence. A longer text
+    /// is held back for longer, `waitPerSpeechSecond` for each second of
+    /// speech it should make, up to `maxWaitCeiling`.
     public var maxWait: TimeInterval
+    /// How much longer than `maxWait` a long text may be held back: 1.5 s
+    /// for each second of speech, enough for a server half as fast as speech
+    /// to get a cushion for all of it.
+    public var waitPerSpeechSecond: Double
+    /// The longest playback is ever held back, however long the text.
+    public var maxWaitCeiling: TimeInterval
+    /// Playback must start with time left to be heard before the speech
+    /// time limit (`LocalSpeaker.timeLimit`) ends it: the speech it should
+    /// make, times this, plus `limitReserve` seconds.
+    public var speechReserve: Double
+    public var limitReserve: TimeInterval
     /// A piece that lands this long after the audio ran out is a gap.
     public var dryTolerance: TimeInterval
     /// Whether the speed is measured at all. Off, playback starts after
@@ -62,6 +75,8 @@ public struct AIVoicePacing: Sendable, Equatable {
     public init(prebuffer: Double = AIVoiceAudio.seconds(ofPCMBytes: AIVoiceSpeaker.prebufferBytes),
                 margin: Double = 1.2, slack: Double = 0.3, rebufferFloor: Double = 0.6,
                 minimumMeasured: Double = 0.25, window: TimeInterval = 3, maxWait: TimeInterval = 15,
+                waitPerSpeechSecond: Double = 1.5, maxWaitCeiling: TimeInterval = 120,
+                speechReserve: Double = 1.25, limitReserve: TimeInterval = 3,
                 dryTolerance: TimeInterval = 0.02, adaptive: Bool = true) {
         self.prebuffer = prebuffer
         self.margin = margin
@@ -70,6 +85,10 @@ public struct AIVoicePacing: Sendable, Equatable {
         self.minimumMeasured = minimumMeasured
         self.window = window
         self.maxWait = maxWait
+        self.waitPerSpeechSecond = waitPerSpeechSecond
+        self.maxWaitCeiling = maxWaitCeiling
+        self.speechReserve = speechReserve
+        self.limitReserve = limitReserve
         self.dryTolerance = dryTolerance
         self.adaptive = adaptive
     }
@@ -86,14 +105,38 @@ struct AIVoicePacer {
     /// Seconds of audio the text should make (`LocalSpeaker.estimatedSeconds`);
     /// raised once more audio than that has arrived.
     let estimate: Double
+    /// When the speech began, and how long it may take in all
+    /// (`LocalSpeaker.timeLimit`); nil for no limit.
+    let began: Date
+    let timeLimit: TimeInterval?
 
     private var arrivals: [(at: Date, total: Double)] = []
     private var waitingSince: Date?
     private var playsUntil: Date?
 
-    init(pacing: AIVoicePacing = .standard, estimate: Double) {
+    init(pacing: AIVoicePacing = .standard, estimate: Double, began: Date = Date(), timeLimit: TimeInterval? = nil) {
         self.pacing = pacing
         self.estimate = estimate
+        self.began = began
+        self.timeLimit = timeLimit
+    }
+
+    /// How long audio may be held back, for a text of this length.
+    var holdLimit: TimeInterval {
+        min(pacing.maxWaitCeiling, max(pacing.maxWait, pacing.waitPerSpeechSecond * estimate))
+    }
+
+    /// When audio held back must be played whatever the speed: `holdLimit`
+    /// after the wait began, and never so late that the speech could not
+    /// finish before the time limit ends it. Nil before any audio.
+    var deadline: Date? {
+        guard let since = waitingSince else { return nil }
+        var due = since.addingTimeInterval(holdLimit)
+        if let timeLimit {
+            let speech = max(estimate, arrived) * pacing.speechReserve + pacing.limitReserve
+            due = min(due, began.addingTimeInterval(timeLimit - speech))
+        }
+        return due
     }
 
     /// Seconds of audio that have arrived in all.
@@ -121,11 +164,12 @@ struct AIVoicePacer {
     }
 
     /// Seconds of audio still to come: the estimate less what has arrived;
-    /// once that is used up, a third more than has come so far, so a text
-    /// that runs long is not mistaken for one that is finished.
+    /// once that is used up, half as much again as has come so far (the
+    /// estimate was too low, so say it is two thirds done), so a text that
+    /// runs long is not mistaken for one that is finished.
     var remaining: Double {
         let got = arrived
-        return estimate > got ? estimate - got : max(0.5, got / 3)
+        return estimate > got ? estimate - got : max(0.5, got / 2)
     }
 
     /// Audio seconds per second of waiting, over the whole stream and over
@@ -159,7 +203,7 @@ struct AIVoicePacer {
     /// Whether `held` seconds of audio, not yet playing, are enough to play
     /// now. `resuming` is after the audio ran dry.
     func mayPlay(held: Double, resuming: Bool, at now: Date) -> Bool {
-        if let since = waitingSince, now.timeIntervalSince(since) >= pacing.maxWait { return true }
+        if let due = deadline, now >= due { return true }
         guard pacing.adaptive else { return held >= pacing.prebuffer }
         guard let cushion = cushion(at: now) else { return false }
         return held >= max(resuming ? pacing.rebufferFloor : pacing.prebuffer, cushion)

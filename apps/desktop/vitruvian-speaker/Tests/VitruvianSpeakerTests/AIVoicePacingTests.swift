@@ -30,79 +30,6 @@ import Testing
 // stream moves the clock just before it hands over each piece, so every
 // arrival time is exact and nothing sleeps or waits.
 
-/// A clock that only moves when the test says so.
-private final class TickClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var time = Date(timeIntervalSince1970: 1_800_000_000)
-    let start: Date
-    init() { start = time }
-    var now: Date { lock.withLock { time } }
-    func advance(_ seconds: TimeInterval) { lock.withLock { time += seconds } }
-    /// Seconds since the clock was made.
-    var elapsed: TimeInterval { now.timeIntervalSince(start) }
-}
-
-/// A player that notes when each piece was handed over, on the test clock.
-private final class TimedPlayer: PCMStreamPlaying, @unchecked Sendable {
-    private let lock = NSLock()
-    private let clock: TickClock
-    private var _pieces: [(at: TimeInterval, seconds: Double)] = []
-    private var _stopped = false
-    init(clock: TickClock) { self.clock = clock }
-    var pieces: [(at: TimeInterval, seconds: Double)] { lock.withLock { _pieces } }
-    var stopped: Bool { lock.withLock { _stopped } }
-    var bytes: Int { pieces.reduce(0) { $0 + Int($1.seconds * Double(AIVoiceAudio.sampleRate * AIVoiceAudio.bytesPerSample)) } }
-    func enqueue(_ pcm: Data) throws {
-        let piece = (clock.elapsed, AIVoiceAudio.seconds(ofPCMBytes: pcm.count))
-        lock.withLock { _pieces.append(piece) }
-    }
-    func finish() async throws {}
-    func stop() { lock.withLock { _stopped = true } }
-
-    /// When the player runs out of audio: the length of each silence between
-    /// one piece ending and the next being handed over, as a speaker that
-    /// plays what it has, in order, at normal speed would leave.
-    var gaps: [TimeInterval] {
-        var gaps: [TimeInterval] = []
-        var playsUntil: TimeInterval?
-        for piece in pieces {
-            if let until = playsUntil, piece.at > until + 0.001 { gaps.append(piece.at - until) }
-            playsUntil = max(playsUntil ?? piece.at, piece.at) + piece.seconds
-        }
-        return gaps
-    }
-}
-
-/// Counts, from 0.
-private final class Counter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var n = 0
-    func next() -> Int { lock.withLock { defer { n += 1 }; return n } }
-}
-
-/// The server's audio: each piece moves `clock` on by `after` seconds
-/// (what the server took to make it) and is `seconds` of 24 kHz speech.
-/// Pull-based, so a piece's time is set only when the player asks for it.
-private func timedStream(_ script: [(after: TimeInterval, seconds: Double)], on clock: TickClock,
-                         thenFailing failure: Error? = nil) -> AIVoiceAudioStream {
-    let counter = Counter()
-    return AIVoiceAudioStream(AsyncThrowingStream<Data, Error>(unfolding: {
-        let i = counter.next()
-        guard i < script.count else {
-            if let failure { throw failure }
-            return nil
-        }
-        clock.advance(script[i].after)
-        return Data(count: Int(script[i].seconds * Double(AIVoiceAudio.sampleRate * AIVoiceAudio.bytesPerSample)))
-    }))
-}
-
-/// `count` pieces of 0.32 s (what the server sends: `streaming_interval`),
-/// each arriving `gap` seconds after the last.
-private func pieces(_ count: Int, every gap: TimeInterval) -> [(after: TimeInterval, seconds: Double)] {
-    Array(repeating: (gap, 0.32), count: count)
-}
-
 /// Text that should take 10 s to say by `LocalSpeaker.estimatedSeconds`;
 /// the 31 pieces of 0.32 s a test sends are 9.92 s of it.
 private let tenSeconds = Array(repeating: "word", count: 25).joined(separator: " ")
@@ -119,10 +46,10 @@ private final class Starts: @unchecked Sendable {
 private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on clock: TickClock,
                   into player: TimedPlayer, starts: Starts = Starts(),
                   log: @escaping @Sendable (String) -> Void = { _ in },
-                  progress: AudioProgress = AudioProgress()) async throws {
+                  progress: AudioProgress = AudioProgress(), timeLimit: TimeInterval? = nil) async throws {
     try await AIVoiceSpeaker.play(stream, makePlayer: { player }, text: text,
                                   started: { _ in starts.add(clock.elapsed) }, log: log,
-                                  progress: progress, clock: { clock.now })
+                                  progress: progress, timeLimit: timeLimit, clock: clock.clock)
 }
 
 // MARK: - When it plays
@@ -140,7 +67,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let player = TimedPlayer(clock: clock)
         let starts = Starts()
         // 0.32 s of speech every 0.64 s: 0.5x real time.
-        try await play(timedStream(pieces(31, every: realTime / 0.5), on: clock), on: clock, into: player, starts: starts)
+        try await play(timedStream(speechPieces(31, every: realTime / 0.5), on: clock), on: clock, into: player, starts: starts)
         #expect(player.gaps.isEmpty, "gaps after it started: \(player.gaps)")
         #expect(player.bytes == 31 * 15_360, "all of it played")
         let first = try #require(player.pieces.first)
@@ -155,7 +82,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     @Test func aFastServerStartsAfterTheSmallPrebuffer() async throws {
         let clock = TickClock()
         let player = TimedPlayer(clock: clock)
-        try await play(timedStream(pieces(31, every: realTime / 3), on: clock), on: clock, into: player)
+        try await play(timedStream(speechPieces(31, every: realTime / 3), on: clock), on: clock, into: player)
         let first = try #require(player.pieces.first)
         #expect(first.at <= 2 * realTime / 3 + 0.001, "started on the second piece")
         #expect(first.seconds <= 2 * realTime + 0.001, "with no more than two pieces held")
@@ -169,7 +96,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     @Test func aSlowBeginningIsNotASlowServer() async throws {
         let clock = TickClock()
         let player = TimedPlayer(clock: clock)
-        var script = pieces(31, every: realTime / 3)
+        var script = speechPieces(31, every: realTime / 3)
         script[0].after = 5
         try await play(timedStream(script, on: clock), on: clock, into: player)
         let first = try #require(player.pieces.first)
@@ -182,7 +109,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     @Test func aServerOnlyJustFasterThanSpeechGetsASmallCushion() async throws {
         let clock = TickClock()
         let player = TimedPlayer(clock: clock)
-        try await play(timedStream(pieces(31, every: realTime / 1.05), on: clock), on: clock, into: player)
+        try await play(timedStream(speechPieces(31, every: realTime / 1.05), on: clock), on: clock, into: player)
         #expect(player.gaps.isEmpty, "gaps: \(player.gaps)")
         let first = try #require(player.pieces.first)
         #expect(first.seconds > 2 * realTime, "more than the fast start's two pieces were held")
@@ -197,7 +124,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let player = TimedPlayer(clock: clock)
         let messages = EventLog()
         // Fast to begin with (4x), then slow (0.4x) for the rest.
-        let script = pieces(6, every: realTime / 4) + pieces(25, every: realTime / 0.4)
+        let script = speechPieces(6, every: realTime / 4) + speechPieces(25, every: realTime / 0.4)
         try await play(timedStream(script, on: clock), on: clock, into: player, log: { messages.add($0) })
         #expect(player.gaps.count == 1, "one pause: \(player.gaps)")
         #expect(player.bytes == 31 * 15_360)
@@ -209,7 +136,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let clock = TickClock()
         let player = TimedPlayer(clock: clock)
         // 0.05x: the whole thing would take over three minutes.
-        try await play(timedStream(pieces(31, every: realTime / 0.05), on: clock), on: clock, into: player)
+        try await play(timedStream(speechPieces(31, every: realTime / 0.05), on: clock), on: clock, into: player)
         let first = try #require(player.pieces.first)
         let firstAudio = realTime / 0.05
         #expect(first.at - firstAudio < AIVoicePacing.standard.maxWait + 2 * realTime / 0.05,
@@ -222,7 +149,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let player = TimedPlayer(clock: clock)
         let progress = AudioProgress()
         // Slow, and over before a cushion for ten seconds of speech was held.
-        try await play(timedStream(pieces(3, every: realTime / 0.2), on: clock), on: clock, into: player, progress: progress)
+        try await play(timedStream(speechPieces(3, every: realTime / 0.2), on: clock), on: clock, into: player, progress: progress)
         #expect(player.pieces.count == 1, "all at once, at the end")
         #expect(player.bytes == 3 * 15_360)
         #expect(progress.playing)
@@ -235,7 +162,7 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let player = TimedPlayer(clock: clock)
         let progress = AudioProgress()
         await #expect(throws: AIVoiceError.server("gone")) {
-            try await play(timedStream(pieces(1, every: 0.5), on: clock, thenFailing: AIVoiceError.server("gone")),
+            try await play(timedStream(speechPieces(1, every: 0.5), on: clock, thenFailing: AIVoiceError.server("gone")),
                            on: clock, into: player, progress: progress)
         }
         #expect(progress.arrived)
@@ -248,11 +175,133 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
         let player = TimedPlayer(clock: clock)
         let progress = AudioProgress()
         await #expect(throws: AIVoiceError.server("gone")) {
-            try await play(timedStream(pieces(6, every: realTime / 3), on: clock, thenFailing: AIVoiceError.server("gone")),
+            try await play(timedStream(speechPieces(6, every: realTime / 3), on: clock, thenFailing: AIVoiceError.server("gone")),
                            on: clock, into: player, progress: progress)
         }
         #expect(progress.playing)
         #expect(player.stopped)
+    }
+}
+
+// MARK: - Long texts, wrong estimates, stalls, the time limits
+
+@Suite struct AIVoiceLongSpeechTests {
+    /// Gap-free at half speed does not depend on how long the text is: the
+    /// wait before the first word grows with it, as it must, since the
+    /// cushion for all of it is made no faster than that.
+    @Test(arguments: [20.0, 60.0])
+    func aLongTextAtHalfSpeedStillHasNoGaps(seconds: Double) async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let script = speechPieces(seconds: seconds, at: 0.5)
+        try await play(timedStream(script, on: clock), text: text(takingSeconds: seconds), on: clock, into: player)
+        #expect(player.gaps.isEmpty, "\(player.gaps.count) gaps, \(player.gaps.reduce(0, +)) s of silence")
+        #expect(player.bytes == script.count * 15_360)
+        let first = try #require(player.pieces.first)
+        #expect(first.at < clock.elapsed - seconds / 4, "and it still spoke while the rest was being made")
+    }
+
+    /// The wait is held to the length of the text, up to a ceiling.
+    @Test func theLongestWaitGrowsWithTheTextUpToACeiling() {
+        func limit(_ estimate: Double) -> TimeInterval { AIVoicePacer(estimate: estimate).holdLimit }
+        #expect(limit(1) == 15, "never under 15 s")
+        #expect(limit(10) == 15)
+        #expect(limit(20) == 30)
+        #expect(limit(60) == 90)
+        #expect(limit(500) == AIVoicePacing.standard.maxWaitCeiling)
+    }
+
+    /// The wait is also cut so that the speech can be heard before the time
+    /// limit ends it: playback has to start by the limit less what it takes
+    /// to say. Without the cut this would start at 12 s, and be cut off.
+    @Test func theWaitNeverRunsPastWhatTheTimeLimitLeavesForTheSpeech() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let limit = 20.0
+        try await play(timedStream(speechPieces(31, every: 0.64), on: clock), on: clock, into: player, timeLimit: limit)
+        let latest = limit - (10 * AIVoicePacing.standard.speechReserve + AIVoicePacing.standard.limitReserve)
+        let first = try #require(player.pieces.first)
+        #expect(first.at <= latest + 0.64, "started by \(latest) s (and the piece in flight), not at \(first.at)")
+        #expect(first.at > 1, "but it did wait for a cushion")
+    }
+}
+
+@Suite struct AIVoiceEstimateTests {
+    /// Real speech by the Velvet voice on James's Mac: 29 words took 9.8 s,
+    /// 2.96 words a second. The estimate is words / 2.5, so it is a little
+    /// long for that voice, which errs the safe way: a cushion for audio
+    /// that is not coming is a short extra wait, a cushion too small is a gap.
+    @Test func theEstimateIsNotShortOfRealSpeech() {
+        let spoken = "Done. I fixed the two flaky Speaker tests, the pull request is green, and it is now in the merge queue. Nothing else needs your attention right now."
+        let estimate = LocalSpeaker.estimatedSeconds(for: spoken)
+        #expect(estimate >= 9.8, "an estimate under what it took would underfill the cushion: \(estimate)")
+        #expect(estimate <= 9.8 * 1.25, "and not so far over that every wait is much longer than needed: \(estimate)")
+    }
+
+    /// An estimate 20% under: the cushion is a little short, so at most one
+    /// small pause, and all of it plays.
+    @Test func anEstimateTwentyPercentLowDoesNotCauseManyGaps() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let script = speechPieces(31, every: 0.64)  // 9.92 s
+        try await play(timedStream(script, on: clock), text: text(takingSeconds: 8), on: clock, into: player)
+        #expect(player.gaps.count <= 1, "\(player.gaps)")
+        #expect(player.bytes == script.count * 15_360)
+    }
+
+    /// An estimate well under what the speech turns out to be: at least one
+    /// pause is unavoidable (the cushion was sized for the audio that was
+    /// expected), but only one, because once more has come than the estimate
+    /// the rest is assumed to be half as long again as what is known, and
+    /// the pause waits for that. The speech here is twice (9.9 s) and four
+    /// times (19.8 s) the 4.8 s that was estimated; at four times, a cushion
+    /// for only a third of what was known left two pauses.
+    @Test(arguments: [31, 62])
+    func anEstimateWellUnderTheSpeechCostsAtMostOnePause(pieceCount: Int) async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let script = speechPieces(pieceCount, every: 0.64)
+        try await play(timedStream(script, on: clock), text: text(takingSeconds: 4.8), on: clock, into: player)
+        #expect(player.gaps.count <= 1, "\(player.gaps)")
+        #expect(player.bytes == script.count * 15_360)
+    }
+}
+
+@Suite struct AIVoiceStallTests {
+    /// The server goes silent after the audio ran dry once: what is held is
+    /// still played when the time it may be held back for is up (a timer on
+    /// the clock), not only if another piece comes, which it never does.
+    @Test func heldAudioIsPlayedWhenTheServerGoesSilentAfterAnUnderrun() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let ended = Flag()
+        let messages = EventLog()
+        // 6 fast pieces, then 4 slow ones (the audio runs dry, and what comes next is held), then nothing.
+        let script = speechPieces(6, every: 0.08) + speechPieces(4, every: 0.8)
+        let stream = timedStream(script, on: clock, stalling: ended)
+        let task = Task { try await play(stream, on: clock, into: player, log: { messages.add($0) }) }
+        // Wait for what was held to reach the player after the dry spell.
+        for await _ in player.handedOver where player.pieces.reduce(0, { $0 + $1.seconds }) > 10 * 0.32 - 0.001 { break }
+        #expect(!ended.isSet, "it played the held audio while the server was still silent")
+        task.cancel()
+        _ = await task.result
+        #expect(messages.events.contains { $0.contains("nothing more came") })
+        let heard = player.pieces.reduce(0) { $0 + $1.seconds }
+        #expect(abs(heard - 10 * 0.32) < 0.001, "all ten pieces that came were played, not just the first: \(heard) s")
+    }
+
+    /// The same silence before playback ever started.
+    @Test func heldAudioIsPlayedWhenTheServerGoesSilentBeforeItStarted() async throws {
+        let clock = TickClock()
+        let player = TimedPlayer(clock: clock)
+        let ended = Flag()
+        let stream = timedStream(speechPieces(3, every: 0.64), on: clock, stalling: ended)
+        let task = Task { try await play(stream, on: clock, into: player) }
+        for await _ in player.handedOver { break }
+        #expect(!ended.isSet, "it played what it held while the server was still silent")
+        task.cancel()
+        _ = await task.result
+        #expect(player.bytes == 3 * 15_360)
     }
 }
 
@@ -328,6 +377,16 @@ private func play(_ stream: AIVoiceAudioStream, text: String = tenSeconds, on cl
     @Test func aTextThatRunsLongIsNotTakenForOneThatIsDone() {
         var pacer = AIVoicePacer(estimate: 1)
         pacer.arrive(3, at: t0)
-        #expect(pacer.remaining >= 1, "a third more than has come so far")
+        #expect(pacer.remaining >= 1.5, "half as much again as has come so far")
+    }
+
+    @Test func theDeadlineIsTheHoldLimitUnlessTheTimeLimitComesFirst() {
+        var pacer = AIVoicePacer(estimate: 10, began: t0, timeLimit: nil)
+        #expect(pacer.deadline == nil, "no audio, no wait")
+        pacer.arrive(0.32, at: t0.addingTimeInterval(1))
+        #expect(pacer.deadline == t0.addingTimeInterval(1 + 15))
+        var limited = AIVoicePacer(estimate: 10, began: t0, timeLimit: 25)
+        limited.arrive(0.32, at: t0.addingTimeInterval(1))
+        #expect(limited.deadline == t0.addingTimeInterval(25 - (10 * 1.25 + 3)), "time left for 10 s of speech and a margin")
     }
 }

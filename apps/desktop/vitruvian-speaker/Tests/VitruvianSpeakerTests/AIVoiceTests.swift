@@ -533,9 +533,9 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     @Test func aBrokenStreamStopsThePlayer() async {
         let player = FakePlayer()
         await #expect(throws: AIVoiceError.server("gone")) {
-            // Two pieces: playback starts once the second shows how fast they come.
-            try await AIVoiceSpeaker.play(chunks([Data(count: 15_360), Data(count: 15_360)], failing: AIVoiceError.server("gone")),
-                                          makePlayer: { player }, text: "x", started: { _ in }, log: { _ in })
+            try await AIVoiceSpeaker.play(chunks([Data(count: 9_600)], failing: AIVoiceError.server("gone")),
+                                          makePlayer: { player }, text: "x", started: { _ in }, log: { _ in },
+                                          pacing: .fixedPrebuffer)
         }
         #expect(player.stopped)
     }
