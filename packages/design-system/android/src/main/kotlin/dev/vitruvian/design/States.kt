@@ -83,7 +83,7 @@ private const val BANNER_FILL_ALPHA = 0.08f
  * Like any custom layout it does not answer intrinsic-size queries, so do not put it under
  * `IntrinsicSize`.
  *
- * The offline banner is the only one the Remote shows, but the tone is kept open because the
+ * Remote shows several (offline, pairing, bridge, demo), and the tone is kept open because the
  * language defines all three.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -180,7 +180,10 @@ public fun Banner(
         actionsPlaceable.placeRelative(0, textPlaceable.height + gap)
       }
     } else {
-      val textPlaceable = text.measure(loose.copy(maxWidth = contentWidth - actionsWidth - gap))
+      // Never negative: at a zero or sub-padding width (a width animation, a parent narrower than
+      // the padding) the subtraction can go below zero, and a negative max width throws.
+      val textPlaceable =
+          text.measure(loose.copy(maxWidth = (contentWidth - actionsWidth - gap).coerceAtLeast(0)))
       val actionsPlaceable = actionsRow.measure(loose.copy(maxWidth = actionsWidth))
       val height = maxOf(textPlaceable.height, actionsPlaceable.height)
       layout(contentWidth, height) {
