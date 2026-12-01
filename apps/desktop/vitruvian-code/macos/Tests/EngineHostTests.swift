@@ -1930,11 +1930,17 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(rig.sqliteRuns.first?.database, data + "/conversation_summaries.db")
         XCTAssertEqual(rig.removed.first, data + "/conversations/abc-1.db")
 
-        // Both have one: the desktop app's comes first, as it does for the list.
+        // Both have one: the row and the files go from both, since agy can
+        // index one chat in each folder.
         rig.files[rig.home + "/.gemini/antigravity/conversation_summaries.db"] = ""
+        let runsBefore = rig.sqliteRuns.count, removedBefore = rig.removed.count
         XCTAssertTrue(session.delete(conversation("abc-2"), configuration: VitruvianCodeConfiguration()))
-        XCTAssertEqual(rig.sqliteRuns.last?.database, rig.home + "/.gemini/antigravity/conversation_summaries.db")
-        XCTAssertEqual(rig.removed.last, rig.home + "/.gemini/antigravity/conversations/abc-2.db-shm")
+        let desktop = rig.home + "/.gemini/antigravity"
+        XCTAssertEqual(rig.sqliteRuns.dropFirst(runsBefore).map(\.database),
+                       [desktop + "/conversation_summaries.db", data + "/conversation_summaries.db"])
+        XCTAssertEqual(Set(rig.removed.dropFirst(removedBefore)), Set([desktop, data].flatMap { root in
+            [".db", ".db-wal", ".db-shm"].map { root + "/conversations/abc-2" + $0 }
+        }))
     }
 
     /// What the standalone's "Clear All" reads before it deletes.
