@@ -197,6 +197,13 @@ for a in "$@"; do
   esac
 done
 if [ "${{is_secret:-0}}" = 1 ]; then
+  # As the real gcloud: a non-empty ambient token wins over every other
+  # credential, so a placeholder one fails the read.
+  if [ -n "${{CLOUDSDK_AUTH_ACCESS_TOKEN:-}}" ]; then
+    echo "ERROR: (gcloud.secrets.versions.access) UNAUTHENTICATED: Request had invalid authentication credentials. This command is authenticated with an access token from the CLOUDSDK_AUTH_ACCESS_TOKEN environment variable." >&2
+    echo "  reason: CREDENTIALS_MISSING" >&2
+    exit 1
+  fi
   if [ "{mode}" = autherr ]; then
     echo "ERROR: (gcloud.secrets) Reauthentication failed" >&2
     exit 0
@@ -503,6 +510,70 @@ fn a_base64_key_is_accepted() {
 // ---------------------------------------------------------------------------
 // keyless identity via Pulumi ESC
 // ---------------------------------------------------------------------------
+
+#[test]
+fn a_placeholder_ambient_token_does_not_mask_the_esc_identity() {
+    // 2026-12-01: every new cloud session started with all five secrets
+    // missing. The sandbox's placeholder CLOUDSDK_AUTH_ACCESS_TOKEN was cleared
+    // in session.env but not in the bootstrap's own environment, and gcloud
+    // preferred it to --access-token-file.
+    let w = World::new();
+    w.make_esc_tools("ok", ESC_SA_EXPECTED);
+    let e = w.esc_env();
+    let mut envs: Vec<(&str, &str)> = e.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    envs.push(("VITRUVIAN_PROFILE", "pinned"));
+    envs.push(("CLOUDSDK_AUTH_ACCESS_TOKEN", "placeholder"));
+    let out = w.auth("", &envs);
+    assert_contains(
+        "the ESC identity reads the secret",
+        &out,
+        "TOK: from tok-secret",
+    );
+    assert!(
+        !w.state("secret-read-errors").exists(),
+        "a read failed: {}",
+        fs::read_to_string(w.state("secret-read-errors")).unwrap_or_default()
+    );
+}
+
+#[test]
+fn a_placeholder_ambient_token_does_not_mask_the_service_account() {
+    let w = World::new();
+    let out = w.auth(
+        SA_KEY_GOOD,
+        &[
+            ("VITRUVIAN_PROFILE", "pinned"),
+            ("CLOUDSDK_AUTH_ACCESS_TOKEN", "placeholder"),
+        ],
+    );
+    assert_contains(
+        "the service account reads the secret",
+        &out,
+        "TOK: from tok-secret",
+    );
+}
+
+#[test]
+fn the_read_error_log_keeps_gclouds_error_line() {
+    // A real (long) ambient token is a deliberate break-glass and is kept, so
+    // a key-path read fails; the log must say what gcloud said, not just the
+    // trailing "reason:" line.
+    let w = World::new();
+    let real = format!("ya29.{}", "a".repeat(80));
+    w.auth(
+        SA_KEY_GOOD,
+        &[
+            ("VITRUVIAN_PROFILE", "pinned"),
+            ("CLOUDSDK_AUTH_ACCESS_TOKEN", &real),
+        ],
+    );
+    let text = fs::read_to_string(w.state("secret-read-errors")).unwrap();
+    assert_contains(
+        "the logged reason is gcloud's ERROR line",
+        &text,
+        "tok-secret: attempt 1/3: ERROR: (gcloud.secrets.versions.access) UNAUTHENTICATED",
+    );
+}
 
 #[test]
 fn esc_identity_reads_secrets_with_the_token_file() {
