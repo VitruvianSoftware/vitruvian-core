@@ -248,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         messageActions.onToast = { [weak inbox] message in inbox?.announce(message) }
         messageActions.openURL = { url in NSWorkspace.shared.open(url) }
         self.messageActions = messageActions
+        // The thread pane's selection, for Copy, Forward and Delete on several of its messages.
+        messageActions.focus = messageFocus
         let scheduled = ScheduledModel(appModel: model)
         scheduled.onToast = { [weak inbox] message in inbox?.announce(message) }
         self.scheduled = scheduled

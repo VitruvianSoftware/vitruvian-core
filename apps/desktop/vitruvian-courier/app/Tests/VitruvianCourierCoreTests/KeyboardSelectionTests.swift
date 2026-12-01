@@ -226,6 +226,278 @@ final class KeyboardSelectionTests: XCTestCase {
         XCTAssertNil(h.conversation.selectedMessageID)
     }
 
+    // MARK: - Some of the selected messages can't take the action
+
+    /// Chat !a with five messages in a row where two ($2, $4: mine, not sent) offer neither Forward nor Delete.
+    private func startMixed() async throws -> (ConversationHarness, MessageActionsModel, Toasts) {
+        let h = try await startConversation(
+            ["!a": [textEvent(id: "$1", room: "!a", at: 1, body: "One"),
+                    textEvent(id: "$2", room: "!a", at: 2, body: "Two", mine: true, status: "failed", reason: "no"),
+                    textEvent(id: "$3", room: "!a", at: 3, body: "Three"),
+                    textEvent(id: "$4", room: "!a", at: 4, body: "Four", mine: true, status: "failed", reason: "no"),
+                    textEvent(id: "$5", room: "!a", at: 5, body: "Five")]],
+            features: ["!a": featuresJSON()],
+            rows: ["!a": chatRow("!a", name: "Ann")])
+        harnesses.append(h)
+        h.script.rooms = [room("!b", ts: 1, name: "Chat B")]
+        try await h.open("!a")
+        let actions = MessageActionsModel(conversation: h.conversation, appModel: h.app, preferences: h.preferences,
+                                          pasteboard: FakePasteboard())
+        let toasts = Toasts()
+        actions.onToast = { toasts.all.append($0) }
+        h.conversation.selectedMessageID = "$5"
+        for _ in 0 ..< 4 { _ = h.conversation.extendSelectionToOlder() }
+        XCTAssertEqual(h.conversation.selectedMessageIDs, ["$1", "$2", "$3", "$4", "$5"])
+        return (h, actions, toasts)
+    }
+
+    @MainActor final class Toasts { var all: [String] = [] }
+
+    func testDeleteSaysHowManyCanBeDeletedAndTheCountsAgree() async throws {
+        let (h, actions, _) = try await startMixed()
+        XCTAssertEqual(actions.selectedMessageIDs().count, 5, "the bar says 5")
+        XCTAssertEqual(actions.selectedMessageIDs(offering: .deleteForMe), ["$1", "$3", "$5"])
+
+        actions.requestDeleteSelectedMessages()
+        guard case let .confirmDeleteMany(ids, prompt)? = actions.request else {
+            return XCTFail("a question first: \(String(describing: actions.request))")
+        }
+        XCTAssertEqual(ids, ["$1", "$3", "$5"])
+        XCTAssertEqual(prompt, "Delete 3 of 5 messages from this Mac? 2 can’t be deleted.",
+                       "the prompt names both counts and the ones left out")
+
+        await actions.confirm()
+        XCTAssertEqual(dicts(h.server.receivedParams("message.deleteForMe")),
+                       dicts([["event_id": "$1"], ["event_id": "$3"], ["event_id": "$5"]]), "only those that can go")
+    }
+
+    func testDeletePromptWordingForEveryMix() {
+        XCTAssertEqual(MessageActionsModel.deletePrompt(eligible: 1, total: 1, reachesPhone: false),
+                       "Delete this message from this Mac?")
+        XCTAssertEqual(MessageActionsModel.deletePrompt(eligible: 1, total: 1, reachesPhone: true),
+                       "Delete this message from this Mac and your phone?")
+        XCTAssertEqual(MessageActionsModel.deletePrompt(eligible: 4, total: 4, reachesPhone: false),
+                       "Delete 4 messages from this Mac?", "all of them: no mention of the rest")
+        XCTAssertEqual(MessageActionsModel.deletePrompt(eligible: 3, total: 5, reachesPhone: true),
+                       "Delete 3 of 5 messages from this Mac and your phone? 2 can’t be deleted.")
+        XCTAssertEqual(MessageActionsModel.deletePrompt(eligible: 2, total: 3, reachesPhone: false),
+                       "Delete 2 of 3 messages from this Mac? 1 can’t be deleted.")
+        XCTAssertEqual(MessageActionsModel.deletePrompt(eligible: 1, total: 3, reachesPhone: false),
+                       "Delete 1 of 3 messages from this Mac? 2 can’t be deleted.",
+                       "one that can go among several is still a question about 1 of 3")
+    }
+
+    func testOneDeletableAmongSeveralStillAsksAboutOneOfN() async throws {
+        let (h, actions, _) = try await startMixed()
+        h.conversation.selectedMessageID = "$2"
+        _ = h.conversation.extendSelectionToOlder()
+        XCTAssertEqual(h.conversation.selectedMessageIDs, ["$1", "$2"])
+        actions.requestDeleteSelectedMessages()
+        XCTAssertEqual(actions.request, .confirm(.deleteForMe, messageID: "$1",
+                                                  prompt: "Delete 1 of 2 messages from this Mac? 1 can’t be deleted."))
+    }
+
+    func testForwardSaysHowManyCanBeForwardedAndNothingToDoIsToldToo() async throws {
+        let (h, actions, toasts) = try await startMixed()
+        actions.forwardSelectedMessages()
+        XCTAssertEqual(actions.request, .forwardMany(messageIDs: ["$1", "$3", "$5"]))
+        XCTAssertEqual(toasts.all.last, "Forwarding 3 of 5 messages. 2 can’t be forwarded.")
+
+        actions.dismissRequest()
+        toasts.all = []
+        h.conversation.selectedMessageID = "$2"
+        h.conversation.extendSelection(to: "$4")
+        XCTAssertEqual(h.conversation.selectedMessageIDs, ["$2", "$3", "$4"])
+        actions.forwardSelectedMessages()
+        XCTAssertEqual(actions.request, .forward(messageID: "$3"))
+        XCTAssertEqual(toasts.all.last, "Forwarding 1 of 3 messages. 2 can’t be forwarded.")
+
+        actions.dismissRequest()
+        h.conversation.selectedMessageID = "$2"
+        // $2 alone is one message that cannot go: the old toast, no picker.
+        toasts.all = []
+        actions.forwardSelectedMessages()
+        XCTAssertNil(actions.request)
+        XCTAssertEqual(toasts.all, ["Select messages that can be forwarded"])
+    }
+
+    // MARK: - An anchor that goes
+
+    func testAnAnchorThatIsDeletedLeavesTheMovingEndAsTheSelection() async throws {
+        let (h, actions, _) = try await start()
+        let chat = h.conversation
+        chat.selectedMessageID = "$4"
+        _ = chat.extendSelectionToOlder()
+        _ = chat.extendSelectionToOlder()
+        XCTAssertEqual(chat.selectedMessageIDs, ["$2", "$3", "$4"])
+        XCTAssertEqual(chat.rangeAnchorID, "$4")
+
+        await actions.perform(.deleteForMe, on: "$4")
+        await actions.confirm()
+        try await waitUntil { h.message("$4") == nil }
+
+        XCTAssertEqual(chat.selectedMessageID, "$2", "the moving end stays")
+        XCTAssertEqual(chat.rangeAnchorID, "$2", "the anchor that went is reset to it")
+        XCTAssertEqual(chat.selectedMessageIDs, ["$2"])
+        XCTAssertFalse(chat.isMultiSelecting)
+        // And Shift+↑ goes on from there, not from a message that is not there.
+        XCTAssertTrue(chat.extendSelectionToOlder())
+        XCTAssertEqual(chat.selectedMessageIDs, ["$1", "$2"])
+    }
+
+    func testTheRulesDropAnAnchorThatIsNotThere() {
+        let ids = ["a", "b", "c"]
+        XCTAssertEqual(MessageRangeSelection.anchorAfterPruning(focus: "b", anchor: "z", in: ids), "b")
+        XCTAssertNil(MessageRangeSelection.anchorAfterPruning(focus: "b", anchor: "c", in: ids))
+        XCTAssertNil(MessageRangeSelection.anchorAfterPruning(focus: "b", anchor: nil, in: ids))
+        XCTAssertEqual(MessageRangeSelection.selected(focus: "b", anchor: "z", in: ids), ["b"],
+                       "a stale anchor never makes a run")
+    }
+
+    // MARK: - The thread pane
+
+    /// Chat !a with a thread root and three replies ($t1 Ann's, $t2 and $t3 mine), all open in the thread pane.
+    private func startPane() async throws -> (ConversationHarness, MessageActionsModel, MessageFocus, Toasts) {
+        let h = try await startConversation(
+            ["!a": [threadRoot(id: "$r", room: "!a", at: 1, replies: 3),
+                    threadReply(id: "$t1", root: "$r", room: "!a", at: 2, body: "Reply one"),
+                    threadReply(id: "$t2", root: "$r", room: "!a", at: 3, body: "Reply two", mine: true),
+                    threadReply(id: "$t3", root: "$r", room: "!a", at: 4, body: "Reply three", mine: true)]],
+            features: ["!a": featuresJSON(replyIsThread: true)],
+            rows: ["!a": chatRow("!a", name: "Team", network: "slack", direct: false)])
+        harnesses.append(h)
+        h.script.rooms = [room("!b", ts: 1, name: "Chat B")]
+        try await h.open("!a")
+        let pasteboard = FakePasteboard()
+        let actions = MessageActionsModel(conversation: h.conversation, appModel: h.app, preferences: h.preferences,
+                                          pasteboard: pasteboard)
+        let focus = MessageFocus()
+        actions.focus = focus
+        let toasts = Toasts()
+        actions.onToast = { toasts.all.append($0) }
+        h.conversation.openThread("$r")
+        try await waitUntil { h.conversation.thread.message("$t3") != nil }
+        paneBoards[ObjectIdentifier(actions)] = pasteboard
+        return (h, actions, focus, toasts)
+    }
+
+    private var paneBoards: [ObjectIdentifier: FakePasteboard] = [:]
+
+    func testShiftArrowsSelectInThePaneByTheSameRulesAsInTheChat() async throws {
+        let (h, _, focus, _) = try await startPane()
+        let ids = h.conversation.thread.messageIDs
+        XCTAssertEqual(ids.suffix(3), ["$t1", "$t2", "$t3"])
+
+        XCTAssertFalse(focus.extendPaneSelection(by: 1, in: ids), "↓ with nothing selected is not used")
+        XCTAssertTrue(focus.extendPaneSelection(by: -1, in: ids))
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), ["$t3"], "the newest first")
+        XCTAssertFalse(focus.isMultiSelectingInPane(in: ids))
+        XCTAssertTrue(focus.extendPaneSelection(by: -1, in: ids))
+        XCTAssertTrue(focus.extendPaneSelection(by: -1, in: ids))
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), ["$t1", "$t2", "$t3"])
+        XCTAssertTrue(focus.isMultiSelectingInPane(in: ids))
+        XCTAssertEqual(focus.paneRangeAnchorID, "$t3")
+        XCTAssertTrue(focus.extendPaneSelection(by: 1, in: ids))
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), ["$t2", "$t3"], "Shift+↓ takes one back out")
+
+        focus.extendPaneSelection(to: "$t1", in: ids)
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), ["$t1", "$t2", "$t3"], "Shift-click, from the same anchor")
+    }
+
+    func testClickingOrEscapeEndsThePaneSelectionAndGoneRepliesAreLetGoOf() async throws {
+        let (h, _, focus, _) = try await startPane()
+        let ids = h.conversation.thread.messageIDs
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), ["$t2", "$t3"])
+
+        focus.paneSelection = "$t1"
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), ["$t1"], "a click on one message is one message")
+        XCTAssertNil(focus.paneRangeAnchorID)
+
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        focus.prunePaneSelection(in: ids.filter { $0 != "$t3" })
+        XCTAssertEqual(focus.paneSelection, "$t1", "the moving end stays")
+        XCTAssertEqual(focus.paneRangeAnchorID, "$t1", "an anchor that went is reset to it")
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids.filter { $0 != "$t3" }), ["$t1"])
+
+        focus.prunePaneSelection(in: ["$r"])
+        XCTAssertNil(focus.paneSelection, "a selected reply that went ends the selection")
+
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        focus.paneSelection = nil
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids), [])
+        XCTAssertNil(focus.paneRangeAnchorID, "Esc clears the whole selection")
+    }
+
+    func testTheDispatcherSendsShiftArrowsToThePaneWhileItHasTheKeyboard() async throws {
+        let (h, _, _, _) = try await startPane()
+        let dispatcher = makeDispatcher(h)
+        let chat = h.conversation
+        let focus = dispatcher.focus
+        focus.inPane = true
+        XCTAssertTrue(dispatcher.perform(HotkeyID.multiSelectPrevious))
+        XCTAssertTrue(dispatcher.perform(HotkeyID.multiSelectPrevious))
+        XCTAssertEqual(focus.paneSelectedIDs(in: chat.thread.messageIDs), ["$t2", "$t3"])
+        XCTAssertNil(chat.selectedMessageID, "the chat's own selection is not touched")
+
+        focus.inPane = false
+        XCTAssertTrue(dispatcher.perform(HotkeyID.multiSelectPrevious))
+        XCTAssertEqual(chat.selectedMessageIDs.count, 1, "with the keyboard in the chat, the chat takes it")
+        XCTAssertEqual(focus.paneSelectedIDs(in: chat.thread.messageIDs), ["$t2", "$t3"], "and the pane's stays")
+    }
+
+    func testThePaneBarCopiesForwardsAndDeletesTheSelectedReplies() async throws {
+        let (h, actions, focus, toasts) = try await startPane()
+        let ids = h.conversation.thread.messageIDs
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        XCTAssertEqual(actions.selectedMessageIDs(from: .thread), ["$t1", "$t2", "$t3"])
+        XCTAssertEqual(actions.selectedMessageIDs(from: .chat), [], "the chat has nothing selected")
+
+        XCTAssertTrue(actions.copySelectedMessages(from: .thread))
+        let board = try XCTUnwrap(paneBoards[ObjectIdentifier(actions)])
+        XCTAssertEqual(board.strings.last, "Reply one\nReply two\nReply three")
+
+        actions.forwardSelectedMessages(from: .thread)
+        XCTAssertEqual(actions.request, .forwardMany(messageIDs: ["$t1", "$t2", "$t3"]))
+        await actions.forward(["$t1", "$t2", "$t3"], to: ["!b"])
+        XCTAssertEqual(dicts(h.server.receivedParams("message.forward")).count, 3)
+        XCTAssertNil(focus.paneSelection, "forwarded: the pane's selection ends")
+
+        focus.paneSelection = "$t2"
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        actions.requestDeleteSelectedMessages(from: .thread)
+        guard case let .confirmDeleteMany(deleting, prompt)? = actions.request else {
+            return XCTFail("a question first: \(String(describing: actions.request))")
+        }
+        XCTAssertEqual(deleting, ["$t1", "$t2"])
+        XCTAssertEqual(prompt, "Delete 2 messages from this Mac?")
+        await actions.confirm()
+        XCTAssertEqual(dicts(h.server.receivedParams("message.deleteForMe")), dicts([["event_id": "$t1"], ["event_id": "$t2"]]))
+        XCTAssertNil(focus.paneSelection)
+        XCTAssertTrue(toasts.all.contains { $0.hasPrefix("Forwarded 3 messages") })
+    }
+
+    func testCommandCAndForwardKeyActOnTheWholePaneSelection() async throws {
+        let (h, actions, focus, _) = try await startPane()
+        let ids = h.conversation.thread.messageIDs
+        focus.inPane = true
+        focus.paneSelection = "$t3"
+        _ = focus.extendPaneSelection(by: -1, in: ids)
+        let choice = await actions.copySelected(responderCanCopy: false, inConversation: true, focus: focus)
+        XCTAssertEqual(choice, .message(id: "$t2", source: .thread))
+        let board = try XCTUnwrap(paneBoards[ObjectIdentifier(actions)])
+        XCTAssertEqual(board.strings.last, "Reply two\nReply three")
+
+        actions.forwardSelected()
+        XCTAssertEqual(actions.request, .forwardMany(messageIDs: ["$t2", "$t3"]))
+    }
+
     // MARK: - The hotkeys
 
     func testTheNewHotkeysAreInTheRegistryWithBeepersIDsAndKeys() {
@@ -349,6 +621,43 @@ final class KeyboardSelectionTests: XCTestCase {
         XCTAssertNotNil(h.app.client, "the connection stayed up")
     }
 
+    /// Reload App (⌘⇧⌥R) with the engine backing off after a crash starts the engine again at once, instead of waiting
+    /// out the back-off; with it up it only reads everything again. It is the engine that is restarted, never the app.
+    func testReloadAppRestartsAnEngineThatIsBackingOffAndOnlyThatOne() async throws {
+        let server = try TestEngineServer(handler: TestEngineServer.standard)
+        defer { server.stop() }
+        let launcher = FakeLauncher { index, process in
+            if index == 0 { process.exit(1) } else { process.printReady(socket: server.path) }
+        }
+        let supervisor = EngineSupervisor(
+            enginePath: "/Applications/Vitruvian Courier.app/Contents/Helpers/vitruvian-courier-engine",
+            dataDir: URL(fileURLWithPath: "/tmp/vitruvian-courier-test-data"), environment: [:], launcher: launcher,
+            credentials: InMemoryCredentialStore(), clientName: "Vitruvian Courier/test",
+            timing: EngineSupervisor.Timing(
+                readyTimeout: 10, stopGrace: 2, sleep: { _ in try await Task.sleep(nanoseconds: 60_000_000_000) }))
+        let app = AppModel(supervisor: supervisor)
+        var reads = 0
+        app.onConnect { _ in reads += 1 }
+        app.start()
+        try await waitUntil { app.engineState == .reconnecting(attempt: 1) }
+        XCTAssertEqual(launcher.count, 1, "backing off for a minute: no second engine yet")
+        XCTAssertNil(app.client)
+
+        await app.reloadApp()
+        try await waitUntil { launcher.count == 2 && app.engineState == .connected }
+        XCTAssertEqual(launcher.count, 2, "one new engine, started at once")
+        try await waitUntil { reads == 1 }
+
+        // Up: it reads everything again and starts nothing.
+        await app.reloadApp()
+        XCTAssertEqual(launcher.count, 2, "an engine that is up is not restarted")
+        XCTAssertEqual(reads, 2, "every on-connect hook ran again")
+        XCTAssertEqual(app.engineState, .connected)
+
+        supervisor.stop()
+        await supervisor.waitUntilStopped()
+    }
+
     // MARK: - Helpers
 
     private func scratchDefaults() -> UserDefaults {
@@ -368,11 +677,13 @@ final class KeyboardSelectionTests: XCTestCase {
             biometrics: FakeBiometricAuthService(available: true, result: .success(true)))
         let messageActions = MessageActionsModel(conversation: h.conversation, appModel: h.app,
                                                  preferences: h.preferences, pasteboard: FakePasteboard())
-        return HotkeyDispatcher(
+        let dispatcher = HotkeyDispatcher(
             inbox: inbox, spaces: spaces, conversation: h.conversation, messageActions: messageActions,
             search: search, lifecycle: lifecycle,
             menuCoordinator: AppMenuCoordinator(inbox: inbox, lifecycle: lifecycle),
             hotkeys: HotkeyRegistry(defaults: defaults, isAppLocked: { lifecycle.isLocked }))
+        messageActions.focus = dispatcher.focus
+        return dispatcher
     }
 }
 

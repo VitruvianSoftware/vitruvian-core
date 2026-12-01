@@ -709,6 +709,14 @@ public final class HotkeyRegistry: ObservableObject {
         cancelRecording()
     }
 
+    /// The step (-1 older, +1 newer) a pressed key extends the message selection by, from the chords bound to Multi
+    /// Select Previous / Next Message; nil when the key is neither (or the shortcut is off).
+    public func multiSelectStep(for chord: KeyChord) -> Int? {
+        if chords(for: HotkeyID.multiSelectPrevious).contains(chord) { return -1 }
+        if chords(for: HotkeyID.multiSelectNext).contains(chord) { return 1 }
+        return nil
+    }
+
     public func definition(for id: String) -> HotkeyDefinition? {
         Self.allDefinitions.first { $0.id == id }
     }
@@ -1472,12 +1480,21 @@ public final class HotkeyDispatcher: ObservableObject {
         return commandBar?.executeNumbered(number) ?? false
     }
 
+    /// Shift+↑ / Shift+↓: the selection of the thread pane (`inPane`, with a thread open) or of the chat takes in the
+    /// next message up or down. Both follow the same rules (`MessageRangeSelection`). False when not used.
+    @discardableResult
+    public func extendMessageSelection(by step: Int, inPane: Bool) -> Bool {
+        guard !lifecycle.isLocked else { return false }
+        if inPane, conversation.thread.roomID != nil {
+            return focus.extendPaneSelection(by: step, in: conversation.thread.messageIDs)
+        }
+        return step < 0 ? conversation.extendSelectionToOlder() : conversation.extendSelectionToNewer()
+    }
+
     /// The step (-1 older, +1 newer) a pressed key extends the message selection by, from the chords bound to
     /// Multi Select Previous / Next Message; nil when the key is neither (or the shortcut is off).
     public func multiSelectStep(for chord: KeyChord) -> Int? {
-        if hotkeys.chords(for: HotkeyID.multiSelectPrevious).contains(chord) { return -1 }
-        if hotkeys.chords(for: HotkeyID.multiSelectNext).contains(chord) { return 1 }
-        return nil
+        hotkeys.multiSelectStep(for: chord)
     }
 
     /// Executes the shortcut `id` (with optional `reverse` for `Cycle Chats (hold shift to reverse)`).
@@ -1574,10 +1591,10 @@ public final class HotkeyDispatcher: ObservableObject {
             return true
 
         case HotkeyID.multiSelectPrevious:
-            return conversation.extendSelectionToOlder()
+            return extendMessageSelection(by: -1, inPane: focus.inPane)
 
         case HotkeyID.multiSelectNext:
-            return conversation.extendSelectionToNewer()
+            return extendMessageSelection(by: 1, inPane: focus.inPane)
 
         case HotkeyID.selectFirstNineCommands:
             // The modifier alone does nothing; the digit that goes with it is `performCommandBarNumber`.
@@ -1785,7 +1802,8 @@ public final class HotkeyDispatcher: ObservableObject {
             return true
 
         case "Message: Forward":
-            if let selectedMessage, selectedMessage.source == .thread {
+            if let selectedMessage, selectedMessage.source == .thread,
+               !focus.isMultiSelectingInPane(in: conversation.thread.messageIDs) {
                 Task { await messageActions.perform(.forward, on: selectedMessage.id, from: .thread) }
             } else {
                 messageActions.forwardSelected()

@@ -429,6 +429,11 @@ public final class ThreadModel: ObservableObject {
     /// An event the pane has loaded, as the engine wrote it; nil when it hasn't.
     func event(_ eventID: String) -> Event? { events[eventID] }
 
+    /// The messages of the pane (the root and its replies), oldest first: what Shift+↑ / Shift+↓ select among.
+    public var messageIDs: [String] {
+        items.compactMap { item -> String? in if case let .message(message) = item { message.id } else { nil } }
+    }
+
     /// A message of the pane, as loaded.
     func message(_ eventID: String) -> TimelineMessage? {
         for case let .message(message) in items where message.id == eventID { return message }

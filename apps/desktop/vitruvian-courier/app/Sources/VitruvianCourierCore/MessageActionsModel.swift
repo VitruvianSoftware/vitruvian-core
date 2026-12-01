@@ -64,12 +64,62 @@ public enum MessageSource: Hashable, Sendable {
 /// thread pane, the pane's (acted on `from: .thread`, so what goes into a composer goes into the pane's).
 @MainActor
 public final class MessageFocus: ObservableObject {
-    /// The message selected in the thread pane.
-    @Published public var paneSelection: String?
+    /// The message selected in the thread pane: with several selected, the end that moves. Choosing one message any
+    /// other way (a click, Esc) ends the several, as in the chat (`ConversationModel.selectedMessageID`).
+    @Published public var paneSelection: String? {
+        didSet { if !isExtendingPaneSelection { paneRangeAnchorID = nil } }
+    }
+    /// The message the several selected in the pane began at; nil with none or one selected.
+    @Published public private(set) var paneRangeAnchorID: String?
+    private var isExtendingPaneSelection = false
     /// The pane was clicked last (its messages or its composer), not the chat.
     @Published public var inPane = false
 
     public init() {}
+
+    /// Every message selected in the pane, oldest first (`ids`: the pane's messages): none, one, or a run.
+    public func paneSelectedIDs(in ids: [String]) -> [String] {
+        MessageRangeSelection.selected(focus: paneSelection, anchor: paneRangeAnchorID, in: ids)
+    }
+
+    /// Several messages are selected in the pane: its Copy, Forward and Delete bar shows.
+    public func isMultiSelectingInPane(in ids: [String]) -> Bool { paneSelectedIDs(in: ids).count > 1 }
+
+    private func applyPane(_ state: MessageRangeSelection.State) {
+        isExtendingPaneSelection = true
+        paneSelection = state.focus
+        paneRangeAnchorID = state.anchor
+        isExtendingPaneSelection = false
+    }
+
+    /// Shift+↑ (`step` -1) or Shift+↓ (+1) in the pane, with the same rules as in the chat. False when not used.
+    @discardableResult
+    public func extendPaneSelection(by step: Int, in ids: [String]) -> Bool {
+        guard let state = MessageRangeSelection.step(focus: paneSelection, anchor: paneRangeAnchorID, by: step, in: ids)
+        else { return false }
+        applyPane(state)
+        return true
+    }
+
+    /// A Shift-click on `id` in the pane.
+    public func extendPaneSelection(to id: String, in ids: [String]) {
+        guard let state = MessageRangeSelection.extend(focus: paneSelection, anchor: paneRangeAnchorID, to: id, in: ids)
+        else { return }
+        applyPane(state)
+    }
+
+    /// The pane's messages changed (a reply was deleted, the thread was closed or another opened): what is selected
+    /// but gone is let go. A selected message that is gone ends the selection; an anchor that is gone leaves the
+    /// moving end alone.
+    public func prunePaneSelection(in ids: [String]) {
+        if let selected = paneSelection, !ids.contains(selected) {
+            paneSelection = nil
+            return
+        }
+        if let anchor = MessageRangeSelection.anchorAfterPruning(focus: paneSelection, anchor: paneRangeAnchorID, in: ids) {
+            paneRangeAnchorID = anchor
+        }
+    }
 
     /// Where ⌘C is: the pane after a click there, else the chat; anywhere when the keyboard isn't in the chat.
     public func copyPlace(inConversation: Bool) -> CopyPlace {
@@ -523,7 +573,7 @@ public final class MessageActionsModel: ObservableObject {
         if case let .confirmDeleteMany(messageIDs, _)? = request {
             request = nil
             for id in messageIDs { await deleteForMe(id, refreshing: false) }
-            conversation.deselectMessage()
+            endSelection(containing: messageIDs)
             conversation.refresh()
             return
         }
@@ -546,7 +596,11 @@ public final class MessageActionsModel: ObservableObject {
     /// ⌘⇧F: the forward picker for the selected message, or a toast saying to select one.
     public func forwardSelected() {
         guard !isLocked else { return }
-        if conversation.isMultiSelecting {
+        if focus?.inPane == true, focus?.isMultiSelectingInPane(in: conversation.thread.messageIDs) == true {
+            forwardSelectedMessages(from: .thread)
+            return
+        }
+        if conversation.isMultiSelecting, focus?.inPane != true {
             forwardSelectedMessages()
             return
         }
@@ -583,6 +637,10 @@ public final class MessageActionsModel: ObservableObject {
         // Several selected together (Shift+↑ / Shift+↓): ⌘C copies all of them, as the bar's Copy does.
         if case .message(_, .chat) = choice, conversation.isMultiSelecting {
             copySelectedMessages()
+            return choice
+        }
+        if case .message(_, .thread) = choice, selectedMessageIDs(from: .thread).count > 1 {
+            copySelectedMessages(from: .thread)
             return choice
         }
         guard case let .message(id, source) = choice, let message = conversation.message(id, from: source),
@@ -631,26 +689,58 @@ public final class MessageActionsModel: ObservableObject {
 
     // MARK: - Several messages at once
 
-    /// The selected messages (several, oldest first) as the loaded timeline has them.
-    private var selectedMessages: [TimelineMessage] {
-        conversation.selectedMessageIDs.compactMap { conversation.message($0, from: .chat) }
+    /// The thread pane's selection (`MessageFocus.paneSelection`), for Copy, Forward and Delete on the pane's
+    /// messages. Set where the pane and its actions are made; without it only the chat's selection is acted on.
+    public weak var focus: MessageFocus?
+
+    /// The messages selected together in the chat or in the thread pane, oldest first.
+    public func selectedMessageIDs(from source: MessageSource = .chat) -> [String] {
+        switch source {
+        case .chat: conversation.selectedMessageIDs
+        case .thread: focus?.paneSelectedIDs(in: conversation.thread.messageIDs) ?? []
+        }
     }
 
     /// The selected messages that offer `action`.
-    public func selectedMessageIDs(offering action: MessageAction) -> [String] {
-        selectedMessages
-            .filter { conversation.availableActions(for: $0).actions.contains(action) }
-            .map(\.id)
+    public func selectedMessageIDs(offering action: MessageAction, from source: MessageSource = .chat) -> [String] {
+        selectedMessageIDs(from: source).filter { id in
+            conversation.message(id, from: source).map { conversation.availableActions(for: $0).actions.contains(action) }
+                ?? false
+        }
+    }
+
+    /// When only some of the `total` selected messages can be acted on: "3 of 5", with what to tell the person
+    /// about the rest. Nil when all of them can (or none were selected).
+    static func mixedNote(eligible: Int, total: Int, cannot: String) -> String? {
+        guard eligible < total else { return nil }
+        let rest = total - eligible
+        return rest == 1 ? String(localized: "1 can’t be \(cannot).") : String(localized: "\(rest) can’t be \(cannot).")
+    }
+
+    /// The question Delete asks for `eligible` of `total` selected messages: the same count as the bar's, and plain
+    /// about the ones that can't go.
+    public static func deletePrompt(eligible: Int, total: Int, reachesPhone: Bool) -> String {
+        let place = reachesPhone ? String(localized: "this Mac and your phone") : String(localized: "this Mac")
+        let base: String
+        if eligible == 1, total == 1 {
+            base = String(localized: "Delete this message from \(place)?")
+        } else if eligible == total {
+            base = String(localized: "Delete \(eligible) messages from \(place)?")
+        } else {
+            base = String(localized: "Delete \(eligible) of \(total) messages from \(place)?")
+        }
+        guard let note = mixedNote(eligible: eligible, total: total, cannot: String(localized: "deleted")) else { return base }
+        return "\(base) \(note)"
     }
 
     /// Copy on the bar: every selected message's text, a line each in the chat's order (with each one's time when
     /// Settings says Copy with timestamps). Messages without text (a picture, a deleted one) leave no line.
     @discardableResult
-    public func copySelectedMessages() -> Bool {
+    public func copySelectedMessages(from source: MessageSource = .chat) -> Bool {
         guard !isLocked else { return false }
         let withTime = preferences.copyWithTimestamps
-        let lines = selectedMessageIDs(offering: .copy)
-            .compactMap { conversation.message($0, from: .chat) }
+        let lines = selectedMessageIDs(offering: .copy, from: source)
+            .compactMap { conversation.message($0, from: source) }
             .filter { !$0.rich.text.isEmpty }
             .map { text(of: $0, withTime: withTime) }
         guard !lines.isEmpty else {
@@ -662,33 +752,45 @@ public final class MessageActionsModel: ObservableObject {
         return true
     }
 
-    /// Forward on the bar: the forward picker for the selected messages that can be forwarded.
-    public func forwardSelectedMessages() {
+    /// Forward on the bar: the forward picker for the selected messages that can be forwarded. When only some can,
+    /// a toast says how many and why.
+    public func forwardSelectedMessages(from source: MessageSource = .chat) {
         guard !isLocked else { return }
-        let ids = selectedMessageIDs(offering: .forward)
+        let total = selectedMessageIDs(from: source).count
+        let ids = selectedMessageIDs(offering: .forward, from: source)
         guard !ids.isEmpty else {
             onToast(String(localized: "Select messages that can be forwarded"))
             return
         }
+        if let note = Self.mixedNote(eligible: ids.count, total: total, cannot: String(localized: "forwarded")) {
+            onToast(String(localized: "Forwarding \(ids.count) of \(total) messages. \(note)"))
+        }
         request = ids.count == 1 ? .forward(messageID: ids[0]) : .forwardMany(messageIDs: ids)
     }
 
-    /// Delete on the bar: asks first, for the selected messages that can be deleted for me.
-    public func requestDeleteSelectedMessages() {
+    /// Delete on the bar: asks first, for the selected messages that can be deleted for me, and says so when that
+    /// is fewer than the bar's count.
+    public func requestDeleteSelectedMessages(from source: MessageSource = .chat) {
         guard !isLocked else { return }
-        let ids = selectedMessageIDs(offering: .deleteForMe)
+        let total = selectedMessageIDs(from: source).count
+        let ids = selectedMessageIDs(offering: .deleteForMe, from: source)
         guard !ids.isEmpty else {
             onToast(String(localized: "Select messages that can be deleted"))
             return
         }
-        let reachesPhone = conversation.features.deleteReachesPhone
-        let prompt = ids.count == 1
-            ? (reachesPhone ? String(localized: "Delete this message from this Mac and your phone?")
-                : String(localized: "Delete this message from this Mac?"))
-            : (reachesPhone ? String(localized: "Delete \(ids.count) messages from this Mac and your phone?")
-                : String(localized: "Delete \(ids.count) messages from this Mac?"))
+        let prompt = Self.deletePrompt(eligible: ids.count, total: total,
+                                       reachesPhone: conversation.features.deleteReachesPhone)
         request = ids.count == 1 ? .confirm(.deleteForMe, messageID: ids[0], prompt: prompt)
             : .confirmDeleteMany(messageIDs: ids, prompt: prompt)
+    }
+
+    /// The several messages `ids` were forwarded or deleted: whichever selection held them ends.
+    private func endSelection(containing ids: [String]) {
+        let wanted = Set(ids)
+        if !wanted.isDisjoint(with: conversation.selectedMessageIDs) { conversation.deselectMessage() }
+        if let focus, !wanted.isDisjoint(with: focus.paneSelectedIDs(in: conversation.thread.messageIDs)) {
+            focus.paneSelection = nil
+        }
     }
 
     /// Sends a copy of each message, oldest first, to each chat. The toast says how many chats got all of them, and
@@ -717,7 +819,7 @@ public final class MessageActionsModel: ObservableObject {
                 ? String(localized: "Forwarded \(messageIDs.count) messages to 1 chat")
                 : String(localized: "Forwarded \(messageIDs.count) messages to \(reached) chats"))
         }
-        conversation.deselectMessage()
+        endSelection(containing: messageIDs)
     }
 
     // MARK: - Forward, polls, history

@@ -1,6 +1,7 @@
 // Copyright 2026 VitruvianSoftware
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import AppKit
 import VitruvianCourierCore
 import SwiftUI
 
@@ -34,15 +35,22 @@ struct ThreadPane: View {
             replies
                 // With glass the replies run under the pane's composer, as the chat's messages do under its own.
                 .courierEdgeBar(.bottom) {
-                    ComposerView(composer: composer, preferences: preferences, textHeight: $composerTextHeight,
-                                 showsIncognitoMark: conversation.incognitoIsOn && preferences.showIncognitoMark,
-                                 placeholder: String(localized: "Reply in thread…"),
-                                 escapeLast: {
-                                     if Self.deselect(focus) { return true }
-                                     close()
-                                     return true
-                                 })
-                        .simultaneousGesture(TapGesture().onEnded { focus.inPane = true })
+                    VStack(spacing: 0) {
+                        if isMultiSelecting {
+                            MessageSelectionBar(ids: selectedIDs, source: .thread, actions: messageActions,
+                                                cancel: { _ = Self.deselect(focus) })
+                        }
+                        ComposerView(composer: composer, preferences: preferences, textHeight: $composerTextHeight,
+                                     showsIncognitoMark: conversation.incognitoIsOn && preferences.showIncognitoMark,
+                                     placeholder: String(localized: "Reply in thread…"),
+                                     escapeLast: {
+                                         if Self.deselect(focus) { return true }
+                                         close()
+                                         return true
+                                     },
+                                     selectionKey: selectionKey)
+                            .simultaneousGesture(TapGesture().onEnded { focus.inPane = true })
+                    }
                 }
         }
         .courierSurface(.sidePane)
@@ -67,6 +75,21 @@ struct ThreadPane: View {
                 messageActions.dismissRequest()
             }
         }
+    }
+
+    /// The pane's messages selected together, oldest first.
+    private var selectedIDs: [String] { focus.paneSelectedIDs(in: thread.messageIDs) }
+
+    private var isMultiSelecting: Bool { selectedIDs.count > 1 }
+
+    /// Shift+↑ / Shift+↓ in the pane's empty composer (Multi Select Previous / Next Message, as bound in Settings ▸
+    /// Shortcuts): the pane's selection takes in the message above or below, as the chat's does. True when used.
+    private func selectionKey(_ chord: KeyChord) -> Bool {
+        guard !composer.isLocked,
+              let registry = composer.hotkeyDispatcher?.hotkeys ?? composer.hotkeys,
+              let step = registry.multiSelectStep(for: chord) else { return false }
+        focus.inPane = true
+        return focus.extendPaneSelection(by: step, in: thread.messageIDs)
     }
 
     /// Nothing selected in the pane (a click on its selected message, Esc, a click on the pane's empty space); false
@@ -111,7 +134,9 @@ struct ThreadPane: View {
                                 .padding(10)
                         }
                         ForEach(thread.items) { item in
-                            TimelineItemView(item: item, isSelected: focus.paneSelection == item.id,
+                            TimelineItemView(item: item,
+                                             isSelected: !isMultiSelecting && focus.paneSelection == item.id,
+                                             isInSelection: isMultiSelecting && selectedIDs.contains(item.id),
                                              isHighlighted: thread.highlightedMessageID == item.id,
                                              showsSent: false, actions: rowActions, ui: ui)
                                 .id(item.id)
@@ -123,6 +148,13 @@ struct ThreadPane: View {
                 .defaultScrollAnchor(.bottom)
                 .courierScrollEdges()
                 .deselectsOnEmptyClick { [focus] in _ = Self.deselect(focus) }
+                // The selection's moving end stays in view as Shift+↑ / Shift+↓ move it.
+                .onChange(of: focus.paneSelection) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) }
+                }
+                // A reply that goes (deleted, removed) lets go of the selection.
+                .onChange(of: thread.messageIDs) { _, ids in focus.prunePaneSelection(in: ids) }
                 .onChange(of: thread.scrollToMessageRequest, initial: true) { _, request in
                     guard let request else { return }
                     DispatchQueue.main.async { proxy.scrollTo(request.messageID, anchor: .center) }
@@ -136,7 +168,12 @@ struct ThreadPane: View {
         MessageRowActions.make(conversation: conversation, messageActions: messageActions, preferences: preferences,
                                composer: composer, ui: ui, source: .thread,
                                deselect: { [focus] in _ = Self.deselect(focus) }) { id in
-            focus.paneSelection = id
+            // Shift-click selects from the selected message to this one, as in the chat.
+            if NSEvent.modifierFlags.contains(.shift), focus.paneSelection != nil {
+                focus.extendPaneSelection(to: id, in: thread.messageIDs)
+            } else {
+                focus.paneSelection = id
+            }
             focus.inPane = true
         }
     }

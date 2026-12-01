@@ -518,7 +518,8 @@ struct ConversationView: View {
                 }
                 ScheduledStrip(scheduled: scheduled)
                 if conversation.isMultiSelecting {
-                    MessageSelectionBar(conversation: conversation, actions: messageActions)
+                    MessageSelectionBar(ids: conversation.selectedMessageIDs, actions: messageActions,
+                                        cancel: { _ = conversation.deselectMessage() })
                 }
                 ConversationComposerContainer(
                     composer: composer,

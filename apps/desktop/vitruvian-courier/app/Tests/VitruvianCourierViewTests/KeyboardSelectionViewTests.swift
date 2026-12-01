@@ -172,10 +172,65 @@ final class KeyboardSelectionViewTests: XCTestCase {
         XCTAssertTrue(conversation.extendSelectionToOlder())
         XCTAssertEqual(conversation.selectedMessageIDs.count, 3)
         let sizes = try Snapshot.render("selection-bar", width: 480) {
-            MessageSelectionBar(conversation: conversation, actions: actions)
+            MessageSelectionBar(ids: conversation.selectedMessageIDs, actions: actions, cancel: {})
         }
         XCTAssertEqual(sizes.count, 2)
         XCTAssertGreaterThan(try XCTUnwrap(sizes.first).height, 10, "the bar has height: it drew")
+    }
+
+    func testTheBarsHelpNamesTheShareThatCanDoTheAction() {
+        XCTAssertEqual(MessageSelectionBar.partial(3, of: 5, "Delete the selected messages"),
+                       "Delete the selected messages (3 of 5 can)")
+        XCTAssertEqual(MessageSelectionBar.partial(5, of: 5, "Delete the selected messages"),
+                       "Delete the selected messages")
+    }
+
+    // MARK: - The thread pane
+
+    /// The thread pane with three replies of mine, `selected` of them selected together from the newest up: the pixels
+    /// on the rows' leading edge that are the accent bar.
+    private func barPixelRows(selected: Int, name: String) throws -> Int {
+        let app = offlineApp()
+        let prefs = ComposerPreferences(defaults: defaults())
+        let conversation = ConversationModel(appModel: app, preferences: prefs)
+        final class NoPasteboard: TextPasteboard { func setString(_: String) {} }
+        let actions = MessageActionsModel(conversation: conversation, appModel: app, preferences: prefs,
+                                          pasteboard: NoPasteboard())
+        let focus = MessageFocus()
+        actions.focus = focus
+        conversation.thread.setSnapshotStateForTesting(roomID: Fixture.room, rootID: "$a", items: Fixture.items([
+            Fixture.text("$a", "First reply", mine: true, ts: 12), Fixture.text("$b", "Second reply", mine: true, ts: 11),
+            Fixture.text("$c", "Third reply", mine: true, ts: 10),
+        ]))
+        let ids = conversation.thread.messageIDs
+        XCTAssertEqual(ids, ["$a", "$b", "$c"])
+        for _ in 0 ..< selected { XCTAssertTrue(focus.extendPaneSelection(by: -1, in: ids)) }
+        XCTAssertEqual(focus.paneSelectedIDs(in: ids).count, selected)
+        try Snapshot.render(name, width: 380, height: 520) {
+            ThreadPane(thread: conversation.thread, conversation: conversation, composer: conversation.thread.composer,
+                       messageActions: actions, preferences: prefs, focus: focus)
+                .environment(\.themeAccentHex, accentHex)
+        }
+        try swatch("\(name)-bar", try XCTUnwrap(Color(hex: SelectionHighlight.barHex(accent: accentHex, isDark: false))))
+        let bar = try pixel(try bitmap("\(name)-bar", "light"), x: 10, width: 20)
+        let rep = try bitmap(name, "light")
+        let scale = CGFloat(rep.pixelsWide) / 380
+        var rows = 0
+        for y in 0 ..< rep.pixelsHigh {
+            // The rows start 14 points in (the pane's padding); the bar is the first 2 points of the row.
+            if let colour = rep.colorAt(x: Int(14.5 * scale), y: y)?.usingColorSpace(.sRGB), isClose(colour, bar) {
+                rows += 1
+            }
+        }
+        return rows
+    }
+
+    func testTheThreadPaneTintsAndBarsSeveralSelectedReplies() throws {
+        XCTAssertEqual(try barPixelRows(selected: 0, name: "selection-pane-none"), 0, "nothing selected: no bar")
+        let several = try barPixelRows(selected: 2, name: "selection-pane-two")
+        let three = try barPixelRows(selected: 3, name: "selection-pane-three")
+        XCTAssertGreaterThan(several, 40, "two replies selected: each row has the bar on its leading edge")
+        XCTAssertGreaterThan(three, several + 20, "three selected have more of it")
     }
 
     // MARK: - The command bar's number keys
