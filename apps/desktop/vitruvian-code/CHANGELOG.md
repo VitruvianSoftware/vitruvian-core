@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.54.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.54.1...vitruvian-code-v1.54.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** delete an Antigravity chat from both of agy's data folders ([#5670](https://github.com/VitruvianSoftware/vitruvian-core/issues/5670)) ([a605ab9](https://github.com/VitruvianSoftware/vitruvian-core/commit/a605ab9126a5d2329bbd5f21ea276d9971ff5205))
+* **vitruvian-code:** four chat fixes from the 1.54.1 click-through ([#5672](https://github.com/VitruvianSoftware/vitruvian-core/issues/5672)) ([258760a](https://github.com/VitruvianSoftware/vitruvian-core/commit/258760aa0ecf406dc93e639240ec10bfc8258d72))
+
 ## [1.54.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.54.0...vitruvian-code-v1.54.1) (2026-11-30)
 
 
