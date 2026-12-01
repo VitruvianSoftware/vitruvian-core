@@ -12,6 +12,7 @@ final class NotificationCoordinatorTests: XCTestCase {
     private var servers: [TestEngineServer] = []
 
     override func tearDown() async throws {
+        ThreadFollowStore.install(nil)
         AppLockGate.shared.resetForTesting()
         for server in servers { server.stop() }
         servers = []
@@ -103,6 +104,94 @@ final class NotificationCoordinatorTests: XCTestCase {
     private func settle(_ h: Harness, fetches: Int = 1) async throws {
         try await waitUntil { h.server.receivedMethods().filter { $0 == "room.events" }.count >= fetches }
         try await waitUntil { h.coordinator.isQuietForTesting }
+    }
+
+    // MARK: - Threads the person follows
+
+    /// A reply in the thread rooted at `root`, as the engine stores it.
+    private func threadMessage(_ id: String, root: String, ts: Int64, mine: Bool = false, mentionsMe: Bool = false)
+        -> [String: Any] {
+        var event = message(id, ts: ts, text: "a reply", mine: mine)
+        var content = event["content"] as? [String: Any] ?? [:]
+        content["m.relates_to"] = ["rel_type": "m.thread", "event_id": root, "is_falling_back": true]
+        if mentionsMe { content["m.mentions"] = ["user_ids": [Timeline.meUserID]] }
+        event["content"] = content
+        return event
+    }
+
+    private func installFollows() -> ThreadFollowStore {
+        let defaults = TestDefaults()
+        defaultsStores.append(defaults)
+        let store = ThreadFollowStore(defaults: defaults.defaults)
+        ThreadFollowStore.install(store)
+        return store
+    }
+
+    private func replyArrives(_ h: Harness, _ event: [String: Any]) {
+        h.clock.advance(seconds: 5)
+        h.script.events["!a"] = [event]
+        h.server.notify(["kind": "event", "room_id": "!a", "event_id": event["event_id"] as? String ?? ""])
+    }
+
+    /// A thread the person started before follows were kept: nothing is stored for it, but its replies notify from the
+    /// first one, not from the next time the person writes in it.
+    func testAReplyInAThreadIStartedNotifiesWithNothingFollowedYet() async throws {
+        let store = installFollows()
+        let h = try await start()
+        h.script.threadEvents["$root"] = [message("$root", ts: connectedMillis - 5000, text: "I started this", mine: true)]
+        replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
+        try await waitUntil { h.delivery.delivered.count == 1 }
+        XCTAssertEqual(h.delivery.delivered[0].threadRootID, "$root")
+        XCTAssertTrue(store.isFollowing(root: "$root", in: "!a"), "found to be mine, so followed from here on")
+        await finish(h)
+    }
+
+    func testAReplyInAThreadIOnlyRepliedInNotifies() async throws {
+        let store = installFollows()
+        let h = try await start()
+        h.script.threadEvents["$root"] = [
+            threadMessage("$mine", root: "$root", ts: connectedMillis - 4000, mine: true),
+            message("$root", ts: connectedMillis - 5000, text: "someone else started this"),
+        ]
+        replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
+        try await waitUntil { h.delivery.delivered.count == 1 }
+        XCTAssertTrue(store.isFollowing(root: "$root", in: "!a"))
+        await finish(h)
+    }
+
+    func testAReplyInSomeoneElsesThreadIsQuietUnlessItMentionsMe() async throws {
+        let store = installFollows()
+        let h = try await start()
+        h.script.threadEvents["$root"] = [message("$root", ts: connectedMillis - 5000, text: "not mine")]
+        replyArrives(h, threadMessage("$t1", root: "$root", ts: connectedMillis + 3000))
+        try await settle(h)
+        XCTAssertTrue(h.delivery.delivered.isEmpty, "a thread that is not mine and not followed is quiet")
+        XCTAssertFalse(store.isFollowing(root: "$root", in: "!a"))
+        XCTAssertFalse(store.isUnknown(root: "$root", in: "!a"), "looked at once, so not looked at again")
+        let looked = h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count
+        XCTAssertEqual(looked, 1)
+
+        replyArrives(h, threadMessage("$t2", root: "$root", ts: connectedMillis + 4000, mentionsMe: true))
+        try await waitUntil { h.delivery.delivered.count == 1 }
+        XCTAssertEqual(h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count, looked,
+                       "the thread is not read again")
+        await finish(h)
+    }
+
+    /// A reply typed in a notification goes in the thread, so it follows the thread, as one typed in the pane does.
+    func testAReplyFromANotificationFollowsTheThread() async throws {
+        let store = installFollows()
+        let h = try await start()
+        var sent = message("$sent", ts: connectedMillis + 1000, text: "on my way", mine: true)
+        sent["status"] = "sent"
+        h.script.events["!a"] = [sent]
+        await h.coordinator.reply(roomID: "!a", text: "on my way", threadRootID: "$root")
+        XCTAssertTrue(store.isFollowing(root: "$root", in: "!a"))
+
+        await h.coordinator.reply(roomID: "!a", text: "and in the chat")
+        XCTAssertFalse(store.followsAll(in: "!a"), "a reply outside a thread follows nothing")
+        XCTAssertFalse(store.isFollowing(root: "$other", in: "!a"))
+        await finish(h)
     }
 
     // MARK: - Someone starts typing
@@ -1735,6 +1824,13 @@ final class NotificationScript: @unchecked Sendable {
     private var _failSend = false
     private var _held: Set<String> = []
     private var _scheduled: [String: [[String: Any]]] = [:]
+    private var _threadEvents: [String: [[String: Any]]] = [:]
+
+    /// What room.events answers for a thread, by its root (the replies and the root itself).
+    var threadEvents: [String: [[String: Any]]] {
+        get { lock.withLock { _threadEvents } }
+        set { lock.withLock { _threadEvents = newValue } }
+    }
 
     /// scheduled.list's answer, by chat; with no room_id, every chat's.
     var scheduled: [String: [[String: Any]]] {
@@ -1775,6 +1871,9 @@ final class NotificationScript: @unchecked Sendable {
                             "next_cursor": NSNull()])
         case "room.events":
             let room = params?["room_id"] as? String ?? ""
+            if let root = params?["thread"] as? String {
+                return .result(["events": threadEvents[root] ?? [], "before": NSNull(), "after": NSNull()])
+            }
             return .result(["events": events[room] ?? [], "before": NSNull(), "after": NSNull()])
         case "message.send":
             return failSend ? .error(code: -32000, message: "example failure") : .result(["event_id": "$sent"])

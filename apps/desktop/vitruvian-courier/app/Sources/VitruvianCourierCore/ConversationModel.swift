@@ -1473,6 +1473,12 @@ public final class ConversationModel: ObservableObject {
         let owner = generation
         Task { [weak self] in
             let result: UnreadThreadsResult? = try? await client.call("thread.unread", RoomParams(roomID: room))
+            // Threads the person started or wrote in before follows were kept are found out first.
+            if let follows = ThreadFollowStore.installed, let result {
+                for thread in result.threads where follows.isUnknown(root: thread.rootID, in: room) {
+                    await follows.settle(root: thread.rootID, in: room, client: client)
+                }
+            }
             guard let self, let result, owner == self.generation, client === self.appModel.client,
                   self.roomID == room else { return }
             self.unreadThreads = Self.followed(result.threads, in: room)

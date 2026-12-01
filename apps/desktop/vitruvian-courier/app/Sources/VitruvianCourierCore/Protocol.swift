@@ -271,15 +271,19 @@ public struct Login: ProtocolType, Equatable, Hashable {
     public var canCreateGroup: Bool
     /// Whether this account's bridge client can resolve email addresses (`LookupEmail`).
     public var canLookupEmail: Bool
+    /// The phone numbers the account is known to have, as the bridge writes them (Google Messages: the phone's SIMs).
+    /// [] when the network doesn't say, or from an engine before this field.
+    public var ownNumbers: [String]
 
     public init(accountID: String, remoteName: String = "", state: AccountState, error: String = "",
-                canCreateGroup: Bool = true, canLookupEmail: Bool = false) {
+                canCreateGroup: Bool = true, canLookupEmail: Bool = false, ownNumbers: [String] = []) {
         self.accountID = accountID
         self.remoteName = remoteName
         self.state = state
         self.error = error
         self.canCreateGroup = canCreateGroup
         self.canLookupEmail = canLookupEmail
+        self.ownNumbers = ownNumbers
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -289,6 +293,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         case error
         case canCreateGroup = "can_create_group"
         case canLookupEmail = "can_lookup_email"
+        case ownNumbers = "own_numbers"
     }
 
     public init(from decoder: Decoder) throws {
@@ -299,6 +304,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         error = try container.decode(String.self, forKey: .error)
         canCreateGroup = try container.decodeIfPresent(Bool.self, forKey: .canCreateGroup) ?? true
         canLookupEmail = try container.decodeIfPresent(Bool.self, forKey: .canLookupEmail) ?? false
+        ownNumbers = try container.decodeIfPresent([String].self, forKey: .ownNumbers) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -309,6 +315,7 @@ public struct Login: ProtocolType, Equatable, Hashable {
         try container.encode(error, forKey: .error)
         try container.encode(canCreateGroup, forKey: .canCreateGroup)
         try container.encode(canLookupEmail, forKey: .canLookupEmail)
+        try container.encode(ownNumbers, forKey: .ownNumbers)
     }
 }
 

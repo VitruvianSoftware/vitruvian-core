@@ -163,6 +163,55 @@ final class ThreadFollowTests: XCTestCase {
         return h
     }
 
+    /// Chat !a with one thread, `$m`, whose unread reply is someone else's. `events` is what the chat holds.
+    private func startOneThread(_ events: [[String: Any]]) async throws -> ConversationHarness {
+        ThreadFollowStore.install(ThreadFollowStore(defaults: defaults.defaults))
+        let h = try await startConversation(
+            ["!a": events],
+            features: ["!a": featuresJSON(replyIsThread: true)],
+            rows: ["!a": chatRow("!a", name: "Team", network: "slack", direct: false)])
+        harnesses.append(h)
+        h.script.unreadThreads["!a"] = [["root_id": "$m", "unread": 1, "unread_mentions_me": false,
+                                         "first_unread_id": "$m2"]]
+        try await h.open("!a")
+        return h
+    }
+
+    /// Threads from before follows were kept, with an empty store: a thread I started is followed, so its unread
+    /// reply is listed at once and not only after I next write in it.
+    func testAThreadIStartedBeforeFollowsWereKeptIsListed() async throws {
+        var root = threadRoot(id: "$m", room: "!a", at: 1, replies: 1, unread: 1)
+        root["mine"] = true
+        root["sender"] = Timeline.meUserID
+        let h = try await startOneThread([root, threadReply(id: "$m2", root: "$m", room: "!a", at: 2)])
+        try await waitUntil { h.conversation.unreadThreadsBanner != nil }
+        XCTAssertEqual(h.conversation.unreadThreadsBanner, "New replies in 1 thread")
+        XCTAssertEqual(h.conversation.isFollowingThread("$m"), true)
+    }
+
+    func testAThreadIOnlyRepliedInBeforeFollowsWereKeptIsListed() async throws {
+        let h = try await startOneThread([
+            threadRoot(id: "$m", room: "!a", at: 1, replies: 2, unread: 1),
+            threadReply(id: "$m1", root: "$m", room: "!a", at: 2, mine: true),
+            threadReply(id: "$m2", root: "$m", room: "!a", at: 3),
+        ])
+        try await waitUntil { h.conversation.unreadThreadsBanner != nil }
+        XCTAssertEqual(h.conversation.unreadThreadsBanner, "New replies in 1 thread")
+        XCTAssertEqual(h.conversation.isFollowingThread("$m"), true)
+    }
+
+    func testAThreadThatIsNotMineIsLookedAtOnceAndNotListed() async throws {
+        let h = try await startOneThread([
+            threadRoot(id: "$m", room: "!a", at: 1, replies: 1, unread: 1),
+            threadReply(id: "$m2", root: "$m", room: "!a", at: 2),
+        ])
+        try await waitUntil { ThreadFollowStore.installed?.isUnknown(root: "$m", in: "!a") == false }
+        XCTAssertNil(h.conversation.unreadThreadsBanner)
+        XCTAssertEqual(h.conversation.isFollowingThread("$m"), false)
+        let looked = h.server.receivedParams("room.events").filter { $0["thread"] != nil }.count
+        XCTAssertEqual(looked, 1, "and not read again by the next read of the chat's threads")
+    }
+
     func testTheNewRepliesLineListsFollowedThreadsAndThoseThatMentionMe() async throws {
         let h = try await startChat()
         try await waitUntil { h.conversation.unreadThreadsBanner != nil }

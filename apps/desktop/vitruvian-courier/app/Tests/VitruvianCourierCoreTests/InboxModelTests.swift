@@ -1989,8 +1989,10 @@ func startInbox(rooms: [[String: Any]] = [], accounts: [[String: Any]] = [accoun
                 autoRelease: Bool = false, failFirstReads: Int = 0,
                 hasTelegramCredentials: @escaping @MainActor () -> Bool = { true },
                 entitlement: any EntitlementProvider = AlwaysEntitled(),
-                lastOpenChat: String?? = .none) async throws -> InboxHarness {
+                lastOpenChat: String?? = .none, lifecycle: SystemLifecycleModel? = nil,
+                openBeforeLoad: String? = nil, failRoomLookups: Bool = false) async throws -> InboxHarness {
     let script = InboxScript(rooms: rooms, accounts: accounts)
+    script.failRoomLookups = failRoomLookups
     script.failReads = failFirstReads
     let server = try TestEngineServer(handler: script.handle)
     let launcher = FakeLauncher { _, process in process.printReady(socket: server.path) }
@@ -2010,7 +2012,10 @@ func startInbox(rooms: [[String: Any]] = [], accounts: [[String: Any]] = [accoun
     if let remembered, let saved = lastOpenChat ?? nil { remembered.save(saved) }
     let inbox = InboxModel(appModel: app, hasTelegramCredentials: hasTelegramCredentials, preferences: preferences,
                            entitlement: entitlement, lastOpenChat: remembered, window: 0.1, retryDelay: 2,
-                           sleep: { await sleeps.sleep($0) }, toastSleep: { await toastSleeps.sleep($0) })
+                           sleep: { await sleeps.sleep($0) }, toastSleep: { await toastSleeps.sleep($0) },
+                           lifecycle: lifecycle)
+    // A chat opened at launch (a click on a notification) is open before the first read of the list.
+    if let openBeforeLoad { app.selectedRoomID = openBeforeLoad }
     app.start()
     try await waitUntil { inbox.isLoaded && !app.accounts.isEmpty }
     return InboxHarness(script: script, server: server, launcher: launcher, supervisor: supervisor, app: app,
@@ -2067,6 +2072,13 @@ final class InboxScript: @unchecked Sendable {
     var blastEvents: [[String: Any]] {
         get { lock.withLock { _blastEvents } }
         set { lock.withLock { _blastEvents = newValue } }
+    }
+
+    private var _failRoomLookups = false
+    /// Looking chats up by id fails; the inbox's own pages are answered.
+    var failRoomLookups: Bool {
+        get { lock.withLock { _failRoomLookups } }
+        set { lock.withLock { _failRoomLookups = newValue } }
     }
 
     private var _resolvedRoomID: String?
@@ -2176,6 +2188,8 @@ final class InboxScript: @unchecked Sendable {
         case "hello": return TestEngineServer.helloOK
         case "accounts.list": return holdAccounts ? .later : .result(["accounts": accounts])
         case "inbox.list":
+            // A lookup of chats by id that fails (the engine couldn't answer), as against one that finds none.
+            if params?["room_ids"] != nil, failRoomLookups { return .error(code: -32000, message: "example failure") }
             if shouldFailRead() { return .error(code: -32000, message: "example failure") }
             if holdInbox { return .later }
             return .result(list(params ?? [:]))

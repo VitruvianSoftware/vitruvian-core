@@ -352,6 +352,12 @@ public final class NotificationCoordinator {
         let fresh = await lookUp(roomID, with: client)
         guard client === appModel.client else { return }
         guard let chat = row(roomID) ?? fresh else { return }
+        // A thread nothing is known about may be one the person started or wrote in before follows were kept: that is
+        // found out before deciding, so its first reply notifies as every later one does.
+        if let follows = ThreadFollowStore.installed {
+            await follows.settle(threadsOf: page.events, client: client)
+            guard client === appModel.client else { return }
+        }
         announce(page.events, in: chat, networkRead: fresh?.networkRead)
     }
 
@@ -827,6 +833,8 @@ public final class NotificationCoordinator {
                 let sent: Sent = try await client.call("message.send",
                                                        SendParams(roomID: roomID, text: text, threadRoot: threadRootID),
                                                        timeout: replyTimeout)
+                // Writing in a thread follows it, as it does from the thread pane.
+                await ThreadFollowStore.noteSent(inThread: threadRootID, in: roomID)
                 // A reply that went reads the chat, as one typed in it does (in Incognito too: "until I reply"), and
                 // its notifications come down. message.send also answers for a send the network refused (failed),
                 // and at once for one that waits: neither reads anything, and each says so. A failed one is in the

@@ -454,6 +454,8 @@ type loginJSON struct {
 	Error          string `json:"error"`
 	CanCreateGroup bool   `json:"can_create_group"`
 	CanLookupEmail bool   `json:"can_lookup_email"`
+	// OwnNumbers are the phone numbers the account is known to have (Google Messages: its SIMs'), [] for any other.
+	OwnNumbers []string `json:"own_numbers"`
 }
 
 // bridgeState is the part of a bridge state (status.BridgeState) the protocol shows.
@@ -463,6 +465,24 @@ type bridgeState struct {
 	Message    string `json:"message"`
 	RemoteName string `json:"remote_name"`
 	Timestamp  int64  `json:"timestamp"` // seconds; 0 when it doesn't say
+	// Info is the network's own extras. Google Messages lists the phone's SIMs, each with its number.
+	Info struct {
+		Sims []struct {
+			PhoneNumber string `json:"phone_number"`
+		} `json:"sims"`
+	} `json:"info"`
+}
+
+// ownNumbers are the phone numbers of the account the state is of, as the bridge says them (the SIMs of a Google
+// Messages phone): [] (never nil) when it says none.
+func (st bridgeState) ownNumbers() []string {
+	out := []string{}
+	for _, sim := range st.Info.Sims {
+		if n := strings.TrimSpace(sim.PhoneNumber); n != "" && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // readState reads a stored bridge state; one that can't be read is no state.
@@ -529,6 +549,7 @@ func (d *Deps) buildAccounts(ctx context.Context) ([]account, error) {
 				Error:          st.errorText(),
 				CanCreateGroup: canGroup,
 				CanLookupEmail: canEmail,
+				OwnNumbers:     st.ownNumbers(),
 			})
 		}
 		if len(a.Logins) > 0 {

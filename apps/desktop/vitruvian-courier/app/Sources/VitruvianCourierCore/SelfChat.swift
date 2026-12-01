@@ -8,11 +8,12 @@ import Foundation
 /// know is what to ask for.
 ///
 /// Signal calls it Note to Self, Telegram Saved Messages. WhatsApp has the person's own number, and Slack a direct
-/// message with yourself. The other networks have no such chat, or their bridge doesn't say who the person is, so they
-/// are left out rather than offered and failing.
+/// message with yourself. Google Messages has the person's own phone number, which the bridge reports with the phone's
+/// SIMs (`Login.ownNumbers`). Never found by a chat's display name. The other networks have no such chat, or their
+/// bridge doesn't say who the person is, so they are left out rather than offered and failing.
 public enum SelfChat {
     /// The networks that have a self chat.
-    public static let networks: Set<String> = ["signal", "telegram", "whatsapp", "slack"]
+    public static let networks: Set<String> = ["signal", "telegram", "whatsapp", "slack", "gmessages"]
 
     /// What to ask `people.resolve` for to reach the account's own chat; nil when the network has none or the account's
     /// ID or number isn't known.
@@ -26,6 +27,13 @@ public enum SelfChat {
             let digits = login.remoteName.filter(\.isNumber)
             guard login.remoteName.hasPrefix("+"), digits.count >= 7 else { return nil }
             return "+" + digits
+        case "gmessages":
+            // The phone's own number, "(555) 010-0199" as the bridge writes it, as digits (and a leading + when it has
+            // one): the way the bridge takes any number, and Google answers with the thread it has for it.
+            guard let number = login.ownNumbers.first else { return nil }
+            let digits = number.filter(\.isNumber)
+            guard digits.count >= 7 else { return nil }
+            return (number.trimmingCharacters(in: .whitespaces).hasPrefix("+") ? "+" : "") + digits
         default:
             return nil
         }
@@ -38,6 +46,7 @@ public enum SelfChat {
         case "telegram": String(localized: "Saved Messages")
         case "whatsapp": String(localized: "Your own number")
         case "slack": String(localized: "Message to yourself")
+        case "gmessages": String(localized: "Your own number")
         default: nil
         }
     }

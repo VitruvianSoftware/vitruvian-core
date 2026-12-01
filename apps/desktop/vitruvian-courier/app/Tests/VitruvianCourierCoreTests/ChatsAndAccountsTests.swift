@@ -89,6 +89,87 @@ final class ChatsAndAccountsTests: XCTestCase {
         XCTAssertEqual(LastOpenChatStore(defaults: h.store.defaults).load(), "!a")
     }
 
+    func testATransientErrorDoesNotMakeTheLastChatForgotten() async throws {
+        let h = try await startInbox(rooms: manyRooms(250), autoRelease: true, lastOpenChat: .some("!r249"),
+                                     failRoomLookups: true)
+        harnesses.append(h)
+        let store = LastOpenChatStore(defaults: h.store.defaults)
+        try await waitUntil { !h.inbox.isRestoringLastChat }
+        XCTAssertNil(h.app.selectedRoomID, "the inbox shows meanwhile, no chat jumps open")
+        XCTAssertEqual(store.load(), "!r249", "an error is not the engine saying the chat is gone")
+
+        // The next load of the list asks once more, and the chat opens.
+        h.script.failRoomLookups = false
+        h.server.notify(["kind": "room"])
+        try await waitUntil { h.app.selectedRoomID == "!r249" }
+        XCTAssertEqual(store.load(), "!r249")
+    }
+
+    func testTheLastChatIsGivenUpOnAfterTwoErrorsButNotForgotten() async throws {
+        let h = try await startInbox(rooms: manyRooms(250), autoRelease: true, lastOpenChat: .some("!r249"),
+                                     failRoomLookups: true)
+        harnesses.append(h)
+        let store = LastOpenChatStore(defaults: h.store.defaults)
+        func lookups() -> Int { h.server.receivedParams("inbox.list").filter { $0["room_ids"] != nil }.count }
+        try await waitUntil { lookups() >= 1 }
+        h.server.notify(["kind": "room"])
+        try await waitUntil { lookups() >= 2 }
+        let asked = lookups()
+        // The engine is well again, but the asking is over: once more was the allowance.
+        h.script.failRoomLookups = false
+        h.server.notify(["kind": "room"])
+        try await waitUntil { h.count("inbox.list") > 0 && !h.inbox.isRestoringLastChat }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(lookups(), asked)
+        XCTAssertNil(h.app.selectedRoomID)
+        XCTAssertEqual(store.load(), "!r249", "never forgotten for an error")
+    }
+
+    func testTheLoadingStateShowsWhileTheLastChatIsFound() async throws {
+        let h = try await start(rooms: [room("!a", ts: 1)])
+        let withChat = LastOpenChatStore(defaults: h.store.defaults)
+        withChat.save("!a")
+        XCTAssertTrue(InboxModel(appModel: h.app, preferences: h.preferences, lastOpenChat: withChat)
+            .isRestoringLastChat, "no empty-state flash before the chat opens")
+        withChat.save(nil)
+        XCTAssertFalse(InboxModel(appModel: h.app, preferences: h.preferences, lastOpenChat: withChat)
+            .isRestoringLastChat, "nothing to find: the inbox as before")
+        XCTAssertFalse(InboxModel(appModel: h.app, preferences: h.preferences).isRestoringLastChat)
+        XCTAssertFalse(h.inbox.isRestoringLastChat)
+    }
+
+    func testAChatOpenedByANotificationAtLaunchWinsAndIsRemembered() async throws {
+        let opened = try await startInbox(rooms: [room("!a", ts: 300), room("!b", ts: 200)], autoRelease: true,
+                                          lastOpenChat: .some("!b"), openBeforeLoad: "!a")
+        harnesses.append(opened)
+        XCTAssertEqual(opened.app.selectedRoomID, "!a", "the notification's chat, not the last session's")
+        XCTAssertEqual(LastOpenChatStore(defaults: opened.store.defaults).load(), "!a", "and it is the last chat now")
+    }
+
+    func testTheLastChatOpensAfterUnlockWhenTheAppWasLockedAtLaunch() async throws {
+        struct Biometric: BiometricAuthService {
+            func canEvaluateBiometricsOrWatch() -> Bool { true }
+            func authenticate(reason _: String) async throws -> Bool { true }
+        }
+        struct NoLoginItem: LoginItemService {
+            func status() -> LoginItemRegistrationStatus { .notRegistered }
+            func register() throws {}
+            func unregister() throws {}
+        }
+        let lockSuite = TestDefaults()
+        defer { lockSuite.remove(); AppLockGate.shared.resetForTesting() }
+        let lifecycle = SystemLifecycleModel(defaults: lockSuite.defaults, loginItem: NoLoginItem(), biometrics: Biometric())
+        lifecycle.lockNow()
+        let h = try await startInbox(rooms: [room("!a", ts: 300), room("!b", ts: 200)], autoRelease: true,
+                                     lastOpenChat: .some("!b"), lifecycle: lifecycle)
+        harnesses.append(h)
+        XCTAssertNil(h.app.selectedRoomID, "locked: nothing opens")
+        XCTAssertEqual(LastOpenChatStore(defaults: h.store.defaults).load(), "!b", "and nothing is forgotten")
+        let unlocked = await lifecycle.unlock()
+        XCTAssertTrue(unlocked)
+        try await waitUntil { h.app.selectedRoomID == "!b" }
+    }
+
     func testAnInboxThatRemembersNothingOpensNothing() async throws {
         let h = try await start(rooms: [room("!a", ts: 300)])
         XCTAssertNil(h.app.selectedRoomID)
@@ -230,18 +311,29 @@ final class ChatsAndAccountsTests: XCTestCase {
             SelfChat.targets(accounts: [Account(network: network, displayName: network, flows: [], state: state,
                                                 logins: [Login(accountID: accountID, remoteName: remoteName, state: state)])])
         }
-        XCTAssertEqual(SelfChat.networks, ["signal", "telegram", "whatsapp", "slack"])
+        XCTAssertEqual(SelfChat.networks, ["signal", "telegram", "whatsapp", "slack", "gmessages"])
         XCTAssertEqual(target("signal", accountID: "aci-1").first?.identifier, "aci-1", "Signal: the account's own ID")
         XCTAssertEqual(target("telegram", accountID: "4242").first?.identifier, "4242")
         XCTAssertEqual(target("slack", accountID: "T1-U1", remoteName: "Work").first?.identifier, "T1-U1")
         XCTAssertEqual(target("whatsapp", accountID: "15550100", remoteName: "+1 555 0100").first?.identifier, "+15550100",
                        "WhatsApp: the account's own number")
         XCTAssertTrue(target("whatsapp", remoteName: "Work phone").isEmpty, "no number known")
-        for network in ["gmessages", "gvoice", "gchat", "imessage", "discord", "facebook", "instagram", "twitter",
+        for network in ["gvoice", "gchat", "imessage", "discord", "facebook", "instagram", "twitter",
                         "linkedin", "bluesky"] {
             XCTAssertTrue(target(network).isEmpty, "\(network) has no self chat")
         }
         XCTAssertTrue(target("signal", state: .loggedOut).isEmpty, "only a connected account")
+
+        // Google Messages: the phone's own number, from the bridge's state, never a chat's name.
+        func gmessages(_ numbers: [String]) -> [SelfChat.Target] {
+            SelfChat.targets(accounts: [Account(network: "gmessages", displayName: "Google Messages", flows: [], state: .connected,
+                                                logins: [Login(accountID: "me@example.com/1", remoteName: "me@example.com",
+                                                               state: .connected, ownNumbers: numbers)])])
+        }
+        XCTAssertEqual(gmessages(["(555) 010-0199"]).first?.identifier, "5550100199")
+        XCTAssertEqual(gmessages(["+1 555 010 0199", "(555) 010-0100"]).first?.identifier, "+15550100199", "the first SIM")
+        XCTAssertTrue(gmessages([]).isEmpty, "the bridge named no number: nothing to offer, whatever the chats are called")
+        XCTAssertTrue(gmessages(["123"]).isEmpty)
         XCTAssertEqual(SelfChat.chatKind(network: "signal"), "Note to Self")
         XCTAssertEqual(SelfChat.chatKind(network: "telegram"), "Saved Messages")
     }
@@ -348,6 +440,48 @@ final class ChatsAndAccountsTests: XCTestCase {
         XCTAssertEqual(CommandSet.messageYourself(h.inbox).map(\.title), [
             "Message yourself on whatsapp display (Work)", "Message yourself on whatsapp display (+1 555 0103)",
         ])
+    }
+
+    func testMergedChatSearchFindsAnAccountByItsNickname() {
+        let store = AccountNicknameStore(defaults: defaults.defaults)
+        AccountNicknameStore.useSharedStoreForTesting(store)
+        store.setNickname("Work", network: "whatsapp", accountID: "b2")
+        let accounts = [Account(network: "whatsapp", displayName: "WhatsApp", flows: [], state: .connected, logins: [
+            Login(accountID: "a1", remoteName: "+1 555 0101", state: .connected),
+            Login(accountID: "b2", remoteName: "+1 555 0102", state: .connected),
+        ])]
+        var personal = roomWithLogin("+1 555 0101")
+        personal.roomID = "!p"
+        var work = roomWithLogin("+1 555 0102")
+        work.roomID = "!w"
+        var draft = MergedChatEditorDraft(availableDirectRooms: [personal, work], accounts: accounts)
+        XCTAssertEqual(draft.accountName(for: work), "Work", "the checklist names the account as the person does")
+        XCTAssertEqual(draft.accountName(for: personal), "+1 555 0101")
+        draft.searchQuery = "work"
+        XCTAssertEqual(draft.filteredDirectRooms.map(\.roomID), ["!w"], "found by the nickname")
+        draft.searchQuery = "0102"
+        XCTAssertEqual(draft.filteredDirectRooms.map(\.roomID), ["!w"], "and still by the network's name for it")
+    }
+
+    func testGoogleMessagesIsOfferedFromTheBridgesOwnNumberNotAChatsName() async throws {
+        let h = try await start(accounts: [
+            account("gmessages", "CONNECTED", logins: [login("me@example.com/1", "me@example.com", "CONNECTED")]),
+        ])
+        XCTAssertTrue(CommandSet.messageYourself(h.inbox).isEmpty, "no number from the bridge: nothing offered")
+
+        var withNumber = login("me@example.com/1", "me@example.com", "CONNECTED")
+        withNumber["own_numbers"] = ["(555) 010-0199"]
+        h.script.accounts = [account("gmessages", "CONNECTED", logins: [withNumber])]
+        h.server.notify(["kind": "bridge", "network": "gmessages"])
+        try await waitUntil { !CommandSet.messageYourself(h.inbox).isEmpty }
+        let command = try XCTUnwrap(CommandSet.messageYourself(h.inbox).first)
+        XCTAssertEqual(command.title, "Message yourself on gmessages display")
+
+        h.script.resolvedRoomID = "!self"
+        command.run()
+        try await waitUntil { h.count("people.resolve") == 1 }
+        XCTAssertEqual(h.server.receivedParams("people.resolve").first?["identifier"] as? String, "5550100199")
+        XCTAssertEqual(h.server.receivedParams("people.resolve").first?["network"] as? String, "gmessages")
     }
 
     private func roomWithLogin(_ name: String) -> InboxRow {

@@ -173,6 +173,10 @@
         "can_lookup_email": {
           "type": "bool",
           "doc": "Whether this account's connector advertises ProvisioningCapabilities.ResolveIdentifier.LookupEmail and its bridge client implements IdentifierResolvingNetworkAPI. False while the network isn't running."
+        },
+        "own_numbers": {
+          "type": "string[]",
+          "doc": "The phone numbers this account is known to have, as the bridge writes them (Google Messages: the phone's SIMs, \"(555) 010-0199\"). [] for a network that doesn't say. Used to message yourself where the network has no ID for you."
         }
       }
     },

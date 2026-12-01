@@ -26,6 +26,19 @@ public final class ThreadFollowStore: ObservableObject {
         var unfollowed: [String: [String]] = [:]
         /// Chats whose every thread is followed.
         var followAll: [String] = []
+        /// Roots looked at once and found not to be the person's (they didn't start them and haven't written in
+        /// them), by chat: such a thread is known to be not followed, and isn't looked at again.
+        var checked: [String: [String]] = [:]
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            followed = try c.decodeIfPresent([String: [String]].self, forKey: .followed) ?? [:]
+            unfollowed = try c.decodeIfPresent([String: [String]].self, forKey: .unfollowed) ?? [:]
+            followAll = try c.decodeIfPresent([String].self, forKey: .followAll) ?? []
+            checked = try c.decodeIfPresent([String: [String]].self, forKey: .checked) ?? [:]
+        }
     }
 
     public static let defaultsKey = "courier.threads.follows"
@@ -55,6 +68,15 @@ public final class ThreadFollowStore: ObservableObject {
         if saved.unfollowed[roomID]?.contains(rootID) == true { return false }
         if saved.followed[roomID]?.contains(rootID) == true { return true }
         return saved.followAll.contains(roomID)
+    }
+
+    /// Nothing is known about the thread: it was never followed, unfollowed or looked at, and the chat doesn't follow
+    /// everything. `settle` finds out whether the person started it or wrote in it.
+    public func isUnknown(root rootID: String, in roomID: String) -> Bool {
+        !saved.followAll.contains(roomID)
+            && saved.followed[roomID]?.contains(rootID) != true
+            && saved.unfollowed[roomID]?.contains(rootID) != true
+            && saved.checked[roomID]?.contains(rootID) != true
     }
 
     /// Whether every thread of `roomID` is followed (Follow All Threads is on).
@@ -98,6 +120,16 @@ public final class ThreadFollowStore: ObservableObject {
         follow(root: rootID, in: roomID)
     }
 
+    /// The thread was looked at and isn't the person's: it stays unfollowed, and isn't looked at again.
+    func markChecked(root rootID: String, in roomID: String) {
+        var next = saved
+        var roots = next.checked[roomID] ?? []
+        guard !roots.contains(rootID) else { return }
+        roots.append(rootID)
+        next.checked[roomID] = roots
+        commit(next)
+    }
+
     /// Follow All Threads: every thread of the chat, the ones started later too. Threads unfollowed by hand before are
     /// followed again, because the person has just asked for all of them.
     public func followAll(in roomID: String) {
@@ -120,6 +152,56 @@ public final class ThreadFollowStore: ObservableObject {
         saved = next
         if let data = try? JSONEncoder().encode(next) {
             defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}
+
+// MARK: - Threads that were there before follows were
+
+extension ThreadFollowStore {
+    /// Whether the person is in the thread: they started it (its root is theirs) or wrote in it (a reply of theirs).
+    static func isMine(_ events: [Event]) -> Bool {
+        events.contains { $0.mine || $0.sender == Timeline.meUserID }
+    }
+
+    /// How many pages of a thread are read at most to find the person in it.
+    static let participationPages = 10
+
+    /// Finds out, for a thread nothing is known about, whether it is the person's, and follows it if so: a thread
+    /// started or written in before follows were kept is followed from the first reply, not from the next one the
+    /// person writes. A thread that isn't theirs is remembered as such. Does nothing for a thread already known, and
+    /// leaves one the engine couldn't be asked about unknown, to be asked again.
+    public func settle(root rootID: String, in roomID: String, client: EngineClient) async {
+        guard isUnknown(root: rootID, in: roomID) else { return }
+        var cursor: Cursor?
+        for _ in 0 ..< Self.participationPages {
+            let page: EventsPage
+            do {
+                page = try await client.call(
+                    "room.events", RoomEventsParams(roomID: roomID, thread: rootID, before: cursor, limit: 50))
+            } catch {
+                return
+            }
+            if Self.isMine(page.events) {
+                autoFollow(root: rootID, in: roomID)
+                return
+            }
+            guard let next = page.before, next != cursor else {
+                // The oldest page, which ends with the root: nobody of mine is in it.
+                markChecked(root: rootID, in: roomID)
+                return
+            }
+            cursor = next
+        }
+    }
+
+    /// `settle` for each thread the events reply in, once each, unknown ones only.
+    public func settle(threadsOf events: [Event], client: EngineClient) async {
+        var seen = Set<String>()
+        for event in events where !event.mine && event.sender != Timeline.meUserID {
+            guard let root = Timeline.threadRoot(of: event), isUnknown(root: root, in: event.roomID),
+                  seen.insert(event.roomID + "\t" + root).inserted else { continue }
+            await settle(root: root, in: event.roomID, client: client)
         }
     }
 }

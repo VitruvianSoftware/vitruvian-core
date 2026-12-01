@@ -273,7 +273,14 @@ public final class InboxModel: ObservableObject {
     /// The last open chat has been looked for, once, after the first read of the list. Until then the selection is not
     /// remembered: the app starts with no chat open, and that must not wipe the chat it is about to open again.
     private var lastChatRestoreDone = false
-    private var lastChatRestoreStarted = false
+    private var lastChatRestoreInFlight = false
+    /// How many times the engine couldn't be asked whether the chat exists (a failed lookup is tried once more, on the
+    /// next load of the list, and then given up on without forgetting the chat).
+    private var lastChatRestoreFailures = 0
+    private var unlockObserver: AnyCancellable?
+    /// The last open chat is being looked for: the window shows its loading state, not "no chat open", so the inbox
+    /// doesn't flash its empty pane and then jump to the chat.
+    @Published public private(set) var isRestoringLastChat = false
     /// The lookup in flight for the open chat, which a draft asked for meanwhile shares. `serial` tells a lookup
     /// from an older one for the same chat.
     private var rowLookup: (roomID: String, serial: Int, task: Task<InboxRow?, Never>)?
@@ -343,6 +350,11 @@ public final class InboxModel: ObservableObject {
                 self?.selectionChanged(to: roomID)
             }
         }
+        // A chat to reopen while the app was locked at launch is opened once it is unlocked.
+        unlockObserver = NotificationCenter.default
+            .publisher(for: SystemLifecycleModel.didUnlockNotification)
+            .sink { [weak self] _ in self?.restoreLastOpenChat() }
+        if followsAppSelection, lastOpenChat?.load() != nil { isRestoringLastChat = true }
         self.lockObserver = NotificationCenter.default
             .publisher(for: SystemLifecycleModel.didLockNotification)
             .sink { [weak self] notification in
@@ -543,7 +555,9 @@ public final class InboxModel: ObservableObject {
         if startNewChatDraft != nil {
             cancelStartNewChat()
         }
-        if followsAppSelection, lastChatRestoreDone { lastOpenChat?.save(roomID) }
+        // A chat opened is always the one remembered. "No chat open" is, only once the last chat has been looked for: the
+        // app starts with none, and that must not wipe the chat about to be opened again.
+        if followsAppSelection, roomID != nil || lastChatRestoreDone { lastOpenChat?.save(roomID) }
         if let roomID {
             recordRecentlyViewed(roomID)
         }
@@ -568,28 +582,69 @@ public final class InboxModel: ObservableObject {
         }
     }
 
-    /// Opens again the chat the window had open when the app last closed, once the first read of the list is in. A chat
-    /// that no longer exists is forgotten, and the inbox shows as it always did. A chat the person has already opened by
-    /// then is left alone.
+    /// Opens again the chat the window had open when the app last closed, once the list has loaded (and the app is
+    /// unlocked). The chat is forgotten only when the engine says it doesn't exist: if the engine couldn't be asked, it
+    /// is kept and asked again on the next load of the list, once. A chat opened by then (a click on a notification at
+    /// launch, say) wins, and is the one remembered.
     private func restoreLastOpenChat() {
-        guard followsAppSelection, !lastChatRestoreStarted else { return }
-        lastChatRestoreStarted = true
-        guard let store = lastOpenChat else { return }
-        guard appModel.openRoomIDs.isEmpty, let id = store.load() else {
-            lastChatRestoreDone = true
+        guard followsAppSelection, isLoaded, !lastChatRestoreDone, !lastChatRestoreInFlight,
+              let store = lastOpenChat else { return }
+        guard let id = store.load() else {
+            finishRestoringLastChat()
             return
         }
+        if !appModel.openRoomIDs.isEmpty {
+            store.save(appModel.selectedRoomID)
+            finishRestoringLastChat()
+            return
+        }
+        guard !isLocked else { return } // asked again when unlocked
+        lastChatRestoreInFlight = true
         Task { [weak self] in
             guard let self else { return }
-            let exists = id.hasPrefix("merge:") ? self.mergedChats[id] != nil : await self.lookUpRow(id) != nil
-            if let open = self.appModel.selectedRoomID {
-                store.save(open) // chosen while the lookup was out
-            } else if exists {
-                self.select(id)
-            } else {
-                store.save(nil)
+            let outcome: RowLookup = id.hasPrefix("merge:")
+                ? (self.mergedChats[id] != nil ? .found : .missing)
+                : await self.lookUpRowOutcome(id)
+            self.lastChatRestoreInFlight = false
+            if !self.appModel.openRoomIDs.isEmpty {
+                store.save(self.appModel.selectedRoomID) // chosen while the lookup was out
+                self.finishRestoringLastChat()
+                return
             }
-            self.lastChatRestoreDone = true
+            switch outcome {
+            case .found:
+                self.select(id)
+                self.finishRestoringLastChat()
+            case .missing:
+                store.save(nil)
+                self.finishRestoringLastChat()
+            case .failed:
+                // Kept. The inbox shows meanwhile; the next load of the list asks once more.
+                self.lastChatRestoreFailures += 1
+                self.isRestoringLastChat = false
+                if self.lastChatRestoreFailures >= 2 { self.finishRestoringLastChat() }
+            }
+        }
+    }
+
+    private func finishRestoringLastChat() {
+        lastChatRestoreDone = true
+        isRestoringLastChat = false
+    }
+
+    /// What the engine said when asked for one chat.
+    enum RowLookup { case found, missing, failed }
+
+    /// Whether the engine has the chat: `.missing` only when it answered and doesn't; `.failed` when it couldn't answer.
+    func lookUpRowOutcome(_ roomID: String) async -> RowLookup {
+        if knownRow(roomID) != nil { return .found }
+        guard let client = appModel.client else { return .failed }
+        do {
+            let result: InboxResult = try await client.call("inbox.list", InboxListParams(roomIDs: [roomID]))
+            guard client === appModel.client else { return .failed }
+            return result.rooms.contains { $0.roomID == roomID } ? .found : .missing
+        } catch {
+            return .failed
         }
     }
 
@@ -1870,8 +1925,8 @@ public final class InboxModel: ObservableObject {
         listVersion += 1
         if !isLoaded {
             isLoaded = true
-            restoreLastOpenChat()
         }
+        restoreLastOpenChat()
         fileShortCodeSenders(in: deduped, isInbox: query.space == "inbox", using: client)
         return true
     }
@@ -2239,7 +2294,8 @@ public final class InboxModel: ObservableObject {
             existingMerge: existing,
             initialRows: existing == nil ? [row] : [],
             suggestions: [],
-            availableDirectRooms: directRooms.isEmpty ? [row] : directRooms
+            availableDirectRooms: directRooms.isEmpty ? [row] : directRooms,
+            accounts: accounts
         )
         Task { [weak self] in
             guard let self, let client = self.appModel.client else { return }
@@ -2696,6 +2752,8 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
     public var searchQuery: String
     public var suggestions: [MergeSuggestion]
     public var availableDirectRooms: [InboxRow]
+    /// The accounts, to name a chat's account as the person does (their nickname for it).
+    public var accounts: [Account]
     public var errorMessage: String?
     public var isSubmitting: Bool
 
@@ -2704,6 +2762,7 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
         initialRows: [InboxRow] = [],
         suggestions: [MergeSuggestion] = [],
         availableDirectRooms: [InboxRow] = [],
+        accounts: [Account] = [],
         searchQuery: String = "",
         errorMessage: String? = nil,
         isSubmitting: Bool = false
@@ -2721,8 +2780,15 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
         self.searchQuery = searchQuery
         self.suggestions = suggestions
         self.availableDirectRooms = availableDirectRooms
+        self.accounts = accounts
         self.errorMessage = errorMessage
         self.isSubmitting = isSubmitting
+    }
+
+    /// The account a chat is on, for the checklist: its nickname, else what the network calls it; nil for no tag.
+    public func accountName(for row: InboxRow) -> String? {
+        guard let tag = row.accountTag else { return nil }
+        return AccountNicknameStore.shared.label(network: row.network, networkName: tag, accounts: accounts)
     }
 
     public var canSave: Bool {
@@ -2755,6 +2821,7 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
             row.name.localizedCaseInsensitiveContains(trimmed)
                 || row.network.localizedCaseInsensitiveContains(trimmed)
                 || row.loginName.localizedCaseInsensitiveContains(trimmed)
+                || (accountName(for: row)?.localizedCaseInsensitiveContains(trimmed) ?? false)
         }
     }
 }
