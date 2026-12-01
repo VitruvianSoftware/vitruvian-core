@@ -571,12 +571,32 @@ func TestEngineServesWhileTheBackfillRuns(t *testing.T) {
 	c := dial(t, ready.Socket)
 	require.Equal(t, rpc.Protocol, c.hello().Protocol, "and answers while it indexes")
 
-	// A loose ceiling, never a speed check: it only stops a hung backfill from hanging the test.
-	const backfillTimeout = 3 * time.Minute
-	deadline := time.Now().Add(backfillTimeout)
+	// Never a speed check: it only stops a hung backfill from hanging the test. A fixed ceiling (3 minutes) failed
+	// twice on 2026-12-01 when a race-instrumented build on a busy merge-queue runner was still indexing, steadily,
+	// at the deadline. So the test fails when indexing stops moving for backfillStall, not when it is merely slow;
+	// backfillCeiling is only a backstop, inside the target's own (large) timeout.
+	const (
+		backfillStall   = 90 * time.Second
+		backfillCeiling = 10 * time.Minute
+	)
+	ceiling := time.Now().Add(backfillCeiling)
+	lastCount, lastMove := -1, time.Now()
+	nextLook := time.Now()
 	for !strings.Contains(p.stderr.String(), "search backfill done") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the backfill did not finish in %v; stderr:\n%s", backfillTimeout, p.stderr.String())
+		now := time.Now()
+		if now.After(nextLook) {
+			if n := storetest.Indexed(t, db); n != lastCount {
+				lastCount, lastMove = n, now
+			}
+			nextLook = now.Add(time.Second)
+		}
+		if now.Sub(lastMove) > backfillStall {
+			t.Fatalf("the backfill stopped at %d of %d messages for %v; stderr:\n%s",
+				lastCount, history, backfillStall, p.stderr.String())
+		}
+		if now.After(ceiling) {
+			t.Fatalf("the backfill did not finish in %v (at %d of %d); stderr:\n%s",
+				backfillCeiling, lastCount, history, p.stderr.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
