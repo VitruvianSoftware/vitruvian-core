@@ -25,8 +25,10 @@ planner (tools/pipeline/plan, SCOPED_TOOLCHAINS in gates.rs) runs the units of
 every package whose BUILD file names rules_kotlin, and nothing else. A
 change to the shared //tools/toolchains package runs every unit instead.
 
-Put define_kt_toolchain here, not in //tools/toolchains. MODULE.bazel lists
-//tools/toolchains/kotlin:all in register_toolchains, so every toolchain
-declared here is registered, ahead of rules_kotlin's own default. Until one
-is declared, that entry registers nothing and rules_kotlin's default applies.
+Put define_kt_toolchain here, not in //tools/toolchains. This package is not
+registered yet: the change that declares the first toolchain here also adds
+"//tools/toolchains/kotlin:all" to register_toolchains in MODULE.bazel, which
+puts it ahead of rules_kotlin's own default. Until then rules_kotlin's default
+applies. (Registering it ahead of time would change MODULE.bazel, and a
+MODULE.bazel change runs every unit.)
 """
