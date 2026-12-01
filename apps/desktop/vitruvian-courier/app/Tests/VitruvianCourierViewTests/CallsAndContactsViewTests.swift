@@ -117,17 +117,59 @@ final class CallsAndContactsViewTests: XCTestCase {
         // The network's app isn't installed: the chat.
         let missing = ringing()
         var chats: [String] = []
-        var (window, host) = hosted(IncomingCallBanner(calls: missing, openChat: { chats.append($0) }, openApp: { _ in false }))
+        var (window, host) = hosted(IncomingCallBanner(calls: missing, openChat: { chats.append($0) }, openApp: { _ in false },
+                                                      openWeb: { _ in false }))
         XCTAssertTrue(try XCTUnwrap(control("Open WhatsApp to answer", in: host)).accessibilityPerformPress?() ?? false)
         XCTAssertEqual(chats, ["!a"])
         window.contentView = nil
 
         // A network with no known app: the button says so and opens the chat.
         let unknown = ringing(network: "slack")
-        (window, host) = hosted(IncomingCallBanner(calls: unknown, openChat: { chats.append($0) }, openApp: { _ in true }))
+        (window, host) = hosted(IncomingCallBanner(calls: unknown, openChat: { chats.append($0) }, openApp: { _ in true },
+                                                   openWeb: { _ in false }))
         XCTAssertTrue(try XCTUnwrap(control("Open chat", in: host)).accessibilityPerformPress?() ?? false)
         XCTAssertEqual(chats, ["!a", "!a"])
         window.contentView = nil
+    }
+
+    func testWithTheAppMissingTheNetworksWebsiteIsTriedBeforeTheChat() throws {
+        var web: [URL] = []
+        var chats: [String] = []
+        for (network, site) in [("whatsapp", "https://web.whatsapp.com"), ("telegram", "https://web.telegram.org"),
+                                ("facebook", "https://www.messenger.com")] {
+            web = []
+            let (window, host) = hosted(IncomingCallBanner(
+                calls: ringing(network: network), openChat: { chats.append($0) }, openApp: { _ in false },
+                openWeb: { web.append($0); return true }))
+            let title = "Open \(CallAnswerApp.of(network: network)!.name) to answer"
+            XCTAssertTrue(try XCTUnwrap(control(title, in: host), network).accessibilityPerformPress?() ?? false)
+            XCTAssertEqual(web.map(\.absoluteString), [site], network)
+            window.contentView = nil
+        }
+        XCTAssertTrue(chats.isEmpty, "the website opened, so the chat stays where it is")
+
+        // Signal has no website: the chat, as for a network with no app at all.
+        let (window, host) = hosted(IncomingCallBanner(
+            calls: ringing(network: "signal"), openChat: { chats.append($0) }, openApp: { _ in false },
+            openWeb: { _ in XCTFail("Signal has no website"); return true }))
+        defer { window.contentView = nil }
+        XCTAssertTrue(try XCTUnwrap(control("Open Signal to answer", in: host)).accessibilityPerformPress?() ?? false)
+        XCTAssertEqual(chats, ["!a"])
+    }
+
+    /// One banner state serves every window; only the key window draws it, and Dismiss there ends it for all.
+    func testOnlyTheKeyWindowShowsTheBannerAndDismissEndsItForAll() throws {
+        let calls = ringing()
+        let (otherWindow, other) = hosted(IncomingCallOverlay(calls: calls, isKeyWindow: false, openChat: { _ in }))
+        let (keyWindow, key) = hosted(IncomingCallOverlay(calls: calls, isKeyWindow: true, openChat: { _ in }))
+        defer { otherWindow.contentView = nil; keyWindow.contentView = nil }
+        XCTAssertNil(control("Dismiss", in: other), "a window that isn't key shows no banner")
+        XCTAssertTrue(try XCTUnwrap(control("Dismiss", in: key)).accessibilityPerformPress?() ?? false)
+        XCTAssertNil(calls.current, "one state: dismissed once, gone everywhere")
+        pump(key)
+        pump(other)
+        XCTAssertNil(control("Dismiss", in: key))
+        XCTAssertNil(control("Dismiss", in: other))
     }
 
     func testDismissTakesTheBannerDown() throws {
@@ -176,13 +218,28 @@ final class CallsAndContactsViewTests: XCTestCase {
         return try XCTUnwrap(Fixture.messages([event]).first)
     }
 
-    func testAVCardFileDrawsAsAContactCardWithAddToContacts() throws {
+    func testAVCardFileDrawsAsAContactCardWithAddToContacts() async throws {
         let file = try vcardFile()
         let message = try fileMessage(path: file.path, name: "Ana Example.vcf", mime: "text/vcard")
         XCTAssertEqual(message.kind, .file)
+        // The card is read in the background; the row draws it once it is ready (the view asks for it when it appears).
+        ContactCardCache.shared.removeAllForTesting()
+        let (earlyWindow, early) = hosted(FileMessageContent(message: message, preferences: nil),
+                                          size: NSSize(width: 320, height: 160))
+        // The test lets go of the main actor between turns of the run loop, as the app does: the view's task and the
+        // cache's notification are main-actor work.
+        for _ in 0 ..< 100 {
+            pump(early, for: 0.02)
+            try await Task.sleep(for: .milliseconds(50))
+            if early.fittingSize.height > 60 { break }
+        }
+        let redrawn = early.fittingSize
+        earlyWindow.contentView = nil
         let (window, host) = hosted(FileMessageContent(message: message, preferences: nil),
                                     size: NSSize(width: 320, height: 160))
         defer { window.contentView = nil }
+        // The row that asked for the card is the size of the card once it was ready, not the file chip it began as.
+        XCTAssertEqual(redrawn.height, host.fittingSize.height, accuracy: 1, "the row drew the card when it was ready")
         try Snapshot.render("contact-card", width: 320) {
             ContactCardView(card: ContactCard(name: "Ana Example", organization: "Example Co",
                                               phones: ["+1 555-010-0101"], emails: ["ana@example.com"]),

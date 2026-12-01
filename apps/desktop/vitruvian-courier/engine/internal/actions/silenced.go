@@ -5,7 +5,6 @@ package actions
 
 import (
 	"context"
-	"time"
 
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/silence"
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/store"
@@ -13,9 +12,9 @@ import (
 
 // Silenced says whether the other person of the one-to-one chat roomID has their notifications silenced now, for
 // the notice above the composer. Only Slack can say (internal/silence); for every other network, a group, a chat
-// whose network isn't connected, or a lookup that fails, Known is false: the app shows nothing then. An unknown chat
+// whose network isn't connected, or a lookup that fails (or was refused a moment ago), Known is false: the app shows nothing then. An unknown chat
 // is store.ErrNotFound.
-func (a *Actions) Silenced(ctx context.Context, roomID string, now time.Time) (silence.Status, error) {
+func (a *Actions) Silenced(ctx context.Context, roomID string) (silence.Status, error) {
 	room, ok, err := a.s.GetRoom(ctx, roomID)
 	if err != nil {
 		return silence.Status{}, err
@@ -30,7 +29,7 @@ func (a *Actions) Silenced(ctx context.Context, roomID string, now time.Time) (s
 	if portal == nil || login == nil {
 		return silence.Status{}, nil
 	}
-	st, err := silence.Of(ctx, login.Client, portal, now)
+	st, err := silence.Of(ctx, login.Client, portal)
 	if err != nil {
 		return silence.Status{}, nil // a failed lookup is no answer, and no error for the person
 	}

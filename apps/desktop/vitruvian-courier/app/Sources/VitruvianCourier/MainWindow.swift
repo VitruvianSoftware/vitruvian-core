@@ -120,7 +120,8 @@ struct MainWindow: View {
             }
             .overlay(alignment: .top) {
                 if let incomingCalls, !lifecycle.isLocked {
-                    IncomingCallBanner(calls: incomingCalls, openChat: { inbox.select($0) })
+                    IncomingCallOverlay(calls: incomingCalls, isKeyWindow: controlActiveState == .key,
+                                        openChat: { inbox.select($0) })
                 }
             }
             .overlay {

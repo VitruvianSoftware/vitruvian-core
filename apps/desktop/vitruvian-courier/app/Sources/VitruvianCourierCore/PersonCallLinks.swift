@@ -19,7 +19,22 @@ public struct PersonCallLinks: Equatable, Sendable {
     public init(name: String, identifiers: [String]) {
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         phone = identifiers.lazy.compactMap { ContactsBridge.normalizePhone($0) }.first
-        email = identifiers.lazy.compactMap { ContactsBridge.normalizeEmail($0) }.first
+        email = identifiers.lazy.compactMap { ContactsBridge.normalizeEmail($0) }.first { Self.isPlainAddress($0) }
+    }
+
+    /// Whether `address` is a plain email address and nothing else. It goes straight into a `facetime://` address, so
+    /// anything that could change what that address means (a `?` query, a `#` fragment, a `/` path, `&`, `%`, a space
+    /// or a second `@`) is refused rather than escaped: such an identifier is not an address a person has.
+    static func isPlainAddress(_ address: String) -> Bool {
+        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, parts[0].count <= 64, parts[1].count <= 253 else { return false }
+        let local = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-")
+        let domain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+        guard parts[0].unicodeScalars.allSatisfy(local.contains), parts[1].unicodeScalars.allSatisfy(domain.contains)
+        else { return false }
+        let labels = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+        return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") }
+            && (labels.last?.count ?? 0) >= 2
     }
 
     /// FaceTime's handle: the phone number when there is one (FaceTime tries the number first), else the email.

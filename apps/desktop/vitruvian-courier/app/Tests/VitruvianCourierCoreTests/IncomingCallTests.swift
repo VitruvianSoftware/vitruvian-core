@@ -11,11 +11,6 @@ import XCTest
 final class IncomingCallTests: XCTestCase {
     private var servers: [TestEngineServer] = []
 
-    override func tearDown() async throws {
-        for server in servers { server.stop() }
-        servers = []
-    }
-
     /// The app started at this moment, in ms.
     private let launchMillis: Int64 = 10_000_000
 
@@ -66,6 +61,12 @@ final class IncomingCallTests: XCTestCase {
     func testEachNetworkSendsThePersonToItsOwnApp() {
         XCTAssertEqual(CallAnswerApp.of(network: "signal")?.url.absoluteString, "sgnl://")
         XCTAssertEqual(CallAnswerApp.of(network: "telegram")?.url.absoluteString, "tg://")
+        XCTAssertEqual(CallAnswerApp.of(network: "facebook")?.name, "Messenger")
+        // Where the app isn't installed, the network's website; Signal has none.
+        XCTAssertEqual(CallAnswerApp.of(network: "whatsapp")?.webURL?.absoluteString, "https://web.whatsapp.com")
+        XCTAssertEqual(CallAnswerApp.of(network: "telegram")?.webURL?.absoluteString, "https://web.telegram.org")
+        XCTAssertEqual(CallAnswerApp.of(network: "facebook")?.webURL?.absoluteString, "https://www.messenger.com")
+        XCTAssertNil(CallAnswerApp.of(network: "signal")?.webURL)
         // No known app: the button opens the chat instead.
         let call = IncomingCall(id: "$1", roomID: "!a", network: "slack", caller: "Sam", avatarPath: "", initials: "S",
                                 identity: "x", media: .unknown)
@@ -89,11 +90,11 @@ final class IncomingCallTests: XCTestCase {
         model.observe(try callEvent("$stale", at: launchMillis + 1_000), in: direct())
         XCTAssertNil(model.current, "a call that rang a minute ago has stopped ringing")
 
-        // Mine, a group call that started, and a muted chat's call never make one.
+        // Mine, a group call that started, and a call the notification policy would not announce never make one.
         let now = launchMillis + 65_000
         model.observe(try callEvent("$mine", at: now, mine: true), in: direct())
         model.observe(try callEvent("$started", at: now, state: "started", media: "video"), in: direct())
-        model.observe(try callEvent("$muted", at: now), in: direct(), muted: true)
+        model.observe(try callEvent("$silent", at: now), in: direct(), notifies: false)
         XCTAssertNil(model.current)
     }
 
@@ -154,7 +155,20 @@ final class IncomingCallTests: XCTestCase {
 
     // MARK: - From the coordinator
 
-    func testTheCoordinatorShowsALiveRingAndIgnoresBackfill() async throws {
+    /// A coordinator on a stand-in engine, with the banner it feeds. `chat` is the row it reads for "!a".
+    private struct Rig {
+        let server: TestEngineServer
+        let script: NotificationScript
+        let app: AppModel
+        let calls: IncomingCallModel
+        let coordinator: NotificationCoordinator
+        let preferences: InboxPreferences
+        let defaults: TestDefaults
+    }
+
+    private var rigs: [TestDefaults] = []
+
+    private func rig(chat: InboxRow = inboxRow("!a", name: "Ana Example"), looking: Bool = false) async throws -> Rig {
         let script = NotificationScript()
         let server = try TestEngineServer(handler: script.handle)
         servers.append(server)
@@ -166,37 +180,102 @@ final class IncomingCallTests: XCTestCase {
         let clock = FakeClock(millis: launchMillis + 5_000)
         let app = AppModel(supervisor: supervisor, clock: { clock.date })
         let defaults = TestDefaults()
-        defer { defaults.remove() }
+        rigs.append(defaults)
+        let preferences = InboxPreferences(defaults: defaults.defaults)
         let calls = IncomingCallModel(launchedAt: Date(timeIntervalSince1970: Double(launchMillis) / 1000),
                                       clock: { clock.date }, scheduler: ManualNotificationScheduler())
         let coordinator = NotificationCoordinator(
-            appModel: app, delivery: FakeDelivery(), row: { _ in inboxRow("!a", name: "Ana Example") },
-            isLooking: { false }, restoreDraft: { _, _, _ in }, showWindow: {},
-            preferences: InboxPreferences(defaults: defaults.defaults), window: 0.02, clock: { clock.date },
+            appModel: app, delivery: FakeDelivery(), row: { _ in chat },
+            isLooking: { looking }, restoreDraft: { _, _, _ in }, showWindow: {},
+            preferences: preferences, window: 0.02, clock: { clock.date },
             defaults: defaults.defaults, incomingCalls: calls)
         app.start()
         try await waitUntil { app.client != nil }
+        script.rooms = [inboxRowJSON("!a", name: chat.name)]
+        return Rig(server: server, script: script, app: app, calls: calls, coordinator: coordinator,
+                   preferences: preferences, defaults: defaults)
+    }
 
-        func ring(_ id: String, at ts: Int64, state: String = "ringing") throws {
-            script.events["!a"] = [try callJSON(id, at: ts, state: state)]
-            script.rooms = [inboxRowJSON("!a", name: "Ana Example")]
-            server.notify(["kind": "event", "room_id": "!a", "event_id": id])
-        }
+    override func tearDown() async throws {
+        for server in servers { server.stop() }
+        servers = []
+        for store in rigs { store.remove() }
+        rigs = []
+    }
 
+    private func ring(_ r: Rig, _ id: String, at ts: Int64, state: String = "ringing") throws {
+        r.script.events["!a"] = [try callJSON(id, at: ts, state: state)]
+        r.server.notify(["kind": "event", "room_id": "!a", "event_id": id])
+    }
+
+    /// Lets the coordinator read what was notified (the chat has been read, and it has dealt with it).
+    private func settled(_ r: Rig, reads: Int) async throws {
+        try await waitUntil { r.server.receivedMethods().filter { $0 == "room.events" }.count >= reads }
+        try await waitUntil { r.coordinator.isQuietForTesting }
+    }
+
+    func testTheCoordinatorShowsALiveRingAndIgnoresBackfill() async throws {
+        let r = try await rig()
         // A notice from before the app started, seen for the first time now: history, no banner.
-        try ring("$old", at: launchMillis - 120_000)
-        try await waitUntil { coordinator.isQuietForTesting && server.receivedMethods().contains("room.events") }
-        XCTAssertNil(calls.current)
+        try ring(r, "$old", at: launchMillis - 120_000)
+        try await settled(r, reads: 1)
+        XCTAssertNil(r.calls.current)
 
         // A call that rings now.
-        try ring("$live", at: launchMillis + 4_000)
-        try await waitUntil { calls.current?.id == "$live" }
-        XCTAssertEqual(calls.current?.title, "Ana Example is calling on WhatsApp")
+        try ring(r, "$live", at: launchMillis + 5_000) // the app connected at +5 s: anything earlier is not live
+        try await waitUntil { r.calls.current?.id == "$live" }
+        XCTAssertEqual(r.calls.current?.title, "Ana Example is calling on WhatsApp")
 
         // The notice that it was missed takes it down.
-        try ring("$missed", at: launchMillis + 5_000, state: "missed")
-        try await waitUntil { calls.current == nil }
-        await app.stop()
+        try ring(r, "$missed", at: launchMillis + 5_000, state: "missed")
+        try await waitUntil { r.calls.current == nil }
+        await r.app.stop()
+    }
+
+    /// The banner follows what NotificationPolicy decides for the same event: whatever keeps a message from notifying
+    /// keeps a call from making a banner.
+    func testTheBannerFollowsTheNotificationSettings() async throws {
+        // Each case: how the settings or the chat are set, and so whether a ring in that chat shows a banner.
+        struct Case {
+            let name: String
+            var row = inboxRow("!a", name: "Ana Example")
+            var looking = false
+            var configure: (NotificationPreferences) -> Void = { _ in }
+            var shows = false
+        }
+        var mutedByLabel = inboxRow("!a", name: "Ana Example")
+        mutedByLabel.mutedBy = .label
+        var lowPriority = inboxRow("!a", name: "Ana Example")
+        lowPriority.lowPriority = true
+        var group = inboxRow("!a", name: "Book club", direct: false)
+        group.network = "whatsapp"
+        let cases: [Case] = [
+            Case(name: "defaults", shows: true),
+            Case(name: "chat muted", row: inboxRow("!a", name: "Ana Example", muted: true)),
+            Case(name: "muted by a label", row: mutedByLabel),
+            Case(name: "low priority", row: lowPriority),
+            Case(name: "message notifications off", configure: { $0.messageNotificationsEnabled = false }),
+            Case(name: "group notifications off leave a direct call alone", configure: { $0.groupNotificationsEnabled = false },
+                 shows: true),
+            Case(name: "group notifications off", row: group, configure: { $0.groupNotificationsEnabled = false }),
+            Case(name: "account switched off", configure: {
+                $0.accountOverrides = ["whatsapp": AccountNotificationOverride(enabled: false)]
+            }),
+            Case(name: "the chat in front, looked at", looking: true),
+            Case(name: "the chat in front, looked at, with notify in focus on", looking: true,
+                 configure: { $0.notifyWhenInFocus = true }, shows: true),
+        ]
+        for c in cases {
+            var open = c.row
+            open.roomID = "!a"
+            let r = try await rig(chat: open, looking: c.looking)
+            c.configure(r.coordinator.notificationPreferences)
+            if c.looking { r.app.selectedRoomID = "!a" }
+            try ring(r, "$live", at: launchMillis + 5_000) // the app connected at +5 s: anything earlier is not live
+            try await settled(r, reads: 1)
+            XCTAssertEqual(r.calls.current != nil, c.shows, c.name)
+            await r.app.stop()
+        }
     }
 
     private func callJSON(_ id: String, at ts: Int64, state: String) throws -> [String: Any] {

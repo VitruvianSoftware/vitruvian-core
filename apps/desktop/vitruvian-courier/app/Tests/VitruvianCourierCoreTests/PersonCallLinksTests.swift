@@ -44,4 +44,34 @@ final class PersonCallLinksTests: XCTestCase {
     func testTheMenuTitleWithNoName() {
         XCTAssertEqual(PersonCallLinks(name: "  ", identifiers: ["tel:+15550100101"]).callTitle, "Call")
     }
+
+    /// An identifier that is an email with a query, a fragment and a path stuck on must not carry them into the
+    /// FaceTime address.
+    func testAnEmailThatIsNotAPlainAddressIsRefused() {
+        let hostile = [
+            "a@b.com?video=1&x=y#z/../q", "mailto:a@b.com?subject=x", "a@b.com#frag", "a@b.com/path", "a@b.com&x=y",
+            "a b@c.com", "a@b@c.com", "a%40b.com@c.com", "a@b", "a@.com", "@b.com", "a@-b.com", "a@b..com",
+            "a@b.com\nx", "a@b.c\u{0}om",
+        ]
+        for identifier in hostile {
+            let links = PersonCallLinks(name: "Ana", identifiers: [identifier])
+            XCTAssertNil(links.email, identifier)
+            XCTAssertNil(links.faceTimeURL, identifier)
+            XCTAssertNil(links.faceTimeAudioURL, identifier)
+            XCTAssertFalse(links.canCall, identifier)
+        }
+        // A hostile one beside a good one: the good one is used, and nothing of the other leaks in.
+        let links = PersonCallLinks(name: "Ana", identifiers: ["a@b.com?video=1&x=y#z/../q", "ana@example.com"])
+        for url in [links.faceTimeURL, links.faceTimeAudioURL].compactMap({ $0?.absoluteString }) {
+            let address = url.components(separatedBy: "://").last
+            XCTAssertEqual(address, "ana@example.com", url)
+        }
+    }
+
+    func testPlainAddressesAreKept() {
+        for address in ["ana@example.com", "ana.lee+work@example.co.uk", "a_b-c@sub.example.org"] {
+            XCTAssertEqual(PersonCallLinks(name: "A", identifiers: [address]).faceTimeURL?.absoluteString,
+                           "facetime://\(address)", address)
+        }
+    }
 }

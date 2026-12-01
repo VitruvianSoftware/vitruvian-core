@@ -86,7 +86,7 @@ struct ConversationCommands: Commands {
             Button(String(localized: "Send Contact…")) {
                 ContactCardPicker.run(into: composer)
             }
-            .disabled(!hotkeyDispatcher.canPerform("Chat: Send File") || composer.roomID == nil)
+            .disabled(!hotkeyDispatcher.canPerform("Chat: Send File") || !composer.canSendContact)
             Button(String(localized: "Download Attachments")) {
                 _ = hotkeyDispatcher.perform("Download Attachments")
             }

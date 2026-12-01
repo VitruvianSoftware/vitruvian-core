@@ -64,13 +64,28 @@ public struct ContactCard: Equatable, Sendable {
         try CNContactVCardSerialization.data(with: [contact])
     }
 
-    /// The contact with every key a vCard needs. The picker hands back what the person chose, which usually has them; when
-    /// it doesn't, the contact is read again from Contacts, which asks for permission then (and only then: choosing a
-    /// contact in the picker needs none). Nil when it can't be had (the person said no, or it is gone).
-    public static func complete(_ contact: CNContact, store: CNContactStore = CNContactStore()) async -> CNContact? {
-        if contact.areKeysAvailable(requiredKeys) { return contact }
+    /// Whether the contact has every key a vCard needs, as the picker usually hands it back. Reading a key that wasn't
+    /// fetched raises, so this is asked before anything else is done with the contact.
+    public static func hasRequiredKeys(_ contact: CNContact) -> Bool {
+        contact.areKeysAvailable(requiredKeys)
+    }
+
+    /// Reads a contact again from Contacts with the keys a vCard needs. This is where Contacts permission is asked for,
+    /// which is why it is only done when a picked contact lacks them. Nil when the person says no, or it is gone.
+    public static func refetch(_ contact: CNContact, store: CNContactStore = CNContactStore()) async -> CNContact? {
         guard (try? await store.requestAccess(for: .contacts)) == true else { return nil }
         return try? store.unifiedContact(withIdentifier: contact.identifier, keysToFetch: requiredKeys)
+    }
+
+    /// The contact with every key a vCard needs: as it is when it has them (the picker's usual answer, and no permission
+    /// is asked), else read again (`refetch`). Nil when it can't be had.
+    public static func complete(
+        _ contact: CNContact,
+        hasKeys: (CNContact) -> Bool = ContactCard.hasRequiredKeys,
+        fetch: (CNContact) async -> CNContact? = { await ContactCard.refetch($0) }
+    ) async -> CNContact? {
+        if hasKeys(contact) { return contact }
+        return await fetch(contact)
     }
 
     /// The file's name for a contact: "Ana Example.vcf", with nothing in it a file name can't hold.
@@ -88,10 +103,12 @@ public struct ContactCard: Equatable, Sendable {
     }
 
     /// Writes the contact as a .vcf file in a folder of its own under `directory` (so two contacts of one name don't
-    /// clash) and returns it: the file the composer attaches and sends as any other.
-    public static func writeVCard(for contact: CNContact, under directory: URL = FileManager.default.temporaryDirectory) throws -> URL {
+    /// clash) and returns it: the file the composer attaches and sends as any other. The default folder is the one
+    /// "Edit with AI…" keeps its photos in: the composer deletes a file there once it is sent or taken out of the draft,
+    /// and the launch sweep removes what is left from a session that ended first.
+    public static func writeVCard(for contact: CNContact, under directory: URL = PhotoEditScratch.defaultDirectory) throws -> URL {
         let data = try vCardData(for: contact)
-        let folder = directory.appendingPathComponent("courier-contact-\(UUID().uuidString)", isDirectory: true)
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(fileName(for: contact))
         try data.write(to: url, options: .atomic)
@@ -99,7 +116,10 @@ public struct ContactCard: Equatable, Sendable {
     }
 }
 
-/// What `ContactCard.read` found at a path, kept so a row that draws again doesn't read the file again.
+/// What `ContactCard.read` found at a path, kept so a row that draws again doesn't read the file again. A card is read
+/// off the main thread (`load`): the view asks `cached`, which never touches the disk, and is told by
+/// `ImagePixelSizeReader.didLearnSizeNotification` (with the path, as for any file fact) when the card is ready, so the
+/// row draws again and the timeline measures it.
 public final class ContactCardCache: @unchecked Sendable {
     public static let shared = ContactCardCache()
 
@@ -109,18 +129,44 @@ public final class ContactCardCache: @unchecked Sendable {
     }
 
     private let cache = NSCache<NSString, Box>()
+    private let lock = NSLock()
+    private var loading: Set<String> = []
 
-    public init(limit: Int = 200) {
+    private let read: @Sendable (String) -> ContactCard?
+
+    /// - Parameter read: reads the card at a path; it is always called off the main thread. Tests give one that notes it.
+    public init(limit: Int = 200, read: @escaping @Sendable (String) -> ContactCard? = { ContactCard.read(atPath: $0) }) {
         cache.countLimit = limit
+        self.read = read
     }
 
-    /// The card of a vCard message: nil unless the file is a vCard by its name or type, is on disk, and reads as one.
-    public func card(fileName: String, mimeType: String, path: String) -> ContactCard? {
+    /// Forgets every card (tests).
+    public func removeAllForTesting() { cache.removeAllObjects() }
+
+    /// The card already read for `path`; nil if none has been (nothing is read here).
+    public func cached(path: String) -> ContactCard? {
+        guard !path.isEmpty else { return nil }
+        return cache.object(forKey: path as NSString)?.card
+    }
+
+    /// Reads the card of a vCard message in the background and keeps it: nil unless the file is a vCard by its name or
+    /// type, is on disk, and reads as one. Posts `ImagePixelSizeReader.didLearnSizeNotification` for `path` when it
+    /// found one that was not known. Only a card is kept: a file that isn't one yet (still arriving) is looked at again.
+    @discardableResult
+    public func load(fileName: String, mimeType: String, path: String) async -> ContactCard? {
         guard ContactCard.isVCard(fileName: fileName, mimeType: mimeType), !path.isEmpty else { return nil }
-        if let hit = cache.object(forKey: path as NSString) { return hit.card }
-        // Only a card is kept: a file that isn't one yet (still arriving) is looked at again.
-        guard let card = ContactCard.read(atPath: path) else { return nil }
+        if let hit = cached(path: path) { return hit }
+        guard lock.withLock({ loading.insert(path).inserted }) else { return nil } // another view is reading it
+        defer { lock.withLock { _ = loading.remove(path) } }
+        let read = self.read
+        let card = await Task.detached(priority: .utility) { read(path) }.value
+        guard let card else { return nil }
         cache.setObject(Box(card), forKey: path as NSString)
+        await MainActor.run {
+            NotificationCenter.default.post(
+                name: ImagePixelSizeReader.didLearnSizeNotification, object: nil,
+                userInfo: [ImagePixelSizeReader.pathUserInfoKey: path])
+        }
         return card
     }
 }

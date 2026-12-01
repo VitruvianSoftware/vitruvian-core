@@ -1163,6 +1163,7 @@ public final class ConversationModel: ObservableObject {
         if typingLine != nil { readTyping() }
         startReading()
         readFeatures()
+        readSilenced()
     }
 
     /// Opens a merged chat (`merge.*`), defaulting `activeReplyRoomID` to `merged.lastRoomID` (or the first room).
@@ -1319,7 +1320,6 @@ public final class ConversationModel: ObservableObject {
     /// Reads the open chat's features. An answer for a chat no longer open, from an engine that is gone, or older
     /// than one already shown, is dropped; a failure keeps what was known.
     private func readFeatures() {
-        readSilenced()
         guard let room = roomID, let client = appModel.client else { return }
         let targetRoom = activeReplyRoomID ?? room
         guard !targetRoom.hasPrefix("merge:") else { return }
@@ -1340,6 +1340,8 @@ public final class ConversationModel: ObservableObject {
     }
 
     /// Reads whether the other person of the open one-to-one chat has notifications silenced, for networks that can say.
+    /// Asked when the chat is opened, when the engine is greeted again and when the window comes to the front: not on
+    /// each room change, which a busy chat has every message (and the engine keeps what it learned for five minutes).
     /// An answer for a chat no longer open, from an engine that is gone, or older than one already shown, is dropped; a
     /// failure leaves what was shown (a notice that is up goes when its time passes, see `silencedNotice`).
     private func readSilenced() {
@@ -1847,6 +1849,7 @@ public final class ConversationModel: ObservableObject {
         guard let room = roomID else { return }
         learnChat(chat(room), of: room)
         readFeatures()
+        readSilenced()
         if typingLine != nil { readTyping() } // a new engine, or lost changes: whoever was typing may have stopped
         if let anchor = anchorID {
             await fetchAround(anchor, reveal: !windowLoaded)
@@ -2741,6 +2744,9 @@ public final class ConversationModel: ObservableObject {
     /// The window of the open chat became key, or stopped being key (or the conversation view went away).
     public func setWindowKey(_ isKey: Bool) {
         attention.setWindowKey(isKey)
+        // Back in front: whether the other person in a Slack chat is silenced is looked at again (the engine reuses
+        // what it knows for five minutes, so this costs a call only when that has run out).
+        if isKey { readSilenced() }
     }
 
     /// The person is looking again: what waited for them is read now.

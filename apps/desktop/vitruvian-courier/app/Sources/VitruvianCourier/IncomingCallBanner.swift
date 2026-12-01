@@ -17,6 +17,8 @@ struct IncomingCallBanner: View {
         guard NSWorkspace.shared.urlForApplication(toOpen: url) != nil else { return false }
         return NSWorkspace.shared.open(url)
     }
+    /// Opens the network's website, where the call can be answered when the app isn't there.
+    var openWeb: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     var body: some View {
         ZStack {
@@ -63,7 +65,25 @@ struct IncomingCallBanner: View {
 
     private func answer(_ call: IncomingCall) {
         calls.dismiss()
-        if let app = call.answerApp, openApp(app.url) { return }
+        if let app = call.answerApp {
+            if openApp(app.url) { return }
+            if let web = app.webURL, openWeb(web) { return }
+        }
         openChat(call.roomID)
+    }
+}
+
+/// The banner as a window shows it: in the key window only. There is one banner state for a call (the model's), so a
+/// second window never has a banner of its own to dismiss, and Dismiss anywhere ends it everywhere.
+struct IncomingCallOverlay: View {
+    @ObservedObject var calls: IncomingCallModel
+    /// This window is the key window.
+    let isKeyWindow: Bool
+    var openChat: (String) -> Void
+
+    var body: some View {
+        if isKeyWindow {
+            IncomingCallBanner(calls: calls, openChat: openChat)
+        }
     }
 }

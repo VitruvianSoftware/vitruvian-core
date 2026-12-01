@@ -253,7 +253,7 @@ func roomSilenced(ctx context.Context, d *Deps, raw json.RawMessage) (any, error
 	if d.Actions == nil {
 		return nil, errMissing
 	}
-	st, err := d.Actions.Silenced(ctx, *p.RoomID, time.Now())
+	st, err := d.Actions.Silenced(ctx, *p.RoomID)
 	if err != nil {
 		return nil, err
 	}

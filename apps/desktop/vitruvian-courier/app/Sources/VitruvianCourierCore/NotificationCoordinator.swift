@@ -546,9 +546,18 @@ public final class NotificationCoordinator {
                 endTypingBurst(room.roomID)
             }
             guard !deleted.contains(event.eventID) else { continue }
-            // A call that rings is no message to read, so the network's read position doesn't decide it: it is a banner
-            // for as long as it rings.
-            incomingCalls?.observe(event, in: room, me: context.me, muted: NotificationPolicy.isMuted(room))
+            // The same decision as a notification's, made once: a banner for a call follows it, so every setting and
+            // schedule the policy knows (notifications off, account off, mute, Low Priority, the chat in front...)
+            // holds for the banner too. A ringing call isn't a message to read, so the network's read position doesn't
+            // decide it.
+            let decision = NotificationPolicy.evaluate(
+                event: event,
+                room: room,
+                context: context,
+                preferences: notifPrefs,
+                accountKey: accountKey
+            )
+            incomingCalls?.observe(event, in: room, me: context.me, notifies: decision.shouldNotify)
             if let networkRead, Timeline.isIncomingMessage(event),
                (event.ts, event.seq) <= (networkRead.ts, networkRead.seq) { continue }
             playSoundEffectIfEligible(
@@ -559,13 +568,6 @@ public final class NotificationCoordinator {
                 accountKey: accountKey
             )
 
-            let decision = NotificationPolicy.evaluate(
-                event: event,
-                room: room,
-                context: context,
-                preferences: notifPrefs,
-                accountKey: accountKey
-            )
             guard decision.shouldNotify, let content = decision.content else { continue }
             if let otpCode = decision.otpCode, !context.isAppLocked, !isCurrentlyLocked {
                 latestOTPByRoom[room.roomID] = otpCode

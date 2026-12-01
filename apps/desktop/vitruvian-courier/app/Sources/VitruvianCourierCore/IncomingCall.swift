@@ -8,17 +8,24 @@ import Foundation
 // to the network's own app, where the call is.
 
 /// The network's own app, where a ringing call is answered: its name for the button and the address that opens it.
-/// Only the networks whose bridge sends a ringing notice are here (WhatsApp, Signal, Telegram); a network with no
-/// known scheme gets "Open chat" instead.
+/// Only the networks whose bridge sends a ringing notice are here; a network with no known app gets "Open chat"
+/// instead, and one whose app isn't installed is sent to its website where it has one.
 public struct CallAnswerApp: Equatable, Sendable {
     public let network: String
     public let name: String
+    /// The app's own address, which opens it when it is installed.
     public let url: URL
+    /// The network's website, where the call can be answered when the app isn't installed; nil when it has none (Signal).
+    public let webURL: URL?
 
     public static let all: [CallAnswerApp] = [
-        CallAnswerApp(network: "whatsapp", name: "WhatsApp", url: URL(string: "whatsapp://")!),
-        CallAnswerApp(network: "signal", name: "Signal", url: URL(string: "sgnl://")!),
-        CallAnswerApp(network: "telegram", name: "Telegram", url: URL(string: "tg://")!),
+        CallAnswerApp(network: "whatsapp", name: "WhatsApp", url: URL(string: "whatsapp://")!,
+                      webURL: URL(string: "https://web.whatsapp.com")),
+        CallAnswerApp(network: "signal", name: "Signal", url: URL(string: "sgnl://")!, webURL: nil),
+        CallAnswerApp(network: "telegram", name: "Telegram", url: URL(string: "tg://")!,
+                      webURL: URL(string: "https://web.telegram.org")),
+        CallAnswerApp(network: "facebook", name: "Messenger", url: URL(string: "fb-messenger://")!,
+                      webURL: URL(string: "https://www.messenger.com")),
     ]
 
     public static func of(network: String) -> CallAnswerApp? {
@@ -104,13 +111,14 @@ public final class IncomingCallModel: ObservableObject {
         })
     }
 
-    /// Looks at one event of `room` as the coordinator reads it. Anything that isn't a call notice does nothing. A
-    /// muted chat's call makes no banner (as it makes no notification), but its end still takes one down.
-    public func observe(_ event: Event, in room: InboxRow, me: String = Timeline.meUserID, muted: Bool = false) {
+    /// Looks at one event of `room` as the coordinator reads it. Anything that isn't a call notice does nothing. `notifies` is what
+    /// `NotificationPolicy` decided for this event (the settings, the chat's and account's mute, whether the person is
+    /// looking at the chat...): a call that wouldn't notify makes no banner, but its end still takes one down.
+    public func observe(_ event: Event, in room: InboxRow, me: String = Timeline.meUserID, notifies: Bool = true) {
         guard event.type == "m.room.message", let call = CallNote.of(event.content) else { return }
         // The state is an open value: only these end a call, and a state this app doesn't know is left alone.
         if call.state == .ringing {
-            if !muted { ring(event, call: call, in: room, me: me) }
+            if notifies { ring(event, call: call, in: room, me: me) }
         } else if [.missed, .ended, .declined, .dropped].contains(call.state), current?.roomID == event.roomID {
             dismiss() // a group's call that began (.started) rings no one, and is no reason to take a banner down
         }

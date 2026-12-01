@@ -8,7 +8,8 @@ import VitruvianCourierCore
 
 /// Send Contact…: the system's Contacts picker, which runs in its own process (so choosing needs no permission), and
 /// the vCard (.vcf) of the contact chosen, attached to the message as any file is. The person reads it and sends it.
-/// Contacts permission is asked for only if the chosen contact has to be read again to be written (`ContactCard.complete`).
+/// The picked contact is checked for the keys a vCard needs (`ContactCard.hasRequiredKeys`); Contacts permission is asked
+/// for only if it lacks them and has to be read again (`ContactCard.complete`).
 @MainActor
 final class ContactCardPicker: NSObject, CNContactPickerDelegate {
     private static var current: ContactCardPicker?
@@ -24,7 +25,7 @@ final class ContactCardPicker: NSObject, CNContactPickerDelegate {
 
     /// Opens the picker over the window's composer. Does nothing while Vitruvian Courier is locked or no chat is open.
     static func run(into composer: ComposerModel) {
-        guard composer.roomID != nil, AppLockGate.shared.canPerform(.send, lifecycle: composer.lifecycle),
+        guard composer.canSendContact, AppLockGate.shared.canPerform(.send, lifecycle: composer.lifecycle),
               let window = NSApp.keyWindow ?? NSApp.mainWindow, let view = window.contentView else { return }
         let owner = ContactCardPicker(composer: composer)
         current = owner

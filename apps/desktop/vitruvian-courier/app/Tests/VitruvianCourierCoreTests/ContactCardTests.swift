@@ -8,6 +8,14 @@ import XCTest
 
 /// Sending a contact (a .vcf file) and drawing one that arrives: what is a vCard, what it says, and the file a contact
 /// becomes. Reading and writing a vCard needs no Contacts permission, so none of this touches the person's address book.
+/// A flag a background read can set and a test read.
+final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    func set() { lock.withLock { flag = true } }
+    var value: Bool { lock.withLock { flag } }
+}
+
 final class ContactCardTests: XCTestCase {
     private let vcf = """
         BEGIN:VCARD
@@ -71,25 +79,120 @@ final class ContactCardTests: XCTestCase {
         XCTAssertEqual(ContactCard.fileName(forName: String(repeating: "x", count: 200)).count, 84)
     }
 
-    func testTheCacheKeepsACardAndOnlyReadsVCards() throws {
+    func testTheCacheReadsOffTheMainThreadAndOnlyForVCards() async throws {
         let directory = try temporaryDirectory()
         let file = directory.appendingPathComponent("Ana.vcf")
         try Data(vcf.utf8).write(to: file)
         let cache = ContactCardCache()
-        XCTAssertEqual(cache.card(fileName: "Ana.vcf", mimeType: "text/vcard", path: file.path)?.name, "Ana Example")
+        XCTAssertNil(cache.cached(path: file.path), "asking never reads the disk: nothing is known until it is loaded")
+
+        // The load tells the timeline (a file fact for this path) when the card is ready.
+        let told = expectation(description: "the row is told the card is ready")
+        let observer = NotificationCenter.default.addObserver(
+            forName: ImagePixelSizeReader.didLearnSizeNotification, object: nil, queue: nil
+        ) { note in
+            if note.userInfo?[ImagePixelSizeReader.pathUserInfoKey] as? String == file.path { told.fulfill() }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let loaded = await cache.load(fileName: "Ana.vcf", mimeType: "text/vcard", path: file.path)
+        XCTAssertEqual(loaded?.name, "Ana Example")
+        await fulfillment(of: [told], timeout: 5)
         try FileManager.default.removeItem(at: file)
-        XCTAssertEqual(cache.card(fileName: "Ana.vcf", mimeType: "text/vcard", path: file.path)?.name, "Ana Example",
-                       "read once, then remembered")
-        XCTAssertNil(cache.card(fileName: "Ana.png", mimeType: "image/png", path: file.path), "not a vCard by name or type")
-        XCTAssertNil(cache.card(fileName: "Ana.vcf", mimeType: "text/vcard", path: ""), "a file that hasn't arrived")
-        XCTAssertNil(cache.card(fileName: "Bo.vcf", mimeType: "text/vcard", path: directory.appendingPathComponent("Bo.vcf").path))
+        XCTAssertEqual(cache.cached(path: file.path)?.name, "Ana Example", "read once, then remembered")
+
+        let none = await cache.load(fileName: "Ana.png", mimeType: "image/png", path: file.path)
+        XCTAssertNil(none, "not a vCard by name or type")
+        let missing = await cache.load(fileName: "Bo.vcf", mimeType: "text/vcard",
+                                       path: directory.appendingPathComponent("Bo.vcf").path)
+        XCTAssertNil(missing, "a file that hasn't arrived")
+        let empty = await cache.load(fileName: "Ana.vcf", mimeType: "text/vcard", path: "")
+        XCTAssertNil(empty)
     }
 
-    func testAContactWithAllItsKeysIsUsedAsIs() async {
+    @MainActor
+    func testTheLoadRunsOffTheMainThread() async throws {
+        let directory = try temporaryDirectory()
+        let file = directory.appendingPathComponent("Ana.vcf")
+        try Data(vcf.utf8).write(to: file)
+        let onMain = LockedFlag()
+        let cache = ContactCardCache(read: { path in
+            if Thread.isMainThread { onMain.set() }
+            return ContactCard.read(atPath: path)
+        })
+        // Called from the main actor, as a view's task is: the disk read still isn't done there.
+        let card = await cache.load(fileName: "Ana.vcf", mimeType: "text/vcard", path: file.path)
+        XCTAssertEqual(card?.name, "Ana Example")
+        XCTAssertFalse(onMain.value, "the vCard was read on the main thread")
+    }
+
+    // MARK: - Picked contacts and their keys
+
+    func testAContactWithAllItsKeysIsUsedAsIsAndNeverReadAgain() async {
         let contact = CNMutableContact()
         contact.givenName = "Ana"
-        let completed = await ContactCard.complete(contact)
+        XCTAssertTrue(ContactCard.hasRequiredKeys(contact), "a contact made in memory has every key")
+        var fetched = 0
+        let completed = await ContactCard.complete(contact, fetch: { _ in fetched += 1; return nil })
         XCTAssertEqual(completed?.givenName, "Ana")
+        XCTAssertEqual(fetched, 0, "keys present: no second read, so no Contacts permission")
+    }
+
+    func testAContactMissingKeysIsReadAgainOnlyThen() async {
+        let picked = CNMutableContact()
+        picked.givenName = "Ana"
+        let full = CNMutableContact()
+        full.givenName = "Ana Full"
+        var fetched: [CNContact] = []
+        let completed = await ContactCard.complete(picked, hasKeys: { _ in false }, fetch: { contact in
+            fetched.append(contact)
+            return full
+        })
+        XCTAssertEqual(fetched.count, 1, "keys missing: read again, once")
+        XCTAssertEqual(completed?.givenName, "Ana Full")
+        // The person says no (or it is gone): nothing is sent.
+        let refused = await ContactCard.complete(picked, hasKeys: { _ in false }, fetch: { _ in nil })
+        XCTAssertNil(refused)
+        // The check is the vCard's own list of keys, not a guess.
+        XCTAssertEqual(ContactCard.requiredKeys.count, 1)
+    }
+
+    // MARK: - Where the file goes, and its end
+
+    func testTheVCardIsWrittenWhereTheComposerCleansUp() throws {
+        let contact = CNMutableContact()
+        contact.givenName = "Ana"
+        let url = try ContactCard.writeVCard(for: contact)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        XCTAssertTrue(PhotoEditScratch.isInside(url), "in the scratch folder the composer and the launch sweep clean")
+        XCTAssertFalse(url.deletingLastPathComponent().lastPathComponent.hasPrefix("courier-contact-"),
+                       "a folder per card, named by nothing a person chose")
+    }
+
+    @MainActor
+    func testTheVCardGoesWhenItIsTakenOutOfTheDraft() throws {
+        let root = try temporaryDirectory()
+        let composer = ComposerModel(sender: FakeSender())
+        composer.open("!room")
+        composer.scratchRoot = root
+        let contact = CNMutableContact()
+        contact.givenName = "Ana"
+        let url = try ContactCard.writeVCard(for: contact, under: root)
+        composer.attach([url])
+        XCTAssertEqual(composer.attachments.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "kept while it waits in the draft")
+        composer.removeAttachment(try XCTUnwrap(composer.attachments.first).id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "taken out: the file goes")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path), "and its folder")
+    }
+
+    func testTheLaunchSweepRemovesAStaleVCardFolder() throws {
+        let root = try temporaryDirectory()
+        let contact = CNMutableContact()
+        contact.givenName = "Ana"
+        let url = try ContactCard.writeVCard(for: contact, under: root)
+        let later = Date().addingTimeInterval(PhotoEditScratch.maxAge + 60)
+        XCTAssertEqual(PhotoEditScratch.sweep(directory: root, now: later), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
     @MainActor
@@ -105,6 +208,22 @@ final class ContactCardTests: XCTestCase {
                                          fileFeatures: FileKindFeatures(supported: false))
         XCTAssertFalse(composer.toolRowItems().contains { $0.kind == .contact }, "a chat that takes no files takes no contact")
     }
+
+    /// Message ▸ Send Contact… asks `canSendContact`, the same gate as the composer's tool.
+    @MainActor
+    func testSendContactIsOnlyOfferedWhereTheChatTakesFiles() {
+        let composer = ComposerModel(sender: FakeSender())
+        XCTAssertFalse(composer.canSendContact, "no chat open")
+        composer.open("!room")
+        composer.network = "whatsapp"
+        composer.features = ChatFeatures(reply: true, source: .stored,
+                                         fileFeatures: FileKindFeatures(supported: true, mimeTypes: ["*/*"]))
+        XCTAssertTrue(composer.canSendContact)
+        composer.features = ChatFeatures(reply: true, source: .stored, fileFeatures: FileKindFeatures(supported: false))
+        XCTAssertFalse(composer.canSendContact, "the chat can't take files, so it can't take a contact card")
+        XCTAssertFalse(composer.toolRowItems().contains { $0.kind == .contact }, "the tool and the menu agree")
+    }
+
     // MARK: - Reading a vCard that arrives defensively
 
     func testMalformedVCardsReadAsNothingAndDoNotCrash() {

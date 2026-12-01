@@ -61,7 +61,7 @@ final class SilencedNoticeTests: XCTestCase {
         try await waitUntil { h.count("room.silenced") >= 1 }
         XCTAssertNil(h.conversation.silencedNotice)
         h.script.overrides["room.silenced"] = .result(["known": false, "silenced": true, "until_ms": 0])
-        h.server.notify(["kind": "room", "room_id": "!s"])
+        comeToFront(h)
         try await waitUntil { h.count("room.silenced") >= 2 }
         XCTAssertNil(h.conversation.silencedNotice, "unknown is never shown, whatever silenced says")
     }
@@ -80,10 +80,35 @@ final class SilencedNoticeTests: XCTestCase {
 
         // It was true again, and the person moves to another chat: it stays behind.
         h.script.overrides["room.silenced"] = silenced(until: clock.date.addingTimeInterval(600))
-        h.server.notify(["kind": "room", "room_id": "!s"])
+        comeToFront(h)
         try await waitUntil { h.conversation.silencedNotice != nil }
         try await h.open("!w")
         XCTAssertNil(h.conversation.silencedNotice)
+    }
+
+    /// The window leaves the front and comes back.
+    private func comeToFront(_ h: ConversationHarness) {
+        h.conversation.setWindowKey(false)
+        h.conversation.setWindowKey(true)
+    }
+
+    /// A busy chat is a room change on every message: none of them asks about the other person (the engine keeps its
+    /// answer five minutes, but the app doesn't lean on that to keep from asking at all).
+    func testRoomChangesDoNotAskAgain() async throws {
+        let h = try await start(rows: ["!s": chatRow("!s", name: "Ana", network: "slack")])
+        h.script.overrides["room.silenced"] = silenced(until: now.addingTimeInterval(3600))
+        try await h.open("!s")
+        try await waitUntil { h.conversation.silencedNotice != nil }
+        let asked = h.count("room.silenced")
+        XCTAssertEqual(asked, 1, "asked once, when the chat opened")
+        let features = h.count("room.features")
+        for _ in 0 ..< 5 { h.server.notify(["kind": "room", "room_id": "!s"]) }
+        try await waitUntil { h.count("room.features") > features }
+        XCTAssertEqual(h.count("room.silenced"), asked, "a message in the chat is no reason to ask")
+
+        // Coming back to the window is: that is when the person looks at the chat again.
+        comeToFront(h)
+        try await waitUntil { h.count("room.silenced") == asked + 1 }
     }
 
     func testTheNoticeSaysTheyWhenTheNameIsUnknown() {
