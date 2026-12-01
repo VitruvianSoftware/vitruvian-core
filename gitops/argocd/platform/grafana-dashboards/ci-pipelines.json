@@ -27,7 +27,7 @@
     {
       "id": 13,
       "type": "row",
-      "title": "Experiment #3418: test each change once",
+      "title": "CI stage split (PR / merge queue / main)",
       "collapsed": true,
       "gridPos": {
         "h": 1,
@@ -39,7 +39,7 @@
         {
           "id": 14,
           "type": "text",
-          "title": "About the experiment",
+          "title": "About CI stage split",
           "gridPos": {
             "h": 7,
             "w": 24,
@@ -48,7 +48,7 @@
           },
           "options": {
             "mode": "markdown",
-            "content": "**What this is.** An experiment to test each change once instead of three times: [issue #3418](https://github.com/VitruvianSoftware/vitruvian-core/issues/3418). The merge queue stays the real gate. These charts cover only the `CI` and `Presubmit` workflows, the two the experiment changes.\n\n**Step 1 went live 2026-10-17 01:43 UTC** (#3419): main no longer re-tests code the merge queue already passed. From then on, expect *After merge (main)* time to drop. Its run count stays about the same, because a skipped re-test still counts as a (short, green) run.\n\n**Stop rule:** merge-queue failure rate above 5% for a week (the red line).\n\n**Not on this dashboard:** fast-lane PRs (#3423) compared with other PRs. The CI metrics don't carry PR labels, so that comparison is only in the issue's daily comments.\n\nEach point covers the day before it (failure rate: the week before it), so a change shows up gradually over that day or week."
+            "content": "**What this is.** Stage breakdown for `CI` and `Presubmit` (PR run, merge queue, after merge). Originated in [issue #3418](https://github.com/VitruvianSoftware/vitruvian-core/issues/3418); the merge queue is the real gate.\n\n**Step 1 went live 2026-10-17 01:43 UTC** (#3419) and was kept permanently: main skips re-testing code the merge queue already passed, so *After merge (main)* wall time stays low while its run count reflects short skipped runs. The temporary fast-lane and verified-run steps were retired when #3418 closed.\n\n**Threshold:** merge-queue failure rate above 5% over a week (the red line).\n\nEach point covers the day before it (failure rate: the week before it), so changes show up gradually over that day or week."
           }
         },
         {

@@ -187,7 +187,7 @@ impl fmt::Display for ExecError {
     }
 }
 
-/// Go's `exitCode` helper in verifiedrun: 0 on success, the exit status (or
+/// Go-style `exitCode` helper: 0 on success, the exit status (or
 /// -1 for a signal) for an ExitError, 1 for anything else.
 pub fn exit_code(r: &Result<(), ExecError>) -> i32 {
     match r {

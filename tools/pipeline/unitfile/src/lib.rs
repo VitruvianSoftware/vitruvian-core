@@ -21,12 +21,10 @@
 //! //tools/pipeline/unitfile in Rust: reads pipeline_unit() declarations
 //! straight out of BUILD files, without running Bazel.
 //!
-//! Two tools need the same answer: the presubmit planner
-//! (//tools/pipeline/plan) decides which units a change affects, and
-//! //tools/pipeline/verifiedrun runs them. One reader, used by both, cannot
-//! drift. The Go package (unitfile.go, scan.go) stays for the Go workflow
-//! generator (//tools/pipeline/gen); this crate gives the same units and the
-//! same errors, word for word.
+//! The presubmit planner (//tools/pipeline/plan) uses this reader to decide
+//! which units a change affects. The Go package (unitfile.go, scan.go) stays
+//! for the Go workflow generator (//tools/pipeline/gen); this crate gives the
+//! same units and the same errors, word for word.
 //!
 //! The rule it holds to: a unit is either read completely or it is an error
 //! that names the file and the unit. It never returns a unit with attributes

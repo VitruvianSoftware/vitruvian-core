@@ -66,8 +66,7 @@ rust_binary(
 # agent-app.sh is no longer a source file: this genrule generates it, a two-line
 # launcher that execs the Rust `:agent-app` beside it. //tools/git still runs it
 # from runfiles (`_main/tools/agent-app/agent-app.sh`, overridable with
-# AGENT_APP), and //tools/pipeline/verifiedrun is handed its path with
-# `--agent-app=$(rlocationpath :agent-app.sh)`.
+# AGENT_APP).
 genrule(
     name = "agent_app_sh_shim",
     srcs = [":agent-app"],
