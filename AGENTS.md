@@ -229,6 +229,9 @@ Run every change to completion — an unmerged branch is unfinished work, not a 
    bare `gh pr create`: that opens it as the agent app and runs PR checks before entering the
    merge queue. Never merge locally. PR bodies are self-contained: what
    changed, why, how it was verified.
+   **No agent key (a cloud session)?** Push to `agent/<you>/<topic>` or `claude/<topic>`
+   with `//tools/git:push`: `.github/workflows/agent-pr-open.yaml` opens the PR for you, its
+   title and description taken from the branch's commits, so write those as the PR's.
    **Act as your own app.** Every `//tools/agent-app` PR command acts as **wren** unless you pass
    `--agent <your agent name>` as its first argument (`pr-create --agent atlas --title ...`), so
    pass it, or your work shows up as wren's. The run commands (`run-rerun`, `run-cancel`,
