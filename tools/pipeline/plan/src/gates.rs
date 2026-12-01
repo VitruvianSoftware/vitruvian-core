@@ -156,7 +156,8 @@ struct ScopedToolchain {
     repo: &'static str,
 }
 
-/// Registered in MODULE.bazel (`register_toolchains`) one package each.
+/// Each package is registered in MODULE.bazel (`register_toolchains`) once it
+/// declares a toolchain.
 const SCOPED_TOOLCHAINS: &[ScopedToolchain] = &[ScopedToolchain {
     name: "Kotlin",
     dir: "tools/toolchains/kotlin/",
