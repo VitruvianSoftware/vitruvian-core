@@ -470,9 +470,9 @@ private fun AgentPlate(state: RemoteState) {
 }
 
 /** The pairing plate - registration marks and a six-digit code. */
-// BringIntoViewRequester is still @ExperimentalFoundationApi in the Compose BOM
-// pinned in MODULE.bazel (2024.11.00); it is the documented way to scroll a
-// child of a verticalScroll into view.
+// BringIntoViewRequester is the documented way to scroll a child of a
+// verticalScroll into view; the opt-in is kept for the Compose BOM pinned in
+// MODULE.bazel, where it was @ExperimentalFoundationApi.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PairPlate(state: RemoteState) {
