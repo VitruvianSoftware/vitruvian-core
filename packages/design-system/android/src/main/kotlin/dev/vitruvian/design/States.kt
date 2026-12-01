@@ -52,6 +52,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -68,8 +70,21 @@ private const val BANNER_FILL_ALPHA = 0.08f
 /**
  * `.banner` - a bordered strip with a doubled rule on its leading edge.
  *
- * The offline banner is the only one this app shows, but the tone is kept open because the language
- * defines all three.
+ * The text is a label over a body. The [actions], if any, sit in one of two arrangements:
+ * - **Beside** the text, right-aligned and vertically centred with an `s3` gap, when their natural
+ *   width leaves the text at least [BANNER_MIN_TEXT_PERCENT] percent (60%) of the banner's content
+ *   width. A single small button stays here.
+ * - **Under** the text otherwise: their own row, start-aligned, an `s3` gap above it and between
+ *   the buttons, with the text taking the full width. Two buttons on a phone land here; beside the
+ *   text they would leave it a sliver, one letter a line.
+ *
+ * [bannerStacksActions] makes the choice. The fill, hairline and leading rule paint the whole
+ * banner in both arrangements. Callers do not choose, and the signature is the same either way.
+ * Like any custom layout it does not answer intrinsic-size queries, so do not put it under
+ * `IntrinsicSize`.
+ *
+ * The offline banner is the only one the Remote shows, but the tone is kept open because the
+ * language defines all three.
  */
 @Composable
 public fun Banner(
@@ -86,7 +101,24 @@ public fun Banner(
         BannerTone.Warn -> colors.warn
         BannerTone.Err -> colors.sanguine
       }
-  Row(
+  Layout(
+      content = {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.s1)) {
+          Label(text = label, color = rule)
+          VText(
+              text = body,
+              style = VitruvianType.body.copy(fontSize = FontSize.mono),
+              color = colors.textDim,
+          )
+        }
+        if (actions != null) {
+          Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(Space.s3),
+              content = actions,
+          )
+        }
+      },
       modifier =
           modifier
               .fillMaxWidth()
@@ -103,18 +135,57 @@ public fun Banner(
                 )
               }
               .padding(Space.s4),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(Space.s3),
-  ) {
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s1)) {
-      Label(text = label, color = rule)
-      VText(
-          text = body,
-          style = VitruvianType.body.copy(fontSize = FontSize.mono),
-          color = colors.textDim,
-      )
+  ) { measurables, constraints ->
+    val gap = Space.s3.roundToPx()
+    val text = measurables[0]
+    val actionsRow = measurables.getOrNull(1)
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+
+    if (!constraints.hasBoundedWidth) {
+      // Nothing to squeeze against: natural sizes, beside each other.
+      val textPlaceable = text.measure(loose)
+      val actionsPlaceable = actionsRow?.measure(loose)
+      val actionsWidth = actionsPlaceable?.width ?: 0
+      val width = textPlaceable.width + if (actionsPlaceable != null) gap + actionsWidth else 0
+      val height = maxOf(textPlaceable.height, actionsPlaceable?.height ?: 0)
+      return@Layout layout(width, height) {
+        textPlaceable.placeRelative(0, (height - textPlaceable.height) / 2)
+        actionsPlaceable?.placeRelative(
+            width - actionsWidth,
+            (height - actionsPlaceable.height) / 2,
+        )
+      }
     }
-    actions?.invoke(this)
+
+    val contentWidth = constraints.maxWidth
+    val actionsWidth =
+        actionsRow?.maxIntrinsicWidth(Constraints.Infinity)?.coerceAtMost(contentWidth) ?: 0
+    val stacked = bannerStacksActions(contentWidth, actionsWidth, gap)
+
+    if (actionsRow == null) {
+      val textPlaceable = text.measure(loose)
+      return@Layout layout(contentWidth, textPlaceable.height) { textPlaceable.placeRelative(0, 0) }
+    }
+    if (stacked) {
+      val textPlaceable = text.measure(loose)
+      val actionsPlaceable = actionsRow.measure(loose)
+      val height = textPlaceable.height + gap + actionsPlaceable.height
+      layout(contentWidth, height) {
+        textPlaceable.placeRelative(0, 0)
+        actionsPlaceable.placeRelative(0, textPlaceable.height + gap)
+      }
+    } else {
+      val textPlaceable = text.measure(loose.copy(maxWidth = contentWidth - actionsWidth - gap))
+      val actionsPlaceable = actionsRow.measure(loose.copy(maxWidth = actionsWidth))
+      val height = maxOf(textPlaceable.height, actionsPlaceable.height)
+      layout(contentWidth, height) {
+        textPlaceable.placeRelative(0, (height - textPlaceable.height) / 2)
+        actionsPlaceable.placeRelative(
+            contentWidth - actionsPlaceable.width,
+            (height - actionsPlaceable.height) / 2,
+        )
+      }
+    }
   }
 }
 
