@@ -176,7 +176,7 @@ func TestServerStartsDespiteABrokenConfig(t *testing.T) {
 func TestKeygenBeforeSetupKeepsTheSameKey(t *testing.T) {
 	paths := tesla.Paths{Dir: t.TempDir()}
 	var out bytes.Buffer
-	if err := runKeygen(paths, &out); err != nil {
+	if err := runKeygen(paths, nil, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Created the command key") {
@@ -195,7 +195,7 @@ func TestKeygenBeforeSetupKeepsTheSameKey(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := runKeygen(paths, &out); err != nil {
+	if err := runKeygen(paths, nil, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "Kept the existing command key") {
@@ -210,5 +210,17 @@ func TestKeygenBeforeSetupKeepsTheSameKey(t *testing.T) {
 	}
 	if !bytes.Equal(hosted, after) {
 		t.Fatal("setup after keygen replaced the key, so the hosted copy no longer matches")
+	}
+}
+
+func TestKeygenRejectsArguments(t *testing.T) {
+	paths := tesla.Paths{Dir: t.TempDir()}
+	var out bytes.Buffer
+	err := runKeygen(paths, []string{"--domain", "example.com"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "no arguments") {
+		t.Fatalf("keygen with arguments: %v", err)
+	}
+	if _, statErr := os.Stat(paths.PrivateKey()); !os.IsNotExist(statErr) {
+		t.Fatal("keygen made a key despite refusing its arguments")
 	}
 }

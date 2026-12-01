@@ -80,7 +80,7 @@ func main() {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "keygen":
-		err = runKeygen(paths, os.Stdout)
+		err = runKeygen(paths, rest, os.Stdout)
 	case "setup":
 		err = runSetup(paths, rest)
 	case "register":
@@ -153,8 +153,9 @@ Next:
   1. On developer.tesla.com, make sure the app allows the redirect URI
        %s
      and the origin https://%s
-  2. Publish %s so it is served at
+  2. Make sure %s is served at
        %s
+     (skip if you hosted it after `+"`teslactl keygen`"+`)
   3. export TESLA_CLIENT_SECRET=...   (from the same app page)
      teslactl register
      teslactl login
@@ -167,7 +168,10 @@ Next:
 // client id, and Tesla's registration checks the hosted public key, so making
 // it first lets the key go up while the developer app is still being created.
 // It never replaces an existing key: that would unpair the car.
-func runKeygen(paths tesla.Paths, out io.Writer) error {
+func runKeygen(paths tesla.Paths, args []string, out io.Writer) error {
+	if len(args) > 0 {
+		return fmt.Errorf("keygen takes no arguments (got %q); the domain is set later with `teslactl setup`", strings.Join(args, " "))
+	}
 	created, err := tesla.EnsureKeyPair(paths)
 	if err != nil {
 		return err
