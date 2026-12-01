@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,7 +41,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
@@ -74,9 +72,11 @@ private const val BANNER_FILL_ALPHA = 0.08f
  * - **Beside** the text, right-aligned and vertically centred with an `s3` gap, when their natural
  *   width leaves the text at least [BANNER_MIN_TEXT_PERCENT] percent (60%) of the banner's content
  *   width. A single small button stays here.
- * - **Under** the text otherwise: their own row, start-aligned, an `s3` gap above it and between
- *   the buttons, with the text taking the full width. Two buttons on a phone land here; beside the
- *   text they would leave it a sliver, one letter a line.
+ * - **Under** the text otherwise: their own start-aligned row, an `s3` gap above it and between the
+ *   buttons, with the text taking the full width. Two buttons on a phone land here; beside the text
+ *   they would leave it a sliver, one letter a line. The row wraps (a `FlowRow`, `s3` between
+ *   lines), so a button that does not fit moves to the next line rather than being truncated. Give
+ *   the buttons as direct children: a wrapper `Row` of your own is one unbreakable item.
  *
  * [bannerStacksActions] makes the choice. The fill, hairline and leading rule paint the whole
  * banner in both arrangements. Callers do not choose, and the signature is the same either way.
@@ -86,6 +86,7 @@ private const val BANNER_FILL_ALPHA = 0.08f
  * The offline banner is the only one the Remote shows, but the tone is kept open because the
  * language defines all three.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 public fun Banner(
     tone: BannerTone,
@@ -112,9 +113,13 @@ public fun Banner(
           )
         }
         if (actions != null) {
-          Row(
-              verticalAlignment = Alignment.CenterVertically,
+          // One FlowRow in both arrangements, so `actions` is composed once. Beside the text it is
+          // measured at its natural width and never wraps; under the text it gets the full width
+          // and
+          // a button that does not fit moves to the next line instead of being cut off.
+          FlowRow(
               horizontalArrangement = Arrangement.spacedBy(Space.s3),
+              verticalArrangement = Arrangement.spacedBy(Space.s3),
               content = actions,
           )
         }

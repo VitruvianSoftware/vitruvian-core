@@ -630,18 +630,16 @@ private fun ConnectionTab(
                 "Enable Vitruvian Wand in Android Accessibility Settings so the app can render the air-mouse cursor and dispatch taps, drags, and system navigation."
               },
           actions = {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
-              VButton(
-                  label = "Enable Accessibility",
-                  onClick = onOpenAccessibilitySettings,
-                  variant = ButtonVariant.Primary,
-              )
-              VButton(
-                  label = "ADB Permission Setup",
-                  onClick = onOpenAdbScreen,
-                  variant = ButtonVariant.Secondary,
-              )
-            }
+            VButton(
+                label = "Enable Accessibility",
+                onClick = onOpenAccessibilitySettings,
+                variant = ButtonVariant.Primary,
+            )
+            VButton(
+                label = "ADB Permission Setup",
+                onClick = onOpenAdbScreen,
+                variant = ButtonVariant.Secondary,
+            )
           },
       )
     }
