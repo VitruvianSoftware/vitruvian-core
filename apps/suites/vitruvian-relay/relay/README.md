@@ -50,9 +50,9 @@ Access is invite-only: being able to sign in is not enough, the token must
 carry the Zitadel project role `REQUIRED_ROLE`
 (`urn:zitadel:iam:org:project:{PROJECT_ID}:roles`). A token without it is
 refused with a 403 and logged as `auth_refused` code `role_missing`. The relay
-authorises on client id and subject, never on audience alone, and a device answers only its owner: one
-check (`App::owned_device`) decides it for every route, so someone else's
-device looks exactly like one that does not exist.
+authorises on client id and subject, never on audience alone, and a device
+answers only its owner: one check (`App::owned_device`) decides it for every
+route, so someone else's device looks exactly like one that does not exist.
 
 ## The dashboard
 
