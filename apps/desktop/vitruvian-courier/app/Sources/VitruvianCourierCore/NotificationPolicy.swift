@@ -532,7 +532,8 @@ public enum NotificationPolicy {
         room: InboxRow,
         context: Context,
         preferences: NotificationPreferences? = nil,
-        accountKey: String? = nil
+        accountKey: String? = nil,
+        followedThread: Bool? = nil
     ) -> NotificationDecision {
         let noNotify = NotificationDecision(shouldNotify: false)
         guard !event.mine, event.sender != context.me else { return noNotify }
@@ -546,6 +547,12 @@ public enum NotificationPolicy {
         let isReaction = event.type == "m.reaction" && allowReaction && reactionKey != nil
         let isMessage = event.type == "m.room.message" || event.type == "m.sticker" || event.type == Timeline.pollStartType
         guard isMessage || isReaction else { return noNotify }
+        // A reply in a thread the person doesn't follow is quiet, unless it mentions them. `followedThread` is nil
+        // while follows aren't kept (every thread reply notifies), else whether this event's thread is followed.
+        if followedThread == false, Timeline.threadRoot(of: event) != nil,
+           !ThreadFollowing.mentionsMe(event, me: context.me) {
+            return noNotify
+        }
 
         let rawText = event.type == "m.room.message" ? (event.content["body"]?.stringValue ?? "") : ""
         let otpCode = rawText.isEmpty ? nil : OTPDetector.extractCode(from: rawText)

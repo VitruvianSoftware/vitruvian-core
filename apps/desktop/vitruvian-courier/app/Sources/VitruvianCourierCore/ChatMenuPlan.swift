@@ -32,6 +32,12 @@ public enum ChatMenuCommand: Equatable, Sendable {
     case beginSelecting
     case mergeChat
     case editChat(roomID: String)
+    /// Rename for Me… and Change Photo for Me…: the chat's name and photo on this Mac only. Reset puts both back.
+    case renameForMe(roomID: String)
+    case changePhotoForMe(roomID: String)
+    case resetNameAndPhoto(roomID: String)
+    /// Follow All Threads (`on`) or stop following them all, for the chat.
+    case followAllThreads(roomID: String, on: Bool)
     case leaveGroup(roomID: String)
     case deleteChat(roomID: String)
     case reportSpam(roomID: String)
@@ -110,6 +116,8 @@ public struct ChatMenuContext {
     public var canDeleteChats = true
     /// The app can leave a group from this menu.
     public var canLeaveGroups = false
+    /// Whether every thread of the chat is followed; nil while follows aren't kept, which leaves the item out.
+    public var followsAllThreads: (InboxRow) -> Bool? = { _ in nil }
 
     public init(rows: [InboxRow]) { self.rows = rows }
 }
@@ -269,6 +277,26 @@ public enum ChatMenuPlan {
             manage.append(ChatMenuItem(
                 "editChat", row.isDirect ? String(localized: "Edit Chat…") : String(localized: "Edit Group…"),
                 command: .editChat(roomID: row.roomID)))
+            // A name and photo of the person's own, kept on this Mac: the inbox, the header, search and notifications
+            // all show them.
+            if !row.roomID.hasPrefix("merge:"), row.mergeID.isEmpty {
+                let onlyHere = String(localized: "Only on this Mac. Nothing is sent to \(NetworkNames.displayName(of: row.network) ?? row.network).")
+                manage.append(ChatMenuItem("renameForMe", String(localized: "Rename for Me…"), help: onlyHere,
+                                           command: .renameForMe(roomID: row.roomID)))
+                manage.append(ChatMenuItem("changePhotoForMe", String(localized: "Change Photo for Me…"), help: onlyHere,
+                                           command: .changePhotoForMe(roomID: row.roomID)))
+                if !row.localName.isEmpty || !row.localAvatarPath.isEmpty {
+                    manage.append(ChatMenuItem("resetNameAndPhoto", String(localized: "Reset Name and Photo"),
+                                               command: .resetNameAndPhoto(roomID: row.roomID)))
+                }
+                if let following = context.followsAllThreads(row) {
+                    manage.append(ChatMenuItem(
+                        "followAllThreads",
+                        following ? String(localized: "Unfollow All Threads") : String(localized: "Follow All Threads"),
+                        help: String(localized: "Replies in followed threads notify you. On this Mac only."),
+                        command: .followAllThreads(roomID: row.roomID, on: !following)))
+                }
+            }
             let features = context.features(row)
             if context.canLeaveGroups, !row.isDirect, features?.canLeave == true {
                 manage.append(ChatMenuItem("leaveGroup", String(localized: "Leave Group…"),

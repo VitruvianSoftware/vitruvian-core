@@ -294,6 +294,9 @@ struct ThreadPaneHeader: View {
 
     var body: some View {
         PaneHeader(title: String(localized: "Thread"), subtitle: chatName, inToolbar: inToolbar) {
+            if let follows = ThreadFollowStore.installed, let roomID = thread.roomID, let rootID = thread.rootID {
+                ThreadFollowButton(follows: follows, roomID: roomID, rootID: rootID)
+            }
             if showsOpenInNewWindowButton, let roomID = thread.roomID, let rootID = thread.rootID {
                 Button {
                     if let onOpenInNewWindow {
@@ -315,5 +318,24 @@ struct ThreadPaneHeader: View {
                 .accessibilityLabel(String(localized: "Close thread"))
             }
         }
+    }
+}
+
+/// The thread pane's Follow Thread / Unfollow Thread: a bell, filled while the thread is followed. Following is kept on
+/// this Mac only: replies in a followed thread notify, and the chat lists the thread when it has new ones.
+struct ThreadFollowButton: View {
+    @ObservedObject var follows: ThreadFollowStore
+    let roomID: String
+    let rootID: String
+
+    var body: some View {
+        let following = follows.isFollowing(root: rootID, in: roomID)
+        Button {
+            if following { follows.unfollow(root: rootID, in: roomID) } else { follows.follow(root: rootID, in: roomID) }
+        } label: {
+            Image(systemName: following ? "bell.fill" : "bell")
+        }
+        .help(following ? String(localized: "Unfollow Thread") : String(localized: "Follow Thread"))
+        .accessibilityLabel(following ? String(localized: "Unfollow Thread") : String(localized: "Follow Thread"))
     }
 }

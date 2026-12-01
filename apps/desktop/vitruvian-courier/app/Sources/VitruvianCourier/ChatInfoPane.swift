@@ -69,6 +69,11 @@ public struct ChatInfoPane: View {
     public var notificationPreferences: NotificationPreferences? = nil
     /// The labels, for the Labels row; nil takes them from the environment (`chatInfoSpaces`).
     public var labelSpaces: SpacesModel? = nil
+    /// Rename for Me…, Change Photo for Me… and Reset Name and Photo: this Mac's own name and photo for the chat. Nil
+    /// leaves the item out of the pencil's menu.
+    public var onRenameForMe: (() -> Void)? = nil
+    public var onChangePhotoForMe: (() -> Void)? = nil
+    public var onResetNameAndPhoto: (() -> Void)? = nil
 
     @Environment(\.openWindow) private var openWindow
     @Environment(\.chatInfoSpaces) private var environmentSpaces
@@ -166,6 +171,17 @@ public struct ChatInfoPane: View {
         self.onRemind = onRemind
         self.onSearchInChat = onSearchInChat
         self.onClose = onClose
+    }
+
+    /// The pane with Rename for Me…, Change Photo for Me… and Reset Name and Photo in the pencil's menu: this Mac's own
+    /// name and photo for the chat. (Set here, not in the initializer, which is long enough already.)
+    public func localOverrideActions(rename: @escaping () -> Void, changePhoto: @escaping () -> Void,
+                                     reset: @escaping () -> Void) -> ChatInfoPane {
+        var copy = self
+        copy.onRenameForMe = rename
+        copy.onChangePhotoForMe = changePhoto
+        copy.onResetNameAndPhoto = reset
+        return copy
     }
 
     /// Formats a person's current local time (e.g. `"3:27 PM local time"`) from an IANA timezone identifier
@@ -288,6 +304,49 @@ public struct ChatInfoPane: View {
         return info.members.first { $0.userID != Timeline.meUserID } ?? info.members.first
     }
 
+    /// The pencil beside the chat's name. With this Mac's own name and photo on offer (the inbox's menu has them too),
+    /// it is a menu of Edit, Rename for Me…, Change Photo for Me…, Reset and Follow All Threads; otherwise it edits.
+    @ViewBuilder
+    private var editNameAndPhotoControl: some View {
+        let pencil = Image(systemName: "pencil").font(.caption).foregroundStyle(.secondary)
+        if onRenameForMe != nil || onChangePhotoForMe != nil {
+            Menu {
+                Button(info.isDirect ? String(localized: "Edit Chat…") : String(localized: "Edit Group…"),
+                       action: onEditTitleAndAvatar)
+                if let onRenameForMe {
+                    Button(String(localized: "Rename for Me…"), action: onRenameForMe)
+                }
+                if let onChangePhotoForMe {
+                    Button(String(localized: "Change Photo for Me…"), action: onChangePhotoForMe)
+                }
+                if let onResetNameAndPhoto, ChatInfoPresentation.hasLocalOverride(info) {
+                    Divider()
+                    Button(String(localized: "Reset Name and Photo"), action: onResetNameAndPhoto)
+                }
+                if let follows = ThreadFollowStore.installed {
+                    Divider()
+                    if follows.followsAll(in: info.roomID) {
+                        Button(String(localized: "Unfollow All Threads")) { follows.unfollowAll(in: info.roomID) }
+                    } else {
+                        Button(String(localized: "Follow All Threads")) { follows.followAll(in: info.roomID) }
+                    }
+                }
+            } label: {
+                pencil
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(String(localized: "Edit chat name or photo"))
+            .accessibilityLabel(String(localized: "Edit chat name or photo"))
+        } else {
+            Button(action: onEditTitleAndAvatar) { pencil }
+                .buttonStyle(.borderless)
+                .help(String(localized: "Edit chat name or avatar"))
+                .accessibilityLabel(String(localized: "Edit chat name or avatar"))
+        }
+    }
+
     private var identityHeader: some View {
         VStack(alignment: .center, spacing: 6) {
             avatarView
@@ -303,14 +362,17 @@ public struct ChatInfoPane: View {
                     .font(.headline)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                Button(action: onEditTitleAndAvatar) {
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.borderless)
-                .help(String(localized: "Edit chat name or avatar"))
-                .accessibilityLabel(String(localized: "Edit chat name or avatar"))
+                editNameAndPhotoControl
+            }
+
+            if let note = ChatInfoPresentation.localOverrideNote(info) {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .help(String(localized: "Only on this Mac. Nothing is sent to \(networkDisplayName)."))
+                    .chatInfoRowProbe("override:\(note)")
             }
 
             if let overrideLine = networkNameOverrideLine {
@@ -1819,7 +1881,7 @@ struct ChatInfoWindow: View {
         Group {
             if let info = effectiveInfo {
                 let row = resolvedInbox?.row(of: info.roomID) ?? conversation.chatRow(for: info.roomID) ?? loadedRow
-                ChatInfoPane(
+                let pane = ChatInfoPane(
                     info: info,
                     bookmarks: effectiveBookmarks,
                     isRefreshing: isRefreshing,
@@ -1920,6 +1982,12 @@ struct ChatInfoWindow: View {
                     inbox: resolvedInbox,
                     selfAvatarPath: conversation.ownAvatarPath(for: info)
                 )
+                pane.localOverrideActions(
+                    rename: { Task { await conversation.beginEditChat(info: info, roomID: info.roomID, scope: .justForMe) } },
+                    changePhoto: {
+                        Task { await conversation.beginEditChat(info: info, roomID: info.roomID, scope: .justForMe, choosingPhoto: true) }
+                    },
+                    reset: { Task { _ = await conversation.resetLocalOverride(roomID: info.roomID, network: info.network) } })
             } else {
                 ProgressView()
                     .frame(minWidth: 280, minHeight: 320)

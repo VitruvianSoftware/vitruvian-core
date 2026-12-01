@@ -177,6 +177,13 @@ public final class NotificationCoordinator {
     /// Chats with a read in flight, and those that changed again during it.
     private var inFlight: Set<String> = []
     private var readAgain: Set<String> = []
+    /// The events that made the next read of a chat, by chat: one of them may be a reply in a thread.
+    private var triggers: [String: Set<String>] = [:]
+    /// How many unread replies each thread had when its chat was last read, by chat and root: a thread is read again
+    /// only when that grew.
+    private var threadUnreadCounts: [String: Int] = [:]
+    /// At most this many threads are read in one pass of a chat.
+    static let maxThreadReadsPerPass = 5
     /// Where what was told about scheduled messages is kept.
     private let defaults: UserDefaults
     /// Tests: how many scheduled lists have been read and looked at, to wait for that instead of for a while.
@@ -308,7 +315,8 @@ public final class NotificationCoordinator {
 
     public func handle(_ change: Change) {
         switch change {
-        case let .event(roomID, _):
+        case let .event(roomID, eventID):
+            triggers[roomID, default: []].insert(eventID)
             examine(roomID: roomID)
         case let .read(roomID, _):
             cancelTimers(forRoomID: roomID)
@@ -359,7 +367,11 @@ public final class NotificationCoordinator {
         guard let client = appModel.client else { return }
         let page: EventsPage? = try? await client.call(
             "room.events", RoomEventsParams(roomID: roomID, limit: Self.pageSize))
-        guard let page, client === appModel.client else { return }
+        guard var page, client === appModel.client else { return }
+        // The chat's own page leaves out a reply that stays in its thread, so those are read from their threads.
+        let triggered = triggers.removeValue(forKey: roomID) ?? []
+        page.events = Self.newestFirst(page.events + (await threadReplies(in: roomID, triggers: triggered, client: client)))
+        guard client === appModel.client else { return }
         // The row is the inbox's when it has the chat. The engine's own row is read besides, for the position the
         // network last said I had read up to (`networkRead`) as it is now: a message at or before it was read elsewhere
         // (on the phone, or in a batch of history that came in already read) and is not news. A read made on this Mac
@@ -367,7 +379,57 @@ public final class NotificationCoordinator {
         let fresh = await lookUp(roomID, with: client)
         guard client === appModel.client else { return }
         guard let chat = row(roomID) ?? fresh else { return }
+        // A thread nothing is known about may be one the person started or wrote in before follows were kept: that is
+        // found out before deciding, so its first reply notifies as every later one does.
+        if let follows = ThreadFollowStore.installed {
+            await follows.settle(threadsOf: page.events, client: client)
+            guard client === appModel.client else { return }
+        }
         announce(page.events, in: chat, networkRead: fresh?.networkRead)
+    }
+
+    /// The newest replies of the chat's threads that have new ones, read from `thread.unread` and then each thread on
+    /// its own (`room.events` with `thread`): what the chat's page doesn't carry. A thread is read only when its count
+    /// of unread replies grew since the chat was last read, or when its oldest unread reply is one of the events that
+    /// made this read (a thread seen for the first time is otherwise a baseline, not news: the chat's old unread
+    /// threads must not each cost a read). At most `maxThreadReadsPerPass` are read, the triggering ones first and then
+    /// the most recently started. Only replies that stay in their thread are taken: one also sent to the channel is on
+    /// the chat's page already, and the same event is announced once.
+    private func threadReplies(in roomID: String, triggers: Set<String>, client: EngineClient) async -> [Event] {
+        guard !roomID.hasPrefix("merge:"),
+              let unread: UnreadThreadsResult = try? await client.call("thread.unread", RoomParams(roomID: roomID))
+        else { return [] }
+        var triggeredThreads: [UnreadThread] = []
+        var risen: [UnreadThread] = []
+        var listed = Set<String>()
+        for thread in unread.threads {
+            let key = roomID + "\t" + thread.rootID
+            listed.insert(key)
+            let before = threadUnreadCounts[key]
+            threadUnreadCounts[key] = thread.unread
+            if triggers.contains(thread.firstUnreadID) {
+                triggeredThreads.append(thread)
+            } else if let before, thread.unread > before {
+                risen.append(thread)
+            }
+        }
+        // A thread no longer listed was read: its next reply is a first sight again.
+        for key in threadUnreadCounts.keys where key.hasPrefix(roomID + "\t") && !listed.contains(key) {
+            threadUnreadCounts[key] = nil
+        }
+        var replies: [Event] = []
+        for thread in (triggeredThreads + risen.reversed()).prefix(Self.maxThreadReadsPerPass) {
+            let page: EventsPage? = try? await client.call(
+                "room.events", RoomEventsParams(roomID: roomID, thread: thread.rootID, limit: Self.pageSize))
+            replies += (page?.events ?? []).filter { Timeline.threadRoot(of: $0) != nil }
+        }
+        return replies
+    }
+
+    /// `events` newest first, each once.
+    private static func newestFirst(_ events: [Event]) -> [Event] {
+        var seen = Set<String>()
+        return events.filter { seen.insert($0.eventID).inserted }.sorted { ($0.ts, $0.seq) > ($1.ts, $1.seq) }
     }
 
     /// The chat's row, wherever it is (archived, hidden, in another space). Nil when the engine doesn't have it.
@@ -578,12 +640,16 @@ public final class NotificationCoordinator {
             // schedule the policy knows (notifications off, account off, mute, Low Priority, the chat in front...)
             // holds for the banner too. A ringing call isn't a message to read, so the network's read position doesn't
             // decide it.
+            let followedThread = ThreadFollowStore.installed.flatMap { store in
+                Timeline.threadRoot(of: event).map { store.isFollowing(root: $0, in: event.roomID) }
+            }
             let decision = NotificationPolicy.evaluate(
                 event: event,
                 room: room,
                 context: context,
                 preferences: notifPrefs,
-                accountKey: accountKey
+                accountKey: accountKey,
+                followedThread: followedThread
             )
             incomingCalls?.observe(event, in: room, me: context.me, notifies: decision.shouldNotify)
             if let networkRead, Timeline.isIncomingMessage(event),
@@ -644,6 +710,10 @@ public final class NotificationCoordinator {
             }
         } else {
             guard !NotificationPolicy.isMuted(room), !room.lowPriority, !room.hidden else { return }
+            // A reply in a thread that isn't followed is as quiet as its notification.
+            if let follows = ThreadFollowStore.installed, let root = Timeline.threadRoot(of: event),
+               !follows.delivers(root: root, in: event.roomID,
+                                 mentionsMe: ThreadFollowing.mentionsMe(event, me: context.me)) { return }
             let allowRequests = preferences.requestNotificationsEnabled && context.requestNotifications
             guard !room.request || allowRequests else { return }
             if room.isDirect {
@@ -859,6 +929,8 @@ public final class NotificationCoordinator {
                 let sent: Sent = try await client.call("message.send",
                                                        SendParams(roomID: roomID, text: text, threadRoot: threadRootID),
                                                        timeout: replyTimeout)
+                // Writing in a thread follows it, as it does from the thread pane.
+                await ThreadFollowStore.noteSent(inThread: threadRootID, in: roomID)
                 // A reply that went reads the chat, as one typed in it does (in Incognito too: "until I reply"), and
                 // its notifications come down. message.send also answers for a send the network refused (failed),
                 // and at once for one that waits: neither reads anything, and each says so. A failed one is in the

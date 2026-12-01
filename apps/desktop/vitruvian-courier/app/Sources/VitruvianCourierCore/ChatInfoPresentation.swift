@@ -72,6 +72,19 @@ extension RoomLink {
 
 /// Pure, testable presentation helpers for `ChatInfoPane`.
 public enum ChatInfoPresentation {
+    /// Under the chat's name when the person gave it a name of their own: "Renamed to Mum for you". Nil when they
+    /// haven't, or when the name they gave is the one the network uses. The name and photo are kept on this Mac only.
+    public static func localOverrideNote(_ info: RoomInfoResult) -> String? {
+        let local = info.localName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !local.isEmpty, local != info.remoteName else { return nil }
+        return String(localized: "Renamed to \(local) for you")
+    }
+
+    /// The chat has a name or a photo of the person's own, which Reset Name and Photo takes away.
+    public static func hasLocalOverride(_ info: RoomInfoResult) -> Bool {
+        localOverrideNote(info) != nil || !info.localAvatarURI.isEmpty
+    }
+
     /// Attribution badge info overlaid on a Shared Media tile when the sender is known.
     public struct MediaSender: Equatable, Sendable {
         public let name: String

@@ -47,6 +47,7 @@ public final class EngineMessageSender: MessageSending {
         let params = Self.sendParams(roomID: roomID, rich: rich, replyTo: replyTo, threadRoot: threadRoot,
                                      holdMillis: holdMillis)
         let sent: Sent = try await client().call("message.send", params)
+        await ThreadFollowStore.noteSent(inThread: threadRoot, in: roomID)
         return sent.eventID
     }
 
@@ -56,6 +57,7 @@ public final class EngineMessageSender: MessageSending {
         let params = Self.sendParams(roomID: roomID, rich: rich, replyTo: replyTo, threadRoot: threadRoot,
                                      holdMillis: holdMillis, disableLinkPreview: disableLinkPreview)
         let sent: Sent = try await client().call("message.send", params)
+        await ThreadFollowStore.noteSent(inThread: threadRoot, in: roomID)
         return sent.eventID
     }
 
@@ -77,6 +79,7 @@ public final class EngineMessageSender: MessageSending {
         let params = SendFileParams(roomID: roomID, path: url.path, replyTo: replyTo, threadRoot: threadRoot,
                                     holdMS: holdMillis > 0 ? holdMillis : nil)
         let sent: Sent = try await client().call("message.sendFile", params, timeout: Self.fileTimeout(forBytes: size))
+        await ThreadFollowStore.noteSent(inThread: threadRoot, in: roomID)
         return sent.eventID
     }
 

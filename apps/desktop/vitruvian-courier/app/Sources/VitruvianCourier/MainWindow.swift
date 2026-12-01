@@ -387,6 +387,11 @@ struct MainWindow: View {
                                              thread: conversation.thread, focus: focus, appModel: model,
                                              appearance: appearance)
                                 .environment(\.chatInfoSpaces, spaces)
+                        } else if inbox.isRestoringLastChat {
+                            // The chat from the last session is being found: the loading state, not "no chat open".
+                            ProgressView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .courierEmptyChatToolbar(isConnected: model.engineState == .connected)
                         } else {
                             NoChatSelected(
                                 appearance: appearance,

@@ -103,7 +103,7 @@ struct ConversationView: View {
                     .id(threadPaneSession)
             }
             if conversation.isShowingChatInfo, let info = conversation.chatInfo {
-                ChatInfoPane(
+                let infoPane = ChatInfoPane(
                     info: info,
                     bookmarks: conversation.chatInfoBookmarks,
                     isRefreshing: conversation.isRefreshingChatInfo,
@@ -209,6 +209,11 @@ struct ConversationView: View {
                     headerInToolbar: drawsLiquidGlass,
                     selfAvatarPath: conversation.ownAvatarPath(for: info)
                 )
+                infoPane
+                .localOverrideActions(
+                    rename: { Task { await conversation.beginEditChat(info: info, scope: .justForMe) } },
+                    changePhoto: { Task { await conversation.beginEditChat(info: info, scope: .justForMe, choosingPhoto: true) } },
+                    reset: { Task { _ = await conversation.resetLocalOverride(roomID: info.roomID, network: info.network) } })
                 .courierSidePaneEntrance(
                     plays: !isFirstPass && SidePaneMotion.playsEntrance(alreadyPlayedThisOpen: chatInfoEntrancePlayed)
                 ) {
@@ -1392,8 +1397,8 @@ private struct ConversationComposerContainer: View {
             mergedChat: conversation.mergedChat,
             activeReplyRoomID: conversation.activeReplyRoomID,
             activeReplyNetwork: conversation.activeReplyNetwork,
-            activeReplyAccountName: conversation.activeReplyRoomID.flatMap { inbox.row(of: $0)?.loginName }
-                ?? conversation.headerRow?.loginName ?? "",
+            activeReplyAccountName: conversation.activeReplyRoomID.flatMap { inbox.row(of: $0).flatMap(inbox.accountTag(for:)) }
+                ?? conversation.headerRow.flatMap(inbox.accountTag(for:)) ?? "",
             onCycleReplyNetwork: conversation.cycleMergedReplyNetwork,
             placeholder: placeholder,
             menus: ComposerMenus(

@@ -1180,6 +1180,36 @@ func TestAccountsSayStarting(t *testing.T) {
 		`{"state_event":"CONNECTED","remote_id":%q,"remote_name":"Me","timestamp":%d}`, login.ID, time.Now().Unix(),
 	))))
 	require.Equal(t, []wireAccount{{Network: "fake", State: "CONNECTED", RemoteName: "Me"}}, accounts())
+
+	// A phone's SIM numbers, as Google Messages puts them in its bridge state, are the account's own numbers: once, and
+	// never a blank one. Without them the list is empty, not null.
+	ownNumbers := func() []string {
+		var res struct {
+			Accounts []struct {
+				Logins []struct {
+					OwnNumbers []string `json:"own_numbers"`
+				} `json:"logins"`
+			} `json:"accounts"`
+		}
+		c.ok("accounts.list", nil, &res)
+		require.Len(t, res.Accounts[0].Logins, 1)
+		return res.Accounts[0].Logins[0].OwnNumbers
+	}
+	require.Equal(t, []string{}, ownNumbers())
+	require.NoError(t, s.SetLoginState(ctx, "fake", string(login.ID), json.RawMessage(fmt.Sprintf(
+		`{"state_event":"CONNECTED","remote_id":%q,"remote_name":"me@example.com","timestamp":%d,`+
+			`"info":{"sims":[{"phone_number":"(555) 010-0199"},{"phone_number":" "},{"phone_number":"(555) 010-0199"}]}}`,
+		login.ID, time.Now().Unix(),
+	))))
+	require.Equal(t, []string{"(555) 010-0199"}, ownNumbers(), "a national number is passed through as the bridge wrote it")
+
+	// Several SIMs: each, in the phone's order, none rewritten.
+	require.NoError(t, s.SetLoginState(ctx, "fake", string(login.ID), json.RawMessage(fmt.Sprintf(
+		`{"state_event":"CONNECTED","remote_id":%q,"timestamp":%d,`+
+			`"info":{"sims":[{"phone_number":"+44 20 7946 0958"},{"phone_number":"(555) 010-0199"}]}}`,
+		login.ID, time.Now().Unix(),
+	))))
+	require.Equal(t, []string{"+44 20 7946 0958", "(555) 010-0199"}, ownNumbers())
 }
 
 // The bridge's own state (login ID "") is the account's only while no login has spoken since it: it is UNCONFIGURED

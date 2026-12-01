@@ -38,6 +38,8 @@ public struct MessageMenuItem: Equatable, Sendable, Identifiable {
         case action(MessageAction)
         /// Show Replies, on a thread's root: opens the thread pane.
         case showReplies
+        /// Follow Thread (`follow`) or Unfollow Thread, on a thread's root. Kept on this Mac only.
+        case followThread(follow: Bool)
         /// Copies a scrubbed JSON summary of the message's metadata to the clipboard.
         case copyMessageDetails
         /// Opens the Report a Problem sheet pre-filled with this message's room and event ID.
@@ -120,6 +122,7 @@ public enum MessageMenu {
                                 isReadingAloud: Bool = false,
                                 hasSummarizableLink: Bool = false,
                                 canEditPhoto: Bool = false,
+                                followsThread: Bool? = nil,
                                 flights: [FlightNumber] = []) -> [[MessageMenuItem]] {
         let offered = Set(available.actions)
         let greyed = Dictionary(available.unavailable.map { ($0.action, $0.reason) }, uniquingKeysWith: { a, _ in a })
@@ -141,6 +144,15 @@ public enum MessageMenu {
         if message.thread != nil, message.kind != .deleted, !message.isNote {
             replying.append(MessageMenuItem(command: .showReplies, title: String(localized: "Show Replies"),
                                             key: .commandDown, isEnabled: true, help: nil))
+            // `followsThread` is nil while follows aren't kept: then there is nothing to offer.
+            if let followsThread {
+                replying.append(MessageMenuItem(
+                    command: .followThread(follow: !followsThread),
+                    title: followsThread ? String(localized: "Unfollow Thread") : String(localized: "Follow Thread"),
+                    key: nil, isEnabled: true,
+                    help: followsThread ? String(localized: "Stops notifying you about new replies. On this Mac only.")
+                        : String(localized: "Notifies you about new replies. On this Mac only.")))
+            }
         }
         replying += [item(.react), item(.edit)].compactMap { $0 }
 

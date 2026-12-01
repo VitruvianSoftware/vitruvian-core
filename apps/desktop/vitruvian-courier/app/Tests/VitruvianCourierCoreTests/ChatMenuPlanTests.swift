@@ -162,7 +162,8 @@ final class ChatMenuPlanTests: XCTestCase {
                 ["Archive", "Mute", "Mark as Unread", "Pin", "Search…", "Hide", "Move to Low Priority", "Label", "Remind Me",
                  "Snooze…", "Open in New Window", "Chat Theme…", "Copy"],
                 ["Begin Selecting"],
-                ["Merge with Another Chat…", "Edit Chat…", "Delete Chat…", "Report as Spam…"],
+                ["Merge with Another Chat…", "Edit Chat…", "Rename for Me…", "Change Photo for Me…", "Delete Chat…",
+                 "Report as Spam…"],
             ]
         )
         XCTAssertEqual(sections[0].first?.key, ChatMenuKey("e"))

@@ -19,6 +19,9 @@ struct AccountsSettingsPane: View {
     var onOpenAutoArchive: ((String) -> Void)? = nil
     var highlightedSettingID: String? = nil
     @Environment(\.openWindow) private var openWindow
+    /// The names the person gave their accounts: Edit Account Nickname… sets them, and the pane shows them.
+    @ObservedObject private var nicknames = AccountNicknameStore.shared
+    @State private var nicknameEdit: NicknameEdit?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -32,6 +35,16 @@ struct AccountsSettingsPane: View {
             if model.bridges.isEmpty {
                 await model.refresh()
             }
+        }
+        .sheet(item: $nicknameEdit) { edit in
+            AccountNicknameSheet(
+                edit: edit,
+                onSave: { text in
+                    nicknames.setNickname(text, network: edit.network, accountID: edit.accountID)
+                    nicknameEdit = nil
+                },
+                onCancel: { nicknameEdit = nil }
+            )
         }
         .sheet(
             isPresented: Binding(
@@ -64,7 +77,21 @@ struct AccountsSettingsPane: View {
         let remoteName: String
         let state: AccountState
         let error: String
+        /// The nickname the person gave the account, if any.
+        var nickname: String? = nil
         var id: String { key }
+        /// What names the account in this pane: its nickname, else what the network calls it.
+        var label: String { nickname ?? PhoneNumberFormat.display(remoteName) }
+    }
+
+    /// What Edit Account Nickname… is editing.
+    struct NicknameEdit: Identifiable {
+        let network: String
+        let accountID: String
+        let displayName: String
+        let remoteName: String
+        let current: String
+        var id: String { network + "\t" + accountID }
     }
 
     private var entries: [AccountEntry] {
@@ -81,7 +108,8 @@ struct AccountsSettingsPane: View {
                             accountID: login.accountID,
                             remoteName: login.remoteName.isEmpty ? login.accountID : login.remoteName,
                             state: login.state,
-                            error: login.error
+                            error: login.error,
+                            nickname: nicknames.nickname(network: br.network, accountID: login.accountID)
                         )
                     )
                 }
@@ -151,7 +179,7 @@ struct AccountsSettingsPane: View {
                                             .foregroundStyle(Color.primary)
                                             .lineLimit(1)
                                             .truncationMode(.tail)
-                                        Text(PhoneNumberFormat.display(entry.remoteName))
+                                        Text(entry.label)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
@@ -312,9 +340,14 @@ struct AccountsSettingsPane: View {
                             .foregroundStyle(statusColor(entry.state))
                             .clipShape(Capsule())
                     }
-                    Text(PhoneNumberFormat.display(entry.remoteName))
+                    Text(entry.label)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if entry.nickname != nil {
+                        Text(PhoneNumberFormat.display(entry.remoteName))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
                     if !entry.error.isEmpty {
                         Text(entry.error)
                             .font(.caption)
@@ -322,6 +355,14 @@ struct AccountsSettingsPane: View {
                     }
                 }
                 Spacer()
+                Button(String(localized: "Edit Account Nickname…")) {
+                    nicknameEdit = NicknameEdit(network: entry.network, accountID: entry.accountID,
+                                                displayName: entry.displayName, remoteName: entry.remoteName,
+                                                current: entry.nickname ?? "")
+                }
+                .fixedSize()
+                .disabled(model.isLocked)
+                .help(String(localized: "Give this account a name of your own. It is kept on this Mac only."))
                 if entry.state == .loggedOut || entry.state == .badCredentials || entry.state == .unknownError {
                     Button(String(localized: "Reconnect…")) {
                         onReconnect(entry.network, entry.accountID)
@@ -340,7 +381,7 @@ struct AccountsSettingsPane: View {
             model.requestRemoveAccount(
                 network: entry.network,
                 accountID: entry.accountID,
-                remoteName: entry.remoteName,
+                remoteName: entry.nickname ?? entry.remoteName,
                 displayName: entry.displayName
             )
         } label: {
@@ -748,5 +789,49 @@ struct RemoveAccountConfirmationSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+    }
+}
+
+
+/// Edit Account Nickname…: a name of the person's own for an account ("Work", "Mum's phone"), shown wherever the app
+/// names the account. Kept on this Mac only. An empty name takes the nickname away.
+private struct AccountNicknameSheet: View {
+    let edit: AccountsSettingsPane.NicknameEdit
+    let onSave: (String) -> Void
+    let onCancel: () -> Void
+    @State private var text: String
+
+    init(edit: AccountsSettingsPane.NicknameEdit, onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        self.edit = edit
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _text = State(initialValue: edit.current)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(String(localized: "Account Nickname"))
+                .font(.headline)
+            Text(String(localized: "Replaces \(PhoneNumberFormat.display(edit.remoteName)) wherever this \(edit.displayName) account is named. Only on this Mac."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField(String(localized: "Nickname"), text: $text)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { onSave(text) }
+            HStack {
+                if !edit.current.isEmpty {
+                    Button(String(localized: "Remove Nickname")) { onSave("") }
+                }
+                Spacer()
+                Button(String(localized: "Cancel"), role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(String(localized: "Save")) { onSave(text) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
     }
 }

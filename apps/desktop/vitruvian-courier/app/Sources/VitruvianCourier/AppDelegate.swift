@@ -159,6 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tags: ["app": "vitruvian-courier", "platform": "macos"]
         )
 #endif
+        // Which threads the person follows, kept on this Mac. Installed before any model that reads it.
+        ThreadFollowStore.install(ThreadFollowStore())
         let environment = ProcessInfo.processInfo.environment
         let enginePath = EngineLocation.enginePath(environment: environment)
         let supervisor = EngineSupervisor(
@@ -173,7 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The person's plan, one for every model that asks (part 4.7 brings plans; until then, everything).
         let entitlement: any EntitlementProvider = AlwaysEntitled()
         let inbox = InboxModel(appModel: model, hasTelegramCredentials: { telegram.hasCredentials },
-                              preferences: InboxPreferences(), entitlement: entitlement, lifecycle: lifecycle)
+                              preferences: InboxPreferences(), entitlement: entitlement,
+                              lastOpenChat: LastOpenChatStore(), lifecycle: lifecycle)
         self.inbox = inbox
         let attention = Attention(source: SystemPresence())
         self.attention = attention

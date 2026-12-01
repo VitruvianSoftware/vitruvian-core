@@ -70,6 +70,23 @@ final class ChatInfoLayoutTests: XCTestCase {
         XCTAssertTrue(slack.rows.contains("encryption:Not end-to-end encrypted on Slack"), "\(slack.rows)")
     }
 
+    /// A chat the person renamed says so under its name, and that it is only for them.
+    func testARenamedChatSaysRenamedToXForYou() throws {
+        var info = Fixture.directChatInfo()
+        info.remoteName = "Alice Example"
+        info.localName = "Mum"
+        info.name = "Mum"
+        let probes = Probes()
+        try render("chat-info-renamed", info: info, width: 300, probes: probes)
+        XCTAssertTrue(probes.rows.contains("override:Renamed to Mum for you"), "\(probes.rows)")
+
+        info.localName = ""
+        info.name = info.remoteName
+        let plain = Probes()
+        try render("chat-info-not-renamed", info: info, width: 300, probes: plain)
+        XCTAssertFalse(plain.rows.contains { $0.hasPrefix("override:") }, "\(plain.rows)")
+    }
+
     func testAChatWithNothingSharedOrBookmarkedSaysWhereTheyWillAppear() throws {
         var info = Fixture.directChatInfo()
         info.sharedMedia = []
