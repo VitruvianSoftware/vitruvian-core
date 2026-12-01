@@ -59,13 +59,37 @@ kt_jvm_test(
     ],
 )
 
+kt_jvm_test(
+    name = "wand_header_test",
+    size = "small",
+    srcs = ["src/test/kotlin/com/vitruviansoftware/wand/core/WandHeaderTest.kt"],
+    test_class = "com.vitruviansoftware.wand.core.WandHeaderTest",
+    deps = [
+        ":core",
+        "@maven//:junit_junit",
+    ],
+)
+
+# Fails if WandScreens.kt puts two buttons side by side in a plain Row: one-line
+# labels then truncate on a phone ("SCAN & PA…"). See the test for why it reads source.
+kt_jvm_test(
+    name = "button_rows_wrap_test",
+    size = "small",
+    srcs = ["src/test/kotlin/com/vitruviansoftware/wand/ui/ButtonRowsWrapTest.kt"],
+    data = ["src/main/kotlin/com/vitruviansoftware/wand/ui/WandScreens.kt"],
+    test_class = "com.vitruviansoftware.wand.ui.ButtonRowsWrapTest",
+    deps = ["@maven//:junit_junit"],
+)
+
 test_suite(
     name = "core_test",
     tests = [
         ":actions_test",
+        ":button_rows_wrap_test",
         ":gesture_planner_test",
         ":native_engine_test",
         ":stroke_coordinator_test",
+        ":wand_header_test",
         ":wand_sentry_test",
     ],
 )
