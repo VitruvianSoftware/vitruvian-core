@@ -365,7 +365,8 @@ public enum VitruvianSpeakerCommandLine {
         // Read at once for --say and --announce only: their limit grows
         // with this Mac's speech, using the settings of whichever
         // Vitruvian Speaker is in use.
-        let limit = timeLimit(for: command, settings: { parts.inUseSettings() ?? engine.config.config })
+        let limit = timeLimit(for: command, settings: { parts.inUseSettings() ?? engine.config.config },
+                              aiVoices: AIVoiceStore(profile: engine.profile))
         /// Runs `body` under the command's own time limit.
         func headless(_ body: @escaping @Sendable () async -> CLIOutput) -> Action {
             guard let limit else { preconditionFailure("\(command) runs later but has no time limit") }
@@ -538,16 +539,17 @@ public enum VitruvianSpeakerCommandLine {
     /// `command`'s time limit; nil for the commands that print at once.
     /// `settings` is asked for only by `--say` and `--announce`, whose limit
     /// grows with this Mac's speech; every other command reads none.
-    public static func timeLimit(for command: Command, settings: () -> SpeakerConfig) -> TimeLimit? {
+    public static func timeLimit(for command: Command, settings: () -> SpeakerConfig,
+                                 aiVoices: AIVoiceStore = .empty) -> TimeLimit? {
         let timedOut = CLIOutput.failure("timed out")
         switch command {
         case .announce(let text, _, _):
             return TimeLimit(
-                seconds: announceTimeout(text, config: settings(), restyle: true),
+                seconds: announceTimeout(text, config: settings(), restyle: true, aiVoices: aiVoices),
                 timedOut: timedOut, extendsForSpeechQueue: true)
         case .say(let text, _):
             return TimeLimit(
-                seconds: announceTimeout(text, config: settings()),
+                seconds: announceTimeout(text, config: settings(), aiVoices: aiVoices),
                 timedOut: timedOut, extendsForSpeechQueue: true)
         case .stopHook:
             // Each agent enforces its own hook timeout (10 s as installed);
@@ -765,7 +767,8 @@ public enum VitruvianSpeakerCommandLine {
     /// `restyle` is `--announce`'s rewording, which can take both models'
     /// time limits; the reworded text is never longer than the speech
     /// length allows, so the rest still holds.
-    static func announceTimeout(_ text: String, config: SpeakerConfig, restyle: Bool = false) -> TimeInterval {
+    static func announceTimeout(_ text: String, config: SpeakerConfig, restyle: Bool = false,
+                                aiVoices: AIVoiceStore = .empty) -> TimeInterval {
         var timeout: TimeInterval = 20
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         if restyle && AnnouncementStylist.rewrites(config) {
@@ -781,8 +784,12 @@ public enum VitruvianSpeakerCommandLine {
             }
             // The AI voice: a short wait for a server starting from the disk,
             // its speech, and the Mac voice after it should it fail late.
+            // The AI voice's own limit is sized from how fast that voice speaks
+            // (a slow one gets longer), so this takes the larger of the two.
             if config.effectiveSpeakLocal && config.effectiveLocalEngine == .ai {
-                timeout += AIVoiceSpeaker.coldStartWait + LocalSpeaker.timeLimit(for: spoken)
+                let speed = AIVoiceSpeed.wordsPerSecond(voiceID: config.effectiveAIVoice, store: aiVoices)
+                timeout += AIVoiceSpeaker.coldStartWait
+                    + max(LocalSpeaker.timeLimit(for: spoken), AIVoiceSpeed.timeLimit(for: spoken, wordsPerSecond: speed))
             }
         } else if config.effectiveSpeakHome && config.effectiveHomeCastVoice && config.effectiveLocalEngine == .gemini {
             timeout += GeminiSpeaker.synthesisTimeout

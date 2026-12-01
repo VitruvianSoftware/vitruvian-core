@@ -264,6 +264,7 @@ public enum AIVoiceError: LocalizedError, Equatable {
     case interrupted(String)
     case timedOut
     case clipTooShort(Double)
+    case clipTooLong(Double)
     case clipUnreadable(String)
     case emptyTranscript
     case emptyName
@@ -284,6 +285,9 @@ public enum AIVoiceError: LocalizedError, Equatable {
         case .clipTooShort(let seconds):
             return String(format: "The clip is %.1f seconds long; it needs at least %.0f seconds of speech.",
                           seconds, AIVoiceClip.minimumSeconds)
+        case .clipTooLong(let seconds):
+            return String(format: "The clip is %.1f seconds long; it can be at most %.0f seconds. Give a clip of up to %.0f seconds and the exact words spoken in it: the voice is copied from the clip and its transcript together, so they must match.",
+                          seconds, AIVoiceClip.maximumSeconds, AIVoiceClip.maximumSeconds)
         case .clipUnreadable(let why): return "The audio file could not be read: \(why)"
         case .emptyTranscript: return "The transcript is empty; give the exact words spoken in the clip."
         case .emptyName: return "Give the voice a name."

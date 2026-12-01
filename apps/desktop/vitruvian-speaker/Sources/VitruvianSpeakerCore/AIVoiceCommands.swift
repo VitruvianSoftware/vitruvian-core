@@ -142,7 +142,7 @@ public enum AIVoiceCommands {
         }
     }
 
-    /// `--ai-voice-clone`: the clip, converted and trimmed, saved with its
+    /// `--ai-voice-clone`: the clip, converted (a clip over 20 s is refused, not cut), saved with its
     /// transcript. Needs no server.
     public static func clone(name: String, file: String, transcript: String, store: AIVoiceStore,
                              now: Date = Date()) -> CLIOutput {

@@ -58,26 +58,35 @@ public enum AIVoiceSpeed {
 
     /// The speed `choice` speaks at, in words a second, as measured; nil when
     /// it cannot be told. A stock voice has a measured speed. A saved voice
-    /// speaks at about the speed of its reference clip: its transcript's
-    /// words over the clip's length (`reference.wav`, read here, so voices
-    /// saved before this existed have one too).
+    /// has the speed worked out when it was saved, from the audio and
+    /// transcript that were saved. One saved before that was recorded has its
+    /// `reference.wav` measured instead, unless the clip is as long as a clip
+    /// can be: older versions cut longer clips to that length and kept the
+    /// whole transcript, so the two do not match and the speed would be far
+    /// too high.
     public static func measuredWordsPerSecond(of choice: AIVoiceChoice, store: AIVoiceStore) -> Double? {
         switch choice {
         case .stock(let stock):
             return stockWordsPerSecond[stock.id]
         case .saved(let entry):
+            if let stored = entry.wordsPerSecond, stored.isFinite, stored > 0 { return stored }
             let clip = (try? Data(contentsOf: store.referenceURL(entry.id))).flatMap(AIVoiceClip.duration(ofWAV:))
+            if let clip, clip >= AIVoiceClip.maximumSeconds - possiblyCutSeconds { return nil }
             return clipWordsPerSecond(transcript: entry.transcript, clipSeconds: clip)
         case .missing:
             return nil
         }
     }
 
+    /// A clip this close to the longest a clip can be may have been cut to it.
+    static let possiblyCutSeconds = 0.05
+
     /// `transcript`'s words over `clipSeconds`; nil for no transcript, or a
-    /// clip that is missing, unreadable or shorter than a reference clip may
-    /// be (`AIVoiceClip.minimumSeconds`).
+    /// clip that is missing, unreadable, or shorter or longer than a
+    /// reference clip may be (`AIVoiceClip.minimumSeconds` to `maximumSeconds`).
     public static func clipWordsPerSecond(transcript: String, clipSeconds: Double?) -> Double? {
-        guard let clipSeconds, clipSeconds.isFinite, clipSeconds >= AIVoiceClip.minimumSeconds else { return nil }
+        guard let clipSeconds, clipSeconds.isFinite,
+              clipSeconds >= AIVoiceClip.minimumSeconds, clipSeconds <= AIVoiceClip.maximumSeconds else { return nil }
         let words = AnnouncementTiming.spokenWords(in: transcript)
         guard words > 0 else { return nil }
         return Double(words) / clipSeconds
@@ -92,6 +101,11 @@ public enum AIVoiceSpeed {
 
     public static func wordsPerSecond(for choice: AIVoiceChoice, store: AIVoiceStore) -> Double {
         wordsPerSecond(measured: measuredWordsPerSecond(of: choice, store: store))
+    }
+
+    /// The same for the voice `id` (an `ai_voice` setting), looked up in `store`.
+    public static func wordsPerSecond(voiceID id: String, store: AIVoiceStore) -> Double {
+        wordsPerSecond(for: AIVoiceChoice.resolve(id, saved: store.list()), store: store)
     }
 
     /// Seconds `text` takes at `wordsPerSecond`, at least one.

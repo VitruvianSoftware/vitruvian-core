@@ -117,4 +117,136 @@ private func words(_ count: Int) -> String { Array(repeating: "word", count: cou
         #expect(LocalSpeaker.estimatedSeconds(for: words(25)) == 10)
         #expect(LocalSpeaker.timeLimit(for: words(25)) == 45)
     }
+
+    // MARK: Voices saved before the speed was kept, and long clips
+
+    /// `voice.json` as an older version wrote it: without the speed.
+    private func withoutStoredSpeed(_ entry: AIVoiceEntry, in store: AIVoiceStore) throws -> AIVoiceEntry {
+        let url = store.folder(entry.id).appendingPathComponent(AIVoiceStore.metadataFileName)
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        #expect(json.removeValue(forKey: "wordsPerSecond") != nil, "it was stored")
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let old = try #require(store.entry(entry.id))
+        #expect(old.wordsPerSecond == nil)
+        return old
+    }
+
+    @Test func theSpeedIsStoredWhenTheVoiceIsSavedAndIsReadBack() throws {
+        let store = try scratchStore()
+        let saved = try store.save(name: "Tone", transcript: words(30), source: .recorded, wav: clip(seconds: 12))
+        #expect(saved.wordsPerSecond == 2.5)
+        #expect(store.entry(saved.id)?.wordsPerSecond == 2.5, "in voice.json")
+        // As long as a clip can be, it is not cut, so its speed is real.
+        let full = try store.save(name: "Full", transcript: words(80), source: .recorded, wav: clip(seconds: 20))
+        #expect(full.wordsPerSecond == 4.0)
+        // A clip that is not a reference clip has no speed to keep.
+        let tiny = try store.save(name: "Tiny", transcript: words(30), source: .recorded, wav: clip(seconds: 1))
+        #expect(tiny.wordsPerSecond == nil)
+        #expect(AIVoiceSpeed.clipWordsPerSecond(transcript: words(80), clipSeconds: 35) == nil, "a clip over 20 s has been cut")
+    }
+
+    @Test func theStoredSpeedIsUsedBeforeTheClipIsMeasured() throws {
+        let store = try scratchStore()
+        let saved = try store.save(name: "Tone", transcript: words(30), source: .recorded, wav: clip(seconds: 12))
+        let url = store.folder(saved.id).appendingPathComponent(AIVoiceStore.metadataFileName)
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        json["wordsPerSecond"] = 2.0
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let entry = try #require(store.entry(saved.id))
+        #expect(AIVoiceSpeed.measuredWordsPerSecond(of: .saved(entry), store: store) == 2.0)
+        // A stored value that is not a speed is ignored, and the clip measured.
+        var bad = entry
+        bad.wordsPerSecond = .nan
+        #expect(AIVoiceSpeed.measuredWordsPerSecond(of: .saved(bad), store: store) == 2.5)
+        bad.wordsPerSecond = -3
+        #expect(AIVoiceSpeed.measuredWordsPerSecond(of: .saved(bad), store: store) == 2.5)
+    }
+
+    @Test func aVoiceSavedBeforeHasItsClipMeasuredInstead() throws {
+        let store = try scratchStore()
+        let saved = try store.save(name: "Old", transcript: words(30), source: .recorded, wav: clip(seconds: 12))
+        let old = try withoutStoredSpeed(saved, in: store)
+        #expect(AIVoiceSpeed.measuredWordsPerSecond(of: .saved(old), store: store) == 2.5)
+        #expect(abs(AIVoiceSpeed.wordsPerSecond(for: .saved(old), store: store) - 2.5 * 0.85) < 1e-9)
+    }
+
+    /// Older versions cut a longer clip to 20 s and kept the whole transcript:
+    /// 35 s of speech, 80 words, a 20 s clip. Measured, that is 4.0 words a
+    /// second (3.4 after the safety) when the voice says 2.3, an estimate 1.5
+    /// times too short. A clip as long as a clip can be may be one of those,
+    /// so it is not trusted: the Mac voice's speed less the safety is used.
+    @Test func aVoiceSavedBeforeWhoseClipWasCutToTwentySecondsIsNotTrusted() throws {
+        let store = try scratchStore()
+        let saved = try store.save(name: "Cut", transcript: words(80), source: .recorded, wav: clip(seconds: 20))
+        let old = try withoutStoredSpeed(saved, in: store)
+        #expect(AIVoiceSpeed.measuredWordsPerSecond(of: .saved(old), store: store) == nil)
+        #expect(AIVoiceSpeed.wordsPerSecond(for: .saved(old), store: store) == LocalSpeaker.wordsPerSecond * 0.85)
+        // A clip just under that is believed.
+        let shorter = try store.save(name: "Just under", transcript: words(76), source: .recorded, wav: clip(seconds: 19.5))
+        let old2 = try withoutStoredSpeed(shorter, in: store)
+        #expect(abs((AIVoiceSpeed.measuredWordsPerSecond(of: .saved(old2), store: store) ?? 0) - 76 / 19.5) < 0.001)
+    }
+
+    // MARK: Malformed WAV headers
+
+    private func le32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+
+    /// RIFF, WAVE, then `chunks`.
+    private func riff(_ chunks: Data...) -> Data {
+        var d = Data("RIFF".utf8) + le32(0) + Data("WAVE".utf8)
+        for c in chunks { d += c }
+        return d
+    }
+    private func chunk(_ id: String, size: UInt32, body: Data) -> Data { Data(id.utf8) + le32(size) + body }
+    private func fmt(byteRate: UInt32) -> Data {
+        // format 1, 1 channel, 24 kHz, byte rate, block align 2, 16 bits
+        chunk("fmt ", size: 16, body: Data([1, 0, 1, 0]) + le32(24_000) + le32(byteRate) + Data([2, 0, 16, 0]))
+    }
+
+    /// A header that does not say what it should must be taken for no
+    /// clip, not crash the speaker: the speed path reads `reference.wav`
+    /// of every saved voice, and a file can be damaged or put there by hand.
+    @Test func malformedWAVHeadersFallBackSafely() throws {
+        let cases: [(String, Data)] = [
+            ("empty", Data()),
+            ("RIFF alone", Data("RIFF".utf8)),
+            ("RIFF header only", riff()),
+            ("not RIFF", Data(repeating: 0x41, count: 64)),
+            // The fmt chunk's id and size, and a body that ends before, or in the
+            // middle of, the byte rate (which begins 8 bytes in): reading it
+            // used to run past the end of the file.
+            ("fmt cut before its byte rate", riff(chunk("fmt ", size: 16, body: Data([1, 0, 1, 0])))),
+            ("fmt cut where its byte rate begins", riff(chunk("fmt ", size: 16, body: Data([1, 0, 1, 0]) + le32(24_000)))),
+            ("fmt cut inside its byte rate", riff(chunk("fmt ", size: 16, body: Data([1, 0, 1, 0]) + le32(24_000) + Data([0, 0, 1])))),
+            ("fmt cut after its size", Data("RIFF".utf8) + le32(0) + Data("WAVE".utf8) + Data("fmt ".utf8) + le32(16)),
+            ("fmt cut after its id", Data("RIFF".utf8) + le32(0) + Data("WAVE".utf8) + Data("fmt ".utf8)),
+            ("zero byte rate", riff(fmt(byteRate: 0), chunk("data", size: 480_000, body: Data(count: 480_000)))),
+            ("data before fmt", riff(chunk("data", size: 480_000, body: Data(count: 480_000)), fmt(byteRate: 48_000))),
+            ("no data chunk", riff(fmt(byteRate: 48_000))),
+            ("a chunk that claims 4 GB", riff(fmt(byteRate: 48_000), chunk("junk", size: 0xFFFF_FFFF, body: Data(count: 8)))),
+            ("data that claims 4 GB, with 1 s", riff(fmt(byteRate: 48_000), chunk("data", size: 0xFFFF_FFFF, body: Data(count: 48_000)))),
+            ("odd chunk sizes", riff(chunk("odd ", size: 3, body: Data(count: 3)), chunk("odd ", size: 1, body: Data(count: 1)))),
+        ]
+        for (label, wav) in cases {
+            let seconds = AIVoiceClip.duration(ofWAV: wav)
+            #expect(seconds == nil || seconds!.isFinite, "\(label)")
+            // As a saved voice's reference clip, through the whole speed path.
+            let store = try scratchStore()
+            let entry = try store.save(name: "Damaged", transcript: words(30), source: .recorded, wav: wav)
+            #expect(entry.wordsPerSecond == nil, "\(label): nothing to keep")
+            #expect(AIVoiceSpeed.measuredWordsPerSecond(of: .saved(entry), store: store) == nil, "\(label)")
+            #expect(AIVoiceSpeed.wordsPerSecond(for: .saved(entry), store: store) == LocalSpeaker.wordsPerSecond * 0.85, "\(label)")
+        }
+    }
+
+    /// Well-formed, so it counts: the same headers with enough audio.
+    @Test func theSameHeadersWithEnoughAudioAreRead() throws {
+        let wav = riff(fmt(byteRate: 48_000), chunk("data", size: 480_000, body: Data(count: 480_000)))
+        #expect(AIVoiceClip.duration(ofWAV: wav) == 10)
+        let streamed = riff(fmt(byteRate: 48_000), chunk("data", size: 0xFFFF_FFFF, body: Data(count: 480_000)))
+        #expect(AIVoiceClip.duration(ofWAV: streamed) == 10, "a streamed WAV counts what is there")
+        let store = try scratchStore()
+        let entry = try store.save(name: "Fine", transcript: words(25), source: .recorded, wav: wav)
+        #expect(entry.wordsPerSecond == 2.5)
+    }
 }
