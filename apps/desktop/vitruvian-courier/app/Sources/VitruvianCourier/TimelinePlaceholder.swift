@@ -12,6 +12,11 @@ import VitruvianCourierCore
 struct TimelinePlaceholder: View {
     /// Tests: stands in for the system's Reduce Motion setting.
     var reduceMotionOverride: Bool?
+    /// Tests: a longer wait and fade than the real ones, so a slow machine can't run past a step before it is looked
+    /// at. The shape (plain, then a fade, or at once under Reduce Motion) is what's tested; the real timings are
+    /// pinned in `TimelineLoadMotion`'s own tests.
+    var delay: Duration = TimelineLoadMotion.placeholderDelay
+    var fadeDuration: TimeInterval = TimelineLoadMotion.placeholderFadeDuration
 
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @State private var isShown = false
@@ -41,12 +46,12 @@ struct TimelinePlaceholder: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task {
-            try? await Task.sleep(for: TimelineLoadMotion.placeholderDelay)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             if reduceMotion {
                 isShown = true
             } else {
-                withAnimation(.easeOut(duration: TimelineLoadMotion.placeholderFadeDuration)) { isShown = true }
+                withAnimation(.easeOut(duration: fadeDuration)) { isShown = true }
             }
         }
     }

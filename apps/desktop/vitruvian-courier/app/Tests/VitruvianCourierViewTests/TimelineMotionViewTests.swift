@@ -538,24 +538,45 @@ final class TimelineMotionViewTests: XCTestCase {
         return peak
     }
 
-    /// Nothing for the first 120 ms; then the message-shaped bars fade in over 0.2 s, or just appear under Reduce Motion.
-    func testThePlaceholderIsPlainFor120msThenFadesInOrJustAppearsUnderReduceMotion() {
-        let normal = mount(TimelinePlaceholder(reduceMotionOverride: false))
+    /// Plain for the delay; then the message-shaped bars fade in, or just appear under Reduce Motion. The wait and the
+    /// fade are stretched (0.8 s, 4 s) so a slow CI runner can't run past a step before it is looked at: with the real
+    /// 120 ms wait, mounting the views alone took longer than that on a busy runner and the "plain" check failed.
+    func testThePlaceholderIsPlainForTheDelayThenFadesInOrJustAppearsUnderReduceMotion() {
+        let delay: TimeInterval = 0.8
+        let fade: TimeInterval = 4
+        let start = Date()
+        let normal = mount(TimelinePlaceholder(reduceMotionOverride: false, delay: .seconds(delay), fadeDuration: fade))
         defer { normal.window.orderOut(nil) }
-        let reduced = mount(TimelinePlaceholder(reduceMotionOverride: true))
+        let reduced = mount(TimelinePlaceholder(reduceMotionOverride: true, delay: .seconds(delay), fadeDuration: fade))
         defer { reduced.window.orderOut(nil) }
 
         pumpRunLoop(0.05)
-        XCTAssertEqual(peakAlpha(normal.host), 0, accuracy: 0.001, "plain at 50 ms")
-        XCTAssertEqual(peakAlpha(reduced.host), 0, accuracy: 0.001, "plain at 50 ms")
+        let plainNormal = peakAlpha(normal.host)
+        let plainReduced = peakAlpha(reduced.host)
+        // Only meaningful while the wait is still running; a runner stalled past it says nothing either way.
+        if Date().timeIntervalSince(start) < delay * 0.9 {
+            XCTAssertEqual(plainNormal, 0, accuracy: 0.001, "plain during the wait")
+            XCTAssertEqual(plainReduced, 0, accuracy: 0.001, "plain during the wait")
+        }
 
-        pumpRunLoop(0.12) // about 170 ms: the delay is over, the fade has begun
+        // Past the wait: Reduce Motion shows the bars in full at once; otherwise they are early in a 4 s fade.
+        let reducedAppeared = pumpUntil(timeout: 5) { self.peakAlpha(reduced.host) > 0.03 }
+        XCTAssertTrue(reducedAppeared, "Reduce Motion: the bars appear after the wait")
         let atReduced = peakAlpha(reduced.host)
-        XCTAssertGreaterThan(atReduced, 0.03, "Reduce Motion: there at once, in full")
         XCTAssertLessThan(peakAlpha(normal.host), atReduced - 0.005, "otherwise still fading in")
 
-        pumpRunLoop(0.4)
-        XCTAssertEqual(peakAlpha(normal.host), atReduced, accuracy: 0.01, "it ends at the same strength")
+        let normalArrived = pumpUntil(timeout: fade + 3) { abs(self.peakAlpha(normal.host) - atReduced) <= 0.01 }
+        XCTAssertTrue(normalArrived, "it ends at the same strength")
+    }
+
+    /// Runs the main run loop until `condition` holds or `timeout` passes; whether it held.
+    private func pumpUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            pumpRunLoop(0.05)
+        }
+        return condition()
     }
 
     /// The width of the jump button, measured as drawn, over the jump from a search result: it does not snap.
