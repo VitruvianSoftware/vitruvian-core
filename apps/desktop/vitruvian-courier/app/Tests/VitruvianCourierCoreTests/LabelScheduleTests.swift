@@ -145,4 +145,84 @@ final class LabelScheduleTests: XCTestCase {
         XCTAssertFalse(NotificationPolicy.mentionsMe(
             try JSONDecoder().decode(Event.self, from: JSONSerialization.data(withJSONObject: plain))))
     }
+
+    // MARK: - Who "me" is in a mention
+
+    private func account(_ network: String, logins: [(id: String, name: String)]) -> Account {
+        Account(network: network, displayName: network, flows: [], state: .connected,
+                logins: logins.map { Login(accountID: $0.id, remoteName: $0.name, state: .connected) })
+    }
+
+    private func room(_ network: String, loginName: String = "") -> InboxRow {
+        InboxRow(roomID: "!a", network: network, name: "Chat", avatarPath: "", isDirect: false, lastTS: 0, preview: "",
+                 previewKind: .text, previewMine: false, unread: 1, muted: false, loginName: loginName)
+    }
+
+    private func mention(_ userIDs: [String], room: Bool = false) throws -> Event {
+        var json = message("$m", ts: 1, text: "hi")
+        json["content"] = ["msgtype": "m.text", "body": "hi", "m.mentions": ["user_ids": userIDs, "room": room]]
+        return try JSONDecoder().decode(Event.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testAGoogleChatMentionOfMeIsRecognisedByTheAccountsOwnUserID() throws {
+        let accounts = [account("gchat", logins: [(id: "104829375610293847561", name: "me@example.com")])]
+        let ids = OwnMentionIDs.userIDs(for: room("gchat"), accounts: accounts)
+        XCTAssertEqual(ids, [Timeline.meUserID, "@gchat_104829375610293847561:courier.local"])
+        // What the Google Chat bridge writes for a mention of that person (engine/internal/gchat/sync.go).
+        XCTAssertTrue(NotificationPolicy.mentionsMe(try mention(["@gchat_104829375610293847561:courier.local"]), ownIDs: ids))
+        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@gchat_999:courier.local"]), ownIDs: ids),
+                       "someone else's mention")
+        XCTAssertTrue(NotificationPolicy.mentionsMe(try mention([], room: true), ownIDs: ids), "@room")
+        // With only the engine's own `@me` known, the Google Chat mention would have been missed.
+        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@gchat_104829375610293847561:courier.local"])))
+    }
+
+    func testAMentionOnOtherBridgesUsesThatNetworksAccountID() throws {
+        let accounts = [
+            account("whatsapp", logins: [(id: "15551234567", name: "+1 555 123 4567")]),
+            account("slack", logins: [(id: "T01ABC-U02XYZ", name: "Acme")]),
+        ]
+        let whatsapp = OwnMentionIDs.userIDs(for: room("whatsapp"), accounts: accounts)
+        XCTAssertTrue(NotificationPolicy.mentionsMe(try mention(["@whatsapp_15551234567:courier.local"]), ownIDs: whatsapp))
+        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@whatsapp_15559999999:courier.local"]), ownIDs: whatsapp))
+        // Another network's account is not me in a WhatsApp chat.
+        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@slack_t01abc-u02xyz:courier.local"]), ownIDs: whatsapp))
+        // The engine writes an ID's capitals as _ and the lower-case letter.
+        XCTAssertEqual(OwnMentionIDs.ghostUserID(network: "slack", accountID: "T01ABC-U02XYZ"),
+                       "@slack__t01_a_b_c-_u02_x_y_z:courier.local")
+        let slack = OwnMentionIDs.userIDs(for: room("slack"), accounts: accounts)
+        XCTAssertTrue(slack.contains("@slack__t01_a_b_c-_u02_x_y_z:courier.local"))
+        XCTAssertEqual(OwnMentionIDs.encodeLocalpart("a_b@c"), "a__b=40c")
+    }
+
+    func testTheRoomsOwnAccountIsTheOneThatIsMe() {
+        let accounts = [account("whatsapp", logins: [(id: "111", name: "Work phone"), (id: "222", name: "Home phone")])]
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("whatsapp", loginName: "Home phone"), accounts: accounts),
+                       [Timeline.meUserID, "@whatsapp_222:courier.local"])
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("whatsapp"), accounts: accounts),
+                       [Timeline.meUserID, "@whatsapp_111:courier.local", "@whatsapp_222:courier.local"],
+                       "a chat that doesn't say which account: any of them")
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("signal"), accounts: accounts), [Timeline.meUserID])
+    }
+
+    // MARK: - A chat with two labels
+
+    func testWithTwoQuietLabelsAMentionGetsThroughOnlyIfBothAllowIt() {
+        let schedules = LabelSchedules()
+        schedules.set(schedule { $0.away = true }, for: 1) // lets mentions through (the default)
+        schedules.set(schedule { $0.away = true; $0.mentionsNotifyWhileAway = false }, for: 2)
+        let now = time(1, 12)
+        let both = chat(labels: [1, 2])
+        XCTAssertTrue(schedules.silences(room: both, mentionsMe: true, at: now, calendar: calendar),
+                      "label 2 keeps even a mention quiet")
+        XCTAssertTrue(schedules.silences(room: both, mentionsMe: false, at: now, calendar: calendar))
+        // A label that is not quiet doesn't count either way.
+        let active = LabelSchedules()
+        active.set(schedule { $0.away = true }, for: 1)
+        active.set(schedule { $0.activeHoursEnabled = true; $0.days = [3]; $0.fromMinutes = 0; $0.toMinutes = 0
+            $0.mentionsNotifyWhileAway = false }, for: 2)
+        XCTAssertFalse(active.silences(room: both, mentionsMe: true, at: now, calendar: calendar),
+                       "label 2 is active now, so only label 1 is quiet, and it lets the mention through")
+        XCTAssertTrue(active.silences(room: both, mentionsMe: false, at: now, calendar: calendar))
+    }
 }

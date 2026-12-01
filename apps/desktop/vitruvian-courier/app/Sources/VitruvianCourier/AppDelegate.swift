@@ -282,14 +282,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lifecycle: lifecycle,
             recentChatsProvider: { [weak inbox] in
                 guard let inbox else { return [] }
-                let byID = Dictionary(uniqueKeysWithValues: inbox.rows.map { ($0.roomID, $0) })
-                let recents = inbox.recentlyViewedRoomIDs.compactMap { byID[$0] }
-                return recents.isEmpty ? Array(inbox.rows.prefix(15)) : recents
+                return CommandBarModel.chats(inboxRows: inbox.rows, recentlyViewed: inbox.recentlyViewedRoomIDs,
+                                             snoozed: inbox.preferences.snooze.ordered.map(\.row))
             },
             onSelectRecentChat: { [weak inbox] roomID in
                 inbox?.select(roomID)
             }
         )
+        commandBar.isSnoozed = { [weak inbox] in inbox?.preferences.snooze.isSnoozed($0) ?? false }
         self.commandBar = commandBar
         // The inbox's buttons: Reconnect signs that account in again (the banner's account, or with none the network's
         // own sign-in), as Add does (Google Messages warns first).

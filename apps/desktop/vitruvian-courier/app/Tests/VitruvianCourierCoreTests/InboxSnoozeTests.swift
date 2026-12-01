@@ -242,6 +242,62 @@ final class InboxSnoozeTests: XCTestCase {
         XCTAssertEqual(sets.first?["due_at"] as? Int64, 4_000_000_000_000)
     }
 
+    private func fired(_ id: String, ts: Int64) -> [String: Any] {
+        var row = room(id, ts: ts, markedUnread: true)
+        row["reminder"] = ["due_at": 1_000_000_000_000, "condition": "always", "fired": true]
+        return row
+    }
+
+    /// A reminder that has already fired is a reminder too: it is counted, cleared, and put back by Undo (a minute
+    /// ahead, since the engine takes no reminder in the past), with the condition it had.
+    func testUndoPutsBackFiredRemindersToo() async throws {
+        let h = try await start(rooms: [withReminder("!a", ts: 300), fired("!b", ts: 200), room("!c", ts: 100)])
+        let reminders = await h.inbox.chatsWithReminders()
+        let found = try XCTUnwrap(reminders)
+        XCTAssertEqual(found.map(\.roomID), ["!a", "!b"], "a fired one is in the Reminders view, so in the count")
+        await h.inbox.dismissAllReminders(known: found)
+        XCTAssertEqual(h.inbox.toast?.message, "Dismissed 2 reminders")
+        let before = Date()
+        await h.inbox.undo()
+        let sets = h.server.receivedParams("reminder.set")
+        XCTAssertEqual(sets.flatMap { $0["room_ids"] as? [String] ?? [] }.sorted(), ["!a", "!b"])
+        let forB = try XCTUnwrap(sets.first { ($0["room_ids"] as? [String]) == ["!b"] })
+        XCTAssertEqual(forB["condition"] as? String, "always")
+        let dueB = try XCTUnwrap(forB["due_at"] as? Int64)
+        XCTAssertGreaterThan(dueB, Int64(before.timeIntervalSince1970 * 1000), "in the future, as the engine requires")
+        let forA = try XCTUnwrap(sets.first { ($0["room_ids"] as? [String]) == ["!a"] })
+        XCTAssertEqual(forA["due_at"] as? Int64, 4_000_000_000_000, "one still to come keeps its time")
+    }
+
+    /// What is cleared is read just before it is cleared: a reminder set while the confirmation was open is cleared, so
+    /// Undo has it too.
+    func testUndoRestoresWhatWasThereWhenItWasCleared() async throws {
+        let h = try await start(rooms: [withReminder("!a", ts: 300), room("!b", ts: 200)])
+        let reminders = await h.inbox.chatsWithReminders()
+        let confirmed = try XCTUnwrap(reminders)
+        XCTAssertEqual(confirmed.map(\.roomID), ["!a"])
+        // Meanwhile another reminder is set.
+        h.script.rooms = [withReminder("!a", ts: 300), withReminder("!b", ts: 200)]
+        let count = await h.inbox.dismissAllReminders(known: confirmed)
+        XCTAssertEqual(count, 2)
+        await h.inbox.undo()
+        let ids = h.server.receivedParams("reminder.set").flatMap { $0["room_ids"] as? [String] ?? [] }
+        XCTAssertEqual(ids.sorted(), ["!a", "!b"])
+    }
+
+    /// The count is the Reminders view's own list, not a count of its own.
+    func testTheConfirmationCountIsWhatTheRemindersViewShows() async throws {
+        let h = try await start(rooms: [withReminder("!a", ts: 300), fired("!b", ts: 200), room("!c", ts: 100),
+                                        withReminder("!d", ts: 50)])
+        var query = h.inbox.query
+        query.space = "reminders"
+        h.inbox.query = query
+        try await waitUntil { h.inbox.rows.map(\.roomID) == ["!a", "!b", "!d"] }
+        let reminders = await h.inbox.chatsWithReminders()
+        XCTAssertEqual(try XCTUnwrap(reminders).map(\.roomID), h.inbox.rows.map(\.roomID))
+        XCTAssertEqual(ReminderDismissal.question(count: reminders?.count), "Dismiss 3 reminders?")
+    }
+
     func testDismissAllRemindersWithNoneSaysNothing() async throws {
         let h = try await start(rooms: abc())
         let reminders = await h.inbox.chatsWithReminders()
@@ -269,6 +325,60 @@ final class InboxSnoozeTests: XCTestCase {
         XCTAssertTrue(ReminderDismissal.isShowingReminders(InboxQuery(space: "reminders")))
         XCTAssertTrue(ReminderDismissal.isShowingReminders(InboxQuery(filters: [.reminders])))
         XCTAssertFalse(ReminderDismissal.isShowingReminders(InboxQuery()))
+    }
+
+    // MARK: - Still findable
+
+    func testTheCommandBarStillListsSnoozedChats() {
+        func chat(_ id: String) -> InboxRow {
+            InboxRow(roomID: id, network: "whatsapp", name: "Chat \(id)", avatarPath: "", isDirect: true, lastTS: 1,
+                     preview: "", previewKind: .text, previewMine: false, unread: 0, muted: false)
+        }
+        let listed = CommandBarModel.chats(inboxRows: [chat("!a"), chat("!b")], recentlyViewed: ["!b"], snoozed: [chat("!z")])
+        XCTAssertEqual(listed.map(\.roomID), ["!b", "!z"], "recently viewed, then the snoozed one, which is not in the inbox")
+        // A snoozed chat that was also viewed lately is listed once.
+        XCTAssertEqual(CommandBarModel.chats(inboxRows: [chat("!a")], recentlyViewed: ["!z", "!a"], snoozed: [chat("!z")])
+            .map(\.roomID), ["!a", "!z"])
+        XCTAssertEqual(CommandBarModel.chats(inboxRows: [chat("!a")], recentlyViewed: [], snoozed: [chat("!z")]).map(\.roomID),
+                       ["!a", "!z"])
+    }
+
+    func testTheSpaceBadgesTakeOffTheSnoozedChatsOfThatSpace() async throws {
+        let h = try await start(rooms: [room("!a", ts: 300, unread: 1), room("!b", ts: 200, unread: 1)])
+        let store = h.preferences.snooze
+        var work = InboxRow(roomID: "!w", network: "signal", name: "W", avatarPath: "", isDirect: true, lastTS: 1,
+                            preview: "", previewKind: .text, previewMine: false, unread: 2, muted: false)
+        work.labels = [7]
+        var muted = InboxRow(roomID: "!m", network: "whatsapp", name: "M", avatarPath: "", isDirect: true, lastTS: 1,
+                             preview: "", previewKind: .text, previewMine: false, unread: 1, muted: true)
+        muted.labels = [7]
+        store.snooze([work, muted], until: Date().addingTimeInterval(3600))
+        let inbox = Space(spaceID: "inbox", kind: .builtin, chats: 5, unreadChats: 4, attentionChats: 3)
+        let label = Space(spaceID: "label:7", kind: .label, labelID: 7, chats: 2, unreadChats: 2)
+        let signal = Space(spaceID: "account:signal", kind: .account, network: "signal", chats: 1, unreadChats: 1)
+        let archive = Space(spaceID: "archive", kind: .builtin, chats: 3, unreadChats: 3)
+        // One function, whoever asks (the Dock, the menu bar, a space's badge on the bar).
+        XCTAssertEqual(SpacesModel.unreadCount(of: inbox, mode: .unreadChats, snoozed: store), 2, "the muted one was never counted")
+        XCTAssertEqual(SpacesModel.unreadCount(of: inbox, mode: .allChats, snoozed: store), 2)
+        XCTAssertEqual(SpacesModel.badgeCount(of: [inbox], mode: .unreadChats, snoozed: store), 2)
+        XCTAssertEqual(SpacesModel.unreadCount(of: label, mode: .allChats, snoozed: store), 0)
+        XCTAssertEqual(SpacesModel.unreadCount(of: signal, mode: .allChats, snoozed: store), 0)
+        XCTAssertEqual(SpacesModel.unreadCount(of: archive, mode: .allChats, snoozed: store), 3, "snoozed chats are not in the Archive")
+        XCTAssertEqual(SpacesModel.unreadCount(of: label, mode: .allChats, snoozed: nil), 2)
+    }
+
+    /// The Dock badge reads what the engine says of a snoozed chat now: a message that came while it was snoozed
+    /// counts as unread there, however far down the list the chat is.
+    func testASnoozedChatsPictureFollowsTheEngineEvenFarDownTheList() async throws {
+        let h = try await start(rooms: manyRooms(250))
+        await h.inbox.snooze(until: Date().addingTimeInterval(3600), ids: ["!r240"])
+        XCTAssertEqual(h.preferences.snooze.snoozed["!r240"]?.row.unread, 0)
+        var rooms = h.script.rooms
+        if let index = rooms.firstIndex(where: { $0["room_id"] as? String == "!r240" }) { rooms[index]["unread"] = 3 }
+        h.script.rooms = rooms
+        h.server.notify(["kind": "event", "room_id": "!r240", "event_id": "$1"])
+        try await waitUntil { h.preferences.snooze.snoozed["!r240"]?.row.unread == 3 }
+        XCTAssertEqual(h.preferences.snooze.unreadCount, 1)
     }
 
     // MARK: - The menus

@@ -106,7 +106,9 @@ struct SpaceBar: View {
     }
 
     private func icon(_ space: Space, shortcut: String?, now: Date) -> some View {
-        SpaceIcon(space: space, isShown: inbox.query.space == space.spaceID,
+        SpaceIcon(space: space, unreadChats: SpacesModel.unreadCount(of: space, mode: .allChats,
+                                                                      snoozed: inbox.preferences.snooze),
+                  isShown: inbox.query.space == space.spaceID,
                   isReconnecting: isReconnecting(space), isStarting: isStarting(space),
                   isAway: Self.isAway(space, schedules: inbox.preferences.labelSchedules, now: now),
                   shortcut: shortcut) {
@@ -283,6 +285,8 @@ private struct ShortcutObserving<Content: View>: View {
 /// One space on the bar.
 private struct SpaceIcon: View {
     let space: Space
+    /// The space's unread chats, less the snoozed ones (`SpacesModel.unreadCount`): the badge and the tooltip.
+    let unreadChats: Int
     let isShown: Bool
     let isReconnecting: Bool
     let isStarting: Bool
@@ -386,7 +390,7 @@ private struct SpaceIcon: View {
 
     @ViewBuilder
     private var badge: some View {
-        if space.unreadChats > 0 {
+        if unreadChats > 0 {
             if space.kind == .account {
                 Circle()
                     .fill(space.muted ? Color.gray : themeAccent)
@@ -394,7 +398,7 @@ private struct SpaceIcon: View {
                     .offset(x: 2, y: -2)
                     .accessibilityHidden(true)
             } else {
-                Text(space.unreadChats > 99 ? "99+" : String(space.unreadChats))
+                Text(unreadChats > 99 ? "99+" : String(unreadChats))
                     .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
@@ -409,7 +413,7 @@ private struct SpaceIcon: View {
 
     private var detailParts: [String] {
         var parts = [SpaceLook.count(space)]
-        if space.unreadChats > 0 { parts.append(String(localized: "\(space.unreadChats) unread")) }
+        if unreadChats > 0 { parts.append(String(localized: "\(unreadChats) unread")) }
         if isStarting { parts.append(NetworkChoice.startingLabel) }
         if isReconnecting { parts.append(String(localized: "Reconnecting…")) }
         if space.muted { parts.append(String(localized: "Muted")) }

@@ -2248,11 +2248,13 @@ final class InboxScript: @unchecked Sendable {
                 return ["rooms": ids.compactMap { id in all.first { $0["room_id"] as? String == id } },
                         "next_cursor": NSNull()]
             }
+            // The Reminders space: the chats that have a reminder.
+            let source = params["space"] as? String == "reminders" ? _rooms.filter { !($0["reminder"] is NSNull) } : _rooms
             let offset = (params["cursor"] as? String).flatMap { Int($0.dropFirst(2)) } ?? 0
             let limit = min(params["limit"] as? Int ?? 200, _pageCap ?? Int.max)
-            let end = min(offset + limit, _rooms.count)
-            let rooms = offset < end ? Array(_rooms[offset ..< end]) : []
-            return ["rooms": rooms, "next_cursor": end < _rooms.count ? "o:\(end)" as Any : NSNull()]
+            let end = min(offset + limit, source.count)
+            let rooms = offset < end ? Array(source[offset ..< end]) : []
+            return ["rooms": rooms, "next_cursor": end < source.count ? "o:\(end)" as Any : NSNull()]
         }
     }
 

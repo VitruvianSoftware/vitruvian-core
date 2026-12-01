@@ -5,7 +5,7 @@ import VitruvianCourierCore
 import SwiftUI
 
 /// The field for a time typed in words, in Remind Me, Send Later and Snooze: "tomorrow at 9", "monday morning", "in 2
-/// hours". The line under it says what was understood ("Mon, Dec 1 at 9:00 AM"), or "Couldn’t understand that". Return
+/// hours". The line under it says what was understood ("Mon, Dec 1, 9:00 AM"), or "Couldn’t understand that". Return
 /// with a time that was understood confirms it (`onSubmit`); the sheet's own button does the same.
 struct TimePhraseField: View {
     @Binding var text: String

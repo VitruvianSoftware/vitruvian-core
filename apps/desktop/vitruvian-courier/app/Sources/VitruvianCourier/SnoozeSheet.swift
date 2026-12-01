@@ -11,6 +11,12 @@ struct SnoozeSheet: View {
     let inbox: InboxModel
     /// The moment the sheet opened, for its suggestions; tests and snapshots give their own.
     var now = Date()
+    /// The time when something is confirmed: "in 2 hours" is two hours from then, not from when the sheet opened.
+    var clock: () -> Date = { Date() }
+    /// What a chosen time does; by default snoozes the chats. Tests give their own.
+    var onSnooze: ((Date) -> Void)?
+    /// Words in the field to begin with (tests).
+    var initialTyped = ""
     @Environment(\.dismiss) private var dismiss
     @State private var typed = ""
 
@@ -39,13 +45,13 @@ struct SnoozeSheet: View {
                 }
             }
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
-            TimePhraseField(text: $typed, now: { now }, onSubmit: { snooze(until: $0) })
+            TimePhraseField(text: $typed, now: clock, onSubmit: { snooze(until: $0) })
             HStack {
                 Spacer()
                 Button(String(localized: "Cancel"), role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(String(localized: "Snooze")) {
-                    if case let .typed(due) = TimePhrase.choice(of: typed, now: now) { snooze(until: due) }
+                    if let due = Self.typedTime(typed, at: clock()) { snooze(until: due) }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSnooze)
@@ -53,6 +59,7 @@ struct SnoozeSheet: View {
         }
         .padding(20)
         .frame(width: 340)
+        .onAppear { if typed.isEmpty { typed = initialTyped } }
     }
 
     private var presets: [(title: String, date: Date)] {
@@ -61,12 +68,22 @@ struct SnoozeSheet: View {
 
     /// Only a time that was understood: the presets are buttons of their own.
     private var canSnooze: Bool {
-        if case .typed = TimePhrase.choice(of: typed, now: now) { return true }
-        return false
+        Self.typedTime(typed, at: clock()) != nil
+    }
+
+    /// The time the words mean at the moment of asking (so "in 2 hours" is two hours from the press of the button), or
+    /// nil when there are none or they aren't a time to snooze to.
+    static func typedTime(_ words: String, at now: Date) -> Date? {
+        if case let .typed(due) = TimePhrase.choice(of: words, now: now) { return due }
+        return nil
     }
 
     private func snooze(until due: Date) {
-        Task { await inbox.snooze(until: due, ids: request.ids) }
+        if let onSnooze {
+            onSnooze(due)
+        } else {
+            Task { await inbox.snooze(until: due, ids: request.ids) }
+        }
         dismiss()
     }
 }

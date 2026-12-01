@@ -458,7 +458,7 @@ struct LabelScheduleSection: View {
             Toggle(String(localized: "Mentions notify while away"), isOn: $schedule.mentionsNotifyWhileAway)
                 .accessibilityIdentifier("labelSchedule.mentions")
                 .help(String(localized: "An @-mention of you still notifies while this label is quiet."))
-            Text(String(localized: "Outside its active hours, or while Away, this label’s chats stay quiet. They still arrive."))
+            Text(String(localized: "Outside its active hours, or while Away, this label’s chats stay quiet. They still arrive. A chat with several labels is quiet when any one of them is, and an @-mention gets through only if every quiet one lets mentions through."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

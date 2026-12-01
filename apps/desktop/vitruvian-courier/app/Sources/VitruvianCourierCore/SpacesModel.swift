@@ -48,11 +48,18 @@ public final class SpacesModel: ObservableObject {
     ///   snoozed chat makes no badge, so what it would have counted is taken off.
     public static func badgeCount(of spaces: [Space], mode: DockBadgeMode, snoozed: SnoozeStore? = nil) -> Int {
         guard let inbox = spaces.first(where: { $0.spaceID == "inbox" }) else { return 0 }
+        return unreadCount(of: inbox, mode: mode, snoozed: snoozed)
+    }
+
+    /// A space's unread count as it is shown anywhere (the Dock, the menu bar, a space's badge on the bar): the
+    /// engine's, less the snoozed chats in that space. `.unreadChats` counts chats nothing mutes (the engine's
+    /// attention count, only the inbox has one); `.allChats` every unread chat.
+    public static func unreadCount(of space: Space, mode: DockBadgeMode, snoozed: SnoozeStore? = nil) -> Int {
         switch mode {
         case .unreadChats:
-            return max(0, inbox.attentionChats - (snoozed?.attentionCount ?? 0))
+            return max(0, space.attentionChats - (snoozed?.unreadCount(in: space, attentionOnly: true) ?? 0))
         case .allChats:
-            return max(0, inbox.unreadChats - (snoozed?.unreadCount ?? 0))
+            return max(0, space.unreadChats - (snoozed?.unreadCount(in: space, attentionOnly: false) ?? 0))
         case .none:
             return 0
         }

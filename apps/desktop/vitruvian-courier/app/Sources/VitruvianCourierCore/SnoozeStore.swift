@@ -86,6 +86,26 @@ public final class SnoozeStore: ObservableObject {
         snoozed.values.filter { $0.row.unread > 0 || $0.row.markedUnread }.count
     }
 
+    /// The snoozed chats that `space` would have counted unread: those in it (the inbox has every one that is in the
+    /// inbox, an account's those on its network, a label's those with the label), with something unread, and when
+    /// `attentionOnly` not muted. The one count the Dock, the menu bar and the space bar all take off.
+    public func unreadCount(in space: Space, attentionOnly: Bool) -> Int {
+        snoozed.values.filter { entry in
+            let row = entry.row
+            guard Self.belongs(row, to: space), row.unread > 0 || row.markedUnread else { return false }
+            return !attentionOnly || (!row.muted && row.mutedBy == .none)
+        }.count
+    }
+
+    private static func belongs(_ row: InboxRow, to space: Space) -> Bool {
+        switch space.kind {
+        case .account: return row.network == space.network
+        case .label: return row.labels.contains(space.labelID)
+        default:
+            return space.spaceID == "inbox" && !row.archived && !row.lowPriority && !row.hidden && !row.request
+        }
+    }
+
     /// The snoozed chats the Dock badge would have counted: unread, and not muted.
     public var attentionCount: Int {
         snoozed.values.filter {

@@ -1422,30 +1422,32 @@ public final class InboxModel: ObservableObject {
 
     // MARK: - Dismiss all reminders
 
-    /// The chats that have a reminder, set or fired, as the engine lists them (the Reminders view's own list). Nil when
-    /// the engine can't be asked.
+    /// The chats that have a reminder, set or fired, as the engine lists them in the Reminders view: the list the view
+    /// shows now (its space, or the Reminders filter) or else the Reminders space. Nil when the engine can't be asked.
+    /// The count the confirmation gives is this list's, so it matches what the view shows.
     public func chatsWithReminders() async -> [InboxRow]? {
         guard let client = appModel.client else { return nil }
+        let view = ReminderDismissal.isShowingReminders(query) ? query : InboxQuery(space: "reminders")
         var found: [InboxRow] = []
         var seen = Set<String>()
         var cursor: String?
         repeat {
             let result: InboxResult
             do {
-                result = try await client.call(
-                    "inbox.list", InboxListParams(filters: [.reminders], cursor: cursor, limit: Self.refreshPageSize))
+                result = try await client.call("inbox.list", view.params(cursor: cursor, limit: Self.refreshPageSize))
             } catch {
                 return nil
             }
             guard client === appModel.client else { return nil }
-            for row in result.rooms where row.reminder != nil && seen.insert(row.roomID).inserted { found.append(row) }
+            for row in result.rooms where seen.insert(row.roomID).inserted { found.append(row) }
             cursor = result.rooms.isEmpty ? nil : result.nextCursor
         } while cursor != nil
         return found
     }
 
-    /// Ends every reminder (reminder.clearAll), with Undo, and says how many. `known`: the chats `chatsWithReminders`
-    /// found, which Undo puts their reminders back on; with none it reads them. Returns how many were ended.
+    /// Ends every reminder (reminder.clearAll), with Undo, and says how many. The reminders are read again just before
+    /// they are cleared, so Undo puts back exactly what was there, fired ones too (`known`, from the confirmation, is
+    /// used only if that read fails). Returns how many were ended.
     @discardableResult
     public func dismissAllReminders(known: [InboxRow]? = nil) async -> Int {
         guard !isLocked else { return 0 }
@@ -1456,7 +1458,7 @@ public final class InboxModel: ObservableObject {
         dismissToast()
         guard let client = appModel.client else { return 0 }
         let before: [InboxRow]
-        if let known { before = known } else { before = await chatsWithReminders() ?? [] }
+        if let fresh = await chatsWithReminders() { before = fresh } else { before = known ?? [] }
         do {
             let _: Empty = try await client.call("reminder.clearAll", Empty())
         } catch {
@@ -1469,13 +1471,32 @@ public final class InboxModel: ObservableObject {
             let count = before.count
             let message = count == 1
                 ? String(localized: "Dismissed 1 reminder") : String(localized: "Dismissed \(count) reminders")
-            let items = before.map { (id: $0.roomID, reminder: $0.reminder) }
+            let items = before.compactMap { row in row.reminder.map { (id: row.roomID, reminder: $0) } }
             showToast(message) { [weak self] in
-                await self?.restoreReminders(items, unarchiving: [])
+                await self?.restoreAllReminders(items)
             }
         }
         requestRead(waiting: false)
         return before.count
+    }
+
+    /// Undo of Dismiss All: every reminder that was cleared is set again. One that had not come due keeps its time. One
+    /// that had already fired (or whose time passed meanwhile) can't be set in the past, so it is set a minute ahead and
+    /// brings its chat back again then.
+    private func restoreAllReminders(_ items: [(id: String, reminder: Reminder)]) async {
+        guard let client = appModel.client else { return }
+        let now = Self.millis(Date())
+        var groups: [Reminder: [String]] = [:]
+        for item in items {
+            let due = (item.reminder.fired || item.reminder.dueAt <= now + 1000) ? now + 60_000 : item.reminder.dueAt
+            groups[Reminder(dueAt: due, condition: item.reminder.condition), default: []].append(item.id)
+        }
+        for (reminder, ids) in groups {
+            for chunk in ids.chunked(Self.batchSize) {
+                let _: Empty? = try? await client.call("reminder.set", ReminderParams(
+                    roomIDs: chunk, dueAt: reminder.dueAt, condition: reminder.condition))
+            }
+        }
     }
 
     // MARK: - Snooze
@@ -1592,6 +1613,17 @@ public final class InboxModel: ObservableObject {
     private func applySnooze(to listed: [InboxRow], query: InboxQuery, client: EngineClient) async -> [InboxRow] {
         let store = preferences.snooze
         for row in listed where store.isSnoozed(row.roomID) { store.refresh(row) }
+        // A snoozed chat further down than the pages read is asked for by id, so the picture the Dock badge and the
+        // Snoozed view rely on is the engine's now, not what it was when the chat was snoozed.
+        if query.space == "inbox", query.filters.isEmpty {
+            let listedIDs = Set(listed.map(\.roomID))
+            let unseen = store.ordered.map(\.roomID).filter { !listedIDs.contains($0) }
+            for chunk in unseen.chunked(Self.batchSize) {
+                guard let result: InboxResult = try? await client.call("inbox.list", InboxListParams(roomIDs: chunk))
+                else { continue }
+                for row in result.rooms { store.refresh(row) }
+            }
+        }
         var visible = dropSnoozed(from: listed)
         guard query.space == "inbox", !store.returned.isEmpty else { return visible }
         // A chat that came back may be further down than the pages read: it is looked up by id.

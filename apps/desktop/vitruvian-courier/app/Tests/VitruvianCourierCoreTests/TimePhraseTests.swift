@@ -112,19 +112,68 @@ final class TimePhraseTests: XCTestCase {
 
     // MARK: Past times roll forward
 
-    func testATimeAlreadyPastMovesToItsNextTurn() {
+    func testOnlyABareTimeOfDayRollsToTomorrow() {
         XCTAssertEqual(read("9am"), date(2026, 12, 2, 9), "9am has gone today: tomorrow's")
         XCTAssertEqual(read("5pm"), date(2026, 12, 1, 17), "5pm is still to come today")
         XCTAssertEqual(read("at 9"), date(2026, 12, 2, 9))
-        XCTAssertEqual(read("afternoon"), date(2026, 12, 2, 13), "this afternoon's 13:00 has gone")
-        XCTAssertEqual(read("tuesday"), date(2026, 12, 8, 9), "Tuesday's 9am has gone: next Tuesday's")
+        XCTAssertEqual(read("at 3"), date(2026, 12, 1, 15), "3 is the afternoon: 15:00 is still to come")
+        XCTAssertEqual(read("at 2"), date(2026, 12, 2, 14), "14:00 has gone")
+        XCTAssertEqual(read("9"), date(2026, 12, 2, 9))
+        XCTAssertEqual(read("noon"), date(2026, 12, 2, 12))
+        // Anything with a date or a part of the day in it is what it says, even when that has gone.
+        XCTAssertEqual(read("afternoon"), date(2026, 12, 1, 13), "this afternoon's 13:00 has gone: it stays gone")
+        XCTAssertEqual(read("this morning"), date(2026, 12, 1, 9))
+        XCTAssertEqual(read("tuesday"), date(2026, 12, 1, 9), "Tuesday's 9am has gone: not moved to next Tuesday")
         XCTAssertEqual(read("tuesday 5pm"), date(2026, 12, 1, 17), "Tuesday at 5pm is still to come")
         XCTAssertEqual(read("monday"), date(2026, 12, 7, 9))
+        XCTAssertEqual(read("today at 9"), date(2026, 12, 1, 9))
+        XCTAssertEqual(read("today at 5pm"), date(2026, 12, 1, 17))
     }
 
-    func testADayNamedThatHasGoneIsNotGuessedAt() {
-        XCTAssertNil(read("today at 9"))
-        XCTAssertEqual(read("today at 5pm"), date(2026, 12, 1, 17))
+    private func status(_ text: String, now: Date? = nil) -> TimePhrase.Status {
+        TimePhrase.status(of: text, now: now ?? self.now, calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+
+    func testATimeThatHasGoneSaysSoAndIsNotConfirmed() {
+        let passed = TimePhrase.Status.invalid("That time has passed. Choose a later one.")
+        let later = date(2026, 12, 1, 21) // after tonight's 20:00
+        XCTAssertEqual(status("yesterday"), passed)
+        XCTAssertEqual(status("yesterday at 5pm"), passed)
+        XCTAssertEqual(status("last friday"), passed)
+        XCTAssertEqual(status("today at 9"), passed)
+        XCTAssertEqual(status("tonight", now: later), passed, "tonight after 8pm")
+        XCTAssertEqual(status("this evening", now: later), passed)
+        XCTAssertEqual(status("tuesday morning"), passed)
+        // And Return does nothing: the sheets only act on a typed time.
+        for text in ["yesterday", "last friday", "today at 9"] {
+            XCTAssertEqual(TimePhrase.choice(of: text, now: now, calendar: calendar), .blocked, text)
+        }
+        XCTAssertEqual(TimePhrase.choice(of: "tonight", now: later, calendar: calendar), .blocked)
+        // Tonight before 8pm is still to come.
+        if case .ready = status("tonight") {} else { XCTFail("tonight at 14:30 is still to come") }
+    }
+
+    func testYesterdayAndLastWeekdayAreReadAsThePast() {
+        XCTAssertEqual(read("yesterday"), date(2026, 11, 30, 9))
+        XCTAssertEqual(read("last friday"), date(2026, 11, 27, 9))
+        XCTAssertEqual(read("last tuesday"), date(2026, 11, 24, 9), "a week back when today is that day")
+        XCTAssertEqual(read("last friday 5pm"), date(2026, 11, 27, 17))
+    }
+
+    func testAnImpossibleClockIsNotATimeEvenToTheDetector() {
+        for text in ["9:60", "13pm", "0am", "13 pm", "0 am", "25:00", "tomorrow at 9:60", "tomorrow 13pm", "dec 25 at 0am",
+                     "monday 12:75"] {
+            // The real detector is behind these: it must not be asked, or must not be believed.
+            XCTAssertEqual(status(text), .invalid("Couldn’t understand that"), text)
+        }
+        XCTAssertNil(TimePhrase.resolve("9:60", now: now, calendar: calendar))
+        XCTAssertNil(TimePhrase.resolve("13pm", now: now, calendar: calendar))
+        XCTAssertNil(TimePhrase.resolve("0am", now: now, calendar: calendar))
+        // Edges that are times.
+        XCTAssertEqual(read("tomorrow at 12am"), date(2026, 12, 2, 0))
+        XCTAssertEqual(read("tomorrow at 12pm"), date(2026, 12, 2, 12))
+        XCTAssertEqual(read("tomorrow at 23:59"), date(2026, 12, 2, 23, 59))
+        XCTAssertEqual(read("tomorrow at 1:05 am"), date(2026, 12, 2, 1, 5))
     }
 
     // MARK: Dates written out
@@ -142,11 +191,15 @@ final class TimePhraseTests: XCTestCase {
         XCTAssertEqual(evening, date(2026, 12, 25, 18))
     }
 
-    func testADateWithNoYearRollsToNextYearWhenPast() {
-        let rolled = read("dec 25", now: date(2026, 12, 26, 10), detect: { _ in self.date(2026, 12, 25, 12) })
-        XCTAssertEqual(rolled, date(2027, 12, 25, 9))
-        // With the year typed there is nothing to roll to.
-        XCTAssertNil(read("dec 25 2025", now: date(2026, 12, 26, 10), detect: { _ in self.date(2025, 12, 25, 12) }))
+    func testADatedPhraseIsNeverRolledForwardAYear() {
+        let after = date(2026, 12, 26, 10)
+        let past = read("dec 25", now: after, detect: { _ in self.date(2026, 12, 25, 12) })
+        XCTAssertEqual(past, date(2026, 12, 25, 9), "Dec 25 has gone: it is this year's, in the past")
+        XCTAssertEqual(read("dec 25 2025", now: after, detect: { _ in self.date(2025, 12, 25, 12) }),
+                       date(2025, 12, 25, 9))
+        // So the sheet says it has passed, whichever reader found it.
+        XCTAssertEqual(TimePhrase.status(of: "dec 25", now: after, calendar: calendar, detect: { _ in self.date(2026, 12, 25, 12) }),
+                       .invalid("That time has passed. Choose a later one."))
     }
 
     func testTheRealDetectorReadsADateWrittenOut() throws {
@@ -180,7 +233,8 @@ final class TimePhraseTests: XCTestCase {
             return XCTFail("a time was typed")
         }
         XCTAssertEqual(due, date(2026, 12, 2, 9))
-        XCTAssertEqual(plain(text), "Wed, Dec 2 at 9:00 AM")
+        XCTAssertTrue(plain(text).hasPrefix("Wed, Dec 2"), text)
+        XCTAssertTrue(plain(text).hasSuffix("9:00 AM"), text)
     }
 
     func testTheStatusSaysCouldntUnderstand() {
@@ -198,10 +252,23 @@ final class TimePhraseTests: XCTestCase {
 
     func testTheYearIsShownWhenItIsNotThisOne() {
         let text = TimePhrase.describe(date(2027, 3, 4, 15), now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
-        XCTAssertEqual(plain(text), "Thu, Mar 4, 2027 at 3:00 PM")
+        XCTAssertTrue(plain(text).contains("Thu, Mar 4, 2027"), text)
+        XCTAssertTrue(plain(text).hasSuffix("3:00 PM"), text)
         let sameYear = TimePhrase.describe(date(2026, 12, 24, 8, 5), now: now, calendar: calendar,
                                            locale: Locale(identifier: "en_US"))
-        XCTAssertEqual(plain(sameYear), "Thu, Dec 24 at 8:05 AM")
+        XCTAssertTrue(plain(sameYear).hasPrefix("Thu, Dec 24"), sameYear)
+        XCTAssertTrue(plain(sameYear).hasSuffix("8:05 AM"), sameYear)
+    }
+
+    /// The preview line is written by the locale, with no English joining word in it.
+    func testThePreviewFollowsTheLocale() {
+        let german = TimePhrase.describe(date(2026, 12, 2, 9), now: now, calendar: calendar, locale: Locale(identifier: "de_DE"))
+        XCTAssertTrue(german.contains("09:00"), german)
+        XCTAssertTrue(german.contains("Dez"), german)
+        XCTAssertFalse(german.contains(" at "), german)
+        let french = TimePhrase.describe(date(2026, 12, 2, 9), now: now, calendar: calendar, locale: Locale(identifier: "fr_FR"))
+        XCTAssertTrue(french.contains("09:00"), french)
+        XCTAssertFalse(french.contains(" at "), french)
     }
 
     // MARK: What a sheet confirms

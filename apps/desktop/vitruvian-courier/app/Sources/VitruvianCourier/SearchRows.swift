@@ -17,6 +17,8 @@ struct SearchRowView: View {
     var isBookmark = false
     /// True when search is scoped to a single non-merged chat: leaves the redundant chat/network suffix off rows.
     var scopedToSingleChat = false
+    /// Whether a chat is snoozed: a chat result says so, though it is out of the inbox.
+    var isSnoozed: (String) -> Bool = { _ in false }
     @ObservedObject var composerPreferences: ComposerPreferences = ComposerPreferences()
     @Environment(\.themeAccentColor) private var themeAccent
 
@@ -51,7 +53,7 @@ struct SearchRowView: View {
     private var content: some View {
         switch item {
         case let .chat(row):
-            ChatResultRow(row: row, networkName: networkName(row.network))
+            ChatResultRow(row: row, networkName: networkName(row.network), isSnoozed: isSnoozed(row.roomID))
         case let .person(person):
             PersonResultRow(person: person, networkName: networkName(person.network))
         case let .message(hit):
@@ -73,9 +75,10 @@ struct SearchRowView: View {
 }
 
 /// Avatar with its network badge, name, the row's preview line, and where it is when not in the inbox.
-private struct ChatResultRow: View {
+struct ChatResultRow: View {
     let row: InboxRow
     let networkName: String
+    var isSnoozed = false
     @Environment(\.redactNamesAndPictures) private var isRedacted
 
     var body: some View {
@@ -90,6 +93,7 @@ private struct ChatResultRow: View {
                         .font(.body.weight(.medium))
                         .lineLimit(1)
                     if let tag = row.place.tag { PlaceTag(text: tag) }
+                    if isSnoozed { PlaceTag(text: String(localized: "Snoozed")) }
                 }
                 ChatPreview.text(row)
                     .font(.callout)

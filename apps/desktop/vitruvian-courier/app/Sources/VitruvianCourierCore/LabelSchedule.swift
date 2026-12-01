@@ -95,7 +95,8 @@ public final class LabelSchedules: ObservableObject {
     }
 
     /// Whether the schedules keep `room` from notifying at `now`: one of its labels is quiet, and the message is not an
-    /// @-mention that label lets through. As a label mutes a chat, any one of a chat's labels is enough.
+    /// @-mention that label lets through. As a label mutes a chat, any one quiet label is enough, and a mention gets
+    /// through only when every quiet label of the chat lets mentions through.
     public func silences(room: InboxRow, mentionsMe: Bool, at now: Date, calendar: Calendar = .current) -> Bool {
         for labelID in room.labels {
             guard let schedule = schedules[labelID], schedule.isQuiet(at: now, calendar: calendar) else { continue }
@@ -106,13 +107,61 @@ public final class LabelSchedules: ObservableObject {
     }
 }
 
+/// Who "me" is in a chat, for a mention: the engine's own user (`@me`), and the account's own ghost on its network, which
+/// is how a bridge writes a mention of me (Google Chat's `@gchat_<gaia id>:courier.local`; any bridge's
+/// `@<network>_<account id>:courier.local`, the account ID the bridge keeps (`Login.accountID`) encoded as the engine
+/// encodes a ghost's user ID).
+public enum OwnMentionIDs {
+    /// The user IDs a mention of me may carry in `room`: for every login of the room's network (just the room's own
+    /// account when the row names it).
+    public static func userIDs(for room: InboxRow, accounts: [Account]) -> Set<String> {
+        var ids: Set<String> = [Timeline.meUserID]
+        guard !room.network.isEmpty else { return ids }
+        let logins = accounts.filter { $0.network == room.network }.flatMap(\.logins)
+        let named = room.loginName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mine = named.isEmpty ? logins
+            : logins.filter { $0.accountID == named || $0.remoteName == named }
+        for login in (mine.isEmpty ? logins : mine) where !login.accountID.isEmpty {
+            ids.insert(ghostUserID(network: room.network, accountID: login.accountID))
+        }
+        return ids
+    }
+
+    /// `@<network>_<encoded id>:courier.local`: the engine's ghost user ID (ids.GhostMXID).
+    public static func ghostUserID(network: String, accountID: String) -> String {
+        "@" + network + "_" + encodeLocalpart(accountID) + ":courier.local"
+    }
+
+    /// Matrix's localpart encoding: lower-case letters, digits and `.-/=` stay; an upper-case letter is `_` and its
+    /// lower case; `_` is `__`; any other byte is `=` and its hex.
+    static func encodeLocalpart(_ text: String) -> String {
+        var out = ""
+        for byte in text.utf8 {
+            switch byte {
+            case UInt8(ascii: "a") ... UInt8(ascii: "z"), UInt8(ascii: "0") ... UInt8(ascii: "9"),
+                 UInt8(ascii: "."), UInt8(ascii: "-"), UInt8(ascii: "/"), UInt8(ascii: "="):
+                out.append(Character(UnicodeScalar(byte)))
+            case UInt8(ascii: "A") ... UInt8(ascii: "Z"):
+                out.append("_")
+                out.append(Character(UnicodeScalar(byte + 32)))
+            case UInt8(ascii: "_"):
+                out.append("__")
+            default:
+                out += "=" + String(format: "%02x", byte)
+            }
+        }
+        return out
+    }
+}
+
 extension NotificationPolicy {
-    /// Whether `event` is an @-mention of me: the Matrix `m.mentions` of its content names my user, or the whole room.
-    public static func mentionsMe(_ event: Event, me: String = Timeline.meUserID) -> Bool {
+    /// Whether `event` is an @-mention of me: its `m.mentions` names the whole room, or one of `ownIDs` (see
+    /// `OwnMentionIDs`). The engine counts a chat's unread mentions the same way (`InboxRow.unreadMentions`).
+    public static func mentionsMe(_ event: Event, ownIDs: Set<String> = [Timeline.meUserID]) -> Bool {
         guard let mentions = event.content["m.mentions"] else { return false }
         if case .bool(true)? = mentions["room"] { return true }
         if case let .array(users)? = mentions["user_ids"] {
-            return users.contains { $0.stringValue == me }
+            return users.contains { $0.stringValue.map(ownIDs.contains) ?? false }
         }
         return false
     }

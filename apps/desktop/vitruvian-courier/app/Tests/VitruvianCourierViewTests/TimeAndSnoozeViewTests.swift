@@ -131,7 +131,7 @@ final class TimeAndSnoozeViewTests: XCTestCase {
         defer { window.contentView = nil }
         XCTAssertTrue(identifiers(in: hosted).contains("timePhrase.preview"))
         let shown = strings(in: hosted)
-        XCTAssertTrue(shown.contains { $0.contains(" at ") && $0.contains("9:00") }, "the resolved time: \(shown)")
+        XCTAssertTrue(shown.contains { $0.contains("9:00") }, "the resolved time: \(shown)")
         XCTAssertFalse(identifiers(in: hosted).contains("timePhrase.problem"))
     }
 
@@ -266,6 +266,67 @@ final class TimeAndSnoozeViewTests: XCTestCase {
         XCTAssertEqual(SpaceBar.snoozedSpace(count: 3).spaceID, SnoozeStore.spaceID)
     }
 
+    func testASpacesBadgeLeavesOutItsSnoozedChats() {
+        let app = offlineApp()
+        let inbox = InboxModel(appModel: app, preferences: InboxPreferences(defaults: defaults()))
+        let lifecycle = SystemLifecycleModel(loginItemService: SnapshotLoginItemService(),
+                                             biometricService: SnapshotBiometricService(), defaults: defaults())
+        let spaces = SpacesModel(appModel: app, inbox: inbox, lifecycle: lifecycle)
+        let labels = LabelsModel(appModel: app, lifecycle: lifecycle)
+        spaces.setSpacesForTesting([Space(spaceID: "inbox", kind: .builtin, title: "Inbox", chats: 4, unreadChats: 3,
+                                          attentionChats: 3)])
+        let (window, hosted) = host(SpaceBarHost(spaces: spaces, inbox: inbox, labels: labels),
+                                    size: NSSize(width: 60, height: 200))
+        defer { window.contentView = nil }
+        XCTAssertTrue(strings(in: hosted).contains { $0.hasPrefix("Inbox") && $0.contains("3 unread") }, "\(strings(in: hosted))")
+
+        let chat = InboxRow(roomID: "!a", network: "whatsapp", name: "Ann", avatarPath: "", isDirect: true, lastTS: 1,
+                            preview: "hi", previewKind: .text, previewMine: false, unread: 2, muted: false)
+        inbox.preferences.snooze.snooze([chat], until: Date().addingTimeInterval(3600))
+        pump(hosted, in: window)
+        let shown = strings(in: hosted)
+        XCTAssertTrue(shown.contains { $0.hasPrefix("Inbox") && $0.contains("2 unread") }, "the snoozed chat is taken off: \(shown)")
+        XCTAssertFalse(shown.contains { $0.hasPrefix("Inbox") && $0.contains("3 unread") })
+    }
+
+    // MARK: - Still findable
+
+    func testASearchResultForASnoozedChatSaysSnoozed() {
+        let chat = InboxRow(roomID: "!a", network: "whatsapp", name: "Ann", avatarPath: "", isDirect: true, lastTS: Fixture.millis(5),
+                            preview: "hi", previewKind: .text, previewMine: false, unread: 0, muted: false)
+        func text(snoozed: Bool) -> [String] {
+            let (window, hosted) = host(SearchRowView(item: .chat(chat), isSelected: false, networkName: { _ in "WhatsApp" },
+                                                       isSnoozed: { snoozed && $0 == "!a" }),
+                                        size: NSSize(width: 380, height: 60))
+            defer { window.contentView = nil }
+            return strings(in: hosted)
+        }
+        XCTAssertTrue(text(snoozed: true).contains { $0.contains("Snoozed") })
+        XCTAssertFalse(text(snoozed: false).contains { $0.contains("Snoozed") })
+    }
+
+    // MARK: - A typed time is read when it is confirmed
+
+    private final class Clock: @unchecked Sendable {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+    }
+
+    func testInTwoHoursIsTwoHoursFromWhenItIsConfirmedNotWhenTheSheetOpened() {
+        let clock = Clock()
+        let opened = clock.now
+        XCTAssertEqual(SnoozeSheet.typedTime("in 2 hours", at: opened), opened.addingTimeInterval(7200))
+        // Half an hour passes with the sheet open: the same words, read when the button is pressed.
+        clock.now = clock.now.addingTimeInterval(1800)
+        XCTAssertEqual(SnoozeSheet.typedTime("in 2 hours", at: clock.now), opened.addingTimeInterval(1800 + 7200))
+        XCTAssertNil(SnoozeSheet.typedTime("yesterday", at: clock.now), "a time that has gone is not confirmed")
+        XCTAssertNil(SnoozeSheet.typedTime("", at: clock.now))
+        // The sheet reads its clock for the field's preview too, so the line and the result agree.
+        let (window, hosted) = host(SnoozeSheet(request: ReminderRequest(ids: ["!a"]), inbox: inboxModel(), now: opened,
+                                                clock: { clock.now }, initialTyped: "in 2 hours"))
+        defer { window.contentView = nil }
+        XCTAssertTrue(identifiers(in: hosted).contains("timePhrase.preview"))
+    }
+
     // MARK: - The inbox
 
     func testARowShowsItsSnoozeHintInPlaceOfThePreview() {
@@ -314,6 +375,8 @@ final class TimeAndSnoozeViewTests: XCTestCase {
         XCTAssertTrue(shown.contains("Away"))
         XCTAssertTrue(shown.contains("Mentions notify while away"))
         XCTAssertFalse(shown.contains("Monday"), "the days show only with Active hours on")
+        XCTAssertTrue(shown.contains { $0.contains("several labels") && $0.contains("any one of them") },
+                      "the two-label rule is explained: \(shown)")
 
         var work = LabelSchedule()
         work.activeHoursEnabled = true

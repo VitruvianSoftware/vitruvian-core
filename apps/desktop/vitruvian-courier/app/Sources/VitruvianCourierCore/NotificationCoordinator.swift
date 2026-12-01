@@ -504,7 +504,10 @@ public final class NotificationCoordinator {
     private func isQuietLocally(_ room: InboxRow, event: Event?) -> Bool {
         if preferences.snooze.isSnoozed(room.roomID) { return true }
         return preferences.labelSchedules.silences(
-            room: room, mentionsMe: event.map { NotificationPolicy.mentionsMe($0) } ?? false, at: clock())
+            room: room,
+            mentionsMe: event.map { NotificationPolicy.mentionsMe($0, ownIDs: OwnMentionIDs.userIDs(for: room, accounts: appModel.accounts)) }
+                ?? false,
+            at: clock())
     }
 
     /// One notification for a snooze that ended: "Back from snooze".
