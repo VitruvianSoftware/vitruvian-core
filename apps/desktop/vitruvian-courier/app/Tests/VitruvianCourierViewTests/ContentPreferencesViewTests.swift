@@ -110,6 +110,93 @@ final class ContentPreferencesViewTests: XCTestCase {
         XCTAssertTrue(playing.animates)
     }
 
+    // MARK: The play badge, and clicking a GIF that holds still
+
+    /// A host for `view`, drawn once its picture view is in.
+    private func loadedHost<V: View>(_ view: V) async throws -> (NSWindow, NSHostingView<V>) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
+        window.contentView = host
+        for _ in 0 ..< 100 {
+            try await Task.sleep(nanoseconds: 2_000_000)
+            host.layoutSubtreeIfNeeded()
+            if findImageView(in: host) != nil { break }
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        host.layoutSubtreeIfNeeded()
+        return (window, host)
+    }
+
+    /// The brightness (0 to 1) of the pixel `dx` points left of the middle of the view.
+    private func brightness(of host: NSView, dx: CGFloat) throws -> CGFloat {
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+        let color = try XCTUnwrap(rep.colorAt(x: Int((host.bounds.midX - dx) * scale), y: Int(host.bounds.midY * scale))?
+            .usingColorSpace(.sRGB))
+        return (color.redComponent + color.greenComponent + color.blueComponent) / 3
+    }
+
+    func testAGIFHoldingStillShowsAPlayBadge() async throws {
+        let (message, gif) = try gifMessage(path: try makePNG(name: "badge"))
+
+        // Autoplay on: the picture alone (teal, bright) at the middle.
+        UserDefaults.standard.set("on", forKey: MotionSettings.autoplayGIFsKey)
+        let (_, playingHost) = try await loadedHost(GIFAttachmentView(message: message, gif: gif))
+        let bright = try brightness(of: playingHost, dx: 13)
+
+        // Autoplay off: a dark badge sits over it.
+        UserDefaults.standard.set("off", forKey: MotionSettings.autoplayGIFsKey)
+        let (_, host) = try await loadedHost(GIFAttachmentView(message: message, gif: gif))
+        XCTAssertFalse(try XCTUnwrap(findImageView(in: host)).animates)
+        let dark = try brightness(of: host, dx: 13)
+        XCTAssertLessThan(dark, bright * 0.6, "a play badge is drawn over a GIF that holds still")
+    }
+
+    /// Pointing plays a GIF that holds still and leaving stops it; a click plays it for good and opens no viewer,
+    /// where a click on a moving GIF opens the viewer. (The views route their hover and tap through this.)
+    func testPointingAtOrClickingAGIFThatHoldsStillPlaysIt() {
+        var gif = GIFInteraction()
+        XCTAssertFalse(gif.plays(autoplay: false))
+        gif.pointer(isInside: true)
+        XCTAssertTrue(gif.plays(autoplay: false), "pointing plays it")
+        gif.pointer(isInside: false)
+        XCTAssertFalse(gif.plays(autoplay: false), "leaving stops it")
+        let opensOnFirstClick = gif.click(autoplay: false)
+        XCTAssertFalse(opensOnFirstClick, "a click on one holding still plays it and opens nothing")
+        XCTAssertTrue(gif.plays(autoplay: false), "and it keeps playing after the pointer leaves")
+        let opensOnSecondClick = gif.click(autoplay: false)
+        XCTAssertTrue(opensOnSecondClick, "a click on a moving GIF opens the viewer")
+        var auto = GIFInteraction()
+        let opensWithAutoplay = auto.click(autoplay: true)
+        XCTAssertTrue(opensWithAutoplay, "with autoplay on a click always opens the viewer")
+    }
+
+    func testAnAvatarOnlyMovesWhenItIsOnScreen() {
+        XCTAssertTrue(CourierMotion.avatarMoves(allowed: true, isOnScreen: true, isAnimatedPicture: true))
+        XCTAssertFalse(CourierMotion.avatarMoves(allowed: true, isOnScreen: false, isAnimatedPicture: true),
+                       "a row scrolled out of the list holds still")
+        XCTAssertFalse(CourierMotion.avatarMoves(allowed: false, isOnScreen: true, isAnimatedPicture: true))
+        XCTAssertFalse(CourierMotion.avatarMoves(allowed: true, isOnScreen: true, isAnimatedPicture: false))
+    }
+
+    // MARK: A GIF-flagged video in a bubble
+
+    func testAGIFVideoInABubbleObeysAutoplayWithoutBeingTold() {
+        func player(_ setting: String) -> InlineVideoPlayer {
+            UserDefaults.standard.set(setting, forKey: MotionSettings.autoplayGIFsKey)
+            return InlineVideoPlayer(messageID: "$v", roomID: "!r", mediaPath: "/none.mp4", thumbnailPath: nil,
+                                     blurhash: nil, width: 100, height: 60, durationMS: 1000, isGIF: true,
+                                     onPopOutPiP: {}, onOpenLightbox: {})
+        }
+        XCTAssertNil(player("off").autoplaysGIF, "the bubble passes nothing: the player reads Settings itself")
+        XCTAssertFalse(player("off").playsByItself, "Autoplay GIFs off: a GIF-flagged video holds still")
+        XCTAssertTrue(player("on").playsByItself)
+        XCTAssertTrue(CourierMotion.currentAutoplaysGIFs, "and the starting state follows the saved setting")
+    }
+
     // MARK: Code blocks
 
     private func bitmap(_ name: String, _ suffix: String) throws -> NSBitmapImageRep {

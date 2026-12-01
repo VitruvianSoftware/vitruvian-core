@@ -2340,10 +2340,8 @@ public struct GIFAttachmentView: View {
     public var onOpenLightbox: (String) -> Void
 
     private var motion = CourierMotion()
-    /// The pointer is over the GIF: one that does not autoplay plays while it is.
-    @State private var isPointedAt = false
-    /// The GIF was clicked while holding still: it plays from then on.
-    @State private var wasClicked = false
+    /// Pointed at or clicked: a GIF that does not autoplay plays while pointed at, and from a click.
+    @State private var interaction = GIFInteraction()
     @State private var loadedNSImage: NSImage?
     @State private var asyncCGImage: CGImage?
     /// Set once the header size is read, so the view draws again at it.
@@ -2416,7 +2414,7 @@ public struct GIFAttachmentView: View {
     private var gifContent: some View {
         let size = frameSize(for: loadedNSImage)
         let autoplays = motion.autoplaysGIFs
-        let animate = GIFPlayback.plays(autoplay: autoplays, hovering: isPointedAt, clicked: wasClicked)
+        let animate = interaction.plays(autoplay: autoplays)
         ZStack(alignment: .topLeading) {
             if isVideoGIF {
                 InlineVideoPlayer(
@@ -2445,7 +2443,7 @@ public struct GIFAttachmentView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     // A GIF holding still plays on a click; one that is playing opens the viewer.
-                    if animate { onOpenLightbox(message.id) } else { wasClicked = true }
+                    if interaction.click(autoplay: autoplays) { onOpenLightbox(message.id) }
                 }
             } else if let cgImage = asyncCGImage {
                 Image(decorative: cgImage, scale: 2.0, orientation: .up)
@@ -2483,7 +2481,7 @@ public struct GIFAttachmentView: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-        .onHover { isPointedAt = $0 }
+        .onHover { interaction.pointer(isInside: $0) }
         .task(id: resolvedPath) {
             guard !isVideoGIF,
                   loadedNSImage == nil,

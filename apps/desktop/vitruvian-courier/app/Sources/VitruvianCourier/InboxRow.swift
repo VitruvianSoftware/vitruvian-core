@@ -908,6 +908,8 @@ struct AvatarView: View {
     var size: CGFloat = 40
     @State private var loaded: LoadedImage?
     private var motion = CourierMotion()
+    /// Whether the avatar is on screen: a list row scrolled away is not, and an avatar nobody sees does not move.
+    @State private var isOnScreen = false
 
     private var effectiveImage: NSImage? {
         guard !path.isEmpty else { return nil }
@@ -918,7 +920,8 @@ struct AvatarView: View {
     var body: some View {
         ZStack {
             if let effectiveImage {
-                if effectiveImage.isAnimated, motion.animatesAvatarsAndEmoji {
+                if CourierMotion.avatarMoves(allowed: motion.animatesAvatarsAndEmoji, isOnScreen: isOnScreen,
+                                             isAnimatedPicture: effectiveImage.isAnimated) {
                     // An animated picture (a GIF avatar) moves, unless Settings ▸ Appearance ▸ Animate avatars and emoji
                     // is off or, until chosen, Reduce motion is on.
                     BorderlessAnimatedNSImageView(image: effectiveImage, animates: true, scaling: .scaleProportionallyUpOrDown)
@@ -938,6 +941,8 @@ struct AvatarView: View {
         }
         .clipShape(Circle())
         .accessibilityHidden(true)
+        .onAppear { isOnScreen = true }
+        .onDisappear { isOnScreen = false }
         .task(id: path) {
             guard !path.isEmpty else {
                 if loaded != nil { loaded = nil }

@@ -250,7 +250,12 @@ public struct InlineVideoPlayer: View {
     public let isGIF: Bool
     /// A GIF-style video plays by itself (Settings ▸ Appearance ▸ Autoplay GIFs). When it does not, it holds on its
     /// first frame with a play badge, and plays while it is pointed at, or from a click.
-    public let autoplaysGIF: Bool
+    /// Nil reads Settings itself (`CourierMotion`): a GIF-flagged video in a bubble passes nothing and still obeys it.
+    public let autoplaysGIF: Bool?
+    private var motion = CourierMotion()
+
+    /// Whether this GIF plays by itself now: what it was told, or else the Autoplay GIFs setting.
+    var playsByItself: Bool { autoplaysGIF ?? motion.autoplaysGIFs }
     public let onPopOutPiP: () -> Void
     public let onOpenLightbox: () -> Void
     public var preloadedPoster: NSImage?
@@ -271,7 +276,7 @@ public struct InlineVideoPlayer: View {
         height: Int?,
         durationMS: Int?,
         isGIF: Bool,
-        autoplaysGIF: Bool = true,
+        autoplaysGIF: Bool? = nil,
         onPopOutPiP: @escaping () -> Void,
         onOpenLightbox: @escaping () -> Void,
         preloadedPoster: NSImage? = nil,
@@ -296,7 +301,7 @@ public struct InlineVideoPlayer: View {
         self.preloadedPoster = preloadedPoster
 
         let autoPlay = Self.shouldAutoplayMuted(isGIF: isGIF)
-        let playing = initialIsPlaying ?? (autoPlay && autoplaysGIF)
+        let playing = initialIsPlaying ?? (autoPlay && (autoplaysGIF ?? CourierMotion.currentAutoplaysGIFs))
         let muted = initialIsMuted ?? autoPlay
         let totalMS = max(durationMS ?? 0, 0)
         _model = StateObject(
@@ -392,11 +397,11 @@ public struct InlineVideoPlayer: View {
         .onHover { hovering in
             isHovering = hovering
             // A GIF that does not autoplay plays while it is pointed at.
-            if isGIF, !autoplaysGIF {
+            if isGIF, !playsByItself {
                 if hovering { model.play() } else { model.rewindAndPause() }
             }
         }
-        .onChange(of: autoplaysGIF) { _, autoplays in
+        .onChange(of: playsByItself) { _, autoplays in
             guard isGIF else { return }
             if autoplays { model.play() } else { model.rewindAndPause() }
         }
@@ -405,7 +410,7 @@ public struct InlineVideoPlayer: View {
                 mediaPath: mediaPath,
                 fallbackDurationMS: durationMS,
                 isGIF: isGIF,
-                autoStartGIF: preloadedPoster == nil && autoplaysGIF
+                autoStartGIF: preloadedPoster == nil && playsByItself
             )
             guard preloadedPoster == nil, let posterPath = localPosterPath else { return }
             if let thumbnail = await ThumbnailLoader.shared.thumbnail(atPath: posterPath) {
@@ -463,7 +468,7 @@ public struct InlineVideoPlayer: View {
                 .onTapGesture {
                     if isGIF {
                         // A GIF that is holding still plays on a click (a trackpad has no hover to start it).
-                        if !autoplaysGIF, !model.isPlaying { model.play() } else { onOpenLightbox() }
+                        if !playsByItself, !model.isPlaying { model.play() } else { onOpenLightbox() }
                     } else {
                         model.togglePlayPause()
                     }
@@ -490,7 +495,7 @@ public struct InlineVideoPlayer: View {
             .padding(6)
 
             // A GIF that is not autoplaying and not playing: a badge says it can be played.
-            if isGIF, GIFPlayback.showsPlayBadge(autoplay: autoplaysGIF, playing: model.isPlaying) {
+            if isGIF, GIFPlayback.showsPlayBadge(autoplay: playsByItself, playing: model.isPlaying) {
                 GIFPlayBadge()
             }
 

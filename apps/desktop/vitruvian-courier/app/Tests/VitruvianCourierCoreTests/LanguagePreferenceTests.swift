@@ -48,6 +48,27 @@ final class LanguagePreferenceTests: XCTestCase {
         XCTAssertEqual(LanguageSetting.availableLanguages(in: Bundle(for: LanguagePreferenceTests.self)).contains("Base"), false)
     }
 
+    /// The picker is the bundle's localizations, so a language added to the app shows up with no change here.
+    func testThePickerListsTheBundlesLocalizations() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("courier-lang-\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        for lproj in ["Base.lproj", "en.lproj", "fr.lproj", "de.lproj"] {
+            try fm.createDirectory(at: root.appendingPathComponent("Contents/Resources/\(lproj)"), withIntermediateDirectories: true)
+            try Data().write(to: root.appendingPathComponent("Contents/Resources/\(lproj)/Localizable.strings"))
+        }
+        let info: [String: Any] = ["CFBundleIdentifier": "test.courier.langs", "CFBundleDevelopmentRegion": "en"]
+        try (info as NSDictionary).write(to: root.appendingPathComponent("Contents/Info.plist"))
+        let bundle = try XCTUnwrap(Bundle(url: root))
+        let available = LanguageSetting.availableLanguages(in: bundle)
+        XCTAssertEqual(Set(available), ["en", "fr", "de"], "Base is not a language")
+        let (defaults, domain, remove) = suite()
+        defer { remove() }
+        let prefs = make(defaults, domain, available: available)
+        XCTAssertEqual(prefs.choices.map(\.id), ["de", "en", "fr"], "sorted by name, each in its own language")
+        XCTAssertEqual(prefs.choices.map(\.name), ["Deutsch", "English", "Français"])
+    }
+
     func testSystemIsChosenUntilTheAppIsToldAnother() {
         let (defaults, domain, remove) = suite()
         defer { remove() }

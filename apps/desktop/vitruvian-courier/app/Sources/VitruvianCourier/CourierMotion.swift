@@ -18,6 +18,19 @@ struct CourierMotion: DynamicProperty {
         environmentReduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    /// The Autoplay GIFs setting as it stands now, for code that is not a view (an initializer deciding where a
+    /// player starts).
+    static var currentAutoplaysGIFs: Bool {
+        MotionSettings.choice(forKey: MotionSettings.autoplayGIFsKey, in: .standard)
+            .resolved(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    /// Whether an avatar draws as a moving picture: it is an animation, the setting allows it, and it is on screen
+    /// (a row scrolled out of the inbox list holds still and costs nothing).
+    static func avatarMoves(allowed: Bool, isOnScreen: Bool, isAnimatedPicture: Bool) -> Bool {
+        allowed && isOnScreen && isAnimatedPicture
+    }
+
     /// GIFs play without being pointed at.
     var autoplaysGIFs: Bool {
         (MotionChoice(rawValue: gifsRaw) ?? .system).resolved(reduceMotion: reduceMotion)

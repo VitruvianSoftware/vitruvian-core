@@ -26,7 +26,7 @@ name: Copybara Export (nexus-agent)
 on:
     push:
         branches: [main]
-        paths: ["apps/desktop/vitruvian-code/**", "tools/copybara/copy.bara.sky"]
+        paths: ["apps/desktop/vitruvian-code/**", "packages/syntax-highlight/**", "tools/copybara/copy.bara.sky"]
     workflow_dispatch:
         inputs:
             copybara-options:

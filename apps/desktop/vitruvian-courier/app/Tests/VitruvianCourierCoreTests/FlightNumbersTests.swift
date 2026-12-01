@@ -32,7 +32,7 @@ final class FlightNumbersTests: XCTestCase {
     func testThePatternReadsWhatTheDetectorMisses() {
         XCTAssertEqual(codes("I take B6 1234 daily"), ["B61234"])
         XCTAssertEqual(codes("B6 7"), [], "the pattern needs two digits at least")
-        XCTAssertEqual(codes("ship lands TK 1984 at noon"), ["TK1984"])
+        XCTAssertEqual(codes("ship lands TK 784 at noon"), ["TK784"])
     }
 
     /// An hour, a product, a quarter, a plain number: none is a flight.

@@ -50,3 +50,27 @@ public enum GIFPlayback {
         !autoplay && !playing
     }
 }
+
+/// What a person has done to one GIF that holds still: pointed at it, or clicked it.
+public struct GIFInteraction: Equatable, Sendable {
+    public private(set) var isPointedAt = false
+    public private(set) var wasClicked = false
+
+    public init() {}
+
+    /// The pointer came over the GIF, or left it.
+    public mutating func pointer(isInside: Bool) { isPointedAt = isInside }
+
+    /// Whether the GIF moves: autoplay is on, or it is pointed at or was clicked.
+    public func plays(autoplay: Bool) -> Bool {
+        GIFPlayback.plays(autoplay: autoplay, hovering: isPointedAt, clicked: wasClicked)
+    }
+
+    /// A click. On a GIF that holds still it plays it from then on and opens nothing; on one that is moving it
+    /// returns true, and the viewer opens.
+    public mutating func click(autoplay: Bool) -> Bool {
+        if plays(autoplay: autoplay) { return true }
+        wasClicked = true
+        return false
+    }
+}
