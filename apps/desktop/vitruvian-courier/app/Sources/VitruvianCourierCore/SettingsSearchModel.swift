@@ -111,7 +111,12 @@ public final class SettingsNavigationModel: ObservableObject {
     @Published public var searchQuery: String = ""
     @Published public var highlightedSettingID: String?
     @Published public var selectedAccountKey: String?
-    @Published public var isPresentingProblemReport: Bool = false
+    @Published public var isPresentingProblemReport: Bool = false {
+        // The next sheet is a problem report again, unless Send Feedback sets it first.
+        didSet { if !isPresentingProblemReport { problemReportKind = .problem } }
+    }
+    /// What the Report a Problem sheet is for when it opens: a problem, or (Send Feedback) feedback.
+    @Published public var problemReportKind: ProblemReportKind = .problem
 
     private weak var boundAccountsAndBridges: AccountsAndBridgesModel?
 

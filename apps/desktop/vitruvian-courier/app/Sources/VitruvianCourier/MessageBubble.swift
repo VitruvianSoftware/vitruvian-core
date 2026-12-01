@@ -171,6 +171,9 @@ final class MessageUI: ObservableObject {
 struct TimelineItemView: View {
     let item: TimelineItem
     let isSelected: Bool
+    /// One of several messages selected together (Shift+↑ / Shift+↓): tinted like the selected one, with no action
+    /// bar of its own.
+    var isInSelection = false
     /// The message a search result opened the chat at.
     var isHighlighted = false
     let showsSent: Bool
@@ -188,12 +191,12 @@ struct TimelineItemView: View {
             MembershipRunRow(summary: summary, isSelected: isSelected)
         case let .message(message):
             if message.timerChange != nil {
-                TimerNoteRow(message: message, isSelected: isSelected, actions: actions)
+                TimerNoteRow(message: message, isSelected: isSelected || isInSelection, actions: actions)
             } else if let call = message.call {
-                CallNoteRow(message: message, call: call, isSelected: isSelected, actions: actions)
+                CallNoteRow(message: message, call: call, isSelected: isSelected || isInSelection, actions: actions)
             } else {
-                MessageRowView(message: message, isSelected: isSelected, isHighlighted: isHighlighted,
-                               showsSent: showsSent, actions: actions, ui: ui)
+                MessageRowView(message: message, isSelected: isSelected, isInSelection: isInSelection,
+                               isHighlighted: isHighlighted, showsSent: showsSent, actions: actions, ui: ui)
             }
         }
     }
@@ -268,7 +271,7 @@ struct MembershipRunRow: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? themeAccent.opacity(0.10) : .clear))
+        .background(SelectionHighlightBackground(isOn: isSelected, accent: themeAccent))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -303,7 +306,7 @@ private struct TimerNoteRow: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? themeAccent.opacity(0.10) : .clear))
+        .background(SelectionHighlightBackground(isOn: isSelected, accent: themeAccent))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -339,7 +342,7 @@ private struct CallNoteRow: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? themeAccent.opacity(0.10) : .clear))
+        .background(SelectionHighlightBackground(isOn: isSelected, accent: themeAccent))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
@@ -374,6 +377,8 @@ struct BubbleWidthCap: Layout {
 struct MessageRowView: View {
     let message: TimelineMessage
     let isSelected: Bool
+    /// One of several selected together: tinted, with no action bar.
+    var isInSelection = false
     /// Opened at from search: a tint that fades over the highlight's time.
     var isHighlighted = false
     let showsSent: Bool
@@ -522,7 +527,7 @@ struct MessageRowView: View {
         }
         .padding(.top, message.startsGroup ? 10 : 2)
         .padding(.vertical, 1)
-        .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? themeAccent.opacity(0.10) : .clear))
+        .background(SelectionHighlightBackground(isOn: isSelected || isInSelection, accent: themeAccent))
         .background(JumpHighlightTint(isHighlighted: isHighlighted, rowID: message.id))
         .contentShape(Rectangle())
         .onHover { pointer.rowHover($0); pointerMoved() }

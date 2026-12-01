@@ -28,6 +28,10 @@ public enum MessageActionRequest: Equatable, Sendable {
     case confirm(MessageAction, messageID: String, prompt: String)
     /// The forward picker, for this message.
     case forward(messageID: String)
+    /// The forward picker, for the messages selected together (oldest first).
+    case forwardMany(messageIDs: [String])
+    /// Delete for Me asks first, for the messages selected together (oldest first), with this question.
+    case confirmDeleteMany(messageIDs: [String], prompt: String)
     case reactionPicker(messageID: String)
     /// Edit History: the versions (`history(of:)`) below the bubble, in the timeline it was asked from (the chat's or
     /// the thread pane's).
@@ -38,6 +42,17 @@ public enum MessageActionRequest: Equatable, Sendable {
     case quickReplyTitle
     /// "Report a Problem", pre-filled with the active chat and/or message ID.
     case reportProblem(roomID: String?, eventID: String?)
+}
+
+extension MessageActionRequest {
+    /// The question a confirmation shows, with the action it is for; nil for a request that is not one.
+    public var confirmation: (action: MessageAction, prompt: String)? {
+        switch self {
+        case let .confirm(action, _, prompt): (action, prompt)
+        case let .confirmDeleteMany(_, prompt): (.deleteForMe, prompt)
+        default: nil
+        }
+    }
 }
 
 /// Where a message was acted on: the chat's timeline, or the thread pane (a thread's root is in both).
@@ -505,6 +520,13 @@ public final class MessageActionsModel: ObservableObject {
             request = nil
             return
         }
+        if case let .confirmDeleteMany(messageIDs, _)? = request {
+            request = nil
+            for id in messageIDs { await deleteForMe(id, refreshing: false) }
+            conversation.deselectMessage()
+            conversation.refresh()
+            return
+        }
         guard case let .confirm(action, messageID, _)? = request else { return }
         request = nil
         switch action {
@@ -524,6 +546,10 @@ public final class MessageActionsModel: ObservableObject {
     /// ⌘⇧F: the forward picker for the selected message, or a toast saying to select one.
     public func forwardSelected() {
         guard !isLocked else { return }
+        if conversation.isMultiSelecting {
+            forwardSelectedMessages()
+            return
+        }
         guard let selected = conversation.selectedMessage,
               conversation.availableActions(for: selected).actions.contains(.forward) else {
             onToast(String(localized: "Select a message to forward"))
@@ -554,6 +580,11 @@ public final class MessageActionsModel: ObservableObject {
         guard !isLocked else { return .nothing }
         let choice = Self.copyChoice(responderCanCopy: responderCanCopy, place: focus.copyPlace(inConversation: inConversation),
                                      chatSelection: conversation.selectedMessageID, paneSelection: focus.paneSelection)
+        // Several selected together (Shift+↑ / Shift+↓): ⌘C copies all of them, as the bar's Copy does.
+        if case .message(_, .chat) = choice, conversation.isMultiSelecting {
+            copySelectedMessages()
+            return choice
+        }
         guard case let .message(id, source) = choice, let message = conversation.message(id, from: source),
               conversation.availableActions(for: message).actions.contains(.copy) else {
             return choice == .text ? .text : .nothing
@@ -598,6 +629,97 @@ public final class MessageActionsModel: ObservableObject {
         return true
     }
 
+    // MARK: - Several messages at once
+
+    /// The selected messages (several, oldest first) as the loaded timeline has them.
+    private var selectedMessages: [TimelineMessage] {
+        conversation.selectedMessageIDs.compactMap { conversation.message($0, from: .chat) }
+    }
+
+    /// The selected messages that offer `action`.
+    public func selectedMessageIDs(offering action: MessageAction) -> [String] {
+        selectedMessages
+            .filter { conversation.availableActions(for: $0).actions.contains(action) }
+            .map(\.id)
+    }
+
+    /// Copy on the bar: every selected message's text, a line each in the chat's order (with each one's time when
+    /// Settings says Copy with timestamps). Messages without text (a picture, a deleted one) leave no line.
+    @discardableResult
+    public func copySelectedMessages() -> Bool {
+        guard !isLocked else { return false }
+        let withTime = preferences.copyWithTimestamps
+        let lines = selectedMessageIDs(offering: .copy)
+            .compactMap { conversation.message($0, from: .chat) }
+            .filter { !$0.rich.text.isEmpty }
+            .map { text(of: $0, withTime: withTime) }
+        guard !lines.isEmpty else {
+            onToast(String(localized: "There’s no text to copy in the selected messages"))
+            return false
+        }
+        pasteboard.setString(lines.joined(separator: "\n"))
+        onToast(lines.count == 1 ? String(localized: "Copied 1 message") : String(localized: "Copied \(lines.count) messages"))
+        return true
+    }
+
+    /// Forward on the bar: the forward picker for the selected messages that can be forwarded.
+    public func forwardSelectedMessages() {
+        guard !isLocked else { return }
+        let ids = selectedMessageIDs(offering: .forward)
+        guard !ids.isEmpty else {
+            onToast(String(localized: "Select messages that can be forwarded"))
+            return
+        }
+        request = ids.count == 1 ? .forward(messageID: ids[0]) : .forwardMany(messageIDs: ids)
+    }
+
+    /// Delete on the bar: asks first, for the selected messages that can be deleted for me.
+    public func requestDeleteSelectedMessages() {
+        guard !isLocked else { return }
+        let ids = selectedMessageIDs(offering: .deleteForMe)
+        guard !ids.isEmpty else {
+            onToast(String(localized: "Select messages that can be deleted"))
+            return
+        }
+        let reachesPhone = conversation.features.deleteReachesPhone
+        let prompt = ids.count == 1
+            ? (reachesPhone ? String(localized: "Delete this message from this Mac and your phone?")
+                : String(localized: "Delete this message from this Mac?"))
+            : (reachesPhone ? String(localized: "Delete \(ids.count) messages from this Mac and your phone?")
+                : String(localized: "Delete \(ids.count) messages from this Mac?"))
+        request = ids.count == 1 ? .confirm(.deleteForMe, messageID: ids[0], prompt: prompt)
+            : .confirmDeleteMany(messageIDs: ids, prompt: prompt)
+    }
+
+    /// Sends a copy of each message, oldest first, to each chat. The toast says how many chats got all of them, and
+    /// names the chats that didn't (the engine said no, or did not answer: the copies may have gone).
+    public func forward(_ messageIDs: [String], to roomIDs: [String]) async {
+        guard !isLocked else { return }
+        var unique: [String] = []
+        for id in roomIDs where !unique.contains(id) { unique.append(id) }
+        guard !unique.isEmpty, !messageIDs.isEmpty else { return }
+        if case .forwardMany? = request { request = nil }
+        var failedIDs: [String] = []
+        var unansweredIDs: [String] = []
+        for id in messageIDs {
+            let outcome = await sendForward(id, to: unique)
+            for room in outcome.failedIDs where !failedIDs.contains(room) { failedIDs.append(room) }
+            for room in outcome.unansweredIDs where !unansweredIDs.contains(room) { unansweredIDs.append(room) }
+        }
+        let failed = await chatNames(failedIDs)
+        let unanswered = await chatNames(unansweredIDs)
+        if !failed.isEmpty || !unanswered.isEmpty {
+            let some = ListFormatter.localizedString(byJoining: failed + unanswered)
+            onToast(String(localized: "Couldn’t forward everything to \(some). Check before forwarding again."))
+        } else {
+            let reached = unique.count
+            onToast(reached == 1
+                ? String(localized: "Forwarded \(messageIDs.count) messages to 1 chat")
+                : String(localized: "Forwarded \(messageIDs.count) messages to \(reached) chats"))
+        }
+        conversation.deselectMessage()
+    }
+
     // MARK: - Forward, polls, history
 
     /// Sends a copy of the message to each chat (at most `ForwardParams.maxRooms` a call). Returns how many got one,
@@ -611,6 +733,29 @@ public final class MessageActionsModel: ObservableObject {
         for id in roomIDs where !unique.contains(id) { unique.append(id) }
         guard !unique.isEmpty else { return (0, [], []) }
         if request == .forward(messageID: messageID) { request = nil }
+        let (sent, failedIDs, unansweredIDs) = await sendForward(messageID, to: unique)
+        let failed = await chatNames(failedIDs)
+        let unanswered = await chatNames(unansweredIDs)
+        let mayHaveGone = ListFormatter.localizedString(byJoining: unanswered)
+        if !failed.isEmpty, !unanswered.isEmpty {
+            let couldNot = ListFormatter.localizedString(byJoining: failed)
+            onToast(String(localized: "Couldn’t forward to \(couldNot). The message may have been forwarded to \(mayHaveGone): check before forwarding it again."))
+        } else if !unanswered.isEmpty {
+            onToast(String(localized: "Vitruvian Courier’s engine did not answer. The message may have been forwarded to \(mayHaveGone): check before forwarding it again."))
+        } else if !failed.isEmpty {
+            onToast(String(localized: "Couldn’t forward to \(ListFormatter.localizedString(byJoining: failed))"))
+        } else if sent == 1 {
+            onToast(String(localized: "Forwarded to 1 chat"))
+        } else {
+            onToast(String(localized: "Forwarded to \(sent) chats"))
+        }
+        return (sent, failed, unanswered)
+    }
+
+    /// The engine's forward of one message to these chats (already without repeats), in chunks it accepts: how many
+    /// got a copy, the chats that didn't, and those it didn't answer for.
+    private func sendForward(_ messageID: String, to unique: [String]) async
+        -> (sent: Int, failedIDs: [String], unansweredIDs: [String]) {
         var sent = 0
         var failedIDs: [String] = []
         var unansweredIDs: [String] = []
@@ -630,22 +775,7 @@ public final class MessageActionsModel: ObservableObject {
         } else {
             failedIDs = unique
         }
-        let failed = await chatNames(failedIDs)
-        let unanswered = await chatNames(unansweredIDs)
-        let mayHaveGone = ListFormatter.localizedString(byJoining: unanswered)
-        if !failed.isEmpty, !unanswered.isEmpty {
-            let couldNot = ListFormatter.localizedString(byJoining: failed)
-            onToast(String(localized: "Couldn’t forward to \(couldNot). The message may have been forwarded to \(mayHaveGone): check before forwarding it again."))
-        } else if !unanswered.isEmpty {
-            onToast(String(localized: "Vitruvian Courier’s engine did not answer. The message may have been forwarded to \(mayHaveGone): check before forwarding it again."))
-        } else if !failed.isEmpty {
-            onToast(String(localized: "Couldn’t forward to \(ListFormatter.localizedString(byJoining: failed))"))
-        } else if sent == 1 {
-            onToast(String(localized: "Forwarded to 1 chat"))
-        } else {
-            onToast(String(localized: "Forwarded to \(sent) chats"))
-        }
-        return (sent, failed, unanswered)
+        return (sent, failedIDs, unansweredIDs)
     }
 
     /// Votes in a poll with these options ([] takes my vote back). The chat is read again for the tally.
@@ -698,15 +828,17 @@ public final class MessageActionsModel: ObservableObject {
     // MARK: - Doing it
 
     private func copy(_ message: TimelineMessage, withTime: Bool) {
+        pasteboard.setString(text(of: message, withTime: withTime))
+    }
+
+    /// What Copy writes for `message`: its text, or with the time `[time] name: text`.
+    private func text(of message: TimelineMessage, withTime: Bool) -> String {
         let text = message.rich.text
-        guard withTime else {
-            pasteboard.setString(text)
-            return
-        }
+        guard withTime else { return text }
         let time = formatTime(Date(timeIntervalSince1970: Double(message.ts) / 1000))
         // Named as the timeline names them: me as "You", anyone else by name (or, with none, their ID).
         let name = message.mine ? String(localized: "You") : message.senderName.isEmpty ? message.sender : message.senderName
-        pasteboard.setString("[\(time)] \(name): \(text)")
+        return "[\(time)] \(name): \(text)"
     }
 
     private func setBookmark(_ messageID: String, on: Bool) async {
@@ -729,11 +861,11 @@ public final class MessageActionsModel: ObservableObject {
         conversation.refresh()
     }
 
-    private func deleteForMe(_ messageID: String) async {
+    private func deleteForMe(_ messageID: String, refreshing: Bool = true) async {
         await call(fallback: String(localized: "That didn’t work. Try again.")) { client in
             let _: Empty = try await client.call("message.deleteForMe", EventParams(eventID: messageID))
         }
-        conversation.refresh()
+        if refreshing { conversation.refresh() }
     }
 
     /// Calls the engine; a refusal is a toast in Vitruvian Courier's words (`fallback` for a code it has none for).

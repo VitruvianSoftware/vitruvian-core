@@ -355,8 +355,16 @@ public final class ConversationModel: ObservableObject {
     public var isAtBottom: Bool { bottom.isAtBottom }
     /// Goes up by one each time the view is asked to scroll to the newest message.
     @Published public private(set) var jumpToBottomRequest = 0
-    /// The message a keyboard action (⌘R) is about.
-    @Published public var selectedMessageID: String?
+    /// The message a keyboard action (⌘R) is about. With several selected (`selectedMessageIDs`) it is the end that
+    /// moves. Choosing one message any other way (a click, ↑, Esc) ends the several: only the extending methods
+    /// below keep `rangeAnchorID`.
+    @Published public var selectedMessageID: String? {
+        didSet { if !isExtendingSelection { rangeAnchorID = nil } }
+    }
+    /// The message the several selected began at (Shift+↑ / Shift+↓ or a Shift-click moves `selectedMessageID`
+    /// away from it); nil with none or one selected.
+    @Published public private(set) var rangeAnchorID: String?
+    private var isExtendingSelection = false
     /// Showing history that doesn't reach the newest message (the chat was opened at an older one).
     @Published public private(set) var isAwayFromLatest = false
     /// A newer page is being read, while away.
@@ -2798,6 +2806,68 @@ public final class ConversationModel: ObservableObject {
         if offered.contains(.reply) { return .reply }
         if offered.contains(.replyInThread) { return .replyInThread }
         return nil
+    }
+
+    /// The messages of the open chat, oldest first (not days, dividers or runs of membership changes).
+    private var messageIDsInOrder: [String] {
+        items.compactMap { item -> String? in if case let .message(message) = item { message.id } else { nil } }
+    }
+
+    /// Every message selected, oldest first: none, one, or from the anchor to the moving end. These are what the
+    /// Copy, Forward and Delete bar acts on.
+    public var selectedMessageIDs: [String] {
+        guard let focus = selectedMessageID else { return [] }
+        let ids = messageIDsInOrder
+        guard let anchor = rangeAnchorID, anchor != focus,
+              let from = ids.firstIndex(of: anchor), let to = ids.firstIndex(of: focus) else { return [focus] }
+        return Array(ids[min(from, to) ... max(from, to)])
+    }
+
+    /// More than one message is selected: the Copy, Forward and Delete bar shows.
+    public var isMultiSelecting: Bool { selectedMessageIDs.count > 1 }
+
+    /// Moves the end of the selection to `id`, keeping (or starting at) the anchor.
+    private func moveSelectionEnd(to id: String, anchor: String?) {
+        isExtendingSelection = true
+        selectedMessageID = id
+        rangeAnchorID = (anchor == id) ? nil : anchor
+        isExtendingSelection = false
+    }
+
+    /// Shift+↑ (Multi Select Previous Message): adds the message above the selection's moving end. With nothing
+    /// selected it selects the newest, as ↑ does. False with no message to select.
+    @discardableResult
+    public func extendSelectionToOlder() -> Bool { extendSelection(by: -1) }
+
+    /// Shift+↓ (Multi Select Next Message): moves the end toward the newest, taking messages out of the selection
+    /// again when it is coming back to the anchor. False with nothing selected or at the newest.
+    @discardableResult
+    public func extendSelectionToNewer() -> Bool { extendSelection(by: 1) }
+
+    private func extendSelection(by step: Int) -> Bool {
+        guard !isLocked else { return false }
+        let ids = messageIDsInOrder
+        guard let newest = ids.last else { return false }
+        guard let focus = selectedMessageID, let index = ids.firstIndex(of: focus) else {
+            guard step < 0 else { return false }
+            moveSelectionEnd(to: newest, anchor: nil)
+            return true
+        }
+        let next = index + step
+        guard ids.indices.contains(next) else { return true }
+        moveSelectionEnd(to: ids[next], anchor: rangeAnchorID ?? focus)
+        return true
+    }
+
+    /// A Shift-click on `id`: selects from the selected message (the anchor) to it. With nothing selected it selects
+    /// `id` alone.
+    public func extendSelection(to id: String) {
+        guard !isLocked, messageIDsInOrder.contains(id) else { return }
+        guard let focus = selectedMessageID, messageIDsInOrder.contains(focus) else {
+            selectedMessageID = id
+            return
+        }
+        moveSelectionEnd(to: id, anchor: rangeAnchorID ?? focus)
     }
 
     /// ↑ with "Move focus to the message list": selects the message before the selected one, or with none selected

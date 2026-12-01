@@ -243,6 +243,19 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// Reload App (`⌘⇧⌥R`): reads everything again from the engine that is up (the accounts, then every `onConnect`
+    /// hook: inbox, spaces, the open chat), and, when the engine is not up, starts a new one at once instead of
+    /// waiting out the back-off. It never restarts the app.
+    public func reloadApp() async {
+        guard !isLocked else { return }
+        guard let client else {
+            // Not up: one that is backing off is started again now; one that is still starting is left alone.
+            if case .reconnecting = engineState { supervisor.restart() }
+            return
+        }
+        await reload(client)
+    }
+
     /// Reads the accounts again from the engine that is up (after a sign-in completes, say).
     public func refreshAccounts() async {
         guard let client else { return }

@@ -480,6 +480,17 @@ final class HotkeyRegistryTests: XCTestCase {
             conversation.setSnapshotStateForTesting(roomID: "!r2", items: items, row: bobRow, features: fullFeatures)
             conversation.selectedMessageID = "$att1"
             conversation.composer.text = "Draft for \(definition.id)"
+            // What a few shortcuts need to be ready: the command bar open (its number keys), a thread with unread
+            // replies (Show Unread Threads).
+            let commandBar = CommandBarModel(defaults: defaults)
+            if definition.id == HotkeyID.selectFirstNineCommands {
+                dispatcher.commandBar = commandBar
+                commandBar.open()
+            }
+            if definition.id == HotkeyID.showUnreadThreads {
+                XCTAssertFalse(dispatcher.canPerform(definition.id), "nothing unread: nothing to show")
+                conversation.setUnreadThreadsForTesting([UnreadThread(rootID: "$att1", unread: 2, firstUnreadID: "$att1")])
+            }
             XCTAssertTrue(
                 dispatcher.canPerform(definition.id),
                 "HotkeyDefinition '\(definition.id)' must be enabled in HotkeyDispatcher when state is ready"
@@ -488,6 +499,10 @@ final class HotkeyRegistryTests: XCTestCase {
                 dispatcher.perform(definition.id),
                 "HotkeyDefinition '\(definition.id)' must execute a real handler in HotkeyDispatcher"
             )
+            if definition.id == HotkeyID.selectFirstNineCommands {
+                commandBar.close()
+                dispatcher.commandBar = nil
+            }
         }
 
         // Verify ComposerModel.handleReturn consults HotkeyRegistry for "Send Message".
