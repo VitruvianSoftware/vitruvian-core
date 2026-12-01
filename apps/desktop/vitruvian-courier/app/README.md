@@ -198,6 +198,87 @@ Out of scope for now: a saved pair that Telegram itself later rejects shows as a
 
 A released Vitruvian Courier updates itself (Settings ▸ About ▸ Updates; Vitruvian Courier ▸ Check for Updates…). It checks when it opens and once a day, unless that is turned off there. The check lists the `vitruvian-courier-v*` tags the way `git ls-remote` does, not through GitHub's rate-limited API, and offers the newest plain release newer than the one running. Installing downloads the universal DMG and refuses it unless it matches the `.sha256` the release publishes beside it, the DMG and the app inside carry Vitruvian Courier's Developer ID (bundle ID `com.vitruviansoftware.courier`, team `Q5MH753M3F`), Gatekeeper accepts the app as notarized, and its version is the tag's. The new app is copied beside the old one; a small script waits for Vitruvian Courier to quit, swaps them (putting the old one back if that fails) and opens Vitruvian Courier again. `Sources/VitruvianCourierCore/Updates.swift` has the details; its tests answer from a fake, so none reaches the network. A Vitruvian Courier in a folder the user can't write to says so and points at the release page instead.
 
+## Using Vitruvian Courier
+
+Short notes on what you can do. Longer ones are in [`docs/`](../docs): [times, snoozing and label hours](../docs/time-and-reminders.md), [calls, people and contact cards](../docs/calls-and-people.md) and [keyboard shortcuts](../docs/keyboard-shortcuts.md).
+
+### Open on the chat you left
+
+When you quit and reopen Courier, the main window opens the chat it was showing. The chat opens at its newest message. If that chat is gone, you get the inbox as before. If you click a notification on launch, that chat wins. Windows you pulled a chat out into don't remember theirs.
+
+### Rename a chat or change its photo, just for you
+
+Right-click a chat, or use the pencil beside its name in the info pane, and choose **Rename for Me…** or **Change Photo for Me…**. Choose **Reset Name and Photo** to undo both. You can also find the first two in the command bar.
+
+The new name and photo show in the inbox, the chat header, search and notifications. They stay on this Mac. Nothing is sent to the network, and nobody else sees them. The info pane says "Renamed to X for you".
+
+### Message yourself
+
+Open the command bar and type "Message yourself". You get one entry per connected account that has a chat with yourself, such as "Message yourself on Telegram". Choose it to open that chat, or create it.
+
+Networks that have it:
+- **Signal:** Note to Self.
+- **Telegram:** Saved Messages.
+- **WhatsApp:** your own number.
+- **Google Messages:** your own number (one per SIM, and Courier tries each).
+- **Slack:** a message to yourself.
+
+Networks that don't: Google Chat, Discord, Facebook Messenger, Instagram, X, LinkedIn, Google Voice, Bluesky and iMessage. Their bridges have no such chat, or don't say who you are, so no entry shows. An account also needs to be connected, and WhatsApp needs its phone number known.
+
+If two accounts are on one network, the entry names the account, by nickname if you gave one.
+
+### Account nicknames
+
+In **Settings ▸ Accounts**, choose **Edit Account Nickname…** on an account. Type a name such as "Work" or "Mum's phone". **Remove Nickname** takes it away.
+
+The nickname replaces the account's usual name wherever Courier names the account: the account list, the small account tag after a chat's name, New Chat's network chips, notification settings, and the command bar. It stays on this Mac.
+
+### Follow a thread
+
+Following a thread means you are notified about its new replies.
+
+- In an open thread, click the bell in the thread header (**Follow Thread** or **Unfollow Thread**). The same items are in the menu of a message that starts a thread, and in the command bar.
+- **Follow All Threads** is in the pencil menu of a chat's info pane, the chat's context menu and the command bar. It follows every thread in that chat. **Unfollow All Threads** undoes it.
+- Threads you start or write in are followed for you.
+- A followed thread notifies on each reply. A chat lists it as "New replies in N threads" and in the unread-threads view (**Chat ▸ Show Unread Threads**, ⌘⌥U).
+- A thread you don't follow stays quiet. A reply that @-mentions you still gets through.
+
+Follow choices stay on this Mac.
+
+### Motion
+
+In **Settings ▸ Appearance ▸ Display & Typography**:
+- **Autoplay GIFs.** When off, a GIF shows its first frame with a play badge. Hover over it or click it to play.
+- **Animate avatars and emoji.** When off, animated stickers, avatars and emoji hold still.
+
+Until you choose, each one follows the macOS **Reduce motion** setting. If that is on, they start off.
+
+### Track Flight
+
+A flight number in a message, such as "UA 123" or "DL1234", becomes a link to FlightAware. You can also right-click the message, open **More**, and choose **Track Flight UA 123**.
+
+Courier looks for a two-character airline code and one to four digits. It reads the codes of well-known airlines on their own. Codes that are also everyday abbreviations (such as PR, VS, AC or UL) count only with a word like "flight", "gate" or "boarding" nearby. It never reads "AM 9", and it skips numbers that look like years. It can still miss an unusual format, or very occasionally link something that isn't a flight.
+
+### Language
+
+**Settings ▸ General ▸ Language** lists System and the languages Courier is written in. Today Courier ships in English only, so there is nothing else to pick yet. When you pick one, Courier shows "Restart Vitruvian Courier to change the language" and a **Restart** button. The change applies after the restart. It affects Courier only, not other apps.
+
+### Coloured code blocks
+
+Code in a fenced block, with a language after the opening backticks, is shown in colour. For example, a block that starts with three backticks and the word `swift`.
+
+Colours are drawn for Swift, JavaScript and TypeScript, Go, Kotlin, Rust, C, C++, Objective-C, C# and Java, Python, shell, JSON, YAML and TOML, and diffs. Any other language stays plain. Code over 2,000 characters stays plain too. The colouring is only a guide. It reads patterns, not the language's real grammar, so it can be wrong at the edges. The text itself never changes. Vitruvian Code uses the same colouring ([`packages/syntax-highlight`](../../../../packages/syntax-highlight/README.md)).
+
+### Settings that batch 8 added
+
+| Setting | Where |
+|---|---|
+| Label Active hours, Away, Mentions notify while away | Edit Label… ▸ Schedule |
+| Account nickname | Settings ▸ Accounts |
+| Autoplay GIFs, Animate avatars and emoji | Settings ▸ Appearance |
+| Language | Settings ▸ General |
+| Multi Select, Select First 9, Show Unread Threads, Reload App, Send Feedback | Settings ▸ Hotkeys |
+
 ## Interface
 - Internal implementation components
 - Subdirectory: [Sources](./Sources/README.md)
