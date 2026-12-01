@@ -528,7 +528,8 @@ enum Confirm {
             NSSound.beep()
             return
         }
-        guard ask(ReminderDismissal.question(count: reminders?.count), detail: ReminderDismissal.detail,
+        guard ask(ReminderDismissal.question(count: reminders?.count),
+                  detail: ReminderDismissal.detail(fired: reminders.map(ReminderDismissal.firedCount) ?? 0),
                   action: String(localized: "Dismiss All")) else { return }
         await inbox.dismissAllReminders(known: reminders)
     }

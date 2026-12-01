@@ -20,6 +20,7 @@ import (
 
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/engine"
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/fakenet"
+	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/ids"
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/media"
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/store"
 )
@@ -312,6 +313,28 @@ func TestCanLookupEmailFollowsConnectorAndClient(t *testing.T) {
 	w.login.Client = struct{ bridgev2.NetworkAPI }{w.login.Client}
 	require.False(t, w.a.CanLookupEmail("fake", ""), "client without IdentifierResolvingNetworkAPI returns false")
 }
+
+// A bridge writes a mention of the signed-in user as that user's own MXID, so that is what a login reports; a login
+// that isn't there, and a network that isn't running, report it too and nothing else. A client that names its own user
+// otherwise (Google Chat) adds that ID, once.
+func TestOwnMentionIDsAreTheUserMXIDAndWhateverTheClientWrites(t *testing.T) {
+	w := startWorld(t, "fake", true)
+	require.Equal(t, []string{string(w.login.UserMXID)}, w.a.OwnMentionIDs("fake", string(w.login.ID)))
+	require.Equal(t, []string{string(ids.Me)}, w.a.OwnMentionIDs("fake", string(w.login.ID)), "the signed-in user is ids.Me")
+	require.Equal(t, []string{string(ids.Me)}, w.a.OwnMentionIDs("fake", "other-account"))
+	require.Equal(t, []string{string(ids.Me)}, w.a.OwnMentionIDs("telegram", ""), "a network that isn't running")
+
+	w.login.Client = namesItself{NetworkAPI: w.login.Client, own: []id.UserID{"@gchat_42:courier.local", ids.Me, "@gchat_42:courier.local"}}
+	require.Equal(t, []string{string(ids.Me), "@gchat_42:courier.local"}, w.a.OwnMentionIDs("fake", string(w.login.ID)))
+	require.Equal(t, []string{string(ids.Me)}, w.a.OwnMentionIDs("fake", "other-account"), "another account's own ID is not this one's")
+}
+
+type namesItself struct {
+	bridgev2.NetworkAPI
+	own []id.UserID
+}
+
+func (n namesItself) OwnMentionUserIDs() []id.UserID { return n.own }
 
 // A change to a chat on a network that isn't running stays here, without an error.
 func TestChatStateOnANetworkThatIsNotRunning(t *testing.T) {

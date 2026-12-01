@@ -248,25 +248,45 @@ final class InboxSnoozeTests: XCTestCase {
         return row
     }
 
-    /// A reminder that has already fired is a reminder too: it is counted, cleared, and put back by Undo (a minute
-    /// ahead, since the engine takes no reminder in the past), with the condition it had.
-    func testUndoPutsBackFiredRemindersToo() async throws {
+    /// A reminder that has already fired is in the Reminders view, so in the count, and is cleared. Undo sets only the
+    /// ones that had not gone off, exactly as they were: the fired one stays dismissed and is not set again later.
+    func testUndoRestoresPendingRemindersExactlyAndLeavesFiredOnesDismissed() async throws {
         let h = try await start(rooms: [withReminder("!a", ts: 300), fired("!b", ts: 200), room("!c", ts: 100)])
         let reminders = await h.inbox.chatsWithReminders()
         let found = try XCTUnwrap(reminders)
         XCTAssertEqual(found.map(\.roomID), ["!a", "!b"], "a fired one is in the Reminders view, so in the count")
+        XCTAssertEqual(ReminderDismissal.firedCount(found), 1)
         await h.inbox.dismissAllReminders(known: found)
-        XCTAssertEqual(h.inbox.toast?.message, "Dismissed 2 reminders")
-        let before = Date()
+        XCTAssertEqual(h.inbox.toast?.message, "Dismissed 2 reminders (1 had already gone off)")
+        XCTAssertEqual(h.inbox.toast?.canUndo, true)
         await h.inbox.undo()
         let sets = h.server.receivedParams("reminder.set")
-        XCTAssertEqual(sets.flatMap { $0["room_ids"] as? [String] ?? [] }.sorted(), ["!a", "!b"])
-        let forB = try XCTUnwrap(sets.first { ($0["room_ids"] as? [String]) == ["!b"] })
-        XCTAssertEqual(forB["condition"] as? String, "always")
-        let dueB = try XCTUnwrap(forB["due_at"] as? Int64)
-        XCTAssertGreaterThan(dueB, Int64(before.timeIntervalSince1970 * 1000), "in the future, as the engine requires")
-        let forA = try XCTUnwrap(sets.first { ($0["room_ids"] as? [String]) == ["!a"] })
-        XCTAssertEqual(forA["due_at"] as? Int64, 4_000_000_000_000, "one still to come keeps its time")
+        XCTAssertEqual(sets.count, 1, "one set, for the one that had not gone off")
+        XCTAssertEqual(sets.first?["room_ids"] as? [String], ["!a"])
+        XCTAssertEqual(sets.first?["due_at"] as? Int64, 4_000_000_000_000, "its own time")
+        XCTAssertEqual(sets.first?["condition"] as? String, "if_no_reply", "its own condition")
+        XCTAssertEqual(h.inbox.toast?.message, "Restored 1 reminder")
+    }
+
+    /// With only fired reminders there is nothing for Undo to bring back, and the toast has no Undo.
+    func testWhenEveryReminderHadGoneOffThereIsNothingToUndo() async throws {
+        let h = try await start(rooms: [fired("!a", ts: 300), fired("!b", ts: 200)])
+        let reminders = await h.inbox.chatsWithReminders()
+        await h.inbox.dismissAllReminders(known: try XCTUnwrap(reminders))
+        XCTAssertEqual(h.inbox.toast?.message, "Dismissed 2 reminders (2 had already gone off)")
+        XCTAssertEqual(h.inbox.toast?.canUndo, false)
+        XCTAssertEqual(h.count("reminder.set"), 0)
+    }
+
+    func testTheConfirmationAndToastsSayHowManyHadAlreadyGoneOff() {
+        XCTAssertEqual(ReminderDismissal.question(count: 6), "Dismiss 6 reminders?")
+        XCTAssertTrue(ReminderDismissal.detail(fired: 2).hasPrefix("2 have already gone off."), ReminderDismissal.detail(fired: 2))
+        XCTAssertTrue(ReminderDismissal.detail(fired: 1).hasPrefix("1 has already gone off."))
+        XCTAssertEqual(ReminderDismissal.detail(fired: 0), "The chats stay where they are. You can undo this.")
+        XCTAssertEqual(ReminderDismissal.dismissedMessage(total: 6, fired: 0), "Dismissed 6 reminders")
+        XCTAssertEqual(ReminderDismissal.dismissedMessage(total: 6, fired: 2), "Dismissed 6 reminders (2 had already gone off)")
+        XCTAssertEqual(ReminderDismissal.restoredMessage(count: 4), "Restored 4 reminders")
+        XCTAssertEqual(ReminderDismissal.restoredMessage(count: 1), "Restored 1 reminder")
     }
 
     /// What is cleared is read just before it is cleared: a reminder set while the confirmation was open is cleared, so

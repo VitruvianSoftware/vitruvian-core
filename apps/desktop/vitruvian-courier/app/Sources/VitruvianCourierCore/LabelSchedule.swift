@@ -107,50 +107,20 @@ public final class LabelSchedules: ObservableObject {
     }
 }
 
-/// Who "me" is in a chat, for a mention: the engine's own user (`@me`), and the account's own ghost on its network, which
-/// is how a bridge writes a mention of me (Google Chat's `@gchat_<gaia id>:courier.local`; any bridge's
-/// `@<network>_<account id>:courier.local`, the account ID the bridge keeps (`Login.accountID`) encoded as the engine
-/// encodes a ghost's user ID).
+/// Who "me" is in a chat, for a mention: the engine's own user (`@me`), and the user IDs the engine says (accounts.list's
+/// `own_mention_ids`) it writes into `m.mentions` for the account's own user. Google Chat names people by their own ID
+/// (`@gchat_<id>:courier.local`), so a mention of me there is not `@me`; the engine says what it is.
 public enum OwnMentionIDs {
-    /// The user IDs a mention of me may carry in `room`: for every login of the room's network (just the room's own
-    /// account when the row names it).
+    /// The user IDs a mention of me may carry in `room`: those of the room's own account when the row names it, else
+    /// of every account on the room's network.
     public static func userIDs(for room: InboxRow, accounts: [Account]) -> Set<String> {
         var ids: Set<String> = [Timeline.meUserID]
         guard !room.network.isEmpty else { return ids }
         let logins = accounts.filter { $0.network == room.network }.flatMap(\.logins)
         let named = room.loginName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mine = named.isEmpty ? logins
-            : logins.filter { $0.accountID == named || $0.remoteName == named }
-        for login in (mine.isEmpty ? logins : mine) where !login.accountID.isEmpty {
-            ids.insert(ghostUserID(network: room.network, accountID: login.accountID))
-        }
+        let mine = named.isEmpty ? logins : logins.filter { $0.accountID == named || $0.remoteName == named }
+        for login in mine.isEmpty ? logins : mine { ids.formUnion(login.ownMentionIDs) }
         return ids
-    }
-
-    /// `@<network>_<encoded id>:courier.local`: the engine's ghost user ID (ids.GhostMXID).
-    public static func ghostUserID(network: String, accountID: String) -> String {
-        "@" + network + "_" + encodeLocalpart(accountID) + ":courier.local"
-    }
-
-    /// Matrix's localpart encoding: lower-case letters, digits and `.-/=` stay; an upper-case letter is `_` and its
-    /// lower case; `_` is `__`; any other byte is `=` and its hex.
-    static func encodeLocalpart(_ text: String) -> String {
-        var out = ""
-        for byte in text.utf8 {
-            switch byte {
-            case UInt8(ascii: "a") ... UInt8(ascii: "z"), UInt8(ascii: "0") ... UInt8(ascii: "9"),
-                 UInt8(ascii: "."), UInt8(ascii: "-"), UInt8(ascii: "/"), UInt8(ascii: "="):
-                out.append(Character(UnicodeScalar(byte)))
-            case UInt8(ascii: "A") ... UInt8(ascii: "Z"):
-                out.append("_")
-                out.append(Character(UnicodeScalar(byte + 32)))
-            case UInt8(ascii: "_"):
-                out.append("__")
-            default:
-                out += "=" + String(format: "%02x", byte)
-            }
-        }
-        return out
     }
 }
 

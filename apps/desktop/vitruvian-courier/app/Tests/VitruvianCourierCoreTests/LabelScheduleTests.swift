@@ -148,9 +148,9 @@ final class LabelScheduleTests: XCTestCase {
 
     // MARK: - Who "me" is in a mention
 
-    private func account(_ network: String, logins: [(id: String, name: String)]) -> Account {
+    private func account(_ network: String, logins: [(id: String, name: String, own: [String])]) -> Account {
         Account(network: network, displayName: network, flows: [], state: .connected,
-                logins: logins.map { Login(accountID: $0.id, remoteName: $0.name, state: .connected) })
+                logins: logins.map { Login(accountID: $0.id, remoteName: $0.name, state: .connected, ownMentionIDs: $0.own) })
     }
 
     private func room(_ network: String, loginName: String = "") -> InboxRow {
@@ -164,45 +164,55 @@ final class LabelScheduleTests: XCTestCase {
         return try JSONDecoder().decode(Event.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
-    func testAGoogleChatMentionOfMeIsRecognisedByTheAccountsOwnUserID() throws {
-        let accounts = [account("gchat", logins: [(id: "104829375610293847561", name: "me@example.com")])]
+    /// The IDs come from the engine (`own_mention_ids`): nothing is built from an account ID here.
+    func testAGoogleChatMentionOfMeIsRecognisedByTheIDTheEngineSays() throws {
+        let accounts = [account("gchat", logins: [(id: "104829375610293847561", name: "me@example.com",
+                                                   own: ["@me:courier.local", "@gchat_104829375610293847561:courier.local"])])]
         let ids = OwnMentionIDs.userIDs(for: room("gchat"), accounts: accounts)
         XCTAssertEqual(ids, [Timeline.meUserID, "@gchat_104829375610293847561:courier.local"])
-        // What the Google Chat bridge writes for a mention of that person (engine/internal/gchat/sync.go).
         XCTAssertTrue(NotificationPolicy.mentionsMe(try mention(["@gchat_104829375610293847561:courier.local"]), ownIDs: ids))
-        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@gchat_999:courier.local"]), ownIDs: ids),
-                       "someone else's mention")
+        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@gchat_999:courier.local"]), ownIDs: ids), "someone else")
         XCTAssertTrue(NotificationPolicy.mentionsMe(try mention([], room: true), ownIDs: ids), "@room")
         // With only the engine's own `@me` known, the Google Chat mention would have been missed.
         XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@gchat_104829375610293847561:courier.local"])))
+        // The ID is the engine's word, whatever its shape: it is compared, never rebuilt.
+        let odd = [account("slack", logins: [(id: "T01ABC-U02XYZ", name: "Acme", own: ["@me:courier.local", "@slack_whatever:courier.local"])])]
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("slack"), accounts: odd), [Timeline.meUserID, "@slack_whatever:courier.local"])
     }
 
-    func testAMentionOnOtherBridgesUsesThatNetworksAccountID() throws {
-        let accounts = [
-            account("whatsapp", logins: [(id: "15551234567", name: "+1 555 123 4567")]),
-            account("slack", logins: [(id: "T01ABC-U02XYZ", name: "Acme")]),
-        ]
-        let whatsapp = OwnMentionIDs.userIDs(for: room("whatsapp"), accounts: accounts)
-        XCTAssertTrue(NotificationPolicy.mentionsMe(try mention(["@whatsapp_15551234567:courier.local"]), ownIDs: whatsapp))
-        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@whatsapp_15559999999:courier.local"]), ownIDs: whatsapp))
-        // Another network's account is not me in a WhatsApp chat.
-        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@slack_t01abc-u02xyz:courier.local"]), ownIDs: whatsapp))
-        // The engine writes an ID's capitals as _ and the lower-case letter.
-        XCTAssertEqual(OwnMentionIDs.ghostUserID(network: "slack", accountID: "T01ABC-U02XYZ"),
-                       "@slack__t01_a_b_c-_u02_x_y_z:courier.local")
-        let slack = OwnMentionIDs.userIDs(for: room("slack"), accounts: accounts)
-        XCTAssertTrue(slack.contains("@slack__t01_a_b_c-_u02_x_y_z:courier.local"))
-        XCTAssertEqual(OwnMentionIDs.encodeLocalpart("a_b@c"), "a__b=40c")
+    func testAnEngineThatSaysNothingLeavesOnlyTheSignedInUser() throws {
+        let accounts = [account("whatsapp", logins: [(id: "15551234567", name: "+1 555", own: [])])]
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("whatsapp"), accounts: accounts), [Timeline.meUserID],
+                       "an older engine: as before")
+        let ids = OwnMentionIDs.userIDs(for: room("whatsapp"), accounts: accounts)
+        XCTAssertTrue(NotificationPolicy.mentionsMe(try mention([Timeline.meUserID]), ownIDs: ids), "a bridge writes @me for me")
+        XCTAssertFalse(NotificationPolicy.mentionsMe(try mention(["@whatsapp_15559999999:courier.local"]), ownIDs: ids))
     }
 
     func testTheRoomsOwnAccountIsTheOneThatIsMe() {
-        let accounts = [account("whatsapp", logins: [(id: "111", name: "Work phone"), (id: "222", name: "Home phone")])]
-        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("whatsapp", loginName: "Home phone"), accounts: accounts),
-                       [Timeline.meUserID, "@whatsapp_222:courier.local"])
-        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("whatsapp"), accounts: accounts),
-                       [Timeline.meUserID, "@whatsapp_111:courier.local", "@whatsapp_222:courier.local"],
+        let accounts = [account("gchat", logins: [
+            (id: "111", name: "Work", own: ["@me:courier.local", "@gchat_111:courier.local"]),
+            (id: "222", name: "Home", own: ["@me:courier.local", "@gchat_222:courier.local"]),
+        ])]
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("gchat", loginName: "Home"), accounts: accounts),
+                       [Timeline.meUserID, "@gchat_222:courier.local"])
+        XCTAssertEqual(OwnMentionIDs.userIDs(for: room("gchat"), accounts: accounts),
+                       [Timeline.meUserID, "@gchat_111:courier.local", "@gchat_222:courier.local"],
                        "a chat that doesn't say which account: any of them")
         XCTAssertEqual(OwnMentionIDs.userIDs(for: room("signal"), accounts: accounts), [Timeline.meUserID])
+    }
+
+    func testTheLoginCarriesTheEnginesOwnMentionIDs() throws {
+        let json = """
+        {"account_id": "1", "remote_name": "x", "state": "CONNECTED", "error": "", "can_create_group": true,
+         "can_lookup_email": false, "own_mention_ids": ["@me:courier.local", "@gchat_1:courier.local"]}
+        """
+        let login = try JSONDecoder().decode(Login.self, from: Data(json.utf8))
+        XCTAssertEqual(login.ownMentionIDs, ["@me:courier.local", "@gchat_1:courier.local"])
+        let old = #"{"account_id": "1", "remote_name": "x", "state": "CONNECTED", "error": ""}"#
+        XCTAssertEqual(try JSONDecoder().decode(Login.self, from: Data(old.utf8)).ownMentionIDs, [], "an engine without it")
+        let again = try JSONDecoder().decode(Login.self, from: JSONEncoder().encode(login))
+        XCTAssertEqual(again, login)
     }
 
     // MARK: - A chat with two labels

@@ -27,7 +27,8 @@
               "state": "CONNECTED",
               "error": "",
               "can_create_group": true,
-              "can_lookup_email": false
+              "can_lookup_email": false,
+              "own_mention_ids": ["@me:courier.local"]
             }
           ]
         },

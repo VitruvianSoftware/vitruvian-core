@@ -1446,8 +1446,9 @@ public final class InboxModel: ObservableObject {
     }
 
     /// Ends every reminder (reminder.clearAll), with Undo, and says how many. The reminders are read again just before
-    /// they are cleared, so Undo puts back exactly what was there, fired ones too (`known`, from the confirmation, is
-    /// used only if that read fails). Returns how many were ended.
+    /// they are cleared (`known`, from the confirmation, is used only if that read fails). Undo sets the ones that had not
+    /// gone off again, exactly as they were; one that had already fired stays dismissed (it can't be set in the past, and
+    /// setting it ahead would make it go off again). Returns how many were ended.
     @discardableResult
     public func dismissAllReminders(known: [InboxRow]? = nil) async -> Int {
         guard !isLocked else { return 0 }
@@ -1468,35 +1469,41 @@ public final class InboxModel: ObservableObject {
         }
         finishBulk()
         if !before.isEmpty {
-            let count = before.count
-            let message = count == 1
-                ? String(localized: "Dismissed 1 reminder") : String(localized: "Dismissed \(count) reminders")
-            let items = before.compactMap { row in row.reminder.map { (id: row.roomID, reminder: $0) } }
-            showToast(message) { [weak self] in
-                await self?.restoreAllReminders(items)
+            let message = ReminderDismissal.dismissedMessage(total: before.count, fired: ReminderDismissal.firedCount(before))
+            let now = Self.millis(Date())
+            let pending = before.compactMap { row in
+                row.reminder.flatMap { !$0.fired && $0.dueAt > now ? (id: row.roomID, reminder: $0) : nil }
+            }
+            if pending.isEmpty {
+                showToast(message)
+            } else {
+                showToast(message) { [weak self] in
+                    await self?.restoreAllReminders(pending)
+                }
             }
         }
         requestRead(waiting: false)
         return before.count
     }
 
-    /// Undo of Dismiss All: every reminder that was cleared is set again. One that had not come due keeps its time. One
-    /// that had already fired (or whose time passed meanwhile) can't be set in the past, so it is set a minute ahead and
-    /// brings its chat back again then.
+    /// Undo of Dismiss All: every reminder that had not gone off is set again, with the time and condition it had. Says
+    /// how many came back.
     private func restoreAllReminders(_ items: [(id: String, reminder: Reminder)]) async {
         guard let client = appModel.client else { return }
         let now = Self.millis(Date())
         var groups: [Reminder: [String]] = [:]
-        for item in items {
-            let due = (item.reminder.fired || item.reminder.dueAt <= now + 1000) ? now + 60_000 : item.reminder.dueAt
-            groups[Reminder(dueAt: due, condition: item.reminder.condition), default: []].append(item.id)
+        for item in items where item.reminder.dueAt > now {
+            groups[Reminder(dueAt: item.reminder.dueAt, condition: item.reminder.condition), default: []].append(item.id)
         }
+        var restored = 0
         for (reminder, ids) in groups {
             for chunk in ids.chunked(Self.batchSize) {
-                let _: Empty? = try? await client.call("reminder.set", ReminderParams(
+                let done: Empty? = try? await client.call("reminder.set", ReminderParams(
                     roomIDs: chunk, dueAt: reminder.dueAt, condition: reminder.condition))
+                if done != nil { restored += chunk.count }
             }
         }
+        showToast(ReminderDismissal.restoredMessage(count: restored))
     }
 
     // MARK: - Snooze
