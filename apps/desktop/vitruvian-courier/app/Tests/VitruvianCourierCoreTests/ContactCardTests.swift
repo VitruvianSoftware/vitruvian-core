@@ -105,4 +105,65 @@ final class ContactCardTests: XCTestCase {
                                          fileFeatures: FileKindFeatures(supported: false))
         XCTAssertFalse(composer.toolRowItems().contains { $0.kind == .contact }, "a chat that takes no files takes no contact")
     }
+    // MARK: - Reading a vCard that arrives defensively
+
+    func testMalformedVCardsReadAsNothingAndDoNotCrash() {
+        let broken = [
+            "BEGIN:VCARD", "BEGIN:VCARD\nEND:VCARD", "BEGIN:VCARD\nVERSION:3.0\nFN:Ana", "END:VCARD\nBEGIN:VCARD",
+            "BEGIN:VCARD\nVERSION:9.9\nFN:Ana\nEND:VCARD\n\u{0}\u{0}", String(repeating: "BEGIN:VCARD\n", count: 500),
+            "BEGIN:VCARD\nVERSION:3.0\nPHOTO;ENCODING=b:!!!notbase64!!!\nEND:VCARD",
+        ]
+        for text in broken { _ = ContactCard.parse(Data(text.utf8)) }
+        XCTAssertNil(ContactCard.parse(Data([0xFF, 0xFE, 0x00, 0x42, 0x80])), "bytes that are no text at all")
+    }
+
+    func testAFileWithSeveralContactsShowsTheFirstAndAPhotoDoesNotMatter() throws {
+        let photo = Data(repeating: 0x41, count: 4096).base64EncodedString()
+        let two = """
+            BEGIN:VCARD
+            VERSION:3.0
+            FN:Ana Example
+            PHOTO;ENCODING=b;TYPE=JPEG:\(photo)
+            TEL:+15550100101
+            END:VCARD
+            BEGIN:VCARD
+            VERSION:3.0
+            FN:Bo Other
+            END:VCARD
+            """
+        let card = try XCTUnwrap(ContactCard.parse(Data(two.utf8)))
+        XCTAssertEqual(card.name, "Ana Example")
+        XCTAssertEqual(card.phones.count, 1)
+    }
+
+    func testAFileOverTheSizeLimitOrEmptyIsNeverRead() throws {
+        let directory = try temporaryDirectory()
+        let big = directory.appendingPathComponent("Big.vcf")
+        try Data(vcf.utf8).write(to: big)
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(ContactCard.maxFileBytes + 1)) // sparse: no real 5 MB written
+        try handle.close()
+        XCTAssertNil(ContactCard.read(atPath: big.path), "a file over the limit is not read")
+        let empty = directory.appendingPathComponent("Empty.vcf")
+        try Data().write(to: empty)
+        XCTAssertNil(ContactCard.read(atPath: empty.path))
+        XCTAssertNil(ContactCard.read(atPath: directory.path), "a folder is not a card")
+    }
+
+    func testANameWithVCardSyntaxInItIsEscapedWhenWritten() throws {
+        let contact = CNMutableContact()
+        contact.givenName = "Ana;Evil,\\n"
+        contact.familyName = "END:VCARD\nTEL:+19999999999"
+        contact.emailAddresses = [CNLabeledValue(label: CNLabelWork, value: "ana@example.com" as NSString)]
+        let data = try ContactCard.vCardData(for: contact)
+        let text = String(decoding: data, as: UTF8.self)
+        // Judged by lines: the name's own words may appear inside a field, but only as that field's escaped text.
+        let lines = text.components(separatedBy: .newlines)
+        XCTAssertEqual(lines.filter { $0 == "BEGIN:VCARD" }.count, 1, "one card")
+        XCTAssertEqual(lines.filter { $0 == "END:VCARD" }.count, 1, "the name can't end the card early")
+        XCTAssertFalse(lines.contains { $0.hasPrefix("TEL") }, "the name can't add a line of its own")
+        let back = try XCTUnwrap(ContactCard.parse(data))
+        XCTAssertTrue(back.phones.isEmpty, "a name never becomes a phone number")
+        XCTAssertEqual(back.emails, ["ana@example.com"])
+    }
 }
