@@ -51,14 +51,24 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.detect.outputs.version }}
+      # Set instead of `version` when the release is already finished: the
+      # cask job still checks the tap.
+      released: ${{ steps.detect.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
 
+      # A release is finished only when it is published AND carries the tool
+      # ZIP that the catalog pins. A tag alone is not enough: a build that
+      # fails after tagging (a runner that never shows up, say) used to leave
+      # the tag behind, and every later push read the tag as "already released"
+      # and never tried again (#5718). An unfinished release is built again.
       - id: detect
-        name: Detect a new release from the exported manifest
+        name: Detect a new or unfinished release from the exported manifest
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
         run: |
           if [ ! -f .release-please-manifest.json ]; then
             echo "No manifest yet -- monorepo release-please has not cut a release."
@@ -69,15 +79,48 @@ jobs:
             echo "No version in manifest."
             exit 0
           fi
-          # New plain tag OR a component-prefixed tag => already released.
-          if git rev-parse "v$V" >/dev/null 2>&1 || git rev-parse "vitruvian-code-v$V" >/dev/null 2>&1; then
-            echo "v$V (or vitruvian-code-v$V) already released -- nothing to do."
+          # The version goes into a tag, a jq program and $GITHUB_OUTPUT: only
+          # a plain X.Y.Z (with an optional -prerelease) is let through.
+          if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Manifest version '$V' is not X.Y.Z."
+            exit 1
+          fi
+          # A component-prefixed tag is from the old in-mirror release-please:
+          # those releases are done and never rebuilt.
+          if git rev-parse "vitruvian-code-v$V" >/dev/null 2>&1; then
+            echo "vitruvian-code-v$V already released -- nothing to do."
+            exit 0
+          fi
+          if git rev-parse "v$V" >/dev/null 2>&1; then
+            # Rebuilding a finished release would re-sign its files and change
+            # the checksums the catalog pins, so anything but a clear answer
+            # stops here instead of building.
+            if ! state="$(gh release view "v$V" --json isDraft,assets \
+              -q '[.isDraft, ([.assets[].name] | index("vitruvian-code-tool-'"$V"'.zip") != null)] | @tsv' 2>/tmp/view.err)"; then
+              if grep -q "release not found" /tmp/view.err; then
+                state="no release"
+              else
+                cat /tmp/view.err >&2
+                echo "::error::Could not read release v$V; not rebuilding a release that may be finished."
+                exit 1
+              fi
+            fi
+            if [ "$state" = "$(printf 'false\ttrue')" ]; then
+              echo "v$V already released -- nothing to build."
+              echo "released=$V" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "v$V is tagged but not finished ($state) -- building it again."
           else
-            echo "version=$V" >> "$GITHUB_OUTPUT"
             echo "Detected new release v$V."
           fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Tag the exported commit + create the release
+      # The release starts as a draft: nobody sees it, it is not "Latest", and
+      # the catalog does not pick it up. `package` publishes it once every
+      # file is uploaded, so a failed build leaves nothing public, and
+      # "Re-run failed jobs" (or the next push) finishes it.
+      - name: Tag the exported commit + create the draft release
         if: steps.detect.outputs.version
         env:
           GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
@@ -85,9 +128,13 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$V" -m "Release v$V"
-          git push origin "v$V"
-          gh release create "v$V" --title "v$V" --generate-notes
+          if ! git rev-parse "v$V" >/dev/null 2>&1; then
+            git tag -a "v$V" -m "Release v$V"
+            git push origin "v$V"
+          fi
+          if ! gh release view "v$V" >/dev/null 2>&1; then
+            gh release create "v$V" --title "v$V" --generate-notes --draft --verify-tag
+          fi
 
   build-macos:
     needs: detect
@@ -718,17 +765,54 @@ jobs:
           } > /tmp/notes.md
           gh release edit "$TAG" --notes-file /tmp/notes.md
 
+      # Every file is on the release: make it public and "Latest". Until this
+      # step the release is a draft (see `detect`). A release published empty
+      # by an older run is left as it is: --draft=false on it is a no-op.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          gh release edit "$TAG" --draft=false --latest
+
+  # The Homebrew cask, in a job of its own so it is retried: it runs after a
+  # release is published, and again on any later push while the cask is not
+  # yet at the released version (a failed tap push used to be lost, because
+  # the next run saw a finished release and stopped). It reads the published
+  # DMG; it never builds or signs anything.
+  cask:
+    needs: [detect, package]
+    if: >-
+      always() && needs.detect.result == 'success' &&
+      (needs.package.result == 'success' ||
+       (needs.package.result == 'skipped' && needs.detect.outputs.released != ''))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.detect.outputs.version || needs.detect.outputs.released }}
+    steps:
       - name: Update Homebrew Cask
         env:
           GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
         run: |
+          set -euo pipefail
           DMG_FILE="VitruvianCode-${VERSION}-macos.dmg"
-
-          # Calculate SHA256 of the macOS (all Macs) dmg
-          SHA256=$(shasum -a 256 "$DMG_FILE" | awk '{print $1}')
 
           # Clone the tap repository
           git clone https://x-access-token:${GH_TOKEN}@github.com/VitruvianSoftware/homebrew-tap.git tap-repo
+
+          if grep -qF "version \"${VERSION}\"" tap-repo/Casks/nexus-agent.rb 2>/dev/null; then
+            echo "The cask is already at ${VERSION} -- nothing to do."
+            exit 0
+          fi
+
+          # SHA256 of the published macOS (all Macs) dmg, as people download it.
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --pattern "$DMG_FILE"
+          SHA256=$(sha256sum "$DMG_FILE" | awk '{print $1}')
+
           cd tap-repo
 
           # Ensure Casks directory exists
