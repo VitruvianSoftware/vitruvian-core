@@ -156,6 +156,7 @@ struct ChatMenuActions {
         context.features = { row in known ?? inbox.cachedFeatures(for: row.roomID) }
         context.chatName = { inbox.displayTitle(for: $0) }
         context.canLeaveGroups = onLeaveGroup != nil
+        context.followsAllThreads = { ThreadFollowStore.installed?.followsAll(in: $0.roomID) }
         // A chat whose network hasn't been asked what it can do is asked now, for the next menu.
         if rows.count == 1, features == nil { inbox.prefetchFeatures(for: rows[0]) }
         return context
@@ -228,6 +229,16 @@ struct ChatMenuActions {
             } else if let conversation {
                 Task { await ChatRoomActions.editChat(roomID: roomID, conversation: conversation) }
             }
+        case let .renameForMe(roomID):
+            if let conversation { Task { await conversation.beginEditChat(roomID: roomID, scope: .justForMe) } }
+        case let .changePhotoForMe(roomID):
+            if let conversation {
+                Task { await conversation.beginEditChat(roomID: roomID, scope: .justForMe, choosingPhoto: true) }
+            }
+        case let .resetNameAndPhoto(roomID):
+            if let conversation { Task { _ = await conversation.resetLocalOverride(roomID: roomID) } }
+        case let .followAllThreads(roomID, on):
+            if on { ThreadFollowStore.installed?.followAll(in: roomID) } else { ThreadFollowStore.installed?.unfollowAll(in: roomID) }
         case let .leaveGroup(roomID): onLeaveGroup?(roomID)
         case let .deleteChat(roomID):
             if let onDeleteChat { onDeleteChat(roomID) } else { confirmAndDelete(roomID) }

@@ -281,6 +281,20 @@ public final class InboxModel: ObservableObject {
     private let requestHandleLoader = RequestHandleLoader()
     private var requestHandleRetry: Task<Void, Never>?
     private var knownMembersSubscription: AnyCancellable?
+    private var nicknameSubscription: AnyCancellable?
+    /// Remembers the open chat for the next launch (the main window's inbox only; nil keeps nothing).
+    private let lastOpenChat: LastOpenChatStore?
+    /// The last open chat has been looked for, once, after the first read of the list. Until then the selection is not
+    /// remembered: the app starts with no chat open, and that must not wipe the chat it is about to open again.
+    private var lastChatRestoreDone = false
+    private var lastChatRestoreInFlight = false
+    /// How many times the engine couldn't be asked whether the chat exists (a failed lookup is tried once more, on the
+    /// next load of the list, and then given up on without forgetting the chat).
+    private var lastChatRestoreFailures = 0
+    private var unlockObserver: AnyCancellable?
+    /// The last open chat is being looked for: the window shows its loading state, not "no chat open", so the inbox
+    /// doesn't flash its empty pane and then jump to the chat.
+    @Published public private(set) var isRestoringLastChat = false
     /// The lookup in flight for the open chat, which a draft asked for meanwhile shares. `serial` tells a lookup
     /// from an older one for the same chat.
     private var rowLookup: (roomID: String, serial: Int, task: Task<InboxRow?, Never>)?
@@ -309,7 +323,7 @@ public final class InboxModel: ObservableObject {
     ///   - toastSleep: waits `toastDuration`; tests give one they can open.
     public init(appModel: AppModel, hasTelegramCredentials: @escaping @MainActor () -> Bool = { true },
                 preferences: InboxPreferences, entitlement: any EntitlementProvider = AlwaysEntitled(),
-                followsAppSelection: Bool = true,
+                followsAppSelection: Bool = true, lastOpenChat: LastOpenChatStore? = nil,
                 window: TimeInterval = 0.1, retryDelay: TimeInterval = 2,
                 sleep: @escaping @Sendable (TimeInterval) async -> Void = { await waitForInboxWindow($0) },
                 toastDuration: TimeInterval = 6,
@@ -320,6 +334,7 @@ public final class InboxModel: ObservableObject {
         self.preferences = preferences
         self.entitlement = entitlement
         self.followsAppSelection = followsAppSelection
+        self.lastOpenChat = lastOpenChat
         self.window = window
         self.retryDelay = retryDelay
         self.sleep = sleep
@@ -328,6 +343,9 @@ public final class InboxModel: ObservableObject {
         self.observedLifecycle = lifecycle
         // The views watch this model; the open chat and the accounts are the app model's.
         subscription = appModel.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        nicknameSubscription = AccountNicknameStore.shared.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         knownMembersSubscription = KnownGroupMembersStore.shared.didUpdate.sink { [weak self] appID in
             guard let self, appID == ObjectIdentifier(self.appModel) else { return }
             self.objectWillChange.send()
@@ -346,6 +364,11 @@ public final class InboxModel: ObservableObject {
                 self?.selectionChanged(to: roomID)
             }
         }
+        // A chat to reopen while the app was locked at launch is opened once it is unlocked.
+        unlockObserver = NotificationCenter.default
+            .publisher(for: SystemLifecycleModel.didUnlockNotification)
+            .sink { [weak self] _ in self?.restoreLastOpenChat() }
+        if followsAppSelection, lastOpenChat?.load() != nil { isRestoringLastChat = true }
         self.lockObserver = NotificationCenter.default
             .publisher(for: SystemLifecycleModel.didLockNotification)
             .sink { [weak self] notification in
@@ -560,6 +583,9 @@ public final class InboxModel: ObservableObject {
         if startNewChatDraft != nil {
             cancelStartNewChat()
         }
+        // A chat opened is always the one remembered. "No chat open" is, only once the last chat has been looked for: the
+        // app starts with none, and that must not wipe the chat about to be opened again.
+        if followsAppSelection, roomID != nil || lastChatRestoreDone { lastOpenChat?.save(roomID) }
         if let roomID {
             recordRecentlyViewed(roomID)
             markSeenAfterSnooze(roomID)
@@ -582,6 +608,72 @@ public final class InboxModel: ObservableObject {
             guard let self, self.rowLookup?.serial == serial, client === self.appModel.client, let row else { return }
             self.lookedUpRow = row
             self.onSelectedRowLookedUp(row)
+        }
+    }
+
+    /// Opens again the chat the window had open when the app last closed, once the list has loaded (and the app is
+    /// unlocked). The chat is forgotten only when the engine says it doesn't exist: if the engine couldn't be asked, it
+    /// is kept and asked again on the next load of the list, once. A chat opened by then (a click on a notification at
+    /// launch, say) wins, and is the one remembered.
+    private func restoreLastOpenChat() {
+        guard followsAppSelection, isLoaded, !lastChatRestoreDone, !lastChatRestoreInFlight,
+              let store = lastOpenChat else { return }
+        guard let id = store.load() else {
+            finishRestoringLastChat()
+            return
+        }
+        if !appModel.openRoomIDs.isEmpty {
+            store.save(appModel.selectedRoomID)
+            finishRestoringLastChat()
+            return
+        }
+        guard !isLocked else { return } // asked again when unlocked
+        lastChatRestoreInFlight = true
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome: RowLookup = id.hasPrefix("merge:")
+                ? (self.mergedChats[id] != nil ? .found : .missing)
+                : await self.lookUpRowOutcome(id)
+            self.lastChatRestoreInFlight = false
+            if !self.appModel.openRoomIDs.isEmpty {
+                store.save(self.appModel.selectedRoomID) // chosen while the lookup was out
+                self.finishRestoringLastChat()
+                return
+            }
+            switch outcome {
+            case .found:
+                self.select(id)
+                self.finishRestoringLastChat()
+            case .missing:
+                store.save(nil)
+                self.finishRestoringLastChat()
+            case .failed:
+                // Kept. The inbox shows meanwhile; the next load of the list asks once more.
+                self.lastChatRestoreFailures += 1
+                self.isRestoringLastChat = false
+                if self.lastChatRestoreFailures >= 2 { self.finishRestoringLastChat() }
+            }
+        }
+    }
+
+    private func finishRestoringLastChat() {
+        lastChatRestoreDone = true
+        isRestoringLastChat = false
+    }
+
+    /// What the engine said when asked for one chat.
+    enum RowLookup { case found, missing, failed }
+
+    /// Whether the engine has the chat: `.missing` only when it answered and doesn't; `.failed` when it couldn't answer.
+    func lookUpRowOutcome(_ roomID: String) async -> RowLookup {
+        if knownRow(roomID) != nil { return .found }
+        guard let client = appModel.client else { return .failed }
+        do {
+            let result: InboxResult = try await client.call("inbox.list", InboxListParams(roomIDs: [roomID]))
+            guard client === appModel.client else { return .failed }
+            return result.rooms.contains { $0.roomID == roomID } ? .found : .missing
+        } catch {
+            return .failed
         }
     }
 
@@ -611,6 +703,13 @@ public final class InboxModel: ObservableObject {
             }
             onSelectDetachedRoom?(resolved)
         }
+    }
+
+    /// The small account tag after a chat's name (shown while the network has more than one account): the nickname the
+    /// person gave the account, else what the network calls it. Nil when the chat shows no tag.
+    public func accountTag(for row: InboxRow) -> String? {
+        guard let tag = row.accountTag else { return nil }
+        return AccountNicknameStore.shared.label(network: row.network, networkName: tag, accounts: accounts)
     }
 
     /// A network's name for people, for its badge's tooltip: the engine's, or the network's own id before the
@@ -665,7 +764,7 @@ public final class InboxModel: ObservableObject {
                 Self.reason(of: login.state).map {
                     AccountBanner(network: account.network, displayName: account.displayName, reason: $0,
                                   detail: login.error, action: .reconnect, accountID: login.accountID,
-                                  accountName: named ? Self.name(of: login) : nil)
+                                  accountName: named ? Self.name(of: login, on: account.network) : nil)
                 }
             }
         }
@@ -681,9 +780,12 @@ public final class InboxModel: ObservableObject {
         }
     }
 
-    /// An account's name for a banner or the strip; nil when the network hasn't said.
-    private static func name(of login: Login) -> String? {
-        login.remoteName.isEmpty ? nil : login.remoteName
+    /// An account's name for a banner or the strip: the nickname the person gave it, else what the network calls it;
+    /// nil when it has neither.
+    private static func name(of login: Login, on network: String) -> String? {
+        let label = AccountNicknameStore.shared.label(network: network, accountID: login.accountID,
+                                                      fallback: login.remoteName)
+        return label.isEmpty ? nil : label
     }
 
     /// One item per linked account (each login, named when the network has more than one), in the engine's order.
@@ -701,7 +803,7 @@ public final class InboxModel: ObservableObject {
                 AccountStatusItem(network: account.network, displayName: account.displayName,
                                   isReconnecting: !starting && Self.reconnectingStates.contains(login.state),
                                   isStarting: starting, accountID: login.accountID,
-                                  accountName: named ? Self.name(of: login) : nil)
+                                  accountName: named ? Self.name(of: login, on: account.network) : nil)
             }
         }
     }
@@ -2133,6 +2235,7 @@ public final class InboxModel: ObservableObject {
         if !isLoaded {
             isLoaded = true
         }
+        restoreLastOpenChat()
         fileShortCodeSenders(in: deduped, isInbox: query.space == "inbox", using: client)
         return true
     }
@@ -2321,6 +2424,34 @@ public final class InboxModel: ObservableObject {
         }
     }
 
+    /// Message yourself: opens, or first creates, the chat the person has with themselves on `target`'s account (Note to
+    /// Self, Saved Messages…), the way any chat is started from an ID: `people.resolve` with the account's own.
+    public func messageYourself(_ target: SelfChat.Target) async {
+        guard !isLocked, let client = appModel.client else { return }
+        let failure = String(localized: "Couldn’t open your chat with yourself on \(target.displayName).")
+        var lastError: Error?
+        // One identifier, or for Google Messages one per SIM: each in turn, until one gives a chat.
+        for identifier in target.identifiers {
+            do {
+                let contact: ContactCandidate = try await client.call(
+                    "people.resolve",
+                    PeopleResolveParams(network: target.network, accountID: target.accountID,
+                                        identifier: identifier, startChat: true)
+                )
+                guard client === appModel.client else { return }
+                if let roomID = contact.roomID, !roomID.isEmpty {
+                    requestRead(waiting: false)
+                    select(roomID)
+                    return
+                }
+            } catch {
+                lastError = error
+            }
+        }
+        guard client === appModel.client else { return }
+        showToast(lastError.map { EngineErrorText.text(for: $0, network: target.network, fallback: failure) } ?? failure)
+    }
+
     /// Resolves `action.query` on `action.network` / `action.accountID` via `people.resolve(startChat: true)`.
     public func performStartNewChatLookup(_ action: StartNewChatLookupAction) async {
         guard !isLocked else { return }
@@ -2476,7 +2607,8 @@ public final class InboxModel: ObservableObject {
             existingMerge: existing,
             initialRows: existing == nil ? [row] : [],
             suggestions: [],
-            availableDirectRooms: directRooms.isEmpty ? [row] : directRooms
+            availableDirectRooms: directRooms.isEmpty ? [row] : directRooms,
+            accounts: accounts
         )
         Task { [weak self] in
             guard let self, let client = self.appModel.client else { return }
@@ -2884,7 +3016,10 @@ public struct StartNewChatDraft: Equatable, Sendable {
                         network: account.network,
                         networkDisplayName: account.displayName,
                         accountID: login.accountID,
-                        accountLabel: multipleLogins ? login.remoteName : "",
+                        accountLabel: multipleLogins
+                            ? AccountNicknameStore.shared.label(network: account.network, accountID: login.accountID,
+                                                                fallback: login.remoteName)
+                            : "",
                         query: trimmed
                     )
                 )
@@ -2930,6 +3065,8 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
     public var searchQuery: String
     public var suggestions: [MergeSuggestion]
     public var availableDirectRooms: [InboxRow]
+    /// The accounts, to name a chat's account as the person does (their nickname for it).
+    public var accounts: [Account]
     public var errorMessage: String?
     public var isSubmitting: Bool
 
@@ -2938,6 +3075,7 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
         initialRows: [InboxRow] = [],
         suggestions: [MergeSuggestion] = [],
         availableDirectRooms: [InboxRow] = [],
+        accounts: [Account] = [],
         searchQuery: String = "",
         errorMessage: String? = nil,
         isSubmitting: Bool = false
@@ -2955,8 +3093,15 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
         self.searchQuery = searchQuery
         self.suggestions = suggestions
         self.availableDirectRooms = availableDirectRooms
+        self.accounts = accounts
         self.errorMessage = errorMessage
         self.isSubmitting = isSubmitting
+    }
+
+    /// The account a chat is on, for the checklist: its nickname, else what the network calls it; nil for no tag.
+    public func accountName(for row: InboxRow) -> String? {
+        guard let tag = row.accountTag else { return nil }
+        return AccountNicknameStore.shared.label(network: row.network, networkName: tag, accounts: accounts)
     }
 
     public var canSave: Bool {
@@ -2989,6 +3134,7 @@ public struct MergedChatEditorDraft: Equatable, Sendable {
             row.name.localizedCaseInsensitiveContains(trimmed)
                 || row.network.localizedCaseInsensitiveContains(trimmed)
                 || row.loginName.localizedCaseInsensitiveContains(trimmed)
+                || (accountName(for: row)?.localizedCaseInsensitiveContains(trimmed) ?? false)
         }
     }
 }

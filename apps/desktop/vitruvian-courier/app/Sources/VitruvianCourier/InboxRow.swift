@@ -54,6 +54,8 @@ struct RowStyle: Equatable {
 struct InboxRowView<HoverMenu: View>: View {
     let row: InboxRow
     var displayTitleOverride: String? = nil
+    /// The account tag after the name, when the person gave the account a nickname (it replaces the network's name for it).
+    var accountTagOverride: String? = nil
     /// A request's sender handle from the engine, when it has one: tells apart strangers the bridge could not name.
     var requestHandle: String = ""
     /// "Snoozed until …" for a chat in the Snoozed view, "Back from snooze" for one a snooze just returned; nil for any
@@ -186,7 +188,7 @@ struct InboxRowView<HoverMenu: View>: View {
                             .lineLimit(1)
                             // The name keeps its room first; the account tag gives way before it.
                             .layoutPriority(1)
-                        if let tag = row.accountTag { AccountTag(name: tag) }
+                        if let tag = accountTagOverride ?? row.accountTag { AccountTag(name: tag) }
                         Spacer(minLength: 4)
                         HStack(spacing: 3) {
                             Text(RelativeTime.text(forMillis: row.lastTS, now: now, timeFormat: style.timeFormat))

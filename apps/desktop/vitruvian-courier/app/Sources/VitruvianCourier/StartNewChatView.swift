@@ -523,9 +523,11 @@ public struct StartNewChatView: View {
             if connectedLogins.count > 1 {
                 for login in connectedLogins {
                     let key = "\(account.network):\(login.accountID)"
-                    let title = login.remoteName.isEmpty
+                    let accountName = AccountNicknameStore.shared.label(
+                        network: account.network, accountID: login.accountID, fallback: login.remoteName)
+                    let title = accountName.isEmpty
                         ? account.displayName
-                        : "\(account.displayName) (\(login.remoteName))"
+                        : "\(account.displayName) (\(accountName))"
                     items.append(
                         AccountPillItem(
                             id: key,
@@ -1388,9 +1390,10 @@ public struct StartNewChatView: View {
         }
         let connectedLogins = account.logins.filter { $0.state == .connected }
         if connectedLogins.count > 1,
-           let login = connectedLogins.first(where: { $0.accountID == endpoint.accountID }),
-           !login.remoteName.isEmpty {
-            return "\(networkName) (\(login.remoteName))"
+           let login = connectedLogins.first(where: { $0.accountID == endpoint.accountID }) {
+            let accountName = AccountNicknameStore.shared.label(
+                network: endpoint.network, accountID: login.accountID, fallback: login.remoteName)
+            if !accountName.isEmpty { return "\(networkName) (\(accountName))" }
         }
         return networkName
     }

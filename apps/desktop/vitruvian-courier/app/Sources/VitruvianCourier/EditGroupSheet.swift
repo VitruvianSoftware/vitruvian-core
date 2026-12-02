@@ -67,6 +67,13 @@ public struct EditGroupSheet: View {
         .padding(20)
         .frame(width: 440)
         .frame(minHeight: 340)
+        .onAppear {
+            // Change Photo for Me… opens the sheet with the photo chooser already up.
+            if draft.opensPhotoPicker {
+                draft.opensPhotoPicker = false
+                pickAvatar()
+            }
+        }
     }
 
     private var headerSection: some View {

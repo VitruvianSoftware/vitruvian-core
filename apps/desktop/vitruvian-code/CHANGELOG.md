@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.54.2...vitruvian-code-v1.55.0) (2026-12-01)
+
+
+### Features
+
+* **vitruvian-courier:** motion toggles, track flight, language picker, coloured code blocks ([#5666](https://github.com/VitruvianSoftware/vitruvian-core/issues/5666)) ([772f985](https://github.com/VitruvianSoftware/vitruvian-core/commit/772f9856d0f2b0e35bbf71c03ec5036bd1a1f88a))
+
 ## [1.54.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.54.1...vitruvian-code-v1.54.2) (2026-12-01)
 
 

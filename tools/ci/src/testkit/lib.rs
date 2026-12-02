@@ -335,7 +335,7 @@ pub fn assert_lacks(hay: &str, needle: &str, what: &str) {
     );
 }
 
-/// One job of a workflow file, as the fast-lane and fast-pass guards read it:
+/// One job of a workflow file, as the fast-pass guards read it:
 /// its id, its `needs:` line, and its `if:` condition folded onto one line.
 #[derive(Debug)]
 pub struct WorkflowJob {

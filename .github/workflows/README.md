@@ -41,8 +41,7 @@ key.
   pins it, including the trigger and the token narrowing.
 
 **Who the PR is from:** the sync App's bot, not `ipv1337`, so James can approve
-it, including protected-path PRs the agent-guard ruleset holds for him. It is
-not an agent app, so the PR runs the full CI, not the agent fast lane.
+it, including protected-path PRs the agent-guard ruleset holds for him.
 
 ### `image-update-pr-automerge.yaml` — auto-merge image digest bump PRs
 

@@ -38,6 +38,8 @@ public struct EditGroupDraft: Equatable, Identifiable, Sendable {
     public var localAvatarPath: String
     /// The other person's user ID in a one-to-one chat ("" when unknown), for the avatar's colour.
     public var directPeerID = ""
+    /// The sheet opens its photo chooser as it appears (Change Photo for Me…).
+    public var opensPhotoPicker = false
     public var avatarIdentity: String { AvatarColor.identity(id: directPeerID.isEmpty ? roomID : directPeerID, fallbackName: name) }
 
     /// **For Everyone** is enabled only when at least one of `canSetName`, `canSetTopic`, or `canSetAvatar` is true.
@@ -875,6 +877,12 @@ public final class ConversationModel: ObservableObject {
             // A thread reply of mine may have gone: looked at once the pane has the page (the value comes first).
             Task { @MainActor [weak self] in self?.countReplies() }
         })
+        // Following or unfollowing a thread changes which threads the chat's "New replies" line lists.
+        if let follows = ThreadFollowStore.installed {
+            subscriptions.append(follows.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+                self?.readUnreadThreads()
+            })
+        }
         appModel.onConnect { [weak self] client in await self?.reload(from: client) }
         appModel.onChange { [weak self] change in self?.handle(change) }
         self.attention.onReturn { [weak self] in self?.personReturned() }
@@ -1513,10 +1521,49 @@ public final class ConversationModel: ObservableObject {
         let owner = generation
         Task { [weak self] in
             let result: UnreadThreadsResult? = try? await client.call("thread.unread", RoomParams(roomID: room))
+            // Threads the person started or wrote in before follows were kept are found out first.
+            if let follows = ThreadFollowStore.installed, let result {
+                for thread in result.threads where follows.isUnknown(root: thread.rootID, in: room) {
+                    await follows.settle(root: thread.rootID, in: room, client: client)
+                }
+            }
             guard let self, let result, owner == self.generation, client === self.appModel.client,
                   self.roomID == room else { return }
-            self.unreadThreads = result.threads
+            self.unreadThreads = Self.followed(result.threads, in: room)
         }
+    }
+
+    /// The threads the chat's "New replies" line lists: the followed ones, and any with a reply that mentions me. Every
+    /// thread while follows aren't kept.
+    static func followed(_ threads: [UnreadThread], in room: String) -> [UnreadThread] {
+        guard let follows = ThreadFollowStore.installed else { return threads }
+        return threads.filter { follows.delivers(root: $0.rootID, in: room, mentionsMe: $0.unreadMentionsMe) }
+    }
+
+    // MARK: - Following threads
+
+    /// Whether the thread rooted at `rootID` in the open chat is followed; nil while follows aren't kept.
+    public func isFollowingThread(_ rootID: String) -> Bool? {
+        guard let follows = ThreadFollowStore.installed, let room = roomID else { return nil }
+        return follows.isFollowing(root: rootID, in: room)
+    }
+
+    /// Follow Thread (`on`) or Unfollow Thread. On this Mac only: nothing goes to the network.
+    public func setFollowingThread(_ rootID: String, to on: Bool) {
+        guard !isLocked, let follows = ThreadFollowStore.installed, let room = roomID else { return }
+        if on { follows.follow(root: rootID, in: room) } else { follows.unfollow(root: rootID, in: room) }
+    }
+
+    /// Whether Follow All Threads is on for the open chat; nil while follows aren't kept.
+    public var followsAllThreads: Bool? {
+        guard let follows = ThreadFollowStore.installed, let room = roomID, !room.hasPrefix("merge:") else { return nil }
+        return follows.followsAll(in: room)
+    }
+
+    /// Follow All Threads (`on`) or stop following them all, for the open chat.
+    public func setFollowingAllThreads(_ on: Bool) {
+        guard !isLocked, let follows = ThreadFollowStore.installed, let room = roomID else { return }
+        if on { follows.followAll(in: room) } else { follows.unfollowAll(in: room) }
     }
 
     /// The thread pane read `rootID`'s thread: its summary says nothing new, and the banner drops it, at once. The
@@ -3176,8 +3223,18 @@ public final class ConversationModel: ObservableObject {
 
     // MARK: - Edit Group / Chat, Add Participants, Member Actions, Leave, Delete & Report Spam (Task 10)
 
-    /// Opens the Edit Group / Edit Chat sheet for `info` (or the open chat's `chatInfo`).
-    public func beginEditChat(info: RoomInfoResult? = nil, roomID targetRoomID: String? = nil) async {
+    /// Opens the Edit Group / Edit Chat sheet for `info` (or the open chat's `chatInfo`). With `scope`, it opens on that
+    /// scope: Rename for Me… and Change Photo for Me… open it on Just for Me, and the second also opens the photo chooser.
+    public func beginEditChat(info: RoomInfoResult? = nil, roomID targetRoomID: String? = nil,
+                              scope: EditGroupScope? = nil, choosingPhoto: Bool = false) async {
+        await prepareEditChat(info: info, roomID: targetRoomID)
+        guard var draft = activeEditGroupDraft else { return }
+        if let scope { draft.selectScope(scope) }
+        draft.opensPhotoPicker = choosingPhoto
+        activeEditGroupDraft = draft
+    }
+
+    private func prepareEditChat(info: RoomInfoResult? = nil, roomID targetRoomID: String? = nil) async {
         guard !isLocked else { return }
         let resolvedInfo: RoomInfoResult?
         if let info {

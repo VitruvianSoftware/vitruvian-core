@@ -210,7 +210,9 @@ public struct BridgesSettingsPane: View {
                 .fill(statusColor(login.state.rawValue))
                 .frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1) {
-                Text(login.remoteName.isEmpty ? login.accountID : login.remoteName)
+                Text(AccountNicknameStore.shared.label(
+                    network: bridge.network, accountID: login.accountID,
+                    fallback: login.remoteName.isEmpty ? login.accountID : login.remoteName))
                     .font(.callout.weight(.medium))
                 HStack(spacing: 6) {
                     Text(login.accountID)

@@ -308,7 +308,7 @@ jobs:
       # Site catalog freshness (#5273 fallout). apps/web/vitruviansoftware-dev
       # carries generated extension/catalog files written by
       # //tools/sync-site-tools:sync. Checking them here catches drift on
-      # agent-fast-lane PRs without waiting for the merge queue.
+      # PRs without waiting for the merge queue.
       - name: Assert site catalog files are in sync
         if: steps.gate.outputs.relevant != 'false'
         run: |

@@ -175,8 +175,8 @@ public struct MergedChatEditorSheet: View {
                                         Text(networkName)
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
-                                        if !row.loginName.isEmpty {
-                                            Text("· \(row.loginName)")
+                                        if let accountName = draft.accountName(for: row) {
+                                            Text("· \(accountName)")
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)

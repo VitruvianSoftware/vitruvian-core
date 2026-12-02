@@ -240,6 +240,14 @@ struct InboxCommands: Commands {
             }
             .registryShortcut("Search: Room", in: hotkeys)
             .disabled(!hotkeyDispatcher.canPerform("Search: Room"))
+            // Replies in followed threads notify; this follows every thread of the open chat (on this Mac only).
+            if conversation.followsAllThreads == true {
+                Button(String(localized: "Unfollow All Threads")) { conversation.setFollowingAllThreads(false) }
+                    .disabled(lifecycle.isLocked)
+            } else {
+                Button(String(localized: "Follow All Threads")) { conversation.setFollowingAllThreads(true) }
+                    .disabled(lifecycle.isLocked || conversation.followsAllThreads == nil)
+            }
             Divider()
             actions
                 .disabled(lifecycle.isLocked)

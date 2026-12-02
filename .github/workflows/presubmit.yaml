@@ -88,56 +88,9 @@ jobs:
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/queued.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Read the base commit's fast-lane rule
-        id: fastlane-src
-        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'agent-fast-lane')
-        continue-on-error: true
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          src="$RUNNER_TEMP/fast-lane-base"
-          for f in tools/ci/src/agent_fast_lane/lib.rs tools/ci/src/agent_fast_lane/main.rs tools/shell-compat/src/lib.rs tools/agent-app/agents.tsv; do
-            mkdir -p "$src/$(dirname "$f")"
-            if ! git show "$PR_BASE_SHA:$f" > "$src/$f"; then
-              echo "::notice::The base commit has no fast-lane rule yet; every unit runs."
-              exit 0
-            fi
-          done
-          echo "root=$src" >> "$GITHUB_OUTPUT"
-
-      - name: Build the base commit's fast-lane rule
-        id: fastlane-bin
-        if: steps.fastlane-src.outputs.root != ''
-        continue-on-error: true
-        uses: ./.github/actions/build-ci-tool
-        with:
-          tool: agent_fast_lane
-          source-root: ${{ steps.fastlane-src.outputs.root }}
-
-      - name: Is this an agent PR in the fast lane?
-        id: fastlane
-        if: steps.fastlane-bin.outputs.path != ''
-        continue-on-error: true
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
-          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          AGENTS_TSV: ${{ steps.fastlane-src.outputs.root }}/tools/agent-app/agents.tsv
-          FAST_LANE_BIN: ${{ steps.fastlane-bin.outputs.path }}
-        run: |
-          "$FAST_LANE_BIN" | tee "$RUNNER_TEMP/fast-lane.out"
-          {
-            echo "### Agent fast lane?"
-            echo ""
-            echo "- verdict: $(sed -n 's/^verdict=//p' "$RUNNER_TEMP/fast-lane.out")"
-            echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/fast-lane.out")"
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Has this exact code already passed? (log only)
         id: fastpass
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -158,23 +111,23 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Free up runner disk space
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         uses: ./.github/actions/free-disk-space
 
       - name: Set up Bazel
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         uses: ./.github/actions/setup-bazel
 
       - name: Restore the extracted LLVM toolchain
         id: llvm-contents
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         uses: ./.github/actions/llvm-cache-restore
         with:
           restore-only: "true"
 
       - name: Fetch the dependency map kept under a git ref
         id: mapref
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -191,7 +144,7 @@ jobs:
 
       - name: List recent ancestors of the diff base
         id: mapkeys
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
@@ -206,7 +159,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependency map for the diff base
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast' && steps.mapref.outputs.commit == ''
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -224,7 +177,6 @@ jobs:
           RELEASE_SKIP: ${{ steps.release.outputs.skip }}
           QUEUED: ${{ steps.queued.outputs.verdict }}
           QUEUED_RUN: ${{ steps.queued.outputs.run }}
-          FAST_LANE: ${{ steps.fastlane.outputs.verdict }}
           ALL_UNITS: '["antigravity-ext-marketplace","antigravity-gh-watch","antigravity-hookify","antigravity-live-context","antigravity-plugins-conformance","antigravity-ralph-loop","antigravity-receipts-report","antigravity-savvy-fleet","antigravity-security-guidance","antigravity-vitruvian-orchestrator","antigravity-worktree-band","backstage-backend","claude-code-vitruvian-orchestrator","design-system","backstage-app","design-system-android","gods-eye-view","mini-party","oauth-user-inspector","opencode-vitruvian-orchestrator","peripherals","pulumi-repo-config","remote","remote-boot","remote-mac-agent","remote-mac-menu","vitruvian-atrium-macos","vitruvian-code-src","vitruvian-code-macos","vitruvian-courier-app-macos","vitruvian-courier-engine-macos","vitruvian-devx","vitruvian-github","vitruvian-homelab","vitruvian-mcp-auth","vitruvian-relay","vitruvian-relay-protocol","vitruvian-sdk","vitruvian-slack-mcp-service","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web","vitruvian-wand-android","vitruvian-wand-linux","vitruvian-wand-macos","vrelay","vrelay-dc","vrelay-install"]'
         run: |
           set +e -u -o pipefail
@@ -233,13 +185,6 @@ jobs:
             echo "units=[]" >> "$GITHUB_OUTPUT"
             echo "degraded=false" >> "$GITHUB_OUTPUT"
             printf '### Affected units\n\nRelease-bot PR: none on the pull request. The merge queue tests the exact commit that lands.\n' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [ "$FAST_LANE" = "fast" ]; then
-            echo "Agent PR in the fast lane: no units run here; the merge queue runs them on the commit that lands."
-            echo "units=[]" >> "$GITHUB_OUTPUT"
-            echo "degraded=false" >> "$GITHUB_OUTPUT"
-            printf '### Affected units\n\nAgent PR in the fast lane: none on the pull request. The merge queue tests the exact commit that lands.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$QUEUED" = "hit" ]; then

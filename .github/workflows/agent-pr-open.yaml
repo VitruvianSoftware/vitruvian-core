@@ -35,7 +35,6 @@
 #
 # The PR's author is the sync App's bot, not ipv1337, so James can approve it,
 # including the protected-path PRs that agent-guard's ruleset holds for him.
-# It is not an agent app, so the PR runs the full CI, not the agent fast lane.
 name: Agent PR open
 
 on:
