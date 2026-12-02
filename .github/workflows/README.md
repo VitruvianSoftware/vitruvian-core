@@ -43,6 +43,20 @@ key.
 **Who the PR is from:** the sync App's bot, not `ipv1337`, so James can approve
 it, including protected-path PRs the agent-guard ruleset holds for him.
 
+### `agent-pr-automerge.yaml` — auto-merge cloud-session agent PRs
+
+**What it does:** when `agent-pr-open.yaml` finishes successfully on an
+`agent/**` or `claude/**` branch, arms auto-merge (`--squash --auto`) on the
+bot-authored PR so it enters the merge queue once required checks pass.
+
+**Why it is a separate `workflow_run` workflow:** `agent-pr-open.yaml` checks
+out and builds code from the pushed branch, so its token stays narrowed to
+`pull-requests: write`. `agent-pr-automerge.yaml` runs in the default-branch
+(`main`) context only, never executes branch code, respects `do-not-automerge`,
+`dev-deploy-red`, `beta-not-built`, and draft state, and only arms auto-merge
+into the merge queue (which never exercises a ruleset bypass — protected-path
+PRs still wait for James's approval).
+
 ### `image-update-pr-automerge.yaml` — auto-merge image digest bump PRs
 
 **What it does:** on every bot-authored PR from an `image-updates/*` branch

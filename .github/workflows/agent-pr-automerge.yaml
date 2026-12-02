@@ -1,0 +1,113 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Agent PR auto-merge
+
+# Arms auto-merge (into the merge queue) on PRs opened by `agent-pr-open.yaml`
+# for cloud-session agent branches (`agent/**`, `claude/**`).
+#
+# Why: a cloud session holds no agent GitHub App PEM key, so neither
+# `//tools/agent-app -- pr-create` nor `pr-enqueue` can run there, and
+# agent-guard refuses raw `gh pr merge`. `agent-pr-open.yaml` opens the PR with
+# a token narrowed to `pull-requests: write` (which cannot arm auto-merge); this
+# companion workflow finishes the handoff by arming `--squash --auto`.
+#
+# Why `workflow_run` (not `pull_request` and not inside `agent-pr-open.yaml`):
+#   * `agent-pr-open.yaml` checks out the pushed branch and builds Rust code
+#     from it, so its token stays narrowed to `pull-requests: write` and never
+#     holds `contents: write`.
+#   * `workflow_run` always executes the workflow file from `main` and checks
+#     out `main` only -- never untrusted branch code -- and only invokes
+#     `gh pr merge --squash --auto` (never a direct merge or admin bypass).
+#   * Auto-merge into the merge queue NEVER exercises a ruleset bypass: every
+#     required CI check must still pass, and protected-path PRs
+#     (`guard_review.go`, including `.github/workflows/**`) still wait for
+#     James's approval before the queue will accept them.
+on:
+  workflow_run:
+    workflows: ["Agent PR open"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-pr-automerge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      (startsWith(github.event.workflow_run.head_branch, 'agent/') ||
+       startsWith(github.event.workflow_run.head_branch, 'claude/'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      # Checks out `main` (default on workflow_run), never the PR branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mint App token
+        id: app-token
+        uses: ./.github/actions/mint-sync-app-token
+        with:
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: VitruvianSoftware
+          repositories: vitruvian-core
+
+      - name: Enable auto-merge so the PR merges through the queue
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          pr_json="$(gh pr list -R "$REPO" --head "$BRANCH" --state open \
+            --json number,author,isDraft,autoMergeRequest,labels --jq '.[0] // empty')"
+          if [ -z "$pr_json" ]; then
+            echo "No open PR for branch $BRANCH — nothing to enqueue."
+            exit 0
+          fi
+          state="$(printf '%s\n' "$pr_json" | jq -r '
+            [
+              .number,
+              (.author.is_bot // false),
+              (.isDraft // false),
+              (.autoMergeRequest != null),
+              ((.labels // [] | map(.name) | any(. == "do-not-automerge" or . == "dev-deploy-red" or . == "beta-not-built")))
+            ] | map(tostring) | join(" ")
+          ')"
+          read -r num is_bot draft enabled held <<<"$state"
+          if [ "$is_bot" != "true" ]; then
+            echo "PR #$num on $BRANCH is not bot-authored — leaving auto-merge alone."
+            exit 0
+          fi
+          if [ "$held" = "true" ] || [ "$draft" = "true" ]; then
+            echo "PR #$num on $BRANCH is held (hold-label: $held, draft: $draft) — leaving auto-merge alone."
+            exit 0
+          fi
+          if [ "$enabled" = "true" ]; then
+            echo "Auto-merge already enabled on PR #$num ($BRANCH)."
+            exit 0
+          fi
+          echo "Enabling auto-merge for agent PR #$num (branch $BRANCH); the merge queue merges it on green CI."
+          gh pr merge "$num" -R "$REPO" --squash --auto

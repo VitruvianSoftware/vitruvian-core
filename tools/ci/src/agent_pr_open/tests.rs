@@ -272,3 +272,56 @@ fn the_workflow_token_can_open_prs_and_nothing_else() {
         "no token left in .git/config",
     );
 }
+
+fn automerge_workflow() -> String {
+    read(
+        std::env::current_dir()
+            .unwrap()
+            .join(".github/workflows/agent-pr-automerge.yaml"),
+    )
+}
+
+#[test]
+fn the_automerge_workflow_runs_only_via_workflow_run_from_main() {
+    // Must use workflow_run (default-branch context) so an agent branch cannot
+    // edit the workflow to steal SYNC_APP_PRIVATE_KEY on pull_request.
+    let y = automerge_workflow();
+    assert_has(
+        &y,
+        "on:\n  workflow_run:\n    workflows: [\"Agent PR open\"]\n    types: [completed]\n",
+        "workflow_run trigger",
+    );
+    assert_lacks(&y, "pull_request:", "never triggered on pull_request");
+    assert_has(
+        &y,
+        "permissions:\n  contents: read\n",
+        "GITHUB_TOKEN read-only",
+    );
+    assert_has(
+        &y,
+        "persist-credentials: false",
+        "no token left in .git/config",
+    );
+}
+
+#[test]
+fn the_automerge_workflow_respects_holds_and_only_arms_queue_automerge() {
+    let y = automerge_workflow();
+    assert_has(
+        &y,
+        "uses: ./.github/actions/mint-sync-app-token",
+        "shared mint",
+    );
+    assert_has(&y, "owner: VitruvianSoftware", "scoped owner");
+    assert_has(&y, "repositories: vitruvian-core", "scoped repo");
+    assert_has(&y, "do-not-automerge", "respects do-not-automerge");
+    assert_has(&y, "dev-deploy-red", "respects dev-deploy-red");
+    assert_has(&y, "beta-not-built", "respects beta-not-built");
+    assert_has(&y, "is_bot", "bot-authored guard");
+    assert_has(
+        &y,
+        "gh pr merge \"$num\" -R \"$REPO\" --squash --auto",
+        "queue auto-merge",
+    );
+    assert_lacks(&y, "--admin", "never bypasses merge queue");
+}
