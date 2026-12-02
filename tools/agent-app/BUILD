@@ -121,11 +121,29 @@ rust_test(
     },
 )
 
+# read with no agent key falls back to the caller's GitHub credential (a cloud
+# session's GH_TOKEN); writes never do. Real binary, empty key folder, fake gh.
+rust_test(
+    name = "read_token_fallback_test",
+    size = "small",
+    srcs = ["tests/read_token_fallback.rs"],
+    data = [
+        "agents.tsv",
+        ":agent-app",
+    ],
+    edition = "2021",
+    env = {
+        "AGENT_APP_BIN": "$(rootpath :agent-app)",
+        "AGENT_REGISTRY_TSV": "$(rootpath agents.tsv)",
+    },
+)
+
 test_suite(
     name = "agent-app_test",
     tests = [
         ":branch_delete_gate_test",
         ":permission_drift_lib_test",
+        ":read_token_fallback_test",
         ":workflow_run_inputs_test",
     ],
 )
@@ -135,6 +153,7 @@ test_suite(
     tests = [
         ":branch_delete_gate_test",
         ":permission_drift_lib_test",
+        ":read_token_fallback_test",
         ":workflow_run_inputs_test",
     ],
 )
