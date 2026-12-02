@@ -804,7 +804,7 @@ jobs:
           # Clone the tap repository
           git clone https://x-access-token:${GH_TOKEN}@github.com/VitruvianSoftware/homebrew-tap.git tap-repo
 
-          if grep -q "version \"${VERSION}\"" tap-repo/Casks/nexus-agent.rb 2>/dev/null; then
+          if grep -qF "version \"${VERSION}\"" tap-repo/Casks/nexus-agent.rb 2>/dev/null; then
             echo "The cask is already at ${VERSION} -- nothing to do."
             exit 0
           fi
