@@ -53,8 +53,8 @@ RUN apt-get update \
 # 2.9.14 and its libicu74 dependency here makes .github/actions/setup-bazel's
 # runtime check a 0s no-op on homelab queue runners. Pinned by SHA-256 with the
 # same snapshot.ubuntu.com fallback as setup-bazel.
-ARG LIBICU74_DEB=libicu74_74.2-1ubuntu3.1_amd64.deb
-ARG LIBICU74_SHA256=c9a70989678660eed9a1e904c74fa043da8bec8e2036856fc16e31ced79b04f8
+ARG LIBICU74_DEB=libicu74_74.2-1ubuntu3.2_amd64.deb
+ARG LIBICU74_SHA256=1a4465788cd7b4dc9ebb48d1111794c00d3404c3a25c4b899c909258f95e1f8b
 ARG LIBXML2_DEB=libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb
 ARG LIBXML2_SHA256=c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1
 RUN set -eux; \
@@ -66,7 +66,7 @@ RUN set -eux; \
     }; \
     fetch "$LIBICU74_DEB" \
       "http://archive.ubuntu.com/ubuntu/pool/main/i/icu/$LIBICU74_DEB" \
-      "https://snapshot.ubuntu.com/ubuntu/20261025T000000Z/pool/main/i/icu/$LIBICU74_DEB" \
+      "https://snapshot.ubuntu.com/ubuntu/20261202T000000Z/pool/main/i/icu/$LIBICU74_DEB" \
       "$LIBICU74_SHA256"; \
     fetch "$LIBXML2_DEB" \
       "http://archive.ubuntu.com/ubuntu/pool/main/libx/libxml2/$LIBXML2_DEB" \
