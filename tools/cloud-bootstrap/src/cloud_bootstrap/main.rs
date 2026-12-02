@@ -204,8 +204,9 @@ impl Ctx {
         self.scrub_undeclared();
         self.wire_session_env();
         // AFTER wire_session_env, which puts a Secret-Manager-sourced
-        // BUILDBUDDY_API_KEY in scope.
+        // BUILDBUDDY_API_KEY and AGENT_WREN_KEY in scope.
         self.configure_build_cache();
+        self.configure_agent_keys();
     }
 
     /// The `whoami` report, on stdout; false when a profile is unsatisfied.

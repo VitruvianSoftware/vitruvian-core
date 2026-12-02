@@ -66,6 +66,7 @@ onlytok    gh      sa-pinned@x.iam.gserviceaccount.com  proj-a  TOK=tok-secret  
 envonly    gh      sa-pinned@x.iam.gserviceaccount.com  proj-a  TOK=tok-secret,ENVCRED=-           Declares an environment-only credential.
 cached     bazel,gh sa-pinned@x.iam.gserviceaccount.com proj-a  TOK=tok-secret,BUILDBUDDY_API_KEY=- Declares the build-cache key AND installs bazel.
 nobazel    gh      sa-pinned@x.iam.gserviceaccount.com  proj-a  TOK=tok-secret,BUILDBUDDY_API_KEY=- Declares the build-cache key but installs no bazel.
+agentkey   gh      sa-pinned@x.iam.gserviceaccount.com  proj-a  TOK=tok-secret,AGENT_WREN_KEY=wren-key-secret Declares the wren agent GitHub App key.
 ";
 
 const BIG_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1677,5 +1678,74 @@ fn the_configurator_comes_from_the_launcher_and_its_absence_is_said() {
         "no configurator is said plainly",
         &out,
         "configurator (//tools/remote:setup) is not available",
+    );
+}
+
+#[test]
+fn agent_wren_key_materialisation_and_scrubbing() {
+    let w = World::new();
+    let pem = concat!(
+        "-----BEGIN ",
+        "RSA PRIVATE KEY-----\nMIIEfakekeybody\n-----END ",
+        "RSA PRIVATE KEY-----\n"
+    );
+    let key_dir = w.state("agent-keys");
+    let wren_pem = key_dir.join("wren.pem");
+
+    // Raw PEM from environment -> written 0600 outside the workspace and AGENT_KEY_DIR exported.
+    let out = w.auth(
+        SA_KEY_GOOD,
+        &[("VITRUVIAN_PROFILE", "agentkey"), ("AGENT_WREN_KEY", pem)],
+    );
+    assert_contains("wrote wren.pem", &out, "agent keys: wrote wren.pem (0600)");
+    assert_eq!(fs::read_to_string(&wren_pem).unwrap(), pem);
+    assert_eq!(mode(&wren_pem), 0o600);
+    assert_eq!(mode(&key_dir), 0o700);
+    assert_contains(
+        "AGENT_KEY_DIR lands in session.env",
+        &w.session_env(),
+        &format!("export AGENT_KEY_DIR={}", key_dir.display()),
+    );
+
+    // Malformed value -> refused and stale wren.pem removed.
+    let out = w.auth(
+        SA_KEY_GOOD,
+        &[
+            ("VITRUVIAN_PROFILE", "agentkey"),
+            ("AGENT_WREN_KEY", "not-a-valid-pem-at-all-0123456789012345"),
+        ],
+    );
+    assert_contains("malformed PEM refused", &out, "not a valid PEM private key");
+    assert!(
+        !wren_pem.exists(),
+        "stale wren.pem must be removed on bad key"
+    );
+
+    // Base64-encoded PEM -> decoded and written.
+    let b64 = concat!(
+        "LS0tLS1CRUdJTi",
+        "BQUklWQVRFIEtFWS0tLS0tCmFiYwotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="
+    );
+    let _ = w.auth(
+        SA_KEY_GOOD,
+        &[("VITRUVIAN_PROFILE", "agentkey"), ("AGENT_WREN_KEY", b64)],
+    );
+    assert_eq!(
+        fs::read_to_string(&wren_pem).unwrap(),
+        concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nabc\n-----END ",
+            "PRIVATE KEY-----\n"
+        )
+    );
+
+    // Narrower profile (nocreds) -> removes stale wren.pem and scrubs AGENT_WREN_KEY.
+    let _ = w.auth(
+        "",
+        &[("VITRUVIAN_PROFILE", "nocreds"), ("AGENT_WREN_KEY", pem)],
+    );
+    assert!(
+        !wren_pem.exists(),
+        "narrower profile must remove stale wren.pem"
     );
 }

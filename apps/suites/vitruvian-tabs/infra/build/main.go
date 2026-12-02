@@ -299,6 +299,7 @@ func main() {
 			"claude-cloud-lab-sa-token",
 			"claude-cloud-ssh-key",
 			"claude-cloud-buildbuddy-api-key",
+			"claude-cloud-agent-wren-key",
 		}
 		for _, secretID := range claudeCloudSecrets {
 			sec, err := secretmanager.NewSecret(ctx, secretID, &secretmanager.SecretArgs{

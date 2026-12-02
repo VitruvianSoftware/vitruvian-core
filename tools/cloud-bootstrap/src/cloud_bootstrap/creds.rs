@@ -649,6 +649,77 @@ impl Ctx {
         }
         note("build cache: could not configure — builds stay local");
     }
+
+    /// configure_agent_keys: materialise a claimed AGENT_WREN_KEY PEM into
+    /// `<state_dir>/agent-keys/wren.pem` (0600, outside the workspace) and
+    /// point `AGENT_KEY_DIR` at it so `//tools/agent-app` and
+    /// `//tools/git:{commit,push}` work from cloud sessions without Bitwarden.
+    /// When no active profile claims `AGENT_WREN_KEY` (e.g. `readonly`), any
+    /// stale key file is removed so narrower profiles never inherit one.
+    pub fn configure_agent_keys(&self) {
+        let key_dir = self.state_dir.join("agent-keys");
+        let key_dir_str = sh::path_str(&key_dir);
+        let wren_pem = key_dir.join("wren.pem");
+        if self.claimed_as("AGENT_WREN_KEY").is_none() {
+            let _ = fs::remove_file(&wren_pem);
+            if sh::env_or_empty("AGENT_KEY_DIR") == key_dir_str.as_bytes() {
+                self.env_set("AGENT_KEY_DIR", b"");
+            }
+            return;
+        }
+        let raw = sh::env_or_empty("AGENT_WREN_KEY");
+        if raw.is_empty() {
+            return;
+        }
+        let Some(pem) = decode_pem(&raw) else {
+            warn("agent keys: AGENT_WREN_KEY is not a valid PEM private key — skipping");
+            let _ = fs::remove_file(&wren_pem);
+            return;
+        };
+        if let Err(e) = sh::private_dir(&key_dir) {
+            warn(&format!("agent keys: could not create {key_dir_str}: {e}"));
+            return;
+        }
+        if let Err(e) = sh::write_private(&wren_pem, &pem) {
+            warn(&format!(
+                "agent keys: could not write {}: {e}",
+                sh::path_str(&wren_pem)
+            ));
+            return;
+        }
+        self.env_set("AGENT_KEY_DIR", key_dir_str.as_bytes());
+        note(&format!(
+            "agent keys: wrote wren.pem (0600) and set AGENT_KEY_DIR={key_dir_str}"
+        ));
+    }
+}
+
+/// decode_pem: raw PEM private key (CRs stripped), or base64 of one. Returns
+/// None unless the decoded bytes look like a PEM private key block.
+pub fn decode_pem(raw: &[u8]) -> Option<Vec<u8>> {
+    let has_pem = |b: &[u8]| {
+        b.windows(b"-----BEGIN".len()).any(|w| w == b"-----BEGIN")
+            && b.windows(b"PRIVATE KEY-----".len())
+                .any(|w| w == b"PRIVATE KEY-----")
+    };
+    let mut bytes: Vec<u8> = if has_pem(raw) {
+        raw.iter().copied().filter(|&c| c != b'\r').collect()
+    } else {
+        let compact: Vec<u8> = raw
+            .iter()
+            .copied()
+            .filter(|c| !c.is_ascii_whitespace() && *c != 0x0b)
+            .collect();
+        let decoded = sh::base64_decode(&compact);
+        if !has_pem(&decoded) {
+            return None;
+        }
+        decoded.into_iter().filter(|&c| c != b'\r').collect()
+    };
+    if !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    Some(bytes)
 }
 
 /// decode_key: raw JSON, or base64 of it. A pasted credential arrives
@@ -830,5 +901,39 @@ mod tests {
         assert_eq!(r, "error: boom …");
         assert_eq!(pulumi_reason(b"one\ntwo\n"), "two");
         assert_eq!(pulumi_reason(b""), "");
+    }
+
+    #[test]
+    fn decode_pem_accepts_raw_and_base64_and_rejects_garbage() {
+        let raw = concat!(
+            "-----BEGIN ",
+            "RSA PRIVATE KEY-----\r\nZm9v\r\n-----END ",
+            "RSA PRIVATE KEY-----"
+        )
+        .as_bytes();
+        let expected_raw = concat!(
+            "-----BEGIN ",
+            "RSA PRIVATE KEY-----\nZm9v\n-----END ",
+            "RSA PRIVATE KEY-----\n"
+        )
+        .as_bytes()
+        .to_vec();
+        assert_eq!(decode_pem(raw), Some(expected_raw));
+        // Synthetic base64 fixture for a minimal PEM envelope.
+        let b64 = concat!(
+            "LS0tLS1CRUdJTi",
+            "BQUklWQVRFIEtFWS0tLS0tCmFiYwotLS0tLUVORCBQUklWQVRFIEtFWS0tLS0tCg=="
+        )
+        .as_bytes();
+        let expected_b64 = concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nabc\n-----END ",
+            "PRIVATE KEY-----\n"
+        )
+        .as_bytes()
+        .to_vec();
+        assert_eq!(decode_pem(b64), Some(expected_b64));
+        assert_eq!(decode_pem(b"not-a-pem-key"), None);
+        assert_eq!(decode_pem(b""), None);
     }
 }
