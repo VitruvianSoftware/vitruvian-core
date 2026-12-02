@@ -1548,7 +1548,17 @@ fn whoami_is_a_gate() {
         "profile(s): nocreds",
     );
 
-    let (out, rc) = w.exec(&["whoami"], &[("VITRUVIAN_PROFILE", "nocreds".into())]);
+    // A PATH that holds no gh. Not the inherited PATH: cloud containers ship a
+    // real gh in /usr/local/bin, which would satisfy the gate.
+    let emptybin = w.p("emptybin");
+    fs::create_dir_all(&emptybin).unwrap();
+    let (out, rc) = w.exec(
+        &["whoami"],
+        &[
+            ("VITRUVIAN_PROFILE", "nocreds".into()),
+            ("PATH", emptybin.display().to_string()),
+        ],
+    );
     assert_eq!(rc, 1, "a missing tool passed the whoami gate:\n{out}");
     assert_contains(
         "a missing tool is named",
