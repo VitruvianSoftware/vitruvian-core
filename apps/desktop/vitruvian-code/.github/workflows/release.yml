@@ -57,8 +57,15 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
 
+      # A release is finished only when it is published AND carries the tool
+      # ZIP that the catalog pins. A tag alone is not enough: a build that
+      # fails after tagging (a runner that never shows up, say) used to leave
+      # the tag behind, and every later push read the tag as "already released"
+      # and never tried again (#5718). An unfinished release is built again.
       - id: detect
-        name: Detect a new release from the exported manifest
+        name: Detect a new or unfinished release from the exported manifest
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
         run: |
           if [ ! -f .release-please-manifest.json ]; then
             echo "No manifest yet -- monorepo release-please has not cut a release."
@@ -69,15 +76,41 @@ jobs:
             echo "No version in manifest."
             exit 0
           fi
-          # New plain tag OR a component-prefixed tag => already released.
-          if git rev-parse "v$V" >/dev/null 2>&1 || git rev-parse "vitruvian-code-v$V" >/dev/null 2>&1; then
-            echo "v$V (or vitruvian-code-v$V) already released -- nothing to do."
+          # A component-prefixed tag is from the old in-mirror release-please:
+          # those releases are done and never rebuilt.
+          if git rev-parse "vitruvian-code-v$V" >/dev/null 2>&1; then
+            echo "vitruvian-code-v$V already released -- nothing to do."
+            exit 0
+          fi
+          if git rev-parse "v$V" >/dev/null 2>&1; then
+            # Rebuilding a finished release would re-sign its files and change
+            # the checksums the catalog pins, so anything but a clear answer
+            # stops here instead of building.
+            if ! state="$(gh release view "v$V" --json isDraft,assets \
+              -q '[.isDraft, ([.assets[].name] | index("vitruvian-code-tool-'"$V"'.zip") != null)] | @tsv' 2>/tmp/view.err)"; then
+              if grep -q "release not found" /tmp/view.err; then
+                state="no release"
+              else
+                cat /tmp/view.err >&2
+                echo "::error::Could not read release v$V; not rebuilding a release that may be finished."
+                exit 1
+              fi
+            fi
+            if [ "$state" = "$(printf 'false\ttrue')" ]; then
+              echo "v$V already released -- nothing to do."
+              exit 0
+            fi
+            echo "v$V is tagged but not finished ($state) -- building it again."
           else
-            echo "version=$V" >> "$GITHUB_OUTPUT"
             echo "Detected new release v$V."
           fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
 
-      - name: Tag the exported commit + create the release
+      # The release starts as a draft: nobody sees it, it is not "Latest", and
+      # the catalog does not pick it up. `package` publishes it once every
+      # file is uploaded, so a failed build leaves nothing public, and
+      # "Re-run failed jobs" (or the next push) finishes it.
+      - name: Tag the exported commit + create the draft release
         if: steps.detect.outputs.version
         env:
           GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
@@ -85,9 +118,13 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$V" -m "Release v$V"
-          git push origin "v$V"
-          gh release create "v$V" --title "v$V" --generate-notes
+          if ! git rev-parse "v$V" >/dev/null 2>&1; then
+            git tag -a "v$V" -m "Release v$V"
+            git push origin "v$V"
+          fi
+          if ! gh release view "v$V" >/dev/null 2>&1; then
+            gh release create "v$V" --title "v$V" --generate-notes --draft --verify-tag
+          fi
 
   build-macos:
     needs: detect
@@ -717,6 +754,17 @@ jobs:
             done
           } > /tmp/notes.md
           gh release edit "$TAG" --notes-file /tmp/notes.md
+
+      # Every file is on the release: make it public and "Latest". Until this
+      # step the release is a draft (see `detect`). A release published empty
+      # by an older run is left as it is: --draft=false on it is a no-op.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          gh release edit "$TAG" --draft=false --latest
 
       - name: Update Homebrew Cask
         env:

@@ -63,6 +63,8 @@ const JOBS: &[(&str, &str)] = &[("build-macos", "build"), ("package", "package")
 const RELEASE_ONLY: &[&str] = &[
     "Upload release assets",
     "Say what the catalog entry pins",
+    // The release is a draft until every file is on it (#5718).
+    "Publish the release",
     "Update Homebrew Cask",
 ];
 
@@ -1609,7 +1611,124 @@ pub fn reads_only_what_it_fetched(text: &str, name: &str, jobs: &[&str]) -> Vec<
     problems
 }
 
+/// The release stays a draft until every file is on it (#5718). v1.55.0 was
+/// published, empty and marked Latest, when a build leg never got a runner:
+/// `detect` created the public release before anything was built, and every
+/// later push saw the tag and called it released. So: `detect` creates the
+/// release only as a draft, `detect` looks at the release (draft? tool ZIP
+/// there?) rather than at the tag alone, and `package` publishes only after
+/// it uploads.
+pub fn release_stays_draft_until_files(release_text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let steps_of = |job: &str| job_lines(release_text, job).map(|l| split_job(&l).1);
+    let Some(detect) = steps_of("detect") else {
+        return vec!["release.yml: has no job `detect`".to_string()];
+    };
+    let creates: Vec<&String> = detect
+        .iter()
+        .flat_map(|(_, body)| body.iter())
+        .filter(|l| l.contains("gh release create"))
+        .collect();
+    if creates.is_empty() {
+        problems.push("release.yml, job `detect`: no `gh release create`".to_string());
+    }
+    for line in &creates {
+        if !line.contains("--draft") {
+            problems.push(format!(
+                "release.yml, job `detect`: `{}` publishes before anything is built; create it with --draft (#5718)",
+                line
+            ));
+        }
+    }
+    if !detect
+        .iter()
+        .flat_map(|(_, body)| body.iter())
+        .any(|l| l.contains("isDraft"))
+    {
+        problems.push(
+            "release.yml, job `detect`: decides \"already released\" without looking at whether the release is still a draft (#5718)"
+                .to_string(),
+        );
+    }
+    let Some(package) = steps_of("package") else {
+        problems.push("release.yml: has no job `package`".to_string());
+        return problems;
+    };
+    let at = |title: &str| package.iter().position(|(t, _)| t == title);
+    match (at("Upload release assets"), at("Publish the release")) {
+        (Some(upload), Some(publish)) if upload < publish => {
+            if !package[publish].1.iter().any(|l| l.contains("gh release edit") && l.contains("--draft=false")) {
+                problems.push(
+                    "release.yml, job `package`, step `Publish the release`: no `gh release edit ... --draft=false`".to_string(),
+                );
+            }
+        }
+        (Some(_), Some(_)) => problems.push(
+            "release.yml, job `package`: `Publish the release` runs before `Upload release assets` (#5718)".to_string(),
+        ),
+        _ => problems.push(
+            "release.yml, job `package`: needs `Upload release assets` and then `Publish the release` (#5718)".to_string(),
+        ),
+    }
+    problems
+}
+
 fn run_self_tests() {
+    // 0. release_stays_draft_until_files: a draft created in detect and
+    //    published after the upload passes; the v1.55.0 shape does not.
+    let draft_wf = "\
+jobs:
+  detect:
+    steps:
+      - id: detect
+        run: |
+          gh release view \"v$V\" --json isDraft,assets
+      - name: Tag
+        run: |
+          gh release create \"v$V\" --title \"v$V\" --generate-notes --draft --verify-tag
+  package:
+    steps:
+      - name: Upload release assets
+        run: |
+          gh release upload \"$TAG\" \"$f\" --clobber
+      - name: Publish the release
+        run: |
+          gh release edit \"$TAG\" --draft=false --latest
+";
+    assert_eq!(
+        release_stays_draft_until_files(draft_wf),
+        Vec::<String>::new()
+    );
+    let v1_55_0 = draft_wf
+        .replace(" --draft --verify-tag", "")
+        .replace("--json isDraft,assets", "");
+    let errs = release_stays_draft_until_files(&v1_55_0);
+    assert_eq!(errs.len(), 2, "{:?}", errs);
+    assert!(errs[0].contains("publishes before anything is built"));
+    assert!(errs[1].contains("still a draft"));
+    let publish_first = "\
+jobs:
+  detect:
+    steps:
+      - id: detect
+        run: |
+          gh release view \"v$V\" --json isDraft,assets
+      - name: Tag
+        run: |
+          gh release create \"v$V\" --draft
+  package:
+    steps:
+      - name: Publish the release
+        run: |
+          gh release edit \"$TAG\" --draft=false --latest
+      - name: Upload release assets
+        run: |
+          gh release upload \"$TAG\" \"$f\" --clobber
+";
+    let errs = release_stays_draft_until_files(publish_first);
+    assert_eq!(errs.len(), 1, "{:?}", errs);
+    assert!(errs[0].contains("runs before `Upload release assets`"));
+
     // 1. normalise strips package prefix, retention-days, action SHA pins, and VERSION
     let raw = vec![
         "uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
@@ -1921,6 +2040,7 @@ fn main() -> ExitCode {
 
     let mut problems = Vec::new();
     problems.extend(looked_at_what_matters(&release_text));
+    problems.extend(release_stays_draft_until_files(&release_text));
     problems.extend(per_mac_tool_zips_ok(
         &release_text,
         "release.yml",
