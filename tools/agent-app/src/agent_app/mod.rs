@@ -898,6 +898,49 @@ impl Tool {
         Ok(tok)
     }
 
+    /// The token a READ runs with: the agent's App token, or, when this
+    /// machine holds no key for that agent (a cloud session), the caller's own
+    /// GitHub credential (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`).
+    ///
+    /// Reads only. It grants nothing new: the caller already holds that
+    /// credential, and the read checks have refused anything but a read before
+    /// this runs. Writes keep `mint_token`, which never falls back, so they
+    /// stay attributed to an agent's App. A key that is present but fails to
+    /// mint is an error, not a reason to fall back.
+    fn read_token(&self, agent: &[u8]) -> Res<Vec<u8>> {
+        let known = sh::is_readable(&self.registry)
+            && !column(&self.registry, agent, 2).is_empty()
+            && !column(&self.registry, agent, 3).is_empty();
+        let key = cat(&[&self.key_dir, b"/", agent, b".pem"]);
+        if !known || sh::is_readable(&key) {
+            return self.mint_token(agent, b"nothing was read");
+        }
+        match crate::token() {
+            Ok((tok, from)) => {
+                err(&cat(&[
+                    b"agent-app: no ",
+                    agent,
+                    b" key on this machine; reading with ",
+                    from.as_bytes(),
+                    b" instead (reads only)\n",
+                ]));
+                Ok(tok.into_bytes())
+            }
+            Err(crate::TokenFail::Read(m)) => Err(die(&cat(&[
+                b"no key at ",
+                &key,
+                b" and no fallback credential (",
+                m.as_bytes(),
+                b"); nothing was read",
+            ]))),
+            Err(crate::TokenFail::Crash(_)) => Err(die(&cat(&[
+                b"no key at ",
+                &key,
+                b" and reading the fallback credential failed; nothing was read",
+            ]))),
+        }
+    }
+
     // --- gh as the agent ----------------------------------------------------
 
     fn gh_cmd(&self, token: &[u8], args: &[&[u8]]) -> Command {
@@ -1497,7 +1540,7 @@ impl Tool {
         let (agent, rest) =
             take_agent(args).ok_or_else(|| die(&cat(&[b"usage: ", READ_USAGE.as_bytes()])))?;
         read_args(rest)?;
-        let tok = self.mint_token(&agent, b"nothing was read")?;
+        let tok = self.read_token(&agent)?;
         to_caller_dir()?;
         if let Some(rw) = rewrite_pr_view_json_args(rest) {
             let arg_refs: Vec<&[u8]> = rw.gh_args.iter().map(Vec::as_slice).collect();
@@ -1547,7 +1590,7 @@ impl Tool {
         need_target("pr", usage, arg(rest, 0))?;
         let pr = rest[0].clone();
         let opts = pr_status_args(usage, &rest[1..])?;
-        let tok = self.mint_token(&agent, b"nothing was read")?;
+        let tok = self.read_token(&agent)?;
         to_caller_dir()?;
         let mut gh_args: Vec<&[u8]> = vec![b"pr", b"view", &pr];
         if let Some(r) = &opts.repo {
