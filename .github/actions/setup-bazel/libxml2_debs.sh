@@ -10,12 +10,12 @@
 set -euo pipefail
 
 LIBICU74_NAME="libicu74.deb"
-LIBICU74_SHA256="c9a70989678660eed9a1e904c74fa043da8bec8e2036856fc16e31ced79b04f8"
+LIBICU74_SHA256="1a4465788cd7b4dc9ebb48d1111794c00d3404c3a25c4b899c909258f95e1f8b"
 LIBICU74_URLS=(
-	"http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb"
-	"http://security.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb"
-	"http://azure.archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb"
-	"https://snapshot.ubuntu.com/ubuntu/20261025T000000Z/pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb"
+	"http://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.2_amd64.deb"
+	"http://security.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.2_amd64.deb"
+	"http://azure.archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.2_amd64.deb"
+	"https://snapshot.ubuntu.com/ubuntu/20261202T000000Z/pool/main/i/icu/libicu74_74.2-1ubuntu3.2_amd64.deb"
 )
 
 LIBXML2_NAME="libxml2.deb"
@@ -51,7 +51,9 @@ download_verified() {
 	shift 3
 	local tmp="${dest}.tmp.$$"
 	for url in "$@"; do
-		if curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 --retry-all-errors -o "$tmp" "$url"; then
+		# snapshot.ubuntu.com throttles to ~130-170 KB/s, so 60s timed out
+		# downloading the ~10.8 MB libicu74 deb whenever live mirrors rotated.
+		if curl -fsSL --connect-timeout 10 --max-time 180 --retry 2 --retry-all-errors -o "$tmp" "$url"; then
 			if verify_sha256 "$sha" "$tmp"; then
 				mv -f "$tmp" "$dest"
 				return 0
