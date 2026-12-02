@@ -1670,6 +1670,21 @@ pub fn release_stays_draft_until_files(release_text: &str) -> Vec<String> {
             "release.yml, job `package`: needs `Upload release assets` and then `Publish the release` (#5718)".to_string(),
         ),
     }
+    // The cask is updated in a job of its own, so a later run retries it once
+    // the release is finished; inside `package` a failed tap push was lost.
+    if at("Update Homebrew Cask").is_some() {
+        problems.push(
+            "release.yml, job `package`: updates the Homebrew cask itself; that belongs in the `cask` job, which is retried".to_string(),
+        );
+    }
+    match job_lines(release_text, "cask") {
+        Some(lines)
+            if lines.iter().any(|l| l.contains("needs: [detect, package]"))
+                && lines.iter().any(|l| l.contains("needs.detect.outputs.released")) => {}
+        _ => problems.push(
+            "release.yml: no `cask` job that runs after `package`, and again when `detect` finds the release finished".to_string(),
+        ),
+    }
     problems
 }
 
@@ -1694,6 +1709,9 @@ jobs:
       - name: Publish the release
         run: |
           gh release edit \"$TAG\" --draft=false --latest
+  cask:
+    needs: [detect, package]
+    if: always() && needs.detect.outputs.released != ''
 ";
     assert_eq!(
         release_stays_draft_until_files(draft_wf),
@@ -1724,10 +1742,27 @@ jobs:
       - name: Upload release assets
         run: |
           gh release upload \"$TAG\" \"$f\" --clobber
+  cask:
+    needs: [detect, package]
+    if: always() && needs.detect.outputs.released != ''
 ";
     let errs = release_stays_draft_until_files(publish_first);
     assert_eq!(errs.len(), 1, "{:?}", errs);
     assert!(errs[0].contains("runs before `Upload release assets`"));
+    // The cask step back inside `package`, with no `cask` job: the lost retry.
+    let cask_in_package = draft_wf
+        .replace(
+            "  cask:\n    needs: [detect, package]\n    if: always() && needs.detect.outputs.released != ''\n",
+            "",
+        )
+        .replace(
+            "      - name: Publish the release",
+            "      - name: Update Homebrew Cask\n        run: git push\n      - name: Publish the release",
+        );
+    let errs = release_stays_draft_until_files(&cask_in_package);
+    assert_eq!(errs.len(), 2, "{:?}", errs);
+    assert!(errs[0].contains("belongs in the `cask` job"));
+    assert!(errs[1].contains("no `cask` job"));
 
     // 1. normalise strips package prefix, retention-days, action SHA pins, and VERSION
     let raw = vec![
