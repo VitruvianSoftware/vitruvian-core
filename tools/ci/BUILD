@@ -53,6 +53,7 @@ rust_test(
 # checks each result answers like the Bazel-built binary. TOOLS must list the
 # tools the workflows build; the test fails when the two differ.
 _BUILD_CI_TOOLS = [
+    "agent_pr_open",
     "backstage_boot_smoke",
     "changelog_summary",
     "chart_render",
@@ -1458,6 +1459,59 @@ rust_test(
     data = [":dependabot_lock_rebase"],
     edition = "2021",
     env = {"BIN": "$(rootpath :dependabot_lock_rebase)"},
+    rustc_flags = ["-Copt-level=3"],
+    deps = [":ci_testkit"],
+)
+
+# agent-pr-open: opens the PR for an agent's pushed branch
+# (.github/workflows/agent-pr-open.yaml), so a cloud session without a GitHub
+# App key still gets one.
+rust_library(
+    name = "agent_pr_open_lib",
+    srcs = ["src/agent_pr_open/lib.rs"],
+    crate_name = "agent_pr_open",
+    crate_root = "src/agent_pr_open/lib.rs",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    deps = [
+        "//tools/shell-compat:shell_compat",
+    ],
+)
+
+rust_binary(
+    name = "agent_pr_open",
+    srcs = ["src/agent_pr_open/main.rs"],
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":agent_pr_open_lib",
+        "//tools/shell-compat:shell_compat",
+    ],
+)
+
+rust_test(
+    name = "agent_pr_open_lib_test",
+    size = "small",
+    crate = ":agent_pr_open_lib",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+)
+
+# Black-box: the REAL binary in a real git repo with a fake gh on PATH, plus
+# checks on the workflow that runs it.
+rust_test(
+    name = "agent_pr_open_test",
+    size = "small",
+    srcs = ["src/agent_pr_open/tests.rs"],
+    data = [
+        ":agent_pr_open",
+        "//:workflow_files",
+        # Its runfiles carry tools/agent-app/agents.tsv, the real roster.
+        "//tools/agent-app:agent-app-sh",
+    ],
+    edition = "2021",
+    env = {"BIN": "$(rootpath :agent_pr_open)"},
     rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )

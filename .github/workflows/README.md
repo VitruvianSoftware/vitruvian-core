@@ -18,6 +18,31 @@ sit waiting on a human.
 > so a required review would leave every bot PR stuck `REVIEW_REQUIRED` forever.
 > Flip the toggle on once there is a second reviewer.
 
+### `agent-pr-open.yaml` — open the PR for an agent's pushed branch
+
+**What it does:** on a push to `agent/<name>/<topic>` (with `<name>` in
+`tools/agent-app/agents.tsv`) or `claude/<topic>`, opens a PR into `main` if
+the branch has commits `main` lacks and no PR yet. The title is the oldest new
+commit's subject, and the description is the commit message(s), then who it
+was opened for.
+
+**Why it exists:** a cloud session can push but holds no GitHub App key, so
+`//tools/agent-app pr-create` cannot run there, and agent-guard refuses raw
+`gh api` writes. The push is the trigger instead, and the session never holds a
+key.
+
+**How it is limited:**
+- The token is `vitruvian-copybara-sync`'s, narrowed to `pull-requests: write`.
+  It can open a PR but cannot push or merge, so the App's ruleset bypass is out
+  of reach.
+- It never opens a second PR while one is open, and never reopens one a person
+  closed unmerged: to try again, push to a new branch.
+- The logic is `//tools/ci:agent_pr_open`, and `//tools/ci:agent_pr_open_test`
+  pins it, including the trigger and the token narrowing.
+
+**Who the PR is from:** the sync App's bot, not `ipv1337`, so James can approve
+it, including protected-path PRs the agent-guard ruleset holds for him.
+
 ### `image-update-pr-automerge.yaml` — auto-merge image digest bump PRs
 
 **What it does:** on every bot-authored PR from an `image-updates/*` branch
