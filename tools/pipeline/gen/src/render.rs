@@ -54,7 +54,8 @@ const MIT_LICENSE_HEADER: &str = r#"# Copyright (c) 2026 VitruvianSoftware
 #[cfg(test)]
 pub(crate) const PLAN_GATE_FOR_TEST: &str = PLAN_NEEDED;
 
-const PLAN_NEEDED: &str = "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastlane.outputs.verdict != 'fast'";
+const PLAN_NEEDED: &str =
+    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'";
 
 /// Why rendering stopped: a DAG error is reported, an action-pin problem is
 /// what the Go tool panicked with.
@@ -168,8 +169,7 @@ pub fn render_presubmit_workflow(
     b.push_str("          fetch-depth: 0\n");
     // Every commit and tree, but file contents only for what is checked out.
     // Planning asks git which paths changed (merge-base, rev-list,
-    // diff --name-only); the fast-lane step reads four of the base commit's
-    // files, and the map is its own fetch. Git fetches an old file on demand,
+    // diff --name-only); the map is its own fetch. Git fetches an old file on demand,
     // and the repository is public, so that works with no credentials kept.
     // Measured on hosted Linux (PR #5046): the clone took 7-9 s instead of
     // 13-17 s, .git was 115 MB instead of 436 MB, and all of the plan job's
@@ -238,70 +238,6 @@ pub fn render_presubmit_workflow(
     // pull request it only reports the tree hash, which the gate uses to
     // name its "passed" marker. continue-on-error: a broken lookup must
     // never cost a plan.
-    // An agent PR in the fast lane plans NO units on the pull request (#3418,
-    // Step 2b): a PR from a branch in this repository, opened by one of our
-    // agent apps (by bot user id), with the agent-fast-lane label. The merge
-    // queue still plans and runs every unit on the exact code that lands. The
-    // fast checks are other workflows and never see this. The rule's sources
-    // (//tools/ci:agent_fast_lane and //tools/shell-compat) and the agent
-    // roster are read from the BASE commit and built there with the runner's
-    // rustc, so a PR cannot rewrite the rule that lets it skip; on a base that
-    // has no Rust rule yet, nothing is decided and every unit runs. A failed
-    // build decides nothing either. An unlabelled PR skips the step, so it
-    // costs nothing there. Skipping the fast-pass step with the planner keeps
-    // the gate from recording "this exact code passed" for a run that tested
-    // nothing.
-    const FAST_LANE_IF: &str = "github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'agent-fast-lane')";
-    b.push_str("      - name: Read the base commit's fast-lane rule\n");
-    b.push_str("        id: fastlane-src\n");
-    b.push_str("        if: ");
-    b.push_str(FAST_LANE_IF);
-    b.push('\n');
-    b.push_str("        continue-on-error: true\n");
-    b.push_str("        env:\n");
-    b.push_str("          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}\n");
-    b.push_str("        run: |\n");
-    b.push_str("          src=\"$RUNNER_TEMP/fast-lane-base\"\n");
-    b.push_str("          for f in tools/ci/src/agent_fast_lane/lib.rs tools/ci/src/agent_fast_lane/main.rs tools/shell-compat/src/lib.rs tools/agent-app/agents.tsv; do\n");
-    b.push_str("            mkdir -p \"$src/$(dirname \"$f\")\"\n");
-    b.push_str("            if ! git show \"$PR_BASE_SHA:$f\" > \"$src/$f\"; then\n");
-    b.push_str("              echo \"::notice::The base commit has no fast-lane rule yet; every unit runs.\"\n");
-    b.push_str("              exit 0\n");
-    b.push_str("            fi\n");
-    b.push_str("          done\n");
-    b.push_str("          echo \"root=$src\" >> \"$GITHUB_OUTPUT\"\n\n");
-    b.push_str("      - name: Build the base commit's fast-lane rule\n");
-    b.push_str("        id: fastlane-bin\n");
-    b.push_str("        if: steps.fastlane-src.outputs.root != ''\n");
-    b.push_str("        continue-on-error: true\n");
-    b.push_str("        uses: ./.github/actions/build-ci-tool\n");
-    b.push_str("        with:\n");
-    b.push_str("          tool: agent_fast_lane\n");
-    b.push_str("          source-root: ${{ steps.fastlane-src.outputs.root }}\n\n");
-    b.push_str("      - name: Is this an agent PR in the fast lane?\n");
-    b.push_str("        id: fastlane\n");
-    b.push_str("        if: steps.fastlane-bin.outputs.path != ''\n");
-    b.push_str("        continue-on-error: true\n");
-    b.push_str("        env:\n");
-    b.push_str("          EVENT_NAME: ${{ github.event_name }}\n");
-    b.push_str("          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}\n");
-    b.push_str("          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}\n");
-    b.push_str("          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}\n");
-    b.push_str("          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}\n");
-    b.push_str(
-        "          AGENTS_TSV: ${{ steps.fastlane-src.outputs.root }}/tools/agent-app/agents.tsv\n",
-    );
-    b.push_str("          FAST_LANE_BIN: ${{ steps.fastlane-bin.outputs.path }}\n");
-    b.push_str("        run: |\n");
-    b.push_str("          \"$FAST_LANE_BIN\" | tee \"$RUNNER_TEMP/fast-lane.out\"\n");
-    b.push_str("          {\n");
-    b.push_str("            echo \"### Agent fast lane?\"\n");
-    b.push_str("            echo \"\"\n");
-    b.push_str("            echo \"- verdict: $(sed -n 's/^verdict=//p' \"$RUNNER_TEMP/fast-lane.out\")\"\n");
-    b.push_str(
-        "            echo \"- why: $(sed -n 's/^reason=//p' \"$RUNNER_TEMP/fast-lane.out\")\"\n",
-    );
-    b.push_str("          } >> \"$GITHUB_STEP_SUMMARY\"\n\n");
     b.push_str("      - name: Has this exact code already passed? (log only)\n");
     b.push_str("        id: fastpass\n");
     b.push_str("        if: ");
@@ -418,7 +354,6 @@ pub fn render_presubmit_workflow(
     b.push_str("          RELEASE_SKIP: ${{ steps.release.outputs.skip }}\n");
     b.push_str("          QUEUED: ${{ steps.queued.outputs.verdict }}\n");
     b.push_str("          QUEUED_RUN: ${{ steps.queued.outputs.run }}\n");
-    b.push_str("          FAST_LANE: ${{ steps.fastlane.outputs.verdict }}\n");
     b.push_str(&format!("          ALL_UNITS: '{all_names_json}'\n"));
     b.push_str("        run: |\n");
     // `set +e` is load-bearing and easy to lose. GitHub runs `run:` steps as
@@ -433,13 +368,6 @@ pub fn render_presubmit_workflow(
     b.push_str("            echo \"units=[]\" >> \"$GITHUB_OUTPUT\"\n");
     b.push_str("            echo \"degraded=false\" >> \"$GITHUB_OUTPUT\"\n");
     b.push_str("            printf '### Affected units\\n\\nRelease-bot PR: none on the pull request. The merge queue tests the exact commit that lands.\\n' >> \"$GITHUB_STEP_SUMMARY\"\n");
-    b.push_str("            exit 0\n");
-    b.push_str("          fi\n");
-    b.push_str("          if [ \"$FAST_LANE\" = \"fast\" ]; then\n");
-    b.push_str("            echo \"Agent PR in the fast lane: no units run here; the merge queue runs them on the commit that lands.\"\n");
-    b.push_str("            echo \"units=[]\" >> \"$GITHUB_OUTPUT\"\n");
-    b.push_str("            echo \"degraded=false\" >> \"$GITHUB_OUTPUT\"\n");
-    b.push_str("            printf '### Affected units\\n\\nAgent PR in the fast lane: none on the pull request. The merge queue tests the exact commit that lands.\\n' >> \"$GITHUB_STEP_SUMMARY\"\n");
     b.push_str("            exit 0\n");
     b.push_str("          fi\n");
     b.push_str("          if [ \"$QUEUED\" = \"hit\" ]; then\n");

@@ -729,7 +729,7 @@ fn every_ci_yaml_job_skips_on_a_hit_and_runs_when_the_lookup_is_skipped() {
     let mut count = 0;
     let mut bad = Vec::new();
     for j in workflow_jobs(&ci) {
-        if j.id == "queued" || j.id == "fast-lane" {
+        if j.id == "queued" {
             continue;
         }
         count += 1;
