@@ -80,7 +80,7 @@ runs:
         } >> "${GITHUB_OUTPUT}"
 
     - name: Restore LLVM linker .debs cache
-      if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && steps.ci-debs.outputs.needed == 'true' }}
+      if: ${{ runner.os == 'Linux' && steps.ci-debs.outputs.needed == 'true' }}
       continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
