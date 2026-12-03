@@ -33,8 +33,8 @@ Call `get_setup_status` first and skip the steps it reports done.
    Tesla account, multi-factor auth on), create an application:
    - Allowed origin: `https://<domain>`.
    - Redirect URI: `http://localhost:8787/callback`.
-   - Scopes: vehicle information, vehicle location, vehicle commands,
-     vehicle charging management.
+   - Scopes: profile information, vehicle information, vehicle location,
+     vehicle commands, vehicle charging management.
    - Note the client id and client secret.
 3. **Save settings:** `teslactl setup --client-id <id> --domain <domain>`
    (add `--region eu` in Europe). It keeps the key from step 1.
@@ -43,6 +43,8 @@ Call `get_setup_status` first and skip the steps it reports done.
 5. **Pair the key:** `teslactl pair` prints `https://tesla.com/_ak/<domain>`.
    Open it on the phone with the Tesla app, near the car, and approve.
 6. `teslactl doctor` checks every step.
+7. **Other agents:** `teslactl install` adds this plugin to Claude Code,
+   Antigravity and OpenCode on the same machine.
 
 ## Costs
 

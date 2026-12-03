@@ -56,6 +56,11 @@ One-time setup, in order:
   pair      Print the link that adds the key to the car.
   doctor    Check every step above.
 
+Agents:
+  install   [--agents claude-code,antigravity,opencode] [--command PATH]
+            Add the plugin (skills and this MCP server) to every agent found.
+  uninstall [--agents ...]   Take it out again.
+
 Everyday:
   status    [--vin VIN] [--wake]   Print the car's state.
   mcp       Serve the tools to an agent over stdio.
@@ -95,6 +100,10 @@ func main() {
 		err = runStatus(ctx, paths, rest)
 	case "mcp":
 		err = runMCP(ctx, paths)
+	case "install":
+		err = runAgents(ctx, paths, rest, false, os.Stdout)
+	case "uninstall":
+		err = runAgents(ctx, paths, rest, true, os.Stdout)
 	case "version", "--version", "-v":
 		fmt.Printf("teslactl %s (go)\n", tesla.Version)
 	case "help", "--help", "-h":
