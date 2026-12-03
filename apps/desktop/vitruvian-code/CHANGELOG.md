@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.55.0...vitruvian-code-v1.55.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **vitruvian-code:** hide the /compact summary and subagent turns in a reopened Claude chat ([#5763](https://github.com/VitruvianSoftware/vitruvian-core/issues/5763)) ([2769c3c](https://github.com/VitruvianSoftware/vitruvian-core/commit/2769c3c7df97db268bc18d12005f2475609a0cee))
+
 ## [1.55.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.54.2...vitruvian-code-v1.55.0) (2026-12-01)
 
 
