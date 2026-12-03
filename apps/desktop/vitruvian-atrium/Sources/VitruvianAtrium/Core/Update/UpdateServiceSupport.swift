@@ -143,21 +143,33 @@ package enum UpdateServiceSupport {
         package let dmgURL: URL?
         package let dmgExpectedBytes: Int64?
         package let body: String?
+        package let bundleVersion: String?
+        package let commit: String?
 
         // Spelled out because a memberwise initializer never leaves its module.
-        package init(tagName: String, isPrerelease: Bool, isDraft: Bool, dmgURL: URL?, dmgExpectedBytes: Int64?, body: String?) {
+        package init(tagName: String,
+                     isPrerelease: Bool,
+                     isDraft: Bool,
+                     dmgURL: URL?,
+                     dmgExpectedBytes: Int64?,
+                     body: String?,
+                     bundleVersion: String? = nil,
+                     commit: String? = nil) {
             self.tagName = tagName
             self.isPrerelease = isPrerelease
             self.isDraft = isDraft
             self.dmgURL = dmgURL
             self.dmgExpectedBytes = dmgExpectedBytes
             self.body = body
+            self.bundleVersion = bundleVersion
+            self.commit = commit
         }
     }
 
     /// Selects the best update candidate from a list of releases based on channel preferences.
     package static func selectUpdate(from candidates: [ReleaseCandidate],
                              currentVersion: String,
+                             currentCommit: String? = nil,
                              includeBetas: Bool) -> ReleaseCandidate? {
         let eligible = candidates.filter { candidate in
             guard !candidate.isDraft else { return false }
@@ -168,6 +180,16 @@ package enum UpdateServiceSupport {
 
             if !includeBetas && isBeta {
                 return false
+            }
+            if let commit = candidate.commit {
+                if let currentCommit,
+                   !currentCommit.isEmpty,
+                   commit.caseInsensitiveCompare(currentCommit) == .orderedSame {
+                    return false
+                }
+                let base = candidate.bundleVersion ?? candidate.tagName
+                guard SemanticVersion(raw: currentVersion) != nil else { return true }
+                return !isNewer(currentVersion, than: base)
             }
             return isNewer(candidate.tagName, than: currentVersion)
         }

@@ -782,7 +782,13 @@ package struct AboutHeader: View {
                 Text(AppInfo.name)
                     .font(.title2.bold())
                 HStack(spacing: 6) {
-                    Text("\(l10n.s.versionPrefix) \(AppInfo.version)")
+                    let versionLabel: String = {
+                        if AppInfo.isBeta, let commit = AppInfo.releaseCommit {
+                            return "\(l10n.s.versionPrefix) \(AppInfo.version) (\(commit.prefix(7)))"
+                        }
+                        return "\(l10n.s.versionPrefix) \(AppInfo.version)"
+                    }()
+                    Text(versionLabel)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if AppInfo.isBeta {
