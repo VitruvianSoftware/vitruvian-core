@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.105.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.0...vitruvian-atrium-v3.105.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** read Antigravity quota via agy CLI and allow CodexBar refreshes ([#5746](https://github.com/VitruvianSoftware/vitruvian-core/issues/5746)) ([703e458](https://github.com/VitruvianSoftware/vitruvian-core/commit/703e458fb0cf58c76e8c673bec23adf635528e0d))
+
 ## [3.105.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.104.0...vitruvian-atrium-v3.105.0) (2026-11-28)
 
 
