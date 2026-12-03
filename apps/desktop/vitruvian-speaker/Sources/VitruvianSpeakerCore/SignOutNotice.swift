@@ -101,7 +101,10 @@ public enum CredentialsChangedNotice {
         handle: @escaping @MainActor @Sendable () -> Void
     ) -> NSObjectProtocol {
         DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { _ in
-            Task { @MainActor in handle() }
+            Task { @MainActor in
+                handle()
+                HandledNotices.handled(name)
+            }
         }
     }
 

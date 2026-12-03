@@ -35,6 +35,7 @@ swift_test(
     srcs = glob(
         ["Tests/**/*.swift"],
         exclude = [
+            "Tests/VitruvianSpeakerTestSupport/**",
             "Tests/VitruvianSpeakerToolTests/**",
             "Tests/VitruvianSpeakerViewTests/**",
         ],
@@ -56,7 +57,21 @@ swift_test(
     },
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":VitruvianSpeakerCore"],
+    deps = [
+        ":VitruvianSpeakerCore",
+        ":VitruvianSpeakerTestSupport",
+    ],
+)
+
+# What both test targets wait with: one hang guard per test, shared by all
+# its waits (WaitBudget), so they give up under the 300 s target timeout.
+swift_library(
+    name = "VitruvianSpeakerTestSupport",
+    testonly = True,
+    srcs = glob(["Tests/VitruvianSpeakerTestSupport/**/*.swift"]),
+    module_name = "VitruvianSpeakerTestSupport",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
 )
 
 # The app's views without Entry.swift (whose @main no test can link), as the
@@ -126,7 +141,9 @@ swift_library(
 # itself and a link that records. Nothing here starts Vitruvian Speaker.
 swift_test(
     name = "VitruvianSpeakerToolTests",
-    size = "small",
+    # Medium (300 s), so every wait's 240 s hang guard (Waiting.swift) fails
+    # the test at its own line before the whole target times out.
+    size = "medium",
     srcs = glob(["Tests/VitruvianSpeakerToolTests/**/*.swift"]),
     # Never the real Beeper Desktop (23373) or Courier (23390).
     env = {
@@ -137,6 +154,7 @@ swift_test(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianSpeakerCore",
+        ":VitruvianSpeakerTestSupport",
         ":VitruvianSpeakerToolCore",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",

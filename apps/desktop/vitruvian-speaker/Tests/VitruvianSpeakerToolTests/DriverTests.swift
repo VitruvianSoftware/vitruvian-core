@@ -98,7 +98,7 @@ final class DriverTests: XCTestCase {
             XCTAssertEqual(result, .failed("Vitruvian Speaker is not installed"))
             done.fulfill()
         }
-        wait(for: [done], timeout: 1)
+        wait(for: [done], timeout: waitBound)
     }
 
     func testWhatSayPrintsIsReadAsVitruvianSpeakerMeansIt() {
@@ -160,6 +160,6 @@ final class DriverTests: XCTestCase {
             XCTAssertEqual(result, .unavailable("Vitruvian Speaker is not installed"))
             done.fulfill()
         }
-        wait(for: [done], timeout: 1)
+        wait(for: [done], timeout: waitBound)
     }
 }

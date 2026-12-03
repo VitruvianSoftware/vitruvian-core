@@ -21,8 +21,9 @@
 import Foundation
 
 /// An exclusive BSD `flock` on a lock file, shared by every store several
-/// processes write: `SecretStore` (the app, `--sign-in`, the Vitruvian tool)
-/// and `BroadcastHistory` (the app, `--say`, `--announce`, the Stop hook).
+/// processes write: `SecretStore` (the app, `--sign-in`, the Vitruvian tool),
+/// `BroadcastHistory` (the app, `--say`, `--announce`, the Stop hook) and
+/// `HookDecisionLog` (every agent's hooks).
 ///
 /// The lock is taken on a file of its own beside the data file, so the
 /// atomic replace (rename) of the data file never swaps the locked inode out
@@ -50,11 +51,39 @@ public enum FileLock {
         let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
-        while flock(fd, LOCK_EX) != 0 {
-            guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        }
+        try lock(fd, at: lockURL)
         defer { flock(fd, LOCK_UN) }
         return try body()
+    }
+
+    private static let stateLock = NSLock()
+    nonisolated(unsafe) private static var waitingAt: [String: Int] = [:]
+
+    /// How many callers in this process are blocked on `lockURL` right now:
+    /// they tried it, found it held, and are waiting. A test reads it to
+    /// know a writer has really reached a held lock, instead of sleeping
+    /// and hoping it has.
+    static func waiters(at lockURL: URL) -> Int {
+        stateLock.withLock { waitingAt[lockURL.standardizedFileURL.path, default: 0] }
+    }
+
+    /// Takes the lock at once if it is free. Otherwise counts this caller
+    /// as waiting (see `waiters(at:)`) for as long as it blocks.
+    private static func lock(_ fd: Int32, at lockURL: URL) throws {
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            switch errno {
+            case EINTR: continue
+            case EWOULDBLOCK: break
+            default: throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            let key = lockURL.standardizedFileURL.path
+            stateLock.withLock { waitingAt[key, default: 0] += 1 }
+            defer { stateLock.withLock { waitingAt[key, default: 0] -= 1 } }
+            while flock(fd, LOCK_EX) != 0 {
+                guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            }
+            return
+        }
     }
 }
 
@@ -211,7 +240,7 @@ public enum SpeechLock {
                     stateLock.withLock {
                         activeWaitStarts.removeValue(forKey: waitID)
                         completedWaitSeconds += waited
-                        waitingAt[key, default: 1] -= 1
+                        waitingAt[key, default: 0] -= 1
                     }
                 }
                 try? FileManager.default.createDirectory(

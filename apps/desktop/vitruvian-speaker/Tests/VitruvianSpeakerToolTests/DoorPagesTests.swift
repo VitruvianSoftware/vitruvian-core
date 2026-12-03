@@ -263,8 +263,8 @@ final class DoorPagesTests: XCTestCase {
     }
 
     /// Waits for the work the tool handed to the main queue.
-    private func settle(until done: () -> Bool) async {
-        for _ in 0..<300 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    private func settle(until done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        await until(done, file: file, line: line)
     }
 
     private func offersShown(_ tool: VitruvianSpeakerTool) -> Bool {

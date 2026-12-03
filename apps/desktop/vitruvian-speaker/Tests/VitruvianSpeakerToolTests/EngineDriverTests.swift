@@ -178,14 +178,25 @@ private final class StandInGoogle: URLProtocol {
 private final class Hang: @unchecked Sendable {
     private let lock = NSLock()
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var released = false
 
+    /// Waits until `release()`, and not at all once it has been called: a
+    /// job can reach its hung call after the test has released it.
     func forever() async {
-        await withCheckedContinuation { waiter in lock.withLock { waiting.append(waiter) } }
+        await withCheckedContinuation { waiter in
+            let now = lock.withLock { () -> Bool in
+                if released { return true }
+                waiting.append(waiter)
+                return false
+            }
+            if now { waiter.resume() }
+        }
     }
 
     func release() {
         let all = lock.withLock {
             defer { waiting = [] }
+            released = true
             return waiting
         }
         all.forEach { $0.resume() }
@@ -205,14 +216,28 @@ private struct HungHome: HomeBroadcasting {
 }
 
 /// A speaker whose volume never answers.
-private struct HungVolume: VolumeAndMuteControlling {
+private final class HungVolume: VolumeAndMuteControlling, @unchecked Sendable {
     let hang: Hang
+    private let lock = NSLock()
+    private var level = SpeakerVolume(percent: 40, muted: false, online: true)
+
+    init(hang: Hang) { self.hang = hang }
+
+    // Once released it reads back what was set, as a speaker does, so a
+    // late volume change confirms at once instead of waiting out its own
+    // time limit.
     func volume(of target: SpeakerDevice, structureId: String) async throws -> SpeakerVolume {
         await hang.forever()
-        return SpeakerVolume(percent: 40, muted: false, online: true)
+        return lock.withLock { level }
     }
-    func setVolume(_ percent: Int, on target: SpeakerDevice, structureId: String) async throws { await hang.forever() }
-    func setMuted(_ muted: Bool, on target: SpeakerDevice, structureId: String) async throws { await hang.forever() }
+    func setVolume(_ percent: Int, on target: SpeakerDevice, structureId: String) async throws {
+        await hang.forever()
+        lock.withLock { level = SpeakerVolume(percent: percent, muted: level.muted, online: true) }
+    }
+    func setMuted(_ muted: Bool, on target: SpeakerDevice, structureId: String) async throws {
+        await hang.forever()
+        lock.withLock { level = SpeakerVolume(percent: level.percent, muted: muted, online: true) }
+    }
 }
 
 /// Homes that never list.
@@ -317,7 +342,7 @@ final class EngineDriverTests: XCTestCase {
 
     /// Every answer `job` gives within `seconds`, so a job that never
     /// answers fails the test instead of hanging it.
-    private func answers(_ driver: EngineDriver, _ job: Job, within seconds: TimeInterval = 5) async -> Calls<JobResult> {
+    private func answers(_ driver: EngineDriver, _ job: Job, within seconds: TimeInterval = waitBound) async -> Calls<JobResult> {
         let answers = Calls<JobResult>()
         let answered = expectation(description: "\(job) answered")
         answered.assertForOverFulfill = false
@@ -366,14 +391,17 @@ final class EngineDriverTests: XCTestCase {
                 throw StandInFailure("released")
             }
             rig.parts.allowed = { _ in 0.2 }
+            let ended = Calls<Bool>()
+            rig.parts.workEnded = { ended.add(true) }
 
             let given = await answers(rig.driver, example.job)
 
             XCTAssertEqual(given.all, [asTheProgramAnswered(example.job, example.printed)], "\(example.job)")
             XCTAssertEqual(given.all, [example.answer], "\(example.job)")
             // The hung call ending later changes nothing: one answer only.
+            // Checked once its work has handed in its late answer.
             hang.release()
-            try await Task.sleep(nanoseconds: 300_000_000)
+            await until { ended.all.count == 1 }
             XCTAssertEqual(given.all.count, 1, "\(example.job) must answer exactly once")
         }
     }

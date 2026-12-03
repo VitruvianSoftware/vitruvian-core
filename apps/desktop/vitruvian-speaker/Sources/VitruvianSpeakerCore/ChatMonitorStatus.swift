@@ -300,7 +300,10 @@ public enum ChatMonitorControlNotice {
     ) -> NSObjectProtocol {
         DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { note in
             guard let action = (note.userInfo?["action"] as? String).flatMap(ChatMonitorAction.init(rawValue:)) else { return }
-            Task { @MainActor in handle(action) }
+            Task { @MainActor in
+                handle(action)
+                HandledNotices.handled(name)
+            }
         }
     }
 
