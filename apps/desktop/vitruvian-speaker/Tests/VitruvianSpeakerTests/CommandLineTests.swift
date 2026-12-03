@@ -1118,13 +1118,18 @@ private final class Finished: @unchecked Sendable {
         #expect(log.contains("claude-code silent the agent did not finish sending the hook's input"), "\(log)")
     }
 
-    @Test func aHookThatTakesLongerThanItsLimitSaysSo() async throws {
-        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2) {
-            try? await Task.sleep(for: .seconds(5))
+    @Test func aHookThatTakesLongerThanItsLimitSaysSoAndIsStillWaitedFor() async throws {
+        let late = Finished()
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2, late: { late.set() }) {
+            try? await Task.sleep(for: .seconds(2))
             return CLIOutput(stdout: ["late"])
         }
-        #expect(output == nil)
-        let quick = await VitruvianSpeakerCommandLine.boundedRun(within: 5) { CLIOutput(stdout: ["{}"]) }
+        #expect(late.isSet, "a run past its limit is logged")
+        #expect(output == CLIOutput(stdout: ["late"]), "and not abandoned: a broadcast may still be sending")
+        let notLate = Finished()
+        let quick = await VitruvianSpeakerCommandLine.boundedRun(within: 1, late: { notLate.set() }) { CLIOutput(stdout: ["{}"]) }
         #expect(quick == CLIOutput(stdout: ["{}"]))
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(!notLate.isSet, "a quick run logs nothing")
     }
 }

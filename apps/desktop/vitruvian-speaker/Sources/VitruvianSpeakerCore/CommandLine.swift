@@ -395,18 +395,15 @@ public enum VitruvianSpeakerCommandLine {
                     return CLIOutput(stdout: ["{}"])
                 }
                 let left = max(0.5, hookWorkSeconds - Date().timeIntervalSince(started))
-                let finished = await boundedRun(within: left) {
+                return await boundedRun(within: left, late: {
+                    log.append(agent: agent, decision: .silent(
+                        "still running after \(Int(hookWorkSeconds)) s; the hook's 8 s limit ends it if it is not done by then"))
+                }) {
                     await stopHook(
                         agent, input: input, config: { engine.config }, history: history, standsAside: standsAside(),
                         speechLockURL: profile.speechLockURL, log: log,
                         broadcaster: ClaudeStopHook.broadcaster(for: home))
                 }
-                guard let finished else {
-                    log.append(agent: agent, decision: .silent(
-                        "took longer than \(Int(hookWorkSeconds)) s, so the agent's limit would have ended it"))
-                    return CLIOutput(stdout: ["{}"])
-                }
-                return finished
             }
         case .app(.failure(let usage)), .chatMonitor(.failure(let usage)):
             return .now(usageError(usage))
@@ -866,20 +863,26 @@ public enum VitruvianSpeakerCommandLine {
         }
     }
 
-    /// What `work` returns, or nil when it has not finished in `seconds`.
+    /// What `work` returns. When it has not finished in `seconds`, `late`
+    /// runs (to log it) and the wait goes on: the work may be a broadcast
+    /// still being sent, and returning would exit the process under it,
+    /// losing the announcement. The command's own limit (`timeLimit(for:)`,
+    /// 8 s for a hook) ends work that never finishes, as before.
+    ///
+    /// Nothing already playing is cut either way: Mac, phone and reworded
+    /// announcements run in a detached `--announce` (its own session,
+    /// `DetachedAnnouncement.spawnDetached`), and a home speaker plays a
+    /// broadcast itself once Google accepted it, with the menu bar app
+    /// putting the volume and media back.
     static func boundedRun(
-        within seconds: TimeInterval, _ work: @escaping @Sendable () async -> CLIOutput
-    ) async -> CLIOutput? {
-        await withCheckedContinuation { continuation in
-            let once = Once()
-            Task.detached {
-                let output = await work()
-                if once.first() { continuation.resume(returning: output) }
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
-                if once.first() { continuation.resume(returning: nil) }
-            }
-        }
+        within seconds: TimeInterval, late: (@Sendable () -> Void)? = nil,
+        _ work: @escaping @Sendable () async -> CLIOutput
+    ) async -> CLIOutput {
+        let timer = DispatchWorkItem { late?() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: timer)
+        let output = await work()
+        timer.cancel()
+        return output
     }
 
     /// Any agent's end-of-turn hook (`--claude-stop-hook`,

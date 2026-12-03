@@ -890,22 +890,41 @@ public struct AgentIntegration {
     /// just written. Asks Claude Code to update it; when the copy is still
     /// old (it keeps a plugin whose version did not change), installs it
     /// again from the marketplace.
+    ///
+    /// Installing again means uninstalling first, so it is done only once
+    /// Claude Code has checked the new copy (`plugin validate`): a copy it
+    /// refuses leaves the old one running. The marketplace stays registered
+    /// (it already is this folder), so the install does not depend on adding
+    /// it back; only if the install fails is it added again and the install
+    /// tried once more. If that fails too, the error says the plugin is now
+    /// not installed, so Settings shows what happened and what to do.
     private func refreshClaudePluginCache() throws {
         guard claudePluginCacheIsStale() else { return }
         _ = try? claudeCLI.run(["plugin", "marketplace", "update", AgentPlugins.claudeMarketplaceName])
         _ = try? claudeCLI.run(["plugin", "update", AgentPlugins.claudePluginID])
         guard claudePluginCacheIsStale() else { return }
+        let checked = try claudeCLI.run(["plugin", "validate", claudeMarketplaceDirectory.path])
+        // A Claude Code too old to have `validate` cannot check it; go on as before.
+        let unknown = (checked.stderr + checked.stdout).range(of: "unknown command", options: .caseInsensitive) != nil
+        guard checked.exitCode == 0 || unknown else {
+            throw IntegrationError.claudePluginCommandFailed(
+                Self.claudeFailureMessage(command: "plugin validate", result: checked)
+                    + ". Claude Code keeps running its older copy of the Speaker plugin.")
+        }
         _ = try? claudeCLI.run(["plugin", "uninstall", AgentPlugins.claudePluginID])
+        if (try? claudeCLI.run(["plugin", "install", AgentPlugins.claudePluginID]))?.exitCode == 0 { return }
         _ = try? claudeCLI.run(["plugin", "marketplace", "remove", AgentPlugins.claudeMarketplaceName])
+        let gone = " The Speaker plugin is not installed in Claude Code now, so its replies are not read aloud;"
+            + " install it again from Settings, AI Agents."
         let added = try claudeCLI.run(["plugin", "marketplace", "add", claudeMarketplaceDirectory.path])
         guard added.exitCode == 0 else {
             throw IntegrationError.claudePluginCommandFailed(
-                Self.claudeFailureMessage(command: "plugin marketplace add", result: added))
+                Self.claudeFailureMessage(command: "plugin marketplace add", result: added) + "." + gone)
         }
         let installed = try claudeCLI.run(["plugin", "install", AgentPlugins.claudePluginID])
         guard installed.exitCode == 0 else {
             throw IntegrationError.claudePluginCommandFailed(
-                Self.claudeFailureMessage(command: "plugin install", result: installed))
+                Self.claudeFailureMessage(command: "plugin install", result: installed) + "." + gone)
         }
     }
 

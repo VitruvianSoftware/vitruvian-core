@@ -48,6 +48,9 @@ public enum ClaudeStopHook {
         public var role: String
         public var text: String
         public var isPlainUserPrompt: Bool
+        /// The turn stays quiet because of this message: on an assistant's,
+        /// the agent announced through a tool itself (`toolBroadcasts`); on
+        /// a prompt, the person asked for quiet (`quietWords`).
         public var mentionsBroadcast: Bool
         /// A prompt that starts a turn, whoever sent it: a person, or an
         /// automation (`<task-notification>`, a plugin's message, a
@@ -65,10 +68,18 @@ public enum ClaudeStopHook {
         /// (Claude Code's `uuid`, Antigravity's step number). Two turns with
         /// the same words have different ones.
         public var id: String?
+        /// The call that announced, for the hook log: the command, or the
+        /// tool's name.
+        public var broadcastCall: String?
+        /// The subagents this message reports on (Claude Code's
+        /// `toolUseResult.agentId`). What they ran is in transcripts of their
+        /// own, which `withSubagentBroadcasts` reads.
+        public var subagents: [String]
 
         public init(
             role: String, text: String = "", isPlainUserPrompt: Bool = false, mentionsBroadcast: Bool = false,
-            isPrompt: Bool? = nil, isTurnEnd: Bool = false, isWake: Bool = false, id: String? = nil
+            isPrompt: Bool? = nil, isTurnEnd: Bool = false, isWake: Bool = false, id: String? = nil,
+            broadcastCall: String? = nil, subagents: [String] = []
         ) {
             self.role = role
             self.text = text
@@ -78,6 +89,8 @@ public enum ClaudeStopHook {
             self.isTurnEnd = isTurnEnd
             self.isWake = isWake
             self.id = id
+            self.broadcastCall = broadcastCall
+            self.subagents = subagents
         }
     }
 
@@ -148,11 +161,16 @@ public enum ClaudeStopHook {
                     case "tool_result":
                         hasToolResult = true
                     case "tool_use":
-                        if toolBroadcasts(name: block["name"] as? String ?? "", input: block["input"]) {
+                        let name = block["name"] as? String ?? ""
+                        if toolBroadcasts(name: name, input: block["input"]) {
                             entry.mentionsBroadcast = true
+                            entry.broadcastCall = callDescription(name: name, input: block["input"])
                         }
                     default: break
                     }
+                }
+                if role == "user", let agent = (obj["toolUseResult"] as? [String: Any])?["agentId"] as? String, !agent.isEmpty {
+                    entry.subagents = [agent]
                 }
                 let hasText = !texts.isEmpty
                 entry.text = role == "user" ? texts.joined(separator: "\n") : texts.last ?? ""
@@ -298,48 +316,61 @@ public enum ClaudeStopHook {
         return out
     }
 
-    /// The words that tell the agent how to broadcast: "don't announce",
-    /// or an order to run `speaker-broadcast` (or not to). A person only
-    /// talking *about* the command ("why did speaker-broadcast print the
-    /// wrong room?") does not match.
-    private static let announceWords = [
-        "not to announce", "don't have to announce", "do not announce", "don't announce",
-    ]
-    private static let broadcastOrder = try! NSRegularExpression(
-        pattern: "\\b(?:run|runs|running|use|uses|using|call|calls|calling|invoke|invoking|execute|executing|send|via|trigger)"
-            + "\\s+(?:the\\s+)?[`'\"]?(?:[\\w./~-]*/)?speaker-broadcast",
-        options: [.caseInsensitive])
+    /// The words in a prompt that ask for quiet. Only quiet is read from a
+    /// prompt: an order to announce is not, since whether the agent did is
+    /// in the transcript (`toolBroadcasts`). The person asking for quiet
+    /// leaves nothing there to see, so for that the prompt is all there is.
+    ///
+    /// - "don't announce" and its kin (`do not`, `dont`, `don't have to`,
+    ///   `no need to`, `not to`);
+    /// - an order *not* to run `speaker-broadcast`;
+    /// - an order to run it only on a condition ("only if it fails", "if
+    ///   anything is down, run speaker-broadcast"): the agent decides, and
+    ///   when it decides not to, the person asked for quiet.
+    ///
+    /// A person talking *about* the command ("why did speaker-broadcast print
+    /// the wrong room?", "how do I use speaker-broadcast?") matches none.
+    private static let quietPatterns: [NSRegularExpression] = ([
+        "\\b(?:(?:do\\s+not|don'?t)\\s+(?:(?:have|need)\\s+to\\s+)?|not\\s+to\\s+|no\\s+need\\s+to\\s+)announce",
+        "\\b(?:do\\s+not|don'?t|not\\s+to)\\s+(?:ever\\s+)?(?:(?:run|use|call|invoke|execute|trigger|send)\\s+)?(?:the\\s+)?"
+            + "[`'\"]?(?:[\\w./~-]*/)?speaker-broadcast",
+        "(?:speaker-broadcast|\\bannounce)[^.!?;\\n]*\\bonly\\s+(?:if|when)\\b",
+        "\\bonly\\s+(?:run\\s+|use\\s+|call\\s+)?(?:speaker-broadcast|announce)\\b[^.!?;\\n]*\\b(?:if|when)\\b",
+        "(?:^|[.!?;\\n])\\s*if\\b[^.!?;\\n,]*,\\s*(?:please\\s+)?(?:(?:run|use|call)\\s+)?(?:the\\s+)?[`'\"]?(?:speaker-broadcast|announce)",
+    ] as [String]).map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
+    /// Curly apostrophes as straight ones: macOS types `’` for `'`.
+    static func straightApostrophes(_ text: String) -> String {
+        text.replacingOccurrences(of: "[\u{2018}\u{2019}\u{02BC}\u{2032}]", with: "'", options: .regularExpression)
+    }
 
     /// The words in `text` that make a turn quiet: an automation's prompt,
-    /// or an instruction about broadcasting. Nil when there are none. The
-    /// string is a short stretch of the prompt around them, for the log.
+    /// or a request for quiet (`quietPatterns`). Nil when there are none.
+    /// The string is a short stretch of the prompt around them, for the log.
     public static func quietWords(in text: String) -> String? {
         let body = promptBody(text)
         guard !body.isEmpty else { return nil }
         if body.hasPrefix("<scheduled-task") { return body }
         if body.lowercased().hasPrefix("this is an automated ") { return body }
-        let own = withoutQuotedText(body)
+        let own = straightApostrophes(withoutQuotedText(body))
         var found: Range<String.Index>?
-        for words in announceWords {
-            if let range = own.range(of: words, options: .caseInsensitive),
-               found.map({ range.lowerBound < $0.lowerBound }) ?? true {
+        for pattern in quietPatterns {
+            if let match = pattern.firstMatch(in: own, range: NSRange(own.startIndex..., in: own)),
+               let range = Range(match.range, in: own), found.map({ range.lowerBound < $0.lowerBound }) ?? true {
                 found = range
             }
-        }
-        if let match = broadcastOrder.firstMatch(in: own, range: NSRange(own.startIndex..., in: own)),
-           let range = Range(match.range, in: own), found.map({ range.lowerBound < $0.lowerBound }) ?? true {
-            found = range
         }
         guard let found else { return nil }
         let from = own.index(found.lowerBound, offsetBy: -30, limitedBy: own.startIndex) ?? own.startIndex
         let to = own.index(found.upperBound, offsetBy: 40, limitedBy: own.endIndex) ?? own.endIndex
-        return String(own[from..<to])
+        return String(own[from..<to]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// True when `text` is an automated/scheduled prompt or explicitly tells
-    /// the agent when (or not) to broadcast on the home speaker. When the
-    /// agent finishes such a turn without calling `speaker-broadcast` itself,
-    /// the Stop hook must stay silent rather than reading the reply aloud.
+    /// True when `text` is an automated/scheduled prompt or asks for quiet
+    /// (`quietWords`): the Stop hook stays silent for that turn. A prompt
+    /// that asks the agent to announce is not one: the agent's own call, when
+    /// it makes one, silences the turn (`analyze`), and when it makes none
+    /// the reply is read, so it is heard once, not twice and not never.
     public static func isSilentUnlessExplicitPrompt(_ text: String) -> Bool {
         quietWords(in: text) != nil
     }
@@ -384,15 +415,41 @@ public enum ClaudeStopHook {
         return commandBroadcasts(command)
     }
 
+    /// The call in a log line: the command an agent ran, or the tool's name.
+    static func callDescription(name: String, input: Any?) -> String {
+        if let command = (input as? [String: Any])?["command"] as? String, !command.isEmpty { return command }
+        return name
+    }
+
+    /// Where a command starts: the line's start, or after `;`, `&`, `|`, a
+    /// backtick or `$(`, then any `(` or `{` that opens a group there.
+    private static let commandStart = "(?:^|[\\n;&|`]|\\$\\()[ \\t]*(?:[({][ \\t]*)*"
+
+    /// Words that run the word after them as a command, so the command
+    /// still starts after them: shell keywords (`then`, `do`), wrappers
+    /// (`nohup`, `timeout 20`, `env`), and `NAME=value` settings.
+    private static let commandPrefixes = "(?:(?:then|do|else|elif|!|time|nohup|exec|command|builtin"
+        + "|caffeinate(?:[ \\t]+-\\w+)*|env(?:[ \\t]+-\\w+)*|g?timeout(?:[ \\t]+-\\S+)*[ \\t]+[\\d.]+[smhd]?"
+        + "|\\w+=(?:'[^'\\n]*'|\"[^\"\\n]*\"|[^\\s;&|'\"]*))[ \\t]+)*"
+
+    /// A shell given a command string (`bash -lc '…'`, `sh -c "…"`): the
+    /// string is commands too.
+    private static let shellString = try! NSRegularExpression(
+        pattern: commandStart + commandPrefixes + "(?:[\\w./~-]*/)?(?:ba|z|da|k)?sh(?:[ \\t]+-[a-zA-Z]+)*?[ \\t]+-[a-zA-Z]*c[a-zA-Z]*"
+            + "[ \\t]+(?:'([^']*)'|\"((?:[^\"\\\\]|\\\\.)*)\")",
+        options: [.anchorsMatchLines])
+
     /// True when `command` *invokes* a broadcaster, rather than merely
     /// containing its name. The tool name has to sit where a command goes:
-    /// start of line, or after `;`, `&`, `|`, a backtick or `$(` — never
-    /// inside a quoted string. It may be run by a path, plain or quoted as
-    /// one word (`'/Users/a b/…/bin/speaker-broadcast'`), as the Antigravity
-    /// and OpenCode skills do.
+    /// start of line, or after `;`, `&`, `|`, a backtick, `$(` or a group's
+    /// `(` or `{`, past any `then`, `do`, `nohup`, `timeout 20`, `env` or
+    /// `NAME=value` — never inside a quoted string, unless that string is
+    /// one a shell is told to run (`bash -lc '…'`). It may be run by a path,
+    /// plain or quoted as one word (`'/Users/a b/…/bin/speaker-broadcast'`),
+    /// as the Antigravity and OpenCode skills do.
     static func commandBroadcasts(_ command: String) -> Bool {
         func invokes(_ tool: String) -> Bool {
-            let start = "(?:^|[\\n;&|`]|\\$\\()[ \\t]*"
+            let start = commandStart + commandPrefixes
             let plain = start + "(?:[\\w./~-]*/)?(?:[\\w .-]*\\.app/Contents/MacOS/)?\(tool)\\b"
             let quoted = start + "(['\"])(?:[^'\"\\n]*/)?\(tool)\\1"
             return command.range(of: plain, options: [.regularExpression]) != nil
@@ -402,6 +459,14 @@ public enum ClaudeStopHook {
         // The app binary does many things; only --say speaks.
         if invokes("VitruvianSpeaker") && command.range(of: "(?:^|\\s)--say(?:\\s|$)", options: .regularExpression) != nil {
             return true
+        }
+        let whole = NSRange(command.startIndex..., in: command)
+        for match in shellString.matches(in: command, range: whole) {
+            if let single = Range(match.range(at: 1), in: command), commandBroadcasts(String(command[single])) { return true }
+            if let double = Range(match.range(at: 2), in: command) {
+                let inner = command[double].replacingOccurrences(of: "\\\\(.)", with: "$1", options: .regularExpression)
+                if commandBroadcasts(inner) { return true }
+            }
         }
         return false
     }
@@ -478,9 +543,16 @@ public enum ClaudeStopHook {
         }
         let prompt = entries[turnStart]
         let turn = entries[turnStart...]
+        // Decided on what happened, not on how the prompt was worded: the
+        // agent's own announcement (a tool call in this turn) means the
+        // person already heard it. A prompt in the turn that asked for
+        // quiet is the other reason; nothing in a transcript shows that.
         if let asked = turn.first(where: \.mentionsBroadcast) {
-            let words = asked.role == "user" ? (quietWords(in: asked.text) ?? asked.text) : asked.text
-            return silent("the turn already announced or asked for quiet", words.isEmpty ? prompt.text : words)
+            if asked.role == "user" {
+                return silent("a prompt in the turn asked for quiet", quietWords(in: asked.text) ?? asked.text)
+            }
+            let call = asked.broadcastCall ?? asked.text
+            return silent("the agent already announced this turn", call.isEmpty ? prompt.text : call)
         }
         // The model can be woken again inside a turn (a background task
         // reporting back). Only what it said since the last wake is news.
@@ -617,15 +689,59 @@ public enum ClaudeStopHook {
         // A turn longer than the tail read is read further back until its
         // start shows; past the limit, nobody can say who started it, and
         // the reader stays silent rather than guess.
-        guard let entries = AntigravityHook.readTurn(of: transcriptURL, parse: parseTranscript) else {
+        guard let read = AntigravityHook.readTurn(of: transcriptURL, parse: parseTranscript) else {
             return .silent("transcript unreadable")
         }
+        let entries = withSubagentBroadcasts(read, transcript: transcriptURL)
         return await speakTurn(
             entries, agent: .claudeCode, finalReply: payload["last_assistant_message"] as? String,
             session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, session: session) },
             broadcaster: broadcaster)
+    }
+
+    /// The most of one subagent's transcript read for its tool calls.
+    static let subagentTailBytes = 8 << 20
+
+    /// `entries`, with a broadcast marked after each report from a subagent
+    /// of this turn that announced. Claude Code (2.1.x) writes what a
+    /// subagent ran to `<session>/subagents/agent-<id>.jsonl`, never to the
+    /// session's own transcript, so its `speaker-broadcast` would otherwise go
+    /// unseen and the reply be heard a second time. Only reports after the
+    /// last turn end are looked at: the earlier turns are already decided.
+    static func withSubagentBroadcasts(_ entries: [Entry], transcript: URL) -> [Entry] {
+        let folder = transcript.deletingPathExtension().appendingPathComponent("subagents", isDirectory: true)
+        let from = (entries.lastIndex(where: \.isTurnEnd) ?? -1) + 1
+        guard entries[from...].contains(where: { !$0.subagents.isEmpty }) else { return entries }
+        var out = Array(entries[..<from])
+        for entry in entries[from...] {
+            out.append(entry)
+            for id in entry.subagents where !id.contains("/") {
+                if let call = subagentBroadcastCall(folder.appendingPathComponent("agent-\(id).jsonl")) {
+                    out.append(Entry(role: "assistant", mentionsBroadcast: true, broadcastCall: "subagent \(id): \(call)"))
+                }
+            }
+        }
+        return out
+    }
+
+    /// The first call in a subagent's transcript that announced (as
+    /// `toolBroadcasts` judges), described for the log; nil when none did or
+    /// the file cannot be read.
+    static func subagentBroadcastCall(_ url: URL) -> String? {
+        guard let text = AntigravityHook.readTail(of: url, bytes: subagentTailBytes) else { return nil }
+        for line in text.split(separator: "\n") {
+            guard let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let msg = obj["message"] as? [String: Any], msg["role"] as? String == "assistant",
+                  let blocks = msg["content"] as? [[String: Any]] else { continue }
+            for block in blocks where block["type"] as? String == "tool_use" {
+                let name = block["name"] as? String ?? ""
+                if toolBroadcasts(name: name, input: block["input"]) { return callDescription(name: name, input: block["input"]) }
+            }
+        }
+        return nil
     }
 
     /// What every agent's end-of-turn hook does once it has read the turn:

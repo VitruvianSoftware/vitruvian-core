@@ -255,13 +255,19 @@ public enum AgentPlugins {
         let quoted = String(data: (try? JSONSerialization.data(
             withJSONObject: program, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(), encoding: .utf8) ?? "\"\""
         let turnEnds = openCodeTurnEndEvents.map { "\"\($0)\"" }.joined(separator: ", ")
+        // The extension's data folder, worked out from its program as the
+        // extension does (`ExtensionLocation.locate`); null for the app.
+        let extensionData = VitruvianSpeakerProfile.extensionFolders(program: URL(fileURLWithPath: program)).flatMap {
+            String(data: (try? JSONSerialization.data(
+                withJSONObject: $0.data.path, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(), encoding: .utf8)
+        } ?? "null"
         return """
         // Vitruvian Speaker: speaks each finished OpenCode reply on your Google Home
         // speakers or this Mac. Written by Vitruvian Speaker; install, update or
         // remove it from Vitruvian Speaker's Settings, AI Agents.
         \(openCodeCommandPrefix)\(command)
         import { spawn } from "node:child_process"
-        import { appendFileSync, mkdirSync, statSync } from "node:fs"
+        import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
         import { homedir } from "node:os"
 
         const PROGRAM = \(quoted)
@@ -275,7 +281,38 @@ public enum AgentPlugins {
         // A turn is marked read only once its hook is started, and freed
         // again if starting it fails, so the next turn-end event tries again.
         const READ = new Map()
-        const LOG_LIMIT = 262144
+        const LOG_LIMIT = \(HookDecisionLog.defaultMaxBytes)
+        // The extension's data folder when PROGRAM is the extension's, else null.
+        const EXTENSION_DATA = \(extensionData)
+
+        // Vitruvian Speaker's hook log, where PROGRAM's own hook writes it:
+        // beside the app's settings in ~/.gemini, or in the extension's data
+        // folder (the one VITRUVIAN_SPEAKER_DATA_FOLDER names, when set).
+        function logFolder() {
+          if (!EXTENSION_DATA) return homedir() + "/.gemini"
+          const named = process.env.VITRUVIAN_SPEAKER_DATA_FOLDER
+          return named ? named : EXTENSION_DATA
+        }
+
+        // Appends one line. Past LOG_LIMIT the file keeps its newest half,
+        // from a line start, rewritten in place, as the hook's own log does.
+        function appendToLog(line) {
+          const folder = logFolder()
+          const file = folder + "/speaker_hook_decisions.log"
+          mkdirSync(folder, { recursive: true })
+          let size = 0
+          try { size = statSync(file).size } catch {}
+          if (size + line.length > LOG_LIMIT) {
+            const text = String(readFileSync(file, "utf8"))
+            let kept = text.slice(Math.max(0, text.length - Math.floor(LOG_LIMIT / 2)))
+            if (kept.length < text.length) {
+              const newline = kept.indexOf("\\n")
+              kept = newline < 0 ? "" : kept.slice(newline + 1)
+            }
+            writeFileSync(file, kept)
+          }
+          appendFileSync(file, line)
+        }
 
         // Says what went wrong where it can be found: OpenCode's own log, and
         // Vitruvian Speaker's hook log, in the line format that log uses.
@@ -283,11 +320,7 @@ public enum AgentPlugins {
           const text = String(error && error.message ? error.message : error).replace(/\\s+/g, " ").slice(0, 200)
           try { console.error("vitruvian-speaker: " + where + ": " + text) } catch {}
           try {
-            const folder = homedir() + "/.gemini"
-            const file = folder + "/speaker_hook_decisions.log"
-            mkdirSync(folder, { recursive: true })
-            try { if (statSync(file).size > LOG_LIMIT) return } catch {}
-            appendFileSync(file, new Date().toISOString().slice(0, 19) + "Z opencode silent plugin " + where + ": " + text + "\\n")
+            appendToLog(new Date().toISOString().slice(0, 19) + "Z opencode silent plugin " + where + ": " + text + "\\n")
           } catch {}
         }
 

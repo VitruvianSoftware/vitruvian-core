@@ -265,9 +265,22 @@ private func claudeVerdict(_ rows: [String], finalReply: String? = "Done.") -> C
         "Do not announce this one, I am in a meeting.",
         "Please don't announce anything until I say so.",
         "Do not commit or push. Do not run speaker-broadcast or any other notification command.",
+    ]
+
+    /// Orders to announce. Whether the agent did is in the transcript, so the
+    /// order alone does not silence the turn: with no call, the reply is read.
+    static let ordersToAnnounce = [
         "When you finish, run speaker-broadcast with a one-line summary.",
         "Use `speaker-broadcast` once at the end to say what you found.",
     ]
+
+    @Test(arguments: ordersToAnnounce)
+    func anOrderToAnnounceThatTheAgentDidNotCarryOutIsRead(prompt: String) {
+        #expect(ClaudeStopHook.isHumanUserText(prompt), "\(prompt)")
+        #expect(claudeVerdict([claudePrompt(prompt), claudeReply("Done.")]) == .speak("Done."), "\(prompt)")
+        #expect(claudeVerdict([claudePrompt(prompt), claudeRan("speaker-broadcast \"Done.\""), claudeReply("Done.")])
+            == .silent("the agent already announced this turn"), "\(prompt)")
+    }
 
     @Test(arguments: quietOrSelfBroadcastingPrompts)
     func aGenuineQuietOrSelfBroadcastingPromptStaysSilent(prompt: String) {
@@ -280,7 +293,7 @@ private func claudeVerdict(_ rows: [String], finalReply: String? = "Done.") -> C
     @Test func aTurnWhereTheAgentActuallyRanTheCommandStaysSilentWhateverThePromptSaid() {
         let rows = [claudePrompt("update speaker-broadcast --status to show the Mac too"),
                     claudeRan("speaker-broadcast \"Updated the status line.\""), claudeReply("Updated the status line.")]
-        #expect(claudeVerdict(rows) == .silent("the turn already announced or asked for quiet"))
+        #expect(claudeVerdict(rows) == .silent("the agent already announced this turn"))
     }
 
     @Test func aPromptIsJudgedByAllItsTextBlocksNotTheLastOne() {
@@ -523,6 +536,12 @@ private final class CachingClaude: @unchecked Sendable {
     let home: URL
     private let lock = NSLock()
     private(set) var calls: [[String]] = []
+    /// Commands that fail (exit 1), named by their first words
+    /// (`plugin install`, `plugin marketplace add`, `plugin validate`).
+    var failing: Set<String> = []
+    /// False: `plugin update` keeps the old copy, as Claude Code does for a
+    /// plugin whose version it thinks it has.
+    var updateRefreshes = true
 
     init(home: URL) { self.home = home }
 
@@ -574,6 +593,9 @@ private final class CachingClaude: @unchecked Sendable {
     private func handle(_ args: [String]) throws -> ClaudeCLI.CommandResult {
         lock.withLock { calls.append(args) }
         let ok = ClaudeCLI.CommandResult(exitCode: 0, stdout: "ok", stderr: "")
+        if failing.contains(args.prefix(3).joined(separator: " ")) || failing.contains(args.prefix(2).joined(separator: " ")) {
+            return ClaudeCLI.CommandResult(exitCode: 1, stdout: "", stderr: "\(args.prefix(3).joined(separator: " ")): it went wrong")
+        }
         switch Array(args.prefix(3)) {
         case ["plugin", "marketplace", "add"]:
             var known = readDict(pluginsDir.appendingPathComponent("known_marketplaces.json"))
@@ -595,7 +617,9 @@ private final class CachingClaude: @unchecked Sendable {
             try setEnabled(true)
             return ok
         case "plugin update":
-            try cache()
+            if updateRefreshes { try cache() }
+            return ok
+        case "plugin validate":
             return ok
         case "plugin uninstall":
             var installed = readDict(pluginsDir.appendingPathComponent("installed_plugins.json"))
@@ -730,6 +754,8 @@ private struct OpenCodeRun {
     var payloads: [[String: Any]] = []
     var consoleErrors: [String] = []
     var fileWrites: [(path: String, text: String)] = []
+    /// The log file's text once the run is over.
+    var logAfter = ""
 }
 
 private struct OpenCodeStep {
@@ -741,9 +767,10 @@ private struct OpenCodeStep {
 }
 
 private func runOpenCodePlugin(
-    _ steps: [OpenCodeStep], spawn: String = "", contextThrows: Bool = false
+    _ steps: [OpenCodeStep], spawn: String = "", contextThrows: Bool = false,
+    program: String = appProgram, environment: [String: String] = [:], log: String = ""
 ) throws -> OpenCodeRun {
-    var source = AgentPlugins.openCodePlugin(program: appProgram)
+    var source = AgentPlugins.openCodePlugin(program: program)
     source = source.replacingOccurrences(of: "(?m)^import .*\\n", with: "", options: .regularExpression)
         .replacingOccurrences(of: "export default {", with: "globalThis.__plugin = {")
     let js = try #require(JSContext())
@@ -764,12 +791,14 @@ private func runOpenCodePlugin(
     const STEPS = \(stepsJSON)
     globalThis.AbortController = class { constructor() { this.signal = {} } abort() {} }
     globalThis.console = { error: (...a) => ERRORS.push(a.join(" ")), log() {}, warn: (...a) => ERRORS.push(a.join(" ")) }
-    globalThis.appendFileSync = (path, text) => WRITES.push({ path: String(path), text: String(text) })
+    globalThis.LOG = \(String(data: try JSONSerialization.data(withJSONObject: log, options: .fragmentsAllowed), encoding: .utf8)!)
+    globalThis.appendFileSync = (path, text) => { WRITES.push({ path: String(path), text: String(text) }); LOG += String(text) }
     globalThis.mkdirSync = () => {}
-    globalThis.writeFileSync = (path, text) => WRITES.push({ path: String(path), text: String(text) })
-    globalThis.statSync = () => ({ size: 0 })
+    globalThis.writeFileSync = (path, text) => { LOG = String(text) }
+    globalThis.readFileSync = () => LOG
+    globalThis.statSync = () => ({ size: LOG.length })
     globalThis.homedir = () => "/Users/me"
-    globalThis.process = { env: {}, stderr: { write: (s) => ERRORS.push(String(s)) } }
+    globalThis.process = { env: \(String(data: try JSONSerialization.data(withJSONObject: environment), encoding: .utf8)!), stderr: { write: (s) => ERRORS.push(String(s)) } }
     globalThis.spawn = (program, args, options) => {
       SPAWNS += 1
       \(spawn)
@@ -809,6 +838,7 @@ private func runOpenCodePlugin(
         guard let d = $0 as? [String: Any] else { return nil }
         return (d["path"] as? String ?? "", d["text"] as? String ?? "")
     }
+    run.logAfter = js.evaluateScript("LOG").toString() ?? ""
     return run
 }
 
@@ -1061,5 +1091,286 @@ private func ocMessage(_ id: Int, _ type: String, _ text: String = "") -> [Strin
         let entries = AntigravityHook.parseTranscript(steps.joined(separator: "\n"))
         #expect(entries.filter(\.isWake).count == 1)
         #expect(entries.map(\.role) == ["user", "system", "assistant"])
+    }
+}
+
+// MARK: - Review of #5755: decide on what the agent did, not on its prompt
+
+/// A Claude Code row for a subagent's result: the `Agent` tool's answer,
+/// which names the subagent (`toolUseResult.agentId`).
+private func claudeSubagentResult(_ agentID: String) -> String {
+    claudeRow("user", ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_1", "content": "done"]]],
+              extra: ["toolUseResult": ["agentId": agentID, "status": "completed"]])
+}
+
+@Suite struct BroadcastByActionTests {
+    /// The three prompts the review found spoken twice, each with a way an
+    /// agent really runs the command that the old reader did not see.
+    static let reviewPhrases: [(prompt: String, command: String)] = [
+        ("Announce it with speaker-broadcast when finished", "timeout 20 speaker-broadcast \"The build is green.\""),
+        ("When done, speaker-broadcast the summary",
+         "if [ $? -eq 0 ]; then speaker-broadcast \"All tests pass.\"; fi"),
+        ("Read the summary out loud through speaker-broadcast",
+         "nohup speaker-broadcast \"Here is the summary.\" >/dev/null 2>&1 &"),
+    ]
+
+    @Test(arguments: 0..<3)
+    func aReviewPhraseWhoseAgentBroadcastIsNotSpokenAgain(index: Int) async throws {
+        let (prompt, command) = Self.reviewPhrases[index]
+        let rows = [claudePrompt(prompt), claudeRan(command), claudeReply("Done.")]
+        let run = try await runClaudeThroughLog(rows, finalReply: "Done.")
+        #expect(run.spoken.isEmpty, "heard twice: the agent ran `\(command)` and the hook spoke \(run.spoken)")
+        let line = try #require(run.lines.last)
+        #expect(line.contains("silent the agent already announced this turn"), "\(line)")
+    }
+
+    @Test(arguments: 0..<3)
+    func aReviewPhraseWhoseAgentDidNotBroadcastIsRead(index: Int) async throws {
+        // Asked for an announcement and the agent made none: the hook says it,
+        // so the person hears it once, not never.
+        let run = try await runClaudeThroughLog([claudePrompt(Self.reviewPhrases[index].prompt), claudeReply("Done.")], finalReply: "Done.")
+        #expect(run.spoken == ["Done."], "\(run.lines)")
+    }
+
+    static let promptsThatOnlyDiscussTheTool = [
+        "How do I use speaker-broadcast with a custom room?",
+        "Can you explain what running speaker-broadcast --status prints?",
+        "When I call speaker-broadcast from a script, why is it slow?",
+    ]
+
+    @Test(arguments: promptsThatOnlyDiscussTheTool)
+    func aPromptThatOnlyDiscussesTheToolIsRead(prompt: String) async throws {
+        let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("Done.")], finalReply: "Done.")
+        #expect(run.spoken == ["Done."], "\(run.lines)")
+    }
+
+    @Test func aTurnWithARealBroadcastCallStaysSilentAndSaysWhy() async throws {
+        let rows = [claudePrompt("Fix the flaky test"), claudeRan("speaker-broadcast \"Fixed the flaky test.\""), claudeReply("Fixed it.")]
+        let run = try await runClaudeThroughLog(rows, finalReply: "Fixed it.")
+        #expect(run.spoken.isEmpty)
+        let line = try #require(run.lines.last)
+        #expect(line.contains("silent the agent already announced this turn"), "\(line)")
+        #expect(line.contains("speaker-broadcast \"Fixed the flaky test.\""), "the log names the call: \(line)")
+    }
+
+    @Test func aBroadcastASubagentMadeThisTurnCounts() async throws {
+        // Claude Code writes what a subagent ran to its own transcript,
+        // `<session>/subagents/agent-<id>.jsonl`, not the session's.
+        let dir = scratch()
+        let subagents = dir.appendingPathComponent("session/subagents", isDirectory: true)
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        let sub = [
+            claudeRow("user", ["role": "user", "content": "Write the release notes and announce them."], extra: ["isSidechain": true]),
+            claudeRow("assistant", ["role": "assistant", "content": [[
+                "type": "tool_use", "name": "Bash", "input": ["command": "speaker-broadcast \"Release notes are ready.\""],
+            ]]], extra: ["isSidechain": true]),
+        ]
+        try (sub.joined(separator: "\n") + "\n").write(
+            to: subagents.appendingPathComponent("agent-a1b2.jsonl"), atomically: true, encoding: .utf8)
+        let rows = [
+            claudePrompt("Have a subagent write the release notes"),
+            claudeRow("assistant", ["role": "assistant", "content": [["type": "tool_use", "name": "Agent", "input": ["prompt": "Write the release notes"]]]]),
+            claudeSubagentResult("a1b2"), claudeReply("The release notes are written."),
+        ]
+        let run = try await runClaudeThroughLog(rows, finalReply: "The release notes are written.", dir: dir)
+        #expect(run.spoken.isEmpty, "\(run.lines)")
+        #expect(run.lines.last?.contains("the agent already announced this turn") == true, "\(run.lines)")
+    }
+
+    @Test func aSubagentThatDidNotBroadcastLeavesTheTurnToBeRead() async throws {
+        let dir = scratch()
+        let subagents = dir.appendingPathComponent("session/subagents", isDirectory: true)
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        let sub = [claudeRow("assistant", ["role": "assistant", "content": [[
+            "type": "tool_use", "name": "Bash", "input": ["command": "grep -n speaker-broadcast Sources/*.swift"],
+        ]]], extra: ["isSidechain": true])]
+        try (sub.joined(separator: "\n") + "\n").write(
+            to: subagents.appendingPathComponent("agent-c3.jsonl"), atomically: true, encoding: .utf8)
+        let rows = [claudePrompt("Find where we call speaker-broadcast"), claudeSubagentResult("c3"), claudeReply("In two places.")]
+        let run = try await runClaudeThroughLog(rows, finalReply: "In two places.", dir: dir)
+        #expect(run.spoken == ["In two places."], "\(run.lines)")
+    }
+
+    @Test func theWaysAgentsRunTheCommandAreSeen() {
+        let runs = [
+            "timeout 20 speaker-broadcast \"x\"",
+            "nohup speaker-broadcast \"x\" &",
+            "if true; then speaker-broadcast \"x\"; fi",
+            "(cd /tmp && speaker-broadcast \"x\")",
+            "bash -lc 'speaker-broadcast \"x\"'",
+            "sh -c \"speaker-broadcast hi\"",
+            "env SPEAKER_ROOM=Office speaker-broadcast \"x\"",
+            "SPEAKER_ROOM=Office speaker-broadcast \"x\"",
+            "{ speaker-broadcast \"x\"; }",
+            "(speaker-broadcast \"x\")",
+            "for r in a b; do speaker-broadcast \"$r\"; done",
+        ]
+        for command in runs { #expect(ClaudeStopHook.commandBroadcasts(command), "\(command)") }
+        let mentions = [
+            "bash -lc 'grep -n speaker-broadcast Sources/x.swift'",
+            "echo 'then speaker-broadcast'",
+            "timeout 5 grep speaker-broadcast f",
+            "git commit -m \"fix(speaker): nohup speaker-broadcast\"",
+            "rg 'speaker-broadcast' | head",
+        ]
+        for command in mentions { #expect(!ClaudeStopHook.commandBroadcasts(command), "\(command)") }
+    }
+}
+
+@Suite struct QuietRequestTests {
+    static let quietRequests = [
+        "Fix the typo, but don\u{2019}t announce it.",
+        "Remember you don\u{2019}t have to announce this one.",
+        "You do not have to announce this one.",
+        "Tidy the imports. No need to announce it.",
+    ]
+
+    @Test(arguments: quietRequests)
+    func aRequestForQuietIsHeardHoweverItIsTyped(prompt: String) async throws {
+        let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("Done.")], finalReply: "Done.")
+        #expect(run.spoken.isEmpty, "\(prompt): \(run.lines)")
+    }
+
+    /// Orders that leave the agent to decide, and quiet otherwise: nothing in
+    /// the transcript shows the quiet the person asked for, so these are read
+    /// from the prompt. (They were quiet before this change too.)
+    static let quietUnlessTheAgentDecides = [
+        "Run speaker-broadcast only if the deploy fails.",
+        "If anything is unhealthy, run speaker-broadcast.",
+        "Don't run speaker-broadcast for this one.",
+        "Do not commit or push. Do not run speaker-broadcast or any other notification command.",
+        "Check the homelab cluster health. Keep the conversational response concise; do not run `speaker-broadcast` on an all-green check.",
+        "Only announce if a test fails.",
+    ]
+
+    @Test(arguments: quietUnlessTheAgentDecides)
+    func aConditionalOrNegativeOrderStaysQuietWhenTheAgentStaysQuiet(prompt: String) async throws {
+        let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("All green.")], finalReply: "All green.")
+        #expect(run.spoken.isEmpty, "\(prompt): \(run.lines)")
+    }
+}
+
+// MARK: - Review of #5755: the OpenCode plugin's log
+
+private let extensionProgram = "/Users/me/Library/Application Support/com.vitruviansoftware.vitruvian/Tools/dev.vitruvian.speaker/bin/tool"
+private let extensionLog = "/Users/me/Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.speaker/speaker_hook_decisions.log"
+
+@Suite struct OpenCodePluginLogTests {
+    private let failingTurn = [OpenCodeStep(messages: [ocMessage(1, "user", "q"), ocMessage(2, "assistant", "a"), ocMessage(3, "idle")])]
+    private let failingSpawn = "throw new Error('ENOENT: no such program')"
+
+    @Test func theExtensionsPluginLogsInTheExtensionsDataFolder() throws {
+        let run = try runOpenCodePlugin(failingTurn, spawn: failingSpawn, program: extensionProgram)
+        let logged = try #require(run.fileWrites.first { $0.text.contains("ENOENT") })
+        #expect(logged.path == extensionLog)
+    }
+
+    @Test func theDataFolderTheExtensionIsGivenWins() throws {
+        let run = try runOpenCodePlugin(
+            failingTurn, spawn: failingSpawn, program: extensionProgram,
+            environment: ["VITRUVIAN_SPEAKER_DATA_FOLDER": "/tmp/speaker-data"])
+        let logged = try #require(run.fileWrites.first { $0.text.contains("ENOENT") })
+        #expect(logged.path == "/tmp/speaker-data/speaker_hook_decisions.log")
+    }
+
+    @Test func theAppsPluginLogsBesideTheAppsSettings() throws {
+        // The app takes no data folder from the environment.
+        let run = try runOpenCodePlugin(
+            failingTurn, spawn: failingSpawn, environment: ["VITRUVIAN_SPEAKER_DATA_FOLDER": "/tmp/speaker-data"])
+        let logged = try #require(run.fileWrites.first { $0.text.contains("ENOENT") })
+        #expect(logged.path == "/Users/me/.gemini/speaker_hook_decisions.log")
+    }
+
+    @Test func aFullLogIsTrimmedNotGivenUpOn() throws {
+        let old = (0..<6000).map { "2026-12-01T00:00:00Z claude-code spoke sent to Kitchen | line \($0)\n" }.joined()
+        #expect(old.utf8.count > 256 << 10)
+        let run = try runOpenCodePlugin(failingTurn, spawn: failingSpawn, log: old)
+        #expect(run.logAfter.contains("ENOENT"), "the error was dropped once the log passed 256 KB")
+        #expect(run.logAfter.utf8.count <= (128 << 10) + 1024, "kept \(run.logAfter.utf8.count) bytes")
+        #expect(run.logAfter.contains("line 5999"), "the newest lines are kept")
+        #expect(!run.logAfter.contains("| line 0\n"), "the oldest lines go")
+        #expect(run.logAfter.hasPrefix("2026-12-01T"), "it starts at a line start")
+    }
+}
+
+// MARK: - Review of #5755: refreshing Claude Code's copy never leaves it uninstalled
+
+@Suite struct ClaudePluginRefreshFallbackTests {
+    private func movedOnto(_ claude: CachingClaude, home: URL) throws -> AgentIntegration {
+        let data = home.appendingPathComponent("data")
+        try AgentIntegration(home: home, executablePath: appProgram, claudeCLI: claude.runner, dataFolder: data)
+            .installHook(for: .claudeCode)
+        claude.updateRefreshes = false
+        return AgentIntegration(home: home, executablePath: movedProgram, claudeCLI: claude.runner, dataFolder: data)
+    }
+
+    @Test func aMarketplaceThatCannotBeAddedAgainDoesNotLoseThePlugin() throws {
+        let home = scratch()
+        let claude = CachingClaude(home: home)
+        let b = try movedOnto(claude, home: home)
+        claude.failing = ["plugin marketplace add"]
+        #expect(throws: Never.self) { try b.installHook(for: .claudeCode) }
+        #expect(claude.cachedFile("hooks/hooks.json")?.contains(movedProgram) == true,
+                "Claude Code runs: \(claude.cachedFile("hooks/hooks.json") ?? "no plugin at all")")
+    }
+
+    @Test func aCopyThatFailsToCheckOutKeepsTheOldOneRunning() throws {
+        let home = scratch()
+        let claude = CachingClaude(home: home)
+        let b = try movedOnto(claude, home: home)
+        claude.failing = ["plugin validate", "plugin install"]
+        #expect(throws: AgentIntegration.IntegrationError.self) { try b.installHook(for: .claudeCode) }
+        #expect(claude.cachedFile("hooks/hooks.json")?.contains(appProgram) == true,
+                "the plugin Claude Code was running was taken away: \(claude.cachedFile("hooks/hooks.json") ?? "none")")
+    }
+
+    @Test func aReinstallThatFailsSaysThePluginIsGone() throws {
+        let home = scratch()
+        let claude = CachingClaude(home: home)
+        let b = try movedOnto(claude, home: home)
+        claude.failing = ["plugin install"]
+        do {
+            try b.installHook(for: .claudeCode)
+            Issue.record("a failed reinstall was not reported")
+        } catch {
+            let message = error.localizedDescription
+            #expect(message.contains("not installed"), "\(message)")
+            #expect(message.contains("it went wrong"), "Claude Code's own words are kept: \(message)")
+        }
+        #expect(b.status(of: .claudeCode).hook == .notInstalled)
+    }
+}
+
+// MARK: - Review of #5755: the hook's time limit
+
+@Suite struct HookTimeLimitTests {
+    @Test func workStillRunningAtTheSoftLimitIsWaitedFor() async {
+        // A broadcast still being sent at 7 s used to be left behind, and the
+        // process exited under it.
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2) {
+            try? await Task.sleep(for: .seconds(3))
+            return CLIOutput(stdout: ["sent"])
+        }
+        #expect(output == CLIOutput(stdout: ["sent"]))
+    }
+
+    @Test func aDetachedAnnouncementRunsInASessionOfItsOwn() throws {
+        // What makes Mac, phone and reworded announcements outlive the hook:
+        // the child leads its own session and process group, with no
+        // terminal, so the hook's exit (or the agent killing it) does not
+        // reach it.
+        let dir = scratch()
+        let out = dir.appendingPathComponent("ids")
+        let script = "echo \"$$ $(ps -o pgid= -p $$)\" > '\(out.path)'"
+        #expect(DetachedAnnouncement.spawnDetached("/bin/sh", ["/bin/sh", "-c", script]))
+        var text = ""
+        for _ in 0..<50 where text.isEmpty {
+            Thread.sleep(forTimeInterval: 0.1)
+            text = (try? String(contentsOf: out, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        let ids = text.split(separator: " ").compactMap { Int32($0) }
+        #expect(ids.count == 2, "\(text)")
+        #expect(ids.first == ids.last, "the child is not its own group's leader: \(text)")
+        #expect(ids.last != getpgrp(), "the child shares the hook's process group")
     }
 }
