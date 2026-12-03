@@ -849,10 +849,13 @@ public enum BroadcastCommand {
                     records: true,
                     force: force,
                     at: now
-                )
-                // Said: the agent's end-of-turn hook then does not read the
-                // reply again (`SessionBroadcastRecord`).
-                if out.exitCode == 0 { record.append(environment: environment) }
+                ) {
+                    // Spoken (not merely exit 0: quiet hours, snooze and the
+                    // snooze queue exit 0 too): the agent's end-of-turn hook
+                    // then does not read the reply again
+                    // (`SessionBroadcastRecord`).
+                    record.append(environment: environment)
+                }
                 return out
             }
 

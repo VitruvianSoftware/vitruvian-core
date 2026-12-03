@@ -700,6 +700,37 @@ private let scratchParts = VitruvianSpeakerCommandLine.Parts(
 /// A settings file that does not read: reading it prints a problem.
 private let unreadableSettings = "{ not json"
 
+/// `--say`'s `spoke`: what writes the session record the agent's hook reads
+/// (`SessionBroadcastRecord`). Exit 0 alone is not "spoken": an agent's
+/// switch off, no outputs and a skipped speaker all exit 0 with nothing said.
+@Suite struct SayReportsWhatWasSpokenTests {
+    private func spoke(_ config: SpeakerConfig, source: BroadcastSource = .claudeCode, failing: Bool = false) async throws -> (CLIOutput, Bool) {
+        let rig = try Rig()
+        if failing { rig.home.failure = URLError(.notConnectedToInternet) }
+        let flag = Calls<Bool>()
+        let out = await VitruvianSpeakerCommandLine.say(
+            "the build is green", config: config, announcer: rig.announcer, history: rig.history,
+            standsAside: false, door: rig.profile.door, source: source) { flag.add(true) }
+        return (out, !flag.all.isEmpty)
+    }
+
+    @Test func spokenOnTheHomeSpeakersOrThisMacIsReported() async throws {
+        #expect(try await spoke(settings()).1)
+        #expect(try await spoke(settings(home: false, local: true)).1)
+    }
+
+    @Test func exitZeroWithNothingSpokenIsNot() async throws {
+        var agentOff = settings()
+        agentOff.setAnnounces(.claudeCode, false)
+        let (off, offSpoke) = try await spoke(agentOff)
+        #expect(off.exitCode == 0 && !offSpoke, "\(off)")
+        let (none, noneSpoke) = try await spoke(settings(home: false, local: false))
+        #expect(none.exitCode == 0 && !noneSpoke, "\(none)")
+        let (failed, failedSpoke) = try await spoke(settings(), failing: true)
+        #expect(failed.exitCode == 1 && !failedSpoke, "\(failed)")
+    }
+}
+
 @Suite struct CommandLineDispatchTests {
     /// What the settings file is after a run: its text, or nil when absent.
     private func settingsText(_ engine: VitruvianSpeakerEngine) async -> String? {

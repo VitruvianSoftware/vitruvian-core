@@ -494,8 +494,8 @@ public enum VitruvianSpeakerCommandLine {
                     text, config: settings, announcer: activeAnnouncer, history: activeHistory,
                     standsAside: standsAside(), door: profile.door, note: asideNote(),
                     source: source, session: SessionOrigin.fromEnvironment(environment, agent: source.agent),
-                    inUse: inUseSettings(), records: records)
-                if out.exitCode == 0 {
+                    inUse: inUseSettings(), records: records
+                ) {
                     SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: activeSettingsURL)).append(environment: environment)
                 }
                 return out
@@ -662,12 +662,15 @@ public enum VitruvianSpeakerCommandLine {
     /// own switch are read from `inUse` (the other Vitruvian Speaker's settings,
     /// while it is the one in use), else from `config`; either off says so
     /// and speaks nothing (`agentRefusal`). `records` false speaks without
-    /// adding to the history: a replay of what is already in it.
+    /// adding to the history: a replay of what is already in it. `spoke` is
+    /// called only when speech started here or on the phone, or was handed
+    /// to the home speakers: not on exit 0 alone, which quiet hours, snooze
+    /// and the snooze queue also give.
     public static func say(
         _ text: String, config: SpeakerConfig, announcer: Announcer, history: BroadcastHistory,
         standsAside: Bool, door: VitruvianSpeakerProfile.Door, note: String? = nil,
         source: BroadcastSource = .user, session: SessionOrigin? = nil, inUse: SpeakerConfig? = nil,
-        records: Bool = true, force: Bool = true, at date: Date = Date()
+        records: Bool = true, force: Bool = true, at date: Date = Date(), spoke: (@Sendable () -> Void)? = nil
     ) async -> CLIOutput {
         let active = inUse ?? config
         if let agent = source.agent, let refusal = agentRefusal(agent, config: active) {
@@ -680,7 +683,7 @@ public enum VitruvianSpeakerCommandLine {
         }
         var out = await announcement(
             text, force: force, source: source.historyLabel, records: records, lead: lead, session: session,
-            config: active, announcer: announcer, history: history, at: date)
+            config: active, announcer: announcer, history: history, at: date, spoke: spoke)
         if standsAside {
             let other = door == .app ? "extension" : "app"
             out.stderr.insert(note ?? "note: the Vitruvian Speaker \(other) is the one in use", at: 0)
@@ -713,7 +716,8 @@ public enum VitruvianSpeakerCommandLine {
     static func announcement(
         _ text: String, force: Bool, source: String, records: Bool = true, restyle: Bool = false,
         lead: String? = nil, session: SessionOrigin? = nil,
-        config: SpeakerConfig, announcer: Announcer, history: BroadcastHistory, at date: Date
+        config: SpeakerConfig, announcer: Announcer, history: BroadcastHistory, at date: Date,
+        spoke: (@Sendable () -> Void)? = nil
     ) async -> CLIOutput {
         guard config.enabled else { return CLIOutput(stderr: ["broadcasting is switched off"], exitCode: 1) }
         // Home only with no speaker picked: the same message as before.
@@ -749,6 +753,7 @@ public enum VitruvianSpeakerCommandLine {
             // Heard here with the home speaker failed is one line that says
             // both, so the tool, which shows this output, says it.
             out.stdout += outcome.spokenLines(homeName: config.defaultDevice?.name ?? "the home speakers")
+            if outcome.anySpoke { spoke?() }
             if outcome.anySpoke, records {
                 let heardOn = outcome.spokenLabel(homeName: config.defaultDevice?.name ?? "Home speakers")
                 do {

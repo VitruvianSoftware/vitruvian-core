@@ -117,18 +117,22 @@ private func makeSampleConfig(
 
 @Suite struct SpeakerBroadcastRecordsItsSessionTests {
     @MainActor private func run(
-        _ environment: [String: String], failing: Bool = false
+        _ environment: [String: String], failing: Bool = false, config: SpeakerConfig = makeSampleConfig(),
+        at now: Date = Date()
     ) async throws -> (out: CLIOutput?, record: String?) {
         let root = try makeScratchDir()
         let profile = makeScratchProfile(in: root)
-        try SpeakerConfigFile(url: profile.settingsURL).write(makeSampleConfig())
+        try SpeakerConfigFile(url: profile.settingsURL).write(config)
         let home = FakeHomeBroadcaster()
         if failing { home.failure = SampleFailure("simulated speaker offline") }
         let local = FakeLocalSpeaker()
-        let announcer = Announcer(home: home, local: local, media: SilentMediaPause(), speechLockURL: profile.speechLockURL)
+        let announcer = Announcer(
+            home: home, local: local, media: SilentMediaPause(), speechLockURL: profile.speechLockURL,
+            snoozeQueue: SnoozeQueue(fileURL: profile.snoozeQueueURL))
         let engine = VitruvianSpeakerEngine(profile: profile, local: local)
         let action = BroadcastCommand.action(
-            for: ["The build is green."], engine: engine, parts: .app(), environment: environment, announcerOverride: announcer)
+            for: ["The build is green."], engine: engine, parts: .app(), environment: environment,
+            announcerOverride: announcer, now: now)
         var out: CLIOutput?
         switch action {
         case .headless(_, _, let body): out = await body()
@@ -160,6 +164,79 @@ private func makeSampleConfig(
         let failed = try await run(["CLAUDE_CODE_SESSION_ID": "ses-9"], failing: true)
         #expect(failed.out?.exitCode == 1)
         #expect(failed.record == nil, "a failed broadcast said nothing")
+    }
+
+    /// Exit 0 is not "spoken": quiet hours, snooze and the snooze queue all
+    /// exit 0 with nothing said. A record then would silence the agent's
+    /// end-of-turn hook, which would otherwise have held or queued the reply
+    /// itself, and the reply would be lost.
+    @Test func aBroadcastNothingWasSpokenForRecordsNothing() async throws {
+        let agent = ["CLAUDE_CODE_SESSION_ID": "ses-9"]
+        let lateEvening = Calendar.current.date(bySettingHour: 23, minute: 30, second: 0, of: Date())!
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+        var snoozed = makeSampleConfig()
+        snoozed.snoozeUntil = noon.addingTimeInterval(3600)
+        snoozed.snoozeQueue = false
+        var queued = snoozed
+        queued.snoozeQueue = true
+
+        let cases: [(String, SpeakerConfig, Date, Bool, String)] = [
+            ("quiet hours", makeSampleConfig(quietEnabled: true), lateEvening, false, "Quiet hours active"),
+            ("snoozed", snoozed, noon, false, "Nothing spoken"),
+            ("queued", queued, noon, false, "Queued"),
+            ("failed", makeSampleConfig(), noon, true, "simulated speaker offline"),
+        ]
+        for (name, config, now, failing, says) in cases {
+            let run = try await run(agent, failing: failing, config: config, at: now)
+            #expect(run.out?.stderr.contains { $0.contains(says) } == true, "\(name): \(String(describing: run.out))")
+            #expect(run.record == nil, "\(name): nothing was spoken, so nothing is recorded")
+        }
+        // Spoken, on the same clock: recorded, so the cases above are not
+        // empty for some other reason.
+        #expect(try await run(agent, at: noon).record?.contains("claude-code ses-9") == true)
+    }
+
+    /// The other half: with no record, the agent's end-of-turn hook handles
+    /// the reply as it would have with no broadcast (held, queued or read),
+    /// not silenced by a broadcast nobody heard.
+    @MainActor @Test func aReplyAfterAQueuedBroadcastIsHandledNormally() async throws {
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+        var queued = makeSampleConfig()
+        queued.snoozeUntil = noon.addingTimeInterval(3600)
+        queued.snoozeQueue = true
+        let root = try makeScratchDir()
+        let profile = makeScratchProfile(in: root)
+        try SpeakerConfigFile(url: profile.settingsURL).write(queued)
+        let local = FakeLocalSpeaker()
+        let announcer = Announcer(
+            home: FakeHomeBroadcaster(), local: local, media: SilentMediaPause(), speechLockURL: profile.speechLockURL,
+            snoozeQueue: SnoozeQueue(fileURL: profile.snoozeQueueURL))
+        let engine = VitruvianSpeakerEngine(profile: profile, local: local)
+        guard case .headless(_, _, let body) = BroadcastCommand.action(
+            for: ["Starting the build."], engine: engine, parts: .app(), environment: ["CLAUDE_CODE_SESSION_ID": "ses-9"],
+            announcerOverride: announcer, now: noon
+        ) else {
+            Issue.record("expected a headless broadcast")
+            return
+        }
+        #expect(await body().stderr.contains { $0.contains("Queued") })
+
+        // The turn as the hook reads it: the prompt, the agent's
+        // speaker-broadcast call, its reply.
+        func row(_ object: [String: Any]) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        let stamp = ISO8601DateFormatter().string(from: noon.addingTimeInterval(-60))
+        let rows = try [
+            row(["type": "user", "timestamp": stamp, "message": ["role": "user", "content": "Run the build"]]),
+            row(["type": "assistant", "message": ["role": "assistant", "content": [
+                ["type": "tool_use", "name": "Bash", "input": ["command": "speaker-broadcast 'Starting the build.'"]]]]]),
+            row(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": "The build passed."]]]]),
+        ]
+        let entries = ClaudeStopHook.withRecordedBroadcasts(
+            ClaudeStopHook.parseTranscript(rows.joined(separator: "\n")), session: "ses-9",
+            record: SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: profile.settingsURL)))
+        #expect(ClaudeStopHook.verdict(entries: entries, finalReply: "The build passed.") == .speak("The build passed."))
     }
 }
 
