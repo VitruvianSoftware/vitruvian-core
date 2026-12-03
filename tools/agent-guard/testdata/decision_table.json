@@ -332,6 +332,8 @@
   ["xcodebuild -scheme X test", "deny", "xcode", ""],
   ["xcrun notarytool submit x.zip --wait", "deny", "xcode", ""],
   ["npm install", "deny", "node", ""],
+  ["npm install -g @openai/codex", "deny", "node", ""],
+  ["npm i -g @openai/codex", "deny", "node", ""],
   ["npm ci", "deny", "node", ""],
   ["npm test", "deny", "node", ""],
   ["npm run build", "deny", "node", ""],

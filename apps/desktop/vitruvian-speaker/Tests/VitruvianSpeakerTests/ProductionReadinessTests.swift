@@ -589,10 +589,7 @@ private final class SentinelClass {}
         onDisk["default_target"] = "guest_room"
         try JSONSerialization.data(withJSONObject: onDisk).write(to: configURL, options: .atomic)
 
-        for _ in 0..<40 where manager.config.defaultTarget != "guest_room" {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(manager.config.defaultTarget == "guest_room")
+        await until { manager.config.defaultTarget == "guest_room" }
     }
 }
 
@@ -741,26 +738,43 @@ private final class SentinelClass {}
                 "a new prompt with no reply yet means nothing to say")
     }
 
-    @Test func dedupesWithinTheWindow() {
+    @Test func saysAReplyOnceOnceItWasSaid() throws {
         let dir = tempDir()
-        #expect(!ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir))
-        #expect(ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir))
-        #expect(!ClaudeStopHook.isDuplicate(spoken: "different", directory: dir))
+        let key = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t1", text: "hello")
+        let claim = try #require(SaidLedger.claim(key: key, directory: dir))
+        #expect(SaidLedger.claim(key: key, directory: dir) == nil, "another hook is saying it")
+        claim.commit()
+        #expect(SaidLedger.claim(key: key, directory: dir) == nil, "it was said")
+        let other = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t2", text: "hello")
+        #expect(SaidLedger.claim(key: other, directory: dir) != nil, "the same words in another turn")
+        // Given back, it can be tried again.
+        let again = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t3", text: "hello")
+        SaidLedger.claim(key: again, directory: dir)?.release()
+        #expect(SaidLedger.claim(key: again, directory: dir) != nil)
     }
 
-    @Test func theLockRecordsTheCallersClockAndTheWindowReadsIt() throws {
-        // The lock's modification time is the caller's `now`, not the
-        // wall's, so the 10 s window is measured on one clock only.
+    @Test func theLockLeftForThePythonHookCarriesTheClaimsMoment() throws {
         let dir = tempDir()
-        let said = Date(timeIntervalSince1970: 1_800_000_000.25)
-        #expect(!ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said))
+        let said = Date(timeIntervalSince1970: 1_800_000_000.5)
+        let key = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t", text: "hello")
+        let claim = try #require(SaidLedger.claim(key: key, directory: dir, now: said))
+        claim.commit(spoken: "hello", legacyDirectory: dir)
         let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: "hello"))
         let mtime = try #require(try FileManager.default.attributesOfItem(atPath: lock.path)[.modificationDate] as? Date)
-        #expect(abs(mtime.timeIntervalSince(said)) < 0.001, "lock time \(mtime), said at \(said)")
-        #expect(ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said.addingTimeInterval(9.9)))
-        // A duplicate is not recorded, so the window still runs from `said`.
-        #expect(!ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said.addingTimeInterval(10.1)))
-        #expect(ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said.addingTimeInterval(15)))
+        #expect(abs(mtime.timeIntervalSince(said)) < 0.001, "lock time \(mtime), claimed at \(said)")
+    }
+
+    @Test func theLegacyLockWindowIsReadOnTheCallersClock() throws {
+        // The older python hook's lock counts for 10 s from its modification
+        // time, measured on the hook's clock, not the wall's, so a busy
+        // machine cannot stretch or shrink the window in a test.
+        let dir = tempDir()
+        let said = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: "hello"))
+        try "1800000000.25".write(to: lock, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: said], ofItemAtPath: lock.path)
+        #expect(ClaudeStopHook.legacyLockHeld(spoken: "hello", directory: dir, now: said.addingTimeInterval(9.9)))
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: "hello", directory: dir, now: said.addingTimeInterval(10.1)))
     }
 
     @Test func sharesTheLegacyPythonHooksLockSoNothingIsSpokenTwice() throws {
@@ -778,7 +792,15 @@ private final class SentinelClass {}
         let dir = tempDir()
         let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: spoken))
         try String(Date().timeIntervalSince1970).write(to: lock, atomically: true, encoding: .utf8)
-        #expect(ClaudeStopHook.isDuplicate(spoken: spoken, directory: dir))
+        #expect(ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        // An old one does not.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: lock.path)
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        // And the one this app leaves behind, for the python hook to read, is not a reason to stay quiet.
+        let key = SaidLedger.key(agent: .claudeCode, session: nil, turn: "t", text: spoken)
+        try #require(SaidLedger.claim(key: key, directory: dir)).commit(spoken: spoken, legacyDirectory: dir)
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        #expect(try String(contentsOf: lock, encoding: .utf8).hasPrefix(ClaudeStopHook.legacyLockMarker))
     }
 
     @Test func runWithoutConfigNeverThrowsOrSpeaks() async {

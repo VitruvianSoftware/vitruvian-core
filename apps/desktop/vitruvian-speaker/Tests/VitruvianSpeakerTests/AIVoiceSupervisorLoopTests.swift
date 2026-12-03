@@ -319,14 +319,14 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let fm = FileManager.default
         func touched() -> Date? { (try? fm.attributesOfItem(atPath: ticket.url.path))?[.modificationDate] as? Date }
         try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-50)], ofItemAtPath: ticket.url.path)
-        #expect(await happens { (touched().map { Date().timeIntervalSince($0) } ?? 99) < 10 }, "refreshed")
+        await until { (touched().map { Date().timeIntervalSince($0) } ?? 99) < 10 }  // refreshed
 
         // Asleep past the lifetime: the supervisor dropped it as stale.
         #expect(AIVoiceTicket.live(in: layout, now: Date().addingTimeInterval(120)).isEmpty)
-        #expect(await happens { AIVoiceTicket.live(in: layout) == [ticket.waiter] }, "written again, unchanged")
+        await until { AIVoiceTicket.live(in: layout) == [ticket.waiter] }  // written again, unchanged
 
         ticket.release()
-        try await Task.sleep(for: .milliseconds(100))
+        await ticket.heartbeatStopped()
         #expect(!fm.fileExists(atPath: ticket.url.path), "not put back after release")
         #expect(AIVoiceTicket.live(in: layout).isEmpty)
     }
@@ -441,7 +441,9 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(mine.waiter.order == clone.waiter.order, "an exact tie")
         #expect(runtime.isQueuedBehind(mine), "on its own the model id would put the clone claim first")
         #expect(!runtime.isQueuedBehind(mine, modelLoaded: true), "but its model is the one loaded")
-        let url = try await runtime.waitUntilReady(model: .stock, timeout: 2, poll: 0.01, holding: mine, started: true)
+        // Ready at once; the limit only guards a hang (2 s raced a busy machine:
+        // the deadline is checked before the first look).
+        let url = try await runtime.waitUntilReady(model: .stock, timeout: 240, poll: 0.01, holding: mine, started: true)
         #expect(url == AIVoiceServerRecord.baseURL)
         let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                                      makePlayer: { RecordingPlayer() }, log: { _ in })
@@ -636,18 +638,18 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let sup = supervisor(layout.root, model: .design, server: server, launcher: launcher, installer: installer, links: links)
         let running = Task { await sup.run() }
 
-        #expect(await happens { server.loads.count >= 1 })
+        await until { server.loads.count >= 1 }
         #expect(server.loads.first == AIVoiceModel.design.id, "the waiter's model, not the last one asked for")
-        #expect(await happens { readStatus(layout)?.phase == .ready })
+        await until { readStatus(layout)?.phase == .ready }
         #expect(await runtime.readyServer(for: .design) != nil, "the design waiter finds its model")
         #expect(!linkExists(deadLink), "a link to a deleted folder was swept at start")
         #expect(linkExists(ours), "a live link is kept while it runs")
 
         design.release()
-        #expect(await happens { server.loads.count >= 2 })
+        await until { server.loads.count >= 2 }
         #expect(server.loads == [AIVoiceModel.design.id, AIVoiceModel.stock.id])
         #expect(server.unloads == [AIVoiceModel.design.id], "one model at a time")
-        #expect(await happens { readStatus(layout)?.phase == .ready })
+        await until { readStatus(layout)?.phase == .ready }
 
         sup.requestStop("asked to stop")
         #expect(await running.value == 0)
@@ -672,8 +674,10 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let server = StandInModelServer()
         let runtime = AIVoiceRuntime(layout: layout, supported: true, http: server, launcher: CountingLauncher(),
                                      home: root, environment: [:], lock: "x", clock: fastClock)
-        let waiting = Task { try await runtime.waitUntilReady(model: .design, timeout: 120, poll: 0.01) }
-        #expect(await happens { !AIVoiceTicket.live(in: layout).isEmpty })
+        // The limit only guards a hang: 120 s ran out once at 60 copies at once,
+        // where a single wait took up to two minutes.
+        let waiting = Task { try await runtime.waitUntilReady(model: .design, timeout: 240, poll: 0.01) }
+        await until { !AIVoiceTicket.live(in: layout).isEmpty }
         try runtime.start(model: .stock)
         let sup = supervisor(layout.root, model: .design, server: server, launcher: StandInServerLauncher(),
                              installer: installer, links: links)
@@ -697,7 +701,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let sup = supervisor(layout.root, model: .stock, server: server, launcher: StandInServerLauncher(),
                              installer: installer, links: links)
         let running = Task { await sup.run() }
-        #expect(await happens { readStatus(layout)?.phase == .ready })
+        await until { readStatus(layout)?.phase == .ready }
         #expect(!FileManager.default.fileExists(atPath: layout.backoffFile.path), "cleared once the model loaded")
         sup.requestStop("test over")
         #expect(await running.value == 0)
@@ -939,7 +943,10 @@ private final class HoldingServer: @unchecked Sendable {
         }.start()
     }
 
-    var http: UnixSocketHTTP { UnixSocketHTTP(folder: folder, name: name) }
+    /// No limit on how long a read waits: these tests are about a cancel,
+    /// and with the suite run 60 times at once the request's own limit could
+    /// run out before the cancel came (#5749).
+    var http: UnixSocketHTTP { UnixSocketHTTP(folder: folder, name: name, idleLimit: .infinity) }
 
     func close() { Darwin.close(fd) }
 }
@@ -968,7 +975,7 @@ private final class RecordingPlayer: PCMStreamPlaying, @unchecked Sendable {
         let task = Task {
             for try await _ in server.http.stream(request) { pieces.add("piece") }
         }
-        #expect(await happens { pieces.has("piece") })
+        await until { pieces.has("piece") }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }
@@ -977,7 +984,7 @@ private final class RecordingPlayer: PCMStreamPlaying, @unchecked Sendable {
         let server = try HoldingServer(answer: Data("HTTP/1.1 200 OK\r\n\r\nabc".utf8))
         defer { server.close() }
         let task = Task { try await server.http.send(request) }
-        #expect(await happens { server.accepted.has("request") })
+        await until { server.accepted.has("request") }
         task.cancel()
         await #expect(throws: CancellationError.self) { _ = try await task.value }
     }
@@ -997,11 +1004,14 @@ private final class RecordingPlayer: PCMStreamPlaying, @unchecked Sendable {
         let runtime = AIVoiceRuntime(layout: layout, supported: true, http: StandInModelServer(loaded: [.stock]),
                                      launcher: CountingLauncher(), home: root, environment: [:])
         let player = RecordingPlayer()
+        // A clock that does not move: the speech's own waits (for the first
+        // audio, its time limit) cannot run out before the cancel comes.
+        let clock = TickClock()
         let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
-                                     streamer: server.http, makePlayer: { player },
+                                     streamer: server.http, makePlayer: { player }, clock: clock.clock,
                                      pacing: .fixedPrebuffer, log: { _ in })
         let task = Task { try await speaker.speak("Hello there, this is a longer sentence.", voiceID: "aiden") { _ in } }
-        #expect(await happens { player.received > 0 })
+        await until { player.received > 0 }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
     }

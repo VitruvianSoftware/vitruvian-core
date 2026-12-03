@@ -105,6 +105,14 @@ public enum SpeechLock {
     nonisolated(unsafe) private static var queues: [String: DispatchQueue] = [:]
     nonisolated(unsafe) private static var completedWaitSeconds: TimeInterval = 0
     nonisolated(unsafe) private static var activeWaitStarts: [UUID: Date] = [:]
+    nonisolated(unsafe) private static var waitingAt: [String: Int] = [:]
+
+    /// How many of this process's announcements are waiting for `lockURL`
+    /// right now. A test reads it to know a second announcement has reached
+    /// the lock, instead of sleeping and hoping it has.
+    static func waiters(at lockURL: URL) -> Int {
+        stateLock.withLock { waitingAt[lockURL.standardizedFileURL.path, default: 0] }
+    }
 
     /// How many seconds this process has spent waiting to acquire `SpeechLock`
     /// (including any wait currently in flight), capped at `maxQueueWaitSeconds`.
@@ -190,7 +198,11 @@ public enum SpeechLock {
     private static func acquire(at lockURL: URL, maxWait: TimeInterval = maxQueueWaitSeconds) async -> Int32 {
         let waitID = UUID()
         let started = Date()
-        stateLock.withLock { activeWaitStarts[waitID] = started }
+        let key = lockURL.standardizedFileURL.path
+        stateLock.withLock {
+            activeWaitStarts[waitID] = started
+            waitingAt[key, default: 0] += 1
+        }
         let serialQueue = queue(for: lockURL)
         return await withCheckedContinuation { continuation in
             serialQueue.async {
@@ -199,6 +211,7 @@ public enum SpeechLock {
                     stateLock.withLock {
                         activeWaitStarts.removeValue(forKey: waitID)
                         completedWaitSeconds += waited
+                        waitingAt[key, default: 1] -= 1
                     }
                 }
                 try? FileManager.default.createDirectory(

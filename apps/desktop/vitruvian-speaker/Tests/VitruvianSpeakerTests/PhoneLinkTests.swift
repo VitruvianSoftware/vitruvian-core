@@ -265,8 +265,7 @@ private struct FakeProbe: PhoneLinkProbing {
                                        interval: .milliseconds(20))
         watcher.start()
         defer { watcher.stop() }
-        for _ in 0..<200 where file.read()?.connected == false { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(file.read()?.connected == true)
+        await until { file.read()?.connected == true }
     }
 
     @MainActor
@@ -360,7 +359,14 @@ private struct FakeProbe: PhoneLinkProbing {
         }
     }
 
-    @Test func aShortLivedReaderLooksOnceAndClearsAnOutageThePhoneIsBackFrom() throws {
+    /// `refreshedRead` blocks its thread until the probe answers, and the
+    /// probe runs on Swift's shared threads: run it on a thread of its own,
+    /// so a test blocking one of those few threads cannot hold up the answer.
+    private func onOwnThread<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { done in Thread { done.resume(returning: work()) }.start() }
+    }
+
+    @Test func aShortLivedReaderLooksOnceAndClearsAnOutageThePhoneIsBackFrom() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = PhoneLinkStatusFile(url: dir.appendingPathComponent(PhoneLinkStatusFile.appFileName))
@@ -375,16 +381,18 @@ private struct FakeProbe: PhoneLinkProbing {
         #expect(file.refreshedRead(config: phoneOnly(false), probe: off)?.connected == false)
         #expect(off.asked == 0, "phone output off: nothing is asked")
 
-        // Every probe below answers at once; a long wait keeps a busy machine
-        // from turning "answered late" into "never asked" or "still down".
+        // Every probe below answers at once, and each is waited for however
+        // late it answers: with the suite run 60 times at once even a minute
+        // was not always enough (#5749), so "answered late" never reads as
+        // "never asked" or "still down".
         let stillDown = CountingProbe(false)
-        #expect(file.refreshedRead(config: phoneOnly(), probe: stillDown, wait: 60)?.connected == false)
+        #expect(await onOwnThread { file.refreshedRead(config: phoneOnly(), probe: stillDown, wait: .infinity) }?.connected == false)
         let unreachable = CountingProbe(nil)
-        #expect(file.refreshedRead(config: phoneOnly(), probe: unreachable, wait: 60)?.connected == false)
+        #expect(await onOwnThread { file.refreshedRead(config: phoneOnly(), probe: unreachable, wait: .infinity) }?.connected == false)
         #expect(stillDown.asked == 1 && unreachable.asked == 1)
 
         let back = CountingProbe(true)
-        #expect(file.refreshedRead(config: phoneOnly(), probe: back, wait: 60)?.connected == true)
+        #expect(await onOwnThread { file.refreshedRead(config: phoneOnly(), probe: back, wait: .infinity) }?.connected == true)
         #expect(file.read()?.connected == true, "the outage is cleared in the file too")
     }
 
@@ -401,9 +409,10 @@ private struct FakeProbe: PhoneLinkProbing {
         guard case .now(let out) = BroadcastCommand.action(
             for: ["--status"], engine: engine, parts: VitruvianSpeakerCommandLine.Parts.app(),
             systemVoices: { [] }, phoneLinkProbe: FakeProbe(answer: true),
-            // The fake answers at once; the default 3 s only measures how busy
-            // this machine is. A long wait keeps the test about the answer.
-            phoneLinkWait: 60, calendar: utc) else {
+            // The fake answers at once; any limit only measures how busy this
+            // machine is (even 60 s was not always enough, #5749), so the
+            // answer is waited for however late it comes.
+            phoneLinkWait: .infinity, calendar: utc) else {
             Issue.record("expected .now output for --status")
             return
         }

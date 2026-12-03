@@ -236,7 +236,12 @@ Vitruvian Atrium is built from main and is not a release. It is signed ad-hoc un
 
 /// Packages the Bazel-built zip into `<package>/dist`.
 pub trait Packager {
-    fn package(&mut self, r: &mut dyn Runner, archive: &Path) -> Result<(), i32>;
+    fn package(
+        &mut self,
+        r: &mut dyn Runner,
+        archive: &Path,
+        metadata: &package_release::ReleaseMetadata,
+    ) -> Result<(), i32>;
 }
 
 /// package_release, for real.
@@ -246,10 +251,22 @@ pub struct ReleasePackager {
 }
 
 impl Packager for ReleasePackager {
-    fn package(&mut self, r: &mut dyn Runner, archive: &Path) -> Result<(), i32> {
+    fn package(
+        &mut self,
+        r: &mut dyn Runner,
+        archive: &Path,
+        metadata: &package_release::ReleaseMetadata,
+    ) -> Result<(), i32> {
         let mut tools = package_release::ReleaseTools::from_env(&self.pkg_dir, &self.tmp_root);
-        package_release::package_release(r, &mut tools, &self.pkg_dir, archive, &self.tmp_root)
-            .map(|_| ())
+        package_release::package_release_with_metadata(
+            r,
+            &mut tools,
+            &self.pkg_dir,
+            archive,
+            &self.tmp_root,
+            metadata,
+        )
+        .map(|_| ())
     }
 }
 
@@ -401,7 +418,11 @@ pub fn publish(
 
     let dist = pkg.join("dist");
     let _ = fs::remove_dir_all(&dist);
-    packager.package(r, &archive)?;
+    let metadata = package_release::ReleaseMetadata {
+        commit: Some(plan.sha.clone()),
+        channel: Some(plan.grade.as_str().to_string()),
+    };
+    packager.package(r, &archive, &metadata)?;
     let universal = dist.join(format!(
         "VitruvianAtrium-{}-universal.dmg",
         plan.app_version
@@ -861,7 +882,12 @@ mod tests {
     }
 
     impl Packager for EmptyPackager {
-        fn package(&mut self, _r: &mut dyn Runner, archive: &Path) -> Result<(), i32> {
+        fn package(
+            &mut self,
+            _r: &mut dyn Runner,
+            archive: &Path,
+            _metadata: &package_release::ReleaseMetadata,
+        ) -> Result<(), i32> {
             self.packaged.push(archive.to_path_buf());
             Ok(())
         }
@@ -898,11 +924,18 @@ mod tests {
         root: PathBuf,
         app_version: String,
         calls: Rc<RefCell<Vec<String>>>,
+        metadata: Rc<RefCell<Vec<package_release::ReleaseMetadata>>>,
     }
 
     impl Packager for DistPackager {
-        fn package(&mut self, r: &mut dyn Runner, archive: &Path) -> Result<(), i32> {
+        fn package(
+            &mut self,
+            r: &mut dyn Runner,
+            archive: &Path,
+            metadata: &package_release::ReleaseMetadata,
+        ) -> Result<(), i32> {
             run(r, &Cmd::new("PACKAGE").path(archive))?;
+            self.metadata.borrow_mut().push(metadata.clone());
             let dist = self.root.join(PKG_REL).join("dist");
             fs::create_dir_all(&dist).unwrap();
             for suffix in [
@@ -1005,6 +1038,7 @@ mod tests {
             root: s.root.clone(),
             app_version: plan.app_version.clone(),
             calls: Rc::new(RefCell::new(Vec::new())),
+            metadata: Rc::new(RefCell::new(Vec::new())),
         };
         publish(
             r,
@@ -1419,5 +1453,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(go(&s, &mut r, &plan), Err(37));
+    }
+
+    #[test]
+    fn publish_stamps_commit_and_channel_for_beta_and_production() {
+        let s_beta = scene("publish_meta_beta");
+        let mut r_beta = world_runner(beta_world(Err("gh: Not Found (HTTP 404)"), ""));
+        let mut p_beta = DistPackager {
+            root: s_beta.root.clone(),
+            app_version: "3.86.0".into(),
+            calls: Rc::new(RefCell::new(Vec::new())),
+            metadata: Rc::new(RefCell::new(Vec::new())),
+        };
+        publish(
+            &mut r_beta,
+            &mut p_beta,
+            &s_beta.root,
+            &beta_plan(),
+            Some(&s_beta.runner_temp),
+            &s_beta.runner_temp,
+        )
+        .unwrap();
+        assert_eq!(
+            p_beta.metadata.borrow().as_slice(),
+            &[package_release::ReleaseMetadata {
+                commit: Some(SHA.into()),
+                channel: Some("beta".into()),
+            }]
+        );
+
+        let s_prod = scene("publish_meta_prod");
+        let e = env(&[
+            ("GRADE", "production"),
+            ("RELEASE_TAG", "vitruvian-atrium-v3.86.0"),
+        ]);
+        let prod_plan = resolve_publish_plan(&[], &e, "3.86.0", SHA).unwrap();
+        let mut r_prod = world_runner(beta_world(Ok(""), ""));
+        let mut p_prod = DistPackager {
+            root: s_prod.root.clone(),
+            app_version: "3.86.0".into(),
+            calls: Rc::new(RefCell::new(Vec::new())),
+            metadata: Rc::new(RefCell::new(Vec::new())),
+        };
+        publish(
+            &mut r_prod,
+            &mut p_prod,
+            &s_prod.root,
+            &prod_plan,
+            Some(&s_prod.runner_temp),
+            &s_prod.runner_temp,
+        )
+        .unwrap();
+        assert_eq!(
+            p_prod.metadata.borrow().as_slice(),
+            &[package_release::ReleaseMetadata {
+                commit: Some(SHA.into()),
+                channel: Some("production".into()),
+            }]
+        );
     }
 }

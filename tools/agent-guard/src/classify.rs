@@ -183,7 +183,9 @@ pub const T_CRATES_LOCK: Target = t(
     None,
 );
 pub const T_PNPM_LOCK: Target = t("bazel run //tools/pnpm:lock", None);
+pub const T_DEVTOOL: Target = t("bazel run //tools/devtool -- install <name>", None);
 pub const PNPM_EDIT_NOTE: &str = "Bazel (rules_js) installs node_modules itself when you bazel build or bazel test. To change a dependency, edit the package.json by hand first; the target then re-locks pnpm-lock.yaml.";
+pub const DEVTOOL_NOTE: &str = "A global install (-g) puts a command-line tool on this machine, outside the repo, so pnpm-lock.yaml and node_modules are not involved. Install it through the devtool target instead.";
 pub const CRATES_EDIT_NOTE: &str =
     "Edit the dependency in Cargo.toml by hand first; the target then re-locks for the Bazel Rust toolchain.";
 pub const T_PULUMI: Target = t(
@@ -1805,12 +1807,19 @@ pub fn classify_tool(inv: &Invocation, ctx: &Context) -> (Option<Verdict>, Strin
             ],
             sub,
         ) {
-            return here(Some(v(
-                "node",
-                &format!("{} {}", prog, if sub.is_empty() { "install" } else { sub }),
-                Some(T_PNPM_LOCK),
-                PNPM_EDIT_NOTE,
-            )));
+            let op = format!("{} {}", prog, if sub.is_empty() { "install" } else { sub });
+            // A global install is a CLI for this machine, not a repo dependency:
+            // the lockfile target is the wrong advice for it.
+            let global = args
+                .iter()
+                .take_while(|a| a.as_str() != "--")
+                .any(|a| a == "-g" || a == "--global");
+            let (target, note) = if global {
+                (T_DEVTOOL, DEVTOOL_NOTE)
+            } else {
+                (T_PNPM_LOCK, PNPM_EDIT_NOTE)
+            };
+            return here(Some(v("node", &op, Some(target), note)));
         }
         if inl(
             &[
@@ -2598,6 +2607,7 @@ mod tests {
         ("T_BAZEL_BUILD", T_BAZEL_BUILD),
         ("T_CRATES_LOCK", T_CRATES_LOCK),
         ("T_PNPM_LOCK", T_PNPM_LOCK),
+        ("T_DEVTOOL", T_DEVTOOL),
         ("T_PULUMI", T_PULUMI),
         ("T_GITOPS", T_GITOPS),
         ("T_HELM", T_HELM),

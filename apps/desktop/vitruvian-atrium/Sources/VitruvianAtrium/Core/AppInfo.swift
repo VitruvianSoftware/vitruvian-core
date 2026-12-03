@@ -50,9 +50,13 @@ package enum AppInfo {
         (Bundle.main.bundleIdentifier ?? "").hasSuffix(".dev")
     }
 
-    /// True when the current version is a pre-release (e.g. 3.3.4-beta.1 or 3.3.4-rc.1).
+    /// True when the current version is a pre-release (e.g. 3.3.4-beta.1 or 3.3.4-rc.1)
+    /// or packaged from the rolling beta channel.
     package static var isBeta: Bool {
         if isDeveloperBuild && UserDefaults.standard.bool(forKey: DefaultsKey.simulateBetaUI) {
+            return true
+        }
+        if releaseChannel?.lowercased() == "beta" {
             return true
         }
         return isPrerelease(version)
@@ -70,5 +74,21 @@ package enum AppInfo {
     /// running dev app matches the source you are about to change. nil in the official app.
     package static var buildCommit: String? {
         Bundle.main.object(forInfoDictionaryKey: "VitruvianAtriumBuildCommit") as? String
+    }
+
+    /// The git commit a packaged release DMG was built from, stamped by `package_release`.
+    package static var releaseCommit: String? {
+        guard let raw = (Bundle.main.object(forInfoDictionaryKey: "VitruvianAtriumReleaseCommit") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    /// The release channel a packaged release DMG belongs to (`"beta"` or `"production"`).
+    package static var releaseChannel: String? {
+        guard let raw = (Bundle.main.object(forInfoDictionaryKey: "VitruvianAtriumReleaseChannel") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return raw
     }
 }

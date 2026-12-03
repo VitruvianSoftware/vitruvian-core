@@ -244,6 +244,54 @@ public enum CodexHooksFile {
         return nil
     }
 
+    // MARK: The `hooks` feature
+
+    /// True when `config.toml` turns Codex's `hooks` feature off, which stops
+    /// every hook, ours included. Codex 0.173 has it on unless the file says
+    /// `hooks = false` under `[features]`, or `features.hooks = false` /
+    /// `features = { hooks = false }` before any table. A profile's own
+    /// `[profiles.x.features]` applies only with that profile, so it is not read.
+    static func hooksSwitchedOff(configAt url: URL) -> Bool {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
+        return hooksSwitchedOff(inConfig: text)
+    }
+
+    static func hooksSwitchedOff(inConfig text: String) -> Bool {
+        let off = "^(hooks|\"hooks\")\\s*=\\s*false$"
+        var table: String?
+        for raw in text.components(separatedBy: "\n") {
+            let line = withoutComment(raw).trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                table = line.hasPrefix("[[") ? "" : line.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+                continue
+            }
+            if table == "features", line.range(of: off, options: .regularExpression) != nil { return true }
+            guard table == nil else { continue }
+            if line.range(of: "^features\\.(hooks|\"hooks\")\\s*=\\s*false$", options: .regularExpression) != nil { return true }
+            if line.range(of: "^features\\s*=\\s*\\{(.*,)?\\s*(hooks|\"hooks\")\\s*=\\s*false\\s*[,}]", options: .regularExpression) != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// `line` up to a `#` that is not inside a quoted string.
+    private static func withoutComment(_ line: String) -> String {
+        var quote: Character?
+        var kept = ""
+        for character in line {
+            if let open = quote {
+                if character == open { quote = nil }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character == "#" {
+                break
+            }
+            kept.append(character)
+        }
+        return kept
+    }
+
     // MARK: Files
 
     private static func readIfPresent(_ url: URL) throws -> String? {

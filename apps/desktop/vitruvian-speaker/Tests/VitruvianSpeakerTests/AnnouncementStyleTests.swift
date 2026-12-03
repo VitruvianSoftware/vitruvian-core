@@ -253,8 +253,10 @@ private let reply = """
     /// Checks the outcome, not the clock: a busy CI Mac once took 4.8 s over a
     /// 0.2 s timeout (#4529). Each stalled model must be called and then
     /// cancelled; one that is never given up on stalls for an hour, and the
-    /// time limit fails the test.
-    @Test(.timeLimit(.minutes(1))) func aModelThatStallsIsGivenUpOn() async {
+    /// test target's own timeout fails it. (A one-minute limit of its own
+    /// failed when the suite ran 60 times at once and most tests took longer
+    /// than that, #5749.)
+    @Test func aModelThatStallsIsGivenUpOn() async {
         let gemini = FakeModel(.stall), apple = FakeModel(.stall)
         let out = await stylist(gemini: gemini, apple: apple, timeout: 0.2)
             .style(reply, config: styled(.plain, model: .gemini))
@@ -490,7 +492,8 @@ private let oneSecondPCM = Data(count: 48_000)
 
     @Test func aSlowAnswerTimesOut() async {
         let speaker = GeminiSpeaker(send: { request in
-            try await Task.sleep(for: .seconds(30))
+            // Never answers until cancelled, so only the timeout can end it.
+            try await Task.sleep(for: .seconds(3600))
             return ok(request, "{}")
         }, player: FakePlayer(), timeout: 0.2)
         await #expect(throws: GeminiSpeechError.timedOut) {
@@ -549,19 +552,18 @@ private let oneSecondPCM = Data(count: 48_000)
     @Test func audioCachePrunesLeastRecentlyUsedFilesBeyondLimit() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let cache = GeminiAudioCache(directory: dir, limit: 3)
+        // Each write or read is stamped a minute after the last, so the order
+        // is the test's, not the file system clock's.
+        let ticks = Ticks()
+        let cache = GeminiAudioCache(directory: dir, limit: 3, now: { ticks.next() })
         let wav = GeminiSpeaker.wav(from: oneSecondPCM, mimeType: nil)
 
         cache.write(wav, text: "first", voice: "Kore")
-        try await Task.sleep(for: .milliseconds(15))
         cache.write(wav, text: "second", voice: "Kore")
-        try await Task.sleep(for: .milliseconds(15))
         cache.write(wav, text: "third", voice: "Kore")
-        try await Task.sleep(for: .milliseconds(15))
 
         // Reading "first" refreshes its modification date so "second" becomes oldest.
         #expect(cache.read(text: "first", voice: "Kore") == wav)
-        try await Task.sleep(for: .milliseconds(15))
 
         cache.write(wav, text: "fourth", voice: "Kore")
 
@@ -776,4 +778,11 @@ private func macConfig(engine: LocalVoiceEngine = .gemini, home: Bool = false, p
         let r = try await hook(style: .verbatim, local: true)
         #expect(r.detached == [GoogleHomeClient.cleanForSpeech(r.reply, length: .summary)])
     }
+}
+
+/// A clock that moves a minute on every reading.
+private final class Ticks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Date(timeIntervalSince1970: 1_800_000_000)
+    func next() -> Date { lock.withLock { current += 60; return current } }
 }

@@ -42,7 +42,7 @@ package enum UpdateInstallerSupport {
     package static func installerScript() -> String {
         """
         #!/bin/sh
-        APP="$1"; DMG="$2"; PID="$3"; RESULT="$4"; ASUSER="$5"; EXPECTED_VERSION="$6"
+        APP="$1"; DMG="$2"; PID="$3"; RESULT="$4"; ASUSER="$5"; EXPECTED_VERSION="$6"; EXPECTED_COMMIT="$7"
         SCRIPT="$0"
         # Write-ahead markers go to a progress file; only a FINISHED run
         # promotes it to the real marker. The app may relaunch while this
@@ -126,7 +126,9 @@ package enum UpdateInstallerSupport {
                 /usr/bin/xattr -cr "$STAGE" 2>/dev/null
                 note fail-version
                 BUNDLE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$STAGE/Contents/Info.plist" 2>/dev/null)"
-                if [ "$BUNDLE_VERSION" = "$EXPECTED_VERSION" ]; then
+                BUNDLE_COMMIT="$(/usr/libexec/PlistBuddy -c 'Print VitruvianAtriumReleaseCommit' "$STAGE/Contents/Info.plist" 2>/dev/null)"
+                if [ "$BUNDLE_VERSION" = "$EXPECTED_VERSION" ] \
+                    && { [ -z "$EXPECTED_COMMIT" ] || [ "$BUNDLE_COMMIT" = "$EXPECTED_COMMIT" ]; }; then
                     # When the user disabled Gatekeeper, spctl cannot assess anything
                     # and rejects even a healthy bundle; the codesign identity check
                     # below stays as the gate in that case.
@@ -202,9 +204,10 @@ package enum UpdateInstallerSupport {
                                        pid: Int32,
                                        resultPath: String,
                                        uid: uid_t,
-                                       expectedVersion: String) -> String {
+                                       expectedVersion: String,
+                                       expectedCommit: String = "") -> String {
         let script = shellSingleQuoted(installerScript())
-        let args = [appPath, dmgPath, "\(pid)", resultPath, "\(uid)", expectedVersion]
+        let args = [appPath, dmgPath, "\(pid)", resultPath, "\(uid)", expectedVersion, expectedCommit]
             .map(shellSingleQuoted)
             .joined(separator: " ")
         return DetachedProcess.detachedShellCommand(

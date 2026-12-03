@@ -28,6 +28,7 @@ Component package providing implementation for `tools`.
 - Subdirectory: [deploy](./deploy/README.md)
 - Subdirectory: [design-sync](./design-sync/README.md)
 - Subdirectory: [desktop-package](./desktop-package/README.md)
+- Subdirectory: [devtool](./devtool/README.md)
 - Subdirectory: [doctor](./doctor/README.md)
 - Subdirectory: [format](./format/README.md)
 - Subdirectory: [gcp-cloudrun](./gcp-cloudrun/README.md)

@@ -295,6 +295,11 @@ public final class AIVoiceTicket: @unchecked Sendable {
 
     deinit { release() }
 
+    /// Returns once the heartbeat has ended (at once without one). Call it
+    /// after `release()`: before, the heartbeat runs on and this waits
+    /// forever. Once it returns, nothing can write the claim back. For tests.
+    func heartbeatStopped() async { await heartbeat?.value }
+
     /// The live claims in `layout`'s `requests/`; stale ones are removed.
     public static func live(in layout: AIVoiceLayout, now: Date = Date(),
                             isAlive: (Int32) -> Bool = AIVoiceSupervisor.isAlive) -> [AIVoiceWaiter] {

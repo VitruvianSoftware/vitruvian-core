@@ -567,3 +567,49 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
         #expect(try stopHandlers(url).first?["timeout"] as? Int == 3)
     }
 }
+
+/// Codex 0.173 has a `hooks` feature, on unless `config.toml` turns it off.
+/// With it off our Stop hook never runs, so Settings must say so rather
+/// than show Codex as set up.
+@Suite struct CodexHooksSwitchedOffTests {
+    private func config(_ home: URL) -> URL { home.appendingPathComponent(".codex/config.toml") }
+
+    @Test func hooksTurnedOffInTheFeaturesTableShowAsSwitchedOff() throws {
+        let home = scratch()
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        #expect(!a.status(of: .codex).disabledInAgent)
+        #expect(a.status(of: .codex).isConfigured)
+
+        try write("model = \"o4\"\n\n[features]\nhooks = false # off for now\n", to: config(home))
+        let status = a.status(of: .codex)
+        #expect(status.disabledInAgent)
+        #expect(!status.isConfigured)
+        #expect(status.disabledWarning?.contains("hooks = false") == true, "\(status.disabledWarning ?? "-")")
+    }
+
+    @Test func everyWayTomlCanSayHooksAreOffIsRead() {
+        for text in [
+            "[features]\nhooks = false\n",
+            "[features]\nother = true\n  hooks=false\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n",
+            "features.hooks = false\n",
+            "features = { hooks = false, other = true }\n",
+        ] {
+            #expect(CodexHooksFile.hooksSwitchedOff(inConfig: text), "should read as off:\n\(text)")
+        }
+    }
+
+    @Test func hooksOnOrOffSomewhereElseDoNotCount() {
+        for text in [
+            "",
+            "[features]\nhooks = true\n",
+            "[features]\n# hooks = false\n",
+            "[profiles.work.features]\nhooks = false\n",
+            "[features]\nplugin_hooks = false\n",
+            "[other]\nhooks = false\n",
+            "notify = [\"hooks = false\"]\n",
+        ] {
+            #expect(!CodexHooksFile.hooksSwitchedOff(inConfig: text), "should read as on:\n\(text)")
+        }
+    }
+}

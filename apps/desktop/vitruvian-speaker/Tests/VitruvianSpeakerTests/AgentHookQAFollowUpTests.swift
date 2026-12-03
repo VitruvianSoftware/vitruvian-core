@@ -220,7 +220,7 @@ private final class Bag<T>: @unchecked Sendable {
                                   parents: [String: String]) throws -> [String] {
         var source = AgentPlugins.openCodePlugin(program: "/Applications/Vitruvian Speaker.app/Contents/MacOS/VitruvianSpeaker")
         #expect(source.contains("import { spawn } from \"node:child_process\"\n"))
-        source = source.replacingOccurrences(of: "import { spawn } from \"node:child_process\"\n", with: "")
+        source = source.replacingOccurrences(of: "(?m)^import .*\\n", with: "", options: .regularExpression)
             .replacingOccurrences(of: "export default {", with: "globalThis.__plugin = {")
         let js = try #require(JSContext())
         var failure: String?
@@ -237,6 +237,11 @@ private final class Bag<T>: @unchecked Sendable {
         const STEPS = \(stepsJSON)
         const PARENTS = \(parentsJSON)
         globalThis.AbortController = class { constructor() { this.signal = {} } abort() {} }
+        globalThis.console = { error() {}, log() {}, warn() {} }
+        globalThis.appendFileSync = () => {}
+        globalThis.mkdirSync = () => {}
+        globalThis.statSync = () => ({ size: 0 })
+        globalThis.homedir = () => "/Users/me"
         globalThis.spawn = (program, args) => ({
           on() {}, unref() {},
           stdin: { on() {}, end(data) { RUNS.push(JSON.parse(data).sessionID) } },
@@ -301,7 +306,8 @@ private final class Bag<T>: @unchecked Sendable {
         let dir = scratchDir()
         for round in 0..<5 {
             let results = Bag<Bool>()
-            runConcurrently(16) { _ in results.add(ClaudeStopHook.isDuplicate(spoken: "words \(round)", directory: dir)) }
+            let key = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t", text: "words \(round)")
+            runConcurrently(16) { _ in results.add(SaidLedger.claim(key: key, directory: dir) == nil) }
             #expect(results.all.filter { !$0 }.count == 1, "round \(round): \(results.all)")
         }
     }
@@ -542,7 +548,7 @@ private final class Bag<T>: @unchecked Sendable {
         #expect(try Data(contentsOf: url) == before, "the log changed while another hook held the lock")
         flock(lockFD, LOCK_UN)
         close(lockFD)
-        #expect(done.wait(timeout: .now() + 10) == .success)
+        #expect(done.wait(timeout: .now() + 240) == .success, "a hang guard: the appends finish once the lock is free")
         // Then each trims in turn: whole lines, under the cap, none lost.
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.utf8.count <= maxBytes)

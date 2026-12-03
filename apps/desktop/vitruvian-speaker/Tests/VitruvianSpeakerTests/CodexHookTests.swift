@@ -106,7 +106,7 @@ import Testing
     @Test func aCodex0173TurnThatAlreadyBroadcastStaysSilent() async throws {
         let outcome = try await Self.run("codex_0173_broadcast_turn.jsonl", lastReply: "The Codex speaker test worked successfully.")
         #expect(outcome.spoken.isEmpty)
-        #expect(outcome.decision.reason == "the turn already announced or asked for quiet")
+        #expect(outcome.decision.reason == "the agent already announced this turn")
     }
 
     @Test func aCodex0173TurnAnAutomationStartedStaysSilent() async throws {
@@ -212,7 +212,7 @@ import Testing
     @Test func aTurnThatAlreadyBroadcastStaysSilent() async throws {
         let outcome = try await Self.run("codex_broadcast_turn.jsonl", lastReply: "Synthetic written answer.")
         #expect(outcome.spoken.isEmpty)
-        #expect(outcome.decision.reason == "the turn already announced or asked for quiet")
+        #expect(outcome.decision.reason == "the agent already announced this turn")
     }
 
     @Test func aCodexExecRunStaysSilent() async throws {
@@ -294,7 +294,7 @@ import Testing
         }
         #expect(spoken.all == ["Synthetic second answer."])
         #expect(decisions.map(\.outcome) == [.spoke, .silent])
-        #expect(decisions[1].reason == "the same words were said a moment ago")
+        #expect(decisions[1].reason == "this reply was already said for this turn")
     }
 
     @Test func aStyledReplyGoesWholeToTheDetachedAnnouncement() async throws {

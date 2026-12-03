@@ -170,8 +170,8 @@ final class Flag: @unchecked Sendable {
 /// Pull-based, so a piece's time is set only when the player asks for it.
 /// After the last piece it fails with `failure`, or ends; with `stalling`
 /// it instead goes silent: the clock is let run free (nothing else moves
-/// it), and the stream ends only after two seconds of real time, which a
-/// test is not meant to reach (`ended` says whether it did).
+/// it), and the stream stays silent until cancelled: it ends only after an
+/// hour, which no test reaches (`ended` says whether it did).
 func timedStream(_ script: [(after: TimeInterval, seconds: Double)], on clock: TickClock,
                  thenFailing failure: Error? = nil, stalling ended: Flag? = nil) -> AIVoiceAudioStream {
     let counter = PieceCounter()
@@ -180,8 +180,10 @@ func timedStream(_ script: [(after: TimeInterval, seconds: Double)], on clock: T
         guard i < script.count else {
             if let failure { throw failure }
             if let ended {
+                // Silent until cancelled: `ended` is set only if nothing ever
+                // cancels the stream, so a check of it can't race a real timer.
                 clock.idle()
-                try await Task.sleep(for: .seconds(2))
+                try await Task.sleep(for: .seconds(3600))
                 ended.set()
             }
             return nil

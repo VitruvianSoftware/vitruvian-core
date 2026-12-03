@@ -1007,6 +1007,9 @@ enum UpdateFeatureTests {
         suite.expect(installerScript.contains("BUNDLE_VERSION=")
                && installerScript.contains("\"$BUNDLE_VERSION\" = \"$EXPECTED_VERSION\""),
                "installer requires the signed app to match the offered release version")
+        suite.expect(installerScript.contains("VitruvianAtriumReleaseCommit")
+               && installerScript.contains("\"$BUNDLE_COMMIT\" = \"$EXPECTED_COMMIT\""),
+               "installer verifies VitruvianAtriumReleaseCommit when an expected commit is supplied")
         suite.expect(installerScript.contains("chown -R"),
                "an elevated install hands the bundle back to the user")
         suite.expect(installerScript.contains("/usr/bin/touch \"$DEST\"")
@@ -1047,6 +1050,22 @@ enum UpdateFeatureTests {
         suite.expect(elevated.components(separatedBy: "DMG_VERIFY_REQ=").count == 2
                && elevated.components(separatedBy: "\"$@\"").count == 3,
                "elevated installer names its arguments once and reuses them for the fallback")
+
+        // Rolling beta candidate selection respects commit identity and channel opt-in.
+        let betaCand = UpdateServiceSupport.ReleaseCandidate(
+            tagName: "3.105.0-beta.abcdef1",
+            isPrerelease: true,
+            isDraft: false,
+            dmgURL: URL(string: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-beta-latest/VitruvianAtrium-beta-universal.dmg"),
+            dmgExpectedBytes: 90_000_000,
+            body: nil,
+            bundleVersion: "3.105.0",
+            commit: "abcdef1234567890abcdef1234567890abcdef12")
+        suite.expect(UpdateServiceSupport.selectUpdate(from: [betaCand], currentVersion: "3.105.0", currentCommit: nil, includeBetas: true)?.tagName == "3.105.0-beta.abcdef1"
+                && UpdateServiceSupport.selectUpdate(from: [betaCand], currentVersion: "3.105.0", currentCommit: "abcdef1234567890abcdef1234567890abcdef12", includeBetas: true) == nil
+                && UpdateServiceSupport.selectUpdate(from: [betaCand], currentVersion: "3.105.1", currentCommit: nil, includeBetas: true) == nil
+                && UpdateServiceSupport.selectUpdate(from: [betaCand], currentVersion: "3.105.0", currentCommit: nil, includeBetas: false) == nil,
+               "selectUpdate offers a rolling beta only when betas are on, commit differs, and bundle version is not older than installed")
 
         // The fallback branch has to be chosen on whether perl is there, never
         // on an exit code: perl execs the payload, so the status the shell sees
