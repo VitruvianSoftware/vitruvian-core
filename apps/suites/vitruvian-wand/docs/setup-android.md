@@ -23,6 +23,18 @@ adb install bazel-bin/apps/suites/vitruvian-wand/android/vitruvian_wand_apk.apk
 
 ---
 
+### What you will see
+
+Until setup is finished, the **Connection** tab shows a yellow banner saying which step is still missing. Its buttons take you to the right Settings screen. Screenshots are from Wand 0.1.4 on a Pixel Fold emulator, before the accessibility service is turned on and with no controller connected.
+
+| Phone, or a Fold folded | A Fold unfolded, or a tablet |
+| --- | --- |
+| <img src="images/android-connection-folded.png" alt="Wand's Connection tab on a narrow phone screen: a banner saying the accessibility service is not enabled, with Enable Accessibility and ADB Permission Setup buttons, then the controller status card with Connect, Recalibrate and Scan &amp; Pair buttons." width="280"> | <img src="images/android-connection-unfolded.png" alt="The same Connection tab on a wide screen: the full title VITRUVIAN WAND // AIR MOUSE with a Disconnected chip and a Phone Mode tag, and the buttons laid out on single lines." width="420"> |
+
+On a narrow screen the header shortens to "VITRUVIAN WAND" and buttons wrap onto a second line, so no label is cut off.
+
+---
+
 ## 2. Enable Restricted Settings (Android 13+)
 
 On Android 13 and newer, sideloaded applications cannot enable accessibility services by default. If Android shows a "Restricted setting" prompt:
@@ -44,6 +56,10 @@ Vitruvian Wand uses an Accessibility Service to draw the system cursor overlay a
 4. Review the accessibility dialogue and tap **Allow**.
 
 Once granted, the overlay pointer appears when the Daydream controller connects.
+
+If you cannot turn the service on from Settings, tap **ADB Permission Setup** in the banner. It opens a screen with a one-time command to run from a computer over ADB, then **Try enable** turns the service on:
+
+<img src="images/android-adb-setup.png" alt="Wand's ADB permission setup screen: the adb shell pm grant command for WRITE_SECURE_SETTINGS, with Copy ADB Command, Try Enable and Open System Settings buttons." width="280">
 
 ---
 
