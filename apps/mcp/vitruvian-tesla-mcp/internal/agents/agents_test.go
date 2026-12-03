@@ -320,6 +320,31 @@ func TestInstallLeavesOtherPeoplesFoldersAlone(t *testing.T) {
 	}
 }
 
+// A link into a repository checkout, the likeliest hand install, is removed
+// by uninstall; the checkout itself is untouched.
+func TestSkillLinkIntoACheckoutIsOurs(t *testing.T) {
+	f := newFake(t, "opencode")
+	in := newInstaller(t, f)
+	checkout := filepath.Join(in.Home, "src", "apps", "mcp", Name, "plugin", "skills", "tesla-setup")
+	writeTestFile(t, filepath.Join(checkout, "SKILL.md"), "from the checkout")
+	link := filepath.Join(in.openCodeSkillsDir(), "tesla-setup")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(checkout, link); err != nil {
+		t.Fatal(err)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Removed {
+		t.Fatalf("%+v", r)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Error("link still there")
+	}
+	if data, _ := os.ReadFile(filepath.Join(checkout, "SKILL.md")); string(data) != "from the checkout" {
+		t.Error("uninstall touched the checkout")
+	}
+}
+
 func TestInstallReplacesOldSkillLinks(t *testing.T) {
 	f := newFake(t, "opencode")
 	in := newInstaller(t, f)
@@ -665,7 +690,9 @@ func TestOpenCodeInstallSurvivesAFailedSkillCopy(t *testing.T) {
 func TestSkillLinkOwnership(t *testing.T) {
 	for target, want := range map[string]bool{
 		"/h/.gemini/config/plugins/" + Name + "/skills/tesla-setup":   true,
-		"/src/apps/mcp/" + Name + "/plugin/skills/tesla-setup":        false, // plugin/ sits between
+		"/src/apps/mcp/" + Name + "/plugin/skills/tesla-setup":        true, // a repository checkout
+		"/src/apps/mcp/" + Name + "/other/skills/tesla-setup":         false,
+		"/src/plugin/skills/tesla-setup":                              false,
 		"/src/" + Name + "-fork/skills/tesla-setup":                   false,
 		"/h/.gemini/config/plugins/" + Name + "/skills/tesla-control": false, // a different skill
 		"/h/notes/" + Name + ".md":                                    false,

@@ -652,7 +652,9 @@ const skillMarkerNote = "Written by `teslactl install`; `teslactl uninstall` rem
 
 // checkSkillOwned refuses a skill folder that is not this plugin's: one with
 // no marker, unless it is a link to the same skill inside a copy of this
-// plugin (.../vitruvian-tesla-mcp/skills/<name>, an older hand install).
+// plugin (an older hand install): .../vitruvian-tesla-mcp/skills/<name> (an
+// installed plugin folder) or .../vitruvian-tesla-mcp/plugin/skills/<name> (a
+// repository checkout).
 func checkSkillOwned(dir string) error {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -674,7 +676,10 @@ func checkSkillOwned(dir string) error {
 func linksToOurSkill(target, skill string) bool {
 	parts := strings.Split(filepath.ToSlash(filepath.Clean(target)), "/")
 	n := len(parts)
-	return n >= 3 && parts[n-1] == skill && parts[n-2] == "skills" && parts[n-3] == Name
+	if n < 3 || parts[n-1] != skill || parts[n-2] != "skills" {
+		return false
+	}
+	return parts[n-3] == Name || (n >= 4 && parts[n-3] == "plugin" && parts[n-4] == Name)
 }
 
 // staleSkills lists skill folders carrying this plugin's marker whose names are

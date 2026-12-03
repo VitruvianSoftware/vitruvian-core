@@ -139,7 +139,6 @@ func TestReport(t *testing.T) {
 	}
 }
 
-// Bad arguments are refused before anything on the machine is touched.
 func TestXDGConfigHomeIgnoresRelativeValues(t *testing.T) {
 	for v, want := range map[string]string{"": "", "rel/xdg": "", "./x": "", "/abs/xdg": "/abs/xdg"} {
 		got := xdgConfigHome(func(string) string { return v })
@@ -159,6 +158,7 @@ func TestRunAgentsRefusesRelativeDataDir(t *testing.T) {
 	}
 }
 
+// Bad arguments are refused before anything on the machine is touched.
 func TestRunAgentsRejectsBadArguments(t *testing.T) {
 	paths := tesla.Paths{Dir: t.TempDir()}
 	for _, tc := range []struct {
