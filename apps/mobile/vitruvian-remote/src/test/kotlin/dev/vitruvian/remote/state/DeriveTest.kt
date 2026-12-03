@@ -1962,7 +1962,7 @@ public class DeriveTest {
   @Test
   fun hookAgentSlugsMatchVitruvianSpeakerHookAgents() {
     // Vitruvian Speaker's CodingAgent.supportsHook is true for every agent it knows.
-    assertEquals(setOf("claude-code", "antigravity", "opencode"), Derive.hookAgentSlugs)
+    assertEquals(setOf("claude-code", "antigravity", "opencode", "codex"), Derive.hookAgentSlugs)
   }
 
   @Test

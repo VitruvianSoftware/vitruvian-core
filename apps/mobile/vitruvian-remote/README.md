@@ -196,7 +196,7 @@ a second signing key, for what Obtainium already does with no setup on our side.
   Google Cloud OAuth setup is always shown on the phone so credentials can be
   configured directly. Chat access (`has_chat_access`) reflects Google Chat
   consent only. The phone can install, update, and remove Vitruvian Speaker hooks for
-  Antigravity and OpenCode as well as Claude Code. See the
+  Antigravity, OpenCode and Codex as well as Claude Code. See the
   [Vitruvian Speaker docs](../../desktop/vitruvian-speaker/README.md) for available controls.
 
 ## Design source

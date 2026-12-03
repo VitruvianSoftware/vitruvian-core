@@ -334,6 +334,7 @@ public data class AgentHookStatus(
             "claude" -> "claude-code"
             "antigravity" -> "antigravity"
             "opencode" -> "opencode"
+            "codex" -> "codex"
             else -> agent.trim().lowercase().replace(' ', '-')
           }
         }
@@ -426,6 +427,7 @@ public data class VitruvianSpeakerSources(
     val announceClaudeCode: Boolean?,
     val announceAntigravity: Boolean?,
     val announceOpenCode: Boolean?,
+    val announceCodex: Boolean?,
     val slackEnabled: Boolean?,
     val googleChatEnabled: Boolean?,
     val beeperEnabled: Boolean?,
@@ -661,6 +663,7 @@ public object VitruvianSpeakerWire {
         announceClaudeCode = flag("announce_claude_code"),
         announceAntigravity = flag("announce_antigravity"),
         announceOpenCode = flag("announce_opencode"),
+        announceCodex = flag("announce_codex"),
         slackEnabled = flag("slack_enabled"),
         googleChatEnabled = flag("google_chat_enabled"),
         beeperEnabled = flag("beeper_enabled"),
@@ -790,6 +793,7 @@ public object VitruvianSpeakerWire {
       announceClaudeCode: Boolean? = null,
       announceAntigravity: Boolean? = null,
       announceOpenCode: Boolean? = null,
+      announceCodex: Boolean? = null,
       slackEnabled: Boolean? = null,
       googleChatEnabled: Boolean? = null,
       beeperEnabled: Boolean? = null,
@@ -866,6 +870,7 @@ public object VitruvianSpeakerWire {
     putBool("announce_claude_code", announceClaudeCode)
     putBool("announce_antigravity", announceAntigravity)
     putBool("announce_opencode", announceOpenCode)
+    putBool("announce_codex", announceCodex)
     putBool("slack_enabled", slackEnabled)
     putBool("google_chat_enabled", googleChatEnabled)
     putBool("beeper_enabled", beeperEnabled)

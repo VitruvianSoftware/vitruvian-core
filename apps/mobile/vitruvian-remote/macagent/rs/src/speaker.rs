@@ -64,7 +64,13 @@ const STATE_CONTRACT_VERSION: i64 = 1;
 /// Returned with HTTP 409 when a sign-in, grant-chat, or disconnect-chat job is already running (`VitruvianSpeakerTool.swift:2116`).
 pub const SIGN_IN_ALREADY_RUNNING: &str =
     "A Vitruvian Speaker sign-in is already running on the Mac";
-pub const AGENT_MARKERS: &[&str] = &["CLAUDECODE", "ANTIGRAVITY_AGENT", "OPENCODE", "AI_AGENT"];
+pub const AGENT_MARKERS: &[&str] = &[
+    "CLAUDECODE",
+    "ANTIGRAVITY_AGENT",
+    "OPENCODE",
+    "CODEX_THREAD_ID",
+    "AI_AGENT",
+];
 
 pub type RunnerFn =
     Arc<dyn Fn(Duration, &str, &[String]) -> Result<(String, String), String> + Send + Sync>;
@@ -417,6 +423,7 @@ pub struct VitruvianSpeakerState {
     pub announce_claude_code: Option<bool>,
     pub announce_antigravity: Option<bool>,
     pub announce_opencode: Option<bool>,
+    pub announce_codex: Option<bool>,
     /// Whether announcements say which app (and session) they came from:
     /// "off", "app" or "app_and_session". Empty on a Mac too old to have it.
     pub announce_source: String,
@@ -518,6 +525,7 @@ impl Default for VitruvianSpeakerState {
             announce_claude_code: None,
             announce_antigravity: None,
             announce_opencode: None,
+            announce_codex: None,
             announce_source: String::new(),
             slack_enabled: None,
             google_chat_enabled: None,
@@ -819,6 +827,13 @@ impl VitruvianSpeakerState {
             },
         );
         m.insert(
+            "announce_codex".to_string(),
+            match self.announce_codex {
+                Some(b) => JsonValue::Bool(b),
+                None => JsonValue::Null,
+            },
+        );
+        m.insert(
             "announce_source".to_string(),
             JsonValue::String(self.announce_source.clone()),
         );
@@ -965,6 +980,7 @@ pub struct VitruvianSpeakerUpdate {
     pub announce_claude_code: Option<bool>,
     pub announce_antigravity: Option<bool>,
     pub announce_opencode: Option<bool>,
+    pub announce_codex: Option<bool>,
     pub announce_source: Option<String>,
     pub slack_enabled: Option<bool>,
     pub google_chat_enabled: Option<bool>,
@@ -1033,6 +1049,7 @@ impl VitruvianSpeakerUpdate {
             && self.announce_claude_code.is_none()
             && self.announce_antigravity.is_none()
             && self.announce_opencode.is_none()
+            && self.announce_codex.is_none()
             && self.announce_source.is_none()
             && self.slack_enabled.is_none()
             && self.google_chat_enabled.is_none()
@@ -1143,6 +1160,7 @@ impl VitruvianSpeakerUpdate {
         u.announce_claude_code = opt_bool(obj, "announce_claude_code")?;
         u.announce_antigravity = opt_bool(obj, "announce_antigravity")?;
         u.announce_opencode = opt_bool(obj, "announce_opencode")?;
+        u.announce_codex = opt_bool(obj, "announce_codex")?;
         u.announce_source = opt_str(obj, "announce_source")?;
         u.slack_enabled = opt_bool(obj, "slack_enabled")?;
         u.google_chat_enabled = opt_bool(obj, "google_chat_enabled")?;
@@ -2176,7 +2194,7 @@ impl VitruvianSpeaker {
         if body.empty() {
             return HttpResponse::error(
                 400,
-                "nothing to change: give enabled, default_target, speech_length, quiet_hours_enabled, pause_media, pause_media_extra_seconds, announce_volume_enabled, announce_volume, speak_home, speak_local, speak_phone, phone_pause_media, phone_headphones_only, local_engine, gemini_voice, announcement_style, style_model, announce_claude_code, announce_antigravity, announce_opencode, announce_source, slack_enabled, google_chat_enabled, beeper_enabled, beeper_announce, beeper_network, courier_enabled, courier_announce, courier_network, courier_read_anyway or mute_own_messages",
+                "nothing to change: give enabled, default_target, speech_length, quiet_hours_enabled, pause_media, pause_media_extra_seconds, announce_volume_enabled, announce_volume, speak_home, speak_local, speak_phone, phone_pause_media, phone_headphones_only, local_engine, gemini_voice, announcement_style, style_model, announce_claude_code, announce_antigravity, announce_opencode, announce_codex, announce_source, slack_enabled, google_chat_enabled, beeper_enabled, beeper_announce, beeper_network, courier_enabled, courier_announce, courier_network, courier_read_anyway or mute_own_messages",
             );
         }
         let mut verified = Vec::new();
@@ -2818,6 +2836,7 @@ fn map_state_doc(
     st.announce_claude_code = s.bool("announce_claude_code");
     st.announce_antigravity = s.bool("announce_antigravity");
     st.announce_opencode = s.bool("announce_opencode");
+    st.announce_codex = s.bool("announce_codex");
     st.announce_source = s.str("announce_source");
     st.slack_enabled = s.bool("slack_enabled");
     st.google_chat_enabled = s.bool("google_chat_enabled");
@@ -2919,7 +2938,7 @@ fn map_state_doc(
         }
     }
     if let Some(hooks) = doc_obj(d, "hooks") {
-        for key in ["claude_code", "antigravity", "opencode"] {
+        for key in ["claude_code", "antigravity", "opencode", "codex"] {
             if let Some(h) = doc_obj(hooks, key) {
                 st.agents.push(VitruvianSpeakerAgentHook {
                     agent: doc_str(h, "display_name"),
@@ -2997,12 +3016,13 @@ fn op_summary(op: &JsonValue) -> String {
     }
 }
 
-/// `claude-code` / `Claude Code`, `antigravity`, `opencode` as the program's agent names.
+/// `claude-code` / `Claude Code`, `antigravity`, `opencode`, `codex` as the program's agent names.
 fn agent_for_slug(slug: &str) -> Option<&'static str> {
     match slug.trim().to_lowercase().replace([' ', '-'], "_").as_str() {
         "claude_code" => Some("claude_code"),
         "antigravity" => Some("antigravity"),
         "opencode" => Some("opencode"),
+        "codex" => Some("codex"),
         _ => None,
     }
 }
@@ -3135,6 +3155,7 @@ pub fn plan_ops_with(
         ("announce_claude_code", u.announce_claude_code),
         ("announce_antigravity", u.announce_antigravity),
         ("announce_opencode", u.announce_opencode),
+        ("announce_codex", u.announce_codex),
         ("slack_enabled", u.slack_enabled),
         ("google_chat_enabled", u.google_chat_enabled),
         ("beeper_enabled", u.beeper_enabled),
@@ -3307,6 +3328,7 @@ mod tests {
             "CLAUDECODE=1".to_string(),
             "ANTIGRAVITY_AGENT=1".to_string(),
             "OPENCODE=1".to_string(),
+            "CODEX_THREAD_ID=019e0000-0000-7000-8000-000000000001".to_string(),
             "AI_AGENT=claude-code".to_string(),
             "CLAUDECODE_X=keep".to_string(),
             "HOME=/Users/j".to_string(),
@@ -3438,6 +3460,7 @@ mod tests {
         assert_eq!(b.get_opt_bool("announce_claude_code"), Some(true));
         assert_eq!(b.get_opt_bool("announce_antigravity"), Some(true));
         assert_eq!(b.get_opt_bool("announce_opencode"), Some(false));
+        assert_eq!(b.get_opt_bool("announce_codex"), Some(true));
         assert_eq!(b.get_str("announce_source"), "off");
         assert_eq!(b.get_opt_bool("slack_enabled"), Some(true));
         assert_eq!(b.get_opt_bool("google_chat_enabled"), Some(true));
@@ -3520,7 +3543,10 @@ mod tests {
         // Hooks -> agents.
         let agents = b.get_array("agents").unwrap();
         let slugs: Vec<&str> = agents.iter().map(|a| a.get_str("agent_slug")).collect();
-        assert_eq!(slugs, vec!["claude-code", "antigravity", "opencode"]);
+        assert_eq!(
+            slugs,
+            vec!["claude-code", "antigravity", "opencode", "codex"]
+        );
         assert_eq!(agents[0].get_str("agent"), "Claude Code");
         assert_eq!(agents[0].get_str("hook_state"), "installed");
         assert_eq!(agents[1].get_str("hook_state"), "not_installed");
@@ -3748,6 +3774,7 @@ mod tests {
             "announce_claude_code",
             "announce_antigravity",
             "announce_opencode",
+            "announce_codex",
             "slack_enabled",
             "google_chat_enabled",
             "beeper_enabled",
@@ -4472,6 +4499,14 @@ mod tests {
             (
                 "install:Claude Code",
                 r#"{"op":"agentHook","agent":"claude_code","action":"install"}"#,
+            ),
+            (
+                "install:codex",
+                r#"{"op":"agentHook","agent":"codex","action":"install"}"#,
+            ),
+            (
+                "remove:Codex",
+                r#"{"op":"agentHook","agent":"codex","action":"remove"}"#,
             ),
         ] {
             let plan = plan_for(&format!("{{\"agent_hook_action\":\"{action}\"}}")).unwrap();
@@ -5540,6 +5575,7 @@ mod tests {
             ("disable-rival:Claude Code", "claude_code"),
             ("disable-rival:antigravity", "antigravity"),
             ("disable-rival:OpenCode", "opencode"),
+            ("disable-rival:Codex", "codex"),
             ("disable-rival", "claude_code"),
         ] {
             let plan = plan_for(&format!("{{\"agent_hook_action\":\"{action}\"}}")).unwrap();

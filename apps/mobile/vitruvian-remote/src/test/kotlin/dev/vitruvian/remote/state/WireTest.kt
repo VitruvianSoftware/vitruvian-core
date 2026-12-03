@@ -338,6 +338,7 @@ public class WireTest {
       """
       {"available":true,"enabled":true,"speak_home":true,"speak_local":false,
        "announce_claude_code":false,"announce_antigravity":true,"announce_opencode":false,
+       "announce_codex":true,
        "slack_enabled":true,"google_chat_enabled":false,"beeper_enabled":true,
        "last":{"text":"Build is green.","target":"Kitchen speaker","source":"Claude Code","at":"2026-10-17T09:00:00Z"},
        "recent":[
@@ -353,6 +354,7 @@ public class WireTest {
     assertEquals(false, s.announceClaudeCode)
     assertEquals(true, s.announceAntigravity)
     assertEquals(false, s.announceOpenCode)
+    assertEquals(true, s.announceCodex)
     assertEquals(true, s.slackEnabled)
     assertEquals(false, s.googleChatEnabled)
     assertEquals(true, s.beeperEnabled)
@@ -379,6 +381,7 @@ public class WireTest {
     assertNull(s.announceClaudeCode)
     assertNull(s.announceAntigravity)
     assertNull(s.announceOpenCode)
+    assertNull(s.announceCodex)
     assertNull(s.slackEnabled)
     assertNull(s.googleChatEnabled)
     assertNull(s.beeperEnabled)
@@ -609,13 +612,14 @@ public class WireTest {
             {"agent": "Claude Code", "agent_slug": "claude-code", "hook_state": "installed"},
             {"agent": "Antigravity", "hook_state": "installed", "configured_by_instruction": true},
             {"agent": "OpenCode", "agent_slug": "opencode", "hook_state": "none"},
+            {"agent": "Codex", "hook_state": "installed"},
             {"agent": "Custom Tool", "hook_state": "none"}
           ]
         }
         """
             .trimIndent()
     val v = VitruvianSpeakerWire.sources(json)
-    assertEquals(4, v.agents.size)
+    assertEquals(5, v.agents.size)
 
     assertEquals("Claude Code", v.agents[0].agent)
     assertEquals("claude-code", v.agents[0].agentSlug)
@@ -629,9 +633,13 @@ public class WireTest {
     assertEquals("opencode", v.agents[2].agentSlug)
     assertEquals("opencode", v.agents[2].canonicalSlug)
 
-    assertEquals("Custom Tool", v.agents[3].agent)
+    assertEquals("Codex", v.agents[3].agent)
     assertEquals("", v.agents[3].agentSlug)
-    assertEquals("custom-tool", v.agents[3].canonicalSlug)
+    assertEquals("codex", v.agents[3].canonicalSlug)
+
+    assertEquals("Custom Tool", v.agents[4].agent)
+    assertEquals("", v.agents[4].agentSlug)
+    assertEquals("custom-tool", v.agents[4].canonicalSlug)
   }
 
   @Test

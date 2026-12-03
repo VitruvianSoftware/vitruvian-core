@@ -464,7 +464,7 @@ public object Derive {
       }
 
   /** Coding agents Vitruvian Speaker installs a hook for (Swift `CodingAgent.supportsHook`). */
-  public val hookAgentSlugs: Set<String> = setOf("claude-code", "antigravity", "opencode")
+  public val hookAgentSlugs: Set<String> = setOf("claude-code", "antigravity", "opencode", "codex")
 
   /**
    * True when the active Vitruvian Speaker owner process is running on the Mac and at least one

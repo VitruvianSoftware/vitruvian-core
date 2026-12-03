@@ -4509,6 +4509,7 @@ public class RemoteState(
     val claude = hs.announceClaudeCode
     val antigravity = hs.announceAntigravity
     val opencode = hs.announceOpenCode
+    val codex = hs.announceCodex
     if (claude != null && antigravity != null) {
       add(
           ModuleList(
@@ -4549,6 +4550,19 @@ public class RemoteState(
                             }
                       })
                 }
+                if (codex != null) {
+                  add(
+                      placed("announce_codex") {
+                        sourceRow(
+                            "announce_codex",
+                            codex,
+                            "its replies are read aloud",
+                            "its replies stay silent") {
+                              setVitruvianSpeaker(
+                                  "Codex ${if (it) "on" else "off"}", announceCodex = it)
+                            }
+                      })
+                }
                 // Hidden on a Mac too old to label announcements (the catalog lacks it).
                 if (Derive.catalogShown(hs.catalog, "announce_source")) {
                   add(
@@ -4581,6 +4595,7 @@ public class RemoteState(
                         "claude-code" -> "Claude Code"
                         "antigravity" -> "Antigravity"
                         "opencode" -> "OpenCode"
+                        "codex" -> "Codex"
                         else -> a.agent
                       }
                   val actions = mutableListOf<RowAction>()
@@ -5732,6 +5747,7 @@ public class RemoteState(
       announceClaudeCode: Boolean? = null,
       announceAntigravity: Boolean? = null,
       announceOpenCode: Boolean? = null,
+      announceCodex: Boolean? = null,
       slackEnabled: Boolean? = null,
       googleChatEnabled: Boolean? = null,
       beeperEnabled: Boolean? = null,
@@ -5791,6 +5807,7 @@ public class RemoteState(
               announceClaudeCode != null -> "announce_claude_code"
               announceAntigravity != null -> "announce_antigravity"
               announceOpenCode != null -> "announce_opencode"
+              announceCodex != null -> "announce_codex"
               announceSource != null -> "announce_source"
               chatMonitorAction != null -> "Chat monitor"
               slackEnabled != null -> "slack_enabled"
@@ -5864,6 +5881,7 @@ public class RemoteState(
                   announceClaudeCode = announceClaudeCode,
                   announceAntigravity = announceAntigravity,
                   announceOpenCode = announceOpenCode,
+                  announceCodex = announceCodex,
                   announceSource = announceSource,
                   slackEnabled = slackEnabled,
                   googleChatEnabled = googleChatEnabled,

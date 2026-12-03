@@ -310,6 +310,7 @@ broadcasts it can replay with a tap.
 | `announce_claude_code` (bool) | top-level `announce_claude_code` | `true` |
 | `announce_antigravity` (bool) | top-level `announce_antigravity` | `true` |
 | `announce_opencode` (bool) | top-level `announce_opencode` | `true` |
+| `announce_codex` (bool) | top-level `announce_codex` | `true` |
 | `slack_enabled` (bool) | `chat_monitor.slack_enabled` | `false` |
 | `google_chat_enabled` (bool) | `chat_monitor.google_chat_enabled` | `false` |
 | `beeper_enabled` (bool) | `chat_monitor.beeper_enabled` | `false` |
@@ -343,5 +344,5 @@ no `recent` it falls back to `last` as a one-row list.
 - **Door routing.** The Vitruvian Speaker door (`active_door`: `"app"` vs `"extension"`) is offered on the phone only when the extension is installed. Choosing `"extension"` without the extension installed returns 400. Switching doors copies nothing and repoints only stale hooks when choosing the extension.
 - **Google Cloud OAuth.** Google Cloud OAuth setup is always shown on the phone so custom client ID and secret can be configured directly.
 - **Chat access.** Chat access (`has_chat_access`) reflects Google Chat consent only (backed by `has_google_chat_token`). Slack and Beeper tokens have their own flags and do not grant Google Chat access.
-- **Agent hooks.** The phone can view and install, update, or remove Vitruvian Speaker hooks for Antigravity and OpenCode in addition to Claude Code (`agent_hook_action`: `"install:<agent>"`, `"remove:<agent>"`).
+- **Agent hooks.** The phone can view and install, update, or remove Vitruvian Speaker hooks for Antigravity, OpenCode and Codex in addition to Claude Code (`agent_hook_action`: `"install:<agent>"`, `"remove:<agent>"`).
 - **Settings catalog pass-through.** `GET /v1/speaker` (and `POST /v1/speaker` read-back) relays Vitruvian Speaker's `settings[]` array (`{key, kind, label, value, shown, choices?, limits?}`), `outputs_label`, `outputs_footer`, and `targets[].display_line` verbatim from `--state --json` when `available: true`. Legacy top-level fields stay for older phones; current phones render labels, choices, numeric limits, and visibility from `settings[]` (substituting `"This phone"` for `"Your phone"`).
