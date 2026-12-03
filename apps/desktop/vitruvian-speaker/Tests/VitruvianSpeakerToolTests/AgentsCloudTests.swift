@@ -503,6 +503,35 @@ final class AgentsCloudTests: XCTestCase {
         XCTAssertTrue(texts(tree).contains("OpenCode plugin · Not installed"))
     }
 
+    /// Codex gets the same Install, Update and Remove, written into the
+    /// hooks file it shares with other tools, which are left as they were.
+    func testCodexIsInstalledUpdatedAndRemovedBesideAForeignHook() throws {
+        let foreign = "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"rex session-start\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+        try write(foreign, ".codex/hooks.json")
+        let tool = opened(.agents)
+        var tree = tool.settingsPage()
+        XCTAssertTrue(texts(tree).contains("Codex hook · Not installed"))
+        XCTAssertTrue(texts(tree).contains { $0.contains("~/.codex/hooks.json") }, "says where it goes")
+
+        tree = event(tool, Pages.Block.agent(.installHook, .codex), .tap)
+        let installed = try XCTUnwrap(read(".codex/hooks.json"))
+        XCTAssertTrue(installed.contains("\"\\\"\(appProgram)\\\" --codex-hook\""), installed)
+        XCTAssertTrue(installed.contains("rex session-start"), "the other tool's hook stays")
+        XCTAssertTrue(texts(tree).contains("Codex hook · Installed"))
+
+        // An older copy of the same hook is one to update.
+        try write(installed.replacingOccurrences(of: "\"timeout\": 10", with: "\"timeout\": 600"), ".codex/hooks.json")
+        tree = tool.settingsPage()
+        XCTAssertTrue(texts(tree).contains("Codex hook · Needs update"))
+        XCTAssertEqual(button(tree, Pages.Block.agent(.installHook, .codex))?.title.text(for: "en"), "Update Hook")
+        tree = event(tool, Pages.Block.agent(.installHook, .codex), .tap)
+        XCTAssertTrue(texts(tree).contains("Codex hook · Installed"))
+
+        tree = event(tool, Pages.Block.agent(.removeHook, .codex), .tap)
+        XCTAssertEqual(read(".codex/hooks.json"), foreign, "only our entry went")
+        XCTAssertTrue(texts(tree).contains("Codex hook · Not installed"))
+    }
+
     func testTheHookSectionNamesTheAgentsOwnInstructionFile() throws {
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
         try write("Use speaker-broadcast.\n", ".claude/CLAUDE.md")
@@ -531,10 +560,13 @@ final class AgentsCloudTests: XCTestCase {
                        "above the agents' hooks")
         guard case .toggle(let claude)? = content(page, Pages.Block.claudeCodeEnabled),
               case .toggle(let antigravity)? = content(page, Pages.Block.antigravityEnabled),
-              case .toggle(let opencode)? = content(page, Pages.Block.opencodeEnabled) else { return XCTFail("no switches") }
+              case .toggle(let opencode)? = content(page, Pages.Block.opencodeEnabled),
+              case .toggle(let codex)? = content(page, Pages.Block.codexEnabled) else { return XCTFail("no switches") }
         XCTAssertEqual(claude.title.text(for: "en"), "Announce Claude Code replies")
         XCTAssertEqual(antigravity.title.text(for: "en"), "Announce Antigravity replies")
         XCTAssertEqual(opencode.title.text(for: "en"), "Announce OpenCode replies")
+        XCTAssertEqual(codex.title.text(for: "en"), "Announce Codex replies")
+        XCTAssertEqual(codex.value, true)
         XCTAssertEqual(claude.value, true)
         XCTAssertEqual(antigravity.value, true)
         XCTAssertEqual(opencode.value, true)
@@ -551,6 +583,8 @@ final class AgentsCloudTests: XCTestCase {
         XCTAssertEqual(antigravity.value, false, "the redraw shows it")
         event(tool, Pages.Block.opencodeEnabled, .toggle, .bool(false))
         XCTAssertEqual(store.config?.announces(.opencode), false)
+        event(tool, Pages.Block.codexEnabled, .toggle, .bool(false))
+        XCTAssertEqual(store.config?.announces(.codex), false)
         event(tool, Pages.Block.claudeCodeEnabled, .toggle, .bool(false))
         XCTAssertEqual(store.config?.announces(.claudeCode), false)
         let saves = store.saves

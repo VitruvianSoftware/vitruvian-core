@@ -6,6 +6,8 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/S
 ## Interface
 - `[AgentHooks.swift:AntigravityHook]`
 - `[AgentHooks.swift:OpenCodeHook]`
+- `[CodexHook.swift:CodexHook]`
+- `[CodexHooksFile.swift:CodexHooksFile]`
 - `[AgentIntegration.swift:CodingAgent]`
 - `[AgentIntegration.swift:AgentIntegration]`
 - `[AgentIntegration.swift:LoginItem]`

@@ -27,20 +27,23 @@ public enum CodingAgent: String, CaseIterable, Sendable {
     case claudeCode
     case antigravity
     case opencode
+    case codex
 
     public var displayName: String {
         switch self {
         case .claudeCode: return "Claude Code"
         case .antigravity: return "Antigravity"
         case .opencode: return "OpenCode"
+        case .codex: return "Codex"
         }
     }
 
     /// Whether this app can install a deterministic end-of-turn hook for
-    /// the agent. All three can: Claude Code through a `Stop` hook in its
+    /// the agent. All four can: Claude Code through a `Stop` hook in its
     /// settings, Antigravity (agy 1.4) through a plugin whose `hooks.json`
     /// has a `Stop` hook, OpenCode (2.x) through a plugin file that answers
-    /// `session.idle`.
+    /// `session.idle`, Codex (0.173) through a `Stop` hook in
+    /// `~/.codex/hooks.json`.
     public var supportsHook: Bool { true }
 
     /// The CLI flag this binary answers to for the agent's hook.
@@ -49,6 +52,7 @@ public enum CodingAgent: String, CaseIterable, Sendable {
         case .claudeCode: return ClaudeStopHook.argument
         case .antigravity: return AntigravityHook.argument
         case .opencode: return OpenCodeHook.argument
+        case .codex: return CodexHook.argument
         }
     }
 
@@ -61,6 +65,7 @@ public enum CodingAgent: String, CaseIterable, Sendable {
         case .claudeCode: return "~/.claude/settings.json"
         case .antigravity: return "~/.gemini/config/plugins/vitruvian-speaker"
         case .opencode: return "~/.config/opencode/plugins/vitruvian-speaker.ts"
+        case .codex: return "~/.codex/hooks.json"
         }
     }
 
@@ -73,6 +78,8 @@ public enum CodingAgent: String, CaseIterable, Sendable {
             return "Installs the vitruvian-speaker plugin in ~/.gemini/config/plugins/vitruvian-speaker (plugin.json, hooks.json, skills/vitruvian-speaker/SKILL.md, and bin/speaker-broadcast, which the skill runs by its full path). Remove deletes that folder only."
         case .opencode:
             return "Writes ~/.config/opencode/plugins/vitruvian-speaker.ts and ~/.config/opencode/skills/vitruvian-speaker (SKILL.md and bin/speaker-broadcast, which the skill runs by its full path), running Vitruvian Speaker when a session goes idle."
+        case .codex:
+            return "Adds one Stop hook to ~/.codex/hooks.json and leaves every other hook as it was. Codex asks you to trust a new hook once: open /hooks in Codex and trust it. Remove takes out only this hook."
         }
     }
 
@@ -85,13 +92,13 @@ public enum CodingAgent: String, CaseIterable, Sendable {
     public var putsPluginBinOnPATH: Bool {
         switch self {
         case .claudeCode: return true
-        case .antigravity, .opencode: return false
+        case .antigravity, .opencode, .codex: return false
         }
     }
 
     public var hookKind: String {
         switch self {
-        case .claudeCode: return "hook"
+        case .claudeCode, .codex: return "hook"
         case .antigravity, .opencode: return "plugin"
         }
     }
@@ -106,6 +113,7 @@ public enum CodingAgent: String, CaseIterable, Sendable {
         case .claudeCode: return "~/.claude/CLAUDE.md"
         case .antigravity: return "~/.gemini/AGENTS.md"
         case .opencode: return "~/.config/opencode/AGENTS.md"
+        case .codex: return "~/.codex/AGENTS.md"
         }
     }
 
@@ -131,6 +139,7 @@ public enum CodingAgent: String, CaseIterable, Sendable {
         case .claudeCode: return home.appendingPathComponent(".claude/settings.json")
         case .antigravity: return home.appendingPathComponent(".gemini/config/plugins/\(AgentPlugins.name)")
         case .opencode: return home.appendingPathComponent(".config/opencode/plugins/\(AgentPlugins.name).ts")
+        case .codex: return CodexHooksFile.hooksURL(home: home)
         }
     }
 
@@ -142,6 +151,7 @@ public enum CodingAgent: String, CaseIterable, Sendable {
         case .claudeCode: return [home.appendingPathComponent(".claude")]
         case .antigravity: return [home.appendingPathComponent(".gemini/antigravity-cli"), home.appendingPathComponent(".gemini/antigravity"), home.appendingPathComponent(".gemini/config")]
         case .opencode: return [home.appendingPathComponent(".config/opencode"), home.appendingPathComponent(".local/share/opencode")]
+        case .codex: return [CodexHooksFile.codexHome(home: home)]
         }
     }
 
@@ -157,6 +167,10 @@ public enum CodingAgent: String, CaseIterable, Sendable {
             return [home.appendingPathComponent(".claude/skills/google-home/hooks/hooks.json")]
         case .antigravity, .opencode:
             return []
+        case .codex:
+            // The older `notify` setting, in config.toml: when it also runs
+            // Speaker, each reply is announced twice (`CodexHooksFile.notifyRunsSpeaker`).
+            return [CodexHooksFile.configURL(home: home)]
         }
     }
 
@@ -165,6 +179,7 @@ public enum CodingAgent: String, CaseIterable, Sendable {
         case .claudeCode: return [home.appendingPathComponent(".claude/CLAUDE.md"), home.appendingPathComponent("CLAUDE.md")]
         case .antigravity: return [home.appendingPathComponent(".gemini/AGENTS.md"), home.appendingPathComponent(".gemini/GEMINI.md")]
         case .opencode: return [home.appendingPathComponent(".config/opencode/AGENTS.md")]
+        case .codex: return [CodexHooksFile.codexHome(home: home).appendingPathComponent("AGENTS.md")]
         }
     }
 
@@ -187,7 +202,7 @@ public struct AgentIntegration {
 
     /// Markers every hook entry we write carries, so ours can be found and
     /// replaced without touching hooks the user added themselves.
-    static let markers = [ClaudeStopHook.argument, "--antigravity-hook", "--opencode-hook"]
+    static let markers = [ClaudeStopHook.argument, "--antigravity-hook", "--opencode-hook", CodexHook.argument]
     /// The hook the 1.x releases pointed at; treated as ours for cleanup.
     static let legacyHookMarker = "stop_broadcast.py"
 
@@ -294,9 +309,10 @@ public struct AgentIntegration {
 
     private func legacyPluginURL(for agent: CodingAgent) -> URL? {
         switch agent {
-        case .claudeCode: return nil
+        case .claudeCode, .codex: return nil
         case .antigravity: return home.appendingPathComponent(Self.legacyAntigravityPluginRelativePath)
         case .opencode: return home.appendingPathComponent(Self.legacyOpenCodePluginRelativePath)
+        case .codex: return nil
         }
     }
 
@@ -311,7 +327,7 @@ public struct AgentIntegration {
     /// True when HomeSpeaker's plugin for `agent` is still there.
     func hasLegacyPlugin(for agent: CodingAgent) -> Bool {
         switch agent {
-        case .claudeCode:
+        case .claudeCode, .codex:
             return false
         case .antigravity:
             return Self.isLegacyHomeSpeakerAntigravityPlugin(home.appendingPathComponent(Self.legacyAntigravityPluginRelativePath))
@@ -699,6 +715,8 @@ public struct AgentIntegration {
             (try? String(contentsOf: url, encoding: .utf8)).map(Self.mentionsBroadcastInstruction) ?? false
         }
         let rival = agent.rivalHookFiles(home: home).first { url in
+            // Codex's rival is a setting inside config.toml, not a file of its own.
+            if agent == .codex { return CodexHooksFile.notifyRunsSpeaker(configAt: url) }
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
             return text.contains("stop_broadcast") || text.contains("speaker-broadcast")
         }
@@ -867,6 +885,14 @@ public struct AgentIntegration {
             }
             trashLegacyPlugin(for: .opencode)
             stripBroadcastInstructions(for: .opencode)
+        case .codex:
+            // Our hook joins the others in the file; every other hook stays.
+            do {
+                try CodexHooksFile.install(command: hookCommand(for: agent), at: agent.settingsURL(home: home))
+            } catch is CodexHooksFile.EditError {
+                throw IntegrationError.corruptSettingsFile(agent.settingsURL(home: home).path)
+            }
+            stripBroadcastInstructions(for: .codex)
         }
     }
 
@@ -918,6 +944,13 @@ public struct AgentIntegration {
             if fileManager.fileExists(atPath: skillFolder.path) {
                 try? fileManager.removeItem(at: skillFolder)
             }
+        case .codex:
+            // Only our entry goes; the file and every other hook in it stay.
+            do {
+                try CodexHooksFile.remove(at: agent.settingsURL(home: home))
+            } catch is CodexHooksFile.EditError {
+                throw IntegrationError.corruptSettingsFile(agent.settingsURL(home: home).path)
+            }
         }
     }
 
@@ -941,6 +974,8 @@ public struct AgentIntegration {
         case .opencode:
             return (try? String(contentsOf: agent.settingsURL(home: home), encoding: .utf8))
                 .flatMap(AgentPlugins.openCodeCommand(inPlugin:))
+        case .codex:
+            return CodexHooksFile.installedCommand(at: agent.settingsURL(home: home))
         }
     }
 
@@ -975,6 +1010,8 @@ public struct AgentIntegration {
             // HomeSpeaker's leftover plugin shows as an update, so installing removes it.
             return pluginMatches && !legacyPluginNeedsRemoving(for: .opencode)
                 && AgentPlugins.openCodeSkillFiles(program: executablePath, home: home).allSatisfy { isCurrent($0, in: home) }
+        case .codex:
+            return CodexHooksFile.isCurrent(command: hookCommand(for: .codex), at: agent.settingsURL(home: home))
         }
     }
 
@@ -1086,6 +1123,12 @@ public struct AgentIntegration {
     /// spoken twice. Reversible: the original is left beside it.
     public func disableRivalHook(for agent: CodingAgent) throws {
         guard let url = status(of: agent).rivalHook else { return }
+        if agent == .codex {
+            // The rival is one setting in the person's config.toml: comment
+            // it out in place, never rename the file.
+            try CodexHooksFile.disableNotify(at: url)
+            return
+        }
         let disabled = url.deletingLastPathComponent()
             .appendingPathComponent(url.lastPathComponent + ".disabled-by-vitruvian-speaker")
         try? fileManager.removeItem(at: disabled)

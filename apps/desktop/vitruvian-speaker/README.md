@@ -9,7 +9,7 @@ Formerly **HomeSpeaker**. Releases up to 1.41.0 are tagged `home-speaker-v*`; la
 A macOS menu bar app (and Vitruvian extension) that reads things aloud across
 your **Google Home speakers and Nest displays**, **this Mac**, and **your
 paired Android phone**: a spoken summary of each coding agent reply (Claude
-Code, Antigravity, OpenCode), new Slack, Google Chat or Beeper messages, or
+Code, Antigravity, OpenCode, Codex), new Slack, Google Chat or Beeper messages, or
 anything you type into the Quick Announcement box.
 
 It lives in the menu bar (no Dock icon), talks straight to Google's hosted
@@ -91,7 +91,7 @@ flowchart TD
     VoiceGroup -. "Gemini TTS" .-> GeminiControls["• Gemini Voice Dropdown (Prebuilt + Custom Voices)\n• API Key Status ('Saved · Replace…')"]
     VoiceGroup -. "Apple" .-> AppleControls["• Mac System Voice Dropdown"]
 
-    Sources --> Agents["Coding Agents (Claude, Antigravity, OpenCode)"]
+    Sources --> Agents["Coding Agents (Claude, Antigravity, OpenCode, Codex)"]
     Sources --> Chats["Chat Apps (Slack, Google Chat, Beeper)"]
 
     Agents -. "Any Agent ON" .-> AgentStyle["• Speech Length Dropdown\n• Style Dropdown (Verbatim / Plain / Briefing / Casual / Custom)"]
@@ -147,7 +147,7 @@ You need all three of these. The app cannot work without them.
 
 Optional, only for the features you turn on:
 
-- **Claude Code, Antigravity or OpenCode** — for spoken summaries of each reply.
+- **Claude Code, Antigravity, OpenCode or Codex** — for spoken summaries of each reply.
 - **A Slack user token** with the `search:read` scope — for Slack announcements.
 - **Google Chat access** — for Google Chat announcements. Either a second Google sign-in from the app (Google refuses to grant Home and Chat in one consent, so they are separate logins), or the `gws` CLI already installed and signed in.
 - **Beeper Desktop**, running on the same Mac with its Desktop API on — for WhatsApp, Signal, Telegram, Google Messages and the other chats Beeper bridges. Make an access token in Beeper Desktop under *Settings → Integrations*, with **+** next to *Approved connections*.
@@ -252,10 +252,10 @@ is resumed; a video you restart by hand in the meantime is left alone.
 With several agent sessions running, every announcement sounds the same. *Settings → AI Agents → Say who it's from* can start each agent's announcement with where it came from:
 
 - **Off** (the default): spoken as before.
-- **App name**: "Claude: the build passed." (also "Antigravity:", "OpenCode:").
+- **App name**: "Claude: the build passed." (also "Antigravity:", "OpenCode:", "Codex:").
 - **App and session name**: the same, plus the session when another session of the same app has spoken in the last 30 minutes: "Claude, Courier: the build passed." With one session running, you hear just "Claude:".
 
-The session name is at most three words. For Claude Code it comes from the session's title, with the project prefix dropped ("vitruvian-core: Courier" is "Courier"), else its folder. For Antigravity and OpenCode it is the folder the agent works in. Only agents' announcements get a label: chat messages, Quick Announce and your own `VitruvianSpeaker --say` never do. Recent Broadcasts lists the message without the label.
+The session name is at most three words. For Claude Code it comes from the session's title, with the project prefix dropped ("vitruvian-core: Courier" is "Courier"), else its folder. For Antigravity, OpenCode and Codex it is the folder the agent works in. Only agents' announcements get a label: chat messages, Quick Announce and your own `VitruvianSpeaker --say` never do. Recent Broadcasts lists the message without the label.
 
 ## Speaking on this Mac
 
@@ -417,10 +417,11 @@ Google.
 
 - **Speaker switching** — one click in the menu bar; *Whole Home* broadcasts everywhere.
 - **Master switch, snooze & quiet hours** — automated announcements are held during quiet hours; snooze pauses automated announcements using a configurable default (`snooze_default_minutes`, 1–240 min; presets 15, 30, 60, 120 or custom) and can either drop them or queue them (`snooze_queue`) to speak in order once snooze ends (with `"While you were snoozed:"`, cap 50 items, 12-hour expiry). Things you type yourself or send with `--force` still play.
-- **Coding agents (Claude Code, Antigravity, OpenCode)** — each agent has its own switch under *Broadcasting* and receives a single generated plugin maintained automatically on start-up by the active door (updated in place when files change, and removed when its integration is turned off or *Remove* is clicked). All three plugins share the same generated `vitruvian-speaker` skill (`SKILL.md`, whose command reference stays in sync with `speaker-broadcast --help`), the end-of-turn hook (`VitruvianSpeaker --<agent>-hook`), and their own copy of `speaker-broadcast` (a `bin/speaker-broadcast` shim that runs `--broadcast-cli`). Only Claude Code puts a plugin's `bin/` on its PATH, so only its skill says the bare `speaker-broadcast`; the Antigravity and OpenCode skills name their copy by its absolute path, which works whatever your PATH is (a test fails if a skill names a command its agent cannot reach):
+- **Coding agents (Claude Code, Antigravity, OpenCode, Codex)** — each agent has its own switch under *Broadcasting* and receives a single generated plugin maintained automatically on start-up by the active door (updated in place when files change, and removed when its integration is turned off or *Remove* is clicked). All three plugins share the same generated `vitruvian-speaker` skill (`SKILL.md`, whose command reference stays in sync with `speaker-broadcast --help`), the end-of-turn hook (`VitruvianSpeaker --<agent>-hook`), and their own copy of `speaker-broadcast` (a `bin/speaker-broadcast` shim that runs `--broadcast-cli`). Only Claude Code puts a plugin's `bin/` on its PATH, so only its skill says the bare `speaker-broadcast`; the Antigravity and OpenCode skills name their copy by its absolute path, which works whatever your PATH is (a test fails if a skill names a command its agent cannot reach):
   - **Claude Code**: generates a local directory marketplace in Speaker's data folder (`claude-marketplace/`, containing `.claude-plugin/marketplace.json` and `plugins/vitruvian-speaker/` with `.claude-plugin/plugin.json`, `hooks/hooks.json`, `skills/vitruvian-speaker/SKILL.md`, and an executable `bin/speaker-broadcast` shim that runs `--broadcast-cli`), registered as `vitruvian-speaker@vitruvian-speaker`. Installing the plugin removes Speaker's old `Stop` hook from `~/.claude/settings.json` so replies are never spoken twice; if the `claude` CLI is unavailable, Speaker falls back to `~/.claude/settings.json` and notes this in Settings.
   - **Antigravity**: writes `~/.gemini/config/plugins/vitruvian-speaker/` (`plugin.json`, `hooks.json`, `skills/vitruvian-speaker/SKILL.md`, and `bin/speaker-broadcast`).
   - **OpenCode**: writes `~/.config/opencode/plugins/vitruvian-speaker.ts` (`session.idle` hook) and `~/.config/opencode/skills/vitruvian-speaker/` (`SKILL.md` and `bin/speaker-broadcast`).
+  - **Codex** (0.173 and later): adds one `Stop` hook to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), beside any hooks other tools keep there, which stay exactly as they were; a symlinked file is written through, and the file's own indent is kept. Codex asks you to trust a new or changed hook once (open `/hooks` in Codex, or start it with `--dangerously-bypass-hook-trust` for a trusted run); until then it skips the hook. Codex gets no skill or `speaker-broadcast` copy. It speaks only turns started in the terminal UI or an editor: `codex exec`, subagents, scheduled automations and Codex run as a server stay silent. Settings warns when the older `notify` setting in `~/.codex/config.toml` also runs Speaker (every reply would be spoken twice) and can comment that one setting out. Remove takes out only Speaker's entry.
   Every hook skips a turn that already announced itself (`speaker-broadcast` or `VitruvianSpeaker --say`), and the same words are never spoken twice within 10 seconds.
   **Quiet sessions:** an automation that starts an agent session on its own (an orchestrator, a script, a scheduled job) can set `VITRUVIAN_SPEAKER_QUIET=1` in that session's environment, and no hook reads its replies aloud. It silences only the automatic read-aloud: `speaker-broadcast "..."` from that session still plays, so automations that announce on purpose keep working. Claude Code sessions driven by a program (`claude -p` and every Agent SDK entrypoint, `sdk-*`) are never read aloud either.
 - **Slack / Google Chat** — off by default. Turn on under *Settings → Chats*; polling runs inside the app. Google Chat can be read through the app's own Google login (a separate "Grant" from Home — Google will not combine the two) or, if you already have it, the `gws` command-line tool; *Automatic* picks whichever is ready.

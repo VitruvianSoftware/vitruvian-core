@@ -166,7 +166,7 @@ final class PagesTests: XCTestCase {
         let page = Pages.island(status)
         XCTAssertEqual(ids(page), ["say", "sayClipboard", "broadcasting", "speechLength", "announcementStyle", "quiet", "quietStart", "quietEnd",
                                      "snooze", "snoozePreset", "speakers", "volume", "mute", "output.home", "output.local", "output.phone",
-                                     "claudeCodeEnabled", "antigravityEnabled", "opencodeEnabled", "slackEnabled", "googleChatEnabled", "beeperEnabled",
+                                     "claudeCodeEnabled", "antigravityEnabled", "opencodeEnabled", "codexEnabled", "slackEnabled", "googleChatEnabled", "beeperEnabled",
                                      "courierEnabled"])
         XCTAssertFalse(texts(page).contains("Vitruvian Speaker"), "the island's header names it already")
         XCTAssertTrue(texts(page).contains("Quiet hours until 07:00: what you type still plays"))
@@ -192,7 +192,7 @@ final class PagesTests: XCTestCase {
         status.config.defaultTarget = ""
         XCTAssertEqual(ids(Pages.island(status)), ["say", "sayClipboard", "broadcasting", "speechLength", "announcementStyle", "quiet", "quietStart", "quietEnd",
                                                  "snooze", "snoozePreset", "speakers", "output.home", "output.local", "output.phone",
-                                                 "claudeCodeEnabled", "antigravityEnabled", "opencodeEnabled", "slackEnabled", "googleChatEnabled", "beeperEnabled",
+                                                 "claudeCodeEnabled", "antigravityEnabled", "opencodeEnabled", "codexEnabled", "slackEnabled", "googleChatEnabled", "beeperEnabled",
                                                  "courierEnabled"],
                        "no speaker, no volume controls")
         XCTAssertTrue(texts(Pages.island(status)).contains("No speaker picked yet"))
@@ -208,7 +208,7 @@ final class PagesTests: XCTestCase {
         let page = Pages.island(status)
         XCTAssertEqual(ids(page), ["say", "sayClipboard", "broadcasting", "speechLength", "announcementStyle", "quiet", "quietStart", "quietEnd",
                                      "snooze", "snoozePreset", "speakers", "volume", "mute", "output.home", "output.local", "output.phone",
-                                     "claudeCodeEnabled", "antigravityEnabled", "opencodeEnabled", "slackEnabled", "googleChatEnabled", "beeperEnabled",
+                                     "claudeCodeEnabled", "antigravityEnabled", "opencodeEnabled", "codexEnabled", "slackEnabled", "googleChatEnabled", "beeperEnabled",
                                      "courierEnabled"])
         guard case .choice(let speaker)? = page.blocks.first(where: { $0.id == "speakers" })?.content else { return XCTFail("no menu") }
         XCTAssertEqual(speaker.title?.text(for: "en"), "Speaker")

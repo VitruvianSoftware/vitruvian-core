@@ -136,6 +136,7 @@ extension CodingAgent {
         case .claudeCode: return "claude-code"
         case .antigravity: return "antigravity"
         case .opencode: return "opencode"
+        case .codex: return "codex"
         }
     }
 }

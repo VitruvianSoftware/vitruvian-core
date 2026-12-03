@@ -792,7 +792,7 @@ final class IslandTests: XCTestCase {
         let page = Pages.island(status)
         let order = ids(page)
         let sources = [Pages.Block.claudeCodeEnabled, Pages.Block.antigravityEnabled, Pages.Block.opencodeEnabled,
-                       Pages.Block.slackEnabled, Pages.Block.googleChatEnabled, Pages.Block.beeperEnabled]
+                       Pages.Block.codexEnabled, Pages.Block.slackEnabled, Pages.Block.googleChatEnabled, Pages.Block.beeperEnabled]
         XCTAssertEqual(order.filter(sources.contains), sources, "agents first, then the chat apps, in that order")
         guard let broadcasting = order.firstIndex(of: Pages.Block.broadcasting),
               let quiet = order.firstIndex(of: Pages.Block.quiet),
@@ -802,6 +802,7 @@ final class IslandTests: XCTestCase {
         XCTAssertEqual(toggle(page, Pages.Block.claudeCodeEnabled)?.title.text(for: "en"), "Claude Code")
         XCTAssertEqual(toggle(page, Pages.Block.antigravityEnabled)?.title.text(for: "en"), "Antigravity")
         XCTAssertEqual(toggle(page, Pages.Block.opencodeEnabled)?.title.text(for: "en"), "OpenCode")
+        XCTAssertEqual(toggle(page, Pages.Block.codexEnabled)?.title.text(for: "en"), "Codex")
         XCTAssertEqual(toggle(page, Pages.Block.slackEnabled)?.title.text(for: "en"), "Slack")
         XCTAssertEqual(toggle(page, Pages.Block.googleChatEnabled)?.title.text(for: "en"), "Google Chat")
         XCTAssertEqual(toggle(page, Pages.Block.beeperEnabled)?.title.text(for: "en"), "Beeper")
@@ -811,6 +812,7 @@ final class IslandTests: XCTestCase {
         XCTAssertEqual(toggle(page, Pages.Block.claudeCodeEnabled)?.value, true)
         XCTAssertEqual(toggle(page, Pages.Block.antigravityEnabled)?.value, true)
         XCTAssertEqual(toggle(page, Pages.Block.opencodeEnabled)?.value, true)
+        XCTAssertEqual(toggle(page, Pages.Block.codexEnabled)?.value, true)
         XCTAssertEqual(toggle(page, Pages.Block.slackEnabled)?.value, false)
         XCTAssertEqual(toggle(page, Pages.Block.googleChatEnabled)?.value, false)
         XCTAssertEqual(toggle(page, Pages.Block.beeperEnabled)?.value, false)
@@ -818,10 +820,12 @@ final class IslandTests: XCTestCase {
 
         status.config.setAnnounces(.antigravity, false)
         status.config.setAnnounces(.opencode, false)
+        status.config.setAnnounces(.codex, false)
         status.config.effectiveChatMonitor.googleChatEnabled = true
         let changed = Pages.island(status)
         XCTAssertEqual(toggle(changed, Pages.Block.antigravityEnabled)?.value, false)
         XCTAssertEqual(toggle(changed, Pages.Block.opencodeEnabled)?.value, false)
+        XCTAssertEqual(toggle(changed, Pages.Block.codexEnabled)?.value, false)
         XCTAssertEqual(toggle(changed, Pages.Block.googleChatEnabled)?.value, true)
 
         // Broadcasting off: the switch is the island, and the sources wait,

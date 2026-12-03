@@ -399,6 +399,7 @@ public enum SettingsActions {
         case .announceClaudeCode: return .bool(config.announces(.claudeCode))
         case .announceAntigravity: return .bool(config.announces(.antigravity))
         case .announceOpenCode: return .bool(config.announces(.opencode))
+        case .announceCodex: return .bool(config.announces(.codex))
         case .announceSource: return .string(config.effectiveAnnounceSource.rawValue)
         case .slackEnabled: return .bool(config.effectiveChatMonitor.slackEnabled)
         case .googleChatEnabled: return .bool(config.effectiveChatMonitor.googleChatEnabled)
@@ -462,6 +463,8 @@ public enum SettingsActions {
             config.announceAntigravity = flag
         case .announceOpenCode:
             config.announceOpenCode = flag
+        case .announceCodex:
+            config.announceCodex = flag
         case .slackEnabled:
             config.effectiveChatMonitor.slackEnabled = flag
         case .googleChatEnabled:
@@ -1268,7 +1271,7 @@ public enum SettingsActions {
     }
 
     /// Resolves the wire agent name (`"claude_code"`, `"antigravity"`,
-    /// `"opencode"`) to `CodingAgent`.
+    /// `"opencode"`, `"codex"`) to `CodingAgent`.
     public static func codingAgent(for wireName: String) -> CodingAgent? {
         switch wireName {
         case "claude_code":
@@ -1277,6 +1280,8 @@ public enum SettingsActions {
             return .antigravity
         case "opencode":
             return .opencode
+        case "codex":
+            return .codex
         default:
             return nil
         }
@@ -1291,6 +1296,8 @@ public enum SettingsActions {
             return "antigravity"
         case .opencode:
             return "opencode"
+        case .codex:
+            return "codex"
         }
     }
 

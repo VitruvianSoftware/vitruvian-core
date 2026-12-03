@@ -229,7 +229,7 @@ usage: VitruvianSpeaker [flag]
   --say <text> --no-history
                        the same, without adding it to the history (a replay)
   --source <name> --say <text>
-                       the same, for claude-code, antigravity or opencode:
+                       the same, for claude-code, antigravity, opencode or codex:
                        spoken only while that agent's switch is on (default:
                        the agent whose shell runs it, else a person)
   --volume             the default speaker's volume, as JSON
@@ -260,6 +260,7 @@ usage: VitruvianSpeaker [flag]
   --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
   --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
   --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin
+  --codex-hook         Codex Stop hook; reads hook JSON on stdin
   --version            print the version
   --help               print this
 """
@@ -518,6 +519,7 @@ private func outcome(of arguments: [String]) throws -> CLIOutput {
             (["--claude-stop-hook"], .stopHook(.claudeCode)),
             (["--antigravity-hook"], .stopHook(.antigravity)),
             (["--opencode-hook"], .stopHook(.opencode)),
+            (["--codex-hook"], .stopHook(.codex)),
             (["--sign-out"], .app(.success(.signOut(chatOnly: false)))),
             (["--login-item", "enable"], .app(.success(.loginItem(.enable)))),
             (["--test-media-pause"], .app(.success(.testMediaPause))),
@@ -804,6 +806,7 @@ private let unreadableSettings = "{ not json"
             (["--claude-stop-hook"], 8, CLIOutput(stdout: ["{}"])),
             (["--antigravity-hook"], 8, CLIOutput(stdout: ["{}"])),
             (["--opencode-hook"], 8, CLIOutput(stdout: ["{}"])),
+            (["--codex-hook"], 8, CLIOutput(stdout: ["{}"])),
             (["--volume"], 40, volumeTimedOut),
             (["--set-volume", "5"], 40, volumeTimedOut),
             (["--mute"], 40, volumeTimedOut),
@@ -894,7 +897,7 @@ private let unreadableSettings = "{ not json"
 
     @Test func aConfigWithoutTheKeysSpeaksForAllAgents() throws {
         let old = try JSONDecoder().decode(SpeakerConfig.self, from: Data(#"{"enabled": true, "default_target": "", "structure_id": "", "targets": {}}"#.utf8))
-        #expect(old.announces(.claudeCode) && old.announces(.antigravity) && old.announces(.opencode), "as before the switches existed")
+        #expect(old.announces(.claudeCode) && old.announces(.antigravity) && old.announces(.opencode) && old.announces(.codex), "as before the switches existed")
         var config = old
         config.setAnnounces(.antigravity, false)
         config.setAnnounces(.opencode, false)

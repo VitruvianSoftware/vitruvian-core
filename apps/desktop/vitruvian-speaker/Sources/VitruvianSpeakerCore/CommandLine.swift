@@ -38,7 +38,7 @@ public enum VitruvianSpeakerCommandLine {
         /// [--session-name <name>]]`: an end-of-turn hook's detached
         /// announcement, for the agent and session it ran for.
         case announce(String, CodingAgent, SessionOrigin? = nil)
-        /// `--claude-stop-hook`, `--antigravity-hook` or `--opencode-hook`,
+        /// `--claude-stop-hook`, `--antigravity-hook`, `--opencode-hook` or `--codex-hook`,
         /// with the hook's JSON on standard input.
         case stopHook(CodingAgent)
         /// `--sign-out`, `--discover`, `--login-item`, `--test-media-pause`.
@@ -349,7 +349,7 @@ public enum VitruvianSpeakerCommandLine {
     @MainActor
     public static func action(
         for arguments: [String], engine: VitruvianSpeakerEngine, parts: Parts,
-        standardInput: () -> Data = { FileHandle.standardInput.readDataToEndOfFile() },
+        standardInput: () -> Data = { BoundedStandardInput.read() },
         environment: [String: String] = [:]
     ) -> Action {
         guard let command = parse(arguments) else {
@@ -820,7 +820,7 @@ public enum VitruvianSpeakerCommandLine {
     }
 
     /// Any agent's end-of-turn hook (`--claude-stop-hook`,
-    /// `--antigravity-hook`, `--opencode-hook`): speaks the turn's last
+    /// `--antigravity-hook`, `--opencode-hook`, `--codex-hook`): speaks the turn's last
     /// reply as that agent's reader decides, and always answers `{}`.
     /// `launchDetached` defaults to `--announce` for `agent`. When `log` is
     /// given, every run adds one line to it saying what it decided and why.
@@ -856,6 +856,10 @@ public enum VitruvianSpeakerCommandLine {
                     speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
             case .opencode:
                 decision = await OpenCodeHook.run(
+                    input: input, config: config, history: history, lockDirectory: lockDirectory,
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+            case .codex:
+                decision = await CodexHook.run(
                     input: input, config: config, history: history, lockDirectory: lockDirectory,
                     speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
             }
@@ -984,7 +988,7 @@ public enum VitruvianSpeakerCommandLine {
           --say <text> --no-history
                                the same, without adding it to the history (a replay)
           --source <name> --say <text>
-                               the same, for claude-code, antigravity or opencode:
+                               the same, for claude-code, antigravity, opencode or codex:
                                spoken only while that agent's switch is on (default:
                                the agent whose shell runs it, else a person)
           --volume             the default speaker's volume, as JSON
@@ -1000,6 +1004,7 @@ public enum VitruvianSpeakerCommandLine {
           --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
           --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
           --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin
+          --codex-hook         Codex Stop hook; reads hook JSON on stdin
           --version            print the version
           --help               print this
         """])

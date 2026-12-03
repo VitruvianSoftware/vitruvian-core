@@ -309,7 +309,7 @@ import Testing
     /// Claude Code adds a plugin's `bin/` to its Bash tool's PATH;
     /// Antigravity and OpenCode run commands with the user's own PATH.
     private static let agentsPutPluginBinOnPATH: [CodingAgent: Bool] = [
-        .claudeCode: true, .antigravity: false, .opencode: false,
+        .claudeCode: true, .antigravity: false, .opencode: false, .codex: false,
     ]
 
     /// What an agent's shell has on PATH with none of the user's additions:

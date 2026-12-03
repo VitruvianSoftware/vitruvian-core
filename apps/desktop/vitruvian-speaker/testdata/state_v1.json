@@ -136,6 +136,17 @@
       "speaks_twice_warning": null,
       "stale_command": null
     },
+    "codex": {
+      "agent": "codex",
+      "configured_by_instruction": false,
+      "display_name": "Codex",
+      "hook_program": null,
+      "hook_state": "not_installed",
+      "is_installed": false,
+      "speaks_twice": false,
+      "speaks_twice_warning": null,
+      "stale_command": null
+    },
     "opencode": {
       "agent": "opencode",
       "configured_by_instruction": false,
@@ -1023,6 +1034,13 @@
       "label": "Announce OpenCode replies",
       "shown": true,
       "value": false
+    },
+    {
+      "key": "announce_codex",
+      "kind": "toggle",
+      "label": "Announce Codex replies",
+      "shown": true,
+      "value": true
     },
     {
       "choices": [

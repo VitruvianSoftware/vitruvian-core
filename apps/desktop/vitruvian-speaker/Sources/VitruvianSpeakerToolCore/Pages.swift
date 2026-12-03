@@ -395,6 +395,7 @@ public enum Pages {
         public static let claudeCodeEnabled = "claudeCodeEnabled"
         public static let antigravityEnabled = "antigravityEnabled"
         public static let opencodeEnabled = "opencodeEnabled"
+        public static let codexEnabled = "codexEnabled"
         public static let chatSource = "chatSource"
         public static let grantChat = "grantChat"
         public static let disconnectChat = "disconnectChat"
@@ -526,6 +527,7 @@ public enum Pages {
             case .claudeCode: return claudeCodeEnabled
             case .antigravity: return antigravityEnabled
             case .opencode: return opencodeEnabled
+            case .codex: return codexEnabled
             }
         }
 

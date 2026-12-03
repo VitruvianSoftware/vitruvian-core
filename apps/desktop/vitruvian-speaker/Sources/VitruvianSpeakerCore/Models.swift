@@ -342,6 +342,7 @@ public struct SpeakerConfig: Codable, Equatable {
     public var announceClaudeCode: Bool?
     public var announceAntigravity: Bool?
     public var announceOpenCode: Bool?
+    public var announceCodex: Bool?
     /// Say which app (and session) an agent's announcement came from:
     /// `AnnounceSourceLabel`, read through `effectiveAnnounceSource`.
     public var announceSource: AnnounceSourceLabel?
@@ -394,6 +395,7 @@ public struct SpeakerConfig: Codable, Equatable {
         case announceClaudeCode = "announce_claude_code"
         case announceAntigravity = "announce_antigravity"
         case announceOpenCode = "announce_opencode"
+        case announceCodex = "announce_codex"
         case announcementStyle = "announcement_style"
         case customStylePrompt = "custom_style_prompt"
         case styleModel = "style_model"
@@ -491,6 +493,7 @@ public struct SpeakerConfig: Codable, Equatable {
         self.announceClaudeCode = try container.decodeIfPresent(Bool.self, forKey: .announceClaudeCode)
         self.announceAntigravity = try container.decodeIfPresent(Bool.self, forKey: .announceAntigravity)
         self.announceOpenCode = try container.decodeIfPresent(Bool.self, forKey: .announceOpenCode)
+        self.announceCodex = try container.decodeIfPresent(Bool.self, forKey: .announceCodex)
         self.announcementStyle = try container.decodeIfPresent(AnnouncementStyle.self, forKey: .announcementStyle)
         self.customStylePrompt = try container.decodeIfPresent(String.self, forKey: .customStylePrompt)
         self.styleModel = try container.decodeIfPresent(StyleModel.self, forKey: .styleModel)
@@ -535,6 +538,7 @@ public struct SpeakerConfig: Codable, Equatable {
         try container.encodeIfPresent(announceClaudeCode, forKey: .announceClaudeCode)
         try container.encodeIfPresent(announceAntigravity, forKey: .announceAntigravity)
         try container.encodeIfPresent(announceOpenCode, forKey: .announceOpenCode)
+        try container.encodeIfPresent(announceCodex, forKey: .announceCodex)
         try container.encodeIfPresent(announcementStyle, forKey: .announcementStyle)
         try container.encodeIfPresent(customStylePrompt, forKey: .customStylePrompt)
         try container.encodeIfPresent(styleModel, forKey: .styleModel)
@@ -856,6 +860,7 @@ public struct SpeakerConfig: Codable, Equatable {
         case .claudeCode: return announceClaudeCode ?? true
         case .antigravity: return announceAntigravity ?? true
         case .opencode: return announceOpenCode ?? true
+        case .codex: return announceCodex ?? true
         }
     }
 
@@ -864,6 +869,7 @@ public struct SpeakerConfig: Codable, Equatable {
         case .claudeCode: announceClaudeCode = isOn
         case .antigravity: announceAntigravity = isOn
         case .opencode: announceOpenCode = isOn
+        case .codex: announceCodex = isOn
         }
     }
 
