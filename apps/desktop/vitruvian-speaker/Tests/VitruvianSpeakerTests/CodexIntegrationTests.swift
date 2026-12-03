@@ -594,6 +594,13 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
             "[features]\nother = true\n  hooks=false\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n",
             "features.hooks = false\n",
             "features = { hooks = false, other = true }\n",
+            // Checked against codex-cli 0.173.0: each of these turns hooks off.
+            "model = \"o4\"\r\n[features]\r\nhooks = false\r\n",
+            "[\"features\"]\nhooks = false\n",
+            "[ 'features' ]\n\"hooks\" = false\n",
+            "\"features\".'hooks' = false\n",
+            "features = { other = \"a,b\", \"hooks\" = false }\n",
+            "[features]\nhooks = false\r\n[projects.\"/x\"]\n",
         ] {
             #expect(CodexHooksFile.hooksSwitchedOff(inConfig: text), "should read as off:\n\(text)")
         }
@@ -608,6 +615,11 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
             "[features]\nplugin_hooks = false\n",
             "[other]\nhooks = false\n",
             "notify = [\"hooks = false\"]\n",
+            "[features]\r\nhooks = true\r\n",
+            "[\"features.x\"]\nhooks = false\n",
+            "features = { other = \"hooks = false\" }\n",
+            "[features]\nhooks = \"false\"\n",
+            "[[skills]]\nfeatures.hooks = false\n",
         ] {
             #expect(!CodexHooksFile.hooksSwitchedOff(inConfig: text), "should read as on:\n\(text)")
         }

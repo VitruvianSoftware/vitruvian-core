@@ -249,30 +249,83 @@ public enum CodexHooksFile {
     /// True when `config.toml` turns Codex's `hooks` feature off, which stops
     /// every hook, ours included. Codex 0.173 has it on unless the file says
     /// `hooks = false` under `[features]`, or `features.hooks = false` /
-    /// `features = { hooks = false }` before any table. A profile's own
-    /// `[profiles.x.features]` applies only with that profile, so it is not read.
+    /// `features = { hooks = false }` before any table. Keys may be quoted
+    /// and lines may end in CRLF; Codex reads all of those as off.
+    ///
+    /// Codex 0.173 no longer accepts a top-level `profile = "x"`: a profile
+    /// is picked per launch (`--profile x`, from `x.config.toml`), which this
+    /// app cannot see, so only the base file is read.
     static func hooksSwitchedOff(configAt url: URL) -> Bool {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
         return hooksSwitchedOff(inConfig: text)
     }
 
     static func hooksSwitchedOff(inConfig text: String) -> Bool {
-        let off = "^(hooks|\"hooks\")\\s*=\\s*false$"
-        var table: String?
+        var table: [String]?
         for raw in text.components(separatedBy: "\n") {
-            let line = withoutComment(raw).trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") {
-                table = line.hasPrefix("[[") ? "" : line.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+            let line = withoutComment(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("[[") {
+                // An array of tables: nothing under it is `features`.
+                table = ["[["]
                 continue
             }
-            if table == "features", line.range(of: off, options: .regularExpression) != nil { return true }
-            guard table == nil else { continue }
-            if line.range(of: "^features\\.(hooks|\"hooks\")\\s*=\\s*false$", options: .regularExpression) != nil { return true }
-            if line.range(of: "^features\\s*=\\s*\\{(.*,)?\\s*(hooks|\"hooks\")\\s*=\\s*false\\s*[,}]", options: .regularExpression) != nil {
-                return true
+            if line.hasPrefix("["), line.hasSuffix("]") {
+                table = keyPath(String(line.dropFirst().dropLast()))
+                continue
+            }
+            guard let (key, value) = keyAndValue(line) else { continue }
+            let path = (table ?? []) + key
+            if path == ["features", "hooks"], value == "false" { return true }
+            if path == ["features"], value.hasPrefix("{"), value.hasSuffix("}") {
+                for pair in splitOutsideQuotes(String(value.dropFirst().dropLast()), on: ",") {
+                    if let (inner, innerValue) = keyAndValue(pair), inner == ["hooks"], innerValue == "false" { return true }
+                }
             }
         }
         return false
+    }
+
+    /// The key path and the raw value of `key = value`, split at the first
+    /// `=` outside quotes. Nil when the line is not a key/value pair.
+    private static func keyAndValue(_ line: String) -> ([String], String)? {
+        let parts = splitOutsideQuotes(line, on: "=", limit: 1)
+        guard parts.count == 2 else { return nil }
+        let key = keyPath(parts[0])
+        guard !key.isEmpty, !key.contains("") else { return nil }
+        return (key, parts[1].trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// `a."b".'c'` as `["a", "b", "c"]`: dotted, each part unquoted.
+    private static func keyPath(_ text: String) -> [String] {
+        splitOutsideQuotes(text, on: ".").map { part in
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            if trimmed.count >= 2, let first = trimmed.first, first == "\"" || first == "'", trimmed.last == first {
+                return String(trimmed.dropFirst().dropLast())
+            }
+            return trimmed
+        }
+    }
+
+    /// `text` split on `separator` wherever it is outside a quoted string,
+    /// at most `limit` times.
+    private static func splitOutsideQuotes(_ text: String, on separator: Character, limit: Int = .max) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        var quote: Character?
+        for character in text {
+            if let open = quote {
+                if character == open { quote = nil }
+            } else if character == "\"" || character == "'" {
+                quote = character
+            } else if character == separator, parts.count < limit {
+                parts.append(current)
+                current = ""
+                continue
+            }
+            current.append(character)
+        }
+        parts.append(current)
+        return parts
     }
 
     /// `line` up to a `#` that is not inside a quoted string.
