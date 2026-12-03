@@ -139,6 +139,11 @@ byte identical to upstream except `.gitignore` (listed below). Left out:
 GPL-3.0 §5(a) requires a notice that the work was modified, with a date. This log
 is that notice. Add an entry for every change to upstream files.
 
+- **2026-12-03**: Fixed Antigravity usage-limit probing, refresh, and staleness so expired readings no longer freeze at `100% left`. Added `agy usage --json` probing as the primary source in `AgentAntigravityReader.swift` (with fail-closed fraction parsing and epoch `1970-01-01` reset normalization). Upstream files changed:
+  - `Sources/VitruvianAtrium/Services/AgentUsage/AgentUsageService.swift`: probe Antigravity asynchronously off `queue`, normalize epoch resets in the CodexBar fallback, and replace `.isEmpty`-gated `setLimits` with `store.updateLimits` so 5-minute CodexBar refreshes update existing readings.
+  - `Sources/VitruvianAtrium/Services/AgentUsage/CodexAccountLimits.swift`: treat Antigravity limits older than `accountStaleness` as stale in `NotchAgentSupport.limitsAreStale`.
+  - `Sources/VitruvianAtrium/UI/Notch/NotchAgentsView.swift`: show the `"Updated … ago"` caption on stale multi-window Antigravity cards.
+  - `Tests/NotchAgentTests.swift` and `Tests/CodexAccountLimitsTests.swift`: cover `agy usage --json` parsing, fail-closed missing fractions, CLI subprocess probing, `updateLimits` replacement, and Antigravity staleness.
 - **2026-11-17**: The optional read-only settings file moves from `~/.config/vitruvian/settings.plist` to `~/.config/vitruvian-atrium/settings.plist` (the Developer build's from `vitruvian-dev/` to `vitruvian-atrium-dev/`), so the folder names this app rather than the whole Vitruvian family. It shipped a week earlier and no migration is kept. Upstream files changed:
   - `Core/SettingsBackupSupport.swift`: `configFileURL` names the folder `vitruvian-atrium` (upstream's is its own brand name). A port that touches this line keeps the fork's name.
   - `main.swift` and `docs/TROUBLESHOOTING.md`: the path in the comment and the dotfiles guide.

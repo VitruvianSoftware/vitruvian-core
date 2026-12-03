@@ -191,13 +191,14 @@ package enum CodexAccountUsageReader {
 
 extension NotchAgentSupport {
     /// A reading old enough to have missed use elsewhere shows quieter: an
-    /// account card's after missed checks, and among the others only
-    /// Claude's, which the Claude app or Claude Code took a while ago. Here
-    /// rather than beside the cards because it needs the Claude app's clock.
+    /// account card's after missed checks, Antigravity's after missed probes,
+    /// and among the others only Claude's, which the Claude app or Claude Code
+    /// took a while ago. Here rather than beside the cards because it needs the
+    /// Claude app's clock.
     package static func limitsAreStale(_ limits: AgentLimits?, provider: AgentProvider, account: Bool, now: Date) -> Bool {
         guard let limits else { return false }
         let age = now.timeIntervalSince(limits.observedAt)
-        if account { return age >= accountStaleness }
+        if account || provider == .antigravity { return age >= accountStaleness }
         return provider == .claude && age >= AgentClaudeAppUsage.freshness
     }
 }

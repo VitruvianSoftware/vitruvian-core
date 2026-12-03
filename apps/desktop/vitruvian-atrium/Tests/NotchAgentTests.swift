@@ -3259,6 +3259,88 @@ enum NotchAgentTests {
                          "Antigravity windows are sorted in canonical display order")
         }
 
+        // 1b. Real `agy usage --json` payload (snake_case, command.data.groups, epoch unused reset, noisy prefix)
+        let agyCliPayload = """
+        warning: telemetry disabled
+        {
+          "status": "SUCCESS",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.9493, "reset_time": "2026-10-18T06:22:45Z"},
+                    {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.9945, "reset_time": "2026-10-12T16:00:04Z"}
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.9457, "reset_time": "2026-10-18T19:32:29Z"},
+                    {"id": "3p-5h", "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """
+        let parsedCli = AgentAntigravityReader.parseQuotaResponse(Data(agyCliPayload.utf8), observed: now)
+        suite.expect(parsedCli?.windows.count == 4, "agy usage --json parses all 4 buckets even with non-JSON prefix")
+        if let cliWindows = parsedCli?.windows, cliWindows.count == 4 {
+            suite.expect(cliWindows[0].name == "Gemini 5-hour"
+                         && abs(cliWindows[0].usedPercent - 0.55) < 0.05
+                         && cliWindows[0].scope == nil
+                         && cliWindows[0].resetsAt != nil
+                         && cliWindows[1].name == "Gemini weekly"
+                         && abs(cliWindows[1].usedPercent - 5.07) < 0.05
+                         && cliWindows[1].scope == nil
+                         && cliWindows[2].name == "Claude/GPT 5-hour"
+                         && cliWindows[2].usedPercent == 0
+                         && cliWindows[2].scope == "Claude/GPT"
+                         && cliWindows[2].resetsAt == nil
+                         && cliWindows[3].name == "Claude/GPT weekly"
+                         && abs(cliWindows[3].usedPercent - 5.43) < 0.05
+                         && cliWindows[3].scope == "Claude/GPT"
+                         && cliWindows[3].resetsAt != nil,
+                         "agy usage --json maps used percentages, scopes, canonical order, and normalizes epoch 1970 reset times to nil")
+        }
+
+        let missingFractionPayload = """
+        {"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","reset_time":"2026-10-12T16:00:04Z"}]}]}}}
+        """
+        suite.expect(AgentAntigravityReader.parseQuotaResponse(Data(missingFractionPayload.utf8), observed: now) == nil,
+                     "buckets missing remaining_fraction fail closed instead of reporting 100% left")
+
+        let agyTempHome = FileManager.default.temporaryDirectory.appendingPathComponent("agy-cli-" + UUID().uuidString)
+        let agyLocalBin = agyTempHome.appendingPathComponent(".local/bin", isDirectory: true)
+        try? FileManager.default.createDirectory(at: agyLocalBin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: agyTempHome) }
+        let agyScript = agyLocalBin.appendingPathComponent("agy")
+        let agyJsonFile = agyTempHome.appendingPathComponent("usage.json")
+        try? Data(agyCliPayload.utf8).write(to: agyJsonFile)
+        let scriptBody = "#!/bin/sh\n[ \"$1\" = usage ] && [ \"$2\" = --json ] || exit 1\ncat \"\(agyJsonFile.path)\"\n"
+        try? Data(scriptBody.utf8).write(to: agyScript)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agyScript.path)
+        let foundAgy = AgentAntigravityReader.findAgyExecutable(home: agyTempHome, searchPath: "")
+        let probedViaCli = AgentAntigravityReader.probeViaCLI(home: agyTempHome, searchPath: "", timeout: 5.0, observed: now)
+        suite.expect(foundAgy?.path == agyScript.path
+                     && probedViaCli?.windows.count == 4
+                     && abs((probedViaCli?.windows[1].usedPercent ?? 0) - 5.07) < 0.05,
+                     "Antigravity reader discovers ~/.local/bin/agy and parses live CLI output")
+
+        let limitStore = AgentUsageStore()
+        let olderReading = AgentLimits(provider: .antigravity, windows: [wG5h], observedAt: now.addingTimeInterval(-600), source: .account)
+        let newerReading = AgentLimits(provider: .antigravity, windows: parsedCli?.windows ?? [], observedAt: now, source: .account)
+        let staleReading = AgentLimits(provider: .antigravity, windows: [], observedAt: now.addingTimeInterval(-1200), source: .account)
+        limitStore.updateLimits(olderReading)
+        limitStore.updateLimits(newerReading)
+        limitStore.updateLimits(staleReading)
+        suite.expect(limitStore.limits[.antigravity] == newerReading,
+                     "AgentUsageStore.updateLimits replaces non-empty Antigravity limits with newer readings and ignores older ones")
+
         // 2. Claude Window Names & Scope
         let wClaudeSession = AgentLimitWindow(id: "claude.fh", kind: .session, minutes: 300, scope: nil, usedPercent: 7.0, resetsAt: now.addingTimeInterval(2 * 3600))
         let wClaudeWeekly = AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: 10080, scope: nil, usedPercent: 50.0, resetsAt: now.addingTimeInterval(60 * 3600))
