@@ -139,6 +139,14 @@ byte identical to upstream except `.gitignore` (listed below). Left out:
 GPL-3.0 §5(a) requires a notice that the work was modified, with a date. This log
 is that notice. Add an entry for every change to upstream files.
 
+- **2026-12-03**: Enabled the `"Receive beta updates"` channel to detect, verify, and install the rolling `vitruvian-atrium-beta-latest` release over git `ls-refs` (zero `api.github.com` calls) by stamping the commit SHA and channel into packaged bundles before signing. Upstream files changed:
+  - `Sources/VitruvianAtrium/Core/AppInfo.swift`: added `releaseCommit` and `releaseChannel` from `Info.plist`, and treated `releaseChannel == "beta"` as `isBeta`.
+  - `Sources/VitruvianAtrium/Core/Update/UpdateServiceSupport.swift`: added `bundleVersion` and `commit` to `ReleaseCandidate` and updated `selectUpdate` to compare rolling beta commits without downgrading newer stable builds.
+  - `Sources/VitruvianAtrium/Services/Update/UpdateService.swift`: passed installed version/commit to `VitruvianAtriumReleases.findNewest`, triggered an immediate check when toggling `includeBetaUpdates`, and passed expected bundle version and commit to the installer.
+  - `Sources/VitruvianAtrium/Services/Update/UpdateInstallerSupport.swift`: verified `VitruvianAtriumReleaseCommit` against `EXPECTED_COMMIT` when present.
+  - `Sources/VitruvianAtrium/UI/Settings/SettingsView.swift`: displayed the 7-character release commit SHA beside the version on beta builds.
+  - `Sources/VitruvianAtrium/Services/AgentUsage/AgentUsageArchive.swift`: included `VitruvianAtriumReleaseCommit` in the archive build stamp so rolling betas invalidate stale usage caches across commits.
+  - `Tests/UpdateFeatureTests.swift`: added rolling beta `selectUpdate` and installer commit-check assertions.
 - **2026-12-03**: Fixed Antigravity usage-limit probing, refresh, and staleness so expired readings no longer freeze at `100% left`. Added `agy usage --json` probing as the primary source in `AgentAntigravityReader.swift` (with fail-closed fraction parsing and epoch `1970-01-01` reset normalization). Upstream files changed:
   - `Sources/VitruvianAtrium/Services/AgentUsage/AgentUsageService.swift`: probe Antigravity asynchronously off `queue`, normalize epoch resets in the CodexBar fallback, and replace `.isEmpty`-gated `setLimits` with `store.updateLimits` so 5-minute CodexBar refreshes update existing readings.
   - `Sources/VitruvianAtrium/Services/AgentUsage/CodexAccountLimits.swift`: treat Antigravity limits older than `accountStaleness` as stale in `NotchAgentSupport.limitsAreStale`.

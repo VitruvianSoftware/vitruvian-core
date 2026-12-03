@@ -30,6 +30,8 @@ package enum VitruvianAtriumReleases {
     package static let owner = "VitruvianSoftware"
     package static let repository = "vitruvian-core"
     package static let tagPrefix = "vitruvian-atrium-v"
+    package static let betaTag = "vitruvian-atrium-beta-latest"
+    package static let betaDiskImageName = "VitruvianAtrium-beta-universal.dmg"
 
     // MARK: - Where
 
@@ -44,10 +46,21 @@ package enum VitruvianAtriumReleases {
         URL(string: "https://github.com/\(owner)/\(repository)/releases/download/\(tag)/\(diskImageName(version: version))")!
     }
 
-    /// The app's changelog as it was at the tag. release-please writes the
-    /// release's notes from the same section.
+    /// The universal disk image of the rolling beta release.
+    package static var betaDiskImageURL: URL {
+        URL(string: "https://github.com/\(owner)/\(repository)/releases/download/\(betaTag)/\(betaDiskImageName)")!
+    }
+
+    /// The app's changelog as it was at the tag or commit. release-please writes
+    /// the release's notes from the same section.
     package static func changelogURL(tag: String) -> URL {
         URL(string: "https://raw.githubusercontent.com/\(owner)/\(repository)/\(tag)/apps/desktop/vitruvian-atrium/CHANGELOG.md")!
+    }
+
+    /// The app's `Info.plist` at a git ref (commit SHA or tag), used to read
+    /// the bundle marketing version shipped by a rolling beta build.
+    package static func infoPlistURL(ref: String) -> URL {
+        URL(string: "https://raw.githubusercontent.com/\(owner)/\(repository)/\(ref)/apps/desktop/vitruvian-atrium/Resources/Info.plist")!
     }
 
     /// The disk image the updater installs: the universal build, signed with
@@ -69,6 +82,17 @@ package enum VitruvianAtriumReleases {
             + pktLine("ref-prefix refs/tags/\(tagPrefix)\n") + Data("0000".utf8)
     }
 
+    /// When `includeBetas` is true, asks git for peeled commit SHAs and includes
+    /// the rolling `vitruvian-atrium-beta-latest` tag alongside `vitruvian-atrium-v*`.
+    package static func tagListRequestBody(includeBetas: Bool) -> Data {
+        guard includeBetas else { return tagListRequestBody }
+        return pktLine("command=ls-refs\n") + Data("0001".utf8)
+            + pktLine("peel\n")
+            + pktLine("ref-prefix refs/tags/\(tagPrefix)\n")
+            + pktLine("ref-prefix refs/tags/\(betaTag)\n")
+            + Data("0000".utf8)
+    }
+
     private static func pktLine(_ text: String) -> Data {
         let payload = Data(text.utf8)
         return Data(String(format: "%04x", payload.count + 4).utf8) + payload
@@ -84,12 +108,31 @@ package enum VitruvianAtriumReleases {
         return request
     }
 
+    package static func tagListRequest(includeBetas: Bool) -> URLRequest {
+        guard includeBetas else { return tagListRequest() }
+        var req = tagListRequest()
+        req.httpBody = tagListRequestBody(includeBetas: true)
+        return req
+    }
+
     /// HEAD, so nothing is downloaded: the status says whether the image is
     /// there, and Content-Length its size.
     package static func diskImageRequest(tag: String, version: String) -> URLRequest {
         var request = request(diskImageURL(tag: tag, version: version))
         request.httpMethod = "HEAD"
         return request
+    }
+
+    package static func betaDiskImageRequest() -> URLRequest {
+        var req = request(betaDiskImageURL)
+        req.httpMethod = "HEAD"
+        return req
+    }
+
+    package static func infoPlistRequest(ref: String) -> URLRequest {
+        var req = request(infoPlistURL(ref: ref))
+        req.cachePolicy = .useProtocolCachePolicy
+        return req
     }
 
     package static func changelogRequest(tag: String) -> URLRequest {
@@ -110,18 +153,28 @@ package enum VitruvianAtriumReleases {
 
     // MARK: - Reading the replies
 
-    /// The tag names in an `ls-refs` reply, in the order git sent them. Nil
-    /// for a reply that is not one: an error line, a malformed length, or a
-    /// reply cut short before its closing `0000`.
-    package static func tags(fromRefList data: Data) -> [String]? {
+    /// A tag name and its target commit SHA from git's `ls-refs` reply.
+    package struct TagRef: Sendable, Equatable {
+        package let tag: String
+        package let sha: String
+
+        package init(tag: String, sha: String) {
+            self.tag = tag
+            self.sha = sha
+        }
+    }
+
+    /// The tag names and commit SHAs in an `ls-refs` reply, preferring any `peeled:<sha>`
+    /// attribute for annotated tags. Nil for a reply that is not a valid pkt-line list.
+    package static func tagRefs(fromRefList data: Data) -> [TagRef]? {
         let bytes = [UInt8](data)
         var index = 0
-        var tags: [String] = []
+        var refs: [TagRef] = []
         while index + 4 <= bytes.count {
             let header = bytes[index..<(index + 4)]
             guard header.allSatisfy({ Character(UnicodeScalar($0)).isHexDigit }),
                   let length = Int(String(decoding: header, as: UTF8.self), radix: 16) else { return nil }
-            if length == 0 { return tags }
+            if length == 0 { return refs }
             // `0001` and `0002` are separators with no payload.
             if length < 4 { index += 4; continue }
             guard index + length <= bytes.count else { return nil }
@@ -129,13 +182,33 @@ package enum VitruvianAtriumReleases {
                 .trimmingCharacters(in: .newlines)
             index += length
             if line.hasPrefix("ERR ") { return nil }
-            // "<object id> <ref name>", then attributes this request did not ask for.
+            // "<object id> <ref name>", then optional attributes such as "peeled:<oid>".
             let fields = line.split(separator: " ")
             guard fields.count >= 2 else { return nil }
             let ref = fields[1]
-            if ref.hasPrefix("refs/tags/") { tags.append(String(ref.dropFirst("refs/tags/".count))) }
+            if ref.hasPrefix("refs/tags/") {
+                let peeled = fields.dropFirst(2).first(where: { $0.hasPrefix("peeled:") })
+                    .map { String($0.dropFirst("peeled:".count)) }
+                let sha = peeled ?? String(fields[0])
+                refs.append(TagRef(tag: String(ref.dropFirst("refs/tags/".count)), sha: sha))
+            }
         }
         return nil
+    }
+
+    /// The tag names in an `ls-refs` reply, in the order git sent them. Nil
+    /// for a reply that is not one: an error line, a malformed length, or a
+    /// reply cut short before its closing `0000`.
+    package static func tags(fromRefList data: Data) -> [String]? {
+        tagRefs(fromRefList: data)?.map(\.tag)
+    }
+
+    /// Reads `CFBundleShortVersionString` from a raw `Info.plist` payload.
+    package static func shortVersion(fromInfoPlist data: Data) -> String? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let raw = (plist["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        return raw
     }
 
     /// The version a tag names, or nil when it is not a Vitruvian Atrium release:
@@ -205,12 +278,24 @@ package enum VitruvianAtriumReleases {
         /// uploaded yet (the release pipeline adds it after tagging).
         package let diskImageURL: URL?
         package let diskImageBytes: Int64?
+        /// The `CFBundleShortVersionString` inside the bundle for rolling betas
+        /// (e.g. `"3.105.0"` when `version` is `"3.105.0-beta.703e458"`).
+        package let bundleVersion: String?
+        /// The commit SHA for rolling beta builds, used to avoid reinstalling the same build.
+        package let commit: String?
 
-        package init(tag: String, version: String, diskImageURL: URL?, diskImageBytes: Int64?) {
+        package init(tag: String,
+                     version: String,
+                     diskImageURL: URL?,
+                     diskImageBytes: Int64?,
+                     bundleVersion: String? = nil,
+                     commit: String? = nil) {
             self.tag = tag
             self.version = version
             self.diskImageURL = diskImageURL
             self.diskImageBytes = diskImageBytes
+            self.bundleVersion = bundleVersion
+            self.commit = commit
         }
 
         /// What the update selection weighs. The tag name is the bare version,
@@ -219,11 +304,13 @@ package enum VitruvianAtriumReleases {
             let parsed = UpdateServiceSupport.SemanticVersion(raw: version)
             return UpdateServiceSupport.ReleaseCandidate(
                 tagName: version,
-                isPrerelease: parsed?.isPrerelease ?? false,
+                isPrerelease: commit != nil || (parsed?.isPrerelease ?? false),
                 isDraft: false,
                 dmgURL: diskImageURL,
                 dmgExpectedBytes: diskImageBytes,
-                body: notes)
+                body: notes,
+                bundleVersion: bundleVersion,
+                commit: commit)
         }
     }
 
@@ -238,20 +325,66 @@ package enum VitruvianAtriumReleases {
         case noRelease
     }
 
-    /// Lists the release tags, takes the newest, and asks whether its
-    /// universal image is uploaded and how large it is. Two requests, neither
-    /// to api.github.com.
-    package static func findNewest(includeBetas: Bool, transport: Transport) async -> Result<Found, Failure> {
+    /// Lists the release tags, takes the newest (checking the rolling beta tag when
+    /// `includeBetas` is enabled and ahead of the newest release), and asks whether
+    /// its universal image is uploaded and how large it is. Neither request hits api.github.com.
+    package static func findNewest(includeBetas: Bool,
+                                   currentVersion: String? = nil,
+                                   currentCommit: String? = nil,
+                                   transport: Transport) async -> Result<Found, Failure> {
         let list: Reply
         do {
-            list = try await transport(tagListRequest())
+            if includeBetas {
+                list = try await transport(tagListRequest(includeBetas: true))
+            } else {
+                list = try await transport(tagListRequest())
+            }
         } catch {
             return .failure(.unreachable(error.localizedDescription))
         }
         if let refused = refusal(of: list) { return .failure(refused) }
-        guard let tags = tags(fromRefList: list.body),
-              let tag = newestTag(in: tags, includeBetas: includeBetas),
-              let version = version(ofTag: tag) else {
+        guard let refs = tagRefs(fromRefList: list.body) else {
+            return .failure(.noRelease)
+        }
+        let tags = refs.map(\.tag)
+        let newestTagName = newestTag(in: tags, includeBetas: includeBetas)
+        let newestVersion = newestTagName.flatMap(version(ofTag:))
+        let newestRef = newestTagName.flatMap { name in refs.first(where: { $0.tag == name }) }
+
+        if includeBetas,
+           let betaRef = refs.first(where: { $0.tag == betaTag }),
+           !betaRef.sha.isEmpty,
+           betaRef.sha.lowercased() != newestRef?.sha.lowercased(),
+           betaRef.sha.lowercased() != currentCommit?.lowercased(),
+           let plistReply = try? await transport(infoPlistRequest(ref: betaRef.sha)),
+           plistReply.status == 200,
+           let betaAppVersion = shortVersion(fromInfoPlist: plistReply.body),
+           newestVersion.map({ !UpdateServiceSupport.isNewer($0, than: betaAppVersion) }) ?? true,
+           currentVersion.flatMap({ UpdateServiceSupport.SemanticVersion(raw: $0) })
+               .map({ !UpdateServiceSupport.isNewer($0.description, than: betaAppVersion) }) ?? true {
+            let betaImage: Reply
+            do {
+                betaImage = try await transport(betaDiskImageRequest())
+            } catch {
+                return .failure(.unreachable(error.localizedDescription))
+            }
+            if betaImage.status == 200 {
+                let bytes = betaImage.header("Content-Length").flatMap { Int64($0) }.flatMap { $0 > 0 ? $0 : nil }
+                return .success(Found(
+                    tag: betaTag,
+                    version: "\(betaAppVersion)-beta.\(betaRef.sha.prefix(7))",
+                    diskImageURL: betaDiskImageURL,
+                    diskImageBytes: bytes,
+                    bundleVersion: betaAppVersion,
+                    commit: betaRef.sha))
+            }
+            if let refused = refusal(of: betaImage), betaImage.status != 404 {
+                return .failure(refused)
+            }
+        }
+
+        guard let tag = newestTagName,
+              let version = newestVersion else {
             return .failure(.noRelease)
         }
 
@@ -277,10 +410,19 @@ package enum VitruvianAtriumReleases {
         return .success(Found(tag: tag, version: version, diskImageURL: url, diskImageBytes: bytes))
     }
 
-    /// The release's notes, from the changelog at its tag: markdown, as the
+    /// The release's notes, from the changelog at its tag or commit: markdown, as the
     /// update preview shows it. Nil when it cannot be read, which leaves the
     /// offer without notes rather than failing the check.
     package static func releaseNotes(for found: Found, transport: Transport) async -> String? {
+        if let commit = found.commit {
+            let summary = "Rolling beta build from commit `\(commit.prefix(7))` on `main`."
+            guard let reply = try? await transport(changelogRequest(tag: commit)), reply.status == 200 else {
+                return summary
+            }
+            let version = found.bundleVersion ?? found.version
+            let notes = ReleaseNotes.rawNotes(for: version, changelog: String(decoding: reply.body, as: UTF8.self))
+            return notes.isEmpty ? summary : "\(summary)\n\n\(notes)"
+        }
         guard let reply = try? await transport(changelogRequest(tag: found.tag)), reply.status == 200 else {
             return nil
         }
