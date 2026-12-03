@@ -57,9 +57,16 @@ second one. It prints the exact command first:
 + PATH=/opt/homebrew/bin:$PATH /opt/homebrew/bin/npm install -g --prefix /opt/homebrew @openai/codex@0.173.0
 ```
 
-A broken copy (or `--force`) is removed with `npm uninstall -g` and put back
-with `npm install -g`, because installing over a half-installed package can
-leave the missing pieces missing. A copy that works but is old is just upgraded.
+devtool **never uninstalls first**. It installs over the existing copy, so a
+failed install cannot leave you without the tool you had. A broken copy (or
+`--force`) gets `--force` added, which makes npm fetch the package again even if
+it thinks the copy is fine. A copy that works but is old is just upgraded.
+
+If the install fails, devtool exits `2`, shows npm's own output, and says that
+nothing was uninstalled. The old copy is as npm left it: a failed install
+normally changes nothing. To see what is there now, run
+`bazel run //tools/devtool -- status <name>`. For a broken copy that is the same
+broken copy you started with, still there to look at.
 
 Other copies on `PATH` are listed, and whether each is broken, but are left
 alone unless you pass `--all-copies`. A version-manager shim (mise) is never
@@ -70,7 +77,9 @@ If the copy that runs was not installed by npm, devtool says so, uses the first
 one that runs.
 
 Homebrew tools use `brew install`, `brew upgrade` or `brew reinstall` (with
-`--cask` for casks), whichever fits what is there.
+`--cask` for casks), whichever fits what is there. devtool never runs
+`brew uninstall`. `brew reinstall` is Homebrew's own operation; if it fails,
+devtool prints Homebrew's output and points you at `status`.
 
 ## After every install
 
@@ -107,6 +116,13 @@ not, it exits `2` and prints the exact output of the failing check.
 | `opencode` | Homebrew formula | `opencode` |
 | `claude` | Homebrew cask | `claude-code@latest` |
 
+The Homebrew names were checked against real Homebrew (`brew info --json=v2
+opencode`, `brew info --json=v2 --cask claude-code@latest`). There are two Claude
+Code casks: `claude-code` follows the stable channel and trails
+(2.1.331 when `claude-code@latest` was 2.1.334), and `claude-code@latest`
+follows the latest release. The one installed on this Mac, and the one listed
+here, is `claude-code@latest`. Naming the other would install a second copy.
+
 Left off on purpose:
 
 - **`agy`** (Antigravity) is a signed native app that updates itself.
@@ -142,4 +158,5 @@ the decisions. The CLI tests run the real binary against fake `npm`, `brew` and
 tool binaries on a scratch `PATH` and `HOME`, and never touch the machine they
 run on. They cover a broken copy being detected, repair using the owning prefix's
 npm (with a decoy `npm` first on `PATH`), refusing a name not on the list, dry
-run running nothing, and a failed check after install failing cleanly.
+run running nothing, a failed check after install failing cleanly, and a failed
+repair or `--force` reinstall leaving the existing copy in place.

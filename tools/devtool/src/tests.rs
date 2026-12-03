@@ -56,6 +56,67 @@ fn a_release_is_newer_than_its_own_prerelease() {
 }
 
 #[test]
+fn a_prerelease_with_more_identifiers_outranks_one_with_fewer() {
+    // SemVer 2.0.0 section 11: when every earlier identifier is equal, the
+    // longer list has the higher precedence. Missing is not the same as 0.
+    assert_eq!(
+        compare_versions("1.0.0-rc.0", "1.0.0-rc"),
+        Ordering::Greater
+    );
+    assert_eq!(compare_versions("1.0.0-rc", "1.0.0-rc.0"), Ordering::Less);
+    assert_eq!(
+        compare_versions("1.0.0-alpha.0.0", "1.0.0-alpha.0"),
+        Ordering::Greater
+    );
+    assert_eq!(
+        compare_versions("1.0.0-rc.0", "1.0.0-rc.0"),
+        Ordering::Equal
+    );
+}
+
+#[test]
+fn numeric_prerelease_identifiers_compare_as_numbers_and_rank_below_words() {
+    assert_eq!(
+        compare_versions("1.0.0-beta.2", "1.0.0-beta.11"),
+        Ordering::Less
+    );
+    assert_eq!(
+        compare_versions("1.0.0-alpha.1", "1.0.0-alpha.beta"),
+        Ordering::Less
+    );
+    assert_eq!(
+        compare_versions("1.0.0-alpha.beta", "1.0.0-alpha.1"),
+        Ordering::Greater
+    );
+    assert_eq!(compare_versions("1.0.0-9", "1.0.0-10"), Ordering::Less);
+    // Words compare as plain text, so case matters (uppercase sorts first).
+    assert_eq!(
+        compare_versions("1.0.0-Beta", "1.0.0-alpha"),
+        Ordering::Less
+    );
+}
+
+#[test]
+fn the_semver_spec_ordering_example_holds() {
+    // The chain from semver.org section 11.
+    let chain = [
+        "1.0.0-alpha",
+        "1.0.0-alpha.1",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta",
+        "1.0.0-beta.2",
+        "1.0.0-beta.11",
+        "1.0.0-rc.1",
+        "1.0.0",
+    ];
+    for (i, a) in chain.iter().enumerate() {
+        for (j, b) in chain.iter().enumerate() {
+            assert_eq!(compare_versions(a, b), i.cmp(&j), "{a} vs {b}");
+        }
+    }
+}
+
+#[test]
 fn a_pin_must_match_exactly_but_latest_accepts_newer() {
     assert!(meets("0.173.0", "0.173.0", true));
     assert!(!meets("0.174.0", "0.173.0", true));
@@ -142,25 +203,38 @@ fn npm_steps_name_the_prefix_and_put_its_bin_first_on_path() {
         Some(prefix),
         "@openai/codex",
         "0.173.0",
-        Action::Reinstall,
+        Action::Upgrade,
     );
-    assert_eq!(steps.len(), 2);
+    assert_eq!(steps.len(), 1);
     assert_eq!(
         steps[0].display(),
-        "PATH=/opt/homebrew/bin:$PATH /opt/homebrew/bin/npm uninstall -g --prefix /opt/homebrew @openai/codex"
-    );
-    assert_eq!(
-        steps[1].display(),
         "PATH=/opt/homebrew/bin:$PATH /opt/homebrew/bin/npm install -g --prefix /opt/homebrew @openai/codex@0.173.0"
     );
-    let one = npm_steps(
+}
+
+#[test]
+fn a_repair_installs_over_the_top_and_never_uninstalls() {
+    let npm = Path::new("/opt/homebrew/bin/npm");
+    let prefix = Path::new("/opt/homebrew");
+    for action in [Action::Reinstall, Action::Install, Action::Upgrade] {
+        let steps = npm_steps(npm, Some(prefix), "@openai/codex", "0.173.0", action);
+        assert_eq!(steps.len(), 1, "{action:?}");
+        assert!(
+            steps
+                .iter()
+                .all(|s| !s.args.iter().any(|a| a == "uninstall")),
+            "{action:?}: {steps:?}"
+        );
+    }
+    // A reinstall asks npm to re-fetch, so a copy npm thinks is fine is still replaced.
+    let steps = npm_steps(
         npm,
         Some(prefix),
         "@openai/codex",
         "0.173.0",
-        Action::Upgrade,
+        Action::Reinstall,
     );
-    assert_eq!(one.len(), 1);
+    assert!(steps[0].args.iter().any(|a| a == "--force"), "{steps:?}");
 }
 
 #[test]
@@ -231,4 +305,17 @@ fn a_mise_shim_is_a_shim_even_though_mise_lives_in_homebrew() {
         ),
         Origin::BrewFormula
     );
+}
+
+#[test]
+fn the_claude_cask_is_the_latest_channel_one_that_is_installed_here() {
+    // Verified against real Homebrew: `claude-code` is the stable channel and
+    // lags (2.1.331 when `claude-code@latest` was 2.1.334). The machine's
+    // install is the @latest cask, so naming the other would install a second
+    // Claude Code beside it. Change this only on purpose.
+    let tools = load_tools().unwrap();
+    assert_eq!(tools["claude"].method, Method::BrewCask);
+    assert_eq!(tools["claude"].package, "claude-code@latest");
+    assert_eq!(tools["opencode"].method, Method::Brew);
+    assert_eq!(tools["opencode"].package, "opencode");
 }

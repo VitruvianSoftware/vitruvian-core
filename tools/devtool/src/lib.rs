@@ -213,41 +213,58 @@ fn split_pre(v: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn cmp_ident(a: &str, b: &str) -> Ordering {
-    match (a.parse::<u64>(), b.parse::<u64>()) {
-        (Ok(x), Ok(y)) => x.cmp(&y),
-        // Numbers sort before words, as in semver.
-        (Ok(_), Err(_)) => Ordering::Less,
-        (Err(_), Ok(_)) => Ordering::Greater,
-        (Err(_), Err(_)) => a.cmp(b),
+fn is_numeric(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Compares two numeric strings by value, however long (no overflow).
+fn cmp_numeric(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// One identifier of a pre-release: numbers by value, and below words; words as text.
+fn cmp_pre_ident(a: &str, b: &str) -> Ordering {
+    match (is_numeric(a), is_numeric(b)) {
+        (true, true) => cmp_numeric(a, b),
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => a.cmp(b),
     }
 }
 
-fn cmp_dotted(a: &str, b: &str) -> Ordering {
-    let mut x = a.split('.');
-    let mut y = b.split('.');
+/// SemVer 2.0.0 section 11: identifiers left to right, and when all the
+/// earlier ones are equal the one with more identifiers ranks higher.
+fn cmp_prerelease(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a.split('.'), b.split('.'));
     loop {
         match (x.next(), y.next()) {
             (None, None) => return Ordering::Equal,
-            (Some(p), None) => {
-                // 1.2.0 equals 1.2; 1.2.1 is newer than 1.2.
-                let c = cmp_ident(p, "0");
-                if c != Ordering::Equal {
-                    return c;
-                }
-            }
-            (None, Some(q)) => {
-                let c = cmp_ident("0", q);
-                if c != Ordering::Equal {
-                    return c;
-                }
-            }
-            (Some(p), Some(q)) => {
-                let c = cmp_ident(p, q);
-                if c != Ordering::Equal {
-                    return c;
-                }
-            }
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(p), Some(q)) => match cmp_pre_ident(p, q) {
+                Ordering::Equal => {}
+                other => return other,
+            },
+        }
+    }
+}
+
+/// The `major.minor.patch` part: numbers by value, and a missing part is 0
+/// (`1.2` equals `1.2.0`).
+fn cmp_core(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a.split('.'), b.split('.'));
+    loop {
+        let (p, q) = match (x.next(), y.next()) {
+            (None, None) => return Ordering::Equal,
+            (p, q) => (p.unwrap_or("0"), q.unwrap_or("0")),
+        };
+        let c = match (is_numeric(p), is_numeric(q)) {
+            (true, true) => cmp_numeric(p, q),
+            _ => cmp_pre_ident(p, q),
+        };
+        if c != Ordering::Equal {
+            return c;
         }
     }
 }
@@ -260,7 +277,7 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
     let b = strip_brew_revision(b.trim().trim_start_matches('v'));
     let (ca, pa) = split_pre(a);
     let (cb, pb) = split_pre(b);
-    match cmp_dotted(ca, cb) {
+    match cmp_core(ca, cb) {
         Ordering::Equal => {}
         other => return other,
     }
@@ -268,7 +285,7 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(p), Some(q)) => cmp_dotted(p, q),
+        (Some(p), Some(q)) => cmp_prerelease(p, q),
     }
 }
 
@@ -745,6 +762,11 @@ impl Step {
     }
 }
 
+/// The one npm command that installs, upgrades or repairs a package.
+///
+/// It installs over the top and never uninstalls first, so a failure cannot
+/// leave the user without the tool they had. A reinstall adds `--force`, which
+/// makes npm re-fetch the package even when it believes the copy is fine.
 fn npm_steps(
     npm: &Path,
     prefix: Option<&Path>,
@@ -752,25 +774,20 @@ fn npm_steps(
     want: &str,
     action: Action,
 ) -> Vec<Step> {
-    let base = |verb: &str, target: String| {
-        let mut args = vec![verb.to_string(), "-g".to_string()];
-        if let Some(p) = prefix {
-            args.push("--prefix".to_string());
-            args.push(p.display().to_string());
-        }
-        args.push(target);
-        Step {
-            program: npm.to_path_buf(),
-            args,
-            path_first: npm.parent().map(Path::to_path_buf),
-        }
-    };
-    let install = base("install", format!("{package}@{want}"));
+    let mut args = vec!["install".to_string(), "-g".to_string()];
     if action == Action::Reinstall {
-        vec![base("uninstall", package.to_string()), install]
-    } else {
-        vec![install]
+        args.push("--force".to_string());
     }
+    if let Some(p) = prefix {
+        args.push("--prefix".to_string());
+        args.push(p.display().to_string());
+    }
+    args.push(format!("{package}@{want}"));
+    vec![Step {
+        program: npm.to_path_buf(),
+        args,
+        path_first: npm.parent().map(Path::to_path_buf),
+    }]
 }
 
 fn brew_steps(brew: &Path, tool: &Tool, action: Action, already_installed: bool) -> Vec<Step> {
@@ -1311,7 +1328,13 @@ fn apply_npm(env: &Env, tool: &Tool, opts: &Opts, copies: &[Copy]) -> Result<i32
     }
     for (_, _, steps) in &planned {
         for s in steps {
-            run_step(env, s)?;
+            run_step(env, s).map_err(|e| {
+                format!(
+                    "{e}\ndevtool installs over the existing copy and never uninstalls first, so nothing was uninstalled. \
+                     See what is there now with: bazel run //tools/devtool -- status {}",
+                    tool.name
+                )
+            })?;
         }
     }
 
@@ -1427,7 +1450,12 @@ fn apply_brew(env: &Env, tool: &Tool, opts: &Opts, copies: &[Copy]) -> Result<i3
         return Ok(EXIT_OK);
     }
     for s in &steps {
-        run_step(env, s)?;
+        run_step(env, s).map_err(|e| {
+            format!(
+                "{e}\nSee what is installed now with: bazel run //tools/devtool -- status {}",
+                tool.name
+            )
+        })?;
     }
     let after = scan_copies(env, tool);
     let first = after

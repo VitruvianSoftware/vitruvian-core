@@ -362,14 +362,12 @@ fn repair_runs_the_npm_that_owns_the_copy_that_runs() {
     );
     let (a_dir, b_dir) = (a.display(), b.display());
     assert!(
-        log.contains(&format!(
-            "npm[{a_dir}] uninstall -g --prefix {a_dir} @openai/codex"
-        )),
-        "{log}"
+        !log.contains("uninstall"),
+        "a repair never uninstalls:\n{log}"
     );
     assert!(
         log.contains(&format!(
-            "npm[{a_dir}] install -g --prefix {a_dir} @openai/codex@0.173.0"
+            "npm[{a_dir}] install -g --force --prefix {a_dir} @openai/codex@0.173.0"
         )),
         "{log}"
     );
@@ -388,7 +386,7 @@ fn repair_runs_the_npm_that_owns_the_copy_that_runs() {
     // The exact command is printed before it runs.
     assert!(
         o.stdout.contains(&format!(
-            "+ PATH={a_dir}/bin:$PATH {a_dir}/bin/npm install -g --prefix {a_dir} @openai/codex@0.173.0"
+            "+ PATH={a_dir}/bin:$PATH {a_dir}/bin/npm install -g --force --prefix {a_dir} @openai/codex@0.173.0"
         )),
         "{}",
         o.stdout
@@ -415,7 +413,7 @@ fn all_copies_repairs_each_npm_prefix_with_its_own_npm() {
     );
     assert!(
         log.contains(&format!(
-            "npm[{0}] install -g --prefix {0} @openai/codex@0.173.0",
+            "npm[{0}] install -g --force --prefix {0} @openai/codex@0.173.0",
             b.display()
         )),
         "{log}"
@@ -456,7 +454,12 @@ fn dry_run_prints_the_commands_and_changes_nothing() {
     let a = w.npm_prefix("a", "0.125.0", true);
     let o = w.run(&["install", "codex", "--dry-run"], &[]);
     assert_eq!(o.code, 0, "{}", o.all());
-    assert!(o.stdout.contains("uninstall -g --prefix"), "{}", o.stdout);
+    assert!(!o.stdout.contains("uninstall"), "{}", o.stdout);
+    assert!(
+        o.stdout.contains("install -g --force --prefix"),
+        "{}",
+        o.stdout
+    );
     assert!(o.stdout.contains("@openai/codex@0.173.0"), "{}", o.stdout);
     assert!(o.stdout.contains("dry run"), "{}", o.stdout);
     // It may ask the registry for the latest version, and nothing else.
@@ -511,6 +514,42 @@ fn a_failing_package_manager_stops_the_run_and_shows_its_output() {
 }
 
 #[test]
+fn a_failed_repair_of_a_broken_copy_leaves_it_exactly_as_it_was() {
+    let mut w = World::new("repair-fails");
+    let a = w.npm_prefix("a", "0.125.0", true);
+    let o = w.run(&["install", "codex"], &[("FAKE_NPM_FAIL", "1")]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("npm error fake failure"), "{}", o.stderr);
+    // Nothing was removed first, so the copy is still there to look at.
+    assert!(!w.log().contains("uninstall"), "{}", w.log());
+    assert_eq!(codex_version(&a), "0.125.0");
+    assert!(is_broken(&a));
+    assert!(a.join("bin/codex").exists());
+    // And the message says so, in plain words, with the next step.
+    assert!(
+        o.stderr.contains("nothing was uninstalled"),
+        "the failure should say the old copy was left alone:\n{}",
+        o.stderr
+    );
+    assert!(o.stderr.contains("devtool -- status codex"), "{}", o.stderr);
+}
+
+#[test]
+fn a_failed_force_reinstall_leaves_a_working_tool_working() {
+    let mut w = World::new("force-fails");
+    let a = w.npm_prefix("a", "0.173.0", false);
+    let o = w.run(&["install", "codex", "--force"], &[("FAKE_NPM_FAIL", "1")]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(!w.log().contains("uninstall"), "{}", w.log());
+    assert!(o.stderr.contains("nothing was uninstalled"), "{}", o.stderr);
+    // The tool still runs, and status agrees.
+    let s = w.run(&["status", "codex"], &[]);
+    assert_eq!(s.code, 0, "{}", s.all());
+    assert!(s.stdout.contains("verdict: OK"), "{}", s.stdout);
+    assert_eq!(codex_version(&a), "0.173.0");
+}
+
+#[test]
 fn a_current_working_tool_is_skipped_unless_forced() {
     let mut w = World::new("current");
     let a = w.npm_prefix("a", "0.173.0", false);
@@ -522,10 +561,7 @@ fn a_current_working_tool_is_skipped_unless_forced() {
     let o = w.run(&["install", "codex", "--force"], &[]);
     assert_eq!(o.code, 0, "{}", o.all());
     let log = w.log();
-    assert!(
-        log.contains(&format!("npm[{}] uninstall", a.display())),
-        "{log}"
-    );
+    assert!(!log.contains("uninstall"), "{log}");
     assert!(
         log.contains(&format!("npm[{}] install", a.display())),
         "{log}"

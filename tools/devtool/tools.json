@@ -20,7 +20,7 @@
       "package": "claude-code@latest",
       "bin": "claude",
       "check": ["--version"],
-      "note": "Claude Code, installed from the Homebrew cask. A Homebrew install does not update itself, so this is how it moves."
+      "note": "Claude Code, from the Homebrew cask claude-code@latest, the latest-release channel (the plain claude-code cask is the stable channel and trails it; it is a different cask, so naming it would add a second copy). A Homebrew install does not update itself, so this is how it moves."
     }
   }
 }
