@@ -184,6 +184,16 @@ final class StreamParityTests: XCTestCase {
         XCTAssertEqual(VitruvianCodeEngine.parseActiveSubagents(from: transcript), [], "the turn ended")
     }
 
+    func testASubagentsOwnPromptOrTheCompactionSummaryDoesNotFinishIt() {
+        // Only a prompt the user typed ends the turn. A subagent's own prompt (`isSidechain`) and
+        // the summary /compact writes (`isCompactSummary`) are `user` records too, and finish nothing.
+        let spawn = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a1","name":"Agent","input":{"subagent_type":"scout","description":"Watch CI","prompt":"go"}}]}}"#
+        let sidechain = #"{"type":"user","isSidechain":true,"message":{"content":"Watch CI until it ends"}}"#
+        let summary = #"{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation."}}"#
+        let running = VitruvianCodeEngine.parseActiveSubagents(from: [spawn, sidechain, summary].joined(separator: "\n"))
+        XCTAssertEqual(running.map(\.id), ["a1"])
+    }
+
     func testAgySubagentsFinishByTheirOwnMessage() {
         let lines = [
             #"{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Model":"\"flash\"","Prompt":"\"Watch PR\"","Role":"\"PR monitor\"","TypeName":"\"scout\""}}]}"#,
