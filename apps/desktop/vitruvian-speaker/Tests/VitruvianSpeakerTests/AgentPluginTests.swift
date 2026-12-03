@@ -378,12 +378,20 @@ private let app = "/Applications/Vitruvian Speaker.app/Contents/MacOS/VitruvianS
         return logs.appendingPathComponent("transcript.jsonl")
     }
 
-    private static func runAntigravity(_ dir: URL, _ payload: [String: Any], manager: ConfigManager) async throws -> [String] {
+    /// A fixed moment for the hook's clock. The "same words a moment ago"
+    /// check reads this clock, not the wall's, so a busy machine taking
+    /// seconds between two runs cannot make "a moment later" become "later".
+    private static let hookTime = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private static func runAntigravity(
+        _ dir: URL, _ payload: [String: Any], manager: ConfigManager, at time: Date = hookTime
+    ) async throws -> [String] {
         let home = Calls()
         let output = await VitruvianSpeakerCommandLine.stopHook(
             .antigravity, input: try JSONSerialization.data(withJSONObject: payload), config: { manager },
             history: BroadcastHistory(fileURL: dir.appendingPathComponent("hist.json")), standsAside: false,
-            lockDirectory: dir, launchDetached: { _ in Issue.record("nothing goes detached here") }
+            lockDirectory: dir, launchDetached: { _ in Issue.record("nothing goes detached here") },
+            clock: { time }
         ) { text, _, _, _ in
             home.add(text)
             return true
@@ -399,6 +407,8 @@ private let app = "/Applications/Vitruvian Speaker.app/Contents/MacOS/VitruvianS
         let payload: [String: Any] = ["transcriptPath": path.path, "terminationReason": "NO_TOOL_CALL", "fullyIdle": true]
         #expect(try await Self.runAntigravity(dir, payload, manager: manager) == ["The plugin is installed."])
         #expect(try await Self.runAntigravity(dir, payload, manager: manager).isEmpty, "the same words a moment later")
+        #expect(try await Self.runAntigravity(dir, payload, manager: manager, at: Self.hookTime.addingTimeInterval(11))
+                    == ["The plugin is installed."], "the same words past the 10 s window are said again")
         let history = BroadcastHistory(fileURL: dir.appendingPathComponent("hist.json")).load()
         #expect(history.first?.source == "Antigravity")
     }

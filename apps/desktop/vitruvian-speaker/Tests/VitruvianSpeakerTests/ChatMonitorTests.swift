@@ -39,6 +39,9 @@ private let standInBeeperBase = URL(string: "http://localhost:47998")!
 private final class HangingSlack: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var seen: [String: [String]] = [:]
+    /// Tests waiting for a `search.messages` request, by bearer.
+    nonisolated(unsafe) private static var searchWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private static let searchPath = "slack.com:/api/search.messages"
 
     static var session: URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -49,6 +52,21 @@ private final class HangingSlack: URLProtocol {
     /// The paths requested with `token`, in order.
     static func requests(token: String) -> [String] { lock.withLock { seen["Bearer \(token)"] ?? [] } }
 
+    /// Returns once `search.messages` has been asked with `token` (at once
+    /// if it already was). A signal, not a deadline: however busy the
+    /// machine, the test goes on exactly when the poll is waiting on Slack.
+    static func searchAsked(token: String) async {
+        let bearer = "Bearer \(token)"
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let asked = lock.withLock { () -> Bool in
+                if seen[bearer]?.contains(searchPath) == true { return true }
+                searchWaiters[bearer, default: []].append(waiter)
+                return false
+            }
+            if asked { waiter.resume() }
+        }
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -56,7 +74,13 @@ private final class HangingSlack: URLProtocol {
     override func startLoading() {
         let url = request.url!
         let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
-        Self.lock.withLock { Self.seen[bearer, default: []].append("\(url.host ?? ""):\(url.path)") }
+        let path = "\(url.host ?? ""):\(url.path)"
+        let waiters = Self.lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            Self.seen[bearer, default: []].append(path)
+            guard path == Self.searchPath else { return [] }
+            return Self.searchWaiters.removeValue(forKey: bearer) ?? []
+        }
+        waiters.forEach { $0.resume() }
         let status: Int
         let body: String
         switch (url.host, url.path) {
@@ -120,12 +144,13 @@ private struct SilentLocal: LocalSpeaking {
         try #require(monitor.slackUser == "me")
 
         // A poll waiting on Slack, as the loop's would be.
+        // The test waits for the request itself, not a clock: a 5 s deadline
+        // here failed on a loaded machine before the poll got to Slack. No
+        // time limit either: under load this whole test can take over a
+        // minute, and a limit cancels it mid-setup. If the poll never asks,
+        // the test hangs and the target's own Bazel timeout fails it.
         let poll = Task { @MainActor in await monitor.pollOnce() }
-        let deadline = Date().addingTimeInterval(5)
-        while !HangingSlack.requests(token: slackToken).contains("slack.com:/api/search.messages") {
-            try #require(Date() < deadline, "the poll never asked Slack")
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await HangingSlack.searchAsked(token: slackToken)
 
         // What stop() does to the loop, then (for a restart) a new run.
         poll.cancel()

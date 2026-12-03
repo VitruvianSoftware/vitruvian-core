@@ -144,7 +144,8 @@ public enum AntigravityHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
-        broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
             return .silent("hook input unreadable")
@@ -166,7 +167,7 @@ public enum AntigravityHook {
             entries, agent: .antigravity, session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, agent: .antigravity, session: session) },
-            broadcaster: broadcaster)
+            broadcaster: broadcaster, clock: clock)
     }
 
     /// The most of a transcript read back looking for the turn's start.
@@ -339,7 +340,8 @@ public enum OpenCodeHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
-        broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
               let messages = payload["messages"] as? [[String: Any]] else { return .silent("hook input unreadable") }
@@ -350,6 +352,6 @@ public enum OpenCodeHook {
             parseMessages(messages), agent: .opencode, session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, agent: .opencode, session: session) },
-            broadcaster: broadcaster)
+            broadcaster: broadcaster, clock: clock)
     }
 }

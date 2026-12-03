@@ -406,21 +406,33 @@ public enum ClaudeStopHook {
     /// temporary directory would never collide with it.
     public static let lockDirectory = URL(fileURLWithPath: "/tmp")
 
-    /// True when the same text was spoken within `window` seconds; records
-    /// this attempt either way.
+    /// True when the same text was spoken within `window` seconds;
+    /// otherwise records this attempt as the time it was spoken.
     ///
     /// Check and record happen under an exclusive `flock` on the lock file,
     /// so of hooks racing on the same words (two agents, or OpenCode's two
     /// turn-end events) exactly one speaks. The file is written in place,
     /// never replaced, so every racer locks the same file.
-    public static func isDuplicate(spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory) -> Bool {
+    ///
+    /// The file's modification time is when the words were last said, so a
+    /// lock the legacy Python hook just wrote counts too. It is set to `now`
+    /// explicitly, so a test's clock and the file agree: a test that says
+    /// "a moment later" is not undone by a busy machine taking seconds.
+    ///
+    /// `now` is read by the caller before the lock is taken, so a hook that
+    /// waited on the lock compares the moment it read before waiting. Any
+    /// moment earlier than the winner's, or less than `window` after it,
+    /// counts as a duplicate: racing on the same words, it stays silent.
+    public static func isDuplicate(
+        spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory,
+        now: Date = Date()
+    ) -> Bool {
         let path = directory.appendingPathComponent(dedupeKey(for: spoken)).path
         let fd = open(path, O_RDWR | O_CREAT, 0o644)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         flock(fd, LOCK_EX)
         defer { flock(fd, LOCK_UN) }
-        let now = Date()
         var info = stat()
         if fstat(fd, &info) == 0, info.st_size > 0 {
             let mtime = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
@@ -430,6 +442,13 @@ public enum ClaudeStopHook {
         let stamp = Array(String(now.timeIntervalSince1970).utf8)
         ftruncate(fd, 0)
         _ = stamp.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) }
+        let seconds = now.timeIntervalSince1970
+        let whole = floor(seconds)
+        let at = timespec(tv_sec: Int(whole), tv_nsec: Int((seconds - whole) * 1_000_000_000))
+        var times = [at, at] // last access, last modification
+        // If this fails, the write above has already set the time to the
+        // real moment of writing: what the check did before it took a clock.
+        _ = futimens(fd, &times)
         return false
     }
 
@@ -492,7 +511,8 @@ public enum ClaudeStopHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
-        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
               let transcriptPath = payload["transcript_path"] as? String else { return .silent("hook input unreadable") }
@@ -511,7 +531,7 @@ public enum ClaudeStopHook {
             session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, session: session) },
-            broadcaster: broadcaster)
+            broadcaster: broadcaster, clock: clock)
     }
 
     /// What every agent's end-of-turn hook does once it has read the turn:
@@ -530,7 +550,8 @@ public enum ClaudeStopHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: @Sendable (String) -> Void,
-        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         let config = await MainActor.run { makeConfig().config }
         guard config.enabled else { return .silent("Vitruvian Speaker is switched off") }
@@ -546,10 +567,11 @@ public enum ClaudeStopHook {
         }
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         guard !spoken.isEmpty else { return .silent("nothing left to say once cleaned", text: text) }
-        guard !isDuplicate(spoken: spoken, directory: lockDirectory) else {
+        let now = clock()
+        guard !isDuplicate(spoken: spoken, directory: lockDirectory, now: now) else {
             return .silent("the same words were said a moment ago", text: spoken)
         }
-        if config.isSnoozed() {
+        if config.isSnoozed(at: now) {
             if config.effectiveSnoozeQueue {
                 let forwarded = AnnouncementStylist.rewrites(config)
                     ? String(text.prefix(detachedTextLimit))

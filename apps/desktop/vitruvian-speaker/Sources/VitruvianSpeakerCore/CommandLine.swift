@@ -812,6 +812,7 @@ public enum VitruvianSpeakerCommandLine {
         standsAside: Bool,
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         launchDetached: (@Sendable (String) -> Void)? = nil,
+        clock: @escaping @Sendable () -> Date = { Date() },
         broadcaster: @escaping ClaudeStopHook.Broadcaster
     ) async -> CLIOutput {
         await stopHook(
@@ -833,6 +834,7 @@ public enum VitruvianSpeakerCommandLine {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         log: HookDecisionLog? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
+        clock: @escaping @Sendable () -> Date = { Date() },
         broadcaster: @escaping ClaudeStopHook.Broadcaster
     ) async -> CLIOutput {
         let decision: HookDecision
@@ -849,15 +851,15 @@ public enum VitruvianSpeakerCommandLine {
             case .claudeCode:
                 decision = await ClaudeStopHook.run(
                     input: input, config: config, history: history, lockDirectory: lockDirectory,
-                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster, clock: clock)
             case .antigravity:
                 decision = await AntigravityHook.run(
                     input: input, config: config, history: history, lockDirectory: lockDirectory,
-                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster, clock: clock)
             case .opencode:
                 decision = await OpenCodeHook.run(
                     input: input, config: config, history: history, lockDirectory: lockDirectory,
-                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster)
+                    speechLockURL: speechLockURL, launchDetached: detached, broadcaster: broadcaster, clock: clock)
             }
         }
         log?.append(agent: agent, decision: decision)
