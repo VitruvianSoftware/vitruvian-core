@@ -150,8 +150,9 @@ final class EscapeKeyTests: XCTestCase {
         XCTAssertFalse(session.isEditingModel)
     }
 
-    /// The standalone app's rule, kept: Esc stops a reply only while its
-    /// conversation is what the window shows.
+    /// Esc stops a reply only while its conversation is what the window
+    /// shows. With the session list over it, the press closes the list and
+    /// the reply goes on arriving; only the next press stops it.
     func testAReplyBehindTheSessionListIsNotStopped() {
         let world = World()
         let session = sessionWithAReplyInFlight(world)
@@ -159,9 +160,76 @@ final class EscapeKeyTests: XCTestCase {
         session.toggleSessions(configuration: VitruvianCodeConfiguration())
         XCTAssertEqual(session.mode, .sessions)
 
-        XCTAssertEqual(session.pressEscape(stoppingReply: true), .dismiss)
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .closeSessions)
+        XCTAssertEqual(session.mode, .chat, "back to the conversation, not out of the window")
         XCTAssertEqual(world.terminations, 0)
         XCTAssertTrue(session.isRunning)
+
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .stopReply)
+        XCTAssertEqual(world.terminations, 1)
+    }
+
+    // MARK: - The innermost thing first
+
+    func testTheInnermostThingOnShowClosesFirst() {
+        XCTAssertEqual(Key.action(inlineEditorOpen: true, replyToStop: true, panelOpen: true,
+                                  suggestionsOpen: true, sessionsOpen: true), .closeInlineEditor)
+        XCTAssertEqual(Key.action(inlineEditorOpen: false, replyToStop: true, panelOpen: true,
+                                  suggestionsOpen: true, sessionsOpen: true), .closePanel)
+        XCTAssertEqual(Key.action(inlineEditorOpen: false, replyToStop: true, panelOpen: false,
+                                  suggestionsOpen: true, sessionsOpen: true), .closeSuggestions)
+        XCTAssertEqual(Key.action(inlineEditorOpen: false, replyToStop: true, panelOpen: false,
+                                  suggestionsOpen: false, sessionsOpen: true), .closeSessions)
+        XCTAssertEqual(Key.action(inlineEditorOpen: false, replyToStop: true, panelOpen: false,
+                                  suggestionsOpen: false, sessionsOpen: false), .stopReply)
+    }
+
+    /// Esc in the session list used to close the whole panel (1.55.0
+    /// click-through). It closes the list, and the next press is the window's.
+    func testEscInTheSessionListClosesTheListAndKeepsTheWindow() {
+        let session = VitruvianCodeQuickPromptSession(environment: World().environment, host: QuietHost())
+        session.toggleSessions(configuration: VitruvianCodeConfiguration())
+        XCTAssertEqual(session.mode, .sessions)
+
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .closeSessions)
+        XCTAssertEqual(session.mode, .compact, "with no conversation, back to the bare input")
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .dismiss)
+    }
+
+    /// Esc on the `/` menu used to close the whole panel. It hides the menu,
+    /// keeps what was typed, and the menu comes back when the draft changes.
+    func testEscHidesTheSlashMenuAndKeepsTheDraft() {
+        let session = VitruvianCodeQuickPromptSession(environment: World().environment, host: QuietHost())
+        session.draft = "/c"
+        XCTAssertFalse(session.matchingSlashCommands.isEmpty, "the menu is showing")
+
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .closeSuggestions)
+        XCTAssertTrue(session.matchingSlashCommands.isEmpty, "the menu is hidden")
+        XCTAssertEqual(session.draft, "/c", "what was typed stays")
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .dismiss, "the next press is the window's")
+
+        session.draft = "/co"
+        XCTAssertFalse(session.matchingSlashCommands.isEmpty, "typing brings the menu back")
+    }
+
+    /// Typing `/` in the bare input opens the drawer to give the list room.
+    /// Esc on the list used to leave the session list showing in its place;
+    /// it goes back to the bare input. A drawer the user opened stays open.
+    func testEscOnAListTypedIntoTheBareInputGoesBackToIt() {
+        let session = VitruvianCodeQuickPromptSession(environment: World().environment, host: QuietHost())
+        session.draft = "/c"
+        session.openSessionsForSuggestions(configuration: VitruvianCodeConfiguration())
+        XCTAssertEqual(session.mode, .sessions)
+
+        XCTAssertEqual(session.pressEscape(stoppingReply: true), .closeSuggestions)
+        XCTAssertEqual(session.mode, .compact, "back to the bare input, not the session list")
+        XCTAssertEqual(session.draft, "/c")
+
+        let opened = VitruvianCodeQuickPromptSession(environment: World().environment, host: QuietHost())
+        opened.toggleSessions(configuration: VitruvianCodeConfiguration())
+        opened.draft = "/c"
+        XCTAssertEqual(opened.pressEscape(stoppingReply: true), .closeSuggestions)
+        XCTAssertEqual(opened.mode, .sessions, "the drawer the user opened stays")
     }
 
     /// Vitruvian's windows close on Esc and let the reply go on arriving.

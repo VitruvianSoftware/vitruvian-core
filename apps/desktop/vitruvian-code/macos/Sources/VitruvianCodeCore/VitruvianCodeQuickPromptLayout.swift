@@ -207,6 +207,13 @@ public enum VitruvianCodeEscapeKey {
         /// Something is being edited in place in the chat (the model's
         /// name): the press closes that editor, and the window stays.
         case closeInlineEditor
+        /// A panel is open over the chat (the MCP servers): it closes.
+        case closePanel
+        /// The `/` command or `@` file list is showing: it hides, and what
+        /// was typed stays.
+        case closeSuggestions
+        /// The recent-sessions drawer is open: it closes, back to the chat.
+        case closeSessions
         /// A reply is arriving, in a window whose Esc stops one: it stops,
         /// and the window stays.
         case stopReply
@@ -220,8 +227,16 @@ public enum VitruvianCodeEscapeKey {
     /// it and not the window. `replyToStop` is whether a reply is in flight
     /// that this window's Esc stops; a window whose Esc never stops one
     /// passes false.
-    public static func action(inlineEditorOpen: Bool, replyToStop: Bool) -> Action {
+    ///
+    /// Then the innermost thing on show closes before anything under it: a
+    /// panel over the chat, the `/` or `@` list, the sessions drawer. A press used
+    /// to close the whole window from any of them, losing the place.
+    public static func action(inlineEditorOpen: Bool, replyToStop: Bool, panelOpen: Bool = false,
+                              suggestionsOpen: Bool = false, sessionsOpen: Bool = false) -> Action {
         if inlineEditorOpen { return .closeInlineEditor }
+        if panelOpen { return .closePanel }
+        if suggestionsOpen { return .closeSuggestions }
+        if sessionsOpen { return .closeSessions }
         if replyToStop { return .stopReply }
         return .dismiss
     }

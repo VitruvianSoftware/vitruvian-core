@@ -47,6 +47,8 @@ public struct VitruvianCodeChatStrings: Sendable, Equatable {
     public var stopReply: String
     /// The round buttons beside the pill.
     public var sessionsToggle: String
+    /// The shortcut written after `sessionsToggle` in its tooltip; both apps' windows open the drawer with ⌘Y.
+    public var sessionsShortcut: String
     public var planModeOn: String
     public var planModeOff: String
     public var worktreeModeOn: String
@@ -387,6 +389,7 @@ public struct VitruvianCodeChatStrings: Sendable, Equatable {
         send: String = "Send",
         stopReply: String = "Stop",
         sessionsToggle: String = "Recent sessions",
+        sessionsShortcut: String = " (⌘Y)",
         planModeOn: String = "Plan mode on (read-only)",
         planModeOff: String = "Turn on plan mode",
         worktreeModeOn: String = "Worktree mode on (isolated branch)",
@@ -497,6 +500,7 @@ public struct VitruvianCodeChatStrings: Sendable, Equatable {
         self.send = send
         self.stopReply = stopReply
         self.sessionsToggle = sessionsToggle
+        self.sessionsShortcut = sessionsShortcut
         self.planModeOn = planModeOn
         self.planModeOff = planModeOff
         self.worktreeModeOn = worktreeModeOn
