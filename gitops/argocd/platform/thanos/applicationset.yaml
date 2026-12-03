@@ -64,7 +64,7 @@ spec:
       source:
         repoURL: ghcr.io/thanos-community/helm-charts
         chart: thanos
-        targetRevision: "0.50.0"
+        targetRevision: "0.54.1"
         helm:
           version: v3
           values: |
