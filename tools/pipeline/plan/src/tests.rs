@@ -2365,3 +2365,26 @@ fn build_files_are_read_whatever_their_names_or_bytes() {
         assert!(planned.contains(&want.to_string()), "{planned:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_build_file_is_not_read_as_its_link() {
+    let (d, _, _, _) = queue_git_repo("symlinked", &[], &[]);
+    let root = d.to_str().unwrap().to_string();
+    std::os::unix::fs::symlink("../wand/BUILD", d.join("apps/newpkg/link.bzl")).unwrap();
+    let ctx = Ctx::background();
+    let run_git = |args: &[&str]| {
+        let mut c = Cmd::new("git", args);
+        c.dir = root.clone();
+        let (r, out) = exec::run(&c, &ctx);
+        assert!(
+            r.is_ok(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "link"]);
+    let err = git::build_files_at(&ctx, &root, "HEAD").unwrap_err();
+    assert!(err.contains("apps/newpkg/link.bzl is a symlink"), "{err}");
+}

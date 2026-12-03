@@ -223,6 +223,11 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
             continue;
         };
         if is_build_graph_file(path) && meta.split_whitespace().nth(1) == Some("blob") {
+            // A symlink's blob is its target's path, not the file Bazel
+            // reads: who it loads cannot be told from it.
+            if meta.starts_with("120000") {
+                return Err(format!("{path} is a symlink at {rev}"));
+            }
             let empty = meta.split_whitespace().nth(3) == Some("0");
             sizes.insert(path.to_string(), empty);
         }
