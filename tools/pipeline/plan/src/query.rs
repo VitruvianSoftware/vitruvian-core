@@ -540,21 +540,27 @@ pub enum Widening {
     /// an edge one of them added reaches that package over edges the old map
     /// already has, so planning the change plus these files is enough.
     BuildFiles(Vec<String>),
-    /// Something changed in between whose reach no file list bounds (a
-    /// lockfile a module extension reads, a .bzl that MODULE.bazel loads), so
-    /// plan everything changed since the map. The string says what, for the log.
+    /// Something changed in between whose reach no file list bounds (a file
+    /// MODULE.bazel reads, a .bzl it loads, a lockfile whose users cannot be
+    /// listed), so plan everything changed since the map. The string says
+    /// what, for the log.
     Full(String),
 }
 
-/// Files, by name, whose change can rewrite rules in packages other than
-/// their own without a BUILD or .bzl file changing: what a module extension
-/// generates from them is not in the diff.
+/// Files, by name, whose change can rewrite rules anywhere without a BUILD
+/// or .bzl file changing.
 const GRAPH_WIDE_FILES: &[&str] = &[
     ".bazelignore",
     "REPO.bazel",
     "WORKSPACE",
     "WORKSPACE.bazel",
     "WORKSPACE.bzlmod",
+];
+
+/// Lockfiles, by name: a module extension turns each into repositories of
+/// dependencies (a hub), so a change to one rewrites those repositories and
+/// the rules of the packages that use them, none of which is in the diff.
+const LOCKFILES: &[&str] = &[
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "go.mod",
@@ -564,6 +570,20 @@ const GRAPH_WIDE_FILES: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
 ];
+
+/// Whether a file is a lockfile: one of LOCKFILES, or a rules_jvm_external
+/// lock (`maven_install.json`, `<name>_install.json`). A lock named some
+/// other way is still one MODULE.bazel reads, so it plans everything.
+fn is_lock_name(name: &str) -> bool {
+    LOCKFILES.contains(&name) || name.ends_with("_install.json")
+}
+
+/// Whether git::build_files_at leaves a file MODULE.bazel names unread: a
+/// lockfile, which can be megabytes, and which only says which versions to
+/// fetch, not who uses them.
+pub(crate) fn is_lockfile(p: &str) -> bool {
+    is_lock_name(base_name(p)) || base_name(p) == "MODULE.bazel.lock"
+}
 
 fn base_name(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
@@ -576,31 +596,45 @@ fn is_build_file(p: &str) -> bool {
 /// How to plan against an older map, given what changed between its commit
 /// and the diff base (`between`), and the build files at the diff base and at
 /// the head (`trees`, from git::build_files_at), which say who loads a .bzl
-/// file. Both trees are read because a package that loads a changed macro at
-/// either end can have had its rules rewritten by it.
+/// file and who uses a lockfile's dependencies. Both trees are read because a
+/// package that loads a changed macro, or uses a changed hub, at either end
+/// can have had its rules rewritten by it.
 pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Widening {
     let mut build: BTreeSet<String> = BTreeSet::new();
     let mut bzl: Vec<String> = Vec::new();
+    let mut locks: Vec<String> = Vec::new();
     for f in between {
         let name = base_name(f);
         if GRAPH_WIDE_FILES.contains(&name) {
             return Widening::Full(format!("{f} changed since then"));
         }
-        if name.ends_with(".bzl") {
+        if is_lock_name(name) {
+            locks.push(f.clone());
+        } else if name.ends_with(".bzl") {
             bzl.push(f.clone());
         } else if is_build_file(f) {
             build.insert(f.clone());
         }
     }
-    if !bzl.is_empty() && trees.is_empty() {
+    if let Some(f) = bzl.first().filter(|_| trees.is_empty()) {
         return Widening::Full(format!(
-            "{} changed since then and who loads it was not read",
-            bzl[0]
+            "{f} changed since then and who loads it was not read"
+        ));
+    }
+    if let Some(f) = locks.first().filter(|_| trees.is_empty()) {
+        return Widening::Full(format!(
+            "{f} changed since then and who uses it was not read"
         ));
     }
     for tree in trees {
         let g = LoadGraph::new(tree);
-        if let Some(f) = between.iter().find(|f| g.module_reads.contains(f.as_str())) {
+        if let Some(why) = module_unreadable(&g.module, &g.module_name) {
+            return Widening::Full(why);
+        }
+        if let Some(f) = between
+            .iter()
+            .find(|f| !locks.contains(f) && g.module_reads.contains(f.as_str()))
+        {
             return Widening::Full(format!("{f}, which MODULE.bazel reads, changed since then"));
         }
         match g.loaders(&bzl) {
@@ -612,11 +646,19 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
                 ))
             }
         }
+        for lock in &locks {
+            match g.lock_users(tree, lock) {
+                Ok(b) => build.extend(b),
+                Err(why) => return Widening::Full(format!("{lock} changed since then and {why}")),
+            }
+        }
     }
-    // The .bzl files themselves too: a target can use one as a file (a
-    // bzl_library, a docs test's data) without loading it, and its package
-    // is planned as it would be were the change this entry's own.
+    // The .bzl files and lockfiles themselves too: a target can use one as a
+    // file (a bzl_library, a docs test's data, a license check) without
+    // loading it, and its package is planned as it would be were the change
+    // this entry's own.
     build.extend(bzl);
+    build.extend(locks);
     if build.is_empty() {
         Widening::None
     } else {
@@ -637,7 +679,7 @@ pub fn widening_note(w: &Widening) -> String {
                 String::new()
             };
             format!(
-                "since then the build graph changed only in the packages of {}{more} (their BUILD or .bzl files, or macros they load), so it plans this change's own files plus those",
+                "since then the build graph changed only in the packages of {}{more} (their BUILD or .bzl files, macros they load, or dependencies they use from a lockfile), so it plans this change's own files plus those",
                 shown.join(", ")
             )
         }
@@ -655,6 +697,15 @@ struct LoadGraph {
     /// Main-repository files MODULE.bazel names: extensions, lockfiles,
     /// patches. What they produce is not in any BUILD file.
     module_reads: BTreeSet<String>,
+    /// MODULE.bazel itself, and what resolving its labels needs.
+    module: String,
+    packages: BTreeSet<String>,
+    module_name: String,
+}
+
+/// The main-repository files MODULE.bazel names in a tree (see LoadGraph).
+pub(crate) fn module_named_files(tree: &[(String, String)]) -> BTreeSet<String> {
+    LoadGraph::new(tree).module_reads
 }
 
 impl LoadGraph {
@@ -692,7 +743,68 @@ impl LoadGraph {
         LoadGraph {
             loaded_by,
             module_reads,
+            module: module.to_string(),
+            packages,
+            module_name,
         }
+    }
+
+    /// The BUILD files that use the hub a changed lockfile feeds: those that
+    /// name one of its repositories in a string (a load of its macros, a
+    /// dependency label), directly or through a .bzl file they load.
+    ///
+    /// That is enough because only these packages can gain an edge from the
+    /// change: a hub's own repositories may gain edges among themselves, but
+    /// a path from a test to a main-repository package that runs through one
+    /// enters the hub from a package that names it, and that package reached
+    /// the test before the change too. Err is the reason the users cannot be
+    /// listed: no extension MODULE.bazel names is known to read the file, or
+    /// a file MODULE.bazel reads names the hub, so another repository may
+    /// depend on it from outside any BUILD file.
+    fn lock_users(
+        &self,
+        tree: &[(String, String)],
+        lock: &str,
+    ) -> Result<BTreeSet<String>, String> {
+        let (apparent, hubs) =
+            lock_repos(lock, &self.module, &self.packages, &self.module_name, tree)?;
+        let mut build = BTreeSet::new();
+        let mut bzl = Vec::new();
+        for (path, content) in tree {
+            // A Cargo manifest is read for its path dependencies, not as a
+            // build file.
+            if base_name(path) == "Cargo.toml" {
+                continue;
+            }
+            let Some(repo) = string_literals(content)
+                .iter()
+                .find_map(|l| named_repo(l, &apparent, &hubs))
+            else {
+                continue;
+            };
+            if path == "MODULE.bazel" {
+                return Err(format!(
+                    "MODULE.bazel names @{repo}, which it feeds, so another repository may depend on it"
+                ));
+            }
+            if self.module_reads.contains(path) {
+                return Err(format!(
+                    "{path}, which MODULE.bazel reads, names @{repo}, which it feeds"
+                ));
+            }
+            if is_build_file(path) {
+                build.insert(path.clone());
+            } else {
+                bzl.push(path.clone());
+            }
+        }
+        let loaders = self.loaders(&bzl).map_err(|via| {
+            format!(
+                "{via}, which MODULE.bazel reads, loads a file that names a repository it feeds"
+            )
+        })?;
+        build.extend(loaders);
+        Ok(build)
     }
 
     /// The BUILD files that load any of `bzl`, directly or through other .bzl
@@ -717,6 +829,604 @@ impl LoadGraph {
     }
 }
 
+/// The repositories a lockfile feeds, as files may name them: by the names
+/// `use_repo` gives them, and by their own (canonical labels end in it).
+/// Go's go_deps reads go.work and every module's go.mod and go.sum it lists,
+/// so a Go file feeds every repository go_deps makes; a Cargo.toml feeds the
+/// crate hub of the nearest workspace at or above it, and a Cargo.lock the
+/// hub that names it; a pnpm file feeds the npm_translate_lock hub of its
+/// lock; a Maven lock feeds the rules_jvm_external hub whose `lock_file` it
+/// is. Err says why they cannot be told.
+fn lock_repos(
+    lock: &str,
+    module: &str,
+    packages: &BTreeSet<String>,
+    module_name: &str,
+    tree: &[(String, String)],
+) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    // What cannot be read is never taken to name nothing: it plans
+    // everything instead.
+    let unreadable = |what: &str| {
+        Err(format!(
+            "{what} in MODULE.bazel is not one string, so who uses it cannot be told"
+        ))
+    };
+    let calls = module_calls(module);
+    let mut ext: BTreeMap<&str, String> = BTreeMap::new();
+    for c in calls.iter().filter(|c| c.callee == "use_extension") {
+        let Some(var) = c.target.as_deref() else {
+            continue;
+        };
+        let first_two: Vec<Option<String>> = c
+            .args
+            .iter()
+            .take(2)
+            .map(|(k, v)| if k.is_none() { string_value(v) } else { None })
+            .collect();
+        match first_two.as_slice() {
+            [Some(_), Some(e)] => {
+                ext.insert(var, e.clone());
+            }
+            _ => return unreadable(&format!("the use_extension for {var}")),
+        }
+    }
+    // Each extension variable's repositories: (name files use, repository).
+    let mut visible: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for c in calls.iter().filter(|c| c.callee == "use_repo") {
+        let mut args = c.args.iter();
+        let Some((None, var)) = args.next() else {
+            return unreadable("a use_repo");
+        };
+        let var = var.trim().to_string();
+        for (key, raw) in args {
+            let Some(repo) = string_value(raw) else {
+                return unreadable(&format!("the use_repo of {var}"));
+            };
+            visible
+                .entry(var.clone())
+                .or_default()
+                .push((key.clone().unwrap_or_else(|| repo.clone()), repo));
+        }
+    }
+    // The tags that read a lockfile must name it in plain strings.
+    for c in &calls {
+        let Some((var, tag)) = c.callee.split_once('.') else {
+            continue;
+        };
+        let keys: &[&str] = match tag {
+            "from_cargo" => &["name", "cargo_lock", "cargo_toml"],
+            "npm_translate_lock" => &["name", "pnpm_lock"],
+            "install" if ext.get(var).is_some_and(|e| e == "maven") => &["name", "lock_file"],
+            _ => &[],
+        };
+        let bad = keys.iter().find(|k| {
+            c.args
+                .iter()
+                .any(|(kk, v)| kk.as_deref() == Some(**k) && string_value(v).is_none())
+        });
+        if let Some(k) = bad {
+            return unreadable(&format!("the {k} of a {}", c.callee));
+        }
+    }
+    let name = base_name(lock);
+    let dir = parent_dir(lock);
+    let label_path = |l: &str| resolve_label(l, "MODULE.bazel", packages, module_name);
+    // A crate hub's workspace: where its manifest, or else its lock, is.
+    let cargo_root = |c: &ModuleCall| {
+        c.kw("cargo_toml")
+            .or_else(|| c.kw("cargo_lock"))
+            .and_then(|l| label_path(&l))
+            .map(|p| parent_dir(&p).to_string())
+    };
+    // (extension variable, its repository; None for all of them)
+    let mut fed: Vec<(String, Option<String>)> = Vec::new();
+    // Every crate hub, with its workspace, when a manifest changed.
+    let mut manifest_of: Vec<(String, String, String)> = Vec::new();
+    for c in &calls {
+        let Some((var, tag)) = c.callee.split_once('.') else {
+            continue;
+        };
+        let feeds = match (name, tag) {
+            // The lock it names, or, naming none, the one beside its manifest.
+            ("Cargo.lock", "from_cargo") => match c.kw("cargo_lock") {
+                Some(l) => label_path(&l).is_some_and(|p| p == lock),
+                None => c
+                    .kw("cargo_toml")
+                    .and_then(|l| label_path(&l))
+                    .is_none_or(|p| parent_dir(&p) == dir),
+            },
+            // Every crate hub is weighed for a manifest, below.
+            ("Cargo.toml", "from_cargo") => {
+                let (Some(hub), Some(root)) = (c.kw("name"), cargo_root(c)) else {
+                    return Err(format!(
+                        "a {} in MODULE.bazel has no name or no Cargo file, so its workspace cannot be placed",
+                        c.callee
+                    ));
+                };
+                manifest_of.push((var.to_string(), hub, root));
+                false
+            }
+            ("pnpm-lock.yaml" | "pnpm-workspace.yaml", "npm_translate_lock") => c
+                .kw("pnpm_lock")
+                .and_then(|l| label_path(&l))
+                .is_some_and(|p| {
+                    p == lock || (name == "pnpm-workspace.yaml" && parent_dir(&p) == dir)
+                }),
+            (_, "install") if ext.get(var).is_some_and(|e| e == "maven") => c
+                .kw("lock_file")
+                .and_then(|l| label_path(&l))
+                .is_some_and(|p| p == lock),
+            _ => false,
+        };
+        if feeds {
+            // rules_jvm_external names an unnamed install's hub "maven".
+            let default = (tag == "install").then(|| "maven".to_string());
+            let Some(hub) = c.kw("name").or(default) else {
+                return Err(format!(
+                    "the {} in MODULE.bazel that reads it has no name",
+                    c.callee
+                ));
+            };
+            fed.push((var.to_string(), Some(hub)));
+        }
+    }
+    if name == "Cargo.toml" {
+        fed.extend(cargo_manifest_hubs(dir, &manifest_of, tree));
+    }
+    if matches!(name, "go.mod" | "go.sum" | "go.work" | "go.work.sum") {
+        fed.extend(
+            ext.iter()
+                .filter(|(_, e)| *e == "go_deps")
+                .map(|(var, _)| (var.to_string(), None)),
+        );
+    }
+    if fed.is_empty() {
+        return Err("no module extension MODULE.bazel names is known to read it".to_string());
+    }
+    let mut apparent = BTreeSet::new();
+    let mut hubs = BTreeSet::new();
+    for (var, hub) in fed {
+        if let Some(h) = &hub {
+            hubs.insert(h.clone());
+        }
+        for (seen_as, repo) in visible.get(&var).into_iter().flatten() {
+            if hub.as_ref().is_none_or(|h| h == repo) {
+                apparent.insert(seen_as.clone());
+                hubs.insert(repo.clone());
+            }
+        }
+    }
+    Ok((apparent, hubs))
+}
+
+/// The crate hubs a changed manifest in `dir` feeds, given every crate hub
+/// as (extension variable, hub, workspace directory). Cargo takes the
+/// nearest workspace above a manifest (a member naming another with
+/// `package.workspace` aside), and a hub also reads every manifest its
+/// workspace reaches by path: `foo = { path = "../../packages/foo" }`,
+/// followed on from there. Any string in a manifest that names a directory
+/// holding another manifest counts as such a path.
+fn cargo_manifest_hubs(
+    dir: &str,
+    hubs: &[(String, String, String)],
+    tree: &[(String, String)],
+) -> Vec<(String, Option<String>)> {
+    let under =
+        |d: &str, root: &str| root.is_empty() || d == root || d.starts_with(&format!("{root}/"));
+    let manifests: BTreeMap<&str, &str> = tree
+        .iter()
+        .filter(|(p, _)| base_name(p) == "Cargo.toml")
+        .map(|(p, c)| (parent_dir(p), c.as_str()))
+        .collect();
+    // The workspaces nearest to a directory (more than one only when hubs
+    // share a workspace).
+    let owners = |d: &str| -> Vec<&(String, String, String)> {
+        let near = hubs
+            .iter()
+            .filter(|(_, _, r)| under(d, r))
+            .map(|(_, _, r)| r.len())
+            .max();
+        hubs.iter()
+            .filter(|(_, _, r)| under(d, r) && Some(r.len()) == near)
+            .collect()
+    };
+    let mut out: BTreeSet<(String, String)> = owners(dir)
+        .into_iter()
+        .map(|(v, h, _)| (v.clone(), h.clone()))
+        .collect();
+    for (var, hub, root) in hubs {
+        // The manifests this hub's workspace holds, then what they reach.
+        let mut todo: Vec<String> = manifests
+            .keys()
+            .filter(|d| owners(d).iter().any(|(_, h, r)| h == hub && r == root))
+            .map(|d| d.to_string())
+            .collect();
+        let mut seen: BTreeSet<String> = todo.iter().cloned().collect();
+        while let Some(d) = todo.pop() {
+            for lit in string_literals(manifests.get(d.as_str()).copied().unwrap_or("")) {
+                let Some(to) = join_relative(&d, &lit) else {
+                    continue;
+                };
+                if manifests.contains_key(to.as_str()) && seen.insert(to.clone()) {
+                    todo.push(to);
+                }
+            }
+        }
+        if seen.contains(dir) {
+            out.insert((var.clone(), hub.clone()));
+        }
+    }
+    out.into_iter().map(|(v, h)| (v, Some(h))).collect()
+}
+
+/// `rel` taken from directory `dir`, as a repository path, or None when it
+/// is not a relative path inside the repository.
+fn join_relative(dir: &str, rel: &str) -> Option<String> {
+    // Any other string is joined too: one that is no path names no
+    // directory holding a manifest, and taking a path in that does is only
+    // ever more to plan.
+    if rel.is_empty() || rel.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for p in rel.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The repository a string names (`@name//...`, `@@name//...`, or a
+/// canonical name ending in `+name`), if it is one of these.
+fn named_repo(lit: &str, apparent: &BTreeSet<String>, hubs: &BTreeSet<String>) -> Option<String> {
+    let b = lit.as_bytes();
+    let repo_char =
+        |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-' | b'+' | b'~');
+    let mut i = 0;
+    while let Some(j) = lit[i..].find('@') {
+        let at = i + j;
+        let start = if b.get(at + 1) == Some(&b'@') {
+            at + 2
+        } else {
+            at + 1
+        };
+        let mut end = start;
+        while end < b.len() && repo_char(b[end]) {
+            end += 1;
+        }
+        let repo = &lit[start..end];
+        let canonical_of = |h: &String| {
+            repo.strip_suffix(h.as_str())
+                .is_some_and(|p| p.ends_with('+') || p.ends_with('~'))
+        };
+        if !repo.is_empty()
+            && (apparent.contains(repo) || hubs.contains(repo) || hubs.iter().any(canonical_of))
+        {
+            return Some(repo.to_string());
+        }
+        i = end.max(at + 1);
+    }
+    None
+}
+
+/// A top-level call in MODULE.bazel: `target = callee(args)`, or
+/// `callee(args)`.
+struct ModuleCall {
+    target: Option<String>,
+    callee: String,
+    /// (keyword, value as written), in order; None for a positional one.
+    args: Vec<(Option<String>, String)>,
+}
+
+impl ModuleCall {
+    /// A keyword argument's value, when it is one string.
+    fn kw(&self, key: &str) -> Option<String> {
+        self.args
+            .iter()
+            .find(|(k, _)| k.as_deref() == Some(key))
+            .and_then(|(_, v)| string_value(v))
+    }
+}
+
+/// An argument's value when it is a single string literal.
+fn string_value(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if !raw.starts_with(['"', '\'']) || raw.len() < 2 {
+        return None;
+    }
+    if !raw[string_end(raw.as_bytes(), 0)..].trim().is_empty() {
+        return None;
+    }
+    string_literals(raw).into_iter().next()
+}
+
+/// Why the files MODULE.bazel reads cannot all be told, if they cannot.
+/// They are the main-repository labels its strings spell out
+/// (LoadGraph::new), wherever the string sits: a tag, a list, a constant a
+/// tag uses. What that misses is a file named in another file it
+/// `include()`s, or a label it builds from pieces: a statement that builds
+/// strings (`+`, `%`, `.format`, `.join`) beside a main-repository label, or
+/// from a name that holds one. Building strings with no label in sight (a
+/// URL from a version) is fine.
+fn module_unreadable(module: &str, module_name: &str) -> Option<String> {
+    if let Some(c) = module_calls(module).iter().find(|c| c.callee == "include") {
+        return Some(format!(
+            "MODULE.bazel includes {}, whose extension tags are not read",
+            c.args.first().map(|(_, v)| v.trim()).unwrap_or("a file")
+        ));
+    }
+    let main_label = |l: &str| {
+        l.find("//").is_some_and(|k| {
+            let repo = &l[..k];
+            repo.is_empty() || {
+                let name = repo.trim_start_matches('@');
+                repo.starts_with('@') && (name.is_empty() || name == module_name)
+            }
+        })
+    };
+    let statements = module_statements(module);
+    let words = |code: &str| -> Vec<String> {
+        code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    // A function can build strings from the labels it is called with, out
+    // of sight of the call.
+    if let Some((text, _)) = statements.iter().find(|(_, code)| {
+        code.trim_start().starts_with("def ") || words(code).iter().any(|w| w == "lambda")
+    }) {
+        return Some(format!(
+            "MODULE.bazel defines a function ({}), whose callers' strings cannot be followed",
+            text.trim().lines().next().unwrap_or("")
+        ));
+    }
+    // Names bound to something that spells out a label, or to another such
+    // name, followed to the end.
+    let bindings: Vec<(&str, &str, &str)> = statements
+        .iter()
+        .filter_map(|(text, code)| {
+            let (name, rest) = code.split_once('=')?;
+            let name = name.trim();
+            let ok = !rest.starts_with('=')
+                && !name.is_empty()
+                && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+            ok.then_some((name, text.as_str(), rest))
+        })
+        .collect();
+    let mut holds_label: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let before = holds_label.len();
+        for (name, text, rest) in &bindings {
+            if string_literals(text).iter().any(|l| main_label(l))
+                || words(rest).iter().any(|w| holds_label.contains(w))
+            {
+                holds_label.insert(name.to_string());
+            }
+        }
+        if holds_label.len() == before {
+            break;
+        }
+    }
+    for (text, code) in &statements {
+        let builds =
+            code.contains(['+', '%']) || code.contains(".format(") || code.contains(".join(");
+        if !builds {
+            continue;
+        }
+        if let Some(l) = string_literals(text).into_iter().find(|l| main_label(l)) {
+            return Some(format!(
+                "MODULE.bazel builds strings in a statement that spells out \"{l}\", so the files it reads cannot be told"
+            ));
+        }
+        if let Some(n) = words(code).into_iter().find(|w| holds_label.contains(w)) {
+            return Some(format!(
+                "MODULE.bazel builds strings from {n}, which spells out a label, so the files it reads cannot be told"
+            ));
+        }
+    }
+    None
+}
+
+/// MODULE.bazel's top-level statements, each as its text and its code: the
+/// text with every string emptied and comments left out.
+fn module_statements(src: &str) -> Vec<(String, String)> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let (mut text, mut code) = (String::new(), String::new());
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            let end = string_end(b, i);
+            text.push_str(&src[i..end]);
+            code.push_str("\"\"");
+            i = end;
+            continue;
+        }
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'\n' if depth == 0 => {
+                if !code.trim().is_empty() {
+                    out.push((std::mem::take(&mut text), std::mem::take(&mut code)));
+                }
+                text.clear();
+                code.clear();
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let n = src[i..].chars().next().map_or(1, char::len_utf8);
+        text.push_str(&src[i..i + n]);
+        code.push_str(&src[i..i + n]);
+        i += n;
+    }
+    if !code.trim().is_empty() {
+        out.push((text, code));
+    }
+    out
+}
+
+/// Past the end of the string literal that opens at `i` (or of its line, or
+/// of `b`, when it is not closed).
+fn string_end(b: &[u8], i: usize) -> usize {
+    let c = b[i];
+    let triple = i + 2 < b.len() && b[i + 1] == c && b[i + 2] == c;
+    let open = if triple { 3 } else { 1 };
+    let mut k = i + open;
+    while k < b.len() {
+        if b[k] == b'\\' {
+            k += 2;
+            continue;
+        }
+        if b[k] == c && (!triple || (k + 2 < b.len() && b[k + 1] == c && b[k + 2] == c)) {
+            return k + open;
+        }
+        if !triple && b[k] == b'\n' {
+            return k;
+        }
+        k += 1;
+    }
+    b.len()
+}
+
+/// The calls at the top level of MODULE.bazel, in order.
+fn module_calls(src: &str) -> Vec<ModuleCall> {
+    let b = src.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.';
+    let mut out = Vec::new();
+    let mut target: Option<String> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            i = string_end(b, i);
+            target = None;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < b.len() && ident(b[i]) {
+                i += 1;
+            }
+            let name = &src[start..i];
+            let mut k = i;
+            while k < b.len() && (b[k] == b' ' || b[k] == b'\t') {
+                k += 1;
+            }
+            if b.get(k) == Some(&b'=') && b.get(k + 1) != Some(&b'=') {
+                target = Some(name.to_string());
+                i = k + 1;
+            } else if b.get(k) == Some(&b'(') {
+                let (end, args) = call_args(src, k);
+                out.push(ModuleCall {
+                    target: target.take(),
+                    callee: name.to_string(),
+                    args,
+                });
+                i = end;
+            } else {
+                target = None;
+            }
+            continue;
+        }
+        if !c.is_ascii_whitespace() {
+            target = None;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The arguments of the call whose `(` is at `open`, and where it ends.
+fn call_args(src: &str, open: usize) -> (usize, Vec<(Option<String>, String)>) {
+    let b = src.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open + 1;
+    let mut start = i;
+    let mut pieces: Vec<String> = Vec::new();
+    // The argument's text with its comments left out.
+    let mut piece = String::new();
+    let mut end = b.len();
+    while i < b.len() {
+        let c = b[i];
+        if c == b'#' {
+            piece.push_str(&src[start..i]);
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            start = i;
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            i = string_end(b, i);
+            continue;
+        }
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth > 0 => depth -= 1,
+            b')' | b']' | b'}' => {
+                piece.push_str(&src[start..i]);
+                pieces.push(std::mem::take(&mut piece));
+                end = i + 1;
+                break;
+            }
+            b',' if depth == 0 => {
+                piece.push_str(&src[start..i]);
+                pieces.push(std::mem::take(&mut piece));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if i >= b.len() {
+        piece.push_str(&src[start.min(b.len())..]);
+        pieces.push(piece);
+    }
+    let mut args = Vec::new();
+    for p in pieces {
+        let p = p.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let pb = p.as_bytes();
+        let mut k = 0;
+        while k < pb.len() && (pb[k].is_ascii_alphanumeric() || pb[k] == b'_') {
+            k += 1;
+        }
+        let rest = p[k..].trim_start();
+        let is_kw =
+            k > 0 && !pb[0].is_ascii_digit() && rest.starts_with('=') && !rest.starts_with("==");
+        if is_kw {
+            args.push((Some(p[..k].to_string()), rest[1..].trim().to_string()));
+        } else {
+            args.push((None, p.to_string()));
+        }
+    }
+    (end, args)
+}
+
 fn parent_dir(p: &str) -> &str {
     p.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
@@ -733,33 +1443,14 @@ fn package_of<'a>(file: &'a str, packages: &BTreeSet<String>) -> &'a str {
     }
 }
 
-/// `module(name = "...")` in MODULE.bazel, or "".
+/// `module(name = "...")` in MODULE.bazel, or "": the top-level call
+/// itself, not one in a comment or a call whose name ends in `module`.
 fn module_name(module: &str) -> String {
-    let Some(i) = module.find("module(") else {
-        return String::new();
-    };
-    let rest = &module[i..];
-    let end = rest.find(')').unwrap_or(rest.len());
-    let call = &rest[..end];
-    let cb = call.as_bytes();
-    let mut at = 0;
-    while let Some(j) = call[at..].find("name") {
-        let i = at + j;
-        // `name`, not `repo_name` or `name_x`.
-        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-        if (i > 0 && ident(cb[i - 1])) || cb.get(i + 4).is_some_and(|&c| ident(c)) {
-            at = i + 4;
-            continue;
-        }
-        let after = call[i + 4..].trim_start();
-        if let Some(v) = after.strip_prefix('=') {
-            if let Some(lit) = string_literals(v.trim_start()).into_iter().next() {
-                return lit;
-            }
-        }
-        at = i + 4;
-    }
-    String::new()
+    module_calls(module)
+        .iter()
+        .find(|c| c.callee == "module")
+        .and_then(|c| c.kw("name"))
+        .unwrap_or_default()
 }
 
 /// The path of the main-repository file a label names, or None for another

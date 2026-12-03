@@ -199,7 +199,14 @@ pub fn is_build_graph_file(path: &str) -> bool {
     name == "BUILD" || name == "BUILD.bazel" || name.ends_with(".bzl") || path == "MODULE.bazel"
 }
 
-/// Every BUILD, BUILD.bazel and .bzl file, and MODULE.bazel, at a commit, as
+/// Whether a path is a Cargo manifest: read with the build files, for the
+/// path dependencies that tie one crate hub's workspace to another's crates.
+fn is_cargo_manifest(path: &str) -> bool {
+    path.rsplit('/').next() == Some("Cargo.toml")
+}
+
+/// Every BUILD, BUILD.bazel and .bzl file, every Cargo.toml, MODULE.bazel, and the other files
+/// MODULE.bazel names (patches, say, but not lockfiles), at a commit, as
 /// (path, content). Read from git, not the checkout, so it works for any
 /// commit. An empty BUILD file is listed too: it still makes a package.
 pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, String)>, String> {
@@ -218,11 +225,18 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
     let listing = String::from_utf8_lossy(&out.stdout).into_owned();
     // "<mode> <type> <sha> <size>\t<path>"
     let mut sizes: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+    // Every file's mode, for the files MODULE.bazel names.
+    let mut modes: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
     for entry in listing.split('\0') {
         let Some((meta, path)) = entry.split_once('\t') else {
             continue;
         };
-        if is_build_graph_file(path) && meta.split_whitespace().nth(1) == Some("blob") {
+        if meta.split_whitespace().nth(1) == Some("blob") {
+            modes.insert(path, meta.split_whitespace().next().unwrap_or(""));
+        }
+        if (is_build_graph_file(path) || is_cargo_manifest(path))
+            && meta.split_whitespace().nth(1) == Some("blob")
+        {
             // A symlink's blob is its target's path, not the file Bazel
             // reads: who it loads cannot be told from it.
             if meta.starts_with("120000") {
@@ -256,6 +270,7 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
             ":(glob)**/BUILD",
             ":(glob)**/BUILD.bazel",
             ":(glob)**/*.bzl",
+            ":(glob)**/Cargo.toml",
             "MODULE.bazel",
         ],
     );
@@ -299,6 +314,33 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
             }
             *content = String::from_utf8_lossy(&out.stdout).into_owned();
         }
+    }
+    // The files MODULE.bazel names that are not build files: what they say
+    // (a patch's BUILD lines, say) is part of the graph too. A label that
+    // names a target, not a file, matches no path and is passed over.
+    let tree: Vec<(String, String)> = files.iter().map(|(p, c)| (p.clone(), c.clone())).collect();
+    for path in crate::query::module_named_files(&tree) {
+        if files.contains_key(&path) || crate::query::is_lockfile(&path) {
+            continue;
+        }
+        let Some(mode) = modes.get(path.as_str()) else {
+            continue;
+        };
+        if *mode == "120000" {
+            return Err(format!("{path} is a symlink at {rev}"));
+        }
+        let spec = format!("{rev}:{path}");
+        let mut c = git_cmd(root, &["cat-file", "blob", &spec]);
+        c.stdout = Io::Capture;
+        c.stderr = Io::Capture;
+        let (r, out) = exec::run(&c, ctx);
+        if let Err(e) = r {
+            return Err(format!(
+                "cannot read {path} at {rev}: {e}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        files.insert(path, String::from_utf8_lossy(&out.stdout).into_owned());
     }
     Ok(files.into_iter().collect())
 }
