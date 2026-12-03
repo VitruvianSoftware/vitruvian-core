@@ -1937,6 +1937,14 @@ const queueRunner = "on"
 // so ALLGREEN keeps every commit on main 100% green without head-of-line
 // stalls.
 //
+// CheckResponseTimeoutMinutes is 90: the queue drops an entry whose checks
+// have not all reported by then, even if every one later passes. Mac jobs
+// (runner label xcode-27, 5 runners) wait for a runner when the queue is busy:
+// over 251 queue runs from 2026-11-25 to 2026-12-03 the wait reached 50
+// minutes, and full sweeps that wake all nine Mac units took 45-55 minutes.
+// At 60, #5664 was dropped at 63 minutes with every check green. 90 leaves
+// room for that wait; each job still has its own timeout-minutes.
+//
 // MaxEntriesToBuild and MaxEntriesToMerge are capped at 3 to match the
 // 8-runner homelab vitruvian-queue pool: building 10 entries at once queued
 // 60+ first-wave Bazel jobs ahead of position 1's second-wave unit-* jobs
@@ -1946,7 +1954,7 @@ func mergeQueueRule() *github.RepositoryRulesetRulesMergeQueueArgs {
 	return &github.RepositoryRulesetRulesMergeQueueArgs{
 		MergeMethod:                  pulumi.String("SQUASH"),
 		GroupingStrategy:             pulumi.String("ALLGREEN"),
-		CheckResponseTimeoutMinutes:  pulumi.Int(60),
+		CheckResponseTimeoutMinutes:  pulumi.Int(90),
 		MinEntriesToMerge:            pulumi.Int(1),
 		MinEntriesToMergeWaitMinutes: pulumi.Int(5),
 		MaxEntriesToBuild:            pulumi.Int(3),

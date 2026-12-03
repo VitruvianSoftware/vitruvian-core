@@ -197,7 +197,7 @@ func TestMergeQueueRule(t *testing.T) {
 	}{
 		{"MergeMethod", r.MergeMethod, pulumi.String("SQUASH")},
 		{"GroupingStrategy", r.GroupingStrategy, pulumi.String("ALLGREEN")},
-		{"CheckResponseTimeoutMinutes", r.CheckResponseTimeoutMinutes, pulumi.Int(60)},
+		{"CheckResponseTimeoutMinutes", r.CheckResponseTimeoutMinutes, pulumi.Int(90)},
 		{"MinEntriesToMerge", r.MinEntriesToMerge, pulumi.Int(1)},
 		{"MinEntriesToMergeWaitMinutes", r.MinEntriesToMergeWaitMinutes, pulumi.Int(5)},
 		{"MaxEntriesToBuild", r.MaxEntriesToBuild, pulumi.Int(3)},
