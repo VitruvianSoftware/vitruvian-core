@@ -763,10 +763,16 @@ impl LoadGraph {
         tree: &[(String, String)],
         lock: &str,
     ) -> Result<BTreeSet<String>, String> {
-        let (apparent, hubs) = lock_repos(lock, &self.module, &self.packages, &self.module_name)?;
+        let (apparent, hubs) =
+            lock_repos(lock, &self.module, &self.packages, &self.module_name, tree)?;
         let mut build = BTreeSet::new();
         let mut bzl = Vec::new();
         for (path, content) in tree {
+            // A Cargo manifest is read for its path dependencies, not as a
+            // build file.
+            if base_name(path) == "Cargo.toml" {
+                continue;
+            }
             let Some(repo) = string_literals(content)
                 .iter()
                 .find_map(|l| named_repo(l, &apparent, &hubs))
@@ -833,31 +839,81 @@ fn lock_repos(
     module: &str,
     packages: &BTreeSet<String>,
     module_name: &str,
+    tree: &[(String, String)],
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+    // What cannot be read is never taken to name nothing: it plans
+    // everything instead.
+    let unreadable = |what: &str| {
+        Err(format!(
+            "{what} in MODULE.bazel is not plain strings, so who uses it cannot be told"
+        ))
+    };
     let calls = module_calls(module);
-    let ext: BTreeMap<&str, String> = calls
-        .iter()
-        .filter(|c| c.callee == "use_extension")
-        .filter_map(|c| Some((c.target.as_deref()?, c.positional().nth(1)?)))
-        .collect();
+    if let Some(c) = calls.iter().find(|c| c.callee == "include") {
+        return Err(format!(
+            "MODULE.bazel includes {}, whose extension tags are not read",
+            c.args.first().map(|(_, v)| v.trim()).unwrap_or("a file")
+        ));
+    }
+    let mut ext: BTreeMap<&str, String> = BTreeMap::new();
+    for c in calls.iter().filter(|c| c.callee == "use_extension") {
+        let Some(var) = c.target.as_deref() else {
+            continue;
+        };
+        let first_two: Vec<Option<String>> = c
+            .args
+            .iter()
+            .take(2)
+            .map(|(k, v)| if k.is_none() { string_value(v) } else { None })
+            .collect();
+        match first_two.as_slice() {
+            [Some(_), Some(e)] => {
+                ext.insert(var, e.clone());
+            }
+            _ => return unreadable(&format!("the use_extension for {var}")),
+        }
+    }
     // Each extension variable's repositories: (name files use, repository).
     let mut visible: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for c in calls.iter().filter(|c| c.callee == "use_repo") {
         let mut args = c.args.iter();
         let Some((None, var)) = args.next() else {
+            return unreadable("a use_repo");
+        };
+        let var = var.trim().to_string();
+        for (key, raw) in args {
+            let Some(repo) = string_value(raw) else {
+                return unreadable(&format!("the use_repo of {var}"));
+            };
+            visible
+                .entry(var.clone())
+                .or_default()
+                .push((key.clone().unwrap_or_else(|| repo.clone()), repo));
+        }
+    }
+    // The tags that read a lockfile must name it in plain strings.
+    for c in &calls {
+        let Some((var, tag)) = c.callee.split_once('.') else {
             continue;
         };
-        let names = visible.entry(var.trim().to_string()).or_default();
-        for (key, raw) in args {
-            if let Some(repo) = string_value(raw) {
-                names.push((key.clone().unwrap_or_else(|| repo.clone()), repo));
-            }
+        let keys: &[&str] = match tag {
+            "from_cargo" => &["name", "cargo_lock", "cargo_toml"],
+            "npm_translate_lock" => &["name", "pnpm_lock"],
+            "install" if ext.get(var).is_some_and(|e| e == "maven") => &["name", "lock_file"],
+            _ => &[],
+        };
+        let bad = keys.iter().find(|k| {
+            c.args
+                .iter()
+                .any(|(kk, v)| kk.as_deref() == Some(**k) && string_value(v).is_none())
+        });
+        if let Some(k) = bad {
+            return unreadable(&format!("the {k} of a {}", c.callee));
         }
     }
     let name = base_name(lock);
     let dir = parent_dir(lock);
     let label_path = |l: &str| resolve_label(l, "MODULE.bazel", packages, module_name);
-    let under = |root: &str| root.is_empty() || dir == root || dir.starts_with(&format!("{root}/"));
     // A crate hub's workspace: where its manifest, or else its lock, is.
     let cargo_root = |c: &ModuleCall| {
         c.kw("cargo_toml")
@@ -867,7 +923,7 @@ fn lock_repos(
     };
     // (extension variable, its repository; None for all of them)
     let mut fed: Vec<(String, Option<String>)> = Vec::new();
-    // The crate hubs a manifest may belong to, by workspace.
+    // Every crate hub, with its workspace, when a manifest changed.
     let mut manifest_of: Vec<(String, String, String)> = Vec::new();
     for c in &calls {
         let Some((var, tag)) = c.callee.split_once('.') else {
@@ -882,9 +938,17 @@ fn lock_repos(
                     .and_then(|l| label_path(&l))
                     .is_none_or(|p| parent_dir(&p) == dir),
             },
-            // A manifest belongs to the nearest workspace at or above it, as
-            // Cargo finds it: kept here, and the nearer ones dropped below.
-            ("Cargo.toml", "from_cargo") => cargo_root(c).is_some_and(|r| under(&r)),
+            // Every crate hub is weighed for a manifest, below.
+            ("Cargo.toml", "from_cargo") => {
+                let (Some(hub), Some(root)) = (c.kw("name"), cargo_root(c)) else {
+                    return Err(format!(
+                        "a {} in MODULE.bazel has no name or no Cargo file, so its workspace cannot be placed",
+                        c.callee
+                    ));
+                };
+                manifest_of.push((var.to_string(), hub, root));
+                false
+            }
             ("pnpm-lock.yaml" | "pnpm-workspace.yaml", "npm_translate_lock") => c
                 .kw("pnpm_lock")
                 .and_then(|l| label_path(&l))
@@ -906,21 +970,11 @@ fn lock_repos(
                     c.callee
                 ));
             };
-            if name == "Cargo.toml" {
-                let root = cargo_root(c).unwrap_or_default();
-                manifest_of.push((var.to_string(), hub, root));
-            } else {
-                fed.push((var.to_string(), Some(hub)));
-            }
+            fed.push((var.to_string(), Some(hub)));
         }
     }
-    // Cargo takes the nearest workspace above a manifest (a member naming
-    // another with `package.workspace` aside), so only the deepest counts.
-    let nearest = manifest_of.iter().map(|(_, _, r)| r.len()).max();
-    for (var, hub, root) in manifest_of {
-        if Some(root.len()) == nearest {
-            fed.push((var, Some(hub)));
-        }
+    if name == "Cargo.toml" {
+        fed.extend(cargo_manifest_hubs(dir, &manifest_of, tree));
     }
     if matches!(name, "go.mod" | "go.sum" | "go.work" | "go.work.sum") {
         fed.extend(
@@ -946,6 +1000,85 @@ fn lock_repos(
         }
     }
     Ok((apparent, hubs))
+}
+
+/// The crate hubs a changed manifest in `dir` feeds, given every crate hub
+/// as (extension variable, hub, workspace directory). Cargo takes the
+/// nearest workspace above a manifest (a member naming another with
+/// `package.workspace` aside), and a hub also reads every manifest its
+/// workspace reaches by path: `foo = { path = "../../packages/foo" }`,
+/// followed on from there. Any string in a manifest that names a directory
+/// holding another manifest counts as such a path.
+fn cargo_manifest_hubs(
+    dir: &str,
+    hubs: &[(String, String, String)],
+    tree: &[(String, String)],
+) -> Vec<(String, Option<String>)> {
+    let under =
+        |d: &str, root: &str| root.is_empty() || d == root || d.starts_with(&format!("{root}/"));
+    let manifests: BTreeMap<&str, &str> = tree
+        .iter()
+        .filter(|(p, _)| base_name(p) == "Cargo.toml")
+        .map(|(p, c)| (parent_dir(p), c.as_str()))
+        .collect();
+    // The workspaces nearest to a directory (more than one only when hubs
+    // share a workspace).
+    let owners = |d: &str| -> Vec<&(String, String, String)> {
+        let near = hubs
+            .iter()
+            .filter(|(_, _, r)| under(d, r))
+            .map(|(_, _, r)| r.len())
+            .max();
+        hubs.iter()
+            .filter(|(_, _, r)| under(d, r) && Some(r.len()) == near)
+            .collect()
+    };
+    let mut out: BTreeSet<(String, String)> = owners(dir)
+        .into_iter()
+        .map(|(v, h, _)| (v.clone(), h.clone()))
+        .collect();
+    for (var, hub, root) in hubs {
+        // The manifests this hub's workspace holds, then what they reach.
+        let mut todo: Vec<String> = manifests
+            .keys()
+            .filter(|d| owners(d).iter().any(|(_, h, r)| h == hub && r == root))
+            .map(|d| d.to_string())
+            .collect();
+        let mut seen: BTreeSet<String> = todo.iter().cloned().collect();
+        while let Some(d) = todo.pop() {
+            for lit in string_literals(manifests.get(d.as_str()).copied().unwrap_or("")) {
+                let Some(to) = join_relative(&d, &lit) else {
+                    continue;
+                };
+                if manifests.contains_key(to.as_str()) && seen.insert(to.clone()) {
+                    todo.push(to);
+                }
+            }
+        }
+        if seen.contains(dir) {
+            out.insert((var.clone(), hub.clone()));
+        }
+    }
+    out.into_iter().map(|(v, h)| (v, Some(h))).collect()
+}
+
+/// `rel` taken from directory `dir`, as a repository path, or None when it
+/// is not a relative path inside the repository.
+fn join_relative(dir: &str, rel: &str) -> Option<String> {
+    if rel.is_empty() || rel.starts_with('/') || rel.contains("://") || rel.contains(['\n', ' ']) {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for p in rel.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// The repository a string names (`@name//...`, `@@name//...`, or a
@@ -997,14 +1130,6 @@ impl ModuleCall {
             .iter()
             .find(|(k, _)| k.as_deref() == Some(key))
             .and_then(|(_, v)| string_value(v))
-    }
-
-    /// The positional arguments that are one string each, in order.
-    fn positional(&self) -> impl Iterator<Item = String> + '_ {
-        self.args
-            .iter()
-            .filter(|(k, _)| k.is_none())
-            .filter_map(|(_, v)| string_value(v))
     }
 }
 
@@ -1182,33 +1307,14 @@ fn package_of<'a>(file: &'a str, packages: &BTreeSet<String>) -> &'a str {
     }
 }
 
-/// `module(name = "...")` in MODULE.bazel, or "".
+/// `module(name = "...")` in MODULE.bazel, or "": the top-level call
+/// itself, not one in a comment or a call whose name ends in `module`.
 fn module_name(module: &str) -> String {
-    let Some(i) = module.find("module(") else {
-        return String::new();
-    };
-    let rest = &module[i..];
-    let end = rest.find(')').unwrap_or(rest.len());
-    let call = &rest[..end];
-    let cb = call.as_bytes();
-    let mut at = 0;
-    while let Some(j) = call[at..].find("name") {
-        let i = at + j;
-        // `name`, not `repo_name` or `name_x`.
-        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-        if (i > 0 && ident(cb[i - 1])) || cb.get(i + 4).is_some_and(|&c| ident(c)) {
-            at = i + 4;
-            continue;
-        }
-        let after = call[i + 4..].trim_start();
-        if let Some(v) = after.strip_prefix('=') {
-            if let Some(lit) = string_literals(v.trim_start()).into_iter().next() {
-                return lit;
-            }
-        }
-        at = i + 4;
-    }
-    String::new()
+    module_calls(module)
+        .iter()
+        .find(|c| c.callee == "module")
+        .and_then(|c| c.kw("name"))
+        .unwrap_or_default()
 }
 
 /// The path of the main-repository file a label names, or None for another

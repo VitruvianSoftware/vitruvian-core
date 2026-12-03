@@ -199,7 +199,13 @@ pub fn is_build_graph_file(path: &str) -> bool {
     name == "BUILD" || name == "BUILD.bazel" || name.ends_with(".bzl") || path == "MODULE.bazel"
 }
 
-/// Every BUILD, BUILD.bazel and .bzl file, MODULE.bazel, and the other files
+/// Whether a path is a Cargo manifest: read with the build files, for the
+/// path dependencies that tie one crate hub's workspace to another's crates.
+fn is_cargo_manifest(path: &str) -> bool {
+    path.rsplit('/').next() == Some("Cargo.toml")
+}
+
+/// Every BUILD, BUILD.bazel and .bzl file, every Cargo.toml, MODULE.bazel, and the other files
 /// MODULE.bazel names (patches, say, but not lockfiles), at a commit, as
 /// (path, content). Read from git, not the checkout, so it works for any
 /// commit. An empty BUILD file is listed too: it still makes a package.
@@ -228,7 +234,9 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
         if meta.split_whitespace().nth(1) == Some("blob") {
             modes.insert(path, meta.split_whitespace().next().unwrap_or(""));
         }
-        if is_build_graph_file(path) && meta.split_whitespace().nth(1) == Some("blob") {
+        if (is_build_graph_file(path) || is_cargo_manifest(path))
+            && meta.split_whitespace().nth(1) == Some("blob")
+        {
             // A symlink's blob is its target's path, not the file Bazel
             // reads: who it loads cannot be told from it.
             if meta.starts_with("120000") {
@@ -262,6 +270,7 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
             ":(glob)**/BUILD",
             ":(glob)**/BUILD.bazel",
             ":(glob)**/*.bzl",
+            ":(glob)**/Cargo.toml",
             "MODULE.bazel",
         ],
     );

@@ -1092,6 +1092,138 @@ fn a_package_that_uses_the_hub_at_either_end_counts() {
 }
 
 #[test]
+fn a_manifest_feeds_every_hub_whose_workspace_reaches_it_by_path() {
+    // packages/mcp-auth's case: one hub's crates depend on a crate that
+    // sits in another hub's workspace, by path, and on through it.
+    let trees = vec![hubs_tree(&[
+        (
+            "apps/wand/Cargo.toml",
+            // A manifest MODULE.bazel reads that mentions the hub is not
+            // a file through which another repository depends on it.
+            "[package]\ndescription = \"built as @wc//:wand\"\n[dependencies]\nshared = { path = \"../../packages/shared\" }\nserde = \"1.0\"\n",
+        ),
+        ("apps/wand/core/Cargo.toml", "[package]\nname = \"core\"\n"),
+        (
+            "packages/shared/Cargo.toml",
+            "[dependencies]\nbase = { path = '../base' }  # on through it\n",
+        ),
+        ("packages/base/Cargo.toml", "[package]\nname = \"base\"\n"),
+        ("packages/lone/Cargo.toml", "[package]\nname = \"lone\"\n"),
+        // A sibling whose name only starts like Wand's workspace.
+        ("apps/wand2/Cargo.toml", "[package]\nname = \"wand2\"\n"),
+    ])];
+    let wand_and_root = v(&[
+        "apps/other/BUILD",
+        "apps/wand/BUILD",
+        "apps/wand/core/BUILD",
+        "apps/wand/ui/BUILD",
+    ]);
+    for f in ["packages/shared/Cargo.toml", "packages/base/Cargo.toml"] {
+        let mut want = wand_and_root.clone();
+        want.push(f.to_string());
+        want.sort();
+        assert_eq!(
+            widening_for(&v(&[f]), &trees),
+            Widening::BuildFiles(want),
+            "{f}"
+        );
+    }
+    // Reached by no other workspace: the root's alone.
+    assert_eq!(
+        widening_for(&v(&["packages/lone/Cargo.toml"]), &trees),
+        Widening::BuildFiles(v(&["apps/other/BUILD", "packages/lone/Cargo.toml"]))
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/wand2/Cargo.toml"]), &trees),
+        Widening::BuildFiles(v(&["apps/other/BUILD", "apps/wand2/Cargo.toml"]))
+    );
+}
+
+#[test]
+fn what_module_bazel_does_not_say_in_plain_strings_plans_everything() {
+    let cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "use_repo(\n    go_deps,\n    \"org_golang_x_net\",\n    \"com_github_spf13_cobra\",\n)",
+            "use_repo(go_deps, *GO_REPOS)",
+            "go.mod",
+            "the use_repo of go_deps in MODULE.bazel is not plain strings",
+        ),
+        (
+            "cargo_lock = \"//apps/wand:Cargo.lock\",",
+            "cargo_lock = WAND_LOCK,",
+            "apps/wand/Cargo.lock",
+            "the cargo_lock of a crate.from_cargo in MODULE.bazel is not plain strings",
+        ),
+        (
+            "pnpm_lock = \"//apps/web:pnpm-lock.yaml\",",
+            "pnpm_lock = \"//apps/web:\" + \"pnpm-lock.yaml\",",
+            "apps/web/pnpm-lock.yaml",
+            "the pnpm_lock of a npm.npm_translate_lock in MODULE.bazel is not plain strings",
+        ),
+        (
+            "maven.install(\n    artifacts",
+            "maven.install(\n    name = MAVEN,\n    artifacts",
+            "maven_install.json",
+            "the name of a maven.install in MODULE.bazel is not plain strings",
+        ),
+        (
+            "go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")",
+            "go_deps = use_extension(GAZELLE, \"go_deps\")",
+            "go.sum",
+            "the use_extension for go_deps in MODULE.bazel is not plain strings",
+        ),
+        (
+            "module(name = \"vitruvian_core\")",
+            "module(name = \"vitruvian_core\")\ninclude(\"//tools:deps.MODULE.bazel\")",
+            "go.mod",
+            "MODULE.bazel includes \"//tools:deps.MODULE.bazel\", whose extension tags are not read",
+        ),
+    ];
+    for (from, to, lock, why) in cases {
+        assert_eq!(HUBS_MODULE.matches(from).count(), 1, "{from}");
+        let module = HUBS_MODULE.replace(from, to);
+        let mut t = hubs_tree(&[]);
+        t.retain(|(p, _)| p != "MODULE.bazel");
+        t.push(("MODULE.bazel".to_string(), module));
+        match widening_for(&v(&[lock]), &[t]) {
+            Widening::Full(got) => assert!(got.contains(why), "{lock}: {got}"),
+            w => panic!("{lock}: {w:?}"),
+        }
+    }
+}
+
+#[test]
+fn module_bazel_is_read_past_escapes_and_comments() {
+    // An escaped quote in an earlier tag must not end its string early,
+    // and a commented-out module() or one ending another name is not the
+    // module's own.
+    let module = HUBS_MODULE.replace(
+        "module(name = \"vitruvian_core\")",
+        "# module(name = \"old\")\nmy_module(name = \"z\")\nmodule(name = \"vitruvian_core\")\n\
+             crate.annotation(crate = \"q\\\"uote\", repositories = [\"crates\"])",
+    );
+    let t = tree(&[
+        ("MODULE.bazel", &module),
+        ("apps/wand/BUILD", "load(\"@wc//:defs.bzl\", \"x\")\n"),
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", ""),
+        (
+            "apps/u/BUILD",
+            "load(\"@vitruvian_core//apps/m:defs.bzl\", \"x\")\n",
+        ),
+    ]);
+    let trees = vec![t];
+    assert_eq!(
+        widening_for(&v(&["apps/wand/Cargo.lock"]), &trees),
+        Widening::BuildFiles(v(&["apps/wand/BUILD", "apps/wand/Cargo.lock"]))
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/m/defs.bzl"]), &trees),
+        Widening::BuildFiles(v(&["apps/m/defs.bzl", "apps/u/BUILD"]))
+    );
+}
+
+#[test]
 fn a_hub_named_where_module_bazel_reads_plans_everything() {
     // Another repository may depend on the hub without any BUILD file
     // saying so: through MODULE.bazel itself, a patch it applies, or a .bzl
@@ -2695,6 +2827,7 @@ fn files_module_bazel_names_are_read_but_not_its_lockfiles() {
             ("tools/go_deps/fix.patch", "+deps = [\"@x//:y\"]\n"),
             ("tools/go_deps/tool.bzl", "T = 1\n"),
             ("tools/go_deps/other.patch", "named by nothing\n"),
+            ("tools/go_deps/rs/Cargo.toml", "[package]\n"),
         ],
         &[],
     );
@@ -2707,6 +2840,10 @@ fn files_module_bazel_names_are_read_but_not_its_lockfiles() {
     );
     assert_eq!(get("tools/go_deps/tool.bzl").as_deref(), Some("T = 1\n"));
     assert_eq!(get("go.work"), None, "a lockfile is not read");
+    assert_eq!(
+        get("tools/go_deps/rs/Cargo.toml").as_deref(),
+        Some("[package]\n")
+    );
     assert_eq!(
         get("tools/go_deps/other.patch"),
         None,
