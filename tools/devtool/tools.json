@@ -1,0 +1,26 @@
+{
+  "_comment": "The tools //tools/devtool may install. Nothing else is accepted. method is one of: npm (a global npm package), brew (a Homebrew formula), brew-cask (a Homebrew cask). package is the registry or Homebrew name. bin is the command on PATH (defaults to the key). check is the argument list that proves it runs (defaults to [\"--version\"]); its output must contain a version number. See tools/devtool/README.md for how to add one.",
+  "tools": {
+    "codex": {
+      "method": "npm",
+      "package": "@openai/codex",
+      "bin": "codex",
+      "check": ["--version"],
+      "note": "OpenAI Codex CLI. The npm package pulls its native binary from a per-platform optional dependency, which is what goes missing when an install is broken."
+    },
+    "opencode": {
+      "method": "brew",
+      "package": "opencode",
+      "bin": "opencode",
+      "check": ["--version"],
+      "note": "opencode, installed from the Homebrew formula."
+    },
+    "claude": {
+      "method": "brew-cask",
+      "package": "claude-code@latest",
+      "bin": "claude",
+      "check": ["--version"],
+      "note": "Claude Code, installed from the Homebrew cask. A Homebrew install does not update itself, so this is how it moves."
+    }
+  }
+}
