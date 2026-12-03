@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.57](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.56...vitruvian-remote-v0.1.57) (2026-12-03)
+
+
+### Features
+
+* **vitruvian-speaker:** read Codex replies aloud ([#5753](https://github.com/VitruvianSoftware/vitruvian-core/issues/5753)) ([38b6bc7](https://github.com/VitruvianSoftware/vitruvian-core/commit/38b6bc71998b8b93a01429c8178fcda20c864ad2))
+
 ## [0.1.56](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.55...vitruvian-remote-v0.1.56) (2026-11-20)
 
 
