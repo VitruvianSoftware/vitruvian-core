@@ -1108,11 +1108,11 @@ async fn consent_names_person_app_and_computer() {
     );
     // It says the real reach of an Allow: every computer on the account.
     assert!(
-        body.contains("<h1>Allow Gemini to use your computers on Vitruvian Relay?</h1>"),
+        body.contains("<h1>Allow Gemini to use your computers on Vitruvian Desktop Relay?</h1>"),
         "{body}"
     );
     assert!(
-        body.contains("<title>Allow Gemini to use your computers on Vitruvian Relay?"),
+        body.contains("<title>Allow Gemini to use your computers on Vitruvian Desktop Relay?"),
         "{body}"
     );
     assert!(

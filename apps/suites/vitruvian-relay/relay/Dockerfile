@@ -20,7 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# The Vitruvian Relay server (apps/suites/vitruvian-relay/relay). Built by
+# The Vitruvian Desktop Relay server (apps/suites/vitruvian-relay/relay). Built by
 # .github/workflows/vitruvian-relay-image.yaml from the repo root:
 #
 #   docker buildx build -f apps/suites/vitruvian-relay/relay/Dockerfile \
@@ -117,7 +117,7 @@ CMD ["/app/vitruvian-relay"]
 
 ARG GIT_REVISION=unknown
 LABEL org.opencontainers.image.title="vitruvian-relay" \
-      org.opencontainers.image.description="Vitruvian Relay: OAuth-protected MCP endpoint for AI apps and the WebSocket the Mac connector dials" \
+      org.opencontainers.image.description="Vitruvian Desktop Relay: OAuth-protected MCP endpoint for AI apps and the WebSocket the Mac connector dials" \
       org.opencontainers.image.source="https://github.com/VitruvianSoftware/vitruvian-core" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.revision="${GIT_REVISION}"

@@ -392,7 +392,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
 
 /// The refusal for a path outside `allowed_folders`.
 pub const OUTSIDE_ALLOWED: &str =
-    "outside your allowed folders; change them in Vitruvian Relay's settings";
+    "outside your allowed folders; change them in Vitruvian Desktop Relay's settings";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
@@ -1379,7 +1379,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         let r = limited(&home, &["~"]);
         assert_eq!(
             OUTSIDE_ALLOWED,
-            "outside your allowed folders; change them in Vitruvian Relay's settings"
+            "outside your allowed folders; change them in Vitruvian Desktop Relay's settings"
         );
         // Outside home: refused, for every path argument and every tool.
         for (tool, args) in [

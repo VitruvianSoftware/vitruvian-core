@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Defaults for the Vitruvian Relay chart. The live values (image digest,
+# Defaults for the Vitruvian Desktop Relay chart. The live values (image digest,
 # Zitadel ids, node affinity) are set in gitops/argocd/platform/relay/values.yaml.
 
 image:

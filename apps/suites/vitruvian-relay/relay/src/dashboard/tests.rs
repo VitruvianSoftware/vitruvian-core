@@ -223,7 +223,7 @@ async fn signed_out_pages_redirect_to_sign_in() {
     // The front page says what this is and offers to sign in.
     let home = h.get("/").await;
     assert_eq!(home.status, StatusCode::OK);
-    assert!(home.body.contains("Vitruvian Relay"));
+    assert!(home.body.contains("Vitruvian Desktop Relay"));
     assert!(home.body.contains("href=\"/auth/login\""), "{}", home.body);
 }
 
@@ -1231,7 +1231,7 @@ async fn every_page_is_private_script_free_and_in_plain_words() {
                 "{label}: works at phone width"
             );
             assert!(
-                lower.contains("<title>") && lower.contains("vitruvian relay"),
+                lower.contains("<title>") && lower.contains("vitruvian desktop relay"),
                 "{label}"
             );
             assert!(lower.contains("href=\"/static/relay.css\""), "{label}");
