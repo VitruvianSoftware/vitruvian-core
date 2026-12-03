@@ -58,11 +58,18 @@ bazel run //tools/gcp-secrets:seed -- apps/suites/vitruvian-tabs/infra/build NEO
 
 # Rotate one that already has a value
 bazel run //tools/gcp-secrets:seed -- apps/suites/vitruvian-tabs/infra/build --force NEON_API_KEY
+
+# Seed a multi-line secret (e.g. PEM key) directly from a file, acting as your human gcloud account
+bazel run //tools/gcp-secrets:seed -- apps/suites/vitruvian-tabs/infra/build --account james@vitruviansoftware.dev --from-file tools/sync-env-secrets/agent-keys/wren.pem claude-cloud-agent-wren-key
 ```
 
 `<infra-dir>` is the app's Pulumi infra directory exactly as it appears in
 `infrastructure/gcp-identities.tsv`. An unlisted dir is refused rather than
-falling back to ambient credentials.
+falling back to ambient credentials. Service-account rows
+(`*.iam.gserviceaccount.com`) cannot use `gcloud auth login`, so the wrapper
+impersonates them (`--impersonate-service-account`) by default, honors
+`CLOUDSDK_AUTH_ACCESS_TOKEN` when set, or accepts `--account <your-gcloud-email>`
+to act directly as your signed-in account.
 
 ## Tests
 
