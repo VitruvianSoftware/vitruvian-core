@@ -77,7 +77,29 @@ rust_test(
     rustc_flags = ["-Copt-level=3"],
 )
 
+# landed against a fake gh that refuses GraphQL (as cloud sessions' proxy
+# does): branches and PRs resolve over REST, and a failed gh call is never read
+# as an answer. Scratch git repo; the fake gh runs its --jq through Bazel's jq.
+rust_test(
+    name = "landed_rest_test",
+    size = "small",
+    srcs = ["tests/landed_rest.rs"],
+    data = [
+        ":landed",
+        "@jq_toolchains//:resolved_toolchain",
+    ],
+    edition = "2021",
+    env = {
+        "JQ_BIN": "$(JQ_BIN)",
+        "LANDED_BIN": "$(rootpath :landed)",
+    },
+    toolchains = ["@jq_toolchains//:resolved_toolchain"],
+)
+
 test_suite(
     name = "landed_test",
-    tests = [":landed_lib_test"],
+    tests = [
+        ":landed_lib_test",
+        ":landed_rest_test",
+    ],
 )
