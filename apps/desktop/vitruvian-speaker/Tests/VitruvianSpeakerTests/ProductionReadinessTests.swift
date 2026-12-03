@@ -756,6 +756,17 @@ private final class SentinelClass {}
         #expect(SaidLedger.claim(key: again, directory: dir) != nil)
     }
 
+    @Test func theLockLeftForThePythonHookCarriesTheClaimsMoment() throws {
+        let dir = tempDir()
+        let said = Date(timeIntervalSince1970: 1_800_000_000.5)
+        let key = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t", text: "hello")
+        let claim = try #require(SaidLedger.claim(key: key, directory: dir, now: said))
+        claim.commit(spoken: "hello", legacyDirectory: dir)
+        let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: "hello"))
+        let mtime = try #require(try FileManager.default.attributesOfItem(atPath: lock.path)[.modificationDate] as? Date)
+        #expect(abs(mtime.timeIntervalSince(said)) < 0.001, "lock time \(mtime), claimed at \(said)")
+    }
+
     @Test func theLegacyLockWindowIsReadOnTheCallersClock() throws {
         // The older python hook's lock counts for 10 s from its modification
         // time, measured on the hook's clock, not the wall's, so a busy

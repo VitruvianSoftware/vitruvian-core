@@ -301,7 +301,8 @@ public enum OpenCodeHook {
                         role: "user", text: text,
                         isPlainUserPrompt: ClaudeStopHook.isHumanUserText(text),
                         mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(text), isPrompt: true,
-                        id: message["id"] as? String)
+                        id: message["id"] as? String,
+                        time: ClaudeStopHook.transcriptTime((message["time"] as? [String: Any])?["created"]))
                 case "synthetic":
                     // Input OpenCode admits on its own and then runs a turn
                     // for (`session.synthetic`): in 2.3.2, a background
@@ -325,6 +326,7 @@ public enum OpenCodeHook {
                             let name = (part["name"] ?? part["tool"]) as? String ?? ""
                             if ClaudeStopHook.toolBroadcasts(name: name, input: state["input"] ?? part["input"]) {
                                 entry.mentionsBroadcast = true
+                                entry.broadcastByCommand = ClaudeStopHook.isCommandCall(name: name, input: state["input"] ?? part["input"])
                             }
                         default:
                             break
@@ -334,7 +336,7 @@ public enum OpenCodeHook {
                 case "shell":
                     guard let command = message["command"] as? String,
                           ClaudeStopHook.commandBroadcasts(command) else { return nil }
-                    return ClaudeStopHook.Entry(role: "assistant", mentionsBroadcast: true)
+                    return ClaudeStopHook.Entry(role: "assistant", mentionsBroadcast: true, broadcastByCommand: true)
                 default:
                     return nil
                 }
@@ -343,7 +345,9 @@ public enum OpenCodeHook {
             let info = message["info"] as? [String: Any] ?? [:]
             guard let role = info["role"] as? String else { return nil }
             let parts = (message["parts"] as? [[String: Any]]) ?? []
-            var entry = ClaudeStopHook.Entry(role: role, id: info["id"] as? String)
+            var entry = ClaudeStopHook.Entry(
+                role: role, id: info["id"] as? String,
+                time: ClaudeStopHook.transcriptTime((info["time"] as? [String: Any])?["created"]))
             var hasText = false
             for part in parts {
                 switch part["type"] as? String {
@@ -356,6 +360,7 @@ public enum OpenCodeHook {
                     let name = (part["name"] ?? part["tool"]) as? String ?? ""
                     if ClaudeStopHook.toolBroadcasts(name: name, input: state["input"] ?? part["input"]) {
                         entry.mentionsBroadcast = true
+                        entry.broadcastByCommand = ClaudeStopHook.isCommandCall(name: name, input: state["input"] ?? part["input"])
                     }
                 default:
                     break

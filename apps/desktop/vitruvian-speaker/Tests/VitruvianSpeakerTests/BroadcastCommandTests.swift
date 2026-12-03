@@ -115,6 +115,54 @@ private func makeSampleConfig(
     return config
 }
 
+@Suite struct SpeakerBroadcastRecordsItsSessionTests {
+    @MainActor private func run(
+        _ environment: [String: String], failing: Bool = false
+    ) async throws -> (out: CLIOutput?, record: String?) {
+        let root = try makeScratchDir()
+        let profile = makeScratchProfile(in: root)
+        try SpeakerConfigFile(url: profile.settingsURL).write(makeSampleConfig())
+        let home = FakeHomeBroadcaster()
+        if failing { home.failure = SampleFailure("simulated speaker offline") }
+        let local = FakeLocalSpeaker()
+        let announcer = Announcer(home: home, local: local, media: SilentMediaPause(), speechLockURL: profile.speechLockURL)
+        let engine = VitruvianSpeakerEngine(profile: profile, local: local)
+        let action = BroadcastCommand.action(
+            for: ["The build is green."], engine: engine, parts: .app(), environment: environment, announcerOverride: announcer)
+        var out: CLIOutput?
+        switch action {
+        case .headless(_, _, let body): out = await body()
+        case .now(let now): out = now
+        default: break
+        }
+        let url = profile.settingsURL.deletingLastPathComponent().appendingPathComponent("speaker_session_broadcasts.log")
+        return (out, try? String(contentsOf: url, encoding: .utf8))
+    }
+
+    @Test func aBroadcastRecordsEachSessionTheAgentNamed() async throws {
+        let (out, record) = try await run([
+            "CLAUDE_CODE_SESSION_ID": "ses-9", "OPENCODE_SESSION_ID": "ses_oc", "ANTIGRAVITY_CONVERSATION_ID": "conv-3",
+            "CODEX_THREAD_ID": "thr-4",
+        ])
+        #expect(out?.exitCode == 0)
+        let lines = try #require(record).split(separator: "\n").map { $0.split(separator: " ").dropFirst().joined(separator: " ") }
+        #expect(Set(lines) == ["claude-code ses-9", "opencode ses_oc", "antigravity conv-3", "codex thr-4"], "\(lines)")
+    }
+
+    @Test func aPersonsOwnBroadcastRecordsNothing() async throws {
+        #expect(try await run([:]).record == nil)
+    }
+
+    @Test func aSuppressedOrFailedBroadcastRecordsNothing() async throws {
+        let suppressed = try await run(["CLAUDE_CODE_SESSION_ID": "ses-9", "CLAUDE_CODE_CHILD_SESSION": "1"])
+        #expect(suppressed.out?.stderr == [SubagentDetection.suppressedMessage])
+        #expect(suppressed.record == nil, "a suppressed broadcast said nothing")
+        let failed = try await run(["CLAUDE_CODE_SESSION_ID": "ses-9"], failing: true)
+        #expect(failed.out?.exitCode == 1)
+        #expect(failed.record == nil, "a failed broadcast said nothing")
+    }
+}
+
 @Suite struct BroadcastCommandTests {
     // MARK: - argv[0] Detection & Argument Parsing
 

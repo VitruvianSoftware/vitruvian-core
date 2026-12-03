@@ -75,11 +75,19 @@ public enum ClaudeStopHook {
         /// `toolUseResult.agentId`). What they ran is in transcripts of their
         /// own, which `withSubagentBroadcasts` reads.
         public var subagents: [String]
+        /// When the message was written, when the transcript says (Claude
+        /// Code's `timestamp`, OpenCode's `time.created`).
+        public var time: Date?
+        /// The announcement was read from a shell command's text
+        /// (`commandBroadcasts`), not from a tool that only announces. Where a
+        /// session's own record can say (`SessionBroadcastRecord`), that
+        /// record is believed instead.
+        public var broadcastByCommand: Bool
 
         public init(
             role: String, text: String = "", isPlainUserPrompt: Bool = false, mentionsBroadcast: Bool = false,
             isPrompt: Bool? = nil, isTurnEnd: Bool = false, isWake: Bool = false, id: String? = nil,
-            broadcastCall: String? = nil, subagents: [String] = []
+            broadcastCall: String? = nil, subagents: [String] = [], time: Date? = nil, broadcastByCommand: Bool = false
         ) {
             self.role = role
             self.text = text
@@ -91,7 +99,21 @@ public enum ClaudeStopHook {
             self.id = id
             self.broadcastCall = broadcastCall
             self.subagents = subagents
+            self.time = time
+            self.broadcastByCommand = broadcastByCommand
         }
+    }
+
+    /// A transcript's time: ISO 8601 text, or a number of seconds (or of
+    /// milliseconds, when it is that large).
+    static func transcriptTime(_ value: Any?) -> Date? {
+        if let number = value as? Double { return Date(timeIntervalSince1970: number > 1e11 ? number / 1000 : number) }
+        guard let text = value as? String else { return nil }
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = format.date(from: text) { return date }
+        format.formatOptions = [.withInternetDateTime]
+        return format.date(from: text)
     }
 
     /// Parses Claude Code's JSONL transcript. Unknown lines, subagent sidechains,
@@ -141,7 +163,7 @@ public enum ClaudeStopHook {
             guard let msg = obj["message"] as? [String: Any],
                   let role = msg["role"] as? String else { continue }
             let person = sentByPerson(obj)
-            var entry = Entry(role: role, id: obj["uuid"] as? String)
+            var entry = Entry(role: role, id: obj["uuid"] as? String, time: transcriptTime(obj["timestamp"]))
             if let content = msg["content"] as? String {
                 entry.text = content
                 entry.isPrompt = role == "user"
@@ -165,6 +187,7 @@ public enum ClaudeStopHook {
                         if toolBroadcasts(name: name, input: block["input"]) {
                             entry.mentionsBroadcast = true
                             entry.broadcastCall = callDescription(name: name, input: block["input"])
+                            entry.broadcastByCommand = isCommandCall(name: name, input: block["input"])
                         }
                     default: break
                     }
@@ -435,6 +458,16 @@ public enum ClaudeStopHook {
         return commandBroadcasts(command)
     }
 
+    /// True when `toolBroadcasts` judged this call by its shell command's
+    /// text, not by a tool that only announces (the Home MCP's broadcast, a
+    /// `speaker_broadcast` tool).
+    static func isCommandCall(name: String, input: Any?) -> Bool {
+        let lowerName = name.lowercased()
+        if lowerName.contains("home_actions") || lowerName.contains("home-actions")
+            || lowerName.contains("speaker_broadcast") || lowerName.contains("speaker-broadcast") { return false }
+        return (input as? [String: Any])?["command"] is String
+    }
+
     /// The call in a log line: the command an agent ran, or the tool's name.
     static func callDescription(name: String, input: Any?) -> String {
         if let command = (input as? [String: Any])?["command"] as? String, !command.isEmpty { return command }
@@ -451,9 +484,15 @@ public enum ClaudeStopHook {
     /// their options, and `NAME=value` settings.
     private static let commandPrefixes = "(?:(?:then|do|else|elif|if|while|until|!|time|nohup|exec|command|builtin"
         + "|caffeinate(?:[ \\t]+-\\w+)*|env(?:[ \\t]+-\\w+)*|g?timeout(?:[ \\t]+-\\S+)*[ \\t]+[\\d.]+[smhd]?"
-        + "|sudo(?:[ \\t]+(?:-[uUgCDhprtT][ \\t]*[^ \\t-][^ \\t]*|-[AbEHiKklnPSsVv]+|--[\\w-]+(?:=[^ \\t]+)?))*"
-        + "|doas(?:[ \\t]+(?:-[uC][ \\t]*[^ \\t-][^ \\t]*|-[ns]+))*"
-        + "|xargs(?:[ \\t]+(?:-[0rtpxo]+|-[IJLnPsEdR][ \\t]*[^ \\t]+|--[\\w-]+(?:=[^ \\t]+)?))*"
+        + "|sudo(?:[ \\t]+(?:-[uUgCDhprtT][ \\t]*[^ \\t-][^ \\t]*|-[AbEHiKklnPSsVv]+|--[\\w-]+(?:=[^ \\t]+)?|--))*"
+        + "|doas(?:[ \\t]+(?:-[uC][ \\t]*[^ \\t-][^ \\t]*|-[ns]+|--))*"
+        + "|xargs(?:[ \\t]+(?:-[0rtpxo]+|-[IJLnPsEdR][ \\t]*[^ \\t]+|--[\\w-]+(?:=[^ \\t]+)?|--))*"
+        + "|nice(?:[ \\t]+(?:-n[ \\t]*-?\\d+|-\\d+|--adjustment=-?\\d+|--))*"
+        + "|ionice(?:[ \\t]+(?:-[cnp][ \\t]*\\d+|-t|--))*"
+        + "|stdbuf(?:[ \\t]+(?:-[ioe][ \\t]*[^ \\t]+|--(?:input|output|error)=[^ \\t]+|--))*"
+        + "|watch(?:[ \\t]+(?:-n[ \\t]*[\\d.]+|-[bcdegprtx]+|--[\\w-]+(?:=[^ \\t]+)?|--))*"
+        + "|chrt(?:[ \\t]+-[a-zA-Z]+)*(?:[ \\t]+\\d+)?"
+        + "|taskset(?:[ \\t]+-[a-zA-Z]+)*[ \\t]+[\\da-fA-Fx,-]+"
         + "|\\w+=(?:'[^'\\n]*'|\"[^\"\\n]*\"|[^\\s;&|'\"]*))[ \\t]+)*"
 
     /// A shell, at the head of a command (`bash`, `/bin/sh`, `zsh`).
@@ -468,10 +507,10 @@ public enum ClaudeStopHook {
         segment.range(of: stdinShell, options: .regularExpression) != nil
     }
 
-    /// A shell given a command string (`bash -lc '…'`, `sh -c "…"`): the
-    /// string is commands too.
+    /// A shell given a command string (`bash -lc '…'`, `sh -c "…"`,
+    /// `script -qc '…' /dev/null`): the string is commands too.
     private static let shellString = try! NSRegularExpression(
-        pattern: segmentStart + commandPrefixes + shellName + "(?:[ \\t]+-[a-zA-Z]+)*?[ \\t]+-[a-zA-Z]*c[a-zA-Z]*"
+        pattern: segmentStart + commandPrefixes + "(?:" + shellName + "|(?:[\\w./~-]*/)?script)" + "(?:[ \\t]+-[a-zA-Z]+)*?[ \\t]+-[a-zA-Z]*c[a-zA-Z]*"
             + "[ \\t]+(?:'([^']*)'|\"((?:[^\"\\\\]|\\\\.)*)\")")
 
     /// True when `command` *invokes* a broadcaster, rather than merely
@@ -778,6 +817,53 @@ public enum ClaudeStopHook {
         return Analysis(verdict: .silent(reason), subject: prompt.text, turn: identity)
     }
 
+    /// Where the turn `analyze` reads starts: the index of its person's
+    /// prompt, or nil when no person started it.
+    static func turnStartIndex(_ all: [Entry]) -> Int? {
+        var entries = all[...]
+        while entries.last?.isTurnEnd == true { entries = entries.dropLast() }
+        if let lastEnd = entries.lastIndex(where: \.isTurnEnd),
+           let firstPrompt = entries[(lastEnd + 1)...].firstIndex(where: \.isPrompt) {
+            return entries[firstPrompt...].lastIndex(where: \.isPlainUserPrompt)
+        }
+        return entries.lastIndex(where: \.isPlainUserPrompt)
+    }
+
+    /// `entries`, judged by the session's own record where it can say: when
+    /// the hook knows the session and when its turn started, whether the
+    /// agent announced is what `speaker-broadcast` recorded for that session
+    /// since then (`SessionBroadcastRecord`), not what its commands looked
+    /// like. A recorded announcement is marked at the turn's start; calls
+    /// read from command text are not counted, since a call that said
+    /// nothing (suppressed in a subagent, or failed) leaves no record, and a
+    /// wrapper no reader knows still does. Tools that only announce (the
+    /// Home MCP's broadcast) still count. Where the record cannot say (no
+    /// session, or no time on the prompt: Antigravity's transcript has
+    /// none), the command reader is all there is.
+    static func withRecordedBroadcasts(_ entries: [Entry], session: String?, record: SessionBroadcastRecord?) -> [Entry] {
+        guard let session, !session.isEmpty, let record, let start = turnStartIndex(entries) else { return entries }
+        // From the turn's first prompt, when a turn end shows where it began:
+        // a prompt typed mid-turn does not move the start.
+        var since = entries[start].time
+        if let lastEnd = entries[..<start].lastIndex(where: \.isTurnEnd),
+           let first = entries[(lastEnd + 1)...start].first(where: { $0.isPrompt && $0.time != nil }) {
+            since = first.time
+        }
+        guard let since else { return entries }
+        var out = entries.map { entry -> Entry in
+            guard entry.role == "assistant", entry.mentionsBroadcast, entry.broadcastByCommand else { return entry }
+            var unmarked = entry
+            unmarked.mentionsBroadcast = false
+            return unmarked
+        }
+        if let said = record.lastAnnouncement(session: session, since: since) {
+            let time = ISO8601DateFormatter().string(from: said)
+            out.insert(Entry(role: "assistant", mentionsBroadcast: true,
+                             broadcastCall: "speaker-broadcast recorded for this session at \(time)"), at: start + 1)
+        }
+        return out
+    }
+
     /// The first eight bytes of the SHA-256 of `text`, in hex.
     static func shortHash(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
@@ -929,7 +1015,8 @@ public enum ClaudeStopHook {
             out.append(entry)
             for id in entry.subagents where !id.contains("/") {
                 if let call = subagentBroadcastCall(folder.appendingPathComponent("agent-\(id).jsonl")) {
-                    out.append(Entry(role: "assistant", mentionsBroadcast: true, broadcastCall: "subagent \(id): \(call)"))
+                    out.append(Entry(
+                        role: "assistant", mentionsBroadcast: true, broadcastCall: "subagent \(id): \(call)", broadcastByCommand: true))
                 }
             }
         }
@@ -973,7 +1060,12 @@ public enum ClaudeStopHook {
         broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
         clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
-        let config = await MainActor.run { makeConfig().config }
+        let (config, settingsURL) = await MainActor.run { () -> (SpeakerConfig, URL) in
+            let manager = makeConfig()
+            return (manager.config, manager.settingsURL)
+        }
+        let entries = withRecordedBroadcasts(
+            entries, session: session?.id, record: SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: settingsURL)))
         guard config.enabled else { return .silent("Vitruvian Speaker is switched off") }
         guard config.announces(agent) else { return .silent("announcing \(agent.displayName) is switched off") }
         let local = config.effectiveSpeakLocal || config.effectiveSpeakPhone
@@ -1141,8 +1233,9 @@ public enum SaidLedger {
             }
             if let spoken, let legacyDirectory {
                 let url = legacyDirectory.appendingPathComponent(ClaudeStopHook.dedupeKey(for: spoken))
-                try? "\(ClaudeStopHook.legacyLockMarker) \(Date().timeIntervalSince1970)"
-                    .write(to: url, atomically: false, encoding: .utf8)
+                try? "\(ClaudeStopHook.legacyLockMarker) \(stamp)".write(to: url, atomically: false, encoding: .utf8)
+                // Its time is the claim's, on the hook's clock, like the ledger's.
+                try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: url.path)
             }
         }
 

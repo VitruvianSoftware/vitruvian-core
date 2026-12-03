@@ -832,9 +832,10 @@ public enum BroadcastCommand {
             let door = engine.profile.door
             let asideNote = parts.asideNote()
             let sayConfig = effectiveConfig
+            let record = SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: targetEngine.profile.settingsURL))
 
             return .headless(timeout: timeoutSeconds, timedOut: CLIOutput.failure("timed out")) {
-                await VitruvianSpeakerCommandLine.say(
+                let out = await VitruvianSpeakerCommandLine.say(
                     message,
                     config: sayConfig,
                     announcer: announcer,
@@ -849,6 +850,10 @@ public enum BroadcastCommand {
                     force: force,
                     at: now
                 )
+                // Said: the agent's end-of-turn hook then does not read the
+                // reply again (`SessionBroadcastRecord`).
+                if out.exitCode == 0 { record.append(environment: environment) }
+                return out
             }
 
         case .snooze(let explicitMinutes):

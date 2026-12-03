@@ -53,6 +53,8 @@ public class ConfigManager: ObservableObject {
 
     private let fileManager = FileManager.default
     private let configPath: URL
+    /// The settings file this manager reads and writes.
+    public var settingsURL: URL { configPath }
     private let file: SpeakerConfigFile
     /// The history list this manager adds to and shows.
     public let history: BroadcastHistory

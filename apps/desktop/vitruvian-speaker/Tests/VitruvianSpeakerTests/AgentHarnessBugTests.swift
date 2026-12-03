@@ -1268,6 +1268,18 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         "cat <<EOF | tee run.log | zsh\nspeaker-broadcast \"x\"\nEOF",
         "echo 'speaker-broadcast hi' | bash",
         "printf 'cd x\\nspeaker-broadcast hi\\n' | sh",
+        // Wrappers that run the command after their options, and `--`.
+        "nice -n 5 speaker-broadcast hi",
+        "nice speaker-broadcast hi",
+        "ionice -c3 speaker-broadcast hi",
+        "stdbuf -oL speaker-broadcast hi",
+        "watch -n 60 speaker-broadcast hi",
+        "script -qc 'speaker-broadcast hi' /dev/null",
+        "chrt -f 10 speaker-broadcast hi",
+        "taskset -c 0 speaker-broadcast hi",
+        "caffeinate -i speaker-broadcast hi",
+        "sudo -- speaker-broadcast hi",
+        "echo hi | xargs -- speaker-broadcast",
     ]
 
     /// Text that only passes near these wrappers stays text.
@@ -1339,6 +1351,7 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         "Only announce if a test fails.",
         "Don't announce unless something fails.",
         "Do not run speaker-broadcast except when the deploy breaks.",
+        "Don't read it out unless the build fails.",
     ]
 
     @Test(arguments: conditionalAnnouncements)
@@ -1352,7 +1365,6 @@ private func claudeSubagentResult(_ agentID: String) -> String {
     @Test(arguments: [
         "Why do the fans stay quiet at idle but roar under load?",
         "Why is there no speech when the Mac is muted?",
-        "Don't read it out unless the build fails.",
     ])
     func quietWordsAboutSomethingElseAreNotARequest(prompt: String) async throws {
         let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("Fan curve.")], finalReply: "Fan curve.")
@@ -1484,3 +1496,99 @@ private let extensionLog = "/Users/me/Library/Application Support/com.vitruvians
         #expect(ids.last != getpgrp(), "the child shares the hook's process group")
     }
 }
+
+// MARK: - Review of #5755: speaker-broadcast records the session it spoke for
+
+/// A Claude Code prompt row with the time Claude Code stamps on it.
+private func claudePrompt(_ text: String, at time: Date) -> String {
+    let stamp = ISO8601DateFormatter()
+    stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return claudeRow("user", ["role": "user", "content": text], extra: ["timestamp": stamp.string(from: time)])
+}
+
+/// What `speaker-broadcast` leaves in the data folder after speaking, one
+/// line per session the agent's environment named: `<time> <agent> <id>`.
+private func recordBroadcast(in dir: URL, agent: String, session: String, at time: Date) throws {
+    let url = dir.appendingPathComponent("speaker_session_broadcasts.log")
+    let line = "\(time.timeIntervalSince1970) \(agent) \(session)\n"
+    if let handle = try? FileHandle(forWritingTo: url) {
+        handle.seekToEndOfFile()
+        handle.write(Data(line.utf8))
+        try handle.close()
+    } else {
+        try line.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+@Suite struct SessionBroadcastRecordTests {
+    private let promptTime = Date(timeIntervalSince1970: 1_796_000_000)
+
+    @Test func aBroadcastThisSessionMadeDuringTheTurnSilencesIt() async throws {
+        let dir = scratch()
+        try recordBroadcast(in: dir, agent: "claude-code", session: "ses-1", at: promptTime.addingTimeInterval(5))
+        let run = try await runClaudeThroughLog(
+            [claudePrompt("Fix the flaky test", at: promptTime), claudeReply("Fixed it.")], finalReply: "Fixed it.", dir: dir)
+        #expect(run.spoken.isEmpty, "\(run.lines)")
+        #expect(run.lines.last?.contains("silent the agent already announced this turn") == true, "\(run.lines)")
+    }
+
+    @Test func aBroadcastAnotherSessionMadeDoesNot() async throws {
+        let dir = scratch()
+        try recordBroadcast(in: dir, agent: "claude-code", session: "ses-2", at: promptTime.addingTimeInterval(5))
+        try recordBroadcast(in: dir, agent: "opencode", session: "ses_9", at: promptTime.addingTimeInterval(6))
+        let run = try await runClaudeThroughLog(
+            [claudePrompt("Fix the flaky test", at: promptTime), claudeReply("Fixed it.")], finalReply: "Fixed it.", dir: dir)
+        #expect(run.spoken == ["Fixed it."], "\(run.lines)")
+    }
+
+    @Test func aBroadcastFromBeforeTheTurnStartedDoesNot() async throws {
+        let dir = scratch()
+        try recordBroadcast(in: dir, agent: "claude-code", session: "ses-1", at: promptTime.addingTimeInterval(-5))
+        let run = try await runClaudeThroughLog(
+            [claudePrompt("Fix the flaky test", at: promptTime), claudeReply("Fixed it.")], finalReply: "Fixed it.", dir: dir)
+        #expect(run.spoken == ["Fixed it."], "\(run.lines)")
+    }
+
+    @Test func aWrapperNoParserKnowsIsCaughtByTheRecord() async throws {
+        let dir = scratch()
+        try recordBroadcast(in: dir, agent: "claude-code", session: "ses-1", at: promptTime.addingTimeInterval(5))
+        let rows = [claudePrompt("Build it", at: promptTime), claudeRan("chronic -e speaker-broadcast \"Built.\""), claudeReply("Built.")]
+        let run = try await runClaudeThroughLog(rows, finalReply: "Built.", dir: dir)
+        #expect(run.spoken.isEmpty, "\(run.lines)")
+    }
+
+    @Test func aCallThatSpokeNothingLeavesTheReplyToBeRead() async throws {
+        // A Claude Code subagent's speaker-broadcast is suppressed
+        // (`SubagentDetection`), and a failed one says nothing: neither
+        // records, so the transcript's call does not silence the reply.
+        let dir = scratch()
+        let rows = [claudePrompt("Announce it when done", at: promptTime), claudeRan("speaker-broadcast \"Done.\""), claudeReply("Done.")]
+        let run = try await runClaudeThroughLog(rows, finalReply: "Done.", dir: dir)
+        #expect(run.spoken == ["Done."], "\(run.lines)")
+    }
+
+    @Test func anOpenCodeTurnIsJudgedByItsRecordToo() async throws {
+        let dir = scratch()
+        let manager = await configured(dir)
+        let created = promptTime.timeIntervalSince1970 * 1000
+        let messages: [[String: Any]] = [
+            ["id": "msg_1", "type": "user", "text": "Build it", "time": ["created": created]],
+            ["id": "msg_2", "type": "assistant", "content": [["type": "text", "text": "Built."]], "time": ["created": created + 9000]],
+        ]
+        func run() async throws -> [String] {
+            let sink = Sink()
+            _ = await OpenCodeHook.run(
+                input: try JSONSerialization.data(withJSONObject: ["sessionID": "ses_oc1", "messages": messages]),
+                config: { manager }, history: BroadcastHistory(fileURL: dir.appendingPathComponent("hist.json")),
+                lockDirectory: dir, launchDetached: { sink.handedOff($0) },
+                broadcaster: { text, _, _, _ in
+                    sink.spoke(text)
+                    return true
+                })
+            return sink.spoken
+        }
+        try recordBroadcast(in: dir, agent: "opencode", session: "ses_oc1", at: promptTime.addingTimeInterval(4))
+        #expect(try await run().isEmpty, "recorded for this session during the turn")
+    }
+}
+

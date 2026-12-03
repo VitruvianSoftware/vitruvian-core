@@ -486,15 +486,19 @@ public enum VitruvianSpeakerCommandLine {
             let inUseSettings = parts.inUseSettings
             let inUseEngine = parts.inUseEngine
             return headless {
-                let (settings, activeAnnouncer, activeHistory) = await MainActor.run {
+                let (settings, activeAnnouncer, activeHistory, activeSettingsURL) = await MainActor.run {
                     let active = inUseEngine() ?? engine
-                    return (engine.config.config, active.announcer, active.history)
+                    return (engine.config.config, active.announcer, active.history, active.profile.settingsURL)
                 }
-                return await say(
+                let out = await say(
                     text, config: settings, announcer: activeAnnouncer, history: activeHistory,
                     standsAside: standsAside(), door: profile.door, note: asideNote(),
                     source: source, session: SessionOrigin.fromEnvironment(environment, agent: source.agent),
                     inUse: inUseSettings(), records: records)
+                if out.exitCode == 0 {
+                    SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: activeSettingsURL)).append(environment: environment)
+                }
+                return out
             }
         case .volume(.invalidLevel):
             return .now(volumeFailure(badLevelReason))
