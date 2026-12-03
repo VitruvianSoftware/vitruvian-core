@@ -406,18 +406,22 @@ public enum ClaudeStopHook {
     /// temporary directory would never collide with it.
     public static let lockDirectory = URL(fileURLWithPath: "/tmp")
 
-    /// True when the same text was spoken within `window` seconds; records
-    /// this attempt either way.
+    /// True when the same text was spoken within `window` seconds;
+    /// otherwise records this attempt as the time it was spoken.
     ///
     /// Check and record happen under an exclusive `flock` on the lock file,
     /// so of hooks racing on the same words (two agents, or OpenCode's two
     /// turn-end events) exactly one speaks. The file is written in place,
     /// never replaced, so every racer locks the same file.
     ///
-    /// The file's modification time is when the words were last said (the
-    /// legacy Python hook reads it the same way). It is set to `now`
+    /// The file's modification time is when the words were last said, so a
+    /// lock the legacy Python hook just wrote counts too. It is set to `now`
     /// explicitly, so a test's clock and the file agree: a test that says
     /// "a moment later" is not undone by a busy machine taking seconds.
+    ///
+    /// `now` is read by the caller before the lock is taken. A racer that
+    /// waited on the lock therefore compares a moment at or before the
+    /// winner's, which can only make it a duplicate, never a second speaker.
     public static func isDuplicate(
         spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory,
         now: Date = Date()
@@ -441,6 +445,8 @@ public enum ClaudeStopHook {
         let whole = floor(seconds)
         let at = timespec(tv_sec: Int(whole), tv_nsec: Int((seconds - whole) * 1_000_000_000))
         var times = [at, at] // last access, last modification
+        // If this fails, the write above has already set the time to the
+        // real moment of writing: what the check did before it took a clock.
         _ = futimens(fd, &times)
         return false
     }
@@ -560,10 +566,11 @@ public enum ClaudeStopHook {
         }
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         guard !spoken.isEmpty else { return .silent("nothing left to say once cleaned", text: text) }
-        guard !isDuplicate(spoken: spoken, directory: lockDirectory, now: clock()) else {
+        let now = clock()
+        guard !isDuplicate(spoken: spoken, directory: lockDirectory, now: now) else {
             return .silent("the same words were said a moment ago", text: spoken)
         }
-        if config.isSnoozed() {
+        if config.isSnoozed(at: now) {
             if config.effectiveSnoozeQueue {
                 let forwarded = AnnouncementStylist.rewrites(config)
                     ? String(text.prefix(detachedTextLimit))
