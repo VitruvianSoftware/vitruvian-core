@@ -38,19 +38,19 @@ categories:
         brew_cask: vitruviansoftware/tap/nexus-agent
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-macos.dmg
-            size: 102.7 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/VitruvianCode-1.55.0-macos.dmg
+            size: 102.8 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-arm64.dmg
-            size: 52.8 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/VitruvianCode-1.55.0-arm64.dmg
+            size: 52.7 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-x86_64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/VitruvianCode-1.55.0-x86_64.dmg
             size: 55.2 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.54.1/VitruvianCode-1.54.1-macos.zip
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/VitruvianCode-1.55.0-macos.zip
             size: 92.0 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-code/releases
@@ -120,7 +120,7 @@ categories:
 
       - id: vitruvian-courier
         name: Vitruvian Courier
-        version: "0.3.42"
+        version: "0.3.43"
         summary: >-
           Every chat app in one inbox, on this Mac. A native macOS app that brings
           your messaging accounts into one window, signed with Developer ID and notarized.
@@ -128,20 +128,20 @@ categories:
         brew_cask: vitruviansoftware/tap/vitruvian-courier
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.42/VitruvianCourier-0.3.42-universal.dmg
-            size: 157.8 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.43/VitruvianCourier-0.3.43-universal.dmg
+            size: 159.4 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.42/VitruvianCourier-0.3.42-arm64.dmg
-            size: 76.5 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.43/VitruvianCourier-0.3.43-arm64.dmg
+            size: 77.3 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.42/VitruvianCourier-0.3.42-x86_64.dmg
-            size: 82.2 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.43/VitruvianCourier-0.3.43-x86_64.dmg
+            size: 83.0 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.42/VitruvianCourier-0.3.42-universal.zip
-            size: 158.5 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.43/VitruvianCourier-0.3.43-universal.zip
+            size: 160.1 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-courier
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-courier
