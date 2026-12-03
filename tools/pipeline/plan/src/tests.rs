@@ -1231,6 +1231,26 @@ fn what_module_bazel_does_not_say_in_plain_strings_plans_everything() {
             "apps/quiet/main.go",
             "MODULE.bazel builds strings from _P, which spells out a label",
         ),
+        // Through another name that holds it, before or after.
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\nsingle_version_override(module_name = \"x\", patches = [_R + \"x.patch\"])\n_R = _Q\n_Q = _P\n_P = \"//patches:\"",
+            "apps/quiet/main.go",
+            "MODULE.bazel builds strings from _R, which spells out a label",
+        ),
+        // A function builds out of sight of the label it is called with.
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\ndef p(n):\n    return n + \".patch\"\n\nsingle_version_override(module_name = \"x\", patches = [p(\"//patches:x\")])",
+            "apps/quiet/main.go",
+            "MODULE.bazel defines a function (def p(n):)",
+        ),
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\np = lambda n: n + \".patch\"\nsingle_version_override(module_name = \"x\", patches = [p(\"//patches:x\")])",
+            "apps/quiet/main.go",
+            "MODULE.bazel defines a function (p = lambda n: n + \".patch\")",
+        ),
         (
             "go_deps.from_file(go_work = \"//:go.work\")",
             "go_deps.from_file(go_work = \"//:go.work\")\nsingle_version_override(module_name = \"x\", patches = [\"//patches:%s.patch\" % V])",

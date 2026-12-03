@@ -1170,8 +1170,25 @@ fn module_unreadable(module: &str, module_name: &str) -> Option<String> {
         })
     };
     let statements = module_statements(module);
-    // Names bound to something that spells out a label.
-    let holds_label: BTreeSet<&str> = statements
+    let words = |code: &str| -> Vec<String> {
+        code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    // A function can build strings from the labels it is called with, out
+    // of sight of the call.
+    if let Some((text, _)) = statements.iter().find(|(_, code)| {
+        code.trim_start().starts_with("def ") || words(code).iter().any(|w| w == "lambda")
+    }) {
+        return Some(format!(
+            "MODULE.bazel defines a function ({}), whose callers' strings cannot be followed",
+            text.trim().lines().next().unwrap_or("")
+        ));
+    }
+    // Names bound to something that spells out a label, or to another such
+    // name, followed to the end.
+    let bindings: Vec<(&str, &str, &str)> = statements
         .iter()
         .filter_map(|(text, code)| {
             let (name, rest) = code.split_once('=')?;
@@ -1179,9 +1196,23 @@ fn module_unreadable(module: &str, module_name: &str) -> Option<String> {
             let ok = !rest.starts_with('=')
                 && !name.is_empty()
                 && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
-            (ok && string_literals(text).iter().any(|l| main_label(l))).then_some(name)
+            ok.then_some((name, text.as_str(), rest))
         })
         .collect();
+    let mut holds_label: BTreeSet<String> = BTreeSet::new();
+    loop {
+        let before = holds_label.len();
+        for (name, text, rest) in &bindings {
+            if string_literals(text).iter().any(|l| main_label(l))
+                || words(rest).iter().any(|w| holds_label.contains(w))
+            {
+                holds_label.insert(name.to_string());
+            }
+        }
+        if holds_label.len() == before {
+            break;
+        }
+    }
     for (text, code) in &statements {
         let builds =
             code.contains(['+', '%']) || code.contains(".format(") || code.contains(".join(");
@@ -1193,8 +1224,7 @@ fn module_unreadable(module: &str, module_name: &str) -> Option<String> {
                 "MODULE.bazel builds strings in a statement that spells out \"{l}\", so the files it reads cannot be told"
             ));
         }
-        let words = code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
-        if let Some(n) = words.into_iter().find(|w| holds_label.contains(w)) {
+        if let Some(n) = words(code).into_iter().find(|w| holds_label.contains(w)) {
             return Some(format!(
                 "MODULE.bazel builds strings from {n}, which spells out a label, so the files it reads cannot be told"
             ));
