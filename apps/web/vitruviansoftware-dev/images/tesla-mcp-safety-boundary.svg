@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 560" width="100%" height="auto" role="img" aria-labelledby="t-m3 d-m3" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-m3">Fail-Closed Audit Gate and Destructive Tool Boundary</title>
+  <desc id="d-m3">Three-layer safety boundary for physical car actions: DestructiveHint prompts in the AI client, explicit confirmation rules for unlocking or opening trunks, and a mandatory pre-send audit.log append in audited() that refuses execution if writing fails.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+      .flow-err { stroke: #d2907b; stroke-width: 1.5; stroke-dasharray: 4,4; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" markerY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+    <marker id="arr-err" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d2907b" />
+    </marker>
+  </defs>
+  <rect width="1080" height="560" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <text x="36" y="42" class="title">Safety &amp; Audit Boundary Before Physical Car Actions</text>
+  <text x="36" y="64" class="subtitle">Access-changing tools require explicit intent and confirmation; no signed command leaves the Mac without an audit entry on disk.</text>
+
+  <!-- Column 1: Tool Classification -->
+  <rect x="36" y="96" width="320" height="404" rx="6" class="box-bg" />
+  <text x="56" y="124" class="box-head">Layer 1: MCP Tool Annotations</text>
+
+  <rect x="54" y="142" width="284" height="106" rx="5" class="box-hi" />
+  <text x="68" y="164" class="ok">Safe / Comfort Commands</text>
+  <text x="68" y="182" class="small">DestructiveHint = false</text>
+  <text x="68" y="202" class="code">lock_doors, start_climate,</text>
+  <text x="68" y="218" class="code">stop_climate, set_climate_temp,</text>
+  <text x="68" y="234" class="code">set_seat_heaters, set_charge_limit</text>
+
+  <rect x="54" y="264" width="284" height="132" rx="5" style="fill:#241b1b; stroke:#d2907b; stroke-width:1.3;" />
+  <text x="68" y="286" class="err">Access-Changing Commands</text>
+  <text x="68" y="304" class="small">DestructiveHint = true (client prompts)</text>
+  <text x="68" y="324" class="code">unlock_doors     open_trunk</text>
+  <text x="68" y="342" class="code">open_frunk       vent_windows</text>
+  <text x="68" y="360" class="code">open_charge_port set_sentry_mode(off)</text>
+  <text x="68" y="382" class="small">Server prompt: never run as side effect</text>
+
+  <rect x="54" y="412" width="284" height="72" rx="5" class="box-hi" />
+  <text x="68" y="434" class="accent">Input Sanitization</text>
+  <text x="68" y="452" class="code">ValidateVIN (17 alphanum)</text>
+  <text x="68" y="468" class="code">maxDestination = 200 chars</text>
+
+  <!-- Column 2: Fail-Closed Pre-Send Audit -->
+  <rect x="396" y="96" width="340" height="404" rx="6" class="box-hi" />
+  <text x="416" y="124" class="box-head">Layer 2: audited() Gate (server.go)</text>
+  <text x="416" y="144" class="code">1. Write "requested" line FIRST</text>
+
+  <rect x="416" y="160" width="300" height="92" rx="5" style="fill:#11171f; stroke:#3c5975; stroke-width:1;" />
+  <text x="430" y="182" class="accent">~/.config/vitruvian/tesla-mcp/audit.log</text>
+  <text x="430" y="200" class="small">dir: 0700  file: 0600  (NDJSON)</text>
+  <text x="430" y="220" class="code">{"phase":"requested","tool":"unlock_doors",</text>
+  <text x="430" y="236" class="code"> "vin":"...","args":{...}}</text>
+
+  <!-- Gate Check -->
+  <rect x="416" y="270" width="300" height="58" rx="5" style="fill:#282218; stroke:#d9b264; stroke-width:1.2;" />
+  <text x="432" y="294" class="warn">Did Audit.Record() succeed?</text>
+  <text x="432" y="312" class="small">Check disk/perm error before wakeThen()</text>
+
+  <!-- Failure path -->
+  <rect x="416" y="346" width="300" height="58" rx="5" style="fill:#241b1b; stroke:#d2907b; stroke-width:1.2;" />
+  <text x="432" y="368" class="err">NO -&gt; Fail Closed (Refused)</text>
+  <text x="432" y="386" class="code">"refusing to send: audit log error"</text>
+
+  <!-- Result write -->
+  <rect x="416" y="420" width="300" height="64" rx="5" class="box-bg" />
+  <text x="432" y="442" class="ok">YES -&gt; wakeThen() -&gt; Signed Do()</text>
+  <text x="432" y="460" class="code">2. Append "result" (ok, elapsed ms)</text>
+  <text x="432" y="474" class="small">Preserves elapsed latency and any error</text>
+
+  <!-- Column 3: OS & Car Execution -->
+  <rect x="776" y="96" width="268" height="404" rx="6" class="box-bg" />
+  <text x="796" y="124" class="box-head">Layer 3: Host &amp; Car Enforcement</text>
+
+  <rect x="794" y="144" width="232" height="104" rx="5" class="box-hi" />
+  <text x="808" y="166" class="accent">Strict Local File Modes</text>
+  <text x="808" y="186" class="code">~/.config/vitruvian/tesla-mcp/</text>
+  <text x="808" y="204" class="code">tokens.json        (0600)</text>
+  <text x="808" y="220" class="code">private-key.pem    (0600)</text>
+  <text x="808" y="236" class="code">sessions.json      (0600)</text>
+
+  <rect x="794" y="266" width="232" height="110" rx="5" class="box-hi" />
+  <text x="808" y="288" class="ok">ECDH Session Handshake</text>
+  <text x="808" y="308" class="code">vehicle-command/pkg/protocol</text>
+  <text x="808" y="326" class="small">EC-P256 signature checked inside</text>
+  <text x="808" y="342" class="small">car infotainment + security</text>
+  <text x="808" y="358" class="small">controller before actuators move</text>
+
+  <rect x="794" y="394" width="232" height="88" rx="5" class="box-bg" />
+  <text x="808" y="416" class="code">Hardware Bounds</text>
+  <text x="808" y="436" class="small">- Zero proxy web server</text>
+  <text x="808" y="452" class="small">- No billing/phone secrets</text>
+  <text x="808" y="468" class="small">- Revoke key anytime in car UI</text>
+
+  <!-- Arrows -->
+  <path d="M 356 298 L 392 298" class="flow-steel" marker-end="url(#arr-steel)" />
+  <path d="M 736 452 L 772 452" class="flow-ok" marker-end="url(#arr-ok)" />
+  <path d="M 736 375 L 764 375" class="flow-err" />
+  <text x="742" y="366" class="err">stop</text>
+
+  <text x="36" y="534" class="small">Figure: Defense in depth across MCP client confirmations, fail-closed NDJSON auditing, 0600 key storage, and car-side signature checks.</text>
+</svg>

@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 540" width="100%" height="auto" role="img" aria-labelledby="t-m2 d-m2" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-m2">Wake Budget, Zero-Wake Reads, and Per-Call Fleet API Pricing</title>
+  <desc id="d-m2">Decision flow showing get_vehicle_status defaults to zero-wake CachedVehicleData ($0.002/read) while explicit wakes and commands pass through Fleet.takeWake reserving 1 of Tesla's 3-wakes-per-minute slots for the owner phone app and failing closed if wakes.json.lock cannot be written.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+      .flow-warn { stroke: #d9b264; stroke-width: 1.5; fill: none; }
+      .flow-err { stroke: #d2907b; stroke-width: 1.5; stroke-dasharray: 4,4; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d9b264" />
+    </marker>
+    <marker id="arr-err" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d2907b" />
+    </marker>
+  </defs>
+  <rect width="1080" height="540" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <text x="36" y="42" class="title">Protecting Car Battery &amp; Tesla's 3-Wake/Min Limit</text>
+  <text x="36" y="64" class="subtitle">Read queries use Tesla's sleeping-car cache by default; wake-capable calls meter against a local file-locked budget.</text>
+
+  <!-- Left: Incoming Tool Calls -->
+  <rect x="36" y="96" width="230" height="390" rx="6" class="box-bg" />
+  <text x="54" y="124" class="box-head">1. MCP Tool Call</text>
+
+  <rect x="52" y="144" width="198" height="96" rx="5" class="box-hi" />
+  <text x="66" y="168" class="ok">get_vehicle_status()</text>
+  <text x="66" y="188" class="code">wake=false (default)</text>
+  <text x="66" y="206" class="small">"What is my battery?"</text>
+  <text x="66" y="224" class="small">Zero wake-up signals</text>
+
+  <rect x="52" y="258" width="198" height="96" rx="5" class="box-hi" />
+  <text x="66" y="282" class="warn">get_vehicle_status</text>
+  <text x="66" y="300" class="code">(wake=true) OR command</text>
+  <text x="66" y="318" class="small">start_climate / lock_doors</text>
+  <text x="66" y="336" class="small">Up to 75s wakeTimeout</text>
+
+  <!-- Pricing Legend -->
+  <rect x="52" y="372" width="198" height="96" rx="5" style="fill:#11171f; stroke:#26384a; stroke-width:1;" />
+  <text x="66" y="394" class="accent">Tesla Fleet Pricing ($10/mo free)</text>
+  <text x="66" y="414" class="code">Read data    $0.002 / call</text>
+  <text x="66" y="432" class="code">Signed cmd   $0.001 / call</text>
+  <text x="66" y="450" class="warn">Wake signal  $0.020 / wake</text>
+
+  <!-- Top Right Path: Asleep Cache -->
+  <rect x="320" y="96" width="724" height="126" rx="6" class="box-bg" />
+  <text x="342" y="124" class="ok">2A. Car Asleep -&gt; CachedVehicleData (Zero Battery Drain)</text>
+  <text x="342" y="146" class="box-body">Fleet.Vehicle(vin) checks state before touching the car. If state == "asleep" or "offline":</text>
+  <text x="342" y="166" class="code">- Calls CachedVehicleData instead of waking modem; returns last telemetry (battery %, range, locks)</text>
+  <text x="342" y="186" class="code">- Explicitly clears Location &amp; Driving (stale cache excluded) and tells the agent data may be hours old</text>
+  <text x="342" y="206" class="small">Result: Cost stays $0.002 read-only; car keeps sleeping; never burns a wake slot on routine checks.</text>
+
+  <!-- Bottom Path: Wake Limiter -->
+  <rect x="320" y="246" width="380" height="240" rx="6" class="box-hi" />
+  <text x="342" y="274" class="warn">2B. Local Wake Limiter (wakes.json.lock)</text>
+  <text x="342" y="296" class="code">takeWake(vin) in internal/tesla/fleet.go</text>
+
+  <!-- 3 Slots Meter -->
+  <text x="342" y="324" class="box-body">Tesla hard cap: 3 wakes / min / VIN</text>
+  <rect x="342" y="336" width="98" height="44" rx="4" style="fill:#182b24; stroke:#7fbf9a; stroke-width:1.2;" />
+  <text x="358" y="356" class="ok">Slot 1: MCP</text>
+  <text x="358" y="372" class="small">recorded UTC</text>
+
+  <rect x="448" y="336" width="98" height="44" rx="4" style="fill:#182b24; stroke:#7fbf9a; stroke-width:1.2;" />
+  <text x="464" y="356" class="ok">Slot 2: MCP</text>
+  <text x="464" y="372" class="small">recorded UTC</text>
+
+  <rect x="554" y="336" width="124" height="44" rx="4" style="fill:#282218; stroke:#d9b264; stroke-width:1.2; stroke-dasharray:3,3;" />
+  <text x="568" y="356" class="warn">Slot 3: Reserved</text>
+  <text x="568" y="372" class="small">Tesla phone app</text>
+
+  <text x="342" y="406" class="code">- Two-tier lock: sync.Mutex + OS flock</text>
+  <text x="342" y="424" class="code">  across CLI + MCP processes on same Mac</text>
+  <text x="342" y="442" class="code">- Retains timestamps within 60s window</text>
+  <text x="342" y="460" class="err">- Fails CLOSED if wakes.json write fails</text>
+
+  <!-- Right Outcome Boxes -->
+  <rect x="744" y="246" width="300" height="110" rx="6" class="box-bg" />
+  <text x="764" y="274" class="ok">Budget Available (&lt; 2 in 60s)</text>
+  <text x="764" y="296" class="code">1. Persist wake timestamp first</text>
+  <text x="764" y="314" class="code">2. POST wake_up &amp; poll 1s..4s</text>
+  <text x="764" y="332" class="small">Car online -&gt; send signed command</text>
+
+  <rect x="744" y="376" width="300" height="110" rx="6" class="box-bg" style="stroke:#d2907b;" />
+  <text x="764" y="404" class="err">Rate-Limited (2/min Reached)</text>
+  <text x="764" y="426" class="code">Reject before calling Tesla API</text>
+  <text x="764" y="444" class="small">Prevents 429 bans or retry storms;</text>
+  <text x="764" y="460" class="small">driver's phone app still unlocks car</text>
+
+  <!-- Arrows -->
+  <path d="M 250 184 L 316 184" class="flow-ok" marker-end="url(#arr-ok)" />
+  <text x="264" y="176" class="ok">read</text>
+
+  <path d="M 250 306 L 316 306" class="flow-warn" marker-end="url(#arr-warn)" />
+  <text x="262" y="298" class="warn">wake</text>
+
+  <path d="M 700 300 L 740 300" class="flow-ok" marker-end="url(#arr-ok)" />
+  <path d="M 700 430 L 740 430" class="flow-err" marker-end="url(#arr-err)" />
+
+  <text x="36" y="518" class="small">Figure: Default cached reads avoid $0.02 wakes and vampire drain; file-locked wake metering guards Tesla's 3-wake quota.</text>
+</svg>

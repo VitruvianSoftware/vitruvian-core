@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 620" width="100%" height="auto" role="img" aria-labelledby="t-u3 d-u3" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-u3">Single-Model Supervisor State Machine and Reference Voice Cloning</title>
+  <desc id="d-u3">Lifecycle diagram of AIVoiceSupervisor managing one active MLX model at a time across concurrent claims using fractional-second sinceExact ordering, 20-minute idle sleep, exponential failure backoff, and atomic 24 kHz voice cloning storage.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+      .flow-warn { stroke: #d9b264; stroke-width: 1.5; stroke-dasharray: 4,4; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d9b264" />
+    </marker>
+  </defs>
+  <rect width="1080" height="620" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Memory Discipline: One Loaded Model, Fair Queuing &amp; 20-Minute Sleep</text>
+  <text x="44" y="69" class="subtitle">How AIVoiceSupervisor arbitrates concurrent speeches, voice designs, and idle GPU reclamation across CLI and app callers</text>
+
+  <!-- Left: Queue & Claims -->
+  <rect x="24" y="104" width="504" height="292" rx="6" class="box-bg" />
+  <text x="44" y="130" class="accent">1. TICKET CLAIMS &amp; MODEL SWAPPING (`AIVoiceTicket`)</text>
+  <text x="44" y="150" class="box-body">Stock speakers (`CustomVoice`) and cloned voices (`Base`) use</text>
+  <text x="44" y="166" class="box-body">different Qwen3-TTS weights. Only ONE stays in Unified RAM:</text>
+
+  <rect x="44" y="182" width="464" height="68" rx="4" class="box-hi" />
+  <text x="58" y="202" class="code">requests/&lt;pid-uuid&gt;.json → { model, since, sinceExact }</text>
+  <text x="58" y="220" class="box-body">• Held while waiting &amp; speaking (reaped cleanly via ProcessSource)</text>
+  <text x="58" y="236" class="ok">• Fractional `sinceExact` breaks same-second ties for loaded model</text>
+
+  <rect x="44" y="262" width="464" height="114" rx="4" class="box-hi" />
+  <text x="58" y="284" class="warn">Concurrency Bug Caught in Review (#5650):</text>
+  <text x="58" y="302" class="box-body">Earlier claims truncated timestamps to whole seconds. A `--design`</text>
+  <text x="58" y="318" class="box-body">request arriving in the same second as an active speech could win</text>
+  <text x="58" y="334" class="box-body">alphabetically and unload the speech's model mid-sentence.</text>
+  <text x="58" y="358" class="ok">Now: oldest exact timestamp wins; exact ties favor loaded model.</text>
+
+  <!-- Right: Idle Sleep & Backoff -->
+  <rect x="552" y="104" width="504" height="292" rx="6" class="box-bg" />
+  <text x="572" y="130" class="ok">2. SUPERVISOR SLEEP, BACKOFF &amp; INTENTIONAL STOPS</text>
+
+  <rect x="572" y="148" width="222" height="92" rx="4" class="box-hi" />
+  <text x="586" y="170" class="ok">Idle Timer: 20 Minutes</text>
+  <text x="586" y="190" class="box-body">Touches `last-used` per turn.</text>
+  <text x="586" y="206" class="box-body">Install/download time never</text>
+  <text x="586" y="222" class="box-body">counts toward idle sleep.</text>
+
+  <path d="M 794 194 L 826 194" class="flow-warn" marker-end="url(#arr-warn)" />
+
+  <rect x="832" y="148" width="204" height="92" rx="4" class="box-hi" />
+  <text x="846" y="170" class="accent">Cold Restart: &lt; 20 s</text>
+  <text x="846" y="190" class="box-body">On next speech, waits up</text>
+  <text x="846" y="206" class="box-body">to 20 s only when venv</text>
+  <text x="846" y="222" class="box-body">&amp; model are already local.</text>
+
+  <rect x="572" y="254" width="464" height="122" rx="4" class="box-hi" />
+  <text x="586" y="276" class="err">Failure Circuit Breaker (`retry-after.json`)</text>
+  <text x="586" y="296" class="box-body">• Broken install or bad model sets exponential backoff: 1m → 30m.</text>
+  <text x="586" y="314" class="box-body">• Normal announcements fall back immediately to Apple voice so</text>
+  <text x="600" y="330" class="box-body">they never retry-storm Python every turn.</text>
+  <text x="586" y="352" class="ok">• Deliberate stops (quit, idle, side switch) never auto-respawn;</text>
+  <text x="600" y="366" class="small">unexpected crashes retry at most 3 times during explicit waits.</text>
+
+  <!-- Bottom: Voice Design & Cloning Library -->
+  <rect x="24" y="416" width="1032" height="180" rx="6" class="box-hi" />
+  <rect x="24" y="416" width="1032" height="4" fill="#93b0ca" />
+  <text x="44" y="444" class="box-head">3. ON-DEVICE VOICE LIBRARY (`&lt;data&gt;/ai-voices/&lt;id&gt;/`) — ATOMIC, PORTABLE, CONSENT-SCOPED</text>
+
+  <rect x="44" y="462" width="318" height="114" rx="4" class="box-bg" />
+  <text x="60" y="484" class="accent">`--ai-voice-clone`</text>
+  <text x="60" y="504" class="box-body">Converts input clip cleanly via</text>
+  <text x="60" y="520" class="code">afconvert → 24 kHz mono (3–20s)</text>
+  <text x="60" y="540" class="box-body">Pairs clip + exact transcript using</text>
+  <text x="60" y="556" class="small">Base model zero-shot cloning locally.</text>
+
+  <path d="M 362 519 L 382 519" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <rect x="386" y="462" width="314" height="114" rx="4" class="box-bg" />
+  <text x="402" y="484" class="warn">`--ai-voice-design`</text>
+  <text x="402" y="504" class="box-body">Synthesizes a 3–20s sample purely</text>
+  <text x="402" y="520" class="box-body">from a natural-language voice prompt</text>
+  <text x="402" y="536" class="code">("warm baritone newsreader...")</text>
+  <text x="402" y="556" class="small">Uses VoiceDesign weights, saves WAV.</text>
+
+  <path d="M 700 519 L 720 519" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="724" y="462" width="312" height="114" rx="4" class="box-bg" />
+  <text x="740" y="484" class="ok">Unified Settings &amp; Sync</text>
+  <text x="740" y="504" class="code">ai-voices/&lt;id&gt;/{reference.wav,</text>
+  <text x="740" y="520" class="code">                voice.json}</text>
+  <text x="740" y="540" class="box-body">Exposed uniformly across Mac app,</text>
+  <text x="740" y="556" class="small">notch extension &amp; Android Remote.</text>
+</svg>
