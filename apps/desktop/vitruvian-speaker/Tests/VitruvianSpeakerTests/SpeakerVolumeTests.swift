@@ -27,34 +27,43 @@ final class FakeSpeaker: VolumeControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var _percent: Int
     private var _reported: Int
-    private var _reportAt = Date.distantPast
+    /// Reads still to answer with the old level after a set.
+    private var _staleLeft = 0
     private var _sets: [Int] = []
     var online: Bool
-    /// Seconds before a new level is REPORTED -- Google's lag.
-    let lag: Double
+    /// How many reads after the FIRST set still REPORT the old level --
+    /// Google's lag, counted in reads rather than seconds so a busy machine
+    /// cannot change what the test sees. Later sets report at once, so the
+    /// putting-back is never re-sent on a slow run.
+    private var staleReads: Int
 
-    init(percent: Int, online: Bool = true, lag: Double = 0) {
-        _percent = percent; _reported = percent; self.online = online; self.lag = lag
+    init(percent: Int, online: Bool = true, staleReads: Int = 0) {
+        _percent = percent; _reported = percent; self.online = online; self.staleReads = staleReads
     }
 
     /// What the speaker is really at; setting it here is "someone changed it
     /// by hand", reported at once.
     var percent: Int {
         get { lock.withLock { _percent } }
-        set { lock.withLock { _percent = newValue; _reported = newValue; _reportAt = .distantPast } }
+        set { lock.withLock { _percent = newValue; _reported = newValue; _staleLeft = 0 } }
     }
     var sets: [Int] { lock.withLock { _sets } }
 
     func volume(of target: SpeakerDevice, structureId: String) async throws -> SpeakerVolume {
         guard !target.isWholeHome else { throw VolumeError.wholeHome }
-        let shown = lock.withLock { Date() >= _reportAt ? _percent : _reported }
+        let shown = lock.withLock { () -> Int in
+            guard _staleLeft > 0 else { return _percent }
+            _staleLeft -= 1
+            return _reported
+        }
         return SpeakerVolume(percent: shown, muted: false, online: online)
     }
 
     func setVolume(_ p: Int, on target: SpeakerDevice, structureId: String) async throws {
         lock.withLock {
-            _reported = Date() >= _reportAt ? _percent : _reported
-            _percent = p; _sets.append(p); _reportAt = Date().addingTimeInterval(lag)
+            if _staleLeft == 0 { _reported = _percent }
+            _percent = p; _sets.append(p); _staleLeft = staleReads
+            staleReads = 0
         }
     }
 }
@@ -146,13 +155,22 @@ private let wholeHome = SpeakerDevice(id: "structure@s", type: "Structure", name
 
 /// Waits for an outcome rather than a fixed time: a slow CI Mac finishes
 /// later than a laptop, and a fixed sleep read the result before it existed.
-/// The limit is generous because it costs nothing when the outcome comes
-/// early: in a merge-queue run on the 3-core CI Mac every main-actor suite
-/// took just over 5 s, and a 5 s limit gave up mid-restore.
+/// Its bound is `waitBound` (240 s), longer than any whole run takes: a 5 s
+/// limit gave up mid-restore on the 3-core CI Mac, and with the suite run 60
+/// times at once even 30 s did (#5749). Only an outcome that never comes
+/// reaches it.
 @MainActor
-func eventually(within seconds: Double = 30, _ done: () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(seconds)
-    while !done(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+func eventually(_ done: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    let start = ContinuousClock.now
+    var said = start
+    while !done() {
+        guard ContinuousClock.now - start < waitBound else {
+            Issue.record("waited \(waitBound) and it never happened", sourceLocation: sourceLocation)
+            return
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        stillWaiting(since: &said, at: sourceLocation)
+    }
 }
 
 /// Restore timers the test releases itself. A real timer races the test's
@@ -271,9 +289,11 @@ final class ManualTimers: @unchecked Sendable {
     /// restore that checked once would see the OLD level, decide someone had
     /// changed it by hand, and leave the speaker at the announcement volume.
     @Test func aLaggingReportDoesNotLeaveTheSpeakerLoud() async throws {
-        let speaker = FakeSpeaker(percent: 40, lag: 0.6), timers = ManualTimers()
+        let speaker = FakeSpeaker(percent: 40, staleReads: 1), timers = ManualTimers()
         let boost = await AnnounceVolume.prepare(level: 60, target: office, structureId: "s", client: speaker, canRestore: true)
-        let c = coordinator(speaker, timers, confirmTimeout: 1.5)
+        // A confirm wait longer than any test run, so only the stale read,
+        // never the machine's speed, decides how many times it reads.
+        let c = coordinator(speaker, timers, confirmTimeout: 600)
         c.schedule(try #require(boost), after: 0.1)
         try await eventually { timers.pending == 1 }
         timers.releaseAll()   // checked while the report still says 40

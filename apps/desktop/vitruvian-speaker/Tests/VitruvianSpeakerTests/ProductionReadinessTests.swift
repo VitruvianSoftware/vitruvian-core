@@ -589,10 +589,7 @@ private final class SentinelClass {}
         onDisk["default_target"] = "guest_room"
         try JSONSerialization.data(withJSONObject: onDisk).write(to: configURL, options: .atomic)
 
-        for _ in 0..<40 where manager.config.defaultTarget != "guest_room" {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        #expect(manager.config.defaultTarget == "guest_room")
+        await until { manager.config.defaultTarget == "guest_room" }
     }
 }
 

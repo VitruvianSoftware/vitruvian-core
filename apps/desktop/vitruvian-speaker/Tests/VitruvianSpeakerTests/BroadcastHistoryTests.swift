@@ -211,7 +211,8 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
     /// appends from two threads. Nothing is lost on either side.
     ///
     /// Every wait has a deadline (#5096): perl gives up on the lock after
-    /// 20 s, and this side stops waiting for perl after 60 s and kills it.
+    /// 240 s, and this side stops waiting for perl after 240 s and kills it:
+    /// hang guards only, far above how long the writes take.
     /// Its stderr goes to a file, not a pipe, so a chatty perl can never
     /// block on a full pipe. A stall fails here in seconds, saying where,
     /// instead of holding the whole suite to its 5-minute limit.
@@ -227,9 +228,9 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
         my $n = 0;
         for my $id (@ids) {
             open(my $lock, '>>', "$file.lock") or die "lock: $!";
-            my $deadline = time + 20;
+            my $deadline = time + 240;
             until (flock($lock, LOCK_EX | LOCK_NB)) {
-                die "flock: still held after 20 s (item $n)" if time > $deadline;
+                die "flock: still held after 240 s (item $n)" if time > $deadline;
                 usleep(500);
             }
             my $items = [];
@@ -263,7 +264,7 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
                 }
             }
         }
-        let deadline = Date().addingTimeInterval(60)
+        let deadline = Date().addingTimeInterval(240)
         while perl.isRunning, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -273,7 +274,7 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
             perl.waitUntilExit()
         }
         let perlErrors = (try? String(contentsOf: stderrURL, encoding: .utf8)) ?? ""
-        #expect(!stillRunning, "perl writer still running after 60 s, killed: \(perlErrors)")
+        #expect(!stillRunning, "perl writer still running after 240 s, killed: \(perlErrors)")
         #expect(perl.terminationStatus == 0, "perl writer failed: \(perlErrors)")
 
         let saved = history.load()

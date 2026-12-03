@@ -70,6 +70,9 @@ public struct GeminiAudioCache: Sendable {
 
     public let directory: URL
     public let limit: Int
+    /// The time an entry is stamped with when written or read; the oldest
+    /// stamp is pruned first. A test steps it instead of sleeping.
+    let now: @Sendable () -> Date
 
     public static func defaultDirectory() -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -77,8 +80,13 @@ public struct GeminiAudioCache: Sendable {
     }
 
     public init(directory: URL = GeminiAudioCache.defaultDirectory(), limit: Int = BroadcastHistory.limit) {
+        self.init(directory: directory, limit: limit, now: { Date() })
+    }
+
+    init(directory: URL, limit: Int, now: @escaping @Sendable () -> Date) {
         self.directory = directory
         self.limit = max(1, limit)
+        self.now = now
     }
 
     public static func fileName(text: String, voice: String, model: String = GeminiSpeaker.model) -> String {
@@ -93,7 +101,7 @@ public struct GeminiAudioCache: Sendable {
               GeminiSpeaker.duration(ofWAV: data) != nil else {
             return nil
         }
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
         return data
     }
 
@@ -104,6 +112,7 @@ public struct GeminiAudioCache: Sendable {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent(Self.fileName(text: text, voice: voice))
             try wav.write(to: url, options: .atomic)
+            try? fm.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             prune()
         } catch {
             GeminiSpeaker.logger.error("Could not cache Gemini audio: \(error.localizedDescription, privacy: .public)")

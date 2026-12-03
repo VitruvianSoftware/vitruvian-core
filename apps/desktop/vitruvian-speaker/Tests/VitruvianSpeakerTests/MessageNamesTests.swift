@@ -265,12 +265,12 @@ private struct SilentLocal: LocalSpeaking {
         #expect(tokens.count == 2)
 
         SignOutNotice.post(chatOnly: false, name: SignOutNotice.notificationName(for: engine.profile))
-        for _ in 0..<100 where monitor.calls.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        await until { !monitor.calls.isEmpty }
         #expect(monitor.calls == ["stop"])
 
         engine.config.config.chatMonitor = ChatMonitorConfig(slackEnabled: true)
         CredentialsChangedNotice.post(name: CredentialsChangedNotice.notificationName(for: engine.profile))
-        for _ in 0..<100 where monitor.calls.count < 2 { try await Task.sleep(for: .milliseconds(50)) }
+        await until { monitor.calls.count >= 2 }
         #expect(monitor.calls == ["stop", "start"])
     }
 }

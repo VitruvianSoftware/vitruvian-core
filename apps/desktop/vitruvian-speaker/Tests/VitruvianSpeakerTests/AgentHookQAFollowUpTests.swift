@@ -542,7 +542,7 @@ private final class Bag<T>: @unchecked Sendable {
         #expect(try Data(contentsOf: url) == before, "the log changed while another hook held the lock")
         flock(lockFD, LOCK_UN)
         close(lockFD)
-        #expect(done.wait(timeout: .now() + 10) == .success)
+        #expect(done.wait(timeout: .now() + 240) == .success, "a hang guard: the appends finish once the lock is free")
         // Then each trims in turn: whole lines, under the cap, none lost.
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.utf8.count <= maxBytes)
