@@ -204,10 +204,20 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
     /// The folder the socket is in.
     public let folder: URL
     public let name: String
+    /// How long a read or write may wait, in place of the request's
+    /// `timeoutInterval`; `.infinity` waits for as long as it takes. Nil, as
+    /// the app has it, uses the request's. For tests about something other
+    /// than the wait, which a busy machine would otherwise time out.
+    let idleLimit: TimeInterval?
 
     public init(folder: URL, name: String = AIVoiceLayout.socketName) {
+        self.init(folder: folder, name: name, idleLimit: nil)
+    }
+
+    init(folder: URL, name: String, idleLimit: TimeInterval?) {
         self.folder = folder
         self.name = name
+        self.idleLimit = idleLimit
     }
 
     public init(layout: AIVoiceLayout) {
@@ -238,11 +248,12 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
                      status: @escaping @Sendable (Int) -> Void) -> AsyncThrowingStream<Data, Error> {
         let folder = self.folder
         let name = self.name
+        let timeout = idleLimit ?? request.timeoutInterval
         return AsyncThrowingStream { continuation in
             let connection = Connection()
             let thread = Thread {
                 do {
-                    let fd = try Self.connect(folder: folder, name: name, timeout: request.timeoutInterval)
+                    let fd = try Self.connect(folder: folder, name: name, timeout: timeout)
                     guard connection.adopt(fd) else { close(fd); throw CancellationError() }
                     defer { connection.close() }
                     try Self.writeAll(fd, AIVoiceHTTPParser.requestBytes(request))
@@ -328,16 +339,19 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
         }
     }
 
-    /// Connects to `folder/name`, with `timeout` on each read and write.
+    /// Connects to `folder/name`, with `timeout` on each read and write
+    /// (none when it is infinite).
     static func connect(folder: URL, name: String, timeout: TimeInterval) throws -> Int32 {
         let path = try socketPath(folder: folder, name: name)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw AIVoiceError.server("no socket") }
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var tv = timeval(tv_sec: Int(max(1, timeout.rounded(.up))), tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        if timeout.isFinite {
+            var tv = timeval(tv_sec: Int(max(1, timeout.rounded(.up))), tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &addr.sun_path) { raw in

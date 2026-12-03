@@ -476,9 +476,19 @@ public protocol ScriptRunner: Sendable {
 public struct OSAScriptRunner: ScriptRunner {
     /// Seconds before a hung script is killed.
     let deadline: TimeInterval
+    /// Returns when the deadline has passed: `deadline` seconds by default.
+    /// A test ends it on a signal instead, so a busy machine cannot turn a
+    /// late start into a kill before the script did what is tested.
+    let expire: @Sendable () async -> Void
 
     public init() { self.init(deadline: 8) }
-    init(deadline: TimeInterval) { self.deadline = deadline }
+    init(deadline: TimeInterval) {
+        self.init(deadline: deadline, expire: { try? await Task.sleep(for: .seconds(deadline)) })
+    }
+    init(deadline: TimeInterval, expire: @escaping @Sendable () async -> Void) {
+        self.deadline = deadline
+        self.expire = expire
+    }
 
     public func run(_ source: String) async -> Result<String, ScriptFailure> {
         await withCheckedContinuation { cont in
@@ -494,10 +504,12 @@ public struct OSAScriptRunner: ScriptRunner {
                 }
                 // A hung app must not hold the pause forever.
                 let killed = Killed()
-                DispatchQueue.global().asyncAfter(deadline: .now() + deadline) {
-                    if p.isRunning { killed.set(); p.terminate() }
+                let timer = Task.detached { [expire] in
+                    await expire()
+                    if !Task.isCancelled, p.isRunning { killed.set(); p.terminate() }
                 }
                 p.waitUntilExit()
+                timer.cancel()
                 let o = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 let e = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                 cont.resume(returning: Self.result(
@@ -1353,6 +1365,9 @@ public final class MediaPauseCoordinator: ObservableObject {
     private let controller: MediaController
     private let audio: @Sendable () -> Set<String>
     private let safariRunning: @MainActor () -> Bool
+    /// When the holds start and end, and the timer that resumes: the
+    /// system's by default; a test's clock moves only when told to.
+    private let clock: AIVoiceClock
     private var held: [PausedMedia] = []
     /// Now Playing sessions paused through MediaRemote.
     private var heldSessions: [NowPlayingSession] = []
@@ -1366,23 +1381,29 @@ public final class MediaPauseCoordinator: ObservableObject {
     private var tail: Task<Void, Never>?
     /// Waiting for the hold to end (`waitUntilReleased`).
     private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Requests queued so far. For tests, which open a gate only once a
+    /// request is known to be queued.
+    private(set) var requests = 0
 
     public init(
         controller: MediaController = MediaController(),
         audio: @escaping @Sendable () -> Set<String> = { AudioActivity.outputtingBundleIDs() },
         safariRunning: @escaping @MainActor () -> Bool = {
             !NSRunningApplication.runningApplications(withBundleIdentifier: MediaPlayer.safari.bundleID).isEmpty
-        }
+        },
+        clock: AIVoiceClock = .system
     ) {
         self.controller = controller
         self.audio = audio
         self.safariRunning = safariRunning
+        self.clock = clock
     }
 
     /// Queues `op` behind every request already asked for.
     @discardableResult
     private func enqueue(_ op: @escaping @MainActor (MediaPauseCoordinator) async -> Void) -> Task<Void, Never> {
         let previous = tail
+        requests += 1
         let task = Task { @MainActor in
             await previous?.value
             await op(self)
@@ -1429,11 +1450,16 @@ public final class MediaPauseCoordinator: ObservableObject {
     /// which check where a hold ends instead of racing its timer.
     var holdEndsAt: Date? { isHolding ? resumeAt : nil }
 
+    /// How many callers `waitUntilReleased` holds. For tests, which check it
+    /// is waiting instead of timing how long it took.
+    var waitingForRelease: Int { releaseWaiters.count }
+
     /// Returns once every request queued so far has run. For tests: `extend`
     /// only queues its work.
     func settle() async { await tail?.value }
 
-    private func addOrUpdateLease(seconds: Double, id: String?, now: Date = Date()) {
+    private func addOrUpdateLease(seconds: Double, id: String?) {
+        let now = clock.now()
         let clamped = max(seconds, 0)
         if let id, let idx = leases.firstIndex(where: { $0.id == id }) {
             let anchor = max(leases[idx].start, now)
@@ -1523,7 +1549,7 @@ public final class MediaPauseCoordinator: ObservableObject {
 
     private func performExtend(_ seconds: Double, id: String? = nil) async {
         guard isHolding else { return }
-        let now = Date()
+        let now = clock.now()
         let clamped = max(seconds, 0)
         if let id {
             if let idx = leases.firstIndex(where: { $0.id == id }) {
@@ -1544,7 +1570,7 @@ public final class MediaPauseCoordinator: ObservableObject {
 
     private func performResume(id: String? = nil) async {
         if let id {
-            let now = Date()
+            let now = clock.now()
             leases.removeAll { $0.id == id }
             if let maxEnd = leases.map(\.end).max(), maxEnd > now {
                 resumeAt = min(maxEnd, now.addingTimeInterval(120))
@@ -1572,7 +1598,7 @@ public final class MediaPauseCoordinator: ObservableObject {
     /// runs (an extend queued ahead of it may have moved the end).
     private func performExpiry() async {
         guard isHolding, let at = resumeAt else { return }
-        if at.timeIntervalSinceNow > 0.05 {
+        if at.timeIntervalSince(clock.now()) > 0.05 {
             schedule()
             return
         }
@@ -1582,9 +1608,10 @@ public final class MediaPauseCoordinator: ObservableObject {
     private func schedule() {
         resumeTask?.cancel()
         guard let at = resumeAt else { return }
+        let clock = self.clock
         resumeTask = Task { [weak self] in
-            let wait = max(at.timeIntervalSinceNow, 0)
-            try? await Task.sleep(for: .milliseconds(Int(wait * 1000)))
+            let wait = max(at.timeIntervalSince(clock.now()), 0)
+            try? await clock.sleep(wait)
             guard !Task.isCancelled, let self else { return }
             // This task is the timer: forget it before resuming, so nothing
             // on the way cancels the task doing the resuming.

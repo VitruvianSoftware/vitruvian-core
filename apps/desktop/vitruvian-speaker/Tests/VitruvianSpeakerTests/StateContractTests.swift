@@ -884,12 +884,15 @@ struct StateContractTests {
                 """,
             ]
 
+            // No gate has a time limit: with the suite run 60 times at once a
+            // round can take far longer than any limit that is quick when
+            // all is well (#5749). A worker that never finishes fails the
+            // test target's own timeout instead.
             let readyGate = DispatchSemaphore(value: 0)
             let startGate = DispatchSemaphore(value: 0)
             let group = DispatchGroup()
             let lock = NSLock()
             nonisolated(unsafe) var exitCodes = [Int32](repeating: -1, count: payloads.count)
-            nonisolated(unsafe) var workerTimedOut = false
 
             for idx in 0..<payloads.count {
                 let payload = payloads[idx]
@@ -897,12 +900,7 @@ struct StateContractTests {
                 Thread {
                     defer { group.leave() }
                     readyGate.signal()
-                    if startGate.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                        lock.lock()
-                        workerTimedOut = true
-                        lock.unlock()
-                        return
-                    }
+                    startGate.wait()
                     let out = VitruvianSpeakerCommandLine.apply(payload, seam: seam)
                     lock.lock()
                     exitCodes[idx] = out.exitCode
@@ -910,29 +908,9 @@ struct StateContractTests {
                 }.start()
             }
 
-            var readyTimedOut = false
-            for _ in 0..<payloads.count {
-                if readyGate.wait(timeout: .now() + .seconds(5)) == .timedOut {
-                    readyTimedOut = true
-                    break
-                }
-            }
-            for _ in 0..<payloads.count {
-                startGate.signal()
-            }
-            if readyTimedOut {
-                Issue.record("Timed out waiting for workers to become ready in round \(round)")
-                _ = group.wait(timeout: .now() + .seconds(5))
-                return
-            }
-            if group.wait(timeout: .now() + .seconds(10)) == .timedOut {
-                Issue.record("Timed out waiting for concurrent --apply workers to finish in round \(round)")
-                return
-            }
-            if workerTimedOut {
-                Issue.record("Worker timed out waiting for startGate in round \(round)")
-                return
-            }
+            for _ in 0..<payloads.count { readyGate.wait() }
+            for _ in 0..<payloads.count { startGate.signal() }
+            group.wait()
 
             for code in exitCodes {
                 #expect(code == 0)

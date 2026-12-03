@@ -253,8 +253,10 @@ private let reply = """
     /// Checks the outcome, not the clock: a busy CI Mac once took 4.8 s over a
     /// 0.2 s timeout (#4529). Each stalled model must be called and then
     /// cancelled; one that is never given up on stalls for an hour, and the
-    /// time limit fails the test.
-    @Test(.timeLimit(.minutes(1))) func aModelThatStallsIsGivenUpOn() async {
+    /// test target's own timeout fails it. (A one-minute limit of its own
+    /// failed when the suite ran 60 times at once and most tests took longer
+    /// than that, #5749.)
+    @Test func aModelThatStallsIsGivenUpOn() async {
         let gemini = FakeModel(.stall), apple = FakeModel(.stall)
         let out = await stylist(gemini: gemini, apple: apple, timeout: 0.2)
             .style(reply, config: styled(.plain, model: .gemini))

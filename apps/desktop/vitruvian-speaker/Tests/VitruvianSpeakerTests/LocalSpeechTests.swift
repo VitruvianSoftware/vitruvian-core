@@ -779,7 +779,11 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
 
         let o1 = await announcer.announce("first home broadcast", config: c, force: true)
         #expect(o1.anySpoke)
-        #expect(SpeechLock.isBusy(at: lockURL), "lock must stay busy during the home speaker cooldown window")
+        // Asked as of the broadcast, not of whenever this line runs: a busy
+        // machine can reach it after the 0.12 s cooldown is over (#5749).
+        let broadcastAt = try #require(home.recorded.first?.1)
+        #expect(SpeechLock.isBusy(at: lockURL, now: broadcastAt), "lock must stay busy during the home speaker cooldown window")
+        #expect(SpeechLock.isBusy(at: lockURL, now: broadcastAt.addingTimeInterval(0.11)), "busy for the whole cooldown")
 
         let o2 = await announcer.announce("second home broadcast", config: c, force: true)
         #expect(o2.anySpoke)

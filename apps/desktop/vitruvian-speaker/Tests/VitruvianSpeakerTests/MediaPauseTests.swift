@@ -43,6 +43,14 @@ final class FakeRunner: ScriptRunner, @unchecked Sendable {
     }
 }
 
+/// Whether `c`'s hold ends `seconds` after `clock` started (within a
+/// microsecond: stacked holds add up their seconds one at a time).
+@MainActor
+func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickClock) -> Bool {
+    guard let end = c.holdEndsAt else { return false }
+    return abs(end.timeIntervalSince(clock.start) - seconds) < 1e-6
+}
+
 @Suite struct MediaPauseLogicTests {
     @Test func holdCoversTheChimeTheSpeechAndTheExtra() {
         #expect(AnnouncementTiming.seconds(for: "", extra: 0) == 3, "never shorter than the chime")
@@ -92,11 +100,12 @@ final class FakeRunner: ScriptRunner, @unchecked Sendable {
 
 @MainActor
 @Suite(.serialized) struct MediaPauseCoordinatorTests {
-    func make(_ runner: FakeRunner, audio: Set<String>) -> MediaPauseCoordinator {
+    func make(_ runner: FakeRunner, audio: Set<String>, clock: TickClock = TickClock()) -> MediaPauseCoordinator {
         MediaPauseCoordinator(
             controller: MediaController(runner: runner),
             audio: { audio },
-            safariRunning: { false })
+            safariRunning: { false },
+            clock: clock.clock)
     }
 
     @Test func nothingPlayingMeansNothingPausedOrResumed() async {
@@ -107,36 +116,44 @@ final class FakeRunner: ScriptRunner, @unchecked Sendable {
         #expect(runner.ran.isEmpty, "no app is scripted when nothing makes sound")
     }
 
+    // The holds below run on a test clock that moves only when the test
+    // moves it, and "resumed" is waited for, not slept for: a busy machine
+    // could otherwise end a hold before it was checked, or resume it after
+    // (#5749).
     @Test func pausesThePlayingTabAndResumesExactlyIt() async throws {
-        let runner = FakeRunner()
+        let runner = FakeRunner(), clock = TickClock()
         runner.activeTabs = .success("7:42:www.youtube.com,")
-        let c = make(runner, audio: ["com.google.Chrome.helper"])
+        let c = make(runner, audio: ["com.google.Chrome.helper"], clock: clock)
         await c.pause(for: 0.3)
         #expect(c.isHolding)
+        #expect(endsAt(c, 0.3, clock))
         #expect(c.lastReport == "Paused Google Chrome (www.youtube.com).", "names the site, so a Test per service shows which one worked")
-        try await Task.sleep(for: .milliseconds(700))
+        clock.idle()
+        await c.waitUntilReleased()
         #expect(!c.isHolding, "resumed once the hold ran out")
         #expect(runner.ran.last?.contains("tab id 42 of window id 7") == true, "resumes the tab it paused, not every tab")
     }
 
     @Test func aBurstOfAnnouncementsPausesOnceAndResumesOnce() async throws {
-        let runner = FakeRunner()
+        let runner = FakeRunner(), clock = TickClock()
         runner.activeTabs = .success("1:2:www.youtube.com,")
-        let c = make(runner, audio: ["com.google.Chrome.helper"])
+        let c = make(runner, audio: ["com.google.Chrome.helper"], clock: clock)
         await c.pause(for: 0.3)
         await c.pause(for: 0.6)   // a second message arrives mid-announcement (stacks to 0.9 s)
-        try await Task.sleep(for: .milliseconds(500))
+        #expect(endsAt(c, 0.9, clock), "the second announcement stacked onto the hold")
+        clock.advance(0.5)
         #expect(c.isHolding, "the second announcement stacked onto the hold")
-        try await Task.sleep(for: .milliseconds(700))
+        clock.idle()
+        await c.waitUntilReleased()
         #expect(!c.isHolding)
         #expect(runner.ran.filter { $0.contains("{active tab of w}") }.count == 1, "paused once")
         #expect(runner.ran.filter { $0.contains("hsPaused") && $0.contains("tab id") }.count == 1, "resumed once")
     }
 
     @Test func backToBackAnnouncementsStackAndSameIdExtendDoesNotDoubleCount() async throws {
-        let runner = FakeRunner()
+        let runner = FakeRunner(), clock = TickClock()
         runner.activeTabs = .success("1:2:www.youtube.com,")
-        let c = make(runner, audio: ["com.google.Chrome.helper"])
+        let c = make(runner, audio: ["com.google.Chrome.helper"], clock: clock)
         // Announcement A pauses for 0.7 s, then its network call finishes and extends A for 0.7 s.
         await c.pause(for: 0.7, id: "A")
         c.extend(for: 0.7, id: "A")
@@ -145,23 +162,31 @@ final class FakeRunner: ScriptRunner, @unchecked Sendable {
         c.extend(for: 0.7, id: "B")
         // An unknown id must not stretch either lease.
         c.extend(for: 30, id: "unknown")
-        try await Task.sleep(for: .milliseconds(950))
+        await c.settle()
+        #expect(endsAt(c, 1.4, clock),
+                "B must stack after A rather than collapsing under max(0.7, 0.7), and extend with the same id must not double-count A or B")
+        clock.advance(0.95)
         #expect(c.isHolding, "B must stack after A rather than collapsing under max(0.7, 0.7)")
-        try await Task.sleep(for: .milliseconds(950))
+        clock.idle()
+        await c.waitUntilReleased()
         #expect(!c.isHolding, "extend with the same id must not double-count A or B")
     }
 
     @Test func lateExtendOnFirstAnnouncementDoesNotPushBackSecondStackedAnnouncement() async throws {
-        let runner = FakeRunner()
+        let runner = FakeRunner(), clock = TickClock()
         runner.spotify = .success("1")
-        let c = make(runner, audio: ["com.spotify.client"])
+        let c = make(runner, audio: ["com.spotify.client"], clock: clock)
         await c.pause(for: 0.3, id: "A")
         await c.pause(for: 0.4, id: "B") // B stacks at 0.3..0.7 s
-        try await Task.sleep(for: .milliseconds(350))
+        clock.advance(0.35)
         // A's local speech finishes slightly after 0.3 s and extends A by 0.1 s (to 0.45 s).
-        // That must NOT re-stack B out to 0.85 s; B still ends at ~0.7 s.
+        // That must NOT re-stack B out to 0.85 s; B still ends at 0.7 s.
         c.extend(for: 0.1, id: "A")
-        try await Task.sleep(for: .milliseconds(600))
+        await c.settle()
+        #expect(endsAt(c, 0.7, clock),
+                "a late extend on A must not push B's already-stacked end further out")
+        clock.idle()
+        await c.waitUntilReleased()
         #expect(!c.isHolding, "a late extend on A must not push B's already-stacked end further out")
     }
 
@@ -302,13 +327,59 @@ final class FakeRunner: ScriptRunner, @unchecked Sendable {
 
 // MARK: - Regressions: media paused but never resumed, or never paused
 
+/// A door the test opens: each `pass()` waits until `open()`, and
+/// `entered()` returns once a pass has begun. What a sleep only made
+/// likely ("the pause is still running") it makes certain.
+final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var hasEntered = false
+    private var passers: [CheckedContinuation<Void, Never>] = []
+    private var watchers: [CheckedContinuation<Void, Never>] = []
+
+    func pass() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let (go, entered): (Bool, [CheckedContinuation<Void, Never>]) = lock.withLock {
+                hasEntered = true
+                let entered = watchers
+                watchers = []
+                if !isOpen { passers.append(c) }
+                return (isOpen, entered)
+            }
+            for w in entered { w.resume() }
+            if go { c.resume() }
+        }
+    }
+
+    func open() {
+        let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+            isOpen = true
+            defer { passers = [] }
+            return passers
+        }
+        for p in waiting { p.resume() }
+    }
+
+    func entered() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let now: Bool = lock.withLock {
+                if !hasEntered { watchers.append(c) }
+                return hasEntered
+            }
+            if now { c.resume() }
+        }
+    }
+}
+
 /// Answers the front-tab pass with each of `answers` in turn, after
-/// `delay`, the way a busy browser keeps osascript waiting; records every
-/// script, and whether the task running each resume had been cancelled.
+/// `delay` or once `gate` opens, the way a busy browser keeps osascript
+/// waiting; records every script, and whether the task running each resume
+/// had been cancelled.
 final class SlowTabs: ScriptRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [String]
     private let delay: Duration
+    private let gate: Gate?
     private var _ran: [String] = []
     private var _resumeCancelled: [Bool] = []
     var ran: [String] { lock.withLock { _ran } }
@@ -316,9 +387,10 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
     var resumes: [String] { ran.filter(Self.isResume) }
     var frontTabPasses: Int { ran.filter { $0.contains("{active tab of w}") }.count }
 
-    init(_ answers: [String], delay: Duration = .zero) {
+    init(_ answers: [String], delay: Duration = .zero, gate: Gate? = nil) {
         self.answers = answers
         self.delay = delay
+        self.gate = gate
     }
 
     static func isResume(_ s: String) -> Bool { s.contains("data-hs-paused") && s.contains("tab id") }
@@ -326,7 +398,7 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
     func run(_ source: String) async -> Result<String, ScriptFailure> {
         lock.withLock { _ran.append(source) }
         if source.contains("{active tab of w}") {
-            if delay > .zero { try? await Task.sleep(for: delay) }
+            if let gate { await gate.pass() } else if delay > .zero { try? await Task.sleep(for: delay) }
             return .success(lock.withLock { answers.isEmpty ? "" : answers.removeFirst() })
         }
         if Self.isResume(source) {
@@ -341,9 +413,9 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
 
 @MainActor
 @Suite(.serialized) struct MediaPauseRaceTests {
-    func make(_ runner: ScriptRunner) -> MediaPauseCoordinator {
+    func make(_ runner: ScriptRunner, clock: TickClock = TickClock()) -> MediaPauseCoordinator {
         MediaPauseCoordinator(controller: MediaController(runner: runner),
-                              audio: { ["com.google.Chrome.helper"] }, safariRunning: { false })
+                              audio: { ["com.google.Chrome.helper"] }, safariRunning: { false }, clock: clock.clock)
     }
 
     /// Two announcements a moment apart: the second used to start its own
@@ -366,36 +438,46 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
     /// used to find nothing held yet, and the pause then held the media
     /// for the whole hold.
     @Test func aResumeDuringAPauseResumesWhatThatPausePaused() async throws {
-        let runner = SlowTabs(["1:2:www.youtube.com,"], delay: .milliseconds(300))
+        let gate = Gate()
+        let runner = SlowTabs(["1:2:www.youtube.com,"], gate: gate)
         let c = make(runner)
         let pausing = Task { await c.pause(for: 60) }
-        try await Task.sleep(for: .milliseconds(50))
-        await c.resumeNow()
+        await gate.entered()
+        let queued = c.requests
+        let resuming = Task { await c.resumeNow() }
+        try await eventually { c.requests == queued + 1 }   // queued behind the pause still running
+        gate.open()
         await pausing.value
+        await resuming.value
         #expect(!c.isHolding, "left paused for the full minute")
         #expect(runner.resumes.contains { $0.contains("tab id 2 of window id 1") })
     }
 
     /// The timer's own resume cancelled the task it ran in.
     @Test func theHoldRunningOutResumesWithoutCancellingItself() async throws {
-        let runner = SlowTabs(["1:2:www.youtube.com,"])
-        let c = make(runner)
+        let runner = SlowTabs(["1:2:www.youtube.com,"]), clock = TickClock()
+        let c = make(runner, clock: clock)
         await c.pause(for: 0.2)
         #expect(c.isHolding)
-        for _ in 0..<40 where c.isHolding || runner.resumes.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        clock.idle()
+        await c.waitUntilReleased()
         #expect(!c.isHolding)
         #expect(runner.resumeCancelled == [false], "the resume ran in a cancelled task")
     }
 
     /// An extend arriving while the pause is still running is not dropped.
     @Test func anExtendDuringAPauseExtendsWhatItHolds() async throws {
-        let runner = SlowTabs(["1:2:www.youtube.com,"], delay: .milliseconds(200))
-        let c = make(runner)
+        let gate = Gate(), clock = TickClock()
+        let runner = SlowTabs(["1:2:www.youtube.com,"], gate: gate)
+        let c = make(runner, clock: clock)
         let pausing = Task { await c.pause(for: 0.3) }
-        try await Task.sleep(for: .milliseconds(50))
+        await gate.entered()
         c.extend(for: 1.5)
+        gate.open()
         await pausing.value
-        try await Task.sleep(for: .milliseconds(700))
+        await c.settle()
+        #expect(endsAt(c, 1.5, clock), "the extend was dropped and the hold ran out early")
+        clock.advance(0.7)
         #expect(c.isHolding, "the extend was dropped and the hold ran out early")
         await c.resumeNow()
     }
@@ -404,26 +486,36 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
     /// has already reached its end must resume players rather than cancelling
     /// the timer and leaving `isHolding` stuck true.
     @Test func anExtendOfZeroQueuedAheadOfExpiryResumesMedia() async throws {
-        let runner = SlowTabs(["1:2:www.youtube.com,"], delay: .milliseconds(200))
+        let gate = Gate()
+        let runner = SlowTabs(["1:2:www.youtube.com,"], gate: gate)
         let c = make(runner)
         let pausing = Task { await c.pause(for: 0, id: "A") }
-        try await Task.sleep(for: .milliseconds(50))
+        await gate.entered()
         c.extend(for: 0, id: "A")
+        gate.open()
         await pausing.value
-        try await Task.sleep(for: .milliseconds(200))
+        await c.settle()   // the extend, queued behind the pause, has run
         #expect(!c.isHolding, "extend(0) running after lease expiry must resume media rather than leaving it held")
         #expect(runner.resumes.count == 1)
     }
 
-    @Test func waitUntilReleasedReturnsWhenTheHoldEnds() async {
-        let runner = SlowTabs(["1:2:www.youtube.com,"])
-        let c = make(runner)
+    @Test func waitUntilReleasedReturnsWhenTheHoldEnds() async throws {
+        let runner = SlowTabs(["1:2:www.youtube.com,"]), clock = TickClock()
+        let c = make(runner, clock: clock)
         await c.waitUntilReleased()   // nothing held: at once
         await c.pause(for: 0.2)
-        let started = Date()
-        await c.waitUntilReleased()
+        let released = EventLog()
+        let waiting = Task {
+            await c.waitUntilReleased()
+            released.add("released")
+        }
+        try await eventually { c.waitingForRelease == 1 || released.has("released") }
+        #expect(!released.has("released"), "returned while the hold lasted")
+        #expect(c.isHolding, "still waiting while the hold lasts")
+        #expect(runner.resumes.isEmpty)
+        clock.idle()
+        await waiting.value
         #expect(!c.isHolding)
-        #expect(Date().timeIntervalSince(started) >= 0.1)
         #expect(runner.resumes.count == 1)
     }
 }
@@ -617,17 +709,23 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
 
     /// The real thing: osascript logs a pause, then hangs as a frozen tab
     /// does, and is killed at the deadline. The paused tab still comes back.
-    @Test func aKilledScriptStillAnswersTheTabsItPaused() async {
+    /// The deadline comes once the script has logged its pause (it leaves a
+    /// file just after), not after a second: osascript itself can take
+    /// longer than that to start on a busy machine (#5749). A script that
+    /// is not killed answers something else.
+    @Test func aKilledScriptStillAnswersTheTabsItPaused() async throws {
+        let marker = try scratch().appendingPathComponent("logged")
         let script = """
-        set out to "1:2:www.youtube.com,"
         log "PAUSED:1:2:www.youtube.com"
+        do shell script "touch " & quoted form of "\(marker.path)"
         delay 30
-        return out
+        return "not killed"
         """
-        let started = Date()
-        let result = await OSAScriptRunner(deadline: 1).run(script)
-        #expect(result == .success("1:2:www.youtube.com,"))
-        #expect(Date().timeIntervalSince(started) < 10, "the deadline must stop the hang")
+        let runner = OSAScriptRunner(deadline: 1, expire: {
+            while !FileManager.default.fileExists(atPath: marker.path) { try? await Task.sleep(for: .milliseconds(10)) }
+        })
+        let result = await runner.run(script)
+        #expect(result == .success("1:2:www.youtube.com,"), "the deadline must stop the hang, and the paused tab still comes back")
     }
 
     @Test func aKilledScriptThatPausedNothingSaysWhy() async {
@@ -681,9 +779,10 @@ final class FakeNowPlaying: NowPlayingRunner, @unchecked Sendable {
     static let vlc = NowPlayingSession(pid: 4242, bundleID: "org.videolan.vlc", name: "VLC")
     static let firefox = NowPlayingSession(pid: 777, bundleID: "org.mozilla.firefox", name: "Firefox", title: "Lo-fi")
 
-    func make(_ runner: FakeRunner, _ np: FakeNowPlaying, audio: Set<String>, safari: Bool = false) -> MediaPauseCoordinator {
+    func make(_ runner: FakeRunner, _ np: FakeNowPlaying, audio: Set<String>, safari: Bool = false,
+              clock: TickClock = TickClock()) -> MediaPauseCoordinator {
         MediaPauseCoordinator(controller: MediaController(runner: runner, nowPlaying: np),
-                              audio: { audio }, safariRunning: { safari })
+                              audio: { audio }, safariRunning: { safari }, clock: clock.clock)
     }
 
     @Test func nowPlayingPausesChromeWithoutAnyScript() async {
@@ -762,10 +861,12 @@ final class FakeNowPlaying: NowPlayingRunner, @unchecked Sendable {
     }
 
     @Test func theHoldRunningOutResumesNowPlayingToo() async throws {
-        let runner = FakeRunner(), np = FakeNowPlaying([Self.vlc])
-        let c = make(runner, np, audio: ["org.videolan.vlc"])
+        let runner = FakeRunner(), np = FakeNowPlaying([Self.vlc]), clock = TickClock()
+        let c = make(runner, np, audio: ["org.videolan.vlc"], clock: clock)
         await c.pause(for: 0.3)
-        try await Task.sleep(for: .milliseconds(700))
+        #expect(c.isHolding)
+        clock.idle()
+        await c.waitUntilReleased()
         #expect(!c.isHolding)
         #expect(np.resumed == [[Self.vlc]])
     }
@@ -922,12 +1023,16 @@ private func extensionChosen(dataFolder: URL) -> DoorRecord {
     @Test func withNobodyAliveThisProcessHoldsAndWaits() async throws {
         let me = testProfile(try scratch())
         let nobody = RequestRoute(candidates: { [$0] }, alive: { _ in false })
-        let runner = SlowTabs(["1:2:www.youtube.com,"])
+        let runner = SlowTabs(["1:2:www.youtube.com,"]), clock = TickClock()
         let own = MediaPauseCoordinator(controller: MediaController(runner: runner),
-                                        audio: { ["com.google.Chrome.helper"] }, safariRunning: { false })
+                                        audio: { ["com.google.Chrome.helper"] }, safariRunning: { false },
+                                        clock: clock.clock)
         await MediaPauseRequest.pause(seconds: 0.3, profile: me, route: nobody, makeOwn: { own })
         #expect(own.isHolding, "nobody paused the media")
         await MediaPauseRequest.extend(seconds: 0.4, profile: me, route: nobody)
+        await own.settle()
+        #expect(endsAt(own, 0.4, clock), "the extend reached this process's own hold")
+        clock.idle()
         await MediaPauseRequest.waitForOwnHold(profile: me)
         #expect(!own.isHolding)
         #expect(runner.resumes.count == 1, "exited with the media still paused")

@@ -146,13 +146,12 @@ private let wholeHome = SpeakerDevice(id: "structure@s", type: "Structure", name
 
 /// Waits for an outcome rather than a fixed time: a slow CI Mac finishes
 /// later than a laptop, and a fixed sleep read the result before it existed.
-/// The limit is generous because it costs nothing when the outcome comes
-/// early: in a merge-queue run on the 3-core CI Mac every main-actor suite
-/// took just over 5 s, and a 5 s limit gave up mid-restore.
+/// It has no limit of its own: a 5 s limit gave up mid-restore on the 3-core
+/// CI Mac, and with the suite run 60 times at once even 30 s did (#5749).
+/// An outcome that never comes fails the test target's own timeout instead.
 @MainActor
-func eventually(within seconds: Double = 30, _ done: () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(seconds)
-    while !done(), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+func eventually(_ done: () -> Bool) async throws {
+    while !done() { try await Task.sleep(for: .milliseconds(20)) }
 }
 
 /// Restore timers the test releases itself. A real timer races the test's

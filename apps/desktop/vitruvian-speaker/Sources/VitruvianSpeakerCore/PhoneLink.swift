@@ -119,7 +119,8 @@ public struct PhoneLinkStatusFile: Sendable {
     /// watcher keeps fresh: while phone output is on and an outage is
     /// recorded, it asks the relay once (up to `wait`) and clears the
     /// outage if the phone is back. Without an outage, or with phone output
-    /// off, nothing is asked. Blocks the caller for at most `wait`, and
+    /// off, nothing is asked. Blocks the caller for at most `wait` (a test
+    /// passes `.infinity` to wait for its stand-in's answer), and
     /// clearing takes the file lock on the caller's thread: meant for the
     /// short-lived command-line process, never a UI loop (the long-lived
     /// app and extension clear through `PhoneLinkWatcher` instead).
@@ -135,7 +136,9 @@ public struct PhoneLinkStatusFile: Sendable {
             answer.set(await probe.isConnected())
             done.signal()
         }
-        guard done.wait(timeout: .now() + wait) == .success, answer.get() == true else { return status }
+        // An infinite wait (a test's) waits for the answer however late it is.
+        let answered = wait.isFinite ? done.wait(timeout: .now() + wait) == .success : { done.wait(); return true }()
+        guard answered, answer.get() == true else { return status }
         recordConnected(at: date)
         return read()
     }

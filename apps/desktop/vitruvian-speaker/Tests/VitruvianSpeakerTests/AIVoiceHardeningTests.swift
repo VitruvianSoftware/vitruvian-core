@@ -87,15 +87,13 @@ final class FakeAIVoiceClock: @unchecked Sendable {
     }
 }
 
-/// Waits for `condition`, for as long as `seconds` on a very slow machine:
-/// a check that it happens at all, not of how fast.
-func happens(within seconds: TimeInterval = 60, _ condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while !condition() {
-        if Date() > deadline { return false }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return true
+/// Waits until `condition` holds, however long a busy machine takes: a
+/// check that it happens at all, not of how fast. There is no limit of its
+/// own, because none is safe: with the suite run 60 times at once, most
+/// tests take over a minute (#5749). Something that never happens fails
+/// the test target's own timeout instead.
+func until(_ condition: () -> Bool) async {
+    while !condition() { try? await Task.sleep(for: .milliseconds(10)) }
 }
 
 private final class Player: PCMStreamPlaying, @unchecked Sendable {
@@ -462,15 +460,19 @@ private func announcerConfig() -> SpeakerConfig {
 
     /// The fixed wait (no measuring of the server's speed): the first piece
     /// is played only once 0.15 s are held, and the rest follow as they come.
+    /// The clock does not move, so the timer that plays held audio once it
+    /// has waited long enough never fires: on the system clock a busy
+    /// machine could reach it between the first piece and the second (#5749).
     @Test func withoutMeasuringPlaybackWaitsForTheShortPrebuffer() async throws {
         let player = Player()
         let started = EventLog()
+        let clock = TickClock()
         try await AIVoiceSpeaker.play(
             AIVoiceAudioStream(AsyncThrowingStream { c in
                 for _ in 0..<4 { c.yield(Data(count: 4_800)) }
                 c.finish()
             }), makePlayer: { player }, text: "x", started: { _ in started.add("started") }, log: { _ in },
-            pacing: .fixedPrebuffer)
+            pacing: .fixedPrebuffer, clock: clock.clock)
         #expect(player.pieces.map(\.count) == [9_600, 4_800, 4_800],
                 "the first 4,800 bytes are under the 7,200 prebuffer, so they waited for the second")
         #expect(started.events == ["started"])
@@ -758,10 +760,16 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         let layout = AIVoiceLayout(root: root)
         let stand = Process()
         stand.executableURL = URL(fileURLWithPath: "/bin/sh")
-        stand.arguments = ["-c", "sleep 30; true", layout.launcherFile.path, layout.socketFolder.path]
+        // The shell says when it is running, so its arguments are read only
+        // once they are its own: a sleep could end, on a busy machine,
+        // before the child was the shell at all (#5749).
+        stand.arguments = ["-c", "echo running; sleep 30; true", layout.launcherFile.path, layout.socketFolder.path]
+        let said = Pipe()
+        stand.standardOutput = said
         try stand.run()
         defer { stand.terminate() }
-        try await Task.sleep(for: .milliseconds(100))
+        let line = said.fileHandleForReading.readData(ofLength: 8)
+        #expect(String(decoding: line, as: UTF8.self) == "running\n")
         let args = AIVoiceSupervisor.processArguments(stand.processIdentifier)
         #expect(AIVoiceSupervisor.isOurServer(arguments: args, layout: layout))
         #expect(!AIVoiceSupervisor.isOurServer(arguments: args, layout: AIVoiceLayout(root: root.appendingPathComponent("other"))))
@@ -777,13 +785,13 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         try child.run()
         AIVoiceSupervisor.rememberChild(child.processIdentifier)
         AIVoiceSupervisor.exitCleanup()
-        #expect(await happens { !child.isRunning })
+        await until { !child.isRunning }
     }
 
     @Test func aLaunchedSupervisorIsReapedWithoutAWaitingThread() async throws {
         let exited = EventLog()
         let pid = try SupervisorLauncher.spawn(program: "/usr/bin/true", arguments: []) { exited.add("exit") }
-        #expect(await happens { exited.has("exit") })
+        await until { exited.has("exit") }
         #expect(exited.events == ["exit"])
         #expect(kill(pid, 0) == -1 && errno == ESRCH, "reaped: no zombie is left")
     }
