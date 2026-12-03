@@ -155,15 +155,21 @@ private let wholeHome = SpeakerDevice(id: "structure@s", type: "Structure", name
 
 /// Waits for an outcome rather than a fixed time: a slow CI Mac finishes
 /// later than a laptop, and a fixed sleep read the result before it existed.
-/// It has no limit of its own: a 5 s limit gave up mid-restore on the 3-core
-/// CI Mac, and with the suite run 60 times at once even 30 s did (#5749).
-/// An outcome that never comes fails the test target's own timeout instead.
+/// Its bound is `waitBound` (240 s), longer than any whole run takes: a 5 s
+/// limit gave up mid-restore on the 3-core CI Mac, and with the suite run 60
+/// times at once even 30 s did (#5749). Only an outcome that never comes
+/// reaches it.
 @MainActor
-func eventually(_ done: () -> Bool, fileID: String = #fileID, line: Int = #line) async throws {
-    var said = ContinuousClock.now
+func eventually(_ done: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    let start = ContinuousClock.now
+    var said = start
     while !done() {
+        guard ContinuousClock.now - start < waitBound else {
+            Issue.record("waited \(waitBound) and it never happened", sourceLocation: sourceLocation)
+            return
+        }
         try await Task.sleep(for: .milliseconds(20))
-        stillWaiting(since: &said, fileID: fileID, line: line)
+        stillWaiting(since: &said, at: sourceLocation)
     }
 }
 

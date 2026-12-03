@@ -127,8 +127,8 @@ private final class StandInBeeper: URLProtocol {
         case redirect(String)
         /// The first page of these messages, with paging that never moves on.
         case brokenPaging([String], BrokenPaging)
-        /// `answer`, after `seconds`.
-        indirect case delayed(Double, Answer)
+        /// `answer`, once `gate` opens: the test decides when Beeper answers.
+        indirect case held(Gate, Answer)
     }
 
     /// How a Beeper's paging can fail to move on, all with `hasMore` true.
@@ -273,10 +273,14 @@ private final class StandInBeeper: URLProtocol {
         respond(scenario.answer(seen), to: seen)
     }
 
-    private func respond(_ answer: Answer, to seen: Request) {
+    fileprivate func respond(_ answer: Answer, to seen: Request) {
         switch answer {
-        case .delayed(let seconds, let later):
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { self.respond(later, to: seen) }
+        case .held(let gate, let later):
+            let parked = Parked(self, later, seen)
+            Task {
+                await gate.pass()
+                parked.loader.respond(parked.answer, to: parked.seen)
+            }
         case .brokenPaging(let items, let broken):
             let (status, body) = Self.brokenPage(items, broken, query: seen.query)
             finish(status: status, body: body)
@@ -308,6 +312,12 @@ private final class StandInBeeper: URLProtocol {
 private final class StandInSlack: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var failedOnce: Set<String> = []
+    nonisolated(unsafe) private static var holds: [String: Gate] = [:]
+
+    /// Holds the first answer to `token` until `gate` opens.
+    static func hold(_ token: String, until gate: Gate) {
+        lock.withLock { holds["Bearer \(token)"] = gate }
+    }
 
     static var session: URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -325,10 +335,14 @@ private final class StandInSlack: URLProtocol {
         let url = request.url!
         let body: String
         let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
-        // A token starting `fake-slack-slow` is answered 0.4 s later.
-        if bearer.hasPrefix("Bearer fake-slack-slow"), !slowDone {
+        // A token held with `hold(_:until:)` is first answered once its gate opens.
+        if !slowDone, let gate = Self.lock.withLock({ Self.holds[bearer] }) {
             slowDone = true
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { self.startLoading() }
+            let parked = ParkedSlack(self)
+            Task {
+                await gate.pass()
+                parked.loader.startLoading()
+            }
             return
         }
         let flaky = bearer.hasPrefix("Bearer fake-slack-flaky") && Self.lock.withLock { Self.failedOnce.insert(bearer).inserted }
@@ -1110,16 +1124,21 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
     /// the new run's.
     @Test func aSlackAnswerFromBeforeARestartWritesNothing() async throws {
         let scenario = StandInBeeper.Scenario(searches: [.messages([])])
+        let slow = "fake-slack-slow-\(UUID().uuidString)" // gitleaks:allow (made-up test token)
         let rig = try Rig(monitorConfig: ChatMonitorConfig(slackEnabled: true, beeperEnabled: true),
-                          beeperToken: fakeToken(), slackToken: "fake-slack-slow-\(UUID().uuidString)", // gitleaks:allow (made-up test token)
+                          beeperToken: fakeToken(), slackToken: slow,
                           beeper: scenario)
         defer { rig.finish() }
+        let gate = Gate()
+        StandInSlack.hold(slow, until: gate)
         let monitor = rig.monitor
         monitor.start()
-        let stale = Task { @MainActor in await monitor.readSlackIdentity() }
-        try await Task.sleep(for: .milliseconds(100))
+        let stale = Task { @MainActor in await monitor.readSlackIdentity(); gate.done() }
+        // The old run's question has reached Slack and waits for its answer.
+        try #require(await gate.entered(), "the old run never asked Slack")
         monitor.stop()
         monitor.start()
+        gate.open()
         await stale.value
         #expect(monitor.slackUser == nil, "the old run's answer was written into the new one")
     }
@@ -1127,16 +1146,19 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
     /// A poll still waiting on Beeper when the monitor restarts writes
     /// nothing when it resumes: no old labels, no "cancelled".
     @Test func aPollFromBeforeARestartWritesNothing() async throws {
-        let scenario = StandInBeeper.Scenario(accounts: [.delayed(0.4, .body(accountsBody)), .body(accountsBody)],
+        let gate = Gate()
+        let scenario = StandInBeeper.Scenario(accounts: [.held(gate, .body(accountsBody)), .body(accountsBody)],
                                               searches: [.messages([])])
         var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario)
         defer { rig.finish() }
         await rig.startMonitor()
         let monitor = rig.monitor
-        let stale = Task { @MainActor in await monitor.pollOnce() }
-        try await Task.sleep(for: .milliseconds(100))
+        let stale = Task { @MainActor in await monitor.pollOnce(); gate.done() }
+        // The old run's poll has reached Beeper and waits for its answer.
+        try #require(await gate.entered(), "the old run never asked Beeper")
         monitor.stop()
         monitor.start()
+        gate.open()
         await stale.value
         #expect(monitor.beeperNetworks == nil, "\(monitor.beeperNetworks ?? [])")
         #expect(monitor.lastError == nil, "\(monitor.lastError ?? "")")
@@ -1327,4 +1349,19 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
         #expect(rig.beeper.searches.first?.query["sender"] == nil)
         #expect(rig.spoken == ["WhatsApp message from Me: mine"])
     }
+}
+
+/// A Beeper request parked until its gate opens, carried into the task
+/// that answers it.
+private final class Parked: @unchecked Sendable {
+    let loader: StandInBeeper, answer: StandInBeeper.Answer, seen: StandInBeeper.Request
+    init(_ loader: StandInBeeper, _ answer: StandInBeeper.Answer, _ seen: StandInBeeper.Request) {
+        self.loader = loader; self.answer = answer; self.seen = seen
+    }
+}
+
+/// A Slack request parked until its gate opens.
+private final class ParkedSlack: @unchecked Sendable {
+    let loader: StandInSlack
+    init(_ loader: StandInSlack) { self.loader = loader }
 }

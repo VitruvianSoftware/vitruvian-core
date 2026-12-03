@@ -1099,11 +1099,13 @@ private final class SlowGoogle: URLProtocol {
     }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    private var answering: Task<Void, Never>?
+    override func stopLoading() { answering?.cancel() }
     override func startLoading() {
         let url = request.url!, gate = Self.gate, loading = Loading(self)
-        Task {
+        answering = Task {
             await gate.pass()
+            guard !Task.isCancelled else { return }
             let me = loading.request
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
             me.client?.urlProtocol(me, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -1145,6 +1147,7 @@ private final class SlowGoogle: URLProtocol {
         let hold = AnnouncementTiming.seconds(for: "hi", extra: 30)
         let gate = Gate()
         SlowGoogle.gate = gate
+        defer { gate.open() }   // never leave a request parked if the test stops early
         let broadcasting = Task { () throws -> Bool in
             defer { gate.done() }
             return try await client.broadcast(

@@ -88,24 +88,33 @@ final class FakeAIVoiceClock: @unchecked Sendable {
 }
 
 /// Waits until `condition` holds, however long a busy machine takes: a
-/// check that it happens at all, not of how fast. There is no limit of its
-/// own, because none is safe: with the suite run 60 times at once, most
-/// tests take over a minute (#5749). Something that never happens fails
-/// the test target's own timeout instead.
-func until(_ condition: () -> Bool, fileID: String = #fileID, line: Int = #line) async {
-    var said = ContinuousClock.now
+/// check that it happens at all, not of how fast. Its bound, `waitBound`,
+/// is longer than any whole test run takes (the slowest of 60 copies at
+/// once took 211 s, #5749), so only something that never happens reaches
+/// it; the test then fails at the waiting line instead of hanging.
+func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    let start = ContinuousClock.now
+    var said = start
     while !condition() {
+        guard ContinuousClock.now - start < waitBound else {
+            Issue.record("waited \(waitBound) and it never happened", sourceLocation: sourceLocation)
+            return
+        }
         try? await Task.sleep(for: .milliseconds(10))
-        stillWaiting(since: &said, fileID: fileID, line: line)
+        stillWaiting(since: &said, at: sourceLocation)
     }
 }
 
-/// Every minute a wait goes on, says where: a broken test then names the
-/// line it is stuck on, instead of only timing out the whole target.
-func stillWaiting(since said: inout ContinuousClock.Instant, fileID: String, line: Int) {
+/// Longer than the slowest whole run seen (211 s, 60 copies at once) and
+/// shorter than the test target's 300 s timeout.
+let waitBound: Duration = .seconds(240)
+
+/// Every minute a wait goes on, says where, so a log of a slow or stuck
+/// run names the line.
+func stillWaiting(since said: inout ContinuousClock.Instant, at location: SourceLocation) {
     guard ContinuousClock.now - said >= .seconds(60) else { return }
     said = .now
-    print("still waiting at \(fileID):\(line)")
+    print("still waiting at \(location.fileID):\(location.line)")
 }
 
 private final class Player: PCMStreamPlaying, @unchecked Sendable {
