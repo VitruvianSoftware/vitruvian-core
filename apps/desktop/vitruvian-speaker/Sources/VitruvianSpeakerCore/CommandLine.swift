@@ -592,6 +592,23 @@ public enum VitruvianSpeakerCommandLine {
         }
     }
 
+    /// What a run answers when it cannot start (no data folder, say). A hook
+    /// (`--claude-stop-hook`, `--antigravity-hook`, `--opencode-hook`,
+    /// `--codex-hook`) must never fail the agent that runs it, so it answers
+    /// `{}` and exits 0 with the reason on stderr. Any other command is a
+    /// plain error and exits 1.
+    public static func setupFailure(_ reason: String, arguments: [String]) -> CLIOutput {
+        if case .stopHook? = parse(arguments) {
+            return CLIOutput(stdout: ["{}"], stderr: ["error: \(reason)"], exitCode: 0)
+        }
+        return CLIOutput(stderr: ["error: \(reason)"], exitCode: 1)
+    }
+
+    /// Prints `setupFailure` and exits with its code.
+    public static func failSetup(_ reason: String, arguments: [String]) -> Never {
+        emit(setupFailure(reason, arguments: arguments))
+    }
+
     /// Prints `output` and exits with its code.
     static func emit(_ output: CLIOutput) -> Never {
         for line in output.stdout { print(line) }

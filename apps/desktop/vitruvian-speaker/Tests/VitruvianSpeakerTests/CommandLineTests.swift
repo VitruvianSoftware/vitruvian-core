@@ -792,6 +792,24 @@ private let unreadableSettings = "{ not json"
         #expect(engine.configLoaded)
     }
 
+    /// A hook must never fail its agent: when the program cannot start (a
+    /// build run by hand has no data folder), every hook still answers `{}`
+    /// and exits 0, with the reason on stderr. Anything else is an error.
+    @Test func everyHookAnswersEmptyAndExitsZeroWhenItCannotStart() {
+        let reason = "run the installed extension, or set VITRUVIAN_SPEAKER_DATA_FOLDER"
+        for agent in CodingAgent.allCases {
+            let output = VitruvianSpeakerCommandLine.setupFailure(reason, arguments: [agent.hookArgument])
+            #expect(output.stdout == ["{}"], "\(agent.hookArgument)")
+            #expect(output.exitCode == 0, "\(agent.hookArgument)")
+            #expect(output.stderr == ["error: \(reason)"], "\(agent.hookArgument)")
+        }
+        for arguments in [["--state", "--json"], ["--say", "hi"], ["--volume"]] {
+            let output = VitruvianSpeakerCommandLine.setupFailure(reason, arguments: arguments)
+            #expect(output.exitCode == 1, "\(arguments)")
+            #expect(output.stdout.isEmpty, "\(arguments)")
+        }
+    }
+
     /// Each command's time limit and what it prints when it runs out.
     @Test @MainActor func everyCommandKeepsItsTimeLimit() throws {
         let timedOut = CLIOutput(stderr: ["error: timed out"], exitCode: 1)

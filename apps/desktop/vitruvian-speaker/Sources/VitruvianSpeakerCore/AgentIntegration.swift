@@ -312,7 +312,6 @@ public struct AgentIntegration {
         case .claudeCode, .codex: return nil
         case .antigravity: return home.appendingPathComponent(Self.legacyAntigravityPluginRelativePath)
         case .opencode: return home.appendingPathComponent(Self.legacyOpenCodePluginRelativePath)
-        case .codex: return nil
         }
     }
 
@@ -760,7 +759,7 @@ public struct AgentIntegration {
         let url = agent.primaryInstructionFile(home: home)
         let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         if let migrated = Self.migratingBroadcastInstruction(in: existing, current: current) {
-            try migrated.write(to: url, atomically: true, encoding: .utf8)
+            try LinkedFile.write(migrated, to: url)
             return
         }
         guard !Self.mentionsBroadcastInstruction(existing) else { return }
@@ -771,7 +770,7 @@ public struct AgentIntegration {
         var text = existing
         if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
         text += current + "\n"
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        try LinkedFile.write(text, to: url)
     }
 
     /// Updates or removes Speaker-managed broadcast instruction lines in existing
@@ -801,7 +800,7 @@ public struct AgentIntegration {
                     ? Self.migratingBroadcastInstruction(in: text, current: current)
                     : Self.removingBroadcastInstruction(from: text)
                 guard let updated else { continue }
-                try? updated.write(to: url, atomically: true, encoding: .utf8)
+                try? LinkedFile.write(updated, to: url)
             }
         }
     }
@@ -813,7 +812,7 @@ public struct AgentIntegration {
                   let updated = Self.removingBroadcastInstruction(from: text) else {
                 continue
             }
-            try? updated.write(to: url, atomically: true, encoding: .utf8)
+            try? LinkedFile.write(updated, to: url)
         }
     }
 

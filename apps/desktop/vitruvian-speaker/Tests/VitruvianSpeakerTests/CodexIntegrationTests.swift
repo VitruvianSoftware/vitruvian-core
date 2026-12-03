@@ -400,3 +400,135 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
         #expect(CodexHooksFile.disablingNotify(in: "model = \"o3\"\n") == nil)
     }
 }
+
+/// What the scout found wrong with the first version: a symlinked
+/// instruction file replaced by a plain one, an unlocked read-modify-write,
+/// and an "ours" test that any command with the flag in it passed.
+@Suite struct CodexSafetyTests {
+    private func agentsFile(_ home: URL) -> URL { home.appendingPathComponent(".codex/AGENTS.md") }
+
+    @Test func aSymlinkedAgentsFileKeepsItsLinkWhenInstallStripsTheOldInstruction() throws {
+        let home = scratch()
+        let dotfiles = scratch().appendingPathComponent("dotfiles/.codex")
+        let real = dotfiles.appendingPathComponent("AGENTS.md")
+        let a = AgentIntegration(home: home, executablePath: app)
+        try write("# My rules\n\(a.broadcastInstructionLine)\nBe brief.\n", to: real)
+        try FileManager.default.createDirectory(at: agentsFile(home).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: agentsFile(home), withDestinationURL: real)
+
+        try a.installHook(for: .codex)
+
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: agentsFile(home).path)) == real.path, "the link is still a link")
+        let text = try String(contentsOf: real, encoding: .utf8)
+        #expect(text == "# My rules\nBe brief.\n", "the file it points to lost the old line:\n\(text)")
+    }
+
+    @Test func aSymlinkedAgentsFileKeepsItsLinkWhenTheInstructionIsAdded() throws {
+        let home = scratch()
+        let real = scratch().appendingPathComponent("dotfiles/.codex/AGENTS.md")
+        try write("# My rules\n", to: real)
+        try FileManager.default.createDirectory(at: agentsFile(home).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: agentsFile(home), withDestinationURL: real)
+        let a = AgentIntegration(home: home, executablePath: app)
+
+        try a.addBroadcastInstruction(for: .codex)
+
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: agentsFile(home).path)) == real.path)
+        #expect(try String(contentsOf: real, encoding: .utf8).contains(a.broadcastInstructionLine))
+    }
+
+    @Test func anInstallWaitsForAnotherWriterHoldingTheFileLock() throws {
+        let home = scratch()
+        let url = hooksFile(home)
+        try write(foreignHooks, to: url)
+        let started = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var outcome: Result<Bool, Error>?
+
+        try FileLock.withExclusiveLock(at: CodexHooksFile.lockURL(for: url)) {
+            Thread.detachNewThread {
+                started.signal()
+                outcome = Result { try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url) }
+                finished.signal()
+            }
+            started.wait()
+            Thread.sleep(forTimeInterval: 0.5)
+            // Another writer holds the lock: nothing has been written yet.
+            let held = try String(contentsOf: url, encoding: .utf8)
+            #expect(held == foreignHooks, "the install did not wait for the lock")
+            #expect(outcome == nil)
+        }
+        #expect(finished.wait(timeout: .now() + 10) == .success)
+        #expect(try outcome?.get() == true)
+        #expect(try stopHandlers(url).count == 1)
+    }
+
+    @Test func concurrentInstallsAndRemovalsNeverLeaveABrokenFile() throws {
+        let home = scratch()
+        let url = hooksFile(home)
+        try write(foreignHooks, to: url)
+        let group = DispatchGroup()
+        for index in 0..<24 {
+            group.enter()
+            DispatchQueue.global().async {
+                if index % 2 == 0 {
+                    _ = try? CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
+                } else {
+                    _ = try? CodexHooksFile.remove(at: url)
+                }
+                group.leave()
+            }
+        }
+        group.wait()
+        _ = try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
+        #expect(try stopHandlers(url).count == 1)
+        let hooks = try json(url)["hooks"] as? [String: Any]
+        #expect((hooks?["SessionStart"] as? [[String: Any]])?.count == 1)
+    }
+
+    @Test func onlyOurOwnProgramWithTheFlagIsOurs() {
+        #expect(CodexHooksFile.isOurCommand("\"\(app)\" --codex-hook"))
+        #expect(CodexHooksFile.isOurCommand("\"\(movedApp)\" --codex-hook"))
+        #expect(CodexHooksFile.isOurCommand("\"/Users/x/Library/Application Support/Atrium/Tools/dev.vitruvian.speaker/bin/tool\" --codex-hook"))
+        #expect(!CodexHooksFile.isOurCommand("/usr/local/bin/other-tool --codex-hook"))
+        #expect(!CodexHooksFile.isOurCommand("/bin/sh -c 'echo --codex-hook'"))
+        #expect(!CodexHooksFile.isOurCommand("/usr/local/bin/other-tool \"\(app)\" --codex-hook"))
+        #expect(!CodexHooksFile.isOurCommand("\"\(app)\" --codex-hook --extra"))
+        #expect(!CodexHooksFile.isOurCommand("\"\(app)\" --claude-stop-hook"))
+    }
+
+    @Test func aForeignHookThatMentionsOurFlagIsNeverRewrittenOrRemoved() throws {
+        let home = scratch()
+        let url = hooksFile(home)
+        let foreign = """
+        {
+          "hooks": {
+            "Stop": [
+              {
+                "hooks": [
+                  { "type": "command", "command": "/usr/local/bin/other-tool --codex-hook", "timeout": 3 },
+                  { "type": "command", "command": "/bin/sh -c 'echo --codex-hook'" }
+                ]
+              }
+            ]
+          }
+        }
+
+        """
+        try write(foreign, to: url)
+        let a = AgentIntegration(home: home, executablePath: app)
+        #expect(a.status(of: .codex).hook == .notInstalled, "a foreign command is not our hook")
+
+        try a.installHook(for: .codex)
+        var commands = try stopHandlers(url).compactMap { $0["command"] as? String }
+        #expect(commands.count == 3)
+        #expect(commands.contains("/usr/local/bin/other-tool --codex-hook"))
+        #expect(commands.contains("/bin/sh -c 'echo --codex-hook'"))
+        #expect(commands.contains("\"\(app)\" --codex-hook"))
+
+        try a.removeHook(for: .codex)
+        commands = try stopHandlers(url).compactMap { $0["command"] as? String }
+        #expect(commands == ["/usr/local/bin/other-tool --codex-hook", "/bin/sh -c 'echo --codex-hook'"])
+        #expect(try stopHandlers(url).first?["timeout"] as? Int == 3)
+    }
+}

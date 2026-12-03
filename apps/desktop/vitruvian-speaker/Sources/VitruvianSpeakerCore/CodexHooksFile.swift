@@ -144,25 +144,38 @@ public enum CodexHooksFile {
         return OrderedJSON.render(.object(root), indentLike: existing)
     }
 
+    /// The lock a read-modify-write of the file at `url` holds, so two
+    /// writers (the app, the extension, a second install) never both read
+    /// the old text and each drop the other's edit. Beside the file the
+    /// link leads to, so a symlinked name and its target share one lock.
+    static func lockURL(for url: URL) -> URL {
+        let target = LinkedFile.target(url)
+        return target.deletingLastPathComponent().appendingPathComponent(target.lastPathComponent + ".speaker.lock")
+    }
+
     /// Writes our hook into the file at `url` (creating it); false when it
     /// was already there exactly as written now.
     @discardableResult
     static func install(command: String, at url: URL) throws -> Bool {
-        let existing = try readIfPresent(url)
-        let updated = try installing(command: command, into: existing)
-        if updated == existing { return false }
-        try write(updated, to: url)
-        return true
+        try FileLock.withExclusiveLock(at: lockURL(for: url)) {
+            let existing = try readIfPresent(url)
+            let updated = try installing(command: command, into: existing)
+            if updated == existing { return false }
+            try LinkedFile.write(updated, to: url)
+            return true
+        }
     }
 
     /// Takes our hook out of the file at `url`; false when it had none.
     @discardableResult
     static func remove(at url: URL) throws -> Bool {
-        guard let existing = try readIfPresent(url) else { return false }
-        let updated = try removing(from: existing)
-        if updated == existing { return false }
-        try write(updated, to: url)
-        return true
+        try FileLock.withExclusiveLock(at: lockURL(for: url)) {
+            guard let existing = try readIfPresent(url) else { return false }
+            let updated = try removing(from: existing)
+            if updated == existing { return false }
+            try LinkedFile.write(updated, to: url)
+            return true
+        }
     }
 
     // MARK: The older `notify` setting
@@ -193,8 +206,10 @@ public enum CodexHooksFile {
 
     /// Comments out the `notify` setting in the config file at `url`.
     static func disableNotify(at url: URL) throws {
-        guard let text = try readIfPresent(url), let updated = disablingNotify(in: text) else { return }
-        try write(updated, to: url)
+        try FileLock.withExclusiveLock(at: lockURL(for: url)) {
+            guard let text = try readIfPresent(url), let updated = disablingNotify(in: text) else { return }
+            try LinkedFile.write(updated, to: url)
+        }
     }
 
     /// The lines of the top-level `notify = [...]` setting (before any
@@ -236,29 +251,6 @@ public enum CodexHooksFile {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// Where a write to `url` must go: the file a symlink points to, however
-    /// many links deep, so the link itself is never replaced.
-    static func writeTarget(_ url: URL) -> URL {
-        var current = url
-        for _ in 0..<16 {
-            guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: current.path) else { break }
-            current = URL(fileURLWithPath: destination, relativeTo: current.deletingLastPathComponent()).standardizedFileURL
-        }
-        return current
-    }
-
-    /// Writes `text` through any symlink, atomically, keeping the file's permissions.
-    private static func write(_ text: String, to url: URL) throws {
-        let target = writeTarget(url)
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let permissions = (try? fileManager.attributesOfItem(atPath: target.path))?[.posixPermissions] as? NSNumber
-        try Data(text.utf8).write(to: target, options: .atomic)
-        if let permissions {
-            try? fileManager.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path)
-        }
-    }
-
     // MARK: Document helpers
 
     /// The entry Vitruvian Speaker writes under `Stop`.
@@ -280,10 +272,28 @@ public enum CodexHooksFile {
         return text
     }
 
-    /// True when the handler's command runs `VitruvianSpeaker --codex-hook`,
-    /// from whichever path the app had when it was written.
+    /// True when the handler's command runs one of our programs with
+    /// `--codex-hook` and nothing else, from whichever path the app had when
+    /// it was written. A foreign command that merely mentions the flag, or
+    /// passes it to another program, is never ours.
     private static func isOurs(_ node: OrderedJSON.Node) -> Bool {
-        commandText(of: node)?.contains(CodexHook.argument) ?? false
+        guard let command = commandText(of: node) else { return false }
+        return isOurCommand(command)
+    }
+
+    static func isOurCommand(_ command: String) -> Bool {
+        let program = AgentIntegration.program(ofHookCommand: command)
+        guard AgentIntegration.isVitruvianSpeakerProgram(program) else { return false }
+        let trimmed = command.drop { $0 == " " }
+        let rest: Substring
+        if trimmed.first == "\"" {
+            let afterOpen = trimmed.dropFirst()
+            guard let close = afterOpen.firstIndex(of: "\"") else { return false }
+            rest = afterOpen[afterOpen.index(after: close)...]
+        } else {
+            rest = trimmed.drop { $0 != " " }
+        }
+        return rest.trimmingCharacters(in: .whitespaces) == CodexHook.argument
     }
 
     private static func parseRoot(_ text: String?) throws -> [OrderedJSON.Member] {

@@ -187,8 +187,8 @@ func runProgram() -> Never {
     // The command line: no Vitruvian, so no hello to name the folder.
     if VitruvianSpeakerCommandLine.recognizes(arguments) {
         guard let located = ExtensionLocation.locate(environment: environment, program: program, workingDirectory: nil) else {
-            FileHandle.standardError.write(Data("error: \(ExtensionLocation.noProfile)\n".utf8))
-            exit(1)
+            // A hook answers `{}` and exits 0 here: it must never fail its agent.
+            VitruvianSpeakerCommandLine.failSetup(ExtensionLocation.noProfile, arguments: arguments)
         }
         VitruvianSpeakerProfile.useForThisProcess(located.profile)
         let appProfile = VitruvianSpeakerProfile.app(home: home)
