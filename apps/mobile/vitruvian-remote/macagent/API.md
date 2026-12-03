@@ -596,7 +596,7 @@ Vitruvian Speaker 1.23 can switch each sender on and off under its master switch
 coding agents, and the chat apps it watches. The phone gets the same switches, and a list of recent
 broadcasts it can replay with a tap.
 
-`GET /v1/speaker` gains `announce_claude_code`, `announce_antigravity`, `announce_opencode`,
+`GET /v1/speaker` gains `announce_claude_code`, `announce_antigravity`, `announce_opencode`, `announce_codex`,
 `slack_enabled`, `google_chat_enabled` and `beeper_enabled` (bool; the program's setting of the same
 name) and `recent` (`[{text, target, source, at}]`, the newest 5 of the program's history, newest
 first). `last` stays, and is `recent[0]` whenever both are present.
@@ -716,7 +716,7 @@ The following status and diagnostic fields bring `/v1/speaker` to full parity wi
 | `gws_account` | string | Google Workspace account email configured for chat monitor |
 | `google_chat_source` | string | Backend for Google Chat (`"auto"`, `"api"`, or `"gws"`) |
 | `poll_interval` | int | Polling frequency in seconds (`poll_interval_seconds`; Vitruvian Speaker owns the default and range) |
-| `agents` | `[{agent, hook_state, speaks_twice, configured_by_instruction}]` | Integration status for `claude-code`, `antigravity`, and `opencode` (phone can install, update, or remove hooks for all three) |
+| `agents` | `[{agent, hook_state, speaks_twice, configured_by_instruction}]` | Integration status for `claude-code`, `antigravity`, `opencode`, and `codex` (phone can install, update, or remove hooks for all four) |
 | `legacy_launch_agent` | bool | Whether Vitruvian Speaker reports the legacy chat-monitor launch agent |
 | `custom_oauth_client_id` | string | Saved Google Cloud OAuth client ID (always shown on phone) |
 | `has_custom_oauth_secret` | bool | Whether custom OAuth client secret is saved |
@@ -759,7 +759,7 @@ The update endpoint supports these additional configuration actions and secret u
 | `beeper_token` | string | `setSecret` `beeper` (empty string clears) |
 | `gemini_api_key` | string | `setSecret` `geminiKey` (empty string clears) |
 | `oauth_client_id`, `oauth_client_secret` | string | one `saveOAuthClient` (a secret alone uses the saved custom client id; none saved is 400 "Enter the client ID first.") |
-| `agent_hook_action` | string | `agentHook` for `"install:<agent>"`, `"remove:<agent>"`, `"add-instruction:<agent>"` (`claude-code`, `antigravity`, `opencode`), sent alone after the plain batch. `"disable-rival…"` is `agentHook` `disableRival` and `"remove-legacy-agent"` is `removeLegacyAgent`, each alone |
+| `agent_hook_action` | string | `agentHook` for `"install:<agent>"`, `"remove:<agent>"`, `"add-instruction:<agent>"` (`claude-code`, `antigravity`, `opencode`, `codex`), sent alone after the plain batch. `"disable-rival…"` is `agentHook` `disableRival` and `"remove-legacy-agent"` is `removeLegacyAgent`, each alone |
 | `chat_monitor_action` | `"start"` \| `"stop"` | Starts or stops the chat monitor daemon |
 | `reset_settings` | bool | `reset` |
 

@@ -636,7 +636,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                 reload()
                 _ = try SettingsActions.applySet(key: .speakPhone, value: String(isOn), to: &config)
                 try save()
-            case Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?:
+            case Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?, Pages.Block.codexEnabled?:
                 guard let isOn = event.isOn, let id = event.block, let agent = Pages.Block.agentEnabledAgent(id) else { return .keep }
                 reload()
                 _ = try SettingsActions.applySet(key: SettingsCatalog.Key.forAgent(agent), value: String(isOn), to: &config)
@@ -973,7 +973,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                  Pages.Block.beeperEnabled?, Pages.Block.beeperAnnounce?, Pages.Block.beeperAddress?, Pages.Block.beeperNetworks?,
                  Pages.Block.courierEnabled?, Pages.Block.courierAnnounce?, Pages.Block.courierAddress?, Pages.Block.courierNetworks?,
                  Pages.Block.muteOwnMessages?, Pages.Block.pollInterval?,
-                 Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?,
+                 Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?, Pages.Block.codexEnabled?,
                  Pages.Block.announceSource?, Pages.Block.announcementStyle?, Pages.Block.styleModel?,
                  Pages.Block.localEngine?, Pages.Block.phoneVoiceEngine?, Pages.Block.geminiVoice?,
                  Pages.Block.aiVoice?:
@@ -1277,7 +1277,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         case Pages.Block.courierAddress?:
             guard let text = event.text else { return false }
             _ = try applySetting(.courierAddress, text)
-        case Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?:
+        case Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?, Pages.Block.codexEnabled?:
             guard let isOn = event.isOn, let id = event.block, let agent = Pages.Block.agentEnabledAgent(id) else { return false }
             _ = try applySetting(SettingsCatalog.Key.forAgent(agent), String(isOn))
             syncAgentToggle(agent, isOn: isOn)

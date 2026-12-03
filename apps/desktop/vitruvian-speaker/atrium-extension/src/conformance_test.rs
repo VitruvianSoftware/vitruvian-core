@@ -45,11 +45,17 @@ const SECTIONS: &[&str] = &["general", "speakers", "monitor", "agents", "googleC
 const SECTION_TITLES: &[&str] = &["General", "Speakers", "Chats", "AI Agents", "Google Cloud"];
 const SECONDS: u64 = 15;
 
-const AGENT_MARKERS: &[&str] = &[".claude", ".gemini/antigravity-cli", ".config/opencode"];
+const AGENT_MARKERS: &[&str] = &[
+    ".claude",
+    ".gemini/antigravity-cli",
+    ".config/opencode",
+    ".codex",
+];
 const AGENT_BUTTONS: &[&str] = &[
     "installHook.claudeCode",
     "installHook.antigravity",
     "installHook.opencode",
+    "installHook.codex",
 ];
 
 const APP_FILES: &[&str] = &[

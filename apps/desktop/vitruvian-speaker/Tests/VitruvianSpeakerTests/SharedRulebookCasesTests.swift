@@ -327,6 +327,7 @@ struct SharedRulebookCasesTests {
             let announce_claude_code: Bool
             let announce_antigravity: Bool
             let announce_opencode: Bool
+            let announce_codex: Bool
             let has_default_speaker: Bool
             let google_chat_enabled: Bool
             let google_chat_source: String
@@ -379,6 +380,7 @@ struct SharedRulebookCasesTests {
             c.announceClaudeCode = tc.config.announce_claude_code
             c.announceAntigravity = tc.config.announce_antigravity
             c.announceOpenCode = tc.config.announce_opencode
+            c.announceCodex = tc.config.announce_codex
             c.chatMonitor = ChatMonitorConfig(
                 googleChatEnabled: tc.config.google_chat_enabled,
                 googleChatSource: ChatMonitorConfig.GoogleChatSource(rawValue: tc.config.google_chat_source) ?? .auto,

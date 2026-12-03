@@ -1,0 +1,11 @@
+{
+  "session_id": "019e0000-0000-7000-8000-000000000001",
+  "turn_id": "019e0000-1111-7000-8000-00000000000b",
+  "transcript_path": "/Users/example/.codex/sessions/2026/12/02/rollout-2026-12-02T18-00-00-019e0000-0000-7000-8000-000000000001.jsonl",
+  "cwd": "/Users/example/project",
+  "hook_event_name": "Stop",
+  "model": "synthetic-model",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "last_assistant_message": "Synthetic second answer."
+}

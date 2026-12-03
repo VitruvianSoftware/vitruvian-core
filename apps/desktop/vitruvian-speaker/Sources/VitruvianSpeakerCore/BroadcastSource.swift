@@ -31,7 +31,7 @@ import Foundation
 /// 2. otherwise the agent whose shell the command runs in, from the
 ///    variables each agent sets for the commands it runs: Claude Code sets
 ///    `CLAUDECODE=1`, Antigravity sets `ANTIGRAVITY_AGENT=1`, OpenCode sets
-///    `OPENCODE=1`, and each sets `AI_AGENT` to its own name (OpenCode uses
+///    `OPENCODE=1`, Codex sets `CODEX_THREAD_ID=<id>`, and each sets `AI_AGENT` to its own name (OpenCode uses
 ///    `AI_AGENT ||= "opencode"`, so it does not overwrite an outer agent's
 ///    `AI_AGENT`). They are inherited, so an agent started by another
 ///    carries both; `AI_AGENT` tells them apart when overwritten;
@@ -41,6 +41,7 @@ public enum BroadcastSource: String, CaseIterable, Equatable, Sendable {
     case claudeCode = "claude-code"
     case antigravity
     case opencode
+    case codex
 
     /// `--source <name>`: given before `--say`, whose text is the rest of
     /// the line.
@@ -53,6 +54,7 @@ public enum BroadcastSource: String, CaseIterable, Equatable, Sendable {
         case .claudeCode: return .claudeCode
         case .antigravity: return .antigravity
         case .opencode: return .opencode
+        case .codex: return .codex
         }
     }
 
@@ -62,6 +64,7 @@ public enum BroadcastSource: String, CaseIterable, Equatable, Sendable {
         case .claudeCode: return .claudeCode
         case .antigravity: return .antigravity
         case .opencode: return .opencode
+        case .codex: return .codex
         }
     }
 
@@ -79,6 +82,7 @@ public enum BroadcastSource: String, CaseIterable, Equatable, Sendable {
         case "claude-code", "claude", "claudecode", "claude_code": self = .claudeCode
         case "antigravity", "agy": self = .antigravity
         case "opencode", "open-code", "open_code": self = .opencode
+        case "codex", "codex-cli", "codex_cli": self = .codex
         default: return nil
         }
     }
@@ -90,6 +94,8 @@ public enum BroadcastSource: String, CaseIterable, Equatable, Sendable {
             (.antigravity, "ANTIGRAVITY_AGENT"),
             (.opencode, "OPENCODE"),
         ].filter { environment[$0.1] == "1" }.map(\.0)
+            // Codex sets no `=1` flag; it puts its thread id in every command's environment.
+            + (environment[CodexHook.threadEnvironmentVariable].map { !$0.isEmpty } == true ? [BroadcastSource.codex] : [])
         switch present.count {
         case 0: return .user
         case 1: return present[0]
@@ -109,6 +115,8 @@ public enum BroadcastSource: String, CaseIterable, Equatable, Sendable {
             matched = .antigravity
         } else if name.contains("opencode") || name.contains("open-code") || name.contains("open_code") {
             matched = .opencode
+        } else if name.contains("codex") {
+            matched = .codex
         } else {
             matched = nil
         }

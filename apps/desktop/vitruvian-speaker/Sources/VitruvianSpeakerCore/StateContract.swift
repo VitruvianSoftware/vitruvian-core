@@ -1183,7 +1183,7 @@ public enum VitruvianSpeakerStateContract {
                             throw IndexedApplyError(
                                 opIndex: index,
                                 code: "invalid_agent",
-                                message: "\"agentHook\" requires \"agent\" to be one of: claude_code, antigravity, opencode."
+                                message: "\"agentHook\" requires \"agent\" to be one of: claude_code, antigravity, opencode, codex."
                             )
                         }
                         guard let rawAction = opDict["action"] as? String,
@@ -1424,6 +1424,7 @@ public enum VitruvianSpeakerStateContract {
         case .claudeCode: return "claude_code"
         case .antigravity: return "antigravity"
         case .opencode: return "opencode"
+        case .codex: return "codex"
         }
     }
 
@@ -1432,6 +1433,7 @@ public enum VitruvianSpeakerStateContract {
         case .claudeCode: return "claude-code"
         case .antigravity: return "antigravity"
         case .opencode: return "opencode"
+        case .codex: return "codex"
         }
     }
 

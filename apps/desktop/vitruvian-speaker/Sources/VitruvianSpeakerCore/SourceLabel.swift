@@ -89,6 +89,10 @@ public struct SessionOrigin: Equatable, Sendable {
         case .antigravity:
             guard let id = environment["ANTIGRAVITY_CONVERSATION_ID"], !id.isEmpty else { return nil }
             return SessionOrigin(id: id, name: SourceLabel.folderName(cwd))
+        case .codex:
+            // Codex puts the thread id in the environment of every command it runs.
+            guard let id = environment[CodexHook.threadEnvironmentVariable], !id.isEmpty else { return nil }
+            return SessionOrigin(id: id, name: SourceLabel.folderName(cwd))
         case .opencode, nil:
             // OpenCode sets no session variable for its commands; its hook
             // passes the session itself.
@@ -113,6 +117,7 @@ public enum SourceLabel {
         case .claudeCode: return "Claude"
         case .antigravity: return "Antigravity"
         case .opencode: return "OpenCode"
+        case .codex: return "Codex"
         }
     }
 

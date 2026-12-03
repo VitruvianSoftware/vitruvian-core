@@ -107,6 +107,7 @@ public struct SettingsCatalog: Sendable, Equatable {
         case announceClaudeCode = "announce_claude_code"
         case announceAntigravity = "announce_antigravity"
         case announceOpenCode = "announce_opencode"
+        case announceCodex = "announce_codex"
         case announceSource = "announce_source"
         case slackEnabled = "slack_enabled"
         case googleChatEnabled = "google_chat_enabled"
@@ -127,6 +128,7 @@ public struct SettingsCatalog: Sendable, Equatable {
             case .claudeCode: return .announceClaudeCode
             case .antigravity: return .announceAntigravity
             case .opencode: return .announceOpenCode
+            case .codex: return .announceCodex
             }
         }
 
@@ -586,6 +588,12 @@ public struct SettingsCatalog: Sendable, Equatable {
             Entry(
                 id: .announceOpenCode,
                 label: "Announce \(CodingAgent.opencode.displayName) replies",
+                kind: .toggle,
+                shown: true
+            ),
+            Entry(
+                id: .announceCodex,
+                label: "Announce \(CodingAgent.codex.displayName) replies",
                 kind: .toggle,
                 shown: true
             ),

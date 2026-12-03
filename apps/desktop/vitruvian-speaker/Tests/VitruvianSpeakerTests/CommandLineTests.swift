@@ -229,7 +229,7 @@ usage: VitruvianSpeaker [flag]
   --say <text> --no-history
                        the same, without adding it to the history (a replay)
   --source <name> --say <text>
-                       the same, for claude-code, antigravity or opencode:
+                       the same, for claude-code, antigravity, opencode or codex:
                        spoken only while that agent's switch is on (default:
                        the agent whose shell runs it, else a person)
   --volume             the default speaker's volume, as JSON
@@ -260,6 +260,7 @@ usage: VitruvianSpeaker [flag]
   --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
   --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
   --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin
+  --codex-hook         Codex Stop hook; reads hook JSON on stdin
   --version            print the version
   --help               print this
 """
@@ -518,6 +519,7 @@ private func outcome(of arguments: [String]) throws -> CLIOutput {
             (["--claude-stop-hook"], .stopHook(.claudeCode)),
             (["--antigravity-hook"], .stopHook(.antigravity)),
             (["--opencode-hook"], .stopHook(.opencode)),
+            (["--codex-hook"], .stopHook(.codex)),
             (["--sign-out"], .app(.success(.signOut(chatOnly: false)))),
             (["--login-item", "enable"], .app(.success(.loginItem(.enable)))),
             (["--test-media-pause"], .app(.success(.testMediaPause))),
@@ -821,6 +823,24 @@ private let unreadableSettings = "{ not json"
         #expect(engine.configLoaded)
     }
 
+    /// A hook must never fail its agent: when the program cannot start (a
+    /// build run by hand has no data folder), every hook still answers `{}`
+    /// and exits 0, with the reason on stderr. Anything else is an error.
+    @Test func everyHookAnswersEmptyAndExitsZeroWhenItCannotStart() {
+        let reason = "run the installed extension, or set VITRUVIAN_SPEAKER_DATA_FOLDER"
+        for agent in CodingAgent.allCases {
+            let output = VitruvianSpeakerCommandLine.setupFailure(reason, arguments: [agent.hookArgument])
+            #expect(output.stdout == ["{}"], "\(agent.hookArgument)")
+            #expect(output.exitCode == 0, "\(agent.hookArgument)")
+            #expect(output.stderr == ["error: \(reason)"], "\(agent.hookArgument)")
+        }
+        for arguments in [["--state", "--json"], ["--say", "hi"], ["--volume"]] {
+            let output = VitruvianSpeakerCommandLine.setupFailure(reason, arguments: arguments)
+            #expect(output.exitCode == 1, "\(arguments)")
+            #expect(output.stdout.isEmpty, "\(arguments)")
+        }
+    }
+
     /// Each command's time limit and what it prints when it runs out.
     @Test @MainActor func everyCommandKeepsItsTimeLimit() throws {
         let timedOut = CLIOutput(stderr: ["error: timed out"], exitCode: 1)
@@ -835,6 +855,7 @@ private let unreadableSettings = "{ not json"
             (["--claude-stop-hook"], 8, CLIOutput(stdout: ["{}"])),
             (["--antigravity-hook"], 8, CLIOutput(stdout: ["{}"])),
             (["--opencode-hook"], 8, CLIOutput(stdout: ["{}"])),
+            (["--codex-hook"], 8, CLIOutput(stdout: ["{}"])),
             (["--volume"], 40, volumeTimedOut),
             (["--set-volume", "5"], 40, volumeTimedOut),
             (["--mute"], 40, volumeTimedOut),
@@ -925,7 +946,7 @@ private let unreadableSettings = "{ not json"
 
     @Test func aConfigWithoutTheKeysSpeaksForAllAgents() throws {
         let old = try JSONDecoder().decode(SpeakerConfig.self, from: Data(#"{"enabled": true, "default_target": "", "structure_id": "", "targets": {}}"#.utf8))
-        #expect(old.announces(.claudeCode) && old.announces(.antigravity) && old.announces(.opencode), "as before the switches existed")
+        #expect(old.announces(.claudeCode) && old.announces(.antigravity) && old.announces(.opencode) && old.announces(.codex), "as before the switches existed")
         var config = old
         config.setAnnounces(.antigravity, false)
         config.setAnnounces(.opencode, false)
