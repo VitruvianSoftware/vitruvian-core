@@ -1523,11 +1523,18 @@ extension VitruvianCodeEngine {
             // still says where the agent stopped seeing what came before.
             if type == "system", (json["subtype"] as? String) == "compact_boundary" {
                 let id = (json["uuid"] as? String) ?? "compaction-\(messages.count + 1)"
+                let metadata = json["compactMetadata"] as? [String: Any]
                 let compaction = AgentLiveState.Compaction(
-                    id: id, status: "completed",
-                    summary: claudeCompactionSummary(json["compactMetadata"] as? [String: Any]))
-                messages.append(VitruvianCodeChatMessage(role: .agent, text: "", compaction: compaction,
-                                                      createdAt: recordTime(json["timestamp"])))
+                    id: id, status: "completed", summary: claudeCompactionSummary(metadata))
+                var row = VitruvianCodeChatMessage(role: .agent, text: "", compaction: compaction,
+                                                   createdAt: recordTime(json["timestamp"]))
+                // The context is now what compaction left, not what the reply
+                // before it reported, or a reopened chat reads as nearly full.
+                if let post = (metadata?["postTokens"] as? NSNumber)?.intValue, post > 0 {
+                    row.contextUsage = VitruvianCodeContextUsage(inputTokens: post, cachedTokens: 0,
+                                                                 outputTokens: 0, contextWindow: 0)
+                }
+                messages.append(row)
                 continue
             }
 

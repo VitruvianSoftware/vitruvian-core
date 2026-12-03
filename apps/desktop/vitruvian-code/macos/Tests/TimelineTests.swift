@@ -308,6 +308,22 @@ final class TimelineTests: XCTestCase {
         XCTAssertNil(VitruvianCodeEngine.claudeCompactionSummary(["preTokens": 0]))
     }
 
+    /// Reopening a chat right after /compact read "875k · 87%" with a
+    /// "Context is getting large" chip, from the reply before compaction,
+    /// though compaction had left 6,320 tokens (1.55.0 click-through).
+    func testAReopenedCompactedClaudeChatCountsWhatCompactionLeft() throws {
+        let transcript = """
+        {"type":"user","message":{"role":"user","content":"Reply with just the word hi"}}
+        {"type":"assistant","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":10,"cache_read_input_tokens":874740,"output_tokens":4}}}
+        {"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"manual","preTokens":874750,"postTokens":6320}}
+        """
+        let messages = try XCTUnwrap(VitruvianCodeEngine.parseClaudeTranscript(transcript))
+        let usage = try XCTUnwrap(VitruvianCodeQuickPromptSession.contextUsage(
+            of: messages, provider: .claude, model: "claude-opus-5-5"))
+        XCTAssertEqual(usage.totalTokens, 6320)
+        XCTAssertFalse(usage.isEstimate)
+    }
+
     func testAClaudeTranscriptGivesEachMessageItsRecordsTime() throws {
         let transcript = """
         {"type":"user","timestamp":"2026-10-22T01:20:49.851Z","message":{"role":"user","content":"Fix it"}}
