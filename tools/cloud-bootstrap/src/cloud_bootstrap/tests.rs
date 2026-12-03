@@ -1692,6 +1692,55 @@ fn the_configurator_comes_from_the_launcher_and_its_absence_is_said() {
 }
 
 #[test]
+fn agent_key_dir_reaches_the_agents_shell_via_claude_env_file() {
+    // 2026-12-03: CLAUDE_ENV_FILE got a copy of session.env BEFORE the agent
+    // keys were written, so AGENT_KEY_DIR never reached the agent's shell.
+    let w = World::new();
+    let pem = concat!(
+        "-----BEGIN ",
+        "RSA PRIVATE KEY-----\nMIIEfakekeybody\n-----END ",
+        "RSA PRIVATE KEY-----\n"
+    );
+    let claude_env = w.p("claude-env");
+    let _ = w.auth(
+        SA_KEY_GOOD,
+        &[
+            ("VITRUVIAN_PROFILE", "agentkey"),
+            ("AGENT_WREN_KEY", pem),
+            ("CLAUDE_ENV_FILE", claude_env.to_str().unwrap()),
+        ],
+    );
+    let handed = fs::read_to_string(&claude_env).unwrap_or_default();
+    assert_contains(
+        "the agent's shell gets AGENT_KEY_DIR",
+        &handed,
+        &format!("export AGENT_KEY_DIR={}", w.state("agent-keys").display()),
+    );
+    assert_contains("…and the secrets too", &handed, "export TOK=");
+
+    // The startup report says so, since the bootstrap's own note is stderr.
+    let (out, _) = w.exec(&["whoami"], &[("VITRUVIAN_PROFILE", "agentkey".into())]);
+    assert_contains("whoami reports the key", &out, "✓ agent keys wren.pem in ");
+}
+
+#[test]
+fn whoami_says_when_a_declared_agent_key_was_not_written() {
+    let w = World::new();
+    let _ = w.auth(
+        SA_KEY_GOOD,
+        &[
+            ("VITRUVIAN_PROFILE", "agentkey"),
+            ("AGENT_WREN_KEY", "not-a-valid-pem-at-all-0123456789012345"),
+        ],
+    );
+    let (out, _) = w.exec(&["whoami"], &[("VITRUVIAN_PROFILE", "agentkey".into())]);
+    assert_contains("whoami reports the gap", &out, "– agent keys none written");
+    // A profile that does not declare the key says nothing about it.
+    let (out, _) = w.exec(&["whoami"], &[("VITRUVIAN_PROFILE", "pinned".into())]);
+    assert_not_contains("no line for an undeclared key", &out, "agent keys");
+}
+
+#[test]
 fn agent_wren_key_materialisation_and_scrubbing() {
     let w = World::new();
     let pem = concat!(

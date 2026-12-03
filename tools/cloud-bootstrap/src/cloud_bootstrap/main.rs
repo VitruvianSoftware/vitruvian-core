@@ -207,6 +207,8 @@ impl Ctx {
         // BUILDBUDDY_API_KEY and AGENT_WREN_KEY in scope.
         self.configure_build_cache();
         self.configure_agent_keys();
+        // LAST: copies session.env as it now stands, AGENT_KEY_DIR included.
+        self.publish_to_claude_env();
     }
 
     /// The `whoami` report, on stdout; false when a profile is unsatisfied.
@@ -248,6 +250,29 @@ impl Ctx {
                 out(&format!(
                     "  – {:<10} not configured — every build is cold and local\n",
                     "cache"
+                ));
+            }
+        }
+
+        // Shown only when a listed profile declares AGENT_WREN_KEY. The
+        // bootstrap's own "agent keys:" note goes to stderr, which a
+        // SessionStart hook never shows, so this line is where it surfaces.
+        let wants_key = self.profile_list.iter().any(|n| {
+            self.load(n)
+                .is_some_and(|p| p.secrets.contains("AGENT_WREN_KEY="))
+        });
+        if wants_key {
+            let wren = self.state_dir.join("agent-keys").join("wren.pem");
+            if sh::non_empty(&wren) {
+                out(&format!(
+                    "  ✓ {:<10} wren.pem in {} (AGENT_KEY_DIR)\n",
+                    "agent keys",
+                    sh::path_str(&self.state_dir.join("agent-keys"))
+                ));
+            } else {
+                out(&format!(
+                    "  – {:<10} none written (AGENT_WREN_KEY missing or not a valid key)\n",
+                    "agent keys"
                 ));
             }
         }

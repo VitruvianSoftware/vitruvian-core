@@ -111,13 +111,29 @@ impl Ctx {
                 ));
             }
         }
+        sh::source_exports(&self.session_env);
+    }
+
+    /// publish_to_claude_env: hand session.env to Claude Code, which loads
+    /// $CLAUDE_ENV_FILE into every Bash tool call the agent makes. ~/.bashrc
+    /// (wire_session_env) is not read by those calls in a new session, so
+    /// this is the route that reaches the agent's shell.
+    ///
+    /// Run LAST, once every step that writes session.env is done: it copies
+    /// the file as it is at that moment. It used to run inside
+    /// wire_session_env, before configure_agent_keys exported AGENT_KEY_DIR,
+    /// so the agent's shell never got it and //tools/agent-app looked for
+    /// keys in the repo's empty key folder instead (2026-12-03).
+    pub fn publish_to_claude_env(&self) {
         let claude_env = sh::env_or_empty("CLAUDE_ENV_FILE");
-        if !claude_env.is_empty() {
-            if let Ok(text) = fs::read(&self.session_env) {
-                let _ = sh::append(&sh::path(&claude_env), &text);
+        if claude_env.is_empty() || !sh::non_empty(&self.session_env) {
+            return;
+        }
+        if let Ok(text) = fs::read(&self.session_env) {
+            if let Err(e) = sh::append(&sh::path(&claude_env), &text) {
+                warn(&format!("could not write $CLAUDE_ENV_FILE: {e}"));
             }
         }
-        sh::source_exports(&self.session_env);
     }
 
     /// scrub_placeholder_creds: a short CLOUDSDK_AUTH_ACCESS_TOKEN is worse
