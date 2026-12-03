@@ -38,6 +38,14 @@ GO_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+(\.[0-9]+)?([a-z0-9.]*)?$")
 
 VALID_MODES = frozenset({"auto", "restore", "save"})
 
+# `go 1.26.10` or `toolchain go1.26.10` in a go.mod. Only a full x.y.z version:
+# actions/setup-go resolves a bare `go 1.26` to the newest 1.26.x it can find
+# online, which a job that installs nothing cannot reproduce.
+GO_DIRECTIVE_RE = re.compile(r"^go\s+([0-9]+\.[0-9]+\.[0-9]+)\s*(?://.*)?$")
+TOOLCHAIN_DIRECTIVE_RE = re.compile(
+    r"^toolchain\s+go([0-9]+\.[0-9]+\.[0-9]+)\s*(?://.*)?$"
+)
+
 RUNNER_ARCH_TO_NODE = {
     "X64": "x64",
     "ARM64": "arm64",
@@ -303,6 +311,68 @@ def resolve_go_cache_paths(
     return gomodcache, gocache
 
 
+def default_go_cache_paths(environ: dict[str, str]) -> tuple[str, str]:
+    """Return Go's own default `(GOMODCACHE, GOCACHE)` on Linux, without running `go`.
+
+    For `install: false`, where no `go` is on PATH. Same order Go uses:
+    GOMODCACHE, else the first GOPATH entry + /pkg/mod, else $HOME/go/pkg/mod;
+    GOCACHE, else $XDG_CACHE_HOME/go-build, else $HOME/.cache/go-build. On a
+    GitHub-hosted runner that is /home/runner/go/pkg/mod and
+    /home/runner/.cache/go-build, the paths the warm jobs save from, and the
+    paths are part of an actions/cache entry's identity: a different path
+    string is a different cache.
+    """
+    home = environ.get("HOME", "").strip()
+    gomodcache = environ.get("GOMODCACHE", "").strip()
+    if not gomodcache:
+        gopath = environ.get("GOPATH", "").strip().split(os.pathsep)[0]
+        if not gopath:
+            if not home:
+                raise ValueError(
+                    "cannot place GOMODCACHE: GOMODCACHE, GOPATH and HOME are all unset"
+                )
+            gopath = f"{home}/go"
+        gomodcache = f"{gopath}/pkg/mod"
+    gocache = environ.get("GOCACHE", "").strip()
+    if not gocache:
+        xdg = environ.get("XDG_CACHE_HOME", "").strip()
+        if xdg:
+            gocache = f"{xdg}/go-build"
+        elif home:
+            gocache = f"{home}/.cache/go-build"
+        else:
+            raise ValueError(
+                "cannot place GOCACHE: GOCACHE, XDG_CACHE_HOME and HOME are all unset"
+            )
+    return gomodcache, gocache
+
+
+def go_version_from_file(path: Path) -> str:
+    """Read the exact Go version a go.mod pins: `toolchain goX.Y.Z`, else `go X.Y.Z`.
+
+    actions/setup-go reads a go.mod the same way (toolchain first). A version
+    without a patch number is refused rather than guessed.
+    """
+    go_version = ""
+    toolchain = ""
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        m = TOOLCHAIN_DIRECTIVE_RE.match(line)
+        if m:
+            toolchain = m.group(1)
+            continue
+        m = GO_DIRECTIVE_RE.match(line)
+        if m:
+            go_version = m.group(1)
+    version = toolchain or go_version
+    if not version:
+        raise ValueError(
+            f"{path}: no `toolchain goX.Y.Z` or `go X.Y.Z` line with a full version; "
+            "install: false needs the exact version the warm job installed"
+        )
+    return version
+
+
 def validate_go_version(raw_value: str) -> str:
     """Validate GO_VERSION is a single-line Go version string."""
     if "\n" in raw_value or "\r" in raw_value:
@@ -341,23 +411,42 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    workspace = Path(os.environ.get("GITHUB_WORKSPACE") or ".").resolve()
+    install = os.environ.get("SETUP_GO_INSTALL", "true").strip().lower() or "true"
     try:
-        validate_mode(os.environ.get("SETUP_GO_MODE", ""))
-        go_version = validate_go_version(os.environ.get("GO_VERSION", ""))
-    except ValueError as exc:
+        mode = validate_mode(os.environ.get("SETUP_GO_MODE", ""))
+        if install not in ("true", "false"):
+            raise ValueError(
+                f"Invalid SETUP_GO_INSTALL {install!r}: expected true or false"
+            )
+        if install == "false":
+            # Nothing installed, so nothing ran here that could legitimately
+            # fill a cache worth saving: restore only.
+            if mode != "restore":
+                raise ValueError("install: false needs mode: restore")
+            version_file = os.environ.get("GO_VERSION_FILE", "").strip()
+            if not version_file:
+                raise ValueError("install: false needs go-version-file")
+            go_version = validate_go_version(
+                go_version_from_file(workspace / version_file)
+            )
+            gomodcache, gocache = default_go_cache_paths(dict(os.environ))
+        else:
+            go_version = validate_go_version(os.environ.get("GO_VERSION", ""))
+    except (ValueError, OSError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
 
-    workspace = Path(os.environ.get("GITHUB_WORKSPACE") or ".").resolve()
     dep_pattern = (
         os.environ.get("CACHE_DEPENDENCY_PATH", "").strip() or DEFAULT_DEPENDENCY_PATH
     )
     file_hash, count = glob_hash_files(dep_pattern, workspace)
 
-    gomodcache, gocache = resolve_go_cache_paths(
-        os.environ.get("GOMODCACHE_OUT", ""),
-        os.environ.get("GOCACHE_OUT", ""),
-    )
+    if install != "false":
+        gomodcache, gocache = resolve_go_cache_paths(
+            os.environ.get("GOMODCACHE_OUT", ""),
+            os.environ.get("GOCACHE_OUT", ""),
+        )
 
     if not file_hash:
         print(
@@ -372,7 +461,14 @@ def main(argv: list[str] | None = None) -> int:
 
     runner_os = os.environ.get("RUNNER_OS", "").strip()
     arch = node_arch(os.environ.get("RUNNER_ARCH", ""))
+    # ImageOS is set on GitHub-hosted runners only. A self-hosted runner (the
+    # homelab merge-queue pool) passes the hosted image name it stands in for,
+    # so it computes the key the hosted warm job saved under.
+    # Only when unset: setup-go itself renders an unset ImageOS as "undefined"
+    # and an empty one as "", and the key must match it character for character.
     image_os = os.environ.get("ImageOS")
+    if image_os is None:
+        image_os = os.environ.get("IMAGE_OS_FALLBACK") or None
     key = build_cache_key(runner_os, arch, image_os, go_version, file_hash)
 
     print(f"Go cache key ({count} dependency file(s)): {key}")

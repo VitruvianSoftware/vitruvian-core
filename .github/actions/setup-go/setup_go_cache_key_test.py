@@ -311,6 +311,129 @@ def test_go_version_accepts_valid_and_validates_mode(tmp_path: Path, monkeypatch
     assert not out_bad.exists() or out_bad.read_text(encoding="utf-8") == ""
 
 
+def _outputs(out_file: Path) -> dict[str, str]:
+    return dict(
+        line.split("=", 1)
+        for line in out_file.read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
+
+
+def _no_install_env(
+    tmp_path: Path, monkeypatch, go_mod_text: str, mode: str = "restore"
+):
+    (tmp_path / "go.mod").write_text(go_mod_text, encoding="utf-8")
+    (tmp_path / "go.sum").write_text("example.com/x v1.0.0 h1:abc=\n", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    monkeypatch.setenv("RUNNER_ARCH", "X64")
+    monkeypatch.setenv("SETUP_GO_MODE", mode)
+    monkeypatch.setenv("SETUP_GO_INSTALL", "false")
+    monkeypatch.setenv("GO_VERSION_FILE", "go.mod")
+    monkeypatch.setenv("CACHE_DEPENDENCY_PATH", "go.sum")
+    monkeypatch.setenv("HOME", "/home/runner")
+    for var in (
+        "GO_VERSION",
+        "GOMODCACHE_OUT",
+        "GOCACHE_OUT",
+        "GOMODCACHE",
+        "GOPATH",
+        "GOCACHE",
+        "XDG_CACHE_HOME",
+        "ImageOS",
+        "IMAGE_OS_FALLBACK",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_no_install_matches_the_installing_warm_job_key(tmp_path: Path, monkeypatch):
+    """The install: false restore must compute the key and paths the hosted
+    warm job saved under, or it never hits. Run both paths on the same tree."""
+    _no_install_env(tmp_path, monkeypatch, "module example.com/t\n\ngo 1.26.10\n")
+    monkeypatch.setenv("ImageOS", "ubuntu26")
+    out_no_install = tmp_path / "a.txt"
+    assert cache_key.main(["--github-output", str(out_no_install)]) == 0
+
+    # What the warm job computes after actions/setup-go installed 1.26.10.
+    monkeypatch.setenv("SETUP_GO_INSTALL", "true")
+    monkeypatch.setenv("SETUP_GO_MODE", "save")
+    monkeypatch.setenv("GO_VERSION", "1.26.10")
+    monkeypatch.setenv("GOMODCACHE_OUT", "/home/runner/go/pkg/mod")
+    monkeypatch.setenv("GOCACHE_OUT", "/home/runner/.cache/go-build")
+    out_install = tmp_path / "b.txt"
+    assert cache_key.main(["--github-output", str(out_install)]) == 0
+
+    assert _outputs(out_no_install) == _outputs(out_install)
+    assert _outputs(out_no_install)["key"].startswith(
+        "setup-go-Linux-x64-ubuntu26-go-1.26.10-"
+    )
+
+
+def test_no_install_on_a_self_hosted_runner_uses_the_image_os_fallback(
+    tmp_path: Path, monkeypatch
+):
+    _no_install_env(tmp_path, monkeypatch, "module example.com/t\n\ngo 1.26.10\n")
+    out_file = tmp_path / "out.txt"
+    assert cache_key.main(["--github-output", str(out_file)]) == 0
+    assert "-undefined-go-1.26.10-" in _outputs(out_file)["key"]
+
+    monkeypatch.setenv("IMAGE_OS_FALLBACK", "ubuntu26")
+    out_file.unlink()
+    assert cache_key.main(["--github-output", str(out_file)]) == 0
+    assert "-ubuntu26-go-1.26.10-" in _outputs(out_file)["key"]
+
+    # A runner that does set ImageOS keeps it, even empty: setup-go renders ""
+    # as "" and the key has to match it exactly.
+    monkeypatch.setenv("ImageOS", "")
+    out_file.unlink()
+    assert cache_key.main(["--github-output", str(out_file)]) == 0
+    assert "-x64--go-1.26.10-" in _outputs(out_file)["key"]
+
+
+def test_no_install_reads_toolchain_first_and_refuses_a_bare_minor(
+    tmp_path: Path, monkeypatch, capsys
+):
+    _no_install_env(
+        tmp_path,
+        monkeypatch,
+        "module example.com/t\n\ngo 1.26.0\n\ntoolchain go1.26.10 // pinned\n",
+    )
+    out_file = tmp_path / "out.txt"
+    assert cache_key.main(["--github-output", str(out_file)]) == 0
+    assert "-go-1.26.10-" in _outputs(out_file)["key"]
+
+    _no_install_env(tmp_path, monkeypatch, "module example.com/t\n\ngo 1.26\n")
+    out_file.unlink()
+    assert cache_key.main(["--github-output", str(out_file)]) != 0
+    assert not out_file.exists()
+    assert "full version" in capsys.readouterr().err
+
+
+def test_no_install_is_restore_only(tmp_path: Path, monkeypatch, capsys):
+    for mode in ("auto", "save"):
+        _no_install_env(
+            tmp_path, monkeypatch, "module example.com/t\n\ngo 1.26.10\n", mode=mode
+        )
+        out_file = tmp_path / f"{mode}.txt"
+        assert cache_key.main(["--github-output", str(out_file)]) != 0
+        assert not out_file.exists()
+        assert "install: false needs mode: restore" in capsys.readouterr().err
+
+
+def test_default_go_cache_paths_follow_go_order():
+    home = {"HOME": "/h"}
+    assert cache_key.default_go_cache_paths(home) == (
+        "/h/go/pkg/mod",
+        "/h/.cache/go-build",
+    )
+    assert cache_key.default_go_cache_paths(
+        {**home, "GOPATH": "/gp:/other", "XDG_CACHE_HOME": "/xdg"}
+    ) == ("/gp/pkg/mod", "/xdg/go-build")
+    assert cache_key.default_go_cache_paths(
+        {**home, "GOMODCACHE": "/m", "GOCACHE": "/c"}
+    ) == ("/m", "/c")
+
+
 def test_go_cache_warm_workflow_wiring():
     text = _resolve_go_cache_workflow_path().read_text(encoding="utf-8")
     non_comment = "\n".join(

@@ -86,6 +86,17 @@ test_suite(
 
 pipeline_unit(
     name = "pulumi-repo-config",
+    # :test runs `go test ./...`, which fetches this module's dependencies
+    # itself. Restore the Go module cache go-cache.yaml's warm-go-test-infra
+    # job saves (it holds every IaC module's dependencies, this one's
+    # included) so the job never depends on proxy.golang.org: a stream error
+    # there failed this job on PR #5750. Keyed on the same go.sum set as that
+    # warm job; go_cache_consistency_test fails if the two drift apart.
+    go_module_cache = [
+        "infrastructure/pulumi/**/go.sum",
+        "apps/*/*/infra/**/go.sum",
+        "packages/pulumi/examples/**/go.sum",
+    ],
     persona = "infra",
     runner = "ubuntu-26.04",
     test_targets = [":all_tests"],
