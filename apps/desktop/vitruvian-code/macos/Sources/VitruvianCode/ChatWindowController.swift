@@ -637,7 +637,8 @@ final class QuickPromptWindowController: NSObject, NSWindowDelegate {
     // MARK: - Keys and clicks
 
     /// The keys that are the window's and not the chat's, pressed while the
-    /// panel has the keyboard: ⌘W hides it, ⌘N starts a new chat, and Esc
+    /// panel has the keyboard: ⌘W hides it, ⌘N starts a new chat, ⌘Y opens
+    /// or closes the recent sessions, and Esc
     /// closes the model name's editor if it is open, else stops the reply
     /// in flight when the conversation is on show, and hides the panel
     /// otherwise. Every other key is handed back for the chat (Return, the
@@ -651,6 +652,11 @@ final class QuickPromptWindowController: NSObject, NSWindowDelegate {
         }
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
             engine.session.toggleQuickJump(configuration: engine.configuration)
+            return nil
+        }
+        // ⌘Y, the Mac's History key: the recent sessions, open or closed.
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "y" {
+            engine.session.toggleSessions(configuration: engine.configuration)
             return nil
         }
         let isEscape = event.keyCode == UInt16(kVK_Escape)

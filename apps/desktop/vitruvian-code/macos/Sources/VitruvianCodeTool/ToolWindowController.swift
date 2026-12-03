@@ -208,6 +208,7 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
         (\.worktreeModeOff, "worktreeModeOff"), (\.worktreeContext, "worktreeContext"), (\.planContext, "planContext"),
         (\.pinWindow, "pinWindow"), (\.unpinWindow, "unpinWindow"), (\.scrollToBottom, "scrollToBottom"),
         (\.newMessages, "newMessages"), (\.environmentHint, "emptyHint"), (\.newChatShortcut, "newChatShortcut"),
+        (\.sessionsShortcut, "sessionsShortcut"),
         (\.timelineLabel, "timelineLabel"), (\.timelinePromptPrefix, "timelinePromptPrefix"),
         (\.timelineOf, "timelineOf"), (\.timelineWaitingForReply, "timelineWaitingForReply"),
         (\.timelineMoveLeft, "timelineMoveLeft"), (\.timelineMoveRight, "timelineMoveRight"),
@@ -372,12 +373,18 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
             let isCmdW = flags == .command && event.charactersIgnoringModifiers == "w"
             let isCmdN = flags == .command && event.charactersIgnoringModifiers == "n"
             let isCmdK = flags == .command && event.charactersIgnoringModifiers?.lowercased() == "k"
+            let isCmdY = flags == .command && event.charactersIgnoringModifiers?.lowercased() == "y"
             if isCmdN {
                 engine.session.newChat()
                 return nil
             }
             if isCmdK {
                 engine.session.toggleQuickJump(configuration: engine.configuration)
+                return nil
+            }
+            // ⌘Y, the Mac's History key: the recent sessions, open or closed.
+            if isCmdY {
+                engine.session.toggleSessions(configuration: engine.configuration)
                 return nil
             }
             guard event.keyCode == UInt16(kVK_Escape) || isCmdW else { return event }

@@ -389,7 +389,7 @@ public struct VitruvianCodeChatView: View {
         selectedSessionIndex = nil
         suggestionIndex = 0
         if !chrome.isEmbedded, session.mode == .compact, !suggestions.isEmpty {
-            session.toggleSessions(configuration: engine.configuration)
+            session.openSessionsForSuggestions(configuration: engine.configuration)
         }
     }
 
@@ -689,7 +689,7 @@ public struct VitruvianCodeChatView: View {
         HStack(spacing: 8) {
             ModularButtonView(icon: session.mode == .sessions ? "clock.fill" : "clock",
                               isActive: session.mode == .sessions,
-                              help: strings.sessionsToggle) {
+                              help: strings.sessionsToggle + strings.sessionsShortcut) {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                     session.toggleSessions(configuration: engine.configuration)
                 }
@@ -794,7 +794,7 @@ public struct VitruvianCodeChatView: View {
                 )
         }
         .buttonStyle(.plain)
-        .help(strings.sessionsToggle)
+        .help(strings.sessionsToggle + strings.sessionsShortcut)
         .accessibilityLabel(strings.sessionsToggle)
         .accessibilityAddTraits(session.mode == .sessions ? .isSelected : [])
     }
@@ -1326,7 +1326,7 @@ public struct VitruvianCodeChatView: View {
                         .animation(.easeInOut(duration: 0.15), value: hoveringSessions)
                 }
                 .buttonStyle(.plain)
-                .help(strings.sessionsToggle)
+                .help(strings.sessionsToggle + strings.sessionsShortcut)
                 .onHover { hoveringSessions = $0 }
 
                 if let pinned = chrome.isPinned {

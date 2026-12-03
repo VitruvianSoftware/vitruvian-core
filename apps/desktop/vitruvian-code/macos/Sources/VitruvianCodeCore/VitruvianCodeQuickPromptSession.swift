@@ -144,7 +144,15 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     /// The tool the agent is using right now, if any.
     @Published public private(set) var activity: String?
     @Published public private(set) var conversationID: String?
-    @Published public var draft = ""
+    @Published public var draft = "" {
+        didSet { if draft != suggestionsHiddenFor { suggestionsHiddenFor = nil } }
+    }
+    /// The draft the `/` or `@` list was hidden for with Esc. It shows again
+    /// as soon as the draft changes.
+    @Published public private(set) var suggestionsHiddenFor: String?
+    /// The drawer was opened only to give a `/` or `@` list room under the
+    /// bare input, not by the user: hiding the list closes it too.
+    public private(set) var sessionsHoldSuggestions = false
     /// Bumped when the prompt is shown, so the view puts the caret back.
     @Published public var focusSerial = 0
     /// True while the model's name is open for editing in the
@@ -382,7 +390,8 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
 
     /// The commands that match the draft, empty unless it is a lone `/word`.
     public var matchingSlashCommands: [VitruvianCodeSlashCommand] {
-        VitruvianCodeSlashCommand.matching(draft, in: slashCommands)
+        if draft == suggestionsHiddenFor { return [] }
+        return VitruvianCodeSlashCommand.matching(draft, in: slashCommands)
     }
     /// Workspace paths explicitly chosen from the `@` popover for the current draft.
     private var pickedMentions: [String] = []
@@ -546,12 +555,27 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     /// Opens the drawer with a fresh list from the active provider, or closes it again.
     public func toggleSessions(configuration: VitruvianCodeConfiguration) {
         if mode == .sessions {
-            mode = messages.isEmpty ? .compact : .chat
+            closeSessions()
             return
         }
         sessionFilter = ""
         refreshSessions(configuration: configuration)
         mode = .sessions
+        sessionsHoldSuggestions = false
+    }
+
+    /// Opens the drawer to give a `/` or `@` list room under the bare input.
+    public func openSessionsForSuggestions(configuration: VitruvianCodeConfiguration) {
+        guard mode == .compact else { return }
+        toggleSessions(configuration: configuration)
+        sessionsHoldSuggestions = true
+    }
+
+    /// Closes the drawer, back to the conversation (or the bare input when there is none).
+    public func closeSessions() {
+        guard mode == .sessions else { return }
+        mode = messages.isEmpty ? .compact : .chat
+        sessionsHoldSuggestions = false
     }
 
     /// Refreshes the session list using the active provider, with the
@@ -2286,9 +2310,17 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
     public func pressEscape(stoppingReply: Bool) -> VitruvianCodeEscapeKey.Action {
         let action = VitruvianCodeEscapeKey.action(
             inlineEditorOpen: isEditingModel || renamingSessionID != nil || activeADEPanel != nil,
-            replyToStop: stoppingReply && mode == .chat && isRunning)
+            replyToStop: stoppingReply && mode == .chat && isRunning,
+            panelOpen: mcpStatusPanel != nil,
+            suggestionsOpen: !matchingSlashCommands.isEmpty || !matchingWorkspaceFiles.isEmpty,
+            sessionsOpen: mode == .sessions)
         switch action {
         case .closeInlineEditor: cancelInlineEditing()
+        case .closePanel: closeMCPStatus()
+        case .closeSuggestions:
+            suggestionsHiddenFor = draft
+            if sessionsHoldSuggestions { closeSessions() }
+        case .closeSessions: closeSessions()
         case .stopReply: stop()
         case .dismiss: break
         }
@@ -4566,7 +4598,7 @@ extension VitruvianCodeQuickPromptSession {
 
     /// The working folder's files that match the `@` being typed.
     public var matchingWorkspaceFiles: [String] {
-        guard let query = activeMentionQuery else { return [] }
+        guard draft != suggestionsHiddenFor, let query = activeMentionQuery else { return [] }
         return VitruvianCodeSupport.filterWorkspaceFiles(workspaceFiles, query: query, limit: 8)
     }
 
