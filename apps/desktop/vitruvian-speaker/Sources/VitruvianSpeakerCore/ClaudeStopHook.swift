@@ -413,14 +413,21 @@ public enum ClaudeStopHook {
     /// so of hooks racing on the same words (two agents, or OpenCode's two
     /// turn-end events) exactly one speaks. The file is written in place,
     /// never replaced, so every racer locks the same file.
-    public static func isDuplicate(spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory) -> Bool {
+    ///
+    /// The file's modification time is when the words were last said (the
+    /// legacy Python hook reads it the same way). It is set to `now`
+    /// explicitly, so a test's clock and the file agree: a test that says
+    /// "a moment later" is not undone by a busy machine taking seconds.
+    public static func isDuplicate(
+        spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory,
+        now: Date = Date()
+    ) -> Bool {
         let path = directory.appendingPathComponent(dedupeKey(for: spoken)).path
         let fd = open(path, O_RDWR | O_CREAT, 0o644)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         flock(fd, LOCK_EX)
         defer { flock(fd, LOCK_UN) }
-        let now = Date()
         var info = stat()
         if fstat(fd, &info) == 0, info.st_size > 0 {
             let mtime = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
@@ -430,6 +437,11 @@ public enum ClaudeStopHook {
         let stamp = Array(String(now.timeIntervalSince1970).utf8)
         ftruncate(fd, 0)
         _ = stamp.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) }
+        let seconds = now.timeIntervalSince1970
+        let whole = floor(seconds)
+        let at = timespec(tv_sec: Int(whole), tv_nsec: Int((seconds - whole) * 1_000_000_000))
+        var times = [at, at] // last access, last modification
+        _ = futimens(fd, &times)
         return false
     }
 
@@ -492,7 +504,8 @@ public enum ClaudeStopHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
-        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
               let transcriptPath = payload["transcript_path"] as? String else { return .silent("hook input unreadable") }
@@ -511,7 +524,7 @@ public enum ClaudeStopHook {
             session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, session: session) },
-            broadcaster: broadcaster)
+            broadcaster: broadcaster, clock: clock)
     }
 
     /// What every agent's end-of-turn hook does once it has read the turn:
@@ -530,7 +543,8 @@ public enum ClaudeStopHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: @Sendable (String) -> Void,
-        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         let config = await MainActor.run { makeConfig().config }
         guard config.enabled else { return .silent("Vitruvian Speaker is switched off") }
@@ -546,7 +560,7 @@ public enum ClaudeStopHook {
         }
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         guard !spoken.isEmpty else { return .silent("nothing left to say once cleaned", text: text) }
-        guard !isDuplicate(spoken: spoken, directory: lockDirectory) else {
+        guard !isDuplicate(spoken: spoken, directory: lockDirectory, now: clock()) else {
             return .silent("the same words were said a moment ago", text: spoken)
         }
         if config.isSnoozed() {
