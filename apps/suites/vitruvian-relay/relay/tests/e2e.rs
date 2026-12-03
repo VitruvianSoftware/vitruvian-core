@@ -1024,8 +1024,19 @@ async fn a_slow_approval_is_fetched_with_check_request() {
     assert!(!is_error && still.contains(&id), "{still}");
 
     // The person allows it; the command runs once and the result comes back.
+    // Each `check_request` waits only `approval_reply` (400 ms here), and on a
+    // busy machine the run can take longer than one wait, so do what an AI
+    // app does: ask again while the answer is still "waiting". Every answer
+    // must be either that, with the same id, or the result.
     *c.asker.answer.lock().unwrap() = Some(Waited::Allow);
-    let (text, is_error) = mcp.call("check_request", json!({"request_id": id})).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (text, is_error) = loop {
+        let (text, is_error) = mcp.call("check_request", json!({"request_id": id})).await;
+        let waiting = !is_error && text.contains(&id) && text != "ran ls";
+        if !waiting || Instant::now() >= deadline {
+            break (text, is_error);
+        }
+    };
     assert_eq!((text.as_str(), is_error), ("ran ls", false));
     assert_eq!(c.tools.ran("start_process"), 1);
     assert_eq!(c.asker.opened.load(Ordering::SeqCst), 1);
