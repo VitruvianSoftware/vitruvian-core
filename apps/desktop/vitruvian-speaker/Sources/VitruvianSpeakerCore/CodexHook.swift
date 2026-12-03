@@ -126,16 +126,46 @@ public enum CodexHook {
     /// How the text of an input Codex injects on its own begins.
     static let automatedTextPrefixes = ["<subagent_notification", "<turn_aborted", "<environment_context", "<heartbeat"]
 
-    /// Parses a rollout's JSON lines into what the reader needs. `event_msg`
-    /// `user_message` is the person's message, `agent_message` the model's
-    /// text (mid-turn `commentary` is kept out of the reply), a shell or MCP
-    /// call that runs a broadcaster marks the turn as already announced,
-    /// and `task_complete` / `turn_aborted` end a turn. Every other line is
-    /// skipped, as is a line that is not JSON.
+    /// Parses a rollout's JSON lines into what the reader needs. Codex wrote
+    /// two shapes over time, and both are read:
+    ///
+    /// - 0.173: a person's prompt is an `event_msg` `item_completed` whose
+    ///   item is a `UserMessage` (`content: [{type: "text", text}]`); the
+    ///   model's text is one whose item is an `AgentMessage` (`content:
+    ///   [{type: "Text", text}]`, with a `phase`). Context Codex injects
+    ///   (`<environment_context>`, instructions) is a `response_item`, not a
+    ///   `UserMessage`, so it is never taken for a prompt.
+    /// - earlier (0.118): `event_msg` `user_message` and `agent_message`.
+    ///
+    /// A turn that carries both is counted once. Mid-turn `commentary` is
+    /// kept out of the reply. A shell, MCP or custom tool call (a
+    /// `response_item`, or a completed `CommandExecution` item) that runs a
+    /// broadcaster marks the turn as already announced, and `task_complete`
+    /// / `turn_aborted` end a turn. Every other line is skipped, as is a line
+    /// that is not JSON.
     public static func parseRollout(_ text: String) -> [ClaudeStopHook.Entry] {
         var entries: [ClaudeStopHook.Entry] = []
         // Whether the turn now being read was triggered by something other than a person.
         var automatedTurn = false
+        // The last prompt and reply of the turn, so a turn written in both shapes counts once.
+        var lastPrompt: String?
+        var lastReply: String?
+        func addPrompt(_ message: String) {
+            if message == lastPrompt { return }
+            lastPrompt = message
+            let human = !automatedTurn && ClaudeStopHook.isHumanUserText(message)
+                && !automatedTextPrefixes.contains { message.hasPrefix($0) }
+            entries.append(.init(
+                role: "user", text: message, isPlainUserPrompt: human,
+                mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(message), isPrompt: true))
+        }
+        func addReply(_ message: String, phase: String?) {
+            // Narration between tool calls is not the reply.
+            let spoken = phase?.lowercased() == "commentary" ? "" : message
+            if !spoken.isEmpty, spoken == lastReply { return }
+            if !spoken.isEmpty { lastReply = spoken }
+            entries.append(.init(role: "assistant", text: spoken))
+        }
         for line in text.split(separator: "\n") {
             guard let data = line.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -146,17 +176,21 @@ public enum CodexHook {
             case ("event_msg", "task_started"):
                 let trigger = (payload["turn_attribution"] as? [String: Any])?["turn_trigger"] as? String
                 automatedTurn = trigger.map { !$0.isEmpty && !personTurnTriggers.contains($0.lowercased()) } ?? false
+                lastPrompt = nil
+                lastReply = nil
             case ("event_msg", "user_message"):
-                let message = payload["message"] as? String ?? ""
-                let human = !automatedTurn && ClaudeStopHook.isHumanUserText(message)
-                    && !automatedTextPrefixes.contains { message.hasPrefix($0) }
-                entries.append(.init(
-                    role: "user", text: message, isPlainUserPrompt: human,
-                    mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(message), isPrompt: true))
+                addPrompt(payload["message"] as? String ?? "")
             case ("event_msg", "agent_message"):
-                let message = payload["message"] as? String ?? ""
-                // Narration between tool calls is not the reply.
-                entries.append(.init(role: "assistant", text: payload["phase"] as? String == "commentary" ? "" : message))
+                addReply(payload["message"] as? String ?? "", phase: payload["phase"] as? String)
+            case ("event_msg", "item_completed"):
+                guard let item = payload["item"] as? [String: Any], let itemType = item["type"] as? String else { continue }
+                switch itemType {
+                case "UserMessage": addPrompt(itemText(item))
+                case "AgentMessage": addReply(itemText(item), phase: item["phase"] as? String)
+                case "CommandExecution":
+                    if callBroadcasts(["command": item["command"] as Any]) { entries.append(.init(role: "assistant", mentionsBroadcast: true)) }
+                default: continue
+                }
             case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
                 entries.append(.init(role: "system", isTurnEnd: true))
             case ("response_item", "function_call"), ("response_item", "custom_tool_call"), ("response_item", "local_shell_call"):
@@ -168,17 +202,33 @@ public enum CodexHook {
         return entries
     }
 
+    /// The text of a 0.173 `UserMessage` or `AgentMessage` item: its
+    /// `content` parts' `text`, in order, joined by a blank line.
+    static func itemText(_ item: [String: Any]) -> String {
+        let parts = item["content"] as? [[String: Any]] ?? []
+        return parts.compactMap { $0["text"] as? String }.joined(separator: "\n\n")
+    }
+
     /// True when a tool call in the rollout announces something: a shell
     /// command (`exec_command`'s `cmd`, `shell`'s `command`, a local shell
-    /// call's `action.command`) that runs a broadcaster, or an MCP tool that
-    /// is one (the Home actions with the broadcast trait).
+    /// call's `action.command`, a custom tool's `input`) that runs a
+    /// broadcaster, or an MCP tool that is one (the Home actions with the
+    /// broadcast trait).
     static func callBroadcasts(_ call: [String: Any]) -> Bool {
         let name = ((call["namespace"] as? String) ?? "") + ((call["name"] as? String) ?? "")
         var arguments: Any?
-        if let text = call["arguments"] as? String {
+        // A function call's `arguments` and a custom tool call's `input` are
+        // both a string: JSON for most tools, the bare command for a shell one.
+        if let text = (call["arguments"] as? String) ?? (call["input"] as? String) {
             arguments = text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            if arguments == nil, (call["arguments"] as? String) == nil, shellToolNames.contains(name.lowercased()),
+               ClaudeStopHook.commandBroadcasts(text) {
+                return true
+            }
         } else if let action = call["action"] as? [String: Any] {
             arguments = action
+        } else if call["command"] != nil {
+            arguments = ["command": call["command"] as Any]
         }
         if let dict = arguments as? [String: Any] {
             for key in ["cmd", "command", "script"] {
@@ -187,6 +237,9 @@ public enum CodexHook {
         }
         return ClaudeStopHook.toolBroadcasts(name: name, input: arguments)
     }
+
+    /// Tools whose freeform input is a shell command line.
+    static let shellToolNames: Set<String> = ["shell", "exec", "exec_command", "shell_command", "local_shell", "bash"]
 
     /// A tool call's command as one shell line: a string as it is, an argv
     /// array as `bash -lc <script>` (its script) or its words joined.

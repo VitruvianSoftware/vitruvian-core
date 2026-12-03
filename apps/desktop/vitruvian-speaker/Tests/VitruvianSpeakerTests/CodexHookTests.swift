@@ -22,8 +22,10 @@ import Foundation
 import Testing
 @testable import VitruvianSpeakerCore
 
-/// The Codex `Stop` hook on rollouts shaped like Codex 0.173's
-/// (`testdata/hooks/codex_*.jsonl`): synthetic text in the real structure.
+/// The Codex `Stop` hook on rollouts in both shapes Codex has written: the
+/// older `user_message` / `agent_message` events (`testdata/hooks/codex_*.jsonl`,
+/// synthetic text) and 0.173's `item_completed` events
+/// (`testdata/hooks/codex_0173_*.jsonl`, from real runs).
 @Suite struct CodexHookTests {
     private final class Calls: @unchecked Sendable {
         private let lock = NSLock()
@@ -72,6 +74,113 @@ import Testing
             return true
         }
         return Outcome(decision: decision, spoken: spoken.all, detached: detached.all)
+    }
+
+    // MARK: A real Codex 0.173.0 rollout
+    //
+    // `codex_0173_interactive.jsonl` and `codex_0173_exec.jsonl` are rollouts
+    // a real 0.173.0 wrote (an interactive terminal turn, and `codex exec`),
+    // trimmed and with paths made generic. Codex 0.173 writes a person's prompt and
+    // the model's reply as `item_completed` events (`UserMessage`,
+    // `AgentMessage`), not the `user_message` / `agent_message` events older
+    // Codex wrote.
+
+    @Test func aRealCodex0173InteractiveTurnIsSpoken() async throws {
+        let outcome = try await Self.run("codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.")
+        #expect(outcome.spoken == ["The Codex speaker test worked successfully."])
+        #expect(outcome.decision.outcome == .spoke, Comment(rawValue: outcome.decision.reason))
+    }
+
+    @Test func aRealCodex0173ReplyComesFromTheRolloutWhenTheHookCarriesNone() async throws {
+        let outcome = try await Self.run("codex_0173_interactive.jsonl", lastReply: nil)
+        #expect(outcome.spoken == ["The Codex speaker test worked successfully."], Comment(rawValue: outcome.decision.reason))
+    }
+
+    @Test func aRealCodex0173ExecRunStaysSilent() async throws {
+        let outcome = try await Self.run("codex_0173_exec.jsonl", lastReply: "hello from codex")
+        #expect(outcome.spoken.isEmpty)
+        #expect(outcome.detached.isEmpty)
+        #expect(outcome.decision.reason == "non-interactive Codex run (codex exec)")
+    }
+
+    @Test func aCodex0173TurnThatAlreadyBroadcastStaysSilent() async throws {
+        let outcome = try await Self.run("codex_0173_broadcast_turn.jsonl", lastReply: "The Codex speaker test worked successfully.")
+        #expect(outcome.spoken.isEmpty)
+        #expect(outcome.decision.reason == "the turn already announced or asked for quiet")
+    }
+
+    @Test func aCodex0173TurnAnAutomationStartedStaysSilent() async throws {
+        // The same real rollout, its turn triggered by a scheduled automation.
+        let text = try AgentHookRegressionTests.testdata("codex_0173_interactive.jsonl")
+            .replacingOccurrences(of: "\"turn_trigger\":\"user\"", with: "\"turn_trigger\":\"automation_heartbeat_scheduled\"")
+        #expect(text.contains("automation_heartbeat_scheduled"))
+        let entries = CodexHook.parseRollout(text)
+        #expect(entries.filter(\.isPrompt).count == 1)
+        #expect(entries.filter(\.isPrompt).allSatisfy { !$0.isPlainUserPrompt })
+    }
+
+    @Test func theRealCodex0173RolloutReadsAsOnePromptOneReplyOneEnd() throws {
+        let entries = CodexHook.parseRollout(try AgentHookRegressionTests.testdata("codex_0173_interactive.jsonl"))
+        let prompts = entries.filter(\.isPrompt)
+        #expect(prompts.map(\.text) == ["Reply with exactly one short sentence saying the Codex speaker test worked. Do not run any commands."])
+        #expect(prompts.first?.isPlainUserPrompt == true, "a person typed it; the environment context Codex adds is not a prompt")
+        #expect(entries.filter { $0.role == "assistant" && !$0.text.isEmpty }.map(\.text) == ["The Codex speaker test worked successfully."])
+        #expect(entries.filter(\.isTurnEnd).count == 1)
+        #expect(entries.contains(where: \.mentionsBroadcast) == false)
+    }
+
+    @Test func aTurnThatCarriesBothRolloutFormatsIsCountedOnce() throws {
+        let userItem = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"UserMessage\",\"content\":[{\"type\":\"text\",\"text\":\"Do the thing.\"}]}}}\n"
+        let userOld = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Do the thing.\"}}\n"
+        let agentItem = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"AgentMessage\",\"content\":[{\"type\":\"Text\",\"text\":\"Done.\"}]}}}\n"
+        let agentOld = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"Done.\"}}\n"
+        let entries = CodexHook.parseRollout(userItem + userOld + agentItem + agentOld)
+        #expect(entries.filter(\.isPrompt).count == 1)
+        #expect(entries.filter { $0.role == "assistant" && !$0.text.isEmpty }.count == 1)
+        // Either alone reads the same.
+        #expect(CodexHook.parseRollout(userItem + agentItem).map(\.text) == CodexHook.parseRollout(userOld + agentOld).map(\.text))
+    }
+
+    @Test func codex0173InjectedContextAndMidTurnNarrationAreNotAPersonsWords() {
+        func item(_ kind: String, _ text: String, phase: String? = nil) -> String {
+            let phaseField = phase.map { ",\"phase\":\"\($0)\"" } ?? ""
+            let part = kind == "UserMessage" ? "{\"type\":\"text\",\"text\":\"\(text)\"}" : "{\"type\":\"Text\",\"text\":\"\(text)\"}"
+            return "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"\(kind)\",\"content\":[\(part)]\(phaseField)}}}\n"
+        }
+        let entries = CodexHook.parseRollout(
+            item("UserMessage", "<environment_context>x</environment_context>")
+                + item("AgentMessage", "Looking at the files.", phase: "commentary")
+                + item("AgentMessage", "All done.", phase: "final_answer"))
+        #expect(entries.first?.isPlainUserPrompt == false)
+        #expect(entries.filter { $0.role == "assistant" && !$0.text.isEmpty }.map(\.text) == ["All done."])
+    }
+
+    @Test func codex0173ToolCallsAreSeenInTheirRolloutShapes() throws {
+        func line(_ type: String, _ payload: [String: Any]) throws -> String {
+            var body = payload
+            if type == "response_item" || type == "event_msg" { body = payload }
+            let data = try JSONSerialization.data(withJSONObject: ["type": type, "payload": body])
+            return String(decoding: data, as: UTF8.self) + "\n"
+        }
+        func broadcasts(_ type: String, _ payload: [String: Any]) throws -> Bool {
+            CodexHook.parseRollout(try line(type, payload)).contains(where: \.mentionsBroadcast)
+        }
+        func json(_ object: [String: Any]) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        let cmd = "speaker-broadcast hi"
+        let argv = ["bash", "-lc", cmd]
+        // function_call: `arguments` is a JSON string.
+        #expect(try broadcasts("response_item", ["type": "function_call", "name": "exec_command", "arguments": json(["cmd": cmd]), "call_id": "c"]))
+        // custom_tool_call carries `input`, not `arguments`: JSON text or a raw command.
+        #expect(try broadcasts("response_item", ["type": "custom_tool_call", "name": "exec_command", "input": json(["cmd": cmd]), "call_id": "c"]))
+        #expect(try broadcasts("response_item", ["type": "custom_tool_call", "name": "shell", "input": cmd, "call_id": "c"]))
+        #expect(try !broadcasts("response_item", ["type": "custom_tool_call", "name": "apply_patch", "input": "*** Update File: docs\n" + cmd, "call_id": "c"]))
+        // local_shell_call: action.command is an argv.
+        #expect(try broadcasts("response_item", ["type": "local_shell_call", "action": ["type": "exec", "command": argv]]))
+        // A completed command item, which 0.173 also writes.
+        #expect(try broadcasts("event_msg", ["type": "item_completed", "item": ["type": "CommandExecution", "command": argv]]))
+        #expect(try !broadcasts("event_msg", ["type": "item_completed", "item": ["type": "CommandExecution", "command": ["ls"]]]))
     }
 
     // MARK: The verdict
@@ -369,7 +478,7 @@ import Testing
             writer.write(Data(repeating: 0x61, count: 200_000))
             try? writer.close()
         }
-        let data = BoundedStandardInput.read(fd: pipe.fileHandleForReading.fileDescriptor, maxBytes: 100_000)
+        let data = BoundedStandardInput.read(fd: pipe.fileHandleForReading.fileDescriptor, maxBytes: 100_000, timeout: 60)
         #expect(data.count == 100_000)
         // Let the writer finish: closing the read end under it would kill the test process.
         _ = pipe.fileHandleForReading.readDataToEndOfFile()

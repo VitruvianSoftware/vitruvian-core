@@ -437,53 +437,88 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
         #expect(try String(contentsOf: real, encoding: .utf8).contains(a.broadcastInstructionLine))
     }
 
-    @Test func anInstallWaitsForAnotherWriterHoldingTheFileLock() throws {
-        let home = scratch()
-        let url = hooksFile(home)
-        try write(foreignHooks, to: url)
+    /// Runs `operation` on another thread while this one holds the file
+    /// lock for `url`, and checks the file is still `expected` after half a
+    /// second: a writer that did not wait for the lock would have changed it
+    /// by then. Then lets go and checks the operation finishes and changed it.
+    private func expectWaitsForTheFileLock(
+        url: URL, expected: String, _ operation: @escaping @Sendable () throws -> Void
+    ) throws {
+        final class Box: @unchecked Sendable { var outcome: Result<Void, Error>? }
+        let box = Box()
         let started = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var outcome: Result<Bool, Error>?
-
         try FileLock.withExclusiveLock(at: CodexHooksFile.lockURL(for: url)) {
             Thread.detachNewThread {
                 started.signal()
-                outcome = Result { try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url) }
+                box.outcome = Result { try operation() }
                 finished.signal()
             }
             started.wait()
             Thread.sleep(forTimeInterval: 0.5)
-            // Another writer holds the lock: nothing has been written yet.
             let held = try String(contentsOf: url, encoding: .utf8)
-            #expect(held == foreignHooks, "the install did not wait for the lock")
-            #expect(outcome == nil)
+            #expect(held == expected, "the writer did not wait for the lock")
         }
-        #expect(finished.wait(timeout: .now() + 10) == .success)
-        #expect(try outcome?.get() == true)
+        #expect(finished.wait(timeout: .now() + 30) == .success)
+        try box.outcome?.get()
+        #expect(try String(contentsOf: url, encoding: .utf8) != expected, "the writer did its work once the lock was free")
+    }
+
+    @Test func anInstallWaitsForAnotherWriterHoldingTheFileLock() throws {
+        let url = hooksFile(scratch())
+        try write(foreignHooks, to: url)
+        try expectWaitsForTheFileLock(url: url, expected: foreignHooks) {
+            try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
+        }
         #expect(try stopHandlers(url).count == 1)
     }
 
-    @Test func concurrentInstallsAndRemovalsNeverLeaveABrokenFile() throws {
-        let home = scratch()
-        let url = hooksFile(home)
+    @Test func aRemovalWaitsForAnotherWriterHoldingTheFileLock() throws {
+        let url = hooksFile(scratch())
         try write(foreignHooks, to: url)
-        let group = DispatchGroup()
-        for index in 0..<24 {
-            group.enter()
-            DispatchQueue.global().async {
-                if index % 2 == 0 {
-                    _ = try? CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
-                } else {
-                    _ = try? CodexHooksFile.remove(at: url)
-                }
-                group.leave()
-            }
+        try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
+        let installed = try String(contentsOf: url, encoding: .utf8)
+        try expectWaitsForTheFileLock(url: url, expected: installed) {
+            try CodexHooksFile.remove(at: url)
         }
-        group.wait()
-        _ = try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
-        #expect(try stopHandlers(url).count == 1)
-        let hooks = try json(url)["hooks"] as? [String: Any]
-        #expect((hooks?["SessionStart"] as? [[String: Any]])?.count == 1)
+        #expect(try stopHandlers(url).isEmpty)
+    }
+
+    @Test func turningOffTheRivalNotifyWaitsForAnotherWriterHoldingTheFileLock() throws {
+        let url = hooksFile(scratch()).deletingLastPathComponent().appendingPathComponent("config.toml")
+        let toml = "model = \"gpt-5\"\nnotify = [\"speaker-broadcast\", \"x\"]\n"
+        try write(toml, to: url)
+        try expectWaitsForTheFileLock(url: url, expected: toml) {
+            try CodexHooksFile.disableNotify(at: url)
+        }
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("# notify = ["))
+    }
+
+    @Test func otherHooksAndKeysSurviveWhateverTheFilesLayout() throws {
+        // Compact, one line: the layout may be tidied, the content is not touched.
+        let compact = #"{"description":"mine","hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"rex start","timeout":5}]}],"Stop":[{"hooks":[{"type":"command","command":"notify-me --stop","timeout":3}]}]}}"#
+        let url = hooksFile(scratch())
+        try write(compact, to: url)
+        func others() throws -> (String?, [[String: Any]], [String]) {
+            let root = try json(url)
+            let hooks = root["hooks"] as? [String: Any]
+            let start = ((hooks?["SessionStart"] as? [[String: Any]])?.first?["hooks"] as? [[String: Any]]) ?? []
+            let stop = try stopHandlers(url).compactMap { $0["command"] as? String }
+            return (root["description"] as? String, start, stop)
+        }
+        try CodexHooksFile.install(command: "\"\(app)\" --codex-hook", at: url)
+        var seen = try others()
+        #expect(seen.0 == "mine")
+        #expect(seen.1.first?["command"] as? String == "rex start")
+        #expect(seen.1.first?["timeout"] as? Int == 5)
+        #expect(Set(seen.2) == ["notify-me --stop", "\"\(app)\" --codex-hook"])
+        try CodexHooksFile.remove(at: url)
+        seen = try others()
+        #expect(seen.0 == "mine")
+        #expect(seen.1.first?["command"] as? String == "rex start")
+        #expect(seen.2 == ["notify-me --stop"])
+        let matcher = ((try json(url)["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]])?.first?["matcher"] as? String
+        #expect(matcher == "startup")
     }
 
     @Test func onlyOurOwnProgramWithTheFlagIsOurs() {

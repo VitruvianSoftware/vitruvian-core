@@ -25,8 +25,11 @@ import Foundation
 /// Writes a file another tool, or the person, may have symlinked: a dotfiles
 /// repo often links `~/.codex/AGENTS.md` and `~/.codex/hooks.json` to a
 /// checked-in copy. A plain atomic write (`String.write(atomically:)`) swaps
-/// the link for a regular file and leaves the real copy unchanged, so every
-/// edit Vitruvian Speaker makes to an agent's own files goes through here.
+/// the link for a regular file and leaves the real copy unchanged, so the
+/// files this PR touches go through here: Codex's `hooks.json` and
+/// `config.toml`, and every agent's instruction file (`AGENTS.md` and the
+/// like). The other agents' settings files (`writeSettings` for Claude Code
+/// and Antigravity) still replace a link; that is fixed separately in #5755.
 enum LinkedFile {
     /// Where a write to `url` must go: the file a symlink points to, however
     /// many links deep, so the link itself is never replaced.
