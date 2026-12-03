@@ -20,9 +20,14 @@
 
 //! //tools/landed in Rust: did this work actually land on main?
 //!
-//! The same answers as landed.sh (`:landed-sh`), with the same git and gh
-//! calls, messages and exit codes; see landed.sh for why the question needs
-//! more than `git merge-base --is-ancestor` in a squash-only repository.
+//! The same answers as landed.sh (`:landed-sh`), with the same git calls,
+//! messages and exit codes; see landed.sh for why the question needs more
+//! than `git merge-base --is-ancestor` in a squash-only repository.
+//!
+//! GitHub is read over the REST API only (`gh api`), never `gh pr list` or
+//! `gh pr view`: those are GraphQL, which Claude Code cloud sessions cannot
+//! reach, and a failed lookup there used to leave a branch unresolved (or an
+//! error body read as a PR number). A gh call that fails counts as no answer.
 //!
 //!   landed <pr-number|#pr|branch|commit-sha>
 //!   landed --branch <local-branch>          safe to delete this local branch?
@@ -155,6 +160,43 @@ fn first_line(s: &str) -> &str {
     s.split('\n').next().unwrap_or("")
 }
 
+/// Percent-encode a branch name for a query string (`/` stays readable).
+pub fn query_escape(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+/// The REST path listing a branch's pull requests, any state. GitHub matches
+/// `head` as `owner:branch`; the owner is the repository's.
+pub fn head_pulls_path(repo: &str, branch: &str) -> String {
+    let owner = repo.split('/').next().unwrap_or(repo);
+    format!(
+        "repos/{repo}/pulls?head={owner}:{}&state=all&per_page=100",
+        query_escape(branch)
+    )
+}
+
+/// jq over a REST pull request: `<STATE> <squash-sha|->`, with gh's states
+/// (MERGED, OPEN, CLOSED). REST says `closed` for merged PRs too, and fills
+/// merge_commit_sha for open ones (a test merge), so both key off merged_at.
+const PR_STATE_JQ: &str = r#""\(if .merged_at then "MERGED" else (.state | ascii_upcase) end) \(if .merged_at then (.merge_commit_sha // "-") else "-" end)""#;
+
+/// gh's output when the call succeeded, else nothing: a failed `gh api` can
+/// print GitHub's error body, which must never be read as an answer.
+fn gh_answer(args: &[&str]) -> String {
+    match capture("gh", args, true) {
+        (true, s) if s != "null" => s,
+        _ => String::new(),
+    }
+}
+
 pub struct Landed {
     env: Env,
 }
@@ -254,15 +296,14 @@ impl Landed {
             (false, false) => format!("{ahead}\n?"),
         };
         if on_path("gh") {
-            let (_, pr_line) = capture(
-                "gh",
-                &[
-                    "pr", "list", "--repo", &self.env.repo, "--head", br, "--state", "all", "--json",
-                    "number,state,headRefOid,mergeCommit,createdAt", "-q",
-                    "sort_by(.createdAt)|last|\"\\(.number) \\(.state) \\(.headRefOid) \\(.mergeCommit.oid // \"-\")\"",
-                ],
-                true,
+            let jq = format!(
+                r#"if length == 0 then empty else sort_by(.created_at) | last | "\(.number) " + {PR_STATE_JQ} + " \(.head.sha)" end"#
             );
+            // `<number> <STATE> <squash|-> <head>`, reordered below to the
+            // fields the checks read.
+            let line = gh_answer(&["api", &head_pulls_path(&self.env.repo, br), "-q", &jq]);
+            let f = read_fields(&line, 4);
+            let pr_line = format!("{} {} {} {}", f[0], f[1], f[3], f[2]);
             let f = read_fields(&pr_line, 4);
             let (pr, state, head, squashed) = (&f[0], &f[1], &f[2], &f[3]);
             if state == "MERGED"
@@ -373,61 +414,34 @@ impl Landed {
             String::new()
         };
         if pr.is_empty() {
-            pr = capture(
-                "gh",
-                &[
-                    "pr",
-                    "list",
-                    "--repo",
-                    repo,
-                    "--head",
-                    r,
-                    "--state",
-                    "all",
-                    "--json",
-                    "number,createdAt",
-                    "-q",
-                    "sort_by(.createdAt)|last|.number",
-                ],
-                true,
-            )
-            .1;
+            pr = gh_answer(&[
+                "api",
+                &head_pulls_path(repo, r),
+                "-q",
+                "if length == 0 then empty else sort_by(.created_at) | last | .number end",
+            ]);
         }
-        if pr.is_empty() || pr == "null" {
-            pr = capture(
-                "gh",
-                &[
-                    "api",
-                    &format!("repos/{repo}/commits/{r}/pulls"),
-                    "-q",
-                    "map(select(.merged_at != null))|sort_by(.merged_at)|last|.number",
-                ],
-                true,
-            )
-            .1;
+        if pr.is_empty() {
+            pr = gh_answer(&[
+                "api",
+                &format!("repos/{repo}/commits/{r}/pulls"),
+                "-q",
+                "map(select(.merged_at != null))|sort_by(.merged_at)|last|.number",
+            ]);
         }
-        if pr.is_empty() || pr == "null" {
+        if pr.is_empty() || !pr.bytes().all(|b| b.is_ascii_digit()) {
             return die(&format!(
                 "could not resolve '{r}' to a pull request.\n\n   If it is a LOCAL-ONLY commit, that is the answer: it was never pushed, so it\n   cannot have landed. If it is a branch, it may never have had a PR opened."
             ));
         }
 
         // Ask GitHub for the squashed commit, then verify it locally.
-        let (_, view) = capture(
-            "gh",
-            &[
-                "pr",
-                "view",
-                &pr,
-                "--repo",
-                repo,
-                "--json",
-                "state,mergeCommit",
-                "-q",
-                "\"\\(.state) \\(.mergeCommit.oid // \"-\")\"",
-            ],
-            true,
-        );
+        let view = gh_answer(&[
+            "api",
+            &format!("repos/{repo}/pulls/{pr}"),
+            "-q",
+            PR_STATE_JQ,
+        ]);
         let f = read_fields(&view, 2);
         let (state, squashed) = (&f[0], &f[1]);
 
@@ -512,6 +526,18 @@ mod tests {
         assert_eq!(
             read_fields("MERGED a b c\nnext", 2),
             vec!["MERGED", "a b c"]
+        );
+    }
+
+    #[test]
+    fn head_pulls_path_names_the_branch_as_owner_colon_branch() {
+        assert_eq!(
+            head_pulls_path("o/r", "claude/x"),
+            "repos/o/r/pulls?head=o:claude/x&state=all&per_page=100"
+        );
+        assert_eq!(
+            head_pulls_path("o/r", "a#b c&d"),
+            "repos/o/r/pulls?head=o:a%23b%20c%26d&state=all&per_page=100"
         );
     }
 
