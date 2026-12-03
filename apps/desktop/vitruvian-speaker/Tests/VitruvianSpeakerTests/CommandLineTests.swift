@@ -700,6 +700,37 @@ private let scratchParts = VitruvianSpeakerCommandLine.Parts(
 /// A settings file that does not read: reading it prints a problem.
 private let unreadableSettings = "{ not json"
 
+/// `--say`'s `spoke`: what writes the session record the agent's hook reads
+/// (`SessionBroadcastRecord`). Exit 0 alone is not "spoken": an agent's
+/// switch off, no outputs and a skipped speaker all exit 0 with nothing said.
+@Suite struct SayReportsWhatWasSpokenTests {
+    private func spoke(_ config: SpeakerConfig, source: BroadcastSource = .claudeCode, failing: Bool = false) async throws -> (CLIOutput, Bool) {
+        let rig = try Rig()
+        if failing { rig.home.failure = URLError(.notConnectedToInternet) }
+        let flag = Calls<Bool>()
+        let out = await VitruvianSpeakerCommandLine.say(
+            "the build is green", config: config, announcer: rig.announcer, history: rig.history,
+            standsAside: false, door: rig.profile.door, source: source) { flag.add(true) }
+        return (out, !flag.all.isEmpty)
+    }
+
+    @Test func spokenOnTheHomeSpeakersOrThisMacIsReported() async throws {
+        #expect(try await spoke(settings()).1)
+        #expect(try await spoke(settings(home: false, local: true)).1)
+    }
+
+    @Test func exitZeroWithNothingSpokenIsNot() async throws {
+        var agentOff = settings()
+        agentOff.setAnnounces(.claudeCode, false)
+        let (off, offSpoke) = try await spoke(agentOff)
+        #expect(off.exitCode == 0 && !offSpoke, "\(off)")
+        let (none, noneSpoke) = try await spoke(settings(home: false, local: false))
+        #expect(none.exitCode == 0 && !noneSpoke, "\(none)")
+        let (failed, failedSpoke) = try await spoke(settings(), failing: true)
+        #expect(failed.exitCode == 1 && !failedSpoke, "\(failed)")
+    }
+}
+
 @Suite struct CommandLineDispatchTests {
     /// What the settings file is after a run: its text, or nil when absent.
     private func settingsText(_ engine: VitruvianSpeakerEngine) async -> String? {
@@ -1059,5 +1090,77 @@ private let unreadableSettings = "{ not json"
             "Tests pass.", config: config, announcer: rig.announcer, history: rig.history,
             standsAside: false, door: .app, source: .antigravity)
         #expect(rig.home.calls.all == ["Dinner is ready.", "Antigravity: Tests pass."])
+    }
+}
+
+// MARK: - A hook whose stdin never closes
+
+/// A flag one task sets and another reads.
+private final class Finished: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
+}
+
+@Suite(.serialized) struct HookStandardInputTests {
+    /// An agent that starts the hook and never closes its stdin used to
+    /// hang the hook forever: the read ran before the 8 s limit started,
+    /// and the limit's timeout fallback only exists once the read returns.
+    @Test func aHookWhoseStandardInputNeverClosesStillGetsAnAnswer() async throws {
+        var ends: [Int32] = [0, 0]
+        #expect(pipe(&ends) == 0)
+        let saved = dup(0)
+        dup2(ends[0], 0)
+        let finished = Finished()
+        let engine = try await MainActor.run { try scratchEngine(settings: nil) }
+        let settingsURL = await MainActor.run { engine.profile.settingsURL }
+        Task { @MainActor in
+            // The real reader: no stand-in for standard input.
+            let action = VitruvianSpeakerCommandLine.action(for: ["--claude-stop-hook"], engine: engine, parts: scratchParts)
+            if case .headless(let timeout, _, let body) = action {
+                #expect(timeout == 8)
+                let output = await body()
+                #expect(output == CLIOutput(stdout: ["{}"]))
+            } else {
+                Issue.record("not a headless action")
+            }
+            finished.set()
+        }
+        var waited = 0
+        while !finished.isSet, waited < 90 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        let answered = finished.isSet
+        // Let a reader that waits for the end of input finish, so a build
+        // that still has the bug fails here instead of hanging the run.
+        close(ends[1])
+        var more = 0
+        while !finished.isSet, more < 30 {
+            try await Task.sleep(for: .milliseconds(100))
+            more += 1
+        }
+        dup2(saved, 0)
+        close(saved)
+        close(ends[0])
+        #expect(answered, "the hook was still waiting for its input after \(Double(waited) / 10) s")
+        let log = (try? String(contentsOf: HookDecisionLog.url(beside: settingsURL), encoding: .utf8)) ?? ""
+        #expect(log.contains("claude-code silent the agent did not finish sending the hook's input"), "\(log)")
+    }
+
+    @Test func aHookThatTakesLongerThanItsLimitSaysSoAndIsStillWaitedFor() async throws {
+        let late = Finished()
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2, late: { late.set() }) {
+            try? await Task.sleep(for: .seconds(2))
+            return CLIOutput(stdout: ["late"])
+        }
+        #expect(late.isSet, "a run past its limit is logged")
+        #expect(output == CLIOutput(stdout: ["late"]), "and not abandoned: a broadcast may still be sending")
+        let notLate = Finished()
+        let quick = await VitruvianSpeakerCommandLine.boundedRun(within: 1, late: { notLate.set() }) { CLIOutput(stdout: ["{}"]) }
+        #expect(quick == CLIOutput(stdout: ["{}"]))
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(!notLate.isSet, "a quick run logs nothing")
     }
 }

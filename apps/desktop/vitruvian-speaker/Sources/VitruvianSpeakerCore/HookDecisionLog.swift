@@ -77,10 +77,25 @@ public struct HookDecisionLog: Sendable {
     /// always one record.
     public static func line(agent: CodingAgent, decision: HookDecision, date: Date = Date()) -> String {
         let time = ISO8601DateFormatter().string(from: date)
+        /// One clean line: every control character (newlines, tabs, the
+        /// escape that starts a colour code, a bell) a space, colour codes
+        /// gone, runs of spaces one.
         func flat(_ s: String) -> String {
-            s.components(separatedBy: .newlines).joined(separator: " ")
-                .replacingOccurrences(of: "\t", with: " ")
-                .trimmingCharacters(in: .whitespaces)
+            let plain = s.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+            var out = ""
+            var lastWasSpace = false
+            for scalar in plain.unicodeScalars {
+                let isControl = scalar.value < 0x20 || scalar.value == 0x7F || (0x80...0x9F).contains(scalar.value)
+                    || scalar.value == 0x2028 || scalar.value == 0x2029
+                let isSpace = isControl || scalar == " "
+                if isSpace {
+                    if !lastWasSpace { out.unicodeScalars.append(" ") }
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+                lastWasSpace = isSpace
+            }
+            return out.trimmingCharacters(in: .whitespaces)
         }
         var out = "\(time) \(agent.logName) \(decision.outcome.rawValue) \(flat(decision.reason))"
         let snippet = flat(decision.text)

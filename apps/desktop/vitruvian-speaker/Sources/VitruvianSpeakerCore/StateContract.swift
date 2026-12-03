@@ -471,6 +471,9 @@ public enum VitruvianSpeakerStateContract {
             if config.announces(agent), let warning = status.speaksTwiceWarning {
                 agentWarnings.append(warning)
             }
+            if config.announces(agent), let warning = status.disabledWarning {
+                agentWarnings.append(warning)
+            }
             hooksDict[agentSnakeKey(agent)] = [
                 "agent": agentDashName(agent),
                 "display_name": agent.displayName,

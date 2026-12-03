@@ -1937,6 +1937,9 @@ public enum Pages {
                 row(nil, UIText.plain(warning), icon: "exclamationmark.triangle.fill")
                 button(Block.agent(.disableRival, st.agent), "Turn it off")
             }
+            if let warning = st.disabledWarning {
+                row(nil, UIText.plain(warning), icon: "exclamationmark.triangle.fill")
+            }
             switch st.hook {
             case .installed:
                 row(nil, title, subtitle: "Installed", icon: "checkmark.circle.fill")
