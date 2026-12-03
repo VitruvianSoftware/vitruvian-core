@@ -474,7 +474,10 @@ import Testing
     @Test func stopsAtTheSizeLimit() throws {
         let pipe = Pipe()
         let writer = pipe.fileHandleForWriting
-        DispatchQueue.global().async {
+        // A thread of its own: the shared dispatch pool can be full of other
+        // tests' blocked waits, and a writer that never gets to run leaves the
+        // reader polling an empty pipe until its timeout (what CI saw: 0 bytes).
+        Thread.detachNewThread {
             writer.write(Data(repeating: 0x61, count: 200_000))
             try? writer.close()
         }
