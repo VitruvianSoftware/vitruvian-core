@@ -231,6 +231,68 @@ fn messages_name_the_replacement() {
 }
 
 #[test]
+fn global_npm_installs_point_at_devtool() {
+    // A global install is a CLI for this machine, not a repo dependency, so the
+    // lockfile target is the wrong advice. It stays a refusal, naming
+    // //tools/devtool instead of //tools/pnpm:lock.
+    let t = setup();
+    for command in [
+        "npm install -g @openai/codex",
+        "npm i -g @openai/codex",
+        "npm install --global @openai/codex",
+        "npm -g install @openai/codex",
+        "npm uninstall -g @openai/codex",
+        "npm update -g @openai/codex",
+        "pnpm add -g @openai/codex",
+    ] {
+        let d = t.fx.run(command);
+        assert_eq!(d.decision, "deny", "{}", command);
+        assert!(
+            d.message
+                .contains("bazel run //tools/devtool -- install <name>"),
+            "{}: {}",
+            command,
+            d.message
+        );
+        assert!(
+            !d.message.contains("//tools/pnpm:lock"),
+            "{}: {}",
+            command,
+            d.message
+        );
+    }
+}
+
+#[test]
+fn local_npm_installs_still_point_at_pnpm_lock() {
+    let t = setup();
+    for command in [
+        "npm install",
+        "npm install left-pad",
+        "npm i left-pad",
+        "npm uninstall left-pad",
+        "pnpm add zod",
+        // a -g after `--` is an argument for the package, not npm's flag
+        "npm install -- -g",
+    ] {
+        let d = t.fx.run(command);
+        assert_eq!(d.decision, "deny", "{}", command);
+        assert!(
+            d.message.contains("bazel run //tools/pnpm:lock"),
+            "{}: {}",
+            command,
+            d.message
+        );
+        assert!(
+            !d.message.contains("//tools/devtool"),
+            "{}: {}",
+            command,
+            d.message
+        );
+    }
+}
+
+#[test]
 fn cargo_lock_changes_point_at_crates_lock() {
     // //tools/crates:lock exists (#4016): a lock change must not send the
     // agent to James for a target that is already there (#4027).
