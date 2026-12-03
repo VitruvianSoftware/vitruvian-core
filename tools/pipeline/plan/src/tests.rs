@@ -1100,14 +1100,22 @@ fn a_manifest_feeds_every_hub_whose_workspace_reaches_it_by_path() {
             "apps/wand/Cargo.toml",
             // A manifest MODULE.bazel reads that mentions the hub is not
             // a file through which another repository depends on it.
-            "[package]\ndescription = \"built as @wc//:wand\"\n[dependencies]\nshared = { path = \"../../packages/shared\" }\nserde = \"1.0\"\n",
+            "[package]\ndescription = \"built as @wc//:wand\"\n[workspace]\nmembers = [\"core\", \"../../packages/ext\"]\n[dependencies]\nshared = { path = \"../../packages/shared\" }\nserde = \"1.0\"\n",
         ),
         ("apps/wand/core/Cargo.toml", "[package]\nname = \"core\"\n"),
         (
             "packages/shared/Cargo.toml",
-            "[dependencies]\nbase = { path = '../base' }  # on through it\n",
+            // A path that climbs above the repository leads nowhere: not
+            // to packages/lone.
+            "[dependencies]\nbase = { path = '../base' }  # on through it\nescape = { path = \"../../../packages/lone\" }\n",
         ),
-        ("packages/base/Cargo.toml", "[package]\nname = \"base\"\n"),
+        (
+            "packages/base/Cargo.toml",
+            "[package]\nname = \"base\"\n[dependencies]\nspaced = { path = \"../with space\" }\n",
+        ),
+        ("packages/with space/Cargo.toml", "[package]\nname = \"spaced\"\n"),
+        // A workspace member outside the workspace's directory.
+        ("packages/ext/Cargo.toml", "[package]\nname = \"ext\"\n"),
         ("packages/lone/Cargo.toml", "[package]\nname = \"lone\"\n"),
         // A sibling whose name only starts like Wand's workspace.
         ("apps/wand2/Cargo.toml", "[package]\nname = \"wand2\"\n"),
@@ -1118,7 +1126,12 @@ fn a_manifest_feeds_every_hub_whose_workspace_reaches_it_by_path() {
         "apps/wand/core/BUILD",
         "apps/wand/ui/BUILD",
     ]);
-    for f in ["packages/shared/Cargo.toml", "packages/base/Cargo.toml"] {
+    for f in [
+        "packages/shared/Cargo.toml",
+        "packages/base/Cargo.toml",
+        "packages/with space/Cargo.toml",
+        "packages/ext/Cargo.toml",
+    ] {
         let mut want = wand_and_root.clone();
         want.push(f.to_string());
         want.sort();
@@ -1146,37 +1159,89 @@ fn what_module_bazel_does_not_say_in_plain_strings_plans_everything() {
             "use_repo(\n    go_deps,\n    \"org_golang_x_net\",\n    \"com_github_spf13_cobra\",\n)",
             "use_repo(go_deps, *GO_REPOS)",
             "go.mod",
-            "the use_repo of go_deps in MODULE.bazel is not plain strings",
+            "the use_repo of go_deps in MODULE.bazel is not one string",
         ),
         (
             "cargo_lock = \"//apps/wand:Cargo.lock\",",
             "cargo_lock = WAND_LOCK,",
             "apps/wand/Cargo.lock",
-            "the cargo_lock of a crate.from_cargo in MODULE.bazel is not plain strings",
+            "the cargo_lock of a crate.from_cargo in MODULE.bazel is not one string",
         ),
         (
             "pnpm_lock = \"//apps/web:pnpm-lock.yaml\",",
             "pnpm_lock = \"//apps/web:\" + \"pnpm-lock.yaml\",",
             "apps/web/pnpm-lock.yaml",
-            "the pnpm_lock of a npm.npm_translate_lock in MODULE.bazel is not plain strings",
+            "MODULE.bazel builds strings in a statement that spells out \"//apps/web:\"",
         ),
         (
             "maven.install(\n    artifacts",
             "maven.install(\n    name = MAVEN,\n    artifacts",
             "maven_install.json",
-            "the name of a maven.install in MODULE.bazel is not plain strings",
+            "the name of a maven.install in MODULE.bazel is not one string",
         ),
         (
             "go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")",
             "go_deps = use_extension(GAZELLE, \"go_deps\")",
             "go.sum",
-            "the use_extension for go_deps in MODULE.bazel is not plain strings",
+            "the use_extension for go_deps in MODULE.bazel is not one string",
         ),
         (
             "module(name = \"vitruvian_core\")",
             "module(name = \"vitruvian_core\")\ninclude(\"//tools:deps.MODULE.bazel\")",
             "go.mod",
             "MODULE.bazel includes \"//tools:deps.MODULE.bazel\", whose extension tags are not read",
+        ),
+        // The manifest that places a hub's workspace, named by a variable.
+        (
+            "cargo_toml = \"//apps/wand:Cargo.toml\",",
+            "cargo_toml = WAND_TOML,",
+            "apps/wand/Cargo.lock",
+            "the cargo_toml of a crate.from_cargo in MODULE.bazel is not one string",
+        ),
+        // Plain, but not one string.
+        (
+            "cargo_lock = \"//apps/wand:Cargo.lock\",",
+            "cargo_lock = [\"//apps/wand:Cargo.lock\"],",
+            "apps/wand/Cargo.lock",
+            "the cargo_lock of a crate.from_cargo in MODULE.bazel is not one string",
+        ),
+        (
+            "use_repo(npm, \"web_npm\")",
+            "use_repo(npm, [\"web_npm\"])",
+            "apps/web/pnpm-lock.yaml",
+            "the use_repo of npm in MODULE.bazel is not one string",
+        ),
+        // Outside the tags that read a lockfile, and with no lockfile
+        // changed: a label built from pieces could name any file.
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\nregister_toolchains(\"//tools:\" + TC)",
+            "apps/quiet/main.go",
+            "MODULE.bazel builds strings in a statement that spells out \"//tools:\"",
+        ),
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\nsingle_version_override(\n    module_name = \"x\",\n    patches = [\"@@//patches:{}.patch\".format(V)],\n)",
+            "apps/quiet/main.go",
+            "spells out \"@@//patches:{}.patch\"",
+        ),
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\n_P = \"@vitruvian_core//patches:\"\nsingle_version_override(module_name = \"x\", patches = [_P + \"x.patch\"])",
+            "apps/quiet/main.go",
+            "MODULE.bazel builds strings from _P, which spells out a label",
+        ),
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\nsingle_version_override(module_name = \"x\", patches = [\"//patches:%s.patch\" % V])",
+            "apps/quiet/main.go",
+            "spells out \"//patches:%s.patch\"",
+        ),
+        (
+            "go_deps.from_file(go_work = \"//:go.work\")",
+            "go_deps.from_file(go_work = \"//:go.work\")\nsingle_version_override(module_name = \"x\", patches = [\"\".join([\"//patches:\", V])])",
+            "apps/quiet/main.go",
+            "spells out \"//patches:\"",
         ),
     ];
     for (from, to, lock, why) in cases {
@@ -1189,6 +1254,28 @@ fn what_module_bazel_does_not_say_in_plain_strings_plans_everything() {
             Widening::Full(got) => assert!(got.contains(why), "{lock}: {got}"),
             w => panic!("{lock}: {w:?}"),
         }
+    }
+}
+
+#[test]
+fn what_module_bazel_spells_out_is_read_wherever_it_sits() {
+    // A label in a constant a tag uses is read like one in the tag, and
+    // strings built with no label in sight (a URL from a version) are fine.
+    let module = HUBS_MODULE.to_string()
+        + "_V = \"1.2\"\n_PATCH = \"//patches:x.patch\"\n_SDK = {\"darwin\": (\"@//tools:sdk\", 3)}\nsingle_version_override(\n    module_name = \"x\",\n    version = _V,\n    patches = [_PATCH],  # a comment\n)\nhttp_archive(\n    name = \"pg\",\n    strip_prefix = \"pg-\" + _V,\n    url = \"https://e.com/{v}/pg-{v}.tgz\".format(v = _V),\n)\nllvm.sysroot(path = _SDK)\n";
+    let mut t = hubs_tree(&[("patches/BUILD", ""), ("tools/BUILD", "")]);
+    t.retain(|(p, _)| p != "MODULE.bazel");
+    t.push(("MODULE.bazel".to_string(), module));
+    let trees = vec![t];
+    assert_eq!(
+        widening_for(&v(&["apps/quiet/main.go"]), &trees),
+        Widening::None
+    );
+    for f in ["patches/x.patch", "tools/sdk"] {
+        assert_eq!(
+            widening_for(&v(&[f]), &trees),
+            Widening::Full(format!("{f}, which MODULE.bazel reads, changed since then")),
+        );
     }
 }
 

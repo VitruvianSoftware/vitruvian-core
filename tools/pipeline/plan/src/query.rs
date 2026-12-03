@@ -628,6 +628,9 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
     }
     for tree in trees {
         let g = LoadGraph::new(tree);
+        if let Some(why) = module_unreadable(&g.module, &g.module_name) {
+            return Widening::Full(why);
+        }
         if let Some(f) = between
             .iter()
             .find(|f| !locks.contains(f) && g.module_reads.contains(f.as_str()))
@@ -845,16 +848,10 @@ fn lock_repos(
     // everything instead.
     let unreadable = |what: &str| {
         Err(format!(
-            "{what} in MODULE.bazel is not plain strings, so who uses it cannot be told"
+            "{what} in MODULE.bazel is not one string, so who uses it cannot be told"
         ))
     };
     let calls = module_calls(module);
-    if let Some(c) = calls.iter().find(|c| c.callee == "include") {
-        return Err(format!(
-            "MODULE.bazel includes {}, whose extension tags are not read",
-            c.args.first().map(|(_, v)| v.trim()).unwrap_or("a file")
-        ));
-    }
     let mut ext: BTreeMap<&str, String> = BTreeMap::new();
     for c in calls.iter().filter(|c| c.callee == "use_extension") {
         let Some(var) = c.target.as_deref() else {
@@ -1065,7 +1062,10 @@ fn cargo_manifest_hubs(
 /// `rel` taken from directory `dir`, as a repository path, or None when it
 /// is not a relative path inside the repository.
 fn join_relative(dir: &str, rel: &str) -> Option<String> {
-    if rel.is_empty() || rel.starts_with('/') || rel.contains("://") || rel.contains(['\n', ' ']) {
+    // Any other string is joined too: one that is no path names no
+    // directory holding a manifest, and taking a path in that does is only
+    // ever more to plan.
+    if rel.is_empty() || rel.starts_with('/') {
         return None;
     }
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
@@ -1143,6 +1143,112 @@ fn string_value(raw: &str) -> Option<String> {
         return None;
     }
     string_literals(raw).into_iter().next()
+}
+
+/// Why the files MODULE.bazel reads cannot all be told, if they cannot.
+/// They are the main-repository labels its strings spell out
+/// (LoadGraph::new), wherever the string sits: a tag, a list, a constant a
+/// tag uses. What that misses is a file named in another file it
+/// `include()`s, or a label it builds from pieces: a statement that builds
+/// strings (`+`, `%`, `.format`, `.join`) beside a main-repository label, or
+/// from a name that holds one. Building strings with no label in sight (a
+/// URL from a version) is fine.
+fn module_unreadable(module: &str, module_name: &str) -> Option<String> {
+    if let Some(c) = module_calls(module).iter().find(|c| c.callee == "include") {
+        return Some(format!(
+            "MODULE.bazel includes {}, whose extension tags are not read",
+            c.args.first().map(|(_, v)| v.trim()).unwrap_or("a file")
+        ));
+    }
+    let main_label = |l: &str| {
+        l.find("//").is_some_and(|k| {
+            let repo = &l[..k];
+            repo.is_empty() || {
+                let name = repo.trim_start_matches('@');
+                repo.starts_with('@') && (name.is_empty() || name == module_name)
+            }
+        })
+    };
+    let statements = module_statements(module);
+    // Names bound to something that spells out a label.
+    let holds_label: BTreeSet<&str> = statements
+        .iter()
+        .filter_map(|(text, code)| {
+            let (name, rest) = code.split_once('=')?;
+            let name = name.trim();
+            let ok = !rest.starts_with('=')
+                && !name.is_empty()
+                && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+            (ok && string_literals(text).iter().any(|l| main_label(l))).then_some(name)
+        })
+        .collect();
+    for (text, code) in &statements {
+        let builds =
+            code.contains(['+', '%']) || code.contains(".format(") || code.contains(".join(");
+        if !builds {
+            continue;
+        }
+        if let Some(l) = string_literals(text).into_iter().find(|l| main_label(l)) {
+            return Some(format!(
+                "MODULE.bazel builds strings in a statement that spells out \"{l}\", so the files it reads cannot be told"
+            ));
+        }
+        let words = code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        if let Some(n) = words.into_iter().find(|w| holds_label.contains(w)) {
+            return Some(format!(
+                "MODULE.bazel builds strings from {n}, which spells out a label, so the files it reads cannot be told"
+            ));
+        }
+    }
+    None
+}
+
+/// MODULE.bazel's top-level statements, each as its text and its code: the
+/// text with every string emptied and comments left out.
+fn module_statements(src: &str) -> Vec<(String, String)> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let (mut text, mut code) = (String::new(), String::new());
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'"' || c == b'\'' {
+            let end = string_end(b, i);
+            text.push_str(&src[i..end]);
+            code.push_str("\"\"");
+            i = end;
+            continue;
+        }
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'\n' if depth == 0 => {
+                if !code.trim().is_empty() {
+                    out.push((std::mem::take(&mut text), std::mem::take(&mut code)));
+                }
+                text.clear();
+                code.clear();
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        let n = src[i..].chars().next().map_or(1, char::len_utf8);
+        text.push_str(&src[i..i + n]);
+        code.push_str(&src[i..i + n]);
+        i += n;
+    }
+    if !code.trim().is_empty() {
+        out.push((text, code));
+    }
+    out
 }
 
 /// Past the end of the string literal that opens at `i` (or of its line, or
