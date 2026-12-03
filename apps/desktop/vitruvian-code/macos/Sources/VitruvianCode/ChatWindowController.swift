@@ -152,7 +152,10 @@ final class QuickPromptWindowController: NSObject, NSWindowDelegate {
             self?.handleNSEvent(event)
             return event
         }
-        requestAccessibilityIfNeeded()
+        // Only the fallback key watcher needs Accessibility; a registered hotkey does not.
+        if VitruvianCodeHotkeyAccess.shouldAskForAccessibility(hotkeyRegistered: hotkeyRef != nil) {
+            requestAccessibilityIfNeeded()
+        }
     }
 
     /// Update the hotkey binding at runtime (called from Settings).
@@ -165,6 +168,9 @@ final class QuickPromptWindowController: NSObject, NSWindowDelegate {
         if hotkeyRef == nil && globalKeyMonitor == nil {
             globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 self?.handleNSEvent(event)
+            }
+            if VitruvianCodeHotkeyAccess.shouldAskForAccessibility(hotkeyRegistered: false) {
+                requestAccessibilityIfNeeded()
             }
         } else if hotkeyRef != nil, let monitor = globalKeyMonitor {
             NSEvent.removeMonitor(monitor)

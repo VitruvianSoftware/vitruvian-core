@@ -1492,6 +1492,21 @@ extension VitruvianCodeEngine {
         return Date(timeIntervalSince1970: millis / 1000)
     }
 
+    /// The token counts a compaction row shows, worded as the live row's are
+    /// (`claude-helper` `extractCompactionSummary`): "65549 -> 32121 tokens".
+    public nonisolated static func claudeCompactionSummary(_ metadata: [String: Any]?) -> String? {
+        guard let metadata else { return nil }
+        func count(_ key: String) -> Int? {
+            guard let value = (metadata[key] as? NSNumber)?.doubleValue, value.isFinite, value > 0 else { return nil }
+            return Int(value.rounded())
+        }
+        switch (count("preTokens"), count("postTokens")) {
+        case let (pre?, post?): return "\(pre) -> \(post) tokens"
+        case let (pre?, nil): return "\(pre) tokens compacted"
+        default: return nil
+        }
+    }
+
     public nonisolated static func parseClaudeTranscript(_ content: String) -> [VitruvianCodeChatMessage]? {
         var messages: [VitruvianCodeChatMessage] = []
         // Where each tool call's step is, so its result can be put on it.
@@ -1505,6 +1520,26 @@ extension VitruvianCodeEngine {
 
             // A subagent's turns (`isSidechain`) are not the main chat's.
             if (json["isSidechain"] as? Bool) == true { continue }
+
+            // Where /compact (or auto-compaction) cut the context: the same
+            // "Context compacted" row the live chat shows, so a reopened chat
+            // still says where the agent stopped seeing what came before.
+            if type == "system", (json["subtype"] as? String) == "compact_boundary" {
+                let id = (json["uuid"] as? String) ?? "compaction-\(messages.count + 1)"
+                let metadata = json["compactMetadata"] as? [String: Any]
+                let compaction = AgentLiveState.Compaction(
+                    id: id, status: "completed", summary: claudeCompactionSummary(metadata))
+                var row = VitruvianCodeChatMessage(role: .agent, text: "", compaction: compaction,
+                                                   createdAt: recordTime(json["timestamp"]))
+                // The context is now what compaction left, not what the reply
+                // before it reported, or a reopened chat reads as nearly full.
+                if let post = (metadata?["postTokens"] as? NSNumber)?.intValue, post > 0 {
+                    row.contextUsage = VitruvianCodeContextUsage(inputTokens: post, cachedTokens: 0,
+                                                                 outputTokens: 0, contextWindow: 0)
+                }
+                messages.append(row)
+                continue
+            }
 
             if type == "user" {
                 // A record Claude Code adds itself, such as the "[Image: source: …]"
@@ -1577,7 +1612,8 @@ extension VitruvianCodeEngine {
                 let trimmedText = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
                 let thinkingText = thinkingParts.isEmpty ? nil : thinkingParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmedText.isEmpty || !steps.isEmpty || thinkingText != nil {
-                    if let last = messages.last, last.role == .agent, last.approvalRequest == nil {
+                    if let last = messages.last, last.role == .agent, last.approvalRequest == nil,
+                       last.compaction == nil {
                         var merged = last
                         let existingSteps = merged.toolSteps ?? []
                         if !steps.isEmpty {
