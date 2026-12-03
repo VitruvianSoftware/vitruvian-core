@@ -337,7 +337,12 @@ pub fn package_release_with_metadata(
         run(
             r,
             &Cmd::new("/usr/bin/plutil")
-                .args(["-replace", "VitruvianAtriumReleaseCommit", "-string", commit])
+                .args([
+                    "-replace",
+                    "VitruvianAtriumReleaseCommit",
+                    "-string",
+                    commit,
+                ])
                 .path(&info_plist),
         )?;
     }
@@ -345,7 +350,12 @@ pub fn package_release_with_metadata(
         run(
             r,
             &Cmd::new("/usr/bin/plutil")
-                .args(["-replace", "VitruvianAtriumReleaseChannel", "-string", channel])
+                .args([
+                    "-replace",
+                    "VitruvianAtriumReleaseChannel",
+                    "-string",
+                    channel,
+                ])
                 .path(&info_plist),
         )?;
     }
@@ -811,7 +821,9 @@ mod tests {
             .calls
             .iter()
             .position(|c| {
-                c.starts_with("/usr/bin/plutil -replace VitruvianAtriumReleaseChannel -string beta ")
+                c.starts_with(
+                    "/usr/bin/plutil -replace VitruvianAtriumReleaseChannel -string beta ",
+                )
             })
             .expect("channel plutil call");
         let sign_idx = r
@@ -823,8 +835,14 @@ mod tests {
 
         let s_default = scene("package_release_no_metadata");
         let mut r_default = mac(None, None);
-        package_release(&mut r_default, &mut LoggedTools, &s_default.pkg, &s_default.archive, &s_default.tmp)
-            .unwrap();
+        package_release(
+            &mut r_default,
+            &mut LoggedTools,
+            &s_default.pkg,
+            &s_default.archive,
+            &s_default.tmp,
+        )
+        .unwrap();
         assert_eq!(r_default.count("/usr/bin/plutil"), 0);
     }
 }
