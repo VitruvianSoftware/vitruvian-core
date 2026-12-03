@@ -278,20 +278,53 @@ fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
     // `set -e` in the original: a red build ends the run with its status and the
     // tests are never started; a red test run is the run's status.
     for verb in ["build", "test"] {
-        let rc = status(
-            0,
-            Command::new("bazel")
-                .arg(verb)
-                .arg(os(&remote_config))
-                .arg(os(&remote_header))
-                .arg("//..."),
-            false,
-        );
+        let mut cmd = Command::new("bazel");
+        cmd.arg(verb)
+            .arg(os(&remote_config))
+            .arg(os(&remote_header));
+        if verb == "test" {
+            cmd.arg(SKIP_GO_MODULE_CACHE);
+        }
+        let rc = status(0, cmd.arg("//..."), false);
         if rc != 0 {
             std::process::exit(rc);
         }
     }
     std::process::exit(0);
+}
+
+/// Leaves out the tests tagged `go-module-cache` (every pulumi_go_test): they
+/// run `go test` themselves and download Go modules outside Bazel. Each one
+/// runs in its own presubmit unit instead (pipeline_unit's go_module_cache),
+/// which restores the warm module cache and turns the proxy off, and which
+/// the presubmit plan starts only when that test is affected. Run here they
+/// would hit proxy.golang.org on every affected run. The generator refuses a
+/// pulumi_go_test without such a unit, so skipping them here drops nothing.
+/// Defined in .bazelrc (`test:skip-go-module-cache`), test command only.
+pub const SKIP_GO_MODULE_CACHE: &str = "--config=skip-go-module-cache";
+
+/// Whether `targets` hold at least one test tagged go-module-cache. Asked
+/// only after `bazel test` found no test to run (exit 4), so a yes means the
+/// skip left nothing else. Any query error is a no: the caller then keeps
+/// its old answer for exit 4.
+fn affected_tests_are_all_go_module_cache(targets: &[Vec<u8>]) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    let set = targets
+        .iter()
+        .map(|t| String::from_utf8_lossy(t).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let expr = format!("attr(tags, \"go-module-cache\", tests(set({set})))");
+    let r = capture(
+        0,
+        Command::new("bazel")
+            .arg("query")
+            .arg("--output=label")
+            .arg(expr),
+    );
+    r.ok() && r.stdout.iter().any(|b| !b.is_ascii_whitespace())
 }
 
 pub fn run(args: &[Vec<u8>]) -> i32 {
@@ -739,6 +772,7 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
     cmd.arg("test")
         .arg(os(&remote_config))
         .arg(os(&remote_header))
+        .arg(SKIP_GO_MODULE_CACHE)
         .arg("--skip_incompatible_explicit_targets");
     for a in &test_args {
         cmd.arg(os(a));
@@ -747,6 +781,15 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
         cmd.arg(os(t));
     }
     let rc = status(0, &mut cmd, false);
+
+    // Exit 4 is "built, but no test to run". When the affected tests are all
+    // go-module-cache ones (a change to a Pulumi project alone), that is the
+    // skip above doing its job: their presubmit units run them. Not a reason
+    // to sweep //..., and not a failure.
+    if rc == 4 && affected_tests_are_all_go_module_cache(&final_targets) {
+        out(b"::notice::affected-targets: the only affected tests are tagged go-module-cache; each runs in its own presubmit unit with the warm Go module cache, so there is nothing to test here\n");
+        return 0;
+    }
 
     if rc == 4 && plan_source == b"rdeps-map" {
         run_full_sweep(

@@ -141,7 +141,8 @@ impl Case {
 
         // Fake bazel: `run` prints $FAKE_PLAN (and $FAKE_PLAN_STDERR on stderr);
         // `build` exits $FAKE_BUILD_RC; `test` of //... exits $FAKE_SWEEP_RC and
-        // any other test exits $FAKE_TEST_RC. Every call is appended to $CALLS.
+        // any other test exits $FAKE_TEST_RC; `query` prints $FAKE_QUERY_OUT and
+        // exits $FAKE_QUERY_RC. Every call is appended to $CALLS.
         let bin = work.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(work.join("tmp")).unwrap();
@@ -153,6 +154,7 @@ case "$1" in
   run) [ -n "${FAKE_PLAN_STDERR:-}" ] && echo "${FAKE_PLAN_STDERR}" >&2; printf '%s' "${FAKE_PLAN:-}" ;;
   build) exit "${FAKE_BUILD_RC:-0}" ;;
   test) case "$*" in *'//...'*) exit "${FAKE_SWEEP_RC:-0}" ;; *) exit "${FAKE_TEST_RC:-0}" ;; esac ;;
+  query) printf '%s' "${FAKE_QUERY_OUT:-}"; exit "${FAKE_QUERY_RC:-0}" ;;
 esac
 exit 0
 "#,
@@ -353,6 +355,98 @@ fn affected_tests_skip_named_targets_this_runner_cannot_build() {
         let r = c.run(plan, &extra, &[]);
         let t = r.lines_starting("test ").join("\n");
         assert!(t.contains(" --skip_incompatible_explicit_targets "), "{t}");
+    }
+}
+
+/// Every test run, affected or a full sweep, leaves the go-module-cache tests
+/// to their presubmit units; a build does not take the test-only config.
+#[test]
+fn every_test_run_skips_the_go_module_cache_tests() {
+    for (plan, env) in [(MAP_PLAN, true), (LIVE_PLAN, false)] {
+        let c = Case::new();
+        let map = c.work.join("map.json");
+        let extra: Vec<(&str, &str)> = if env {
+            vec![("RDEPS_MAP", map.to_str().unwrap())]
+        } else {
+            vec![]
+        };
+        let r = c.run(plan, &extra, &[]);
+        let t = r.lines_starting("test ");
+        assert!(!t.is_empty(), "{}", r.calls);
+        for l in &t {
+            assert!(l.contains(" --config=skip-go-module-cache "), "{l}");
+        }
+    }
+    let c = Case::new();
+    let r = c.run(r#"{"plan_source":"live-query","targets":[]}"#, &[], &[]);
+    assert!(swept(&r), "{}", r.calls);
+    for l in r.lines_starting("test ") {
+        assert!(l.contains(" --config=skip-go-module-cache "), "{l}");
+    }
+    for l in r.lines_starting("build ") {
+        assert!(!l.contains("skip-go-module-cache"), "{l}");
+    }
+}
+
+/// A change to a Pulumi project alone leaves build-test only go-module-cache
+/// tests, which the skip removes: Bazel exits 4. That ends green with a
+/// notice, on either plan, instead of a full sweep or a red job.
+#[test]
+fn only_go_module_cache_tests_affected_ends_green_without_a_sweep() {
+    for (plan, env) in [(MAP_PLAN, true), (LIVE_PLAN, false)] {
+        let c = Case::new();
+        let map = c.work.join("map.json");
+        let mut extra: Vec<(&str, &str)> =
+            vec![("FAKE_TEST_RC", "4"), ("FAKE_QUERY_OUT", "//apps/a:test\n")];
+        if env {
+            extra.push(("RDEPS_MAP", map.to_str().unwrap()));
+        }
+        let r = c.run(plan, &extra, &[]);
+        assert_eq!(r.rc, 0, "{}\n{}", r.out, r.calls);
+        assert!(!swept(&r), "swept: {}", r.calls);
+        assert!(
+            r.out
+                .contains("the only affected tests are tagged go-module-cache"),
+            "{}",
+            r.out
+        );
+        let q = r.lines_starting("query ").join("\n");
+        assert!(
+            q.contains("attr(tags, \"go-module-cache\", tests(set("),
+            "{q}"
+        );
+    }
+}
+
+/// Exit 4 with no go-module-cache test among the targets (or a query that
+/// fails) keeps the old answer: a map plan sweeps //..., a live plan fails.
+#[test]
+fn exit_4_without_go_module_cache_tests_keeps_the_old_answer() {
+    for (out, rc) in [("", "0"), ("//apps/a:test\n", "7")] {
+        let c = Case::new();
+        let map = c.work.join("map.json");
+        let r = c.run(
+            MAP_PLAN,
+            &[
+                ("RDEPS_MAP", map.to_str().unwrap()),
+                ("FAKE_TEST_RC", "4"),
+                ("FAKE_QUERY_OUT", out),
+                ("FAKE_QUERY_RC", rc),
+            ],
+            &[],
+        );
+        assert!(swept(&r), "{}", r.calls);
+        let c = Case::new();
+        let r = c.run(
+            LIVE_PLAN,
+            &[
+                ("FAKE_TEST_RC", "4"),
+                ("FAKE_QUERY_OUT", out),
+                ("FAKE_QUERY_RC", rc),
+            ],
+            &[],
+        );
+        assert_eq!(r.rc, 4, "{}", r.out);
     }
 }
 

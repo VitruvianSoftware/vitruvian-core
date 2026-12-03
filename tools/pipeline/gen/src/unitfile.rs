@@ -654,6 +654,28 @@ fn unit_from_call(c: &Call, pkg: &str) -> Result<Unit, Msg> {
     Ok(u)
 }
 
+/// A pulumi_go_test runs `go test` itself, downloading Go modules outside
+/// Bazel, so ci.yaml's build-test skips it (tag go-module-cache) and its only
+/// CI run is a presubmit unit in the same package that restores the warm Go
+/// module cache. Without that unit the test would run in CI nowhere.
+pub fn check_go_module_tests_have_a_unit(content: &[u8], units: &[Unit]) -> Result<(), Msg> {
+    if !content.windows(15).any(|w| w == b"pulumi_go_test(") {
+        return Ok(());
+    }
+    let calls = find_calls(content, "pulumi_go_test")?;
+    let Some(first) = calls.first() else {
+        return Ok(());
+    };
+    if units.iter().any(|u| !u.go_module_cache.is_empty()) {
+        return Ok(());
+    }
+    Err(format!(
+        "line {}: pulumi_go_test() needs a pipeline_unit() in the same BUILD file that lists it in test_targets and sets go_module_cache: build-test skips tests tagged go-module-cache, so that unit is the only place CI runs it",
+        first.line
+    )
+    .into_bytes())
+}
+
 /// Go's `Discover`: every BUILD and BUILD.bazel under root, units sorted by
 /// name, every unreadable declaration and every duplicate name reported.
 pub fn discover(root: &str) -> Result<Vec<Unit>, Msg> {
@@ -687,6 +709,9 @@ pub fn discover(root: &str) -> Result<Vec<Unit>, Msg> {
         match parse(&content, &pkg) {
             Err(e) => errs.push(msg(&[rel.as_bytes(), b": ", &e])),
             Ok(parsed) => {
+                if let Err(e) = check_go_module_tests_have_a_unit(&content, &parsed) {
+                    errs.push(msg(&[rel.as_bytes(), b": ", &e]));
+                }
                 for u in parsed {
                     if let Some(first) = declared_in.get(&u.name) {
                         errs.push(
@@ -757,6 +782,33 @@ pipeline_unit(
             (u.runner.as_str(), u.persona.as_str()),
             (DEFAULT_RUNNER, DEFAULT_PERSONA)
         );
+    }
+
+    #[test]
+    fn a_pulumi_go_test_needs_a_unit_with_a_go_module_cache() {
+        let check = |src: &str| {
+            let units = parse(src.as_bytes(), "p").unwrap();
+            check_go_module_tests_have_a_unit(src.as_bytes(), &units)
+                .map_err(|e| String::from_utf8(e).unwrap())
+        };
+        // No pulumi_go_test (a load or a comment naming it is not a call).
+        assert!(
+            check("load(\"//tools/pulumi:defs.bzl\", \"pulumi_go_test\")\n# pulumi_go_test\n")
+                .is_ok()
+        );
+        let bare = "pulumi_go_test(\n    timeout = \"long\",\n    extra_data = [\"x.yaml\"],\n)\n";
+        let e = check(bare).unwrap_err();
+        assert!(
+            e.starts_with("line 1: pulumi_go_test() needs a pipeline_unit()"),
+            "{e}"
+        );
+        let without_cache =
+            format!("{bare}pipeline_unit(name = \"u\", test_targets = [\":test\"])\n");
+        assert!(check(&without_cache).is_err());
+        let with_cache = format!(
+            "{bare}pipeline_unit(name = \"u\", test_targets = [\":test\"], go_module_cache = [\"a/go.sum\"])\n"
+        );
+        assert!(check(&with_cache).is_ok());
     }
 
     #[test]

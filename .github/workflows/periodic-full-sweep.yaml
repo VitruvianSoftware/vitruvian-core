@@ -95,6 +95,41 @@ jobs:
       - name: Build (full //...)
         run: bazel build --config=remote --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" //...
 
+      # //... includes every pulumi_go_test, which runs `go test` itself and
+      # downloads Go modules outside Bazel. Restore the module cache
+      # go-cache.yaml's warm-go-test-infra job saves on main (same go.sum set;
+      # go_cache_consistency_test holds them together), without installing Go:
+      # the tests run Bazel's own Go SDK. On an exact hit GOPROXY=off reaches
+      # the tests (pulumi_go_test inherits it), so nothing is downloaded and a
+      # missing module fails loudly; the warm job proves the cache complete
+      # with the proxy off before saving it. On a miss, warn and download.
+      - name: Restore the Go module cache
+        id: go-mod-cache
+        uses: ./.github/actions/setup-go
+        with:
+          mode: restore
+          install: "false"
+          go-version-file: go.mod
+          cache-dependency-path: |
+            infrastructure/pulumi/**/go.sum
+            apps/*/*/infra/**/go.sum
+            packages/pulumi/examples/**/go.sum
+
+      - name: Serve Go modules from the cache only
+        env:
+          CACHE_HIT: ${{ steps.go-mod-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.go-mod-cache.outputs.cache-key }}
+          GOMODCACHE_PATH: ${{ steps.go-mod-cache.outputs.GOMODCACHE }}
+        run: |
+          set -euo pipefail
+          echo "GOMODCACHE=${GOMODCACHE_PATH}" >> "$GITHUB_ENV"
+          if [ "${CACHE_HIT}" = "true" ]; then
+            echo "GOPROXY=off" >> "$GITHUB_ENV"
+            echo "Go module cache hit (${CACHE_KEY}): GOPROXY=off, nothing is downloaded."
+          else
+            echo "::warning title=Go module cache miss::No warm Go module cache for '${CACHE_KEY}'. This run downloads Go modules from the proxy. go-cache.yaml warms it on main, daily and on every go.sum change."
+          fi
+
       - name: Test (full //...)
         run: bazel test --config=remote --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" //...
 

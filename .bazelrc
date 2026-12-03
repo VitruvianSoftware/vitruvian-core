@@ -131,6 +131,15 @@ try-import %workspace%/user.bazelrc
 test --test_tag_filters=-e2e
 test:e2e --test_tag_filters=e2e
 
+# ci.yaml's build-test (//tools/ci:affected_targets) also leaves out the tests
+# tagged "go-module-cache" (every pulumi_go_test). They run `go test`
+# themselves and download Go modules outside Bazel's caches, so each runs in
+# its own presubmit unit, which restores the warm Go module cache and runs
+# with GOPROXY=off (pipeline_unit's go_module_cache). A test_tag_filters value
+# replaces the default above rather than adding to it, hence "-e2e" again.
+# Locally, `bazel test //...` still runs them.
+test:skip-go-module-cache --test_tag_filters=-e2e,-go-module-cache
+
 # Go race detector (`--config=race`).
 #
 # WHY THIS EXISTS. Bazel runs all 72 go_test targets WITHOUT -race. Race
