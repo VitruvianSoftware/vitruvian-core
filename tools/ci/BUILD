@@ -945,6 +945,7 @@ rust_library(
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
     deps = [
+        "//tools/pipeline/plan:pipeline_plan_lib",
         "//tools/shell-compat:shell_compat",
     ],
 )
@@ -2241,6 +2242,7 @@ rust_library(
     crate_root = "src/macos_paths/lib.rs",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
+    deps = ["//tools/pipeline/plan:pipeline_plan_lib"],
 )
 
 rust_binary(

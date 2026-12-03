@@ -707,6 +707,30 @@ fn an_allowlisted_tools_directory_is_not_global_impact() {
     }
 }
 
+#[test]
+fn a_tools_path_the_planner_scopes_is_left_to_the_planner() {
+    // The planner's inert tools and its scoped Kotlin toolchain are not
+    // global: the planner decides what they reach. (This gate used to keep
+    // its own, shorter copy of the inert list and swept //... for these.)
+    for path in [
+        "tools/agent-app/src/main.rs",
+        "tools/watch-pr/src/main.rs",
+        "tools/toolchains/kotlin/BUILD",
+    ] {
+        let c = Case::new();
+        let before = c.head();
+        c.commit(path, "g");
+        let r = c.run(LIVE_PLAN, &[("BEFORE_REV", &before)], &[]);
+        assert!(
+            !r.out
+                .contains("full //... sweep (global-impact file changed"),
+            "{path}: {}",
+            r.out
+        );
+        assert!(r.called("pipeline:plan"), "{path}: {}", r.calls);
+    }
+}
+
 // --- a red sweep stays red --------------------------------------------------
 
 #[test]
@@ -925,17 +949,33 @@ fn a_grep_count_that_is_not_a_number_is_never_docs_only() {
 }
 
 #[test]
-fn a_grep_that_cannot_classify_global_impact_means_a_sweep() {
-    let c = Case::new();
-    // The docs-only count works; the global-impact patterns hit an error.
-    fake_grep(
-        &c,
-        "#!/bin/sh\ncase \" $* \" in *\" -c \"*) exec /usr/bin/grep \"$@\" ;; esac\nexit 2\n",
-    );
-    let r = c.run(LIVE_PLAN, &[], &[]);
-    assert!(swept(&r), "{}{}", r.out, r.calls);
-    assert!(r.out.contains("global-impact file changed"), "{}", r.out);
-    assert!(!r.called("pipeline:plan"), "{}", r.calls);
+fn global_impact_is_decided_without_grep() {
+    // It used to be two grep calls, so a grep that failed had to mean a
+    // sweep. It is the presubmit planner's own rule now, run in-process, so a
+    // broken grep changes nothing: a root build file still sweeps, and an
+    // inert tool still goes to the planner.
+    for (path, global) in [
+        ("MODULE.bazel", true),
+        ("tools/agent-app/src/main.rs", false),
+    ] {
+        let c = Case::new();
+        // The docs-only count works; every other grep fails.
+        fake_grep(
+            &c,
+            "#!/bin/sh\ncase \" $* \" in *\" -c \"*) exec /usr/bin/grep \"$@\" ;; esac\nexit 2\n",
+        );
+        let before = c.head();
+        c.commit(path, "g");
+        let r = c.run(LIVE_PLAN, &[("BEFORE_REV", &before)], &[]);
+        assert_eq!(
+            r.out
+                .contains("full //... sweep (global-impact file changed"),
+            global,
+            "{path}: {}",
+            r.out
+        );
+        assert_eq!(r.called("pipeline:plan"), !global, "{path}: {}", r.calls);
+    }
 }
 
 // --- a git that cannot diff ---------------------------------------------------

@@ -58,51 +58,6 @@ fn grep_failed() -> bool {
     GREP_FAILED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-fn grep_ere(text: &[u8], pattern: &[u8]) -> bool {
-    if pattern.is_empty() || text.is_empty() {
-        return false;
-    }
-    let mut cmd = Command::new("grep");
-    cmd.arg("-E").arg(os(pattern));
-    let code = shell_compat::status_with_input(0, &mut cmd, text, true);
-    note_grep_status(code);
-    code == 0
-}
-
-fn grep_ere_invert(text: &[u8], pattern: &[u8]) -> Vec<u8> {
-    if pattern.is_empty() {
-        return text.to_vec();
-    }
-    let mut cmd = Command::new("grep");
-    cmd.arg("-Ev")
-        .arg(os(pattern))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    match cmd.spawn() {
-        Ok(mut child) => {
-            if let Some(mut stdin) = child.stdin.take() {
-                use std::io::Write;
-                let _ = stdin.write_all(text);
-            }
-            match child.wait_with_output() {
-                Ok(o) => {
-                    note_grep_status(o.status.code().unwrap_or(2));
-                    subst(o.stdout)
-                }
-                Err(_) => {
-                    note_grep_status(2);
-                    Vec::new()
-                }
-            }
-        }
-        Err(_) => {
-            note_grep_status(2);
-            Vec::new()
-        }
-    }
-}
-
 fn grep_evc(text: &[u8], pattern: &[u8]) -> Vec<u8> {
     if pattern.is_empty() {
         return text.to_vec();
@@ -207,35 +162,26 @@ fn jq_lines(json: &[u8], filter: &str) -> Vec<Vec<u8>> {
     shell_compat::lines(&raw)
 }
 
-fn is_global_impact(changed_files: &[u8]) -> bool {
-    if changed_files.is_empty() {
-        return false;
-    }
-    GREP_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
-    let r = is_global_impact_inner(changed_files);
-    // A grep that could not answer is not an answer of "no": sweep everything.
-    r || grep_failed()
+/// Whether the change reaches everything, by the presubmit planner's own
+/// rule (`plan::check_global_impact`): root build files, and any `tools/` path
+/// that is neither one of the planner's inert tools nor a scoped toolchain.
+/// One list for the planner, this gate and the deploy gate, so they cannot
+/// drift (they did: this gate's copy was shorter than the planner's). A
+/// scoped-toolchain or inert-tool change goes on to the planner, which works
+/// out what it reaches. The reason names the file.
+fn global_impact_reason(changed_files: &[u8]) -> Option<String> {
+    let files: Vec<String> = String::from_utf8_lossy(changed_files)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    let (global, reason) = plan::check_global_impact(&files);
+    global.then_some(reason)
 }
 
-fn is_global_impact_inner(changed_files: &[u8]) -> bool {
-    let gi_1 = grep_ere(
-        changed_files,
-        b"^(MODULE\\.bazel|MODULE\\.bazel\\.lock|\\.bazelrc|\\.bazelversion|BUILD$|gazelle_python\\.yaml$)",
-    );
-    if gi_1 {
-        return true;
-    }
-    let tools_lines = grep_ere_output(changed_files, b"^tools/");
-    if !tools_lines.is_empty() {
-        let excluded = grep_ere_invert(
-            &tools_lines,
-            b"^tools/(ci/|cluster/|conformance/|copybara/|deploy/|doctor/|format/|gcp-secrets/|gitops/|license/|lint/|release/|rotate-buildbuddy-key/|saas-cli/|scripts/|sync-env-secrets/|worktree/|owners/|boundaries/|pipeline/|repin$)",
-        );
-        if !excluded.is_empty() {
-            return true;
-        }
-    }
-    false
+fn is_global_impact(changed_files: &[u8]) -> bool {
+    global_impact_reason(changed_files).is_some()
 }
 
 fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
@@ -442,9 +388,9 @@ md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$",
         ),
     }
 
-    if is_global_impact(&changed_files) {
+    if let Some(why) = global_impact_reason(&changed_files) {
         run_full_sweep(
-            b"global-impact file changed (MODULE.bazel/lockfile/.bazelrc/.bazelversion/tools/**/root BUILD/gazelle_python.yaml)",
+            &cat(&[b"global-impact file changed (", why.as_bytes(), b")"]),
             b"expected",
             &bb_key,
         );

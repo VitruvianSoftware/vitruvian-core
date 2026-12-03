@@ -133,11 +133,26 @@ pub fn is_docs_only(files: &[String]) -> bool {
     !files.is_empty() && files.iter().all(|f| is_docs_file(f))
 }
 
+/// Single files directly under `tools/` that are inert.
+const INERT_TOOL_FILES: &[&str] = &["repin"];
+
 fn is_inert_tool(f: &str) -> bool {
     let Some(rest) = f.strip_prefix("tools/") else {
         return false;
     };
-    rest == "repin" || INERT_TOOLS.iter().any(|d| rest.starts_with(d))
+    INERT_TOOL_FILES.contains(&rest) || INERT_TOOLS.iter().any(|d| rest.starts_with(d))
+}
+
+/// Every `tools/` path the planner treats as inert: each directory with a
+/// trailing slash (`tools/agent-app/`) and each single file (`tools/repin`).
+/// The other CI gates (//tools/ci affected_targets, deploy_affected and the
+/// macos_paths filter) read this list instead of keeping their own copies.
+pub fn inert_tool_paths() -> Vec<String> {
+    INERT_TOOLS
+        .iter()
+        .chain(INERT_TOOL_FILES)
+        .map(|p| format!("tools/{p}"))
+        .collect()
 }
 
 /// A toolchain kept in a package of its own, so a change to it reaches only
@@ -168,6 +183,12 @@ const SCOPED_TOOLCHAINS: &[ScopedToolchain] = &[ScopedToolchain {
 fn clean_path(f: &str) -> &str {
     let f = f.strip_prefix("./").unwrap_or(f);
     f.strip_prefix('/').unwrap_or(f)
+}
+
+/// Each scoped toolchain's package (with a trailing slash) and the name of
+/// the repository its rules load from, for the other CI gates.
+pub fn scoped_toolchain_dirs() -> Vec<(&'static str, &'static str)> {
+    SCOPED_TOOLCHAINS.iter().map(|t| (t.dir, t.repo)).collect()
 }
 
 fn scoped_toolchain(f: &str) -> Option<&'static ScopedToolchain> {
@@ -418,7 +439,6 @@ pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Ve
         }
         seen.push(t.name);
         let mut scan = RulesScan {
-            root: repo_root.to_string(),
             toolchain_dir: t.dir.trim_end_matches('/').to_string(),
             repo: t.repo,
             packages: BTreeSet::new(),
@@ -447,7 +467,6 @@ pub fn scoped_toolchain_packages(repo_root: &str, files: &[String]) -> Result<Ve
 /// One walk of the repository for the files that load a toolchain's rules,
 /// skipping what unitfile::discover skips.
 struct RulesScan {
-    root: String,
     toolchain_dir: String,
     repo: &'static str,
     packages: BTreeSet<String>,

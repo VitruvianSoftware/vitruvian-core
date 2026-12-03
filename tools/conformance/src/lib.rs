@@ -341,7 +341,7 @@ impl Context {
             ("COPYBARA", "Copybara infra-leak guard (<app>/infra/ is monorepo-only, never mirrored)"),
             ("RELEASE", "Release-unit guard (co-located <app>/infra/ must not bump the app version)"),
             ("LOCALPATH", "Leaked local-path guard (no committed file may embed a machine path)"),
-            ("GATE", "CI gate guard (deploy + test gates must share one global-impact list)"),
+            ("GATE", "CI gate guard (deploy + test gates use the presubmit planner's global-impact rule)"),
             ("DURABLE", "Deploy durable-base guard (#1351: coalescing deploy lanes must not diff from github.event.before directly)"),
             ("DELIVERY", "Delivery orchestrator (unique units · resolvable run targets · side-effect firewall · §6.1 kill switch)"),
             ("PREVIEW", "Ephemeral preview governance (auto-teardown on PR close · hourly ghost reaper · non-cancellable)"),
