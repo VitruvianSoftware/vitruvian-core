@@ -508,12 +508,24 @@ final class PortedRulesTests: XCTestCase {
         """
         try? sessionEJSONL.write(to: projectsDir.appendingPathComponent("session-e.jsonl"), atomically: true, encoding: .utf8)
 
+        // Case F: a chat that starts with records Claude Code writes itself (the summary /compact
+        // leaves, a note, a subagent's prompt) takes its title from what the user typed.
+        let sessionFJSONL = """
+        {"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."}}
+        {"type":"user","isMeta":true,"message":{"role":"user","content":"[Image: source: /tmp/1.png]"}}
+        {"type":"user","isSidechain":true,"message":{"role":"user","content":"Watch CI until it ends"}}
+        {"type":"user","message":{"role":"user","content":"Finish the release notes"}}
+        """
+        try? sessionFJSONL.write(to: projectsDir.appendingPathComponent("session-f.jsonl"), atomically: true, encoding: .utf8)
+
         let sessions = VitruvianCodeSessionSummary.parseClaudeSessions(home: tmpDir.path, directory: "/test/project", appHidden: [])
         let summaryA = sessions.first { $0.id == "session-a" }
         let summaryB = sessions.first { $0.id == "session-b" }
         let summaryC = sessions.first { $0.id == "session-c" }
         let summaryD = sessions.first { $0.id == "session-d" }
         let summaryE = sessions.first { $0.id == "session-e" }
+        XCTAssertEqual(sessions.first { $0.id == "session-f" }?.title, "Finish the release notes",
+                       "Session F skips the records Claude Code writes itself")
 
         XCTAssertTrue(summaryA?.title == "Companion File Title",
                       "Session A resolves title from companion custom-title.json")
