@@ -211,7 +211,8 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
     /// appends from two threads. Nothing is lost on either side.
     ///
     /// Every wait has a deadline (#5096): perl gives up on the lock after
-    /// 240 s, and this side stops waiting for perl after 240 s and kills it:
+    /// 240 s, and this side stops waiting for perl once the test's hang guard
+    /// (`waitLeft`) runs out, and kills it:
     /// hang guards only, far above how long the writes take.
     /// Its stderr goes to a file, not a pipe, so a chatty perl can never
     /// block on a full pipe. A stall fails here in seconds, saying where,
@@ -264,7 +265,9 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
                 }
             }
         }
-        let deadline = Date().addingTimeInterval(240)
+        // The test's own hang guard, what is left of it (`waitLeft`).
+        let allowed = waitLeftSeconds()
+        let deadline = Date().addingTimeInterval(allowed)
         while perl.isRunning, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -274,7 +277,7 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
             perl.waitUntilExit()
         }
         let perlErrors = (try? String(contentsOf: stderrURL, encoding: .utf8)) ?? ""
-        #expect(!stillRunning, "perl writer still running after 240 s, killed: \(perlErrors)")
+        #expect(!stillRunning, "perl writer still running after \(Int(allowed)) s, killed: \(perlErrors)")
         #expect(perl.terminationStatus == 0, "perl writer failed: \(perlErrors)")
 
         let saved = history.load()

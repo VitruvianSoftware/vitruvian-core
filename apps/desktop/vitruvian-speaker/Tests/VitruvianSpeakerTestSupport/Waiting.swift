@@ -81,7 +81,10 @@ public final class WaitBudget: @unchecked Sendable {
         return max(.zero, deadline - at)
     }
 
-    /// When this process started, on the continuous clock.
+    /// When this process started, on the continuous clock. If the system
+    /// will not say, now: the process deadline then counts from the first
+    /// wait, which still sits under the target timeout for any wait made in
+    /// its first 10 s.
     public static func processStarted() -> ContinuousClock.Instant {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride

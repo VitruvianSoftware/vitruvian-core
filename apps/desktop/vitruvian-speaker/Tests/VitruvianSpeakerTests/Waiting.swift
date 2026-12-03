@@ -114,7 +114,7 @@ func eventually(_ done: () -> Bool, sourceLocation: SourceLocation = #_sourceLoc
     /// This process started before any test ran, and not long ago.
     @Test func theProcessStartIsBeforeNow() {
         let started = WaitBudget.processStarted()
-        #expect(started <= .now)
+        #expect(ContinuousClock.now - started > .milliseconds(1), "the real start, not the fallback (now)")
         #expect(ContinuousClock.now - started < .seconds(3600))
     }
 }

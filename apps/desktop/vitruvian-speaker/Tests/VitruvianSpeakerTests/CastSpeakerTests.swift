@@ -313,7 +313,7 @@ private struct FixedDiscovery: CastDiscovering {
 @Suite(.serialized) struct CastSessionTests {
     private func speaker(_ receiver: FakeReceiver) async throws -> CastSpeaker {
         let port = try await receiver.start()
-        return CastSpeaker(discovery: FixedDiscovery(port: port), discoveryTimeout: 1, stepTimeout: 240, useTLS: false)
+        return CastSpeaker(discovery: FixedDiscovery(port: port), discoveryTimeout: 1, stepTimeout: waitLeftSeconds(), useTLS: false)
     }
 
     @Test func connectsLaunchesLoadsAndWaitsForTheEnd() async throws {
