@@ -222,6 +222,9 @@ pub fn main_with(args: Vec<String>) -> i32 {
 
     let rdeps_map_path = f.str("rdeps-map");
     let max_behind = f.int("rdeps-map-max-behind");
+    // Set when the diff is widened back to an older map's commit: the
+    // change's own files and base, for when that map turns out not to answer.
+    let mut own_change: Option<(Vec<String>, String)> = None;
     if diff_ok && !rdeps_map_path.is_empty() && max_behind > 0 && !is_docs_only(&changed_files) {
         let (global, _) = check_global_impact(&changed_files);
         if !global {
@@ -239,8 +242,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                     let (wres, rev) = git::extract_changed_files(&ctx, &widened);
                     match wres {
                         Ok(files) => {
-                            changed_files = files;
-                            base_rev = rev;
+                            own_change = Some((
+                                std::mem::replace(&mut changed_files, files),
+                                std::mem::replace(&mut base_rev, rev),
+                            ));
                         }
                         Err(werr) => {
                             why = format!(
@@ -268,6 +273,11 @@ pub fn main_with(args: Vec<String>) -> i32 {
             Ok(Some(m)) => engine.rdeps_map = Some(m),
         }
     }
+    ((changed_files, base_rev), engine.own_change) = settle_widening(
+        (changed_files, base_rev),
+        own_change,
+        engine.rdeps_map.is_some(),
+    );
 
     let head = f.str("head");
     let p = match engine.compute_plan(changed_files, &base_rev, &head) {
@@ -377,4 +387,21 @@ pub fn main_with(args: Vec<String>) -> i32 {
         print(&output);
     }
     0
+}
+
+/// What to plan once the dependency map has loaded, or failed to: the files
+/// and base to hand compute_plan, and the change's own files and base for the
+/// engine to fall back to. `planned` is the diff as it stands, widened back to
+/// the map's commit when `own` is set. A widening only helps a map that loaded;
+/// without one, the live query plans the change's own files.
+pub fn settle_widening(
+    planned: (Vec<String>, String),
+    own: Option<(Vec<String>, String)>,
+    map_loaded: bool,
+) -> ((Vec<String>, String), Option<(Vec<String>, String)>) {
+    match own {
+        Some(own) if map_loaded => (planned, Some(own)),
+        Some(own) => (own, None),
+        None => (planned, None),
+    }
 }

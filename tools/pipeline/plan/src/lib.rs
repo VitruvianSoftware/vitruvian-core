@@ -216,6 +216,13 @@ pub struct Engine<'a> {
     /// When set, answers the rdeps question instead of a live query. It
     /// must describe the diff base.
     pub rdeps_map: Option<RdepsMap>,
+    /// The change's own files and diff base, set when the files handed to
+    /// compute_plan were widened back to an older map's commit. The widening
+    /// exists only so that map can answer; if it cannot and the live query
+    /// runs, the live query reads the graph at HEAD and plans these instead.
+    /// Without this, a queue entry tested every commit that landed since the
+    /// map was built as if it were its own change (#5664's 63-minute run).
+    pub own_change: Option<(Vec<String>, String)>,
 }
 
 impl<'a> Engine<'a> {
@@ -224,6 +231,7 @@ impl<'a> Engine<'a> {
             repo_root: repo_root.to_string(),
             runner,
             rdeps_map: None,
+            own_change: None,
         }
     }
 
@@ -340,6 +348,22 @@ impl<'a> Engine<'a> {
                     plan.plan_source = PLAN_SOURCE_MAP.to_string();
                 }
                 None => {
+                    if let Some((own_files, own_base)) = &self.own_change {
+                        // The map cannot answer, so the widening bought
+                        // nothing: plan the change's own files live.
+                        let live = Engine::new(&self.repo_root, self.runner);
+                        let mut p = live.compute_plan(own_files.clone(), own_base, head_rev)?;
+                        let what = if p.is_degraded {
+                            "the live query on this change's own files failed, so every unit runs"
+                        } else {
+                            "used the live query on this change's own files"
+                        };
+                        p.plan_source_note = format!(
+                            "dependency map does not know every changed package (new package?); {what} (from {own_base}), not the commits since the map"
+                        );
+                        p.duration_ms = start.elapsed().as_millis();
+                        return Ok(p);
+                    }
                     plan.plan_source_note = "dependency map does not know every changed package (new package?); used the live query".to_string();
                 }
             }
