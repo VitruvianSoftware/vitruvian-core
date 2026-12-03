@@ -35,7 +35,7 @@ use crate::git::{self, DiffOptions, GitRevGraph};
 use crate::query::{self, BazelQueryRunner};
 use crate::{
     check_global_impact, earlier_map_base, is_docs_only, load_rdeps_map, peek_rdeps_map_commit,
-    Engine, MatrixEntry, Widening,
+    widening_for, widening_note, Engine, MatrixEntry, Widening,
 };
 
 fn flags() -> Vec<Flag> {
@@ -398,8 +398,10 @@ pub fn settle_widening(
 /// the graph, the old map answers for this change exactly as a map of the
 /// diff base would, and the plan is the change's own files: a queue entry no
 /// longer runs the tests of the entries ahead of it. Only when they did does
-/// the plan take in more: the BUILD files they changed, or, for a change no
-/// diff can bound (a .bzl macro, a lockfile), everything since the map.
+/// the plan take in more: the packages whose rules they can have rewritten
+/// (BUILD files they changed, and the BUILD files that load a .bzl file they
+/// changed), or, for a change no file list bounds (a lockfile, a .bzl that
+/// MODULE.bazel loads), everything since the map.
 pub fn plan_against_older_map(
     ctx: &Ctx,
     diff: &DiffOptions,
@@ -424,10 +426,27 @@ pub fn plan_against_older_map(
         root: diff.repo_root.clone(),
         ctx,
     };
-    let (ok, why, widening) = earlier_map_base(&graph, &map_commit, &base_commit, max_behind);
+    let (ok, note, between) = earlier_map_base(&graph, &map_commit, &base_commit, max_behind);
     if !ok {
-        return unchanged(changed_files, base_rev, why);
+        return unchanged(changed_files, base_rev, note);
     }
+    // Who loads a changed .bzl, and what MODULE.bazel reads: at the base and
+    // at the head, since a package that loads a changed macro at either end
+    // can have had its rules rewritten by it.
+    let head = if diff.head.is_empty() {
+        "HEAD"
+    } else {
+        diff.head.as_str()
+    };
+    let trees: Result<Vec<_>, String> = [base_commit.as_str(), head]
+        .iter()
+        .map(|rev| git::build_files_at(ctx, &diff.repo_root, rev))
+        .collect();
+    let widening = match trees {
+        Ok(trees) => widening_for(&between, &trees),
+        Err(e) => Widening::Full(format!("the build files could not be read ({e})")),
+    };
+    let why = format!("{note}; {}", widening_note(&widening));
     let (planned, rev) = match widening {
         Widening::None => (changed_files.clone(), map_commit),
         Widening::BuildFiles(build) => {

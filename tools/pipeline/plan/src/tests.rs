@@ -835,43 +835,28 @@ fn earlier_map_base_rules() {
     }
     assert_eq!(
         earlier_map_base(&g, "c", "d", 9).1,
-        "note: dependency map is from 1 commit(s) back (c); nothing since then changed the build graph, so it plans this change's own files as a map of the diff base would"
+        "note: dependency map is from 1 commit(s) back (c)"
     );
-    assert_eq!(earlier_map_base(&g, "c", "d", 9).2, Widening::None);
+    assert_eq!(earlier_map_base(&g, "c", "d", 9).2, v(&["apps/y/main.go"]));
 }
 
-#[test]
-fn earlier_map_base_says_how_far_it_widens() {
-    let g = FakeGraph {
-        commits: vec!["a", "b", "c", "d"],
-        files: [
-            ("b", v(&["apps/x/BUILD.bazel", "apps/x/main.go"])),
-            ("c", v(&["apps/y/defs.bzl"])),
-            ("d", v(&["apps/z/main.go"])),
-        ]
-        .into_iter()
-        .collect(),
-    };
-    let (ok, why, w) = earlier_map_base(&g, "a", "b", 9);
-    assert!(ok, "{why}");
-    assert_eq!(w, Widening::BuildFiles(v(&["apps/x/BUILD.bazel"])));
-    assert!(
-        why.contains("only BUILD files changed since then (apps/x/BUILD.bazel)"),
-        "{why}"
-    );
-    let (ok, why, w) = earlier_map_base(&g, "a", "d", 9);
-    assert!(ok, "{why}");
-    assert_eq!(w, Widening::Full("apps/y/defs.bzl".into()));
-    assert!(
-        why.contains(
-            "apps/y/defs.bzl changed since then, so everything changed since that commit counts"
-        ),
-        "{why}"
-    );
+fn tree(files: &[(&str, &str)]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(p, c)| (p.to_string(), c.to_string()))
+        .collect()
 }
 
 #[test]
 fn widening_for_files_that_shape_the_build_graph() {
+    let t = tree(&[
+        ("MODULE.bazel", "module(name = \"vitruvian_core\")\n"),
+        ("apps/a/BUILD", "load(\":defs.bzl\", \"m\")\n"),
+        ("apps/a/defs.bzl", ""),
+        ("apps/b/BUILD", ""),
+        ("apps/b/unused.bzl", ""),
+    ]);
+    let trees = vec![t];
     let cases: &[(&[&str], Widening)] = &[
         (&[], Widening::None),
         (
@@ -882,31 +867,156 @@ fn widening_for_files_that_shape_the_build_graph() {
             &["apps/a/BUILD", "apps/a/x.swift", "apps/b/BUILD.bazel"],
             Widening::BuildFiles(v(&["apps/a/BUILD", "apps/b/BUILD.bazel"])),
         ),
+        // A macro: the packages that load it, not everything since the map.
         (
-            &["apps/a/BUILD", "apps/a/defs.bzl"],
-            Widening::Full("apps/a/defs.bzl".into()),
+            &["apps/a/defs.bzl", "apps/b/x.go"],
+            Widening::BuildFiles(v(&["apps/a/BUILD"])),
         ),
+        (&["apps/b/unused.bzl"], Widening::None),
         (
             &["apps/web/pnpm-lock.yaml"],
-            Widening::Full("apps/web/pnpm-lock.yaml".into()),
+            Widening::Full("apps/web/pnpm-lock.yaml changed since then".into()),
         ),
         (
             &["apps/cli/go.mod"],
-            Widening::Full("apps/cli/go.mod".into()),
+            Widening::Full("apps/cli/go.mod changed since then".into()),
         ),
         (
             &["apps/r/Cargo.lock"],
-            Widening::Full("apps/r/Cargo.lock".into()),
+            Widening::Full("apps/r/Cargo.lock changed since then".into()),
         ),
         (
             &["apps/a/REPO.bazel"],
-            Widening::Full("apps/a/REPO.bazel".into()),
+            Widening::Full("apps/a/REPO.bazel changed since then".into()),
         ),
-        (&[".bazelignore"], Widening::Full(".bazelignore".into())),
+        (
+            &[".bazelignore"],
+            Widening::Full(".bazelignore changed since then".into()),
+        ),
     ];
     for (files, want) in cases {
-        assert_eq!(&widening_for(&v(files)), want, "{files:?}");
+        assert_eq!(&widening_for(&v(files), &trees), want, "{files:?}");
     }
+    // Who loads a macro cannot be told without the trees.
+    assert_eq!(
+        widening_for(&v(&["apps/a/defs.bzl"]), &[]),
+        Widening::Full("apps/a/defs.bzl changed since then and who loads it was not read".into())
+    );
+}
+
+#[test]
+fn a_changed_macro_reaches_every_package_that_loads_it() {
+    let t = tree(&[
+        (
+            "MODULE.bazel",
+            "module(\n    name = \"vitruvian_core\",\n    version = \"0\",\n)\n\
+             ext = use_extension(\"//apps/ext:extension.bzl\", \"ext\")\n\
+             npm.translate(requirements = \"//apps/py:requirements.txt\")\n",
+        ),
+        ("apps/lib/BUILD", ""),
+        ("apps/lib/core.bzl", "def f(): pass\n"),
+        // Through another .bzl, written each way a label can be.
+        (
+            "apps/lib/macros/wrap.bzl",
+            "load(\"//apps/lib:core.bzl\", \"f\")\n",
+        ),
+        (
+            "apps/one/BUILD",
+            "load(\n    # the wrapper\n    \"//apps/lib:macros/wrap.bzl\",\n    \"g\",\n)\n",
+        ),
+        (
+            "apps/two/BUILD.bazel",
+            "load('@//apps/lib:core.bzl', 'f')\n",
+        ),
+        (
+            "apps/three/BUILD",
+            "load(\"@vitruvian_core//apps/lib:core.bzl\", \"f\")\n",
+        ),
+        (
+            "apps/four/BUILD",
+            "load(\"@@//apps/lib:core.bzl\", \"f\")\n",
+        ),
+        // Not loaders: another repository's file of the same path, a
+        // function whose name ends in "load", and a file nobody loads.
+        (
+            "apps/five/BUILD",
+            "load(\"@other//apps/lib:core.bzl\", \"f\")\ndownload(\"//apps/lib:core.bzl\")\n",
+        ),
+        // A subdirectory with no BUILD file is in its parent's package.
+        (
+            "apps/six/BUILD",
+            "load(\"//apps/six:sub/local.bzl\", \"h\")\n",
+        ),
+        ("apps/six/sub/local.bzl", "load(\":lib.bzl\", \"x\")\n"),
+        ("apps/six/lib.bzl", ""),
+        // The extension MODULE.bazel loads, and a helper it loads.
+        ("apps/ext/BUILD", ""),
+        ("apps/ext/extension.bzl", "load(\":helper.bzl\", \"h\")\n"),
+        ("apps/ext/helper.bzl", ""),
+    ]);
+    let trees = vec![t];
+    assert_eq!(
+        widening_for(&v(&["apps/lib/core.bzl"]), &trees),
+        Widening::BuildFiles(v(&[
+            "apps/four/BUILD",
+            "apps/one/BUILD",
+            "apps/three/BUILD",
+            "apps/two/BUILD.bazel",
+        ]))
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/six/lib.bzl"]), &trees),
+        Widening::BuildFiles(v(&["apps/six/BUILD"]))
+    );
+    // What MODULE.bazel reads, directly or through a .bzl, has no list of
+    // users: everything since the map counts.
+    assert_eq!(
+        widening_for(&v(&["apps/py/requirements.txt"]), &trees),
+        Widening::Full(
+            "apps/py/requirements.txt, which MODULE.bazel reads, changed since then".into()
+        )
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/ext/helper.bzl"]), &trees),
+        Widening::Full(
+            "apps/ext/helper.bzl changed since then and apps/ext/extension.bzl, which MODULE.bazel reads, loads it".into()
+        )
+    );
+}
+
+#[test]
+fn a_package_that_loads_the_macro_at_either_end_counts() {
+    // At the base apps/old loads it; by the head it has stopped and
+    // apps/new has started. Both packages' rules may differ from the map's.
+    let base = tree(&[
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", ""),
+        ("apps/old/BUILD", "load(\"//apps/m:defs.bzl\", \"x\")\n"),
+        ("apps/new/BUILD", ""),
+    ]);
+    let head = tree(&[
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", ""),
+        ("apps/old/BUILD", ""),
+        ("apps/new/BUILD", "load(\"//apps/m:defs.bzl\", \"x\")\n"),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["apps/m/defs.bzl"]), &[base, head]),
+        Widening::BuildFiles(v(&["apps/new/BUILD", "apps/old/BUILD"]))
+    );
+}
+
+#[test]
+fn widening_notes_for_the_log() {
+    assert!(widening_note(&Widening::None).contains("nothing since then changed the build graph"));
+    let many: Vec<String> = (1..=7).map(|i| format!("apps/p{i}/BUILD")).collect();
+    let note = widening_note(&Widening::BuildFiles(many));
+    assert!(note.contains("apps/p5/BUILD and 2 more"), "{note}");
+    assert!(!note.contains("apps/p6/BUILD"), "{note}");
+    assert_eq!(
+        widening_note(&Widening::Full("x changed since then".into())),
+        "x changed since then, so everything changed since that commit counts as changed"
+    );
 }
 
 #[test]
@@ -1893,8 +2003,15 @@ use unitfile::gocompat::exec::{self, Cmd, Ctx};
 
 /// A repository whose main has an older map's commit, the commits a queue
 /// entry sits on, and the entry itself: (root, map commit, entry base, head).
-fn queue_git_repo(tag: &str, between: &[(&str, &str)]) -> (PathBuf, String, String, String) {
+fn queue_git_repo(
+    tag: &str,
+    at_map: &[(&str, &str)],
+    between: &[(&str, &str)],
+) -> (PathBuf, String, String, String) {
     let d = queue_repo(tag);
+    for (path, content) in at_map {
+        write(&d, path, content);
+    }
     let root = d.to_str().unwrap().to_string();
     let ctx = Ctx::background();
     let run_git = |args: &[&str]| {
@@ -1934,9 +2051,10 @@ fn queue_git_repo(tag: &str, between: &[(&str, &str)]) -> (PathBuf, String, Stri
 /// returns the files planned, the base, the units woken and the log line.
 fn plan_queue_entry(
     tag: &str,
+    at_map: &[(&str, &str)],
     between: &[(&str, &str)],
 ) -> (Vec<String>, String, Vec<String>, String, String) {
-    let (d, map_commit, base, head) = queue_git_repo(tag, between);
+    let (d, map_commit, base, head) = queue_git_repo(tag, at_map, between);
     let root = d.to_str().unwrap().to_string();
     let map_path = d.join("rdeps-map.json");
     fs::write(
@@ -1982,7 +2100,7 @@ fn plan_queue_entry(
 fn a_queue_entry_plans_only_its_own_change_when_nothing_ahead_touched_the_graph() {
     // #5664: a Courier entry behind a Wand fix ran the Wand Mac job too.
     let (files, rev, units, why, map_commit) =
-        plan_queue_entry("fresh-none", &[("apps/wand/Chip.swift", "v2\n")]);
+        plan_queue_entry("fresh-none", &[], &[("apps/wand/Chip.swift", "v2\n")]);
     assert_eq!(files, v(&["apps/courier/Inbox.swift"]), "{why}");
     assert_eq!(rev, map_commit, "the map is loaded for its own commit");
     assert_eq!(units, vec!["courier-macos"], "{why}");
@@ -1996,6 +2114,7 @@ fn a_queue_entry_plans_only_its_own_change_when_nothing_ahead_touched_the_graph(
 fn a_build_file_changed_ahead_is_planned_with_the_entry() {
     let (files, rev, units, why, map_commit) = plan_queue_entry(
         "fresh-build",
+        &[],
         &[
             ("apps/wand/Chip.swift", "v2\n"),
             (
@@ -2013,34 +2132,143 @@ fn a_build_file_changed_ahead_is_planned_with_the_entry() {
     assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
 }
 
+fn wand_loads_its_macro() -> String {
+    format!(
+        "load(\":defs.bzl\", \"m\")\n{}",
+        unit_build("wand-macos", "//apps/wand:wand_test")
+    )
+}
+
 #[test]
-fn a_macro_changed_ahead_widens_to_everything_since_the_map() {
-    let (files, _, units, why, _) = plan_queue_entry(
+fn a_macro_changed_ahead_is_planned_through_the_packages_that_load_it() {
+    let wand_build = wand_loads_its_macro();
+    let (files, rev, units, why, map_commit) = plan_queue_entry(
         "fresh-bzl",
         &[
+            ("apps/wand/BUILD", &wand_build),
+            ("apps/wand/defs.bzl", "M = 1\n"),
+        ],
+        &[
+            ("apps/newpkg/notes.txt", "x\n"),
+            ("apps/wand/defs.bzl", "M = 2\n"),
+        ],
+    );
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/wand/BUILD"]),
+        "{why}"
+    );
+    assert_eq!(rev, map_commit, "the map is loaded for its own commit");
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+    assert!(
+        why.contains("only in the packages of apps/wand/BUILD"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_macro_module_bazel_loads_widens_to_everything_since_the_map() {
+    let (files, _, units, why, _) = plan_queue_entry(
+        "fresh-ext",
+        &[
+            (
+                "MODULE.bazel",
+                "module(name = \"t\")\next = use_extension(\"//apps/newpkg:ext.bzl\", \"ext\")\n",
+            ),
+            ("apps/newpkg/ext.bzl", "E = 1\n"),
+        ],
+        &[
             ("apps/wand/Chip.swift", "v2\n"),
-            ("apps/newpkg/defs.bzl", "X = 1\n"),
+            ("apps/newpkg/ext.bzl", "E = 2\n"),
         ],
     );
     assert_eq!(
         files,
         v(&[
             "apps/courier/Inbox.swift",
-            "apps/newpkg/defs.bzl",
+            "apps/newpkg/ext.bzl",
             "apps/wand/Chip.swift"
         ]),
         "{why}"
     );
     assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
     assert!(
-        why.contains("apps/newpkg/defs.bzl changed since then"),
+        why.contains("apps/newpkg/ext.bzl, which MODULE.bazel reads"),
         "{why}"
     );
 }
 
 #[test]
+fn root_config_changed_ahead_still_keeps_the_older_map_out() {
+    // A root-config change ahead reaches everything; the older
+    // map is not used, so the live query plans at the head (as before).
+    let (d, _, base, head) = queue_git_repo(
+        "fresh-global",
+        &[],
+        &[("MODULE.bazel", "module(name = \"t\")\n")],
+    );
+    let map_path = d.join("map.json");
+    let ctx = Ctx::background();
+    let root = d.to_str().unwrap().to_string();
+    let first = rev_parse(&ctx, &root, &format!("{base}^"));
+    fs::write(&map_path, format!(r#"{{"schema":1,"commit":"{first}"}}"#)).unwrap();
+    let diff = DiffOptions {
+        repo_root: root,
+        base: base.clone(),
+        head,
+        event: "merge_group".to_string(),
+        ..Default::default()
+    };
+    let own = v(&["apps/courier/Inbox.swift"]);
+    let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
+        &ctx,
+        &diff,
+        map_path.to_str().unwrap(),
+        9,
+        own.clone(),
+        base.clone(),
+    );
+    assert_eq!((files, rev, own_change), (own, base, None), "{why}");
+    assert!(why.contains("dependency map not used (since"), "{why}");
+    assert!(why.contains("MODULE.bazel"), "{why}");
+}
+
+#[test]
+fn a_moved_file_counts_in_both_packages() {
+    let (d, _, _, head) = queue_git_repo("moved", &[], &[]);
+    let root = d.to_str().unwrap().to_string();
+    let ctx = Ctx::background();
+    let run_git = |args: &[&str]| {
+        let mut c = Cmd::new("git", args);
+        c.dir = root.clone();
+        let (r, out) = exec::run(&c, &ctx);
+        assert!(
+            r.is_ok(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["config", "diff.renames", "true"]);
+    run_git(&["mv", "apps/wand/Chip.swift", "apps/courier/Chip.swift"]);
+    run_git(&["commit", "-m", "move"]);
+    let diff = DiffOptions {
+        repo_root: root.clone(),
+        base: head.clone(),
+        head: "HEAD".to_string(),
+        event: "merge_group".to_string(),
+        ..Default::default()
+    };
+    let (files, _) = git::extract_changed_files(&ctx, &diff);
+    assert_eq!(
+        files.unwrap(),
+        v(&["apps/courier/Chip.swift", "apps/wand/Chip.swift"])
+    );
+}
+
+#[test]
 fn no_older_map_leaves_the_diff_alone() {
-    let (d, _, base, head) = queue_git_repo("fresh-nomap", &[("apps/wand/Chip.swift", "v2\n")]);
+    let (d, _, base, head) =
+        queue_git_repo("fresh-nomap", &[], &[("apps/wand/Chip.swift", "v2\n")]);
     let ctx = Ctx::background();
     let diff = DiffOptions {
         repo_root: d.to_str().unwrap().to_string(),
