@@ -326,7 +326,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         await until { AIVoiceTicket.live(in: layout) == [ticket.waiter] }  // written again, unchanged
 
         ticket.release()
-        try await Task.sleep(for: .milliseconds(100))
+        await ticket.heartbeatStopped()
         #expect(!fm.fileExists(atPath: ticket.url.path), "not put back after release")
         #expect(AIVoiceTicket.live(in: layout).isEmpty)
     }

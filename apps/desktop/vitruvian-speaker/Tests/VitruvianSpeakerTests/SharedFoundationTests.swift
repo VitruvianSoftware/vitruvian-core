@@ -766,7 +766,7 @@ final class Saved: @unchecked Sendable {
         defer { DistributedNotificationCenter.default().removeObserver(token) }
         SignOutNotice.post(chatOnly: true, name: name)
         SignOutNotice.post(chatOnly: false, name: name)
-        for _ in 0..<100 where heard.count < 2 { try await Task.sleep(for: .milliseconds(50)) }
+        await until { heard.count >= 2 }
         #expect(heard == [true, false])
     }
 }

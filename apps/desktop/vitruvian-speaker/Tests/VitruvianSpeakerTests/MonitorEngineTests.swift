@@ -136,8 +136,7 @@ private final class StandInChat: URLProtocol {
         let polled = {
             StandInChat.requests.contains { $0.host == "chat.googleapis.com" && $0.path.hasSuffix("/messages") }
         }
-        for _ in 0..<200 where !polled() { try await Task.sleep(for: .milliseconds(25)) }
-        try #require(polled(), "the monitor never read Google Chat")
+        await until(polled)
 
         let chat = StandInChat.requests.filter { $0.host == "chat.googleapis.com" }
         #expect(!chat.isEmpty)

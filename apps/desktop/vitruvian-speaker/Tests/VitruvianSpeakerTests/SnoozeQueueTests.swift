@@ -291,17 +291,16 @@ struct SnoozeQueueTests {
 
         coordinator.start()
         defer { coordinator.stop() }
-        // Still snoozed -> nothing spoken.
-        try await Task.sleep(for: .milliseconds(50))
+        // Still snoozed -> nothing spoken. `start()` decides at once, on
+        // this actor: no drain was started, so none can speak later.
+        #expect(!coordinator.isDraining, "a snoozed queue started delivering")
         #expect(fakeHome.calls.all.isEmpty)
         #expect(queue.count() == 2)
 
         // Advance past snoozeUntil and poke -> drains FIFO with single lead-in.
         clock.now = clock.now.addingTimeInterval(601)
         coordinator.poke()
-        for _ in 0..<50 where queue.count() > 0 || boxes.deliveredCount < 2 || history.load().count < 2 {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await eventually { queue.count() == 0 && boxes.deliveredCount >= 2 && history.load().count >= 2 }
 
         #expect(queue.count() == 0)
         #expect(fakeHome.calls.all == ["While you were snoozed: First notice", "Second notice"])

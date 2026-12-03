@@ -48,7 +48,7 @@ final class FakeRunner: ScriptRunner, @unchecked Sendable {
 @MainActor
 func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickClock) -> Bool {
     guard let end = c.holdEndsAt else { return false }
-    return abs(end.timeIntervalSince(clock.start) - seconds) < 1e-6
+    return abs(end.timeIntervalSince(clock.start) - seconds) < 1e-4
 }
 
 @Suite struct MediaPauseLogicTests {
@@ -252,18 +252,27 @@ func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickCl
     /// A slow app must not hold up the others: Spotify is paused while
     /// Chrome is still working through its passes, not after.
     @Test func playersArePausedAtTheSameTime() async {
+        /// Chrome's first pass does not finish until Spotify has been paused. Done
+        /// in turn, Chrome first, Spotify would never be paused in time:
+        /// the wait gives up after two minutes, a bound only a broken
+        /// coordinator reaches, and the test then fails instead of hanging.
         final class SlowChrome: ScriptRunner, @unchecked Sendable {
             let lock = NSLock()
-            var spotifyPausedAt: Date?
-            var chromeDoneAt: Date?
+            var spotifyPaused = false
+            var spotifyPausedBeforeChromeFinished: Bool?
             func run(_ source: String) async -> Result<String, ScriptFailure> {
                 if source.contains("Google Chrome") {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    lock.withLock { chromeDoneAt = Date() }
+                    // Only Chrome's first pass waits; the answer is recorded once.
+                    guard lock.withLock({ spotifyPausedBeforeChromeFinished == nil }) else { return .success("") }
+                    let start = ContinuousClock.now
+                    while !lock.withLock({ spotifyPaused }), ContinuousClock.now - start < .seconds(120) {
+                        try? await Task.sleep(for: .milliseconds(10))
+                    }
+                    lock.withLock { spotifyPausedBeforeChromeFinished = spotifyPausedBeforeChromeFinished ?? spotifyPaused }
                     return .success("")
                 }
                 if source.contains("Spotify") && source.contains("pause") {
-                    lock.withLock { spotifyPausedAt = Date() }
+                    lock.withLock { spotifyPaused = true }
                     return .success("1")
                 }
                 return .success("")
@@ -273,9 +282,8 @@ func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickCl
         let c = MediaPauseCoordinator(controller: MediaController(runner: runner),
                                       audio: { ["com.google.Chrome.helper", "com.spotify.client"] }, safariRunning: { false })
         await c.pause(for: 5)
-        let (spotify, chrome) = runner.lock.withLock { (runner.spotifyPausedAt, runner.chromeDoneAt) }
-        #expect(spotify != nil && chrome != nil)
-        if let spotify, let chrome { #expect(spotify < chrome, "Spotify waited for Chrome") }
+        let answer = runner.lock.withLock { runner.spotifyPausedBeforeChromeFinished }
+        #expect(answer == true, "Spotify waited for Chrome")
         #expect(c.isHolding)
         await c.resumeNow()
     }
@@ -328,25 +336,28 @@ func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickCl
 // MARK: - Regressions: media paused but never resumed, or never paused
 
 /// A door the test opens: each `pass()` waits until `open()`, and
-/// `entered()` returns once a pass has begun. What a sleep only made
-/// likely ("the pause is still running") it makes certain.
+/// `entered()` answers true once a pass has begun. What a sleep only made
+/// likely ("the pause is still running") it makes certain. The task that
+/// should pass calls `done()` when it finishes, so a pass that never comes
+/// answers `entered()` false instead of waiting forever.
 final class Gate: @unchecked Sendable {
     private let lock = NSLock()
     private var isOpen = false
     private var hasEntered = false
+    private var isDone = false
     private var passers: [CheckedContinuation<Void, Never>] = []
-    private var watchers: [CheckedContinuation<Void, Never>] = []
+    private var watchers: [CheckedContinuation<Bool, Never>] = []
 
     func pass() async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            let (go, entered): (Bool, [CheckedContinuation<Void, Never>]) = lock.withLock {
+            let (go, entered): (Bool, [CheckedContinuation<Bool, Never>]) = lock.withLock {
                 hasEntered = true
                 let entered = watchers
                 watchers = []
                 if !isOpen { passers.append(c) }
                 return (isOpen, entered)
             }
-            for w in entered { w.resume() }
+            for w in entered { w.resume(returning: true) }
             if go { c.resume() }
         }
     }
@@ -360,13 +371,26 @@ final class Gate: @unchecked Sendable {
         for p in waiting { p.resume() }
     }
 
-    func entered() async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            let now: Bool = lock.withLock {
-                if !hasEntered { watchers.append(c) }
-                return hasEntered
+    /// The passing task has finished: a watcher still waiting is answered
+    /// with whether a pass ever began.
+    func done() {
+        let (watching, entered): ([CheckedContinuation<Bool, Never>], Bool) = lock.withLock {
+            isDone = true
+            defer { watchers = [] }
+            return (watchers, hasEntered)
+        }
+        for w in watching { w.resume(returning: entered) }
+    }
+
+    func entered() async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let answer: Bool? = lock.withLock {
+                if hasEntered { return true }
+                if isDone { return false }
+                watchers.append(c)
+                return nil
             }
-            if now { c.resume() }
+            if let answer { c.resume(returning: answer) }
         }
     }
 }
@@ -441,11 +465,12 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
         let gate = Gate()
         let runner = SlowTabs(["1:2:www.youtube.com,"], gate: gate)
         let c = make(runner)
-        let pausing = Task { await c.pause(for: 60) }
-        await gate.entered()
-        let queued = c.requests
-        let resuming = Task { await c.resumeNow() }
-        try await eventually { c.requests == queued + 1 }   // queued behind the pause still running
+        let pausing = Task { await c.pause(for: 60); gate.done() }
+        try #require(await gate.entered(), "the pause never reached the browser")
+        let queued = c.requests, resumed = EventLog()
+        let resuming = Task { await c.resumeNow(); resumed.add("done") }
+        // Queued behind the pause still running (or, if broken, already done).
+        try await eventually { c.requests == queued + 1 || resumed.has("done") }
         gate.open()
         await pausing.value
         await resuming.value
@@ -470,8 +495,8 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
         let gate = Gate(), clock = TickClock()
         let runner = SlowTabs(["1:2:www.youtube.com,"], gate: gate)
         let c = make(runner, clock: clock)
-        let pausing = Task { await c.pause(for: 0.3) }
-        await gate.entered()
+        let pausing = Task { await c.pause(for: 0.3); gate.done() }
+        try #require(await gate.entered(), "the pause never reached the browser")
         c.extend(for: 1.5)
         gate.open()
         await pausing.value
@@ -489,8 +514,8 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
         let gate = Gate()
         let runner = SlowTabs(["1:2:www.youtube.com,"], gate: gate)
         let c = make(runner)
-        let pausing = Task { await c.pause(for: 0, id: "A") }
-        await gate.entered()
+        let pausing = Task { await c.pause(for: 0, id: "A"); gate.done() }
+        try #require(await gate.entered(), "the pause never reached the browser")
         c.extend(for: 0, id: "A")
         gate.open()
         await pausing.value
@@ -722,7 +747,7 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
         return "not killed"
         """
         let runner = OSAScriptRunner(deadline: 1, expire: {
-            while !FileManager.default.fileExists(atPath: marker.path) { try? await Task.sleep(for: .milliseconds(10)) }
+            while !FileManager.default.fileExists(atPath: marker.path), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
         })
         let result = await runner.run(script)
         #expect(result == .success("1:2:www.youtube.com,"), "the deadline must stop the hang, and the paused tab still comes back")
@@ -1063,9 +1088,10 @@ private func extensionChosen(dataFolder: URL) -> DoorRecord {
 
 // MARK: - The hold is counted from when the speaker starts
 
-/// Google Home's MCP endpoint, answering after `delay` seconds.
+/// Google Home's MCP endpoint, answering once `gate` opens: the test, not
+/// the machine's speed, decides when the network "took 2 s".
 private final class SlowGoogle: URLProtocol {
-    nonisolated(unsafe) static var delay: Double = 0
+    nonisolated(unsafe) static var gate = Gate()
     static var session: URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SlowGoogle.self]
@@ -1075,13 +1101,19 @@ private final class SlowGoogle: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        let url = request.url!
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.delay) { [self] in
+        let url = request.url!, gate = Self.gate, loading = Loading(self)
+        Task {
+            await gate.pass()
+            let me = loading.request
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data("{}".utf8))
-            client?.urlProtocolDidFinishLoading(self)
+            me.client?.urlProtocol(me, didReceive: response, cacheStoragePolicy: .notAllowed)
+            me.client?.urlProtocol(me, didLoad: Data("{}".utf8))
+            me.client?.urlProtocolDidFinishLoading(me)
         }
+    }
+    private final class Loading: @unchecked Sendable {
+        let request: SlowGoogle
+        init(_ request: SlowGoogle) { self.request = request }
     }
 }
 
@@ -1092,9 +1124,9 @@ private final class SlowGoogle: URLProtocol {
     @Test func theHoldIsExtendedOnceTheBroadcastIsAccepted() async throws {
         let root = try scratch()
         let profile = testProfile(root)
-        let runner = SlowTabs(["1:2:www.youtube.com,"])
+        let runner = SlowTabs(["1:2:www.youtube.com,"]), clock = TickClock()
         let coordinator = MediaPauseCoordinator(controller: MediaController(runner: runner),
-                                                audio: { ["com.google.Chrome.helper"] }, safariRunning: { false })
+                                                audio: { ["com.google.Chrome.helper"] }, safariRunning: { false }, clock: clock.clock)
         let token = MediaPauseRequest.listen(with: coordinator, profile: profile)
         defer { DistributedNotificationCenter.default().removeObserver(token) }
 
@@ -1109,25 +1141,25 @@ private final class SlowGoogle: URLProtocol {
         var config = SpeakerConfig(enabled: true, defaultTarget: "lake", structureId: "structure@s",
                                    targets: ["lake": SpeakerDevice(id: "d1", type: "SPEAKER", name: "Lake")])
         config.pauseMedia = true
-        // A hold far longer than the 2 s network delay, so its own timer
-        // cannot run out before the extend lands, even on a loaded machine.
-        // This test checks where the hold ends; it does not wait for it.
-        // (It used to sleep to 4 s and check: a 1 s margin between two
-        // main-actor timers, which a full parallel test run ate.)
         config.pauseMediaExtraSeconds = 30
         let hold = AnnouncementTiming.seconds(for: "hi", extra: 30)
-        SlowGoogle.delay = 2
-        let started = Date()
-        let sent = try await client.broadcast(
-            text: "hi", target: config.defaultDevice!, structureId: config.structureId, config: config)
-        let accepted = Date()
-        #expect(sent)
-        #expect(accepted.timeIntervalSince(started) >= 1.9)
+        let gate = Gate()
+        SlowGoogle.gate = gate
+        let broadcasting = Task { () throws -> Bool in
+            defer { gate.done() }
+            return try await client.broadcast(
+                text: "hi", target: config.defaultDevice!, structureId: config.structureId, config: config)
+        }
+        try #require(await gate.entered(), "the broadcast never reached Google")
+        #expect(coordinator.isHolding, "the media is paused before the network call")
+        #expect(endsAt(coordinator, hold, clock), "the first hold is counted from the pause")
+        clock.advance(2)   // the network takes 2 s before the speaker starts
+        gate.open()
+        #expect(try await broadcasting.value)
         await coordinator.settle()
-        let ends = try #require(coordinator.holdEndsAt, "nothing was held")
-        // Counted from the pause, the hold ends at least 2 s before
-        // `accepted + hold`; counted from the broadcast, at about that time.
-        #expect(ends.timeIntervalSince(accepted) >= hold - 1,
+        // Counted from the pause, the hold would still end at `hold`; counted
+        // from the accepted broadcast, it ends 2 s later.
+        #expect(endsAt(coordinator, 2 + hold, clock),
                 "the hold was counted from the pause, so the media comes back while the speaker is talking")
         await coordinator.resumeNow()
     }

@@ -39,8 +39,10 @@ final class EventLog: @unchecked Sendable {
 final class FakeHome: HomeBroadcasting, @unchecked Sendable {
     let log: EventLog
     var error: Error?
-    /// When set, the broadcast waits (up to 2 s) until this Mac has started
-    /// speaking -- which only happens if both were started together.
+    /// When set, the broadcast waits until this Mac has started speaking --
+    /// which only happens if both were started together. Done in turn, it
+    /// never would: the wait gives up after two minutes, a bound only a
+    /// broken announcer reaches, so the test fails instead of hanging.
     var waitForLocal = false
     private let lock = NSLock()
     private var _configs: [SpeakerConfig?] = []
@@ -56,7 +58,10 @@ final class FakeHome: HomeBroadcasting, @unchecked Sendable {
         lock.withLock { _configs.append(config) }
         log.add("home:start")
         if waitForLocal {
-            for _ in 0..<200 where !log.has("local:start") { try? await Task.sleep(for: .milliseconds(10)) }
+            let start = ContinuousClock.now
+            while !log.has("local:start"), ContinuousClock.now - start < .seconds(120) {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
             sawLocalStart = log.has("local:start")
         }
         if let error { log.add("home:failed"); throw error }
@@ -738,10 +743,9 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         _ = await iterator.next()
         #expect(SpeechLock.isBusy(at: lockURL), "lock must report busy while first announcement is speaking")
         async let second = a2.announce("second", config: c, force: true)
-        // Give the second announcement time to reach the lock. Under load it
-        // may not get there in time, which only makes this check weaker, never
-        // wrong: whenever it runs, it must not start while the first holds the lock.
-        try await Task.sleep(for: .milliseconds(200))
+        // Wait until the second announcement is waiting at the lock (or, if
+        // broken, has already started): starting before the first lets go is the bug.
+        await until { SpeechLock.waiters(at: lockURL) == 1 || log.events.count > 1 }
         #expect(log.events == ["start:first"], "second announcement started while the first still held the lock")
         releaseFirstCont.yield()
         let (o1, o2) = await (first, second)

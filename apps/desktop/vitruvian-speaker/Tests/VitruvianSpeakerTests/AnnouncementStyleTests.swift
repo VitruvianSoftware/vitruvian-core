@@ -551,19 +551,18 @@ private let oneSecondPCM = Data(count: 48_000)
     @Test func audioCachePrunesLeastRecentlyUsedFilesBeyondLimit() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let cache = GeminiAudioCache(directory: dir, limit: 3)
+        // Each write or read is stamped a minute after the last, so the order
+        // is the test's, not the file system clock's.
+        let ticks = Ticks()
+        let cache = GeminiAudioCache(directory: dir, limit: 3, now: { ticks.next() })
         let wav = GeminiSpeaker.wav(from: oneSecondPCM, mimeType: nil)
 
         cache.write(wav, text: "first", voice: "Kore")
-        try await Task.sleep(for: .milliseconds(15))
         cache.write(wav, text: "second", voice: "Kore")
-        try await Task.sleep(for: .milliseconds(15))
         cache.write(wav, text: "third", voice: "Kore")
-        try await Task.sleep(for: .milliseconds(15))
 
         // Reading "first" refreshes its modification date so "second" becomes oldest.
         #expect(cache.read(text: "first", voice: "Kore") == wav)
-        try await Task.sleep(for: .milliseconds(15))
 
         cache.write(wav, text: "fourth", voice: "Kore")
 
@@ -778,4 +777,11 @@ private func macConfig(engine: LocalVoiceEngine = .gemini, home: Bool = false, p
         let r = try await hook(style: .verbatim, local: true)
         #expect(r.detached == [GoogleHomeClient.cleanForSpeech(r.reply, length: .summary)])
     }
+}
+
+/// A clock that moves a minute on every reading.
+private final class Ticks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Date(timeIntervalSince1970: 1_800_000_000)
+    func next() -> Date { lock.withLock { current += 60; return current } }
 }

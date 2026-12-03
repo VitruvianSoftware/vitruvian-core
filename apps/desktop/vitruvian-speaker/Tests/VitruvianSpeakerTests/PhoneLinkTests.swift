@@ -265,8 +265,7 @@ private struct FakeProbe: PhoneLinkProbing {
                                        interval: .milliseconds(20))
         watcher.start()
         defer { watcher.stop() }
-        for _ in 0..<200 where file.read()?.connected == false { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(file.read()?.connected == true)
+        await until { file.read()?.connected == true }
     }
 
     @MainActor

@@ -503,10 +503,10 @@ public struct OSAScriptRunner: ScriptRunner {
                     cont.resume(returning: .failure(ScriptFailure(error.localizedDescription))); return
                 }
                 // A hung app must not hold the pause forever.
-                let killed = Killed()
+                let killed = Killed(), running = RunningScript(p)
                 let timer = Task.detached { [expire] in
                     await expire()
-                    if !Task.isCancelled, p.isRunning { killed.set(); p.terminate() }
+                    if !Task.isCancelled, running.process.isRunning { killed.set(); running.process.terminate() }
                 }
                 p.waitUntilExit()
                 timer.cancel()
@@ -556,6 +556,13 @@ public struct OSAScriptRunner: ScriptRunner {
         private var _value = false
         var value: Bool { lock.withLock { _value } }
         func set() { lock.withLock { _value = true } }
+    }
+
+    /// Carries the osascript process into the deadline task. `Process` is
+    /// thread-safe for `isRunning` and `terminate()`, but not marked Sendable.
+    private final class RunningScript: @unchecked Sendable {
+        let process: Process
+        init(_ process: Process) { self.process = process }
     }
 }
 

@@ -119,8 +119,9 @@ public struct PhoneLinkStatusFile: Sendable {
     /// watcher keeps fresh: while phone output is on and an outage is
     /// recorded, it asks the relay once (up to `wait`) and clears the
     /// outage if the phone is back. Without an outage, or with phone output
-    /// off, nothing is asked. Blocks the caller for at most `wait` (a test
-    /// passes `.infinity` to wait for its stand-in's answer), and
+    /// off, nothing is asked. Blocks the caller for at most `wait`. A test
+    /// passes `.infinity` to wait for its stand-in's answer; that blocks
+    /// forever if the probe never answers, so it is for tests only. And
     /// clearing takes the file lock on the caller's thread: meant for the
     /// short-lived command-line process, never a UI loop (the long-lived
     /// app and extension clear through `PhoneLinkWatcher` instead).

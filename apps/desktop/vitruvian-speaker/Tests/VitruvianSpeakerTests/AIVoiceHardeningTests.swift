@@ -92,8 +92,20 @@ final class FakeAIVoiceClock: @unchecked Sendable {
 /// own, because none is safe: with the suite run 60 times at once, most
 /// tests take over a minute (#5749). Something that never happens fails
 /// the test target's own timeout instead.
-func until(_ condition: () -> Bool) async {
-    while !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+func until(_ condition: () -> Bool, fileID: String = #fileID, line: Int = #line) async {
+    var said = ContinuousClock.now
+    while !condition() {
+        try? await Task.sleep(for: .milliseconds(10))
+        stillWaiting(since: &said, fileID: fileID, line: line)
+    }
+}
+
+/// Every minute a wait goes on, says where: a broken test then names the
+/// line it is stuck on, instead of only timing out the whole target.
+func stillWaiting(since said: inout ContinuousClock.Instant, fileID: String, line: Int) {
+    guard ContinuousClock.now - said >= .seconds(60) else { return }
+    said = .now
+    print("still waiting at \(fileID):\(line)")
 }
 
 private final class Player: PCMStreamPlaying, @unchecked Sendable {

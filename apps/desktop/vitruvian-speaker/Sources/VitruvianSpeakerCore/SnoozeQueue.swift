@@ -331,7 +331,8 @@ public final class SnoozeQueueCoordinator {
     private let now: @Sendable () -> Date
 
     private var isRunning = false
-    private var isDraining = false
+    /// A drain is running; read by tests to see that a poke started none.
+    private(set) var isDraining = false
     private var needsRedrain = false
     private var wakeupTask: Task<Void, Never>?
 

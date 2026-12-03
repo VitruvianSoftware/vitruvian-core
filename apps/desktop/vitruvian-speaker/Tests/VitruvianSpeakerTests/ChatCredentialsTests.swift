@@ -316,7 +316,7 @@ final class GatedChatMonitor: ChatMonitorControlling {
 
         try secrets.update { $0.slackToken = "xoxp-new" }
         CredentialsChangedNotice.post(name: name)
-        for _ in 0..<100 where !monitor.isRunning { try await Task.sleep(for: .milliseconds(50)) }
+        await until { monitor.isRunning }
         #expect(monitor.isRunning)
         #expect(monitor.calls == ["start", "start"])
     }
@@ -328,7 +328,7 @@ final class GatedChatMonitor: ChatMonitorControlling {
         defer { DistributedNotificationCenter.default().removeObserver(token) }
         CredentialsChangedNotice.post(name: name)
         CredentialsChangedNotice.post(name: name)
-        for _ in 0..<100 where heard < 2 { try await Task.sleep(for: .milliseconds(50)) }
+        await until { heard >= 2 }
         #expect(heard == 2)
     }
 
