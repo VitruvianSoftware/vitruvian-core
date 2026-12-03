@@ -84,3 +84,12 @@ def test_fetch_reuses_valid_cached_files_without_network(tmp_path: Path):
     )
     assert bad_proc.returncode != 0
     assert not patched.exists()
+
+
+def test_download_max_time_accommodates_throttled_snapshot_mirror():
+    text = _resolve_script_path().read_text(encoding="utf-8")
+    match = re.search(r"--max-time\s+(\d+)", text)
+    assert match is not None, "expected --max-time flag in download_verified"
+    assert int(match.group(1)) >= 180, (
+        f"--max-time {match.group(1)}s is too short for throttled snapshot.ubuntu.com fallback"
+    )

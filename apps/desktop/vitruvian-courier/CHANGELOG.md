@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.43](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.42...vitruvian-courier-v0.3.43) (2026-12-01)
+
+
+### Features
+
+* **vitruvian-courier:** incoming-call banner, call from a person's card, silenced notice, contact cards ([#5663](https://github.com/VitruvianSoftware/vitruvian-core/issues/5663)) ([da4ec2b](https://github.com/VitruvianSoftware/vitruvian-core/commit/da4ec2b121ba9a13092dd620cfb6b72487424368))
+* **vitruvian-courier:** keyboard multi-select, clearer selection, command-bar number keys, three Beeper hotkeys ([#5660](https://github.com/VitruvianSoftware/vitruvian-core/issues/5660)) ([79cf5c4](https://github.com/VitruvianSoftware/vitruvian-core/commit/79cf5c459c62fd2aba0e3d936a423dafcb49fc43))
+* **vitruvian-courier:** motion toggles, track flight, language picker, coloured code blocks ([#5666](https://github.com/VitruvianSoftware/vitruvian-core/issues/5666)) ([772f985](https://github.com/VitruvianSoftware/vitruvian-core/commit/772f9856d0f2b0e35bbf71c03ec5036bd1a1f88a))
+* **vitruvian-courier:** reopen last chat, rename for me, message yourself, account nicknames, follow threads ([#5662](https://github.com/VitruvianSoftware/vitruvian-core/issues/5662)) ([77dea35](https://github.com/VitruvianSoftware/vitruvian-core/commit/77dea3553929b0d156430004244ee972de2c6a51))
+* **vitruvian-courier:** type times in words, snooze chats, dismiss all reminders, label schedules ([#5664](https://github.com/VitruvianSoftware/vitruvian-core/issues/5664)) ([80292f4](https://github.com/VitruvianSoftware/vitruvian-core/commit/80292f444bb1ca51b64428500063cf3a0f2a632e))
+
 ## [0.3.42](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.41...vitruvian-courier-v0.3.42) (2026-11-24)
 
 

@@ -51,6 +51,8 @@ download_verified() {
 	shift 3
 	local tmp="${dest}.tmp.$$"
 	for url in "$@"; do
+		# snapshot.ubuntu.com throttles to ~130-170 KB/s, so 60s timed out
+		# downloading the ~10.8 MB libicu74 deb whenever live mirrors rotated.
 		if curl -fsSL --connect-timeout 10 --max-time 180 --retry 2 --retry-all-errors -o "$tmp" "$url"; then
 			if verify_sha256 "$sha" "$tmp"; then
 				mv -f "$tmp" "$dest"
