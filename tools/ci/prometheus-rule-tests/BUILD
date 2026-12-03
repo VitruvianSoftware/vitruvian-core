@@ -80,9 +80,13 @@ rust_binary(
     ],
 )
 
+# medium, not small: committed_prometheus_rule_suites_pass runs the real
+# promtool over every committed *.test.yml (11 suites), which takes ~47s locally
+# against small's 60s limit and timed out on a CI runner (PR #5766, 2026-12-03).
+# It grows with each new suite.
 rust_test(
     name = "prometheus_rule_tests_lib_test",
-    size = "small",
+    size = "medium",
     crate = ":prometheus_rule_tests_lib",
     data = RULE_TEST_DATA,
     edition = "2021",

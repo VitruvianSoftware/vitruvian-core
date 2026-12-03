@@ -825,7 +825,7 @@ pub fn record_exit_signals() {
         // SAFETY: record_signal only stores to an atomic, which is
         // async-signal-safe.
         unsafe {
-            c_signal(s, record_signal as usize);
+            c_signal(s, record_signal as *const () as usize);
         }
     }
 }

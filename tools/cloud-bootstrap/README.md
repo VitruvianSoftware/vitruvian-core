@@ -321,8 +321,14 @@ that, whereas the key file lets every Google client refresh on its own — and i
 is exactly the "ambient credentials present" case `pulumi-cmd` already
 documents, so `bazel run //…:preview` works unchanged.
 
-`~/.bashrc` is the carrier because every Bash tool call starts a fresh shell from
-the profile; `$CLAUDE_ENV_FILE` is also written when the harness provides one.
+Two carriers take `session.env` to the agent's shell:
+- **`$CLAUDE_ENV_FILE`**, when the harness provides one. Claude Code loads it
+  into every Bash tool call, and in a new session it is the one that works. The
+  bootstrap copies `session.env` into it as its **last** step, after the agent
+  keys and anything else that writes `session.env`. Until 2026-12-03 the copy
+  ran before `AGENT_KEY_DIR` was exported, so agent shells never got it.
+- **`~/.bashrc`**, which sources `session.env` for shells started from the
+  profile, such as a resumed session's shell.
 The sibling hooks (`tailscale-up.sh`, `kube-setup.sh`) source `session.env`
 directly, since hooks are separate processes and would not otherwise see a
 `TS_AUTHKEY` or `LAB_SA_TOKEN` fetched from Secret Manager.

@@ -161,7 +161,7 @@ mod term {
             for (slot, &sig) in prev.iter_mut().zip(SIGNALS.iter()) {
                 // SAFETY: installing a handler that only calls
                 // async-signal-safe functions.
-                let p = unsafe { signal(sig, on_signal as usize) };
+                let p = unsafe { signal(sig, on_signal as *const () as usize) };
                 if p == SIG_IGN {
                     // An ignored signal (e.g. run in the background) stays ignored.
                     unsafe { signal(sig, SIG_IGN) };
