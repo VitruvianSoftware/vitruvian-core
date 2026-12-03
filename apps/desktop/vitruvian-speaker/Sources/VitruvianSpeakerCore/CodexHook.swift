@@ -308,7 +308,15 @@ extension SessionOrigin {
 /// the payload piped in and closed, so this ends at once; the limits are for
 /// the day one does not close it.
 public enum BoundedStandardInput {
+    /// What `read(2)` is: the descriptor, a buffer, its size. A test passes its
+    /// own to make a read fail the way a signal makes a real one fail.
+    public typealias Reader = (Int32, UnsafeMutableRawPointer?, Int) -> Int
+
     public static func read(fd: Int32 = STDIN_FILENO, maxBytes: Int = 16 << 20, timeout: TimeInterval = 5) -> Data {
+        read(fd: fd, maxBytes: maxBytes, timeout: timeout, reader: { Darwin.read($0, $1, $2) })
+    }
+
+    public static func read(fd: Int32, maxBytes: Int = 16 << 20, timeout: TimeInterval, reader: Reader) -> Data {
         var data = Data()
         let deadline = Date().addingTimeInterval(timeout)
         var buffer = [UInt8](repeating: 0, count: 64 << 10)
@@ -322,8 +330,17 @@ public enum BoundedStandardInput {
                 break
             }
             if ready == 0 { continue }
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, min($0.count, maxBytes - data.count)) }
-            if count <= 0 { break }
+            // A closed or broken descriptor with nothing left to read.
+            if pollFD.revents & Int16(POLLIN) == 0, pollFD.revents & Int16(POLLERR | POLLNVAL | POLLHUP) != 0 { break }
+            let count = buffer.withUnsafeMutableBytes { reader(fd, $0.baseAddress, min($0.count, maxBytes - data.count)) }
+            if count < 0 {
+                // A signal (a child process ending, say) or a descriptor that
+                // is not ready yet is not the end of the input: ask again.
+                if errno == EINTR || errno == EAGAIN { continue }
+                break
+            }
+            // 0 is the writer closing: the whole payload has been read.
+            if count == 0 { break }
             data.append(buffer, count: count)
         }
         return data

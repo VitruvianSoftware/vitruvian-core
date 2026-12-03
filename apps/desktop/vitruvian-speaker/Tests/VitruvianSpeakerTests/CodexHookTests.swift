@@ -483,4 +483,43 @@ import Testing
         // Let the writer finish: closing the read end under it would kill the test process.
         _ = pipe.fileHandleForReading.readDataToEndOfFile()
     }
+
+    /// A signal (a child process ending, in a busy process) makes `read`
+    /// fail with EINTR, and a not-yet-ready descriptor with EAGAIN. Neither
+    /// is the end of the input: the hook must ask again, or it hands Codex's
+    /// payload to the reader cut short, or empty.
+    @Test func aReadThatIsInterruptedIsTriedAgainNotTakenForTheEnd() throws {
+        final class Failures: @unchecked Sendable { var left = [EINTR, EAGAIN, EINTR] }
+        let failures = Failures()
+        let pipe = Pipe()
+        pipe.fileHandleForWriting.write(Data("{\"hook_event_name\":\"Stop\"}".utf8))
+        try pipe.fileHandleForWriting.close()
+        let data = BoundedStandardInput.read(fd: pipe.fileHandleForReading.fileDescriptor, timeout: 30) { fd, buffer, count in
+            if !failures.left.isEmpty {
+                errno = failures.left.removeFirst()
+                return -1
+            }
+            return Darwin.read(fd, buffer, count)
+        }
+        #expect(String(decoding: data, as: UTF8.self) == "{\"hook_event_name\":\"Stop\"}")
+        #expect(failures.left.isEmpty, "every injected failure was met")
+    }
+
+    @Test func aRealReadErrorEndsTheInput() throws {
+        let pipe = Pipe()
+        pipe.fileHandleForWriting.write(Data("abc".utf8))
+        try pipe.fileHandleForWriting.close()
+        let data = BoundedStandardInput.read(fd: pipe.fileHandleForReading.fileDescriptor, timeout: 30) { _, _, _ in
+            errno = EIO
+            return -1
+        }
+        #expect(data.isEmpty)
+    }
+
+    @Test func aClosedDescriptorEndsTheInputAtOnce() {
+        let started = Date()
+        let data = BoundedStandardInput.read(fd: 999, timeout: 30)
+        #expect(data.isEmpty)
+        #expect(Date().timeIntervalSince(started) < 5, "POLLNVAL is the end, not something to wait out")
+    }
 }
