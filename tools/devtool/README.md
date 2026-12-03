@@ -58,13 +58,13 @@ second one. It prints the exact command first:
 ```
 
 devtool **never uninstalls first**. It installs over the existing copy, so a
-failed install cannot leave you without the tool you had. A broken copy (or
+failed install should not leave you without the tool you had. A broken copy (or
 `--force`) gets `--force` added, which makes npm fetch the package again even if
 it thinks the copy is fine. A copy that works but is old is just upgraded.
 
 If the install fails, devtool exits `2`, shows npm's own output, and says that
-nothing was uninstalled. The old copy is as npm left it: a failed install
-normally changes nothing. To see what is there now, run
+nothing was uninstalled. The old copy is as npm left it. In a test against the
+real npm, a failed fetch changed nothing. To see what is there now, run
 `bazel run //tools/devtool -- status <name>`. For a broken copy that is the same
 broken copy you started with, still there to look at.
 
