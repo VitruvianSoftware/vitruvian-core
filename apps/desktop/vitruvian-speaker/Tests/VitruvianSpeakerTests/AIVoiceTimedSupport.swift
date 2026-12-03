@@ -180,8 +180,10 @@ func timedStream(_ script: [(after: TimeInterval, seconds: Double)], on clock: T
         guard i < script.count else {
             if let failure { throw failure }
             if let ended {
+                // Silent until cancelled: `ended` is set only if nothing ever
+                // cancels the stream, so a check of it can't race a real timer.
                 clock.idle()
-                try await Task.sleep(for: .seconds(2))
+                try await Task.sleep(for: .seconds(3600))
                 ended.set()
             }
             return nil

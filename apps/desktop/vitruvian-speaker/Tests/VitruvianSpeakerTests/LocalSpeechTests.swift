@@ -41,7 +41,7 @@ final class FakeHome: HomeBroadcasting, @unchecked Sendable {
     var error: Error?
     /// When set, the broadcast waits until this Mac has started speaking --
     /// which only happens if both were started together. Done in turn, it
-    /// never would: the wait gives up after two minutes, a bound only a
+    /// never would: the wait gives up at `until`'s bound, which only a
     /// broken announcer reaches, so the test fails instead of hanging.
     var waitForLocal = false
     private let lock = NSLock()
@@ -58,10 +58,7 @@ final class FakeHome: HomeBroadcasting, @unchecked Sendable {
         lock.withLock { _configs.append(config) }
         log.add("home:start")
         if waitForLocal {
-            let start = ContinuousClock.now
-            while !log.has("local:start"), ContinuousClock.now - start < .seconds(120) {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
+            await until { log.has("local:start") }
             sawLocalStart = log.has("local:start")
         }
         if let error { log.add("home:failed"); throw error }

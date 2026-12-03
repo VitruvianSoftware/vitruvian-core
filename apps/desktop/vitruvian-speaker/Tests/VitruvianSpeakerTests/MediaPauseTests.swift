@@ -254,7 +254,7 @@ func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickCl
     @Test func playersArePausedAtTheSameTime() async {
         /// Chrome's first pass does not finish until Spotify has been paused. Done
         /// in turn, Chrome first, Spotify would never be paused in time:
-        /// the wait gives up after two minutes, a bound only a broken
+        /// the wait gives up at `until`'s bound, which only a broken
         /// coordinator reaches, and the test then fails instead of hanging.
         final class SlowChrome: ScriptRunner, @unchecked Sendable {
             let lock = NSLock()
@@ -264,10 +264,7 @@ func endsAt(_ c: MediaPauseCoordinator, _ seconds: TimeInterval, _ clock: TickCl
                 if source.contains("Google Chrome") {
                     // Only Chrome's first pass waits; the answer is recorded once.
                     guard lock.withLock({ spotifyPausedBeforeChromeFinished == nil }) else { return .success("") }
-                    let start = ContinuousClock.now
-                    while !lock.withLock({ spotifyPaused }), ContinuousClock.now - start < .seconds(120) {
-                        try? await Task.sleep(for: .milliseconds(10))
-                    }
+                    await until { lock.withLock { spotifyPaused } }
                     lock.withLock { spotifyPausedBeforeChromeFinished = spotifyPausedBeforeChromeFinished ?? spotifyPaused }
                     return .success("")
                 }
@@ -445,12 +442,20 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
     /// Two announcements a moment apart: the second used to start its own
     /// pause while the first's osascript still ran, and whichever finished
     /// last replaced what was held -- the other tab was never resumed.
-    @Test func overlappingPausesNeverLoseWhatTheFirstPaused() async {
-        let runner = SlowTabs(["1:2:www.youtube.com,", "3:4:music.example,"], delay: .milliseconds(300))
+    @Test func overlappingPausesNeverLoseWhatTheFirstPaused() async throws {
+        let gate = Gate()
+        let runner = SlowTabs(["1:2:www.youtube.com,", "3:4:music.example,"], gate: gate)
         let c = make(runner)
-        async let first: Void = c.pause(for: 30)
-        async let second: Void = c.pause(for: 30)
-        _ = await (first, second)
+        defer { gate.open() }
+        let before = c.requests, done = EventLog()
+        let first = Task { await c.pause(for: 30); done.add("first") }
+        let second = Task { await c.pause(for: 30); done.add("second") }
+        // Both announcements have reached the coordinator while the first
+        // pause is still running in the browser.
+        try await eventually { c.requests == before + 2 || done.events.count == 2 }
+        gate.open()
+        await first.value
+        await second.value
         #expect(c.isHolding)
         #expect(runner.frontTabPasses == 1, "the second announcement extends the hold; it does not pause again")
         await c.resumeNow()

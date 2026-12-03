@@ -1131,6 +1131,7 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
         defer { rig.finish() }
         let gate = Gate()
         StandInSlack.hold(slow, until: gate)
+        defer { gate.open() }   // never leave a request parked if the test stops early
         let monitor = rig.monitor
         monitor.start()
         let stale = Task { @MainActor in await monitor.readSlackIdentity(); gate.done() }
@@ -1149,6 +1150,7 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
         let gate = Gate()
         let scenario = StandInBeeper.Scenario(accounts: [.held(gate, .body(accountsBody)), .body(accountsBody)],
                                               searches: [.messages([])])
+        defer { gate.open() }   // never leave a request parked if the test stops early
         var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario)
         defer { rig.finish() }
         await rig.startMonitor()
