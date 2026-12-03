@@ -1,7 +1,7 @@
 # Vitruvian Tesla MCP
 
 > Check on and control a Tesla from a terminal (`teslactl`) or from an AI agent
-> (Claude Code, Antigravity), through Tesla's official Fleet API.
+> (Claude Code, Antigravity, OpenCode), through Tesla's official Fleet API.
 
 Ask "is the car charging?", "warm it up to 70", "lock it", or "send it to the
 airport", and the agent does it. Commands are signed on your machine with your
@@ -41,16 +41,28 @@ cp bazel-bin/apps/mcp/vitruvian-tesla-mcp/cmd/teslactl/teslactl_/teslactl ~/.loc
 
 Or with Go: `go install github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/cmd/teslactl@latest`.
 
-Then add the plugin to Claude Code from its own marketplace in this folder:
+Then add the plugin to your agents:
 
 ```bash
-claude plugin marketplace add ./apps/mcp/vitruvian-tesla-mcp
-claude plugin install vitruvian-tesla-mcp
+teslactl install
 ```
 
-Or point any MCP client at `teslactl mcp`. (It is not on the public
-vitruviansoftware.dev catalog yet: that comes with a standalone mirror and
-release binaries.)
+It finds Claude Code, Antigravity and OpenCode on the machine and gives each
+one the skills and an MCP server that runs this `teslactl` by its full path, so
+nothing depends on `PATH`. Run it again after moving or upgrading `teslactl`;
+it is safe to repeat. `--agents opencode` limits it to some agents, and
+`teslactl uninstall` takes it all out again.
+
+| Agent | What install does |
+|---|---|
+| Claude Code | Writes a one-plugin marketplace to `~/.config/vitruvian/tesla-mcp/agents/claude-code` and installs it with `claude plugin` (user scope). |
+| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-tesla-mcp`. |
+| OpenCode | Adds the server with `opencode mcp add --global`, and copies the skills to `~/.config/opencode/skills`. |
+
+It never overwrites a folder that is not this plugin's, and uninstall edits
+OpenCode's config without disturbing its comments. Any other MCP client can run
+`teslactl mcp` directly. (It is not on the public vitruviansoftware.dev catalog
+yet: that comes with a standalone mirror and release binaries.)
 
 ## One-time setup
 
@@ -64,7 +76,8 @@ Tesla requires all of these before the first call works.
    (the Tesla account needs multi-factor auth). Set:
    - allowed origin `https://<your-domain>`
    - redirect URI `http://localhost:8787/callback`
-   - scopes: vehicle information, vehicle location, vehicle commands, vehicle charging management
+   - scopes: profile information, vehicle information, vehicle location,
+     vehicle commands, vehicle charging management (login asks for all five)
 3. **Save settings:**
    `teslactl setup --client-id <id> --domain <your-domain>` (add `--region eu`
    in Europe, `--vin` to pick a default car). It keeps the key from step 1, or
@@ -112,6 +125,7 @@ All in `~/.config/vitruvian/tesla-mcp/` (or `$TESLA_MCP_HOME`), directory
 | `sessions.json` | cached signed sessions, so commands skip a handshake |
 | `audit.log` | every command sent |
 | `wakes.json` | recent wakes, so every `teslactl` process shares one wake budget |
+| `agents/claude-code/` | the plugin as Claude Code reads it, written by `teslactl install` |
 
 To revoke access: remove the key in the car under Controls → Locks, and
 revoke the app at [accounts.tesla.com](https://accounts.tesla.com) → Security
