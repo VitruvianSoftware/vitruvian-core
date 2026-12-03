@@ -299,6 +299,7 @@ to stage one, and the secret-scan gate would (rightly) fail the push.
 
 ```
 ~/.config/vitruvian-core/cloud/sa-key-<profile>.json   0600   the decoded key, one per profile
+~/.config/vitruvian-core/cloud/agent-keys/wren.pem     0600   wren GitHub App key (AGENT_KEY_DIR), when AGENT_WREN_KEY is seeded
 ~/.config/vitruvian-core/cloud/session.env             0600   the resolved credentials
 ~/.bashrc                                                     sources the above (marker-delimited)
 ```
