@@ -20,7 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 
-# Vitruvian Relay server
+# Vitruvian Desktop Relay server
 
 The server AI apps and Macs both connect to. It keeps no call content: only
 names, sizes and outcomes are logged, as JSON lines on stdout.

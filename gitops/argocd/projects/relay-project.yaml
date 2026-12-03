@@ -35,7 +35,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  description: vitruvian-relay — Vitruvian Relay (MCP over Zitadel sign-in, device WebSocket, device registry)
+  description: vitruvian-relay — Vitruvian Desktop Relay (MCP over Zitadel sign-in, device WebSocket, device registry)
   orphanedResources:
     warn: true
     ignore:

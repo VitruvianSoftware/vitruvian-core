@@ -20,7 +20,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 
-# Vitruvian Relay
+# Vitruvian Desktop Relay
+
+![Vitruvian Desktop Relay: your AI app reaches your Mac, and you approve each action](./marketing/hero.jpg)
 
 Lets an AI app (Claude first) run tools on your own Mac from anywhere. The AI
 app talks MCP to a relay server on the homelab; a small agent on the Mac,
@@ -37,6 +39,8 @@ AI app ──MCP/HTTPS──▶ relay (homelab) ◀──WebSocket── vrelay 
 
 - [relay](./relay/README.md): the server: MCP for AI apps, device
   registration, the `/connect` WebSocket.
+- [marketing](./marketing/README.md): product images for the site, posts and
+  listings, and the prompts that made them.
 - [protocol](./protocol/README.md): the JSON frames both ends speak, and the
   limits they share.
 - [connector](./connector/README.md): `vrelay`, the Mac agent, and its

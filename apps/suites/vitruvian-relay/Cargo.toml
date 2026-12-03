@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# The Vitruvian Relay's workspace and lock file. Apart from the repo-root
+# The Vitruvian Desktop Relay's workspace and lock file. Apart from the repo-root
 # workspace, because the relay's image builds with cargo from this folder. Bazel reads the same lock through the @vitruvian_relay_crates hub
 # (MODULE.bazel). The shared token checker lives in
 # packages/mcp-auth and comes in as a path dependency.

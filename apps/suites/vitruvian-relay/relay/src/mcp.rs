@@ -50,11 +50,13 @@ pub const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26"]
 /// lists, and what a request's `_meta` may name.
 pub const MODERN_VERSIONS: &[&str] = &["2026-07-28"];
 const INSTRUCTIONS: &str =
-    "Runs tools on the user's own computer through the Vitruvian Relay connector.";
+    "Runs tools on the user's own computer through the Vitruvian Desktop Relay connector.";
 /// How long a client may reuse a `server/discover` answer: it changes only
 /// with a new relay release.
 const DISCOVER_TTL_MS: u64 = 3_600_000;
 pub const SERVER_NAME: &str = "vitruvian-relay";
+/// The product name an AI app may show for this server (MCP `serverInfo.title`).
+pub const SERVER_TITLE: &str = "Vitruvian Desktop Relay";
 
 /// The relay's own tool, added to every device's list: fetches the result of
 /// a request that was waiting for approval on the computer.
@@ -113,7 +115,7 @@ fn still_working_text(place: &str, id: &RequestId) -> String {
 const MAX_LOGGED_TOOL_CHARS: usize = 128;
 
 fn server_info() -> Value {
-    json!({"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")})
+    json!({"name": SERVER_NAME, "title": SERVER_TITLE, "version": env!("CARGO_PKG_VERSION")})
 }
 
 /// No `listChanged`: P1 answers in JSON only, so there is no stream to push a
@@ -1098,7 +1100,11 @@ mod tests {
     async fn initialize_agrees_a_known_version_or_offers_ours() {
         let (m, _) = mcp();
         for (asked, agreed) in [
+            ("2025-11-25", "2025-11-25"),
             ("2025-06-18", "2025-06-18"),
+            // 2025-03-26 has no `title` in its Implementation object; clients
+            // ignore fields they do not know, so it is sent there too.
+            ("2025-03-26", "2025-03-26"),
             ("1999-01-01", LEGACY_VERSIONS[0]),
             // The handshake is the older revisions' way in; agreeing to the
             // stateless one here would leave a session whose every request
@@ -1113,6 +1119,10 @@ mod tests {
             .await;
             assert_eq!(r["result"]["protocolVersion"], agreed);
             assert_eq!(r["result"]["serverInfo"]["name"], SERVER_NAME);
+            assert_eq!(
+                r["result"]["serverInfo"]["title"],
+                "Vitruvian Desktop Relay"
+            );
         }
     }
 

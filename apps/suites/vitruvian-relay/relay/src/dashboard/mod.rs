@@ -281,7 +281,7 @@ fn unavailable(app: &App, session: Option<&SessionView>) -> Response<Body> {
         app,
         session,
         StatusCode::SERVICE_UNAVAILABLE,
-        "Vitruvian Relay is having trouble",
+        "Vitruvian Desktop Relay is having trouble",
         UNAVAILABLE_MESSAGE,
         ("/devices", "Try again"),
     )
@@ -293,7 +293,7 @@ fn forbidden(app: &App, session: &SessionView) -> Response<Body> {
         Some(session),
         StatusCode::FORBIDDEN,
         "That did not work",
-        "Vitruvian Relay could not tell that this request came from its own page. Go back, reload the page and try again.",
+        "Vitruvian Desktop Relay could not tell that this request came from its own page. Go back, reload the page and try again.",
         ("/devices", "Your computers"),
     )
 }
@@ -828,7 +828,7 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
             return refused(
                 StatusCode::BAD_GATEWAY,
                 "Sign-in could not finish",
-                "The sign-in service did not give Vitruvian Relay what it needed. Try again in a minute.",
+                "The sign-in service did not give Vitruvian Desktop Relay what it needed. Try again in a minute.",
             );
         }
         Err(ExchangeError::Internal) => {
@@ -854,7 +854,7 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
                 AuthError::RoleMissing { .. } => refused(
                     StatusCode::FORBIDDEN,
                     "You do not have access yet",
-                    "Your account signed in, but it has not been invited to Vitruvian Relay. Ask the person who runs it to invite you, then sign in again.",
+                    "Your account signed in, but it has not been invited to Vitruvian Desktop Relay. Ask the person who runs it to invite you, then sign in again.",
                 ),
                 AuthError::IdpUnavailable { .. } => refused(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -864,7 +864,7 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
                 _ => refused(
                     StatusCode::FORBIDDEN,
                     "We could not confirm your sign-in",
-                    "Vitruvian Relay could not accept that sign-in. Start again, and use the account you were invited with.",
+                    "Vitruvian Desktop Relay could not accept that sign-in. Start again, and use the account you were invited with.",
                 ),
             };
         }

@@ -76,7 +76,7 @@ const APP_NAME: &str = "Gemini";
 pub(crate) const WARNING: &str = "Only allow this if you just started connecting Gemini yourself. Allowing it lets that Gemini account use every computer on your account, and see your name and email.";
 /// The page's heading and title. An Allow is not about one computer: the
 /// token the app gets works on every computer the person has.
-const HEADING: &str = "Allow Gemini to use your computers on Vitruvian Relay?";
+const HEADING: &str = "Allow Gemini to use your computers on Vitruvian Desktop Relay?";
 
 /// Nothing loads but the relay's own stylesheet, and forms post only to the
 /// relay. Browsers apply `form-action` to every redirect after a form post,
@@ -85,7 +85,7 @@ const HEADING: &str = "Allow Gemini to use your computers on Vitruvian Relay?";
 pub(crate) const CSP: &str = "default-src 'none'; style-src 'self'; \
     form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-const HOME: (&str, &str) = ("/", "Vitruvian Relay");
+const HOME: (&str, &str) = ("/", "Vitruvian Desktop Relay");
 
 // ---------------------------------------------------------------- responses
 
@@ -256,7 +256,7 @@ fn cannot_start() -> Response<Body> {
     say(
         StatusCode::BAD_REQUEST,
         "We could not start that sign-in",
-        "The link from your AI app is not one Vitruvian Relay recognises. Go back to the app and start again.",
+        "The link from your AI app is not one Vitruvian Desktop Relay recognises. Go back to the app and start again.",
         HOME,
     )
 }
@@ -416,7 +416,7 @@ fn computer_not_found(app: &App) -> Response<Body> {
     say(
         StatusCode::NOT_FOUND,
         "We could not find that computer",
-        "It may have been removed, or the link from your AI app may be wrong. Your computers are listed on your Vitruvian Relay page.",
+        "It may have been removed, or the link from your AI app may be wrong. Your computers are listed on your Vitruvian Desktop Relay page.",
         ("/devices", "Your computers"),
     )
 }
@@ -425,7 +425,7 @@ fn store_down(app: &App, e: &StoreError) -> Response<Body> {
     app.log("app_signin_store_failed", json!({"error": e.to_string()}));
     try_again(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Vitruvian Relay is having trouble",
+        "Vitruvian Desktop Relay is having trouble",
         UNAVAILABLE_MESSAGE,
     )
 }
@@ -474,7 +474,7 @@ fn refused_sign_in() -> Response<Body> {
     say(
         StatusCode::FORBIDDEN,
         "We could not confirm your sign-in",
-        "Vitruvian Relay could not accept that sign-in. Go back to your AI app and connect again, and use the account you were invited with.",
+        "Vitruvian Desktop Relay could not accept that sign-in. Go back to your AI app and connect again, and use the account you were invited with.",
         HOME,
     )
 }
@@ -546,7 +546,7 @@ pub(super) async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Respons
             return try_again(
                 StatusCode::BAD_GATEWAY,
                 "Sign-in could not finish",
-                "The sign-in service did not give Vitruvian Relay what it needed. Go back to your AI app and connect again in a minute.",
+                "The sign-in service did not give Vitruvian Desktop Relay what it needed. Go back to your AI app and connect again in a minute.",
             );
         }
         Err(ExchangeError::Internal) => {
@@ -581,7 +581,7 @@ pub(super) async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Respons
                 AuthError::RoleMissing { .. } => say(
                     StatusCode::FORBIDDEN,
                     "You do not have access yet",
-                    "Your account signed in, but it has not been invited to Vitruvian Relay. Ask the person who runs it to invite you, then connect again.",
+                    "Your account signed in, but it has not been invited to Vitruvian Desktop Relay. Ask the person who runs it to invite you, then connect again.",
                     HOME,
                 ),
                 AuthError::IdpUnavailable { .. } => try_again(
@@ -710,7 +710,7 @@ fn consent_refused(app: &App, why: &str) -> Response<Body> {
     say(
         StatusCode::FORBIDDEN,
         "That did not work",
-        "Vitruvian Relay could not tell that this answer came from its own page, or the request has expired. Nothing was allowed. Go back to your AI app and connect again.",
+        "Vitruvian Desktop Relay could not tell that this answer came from its own page, or the request has expired. Nothing was allowed. Go back to your AI app and connect again.",
         HOME,
     )
 }

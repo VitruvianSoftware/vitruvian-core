@@ -20,7 +20,7 @@
  * SOFTWARE.
  */
 
-/* Vitruvian Relay dashboard. No JavaScript and no inline style: the page's CSP
+/* Vitruvian Desktop Relay dashboard. No JavaScript and no inline style: the page's CSP
  * only allows this file. Light by default, dark when the system asks for it.
  * Built for a phone first; the table of activity turns into stacked cards
  * under 40rem. */

@@ -266,13 +266,13 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
          <meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"color-scheme\" content=\"light dark\">\n\
-         <title>{} - Vitruvian Relay</title>\n\
+         <title>{} - Vitruvian Desktop Relay</title>\n\
          <link rel=\"stylesheet\" href=\"/static/relay.css\">\n\
          </head>\n<body>\n\
          <header class=\"top\"><div class=\"bar\">\
-         <a class=\"brand\" href=\"/\">Vitruvian Relay</a>{header_right}</div></header>\n\
+         <a class=\"brand\" href=\"/\">Vitruvian Desktop Relay</a>{header_right}</div></header>\n\
          <main>\n{main}\n</main>\n\
-         <footer><p>Vitruvian Relay keeps which tool ran, when, how long it took and \
+         <footer><p>Vitruvian Desktop Relay keeps which tool ran, when, how long it took and \
          whether it worked, for {ACTIVITY_RETENTION_DAYS} days. It never keeps what your AI app asked \
          for or what came back.</p></footer>\n\
          </body>\n</html>\n",
@@ -314,7 +314,7 @@ pub fn sign_in_page(ctx: Ctx<'_>, signed_out: bool, end_session_url: &str) -> St
     let main = if signed_out {
         format!(
             "<section class=\"hero\">\
-             <h1>You are signed out of Vitruvian Relay</h1>\
+             <h1>You are signed out of Vitruvian Desktop Relay</h1>\
              <p class=\"lead\">That ended your session here. It does not sign you out of your \
              account itself, so the next person to open this page on this browser could still \
              sign in as you. On a shared computer, end your account sign-in too.</p>\
@@ -326,10 +326,10 @@ pub fn sign_in_page(ctx: Ctx<'_>, signed_out: bool, end_session_url: &str) -> St
     } else {
         "<section class=\"hero\">\
          <h1>Use your AI app on your own Mac</h1>\
-         <p class=\"lead\">Vitruvian Relay lets Claude or Gemini reach your Mac from anywhere, \
+         <p class=\"lead\">Vitruvian Desktop Relay lets Claude or Gemini reach your Mac from anywhere, \
          including your phone. For anything beyond reading files, your Mac asks you first.</p>\
          <p><a class=\"button\" href=\"/auth/login\">Sign in</a></p>\
-         <p class=\"meta\">Vitruvian Relay is by invitation. Sign in with the account you were \
+         <p class=\"meta\">Vitruvian Desktop Relay is by invitation. Sign in with the account you were \
          invited with. If it does not work, ask the person who invited you.</p>\
          </section>"
             .to_string()
@@ -373,7 +373,7 @@ pub fn message_page(ctx: Ctx<'_>, title: &str, text: &str, link: (&str, &str)) -
 pub fn devices_page(ctx: Ctx<'_>, devices: &[DeviceView], flash: Option<Flash>) -> String {
     let body = if devices.is_empty() {
         "<div class=\"empty\"><p><strong>No computers yet.</strong></p>\
-         <p>To add one, install the Vitruvian Relay connector on your Mac and run \
+         <p>To add one, install the Vitruvian Desktop Relay connector on your Mac and run \
          <code>vrelay login</code> there. It signs you in and adds the Mac to this list. \
          Then reload this page.</p></div>"
             .to_string()
@@ -400,7 +400,7 @@ pub fn devices_page(ctx: Ctx<'_>, devices: &[DeviceView], flash: Option<Flash>) 
     };
     let main = format!(
         "<h1>Your computers</h1>{}\
-         <p class=\"lead\">These Macs are connected to your Vitruvian Relay account. \
+         <p class=\"lead\">These Macs are connected to your Vitruvian Desktop Relay account. \
          Choose one to add it to Claude or Gemini.</p>{body}",
         flash_html(flash)
     );

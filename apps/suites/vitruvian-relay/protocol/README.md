@@ -20,7 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 
-# Vitruvian Relay protocol
+# Vitruvian Desktop Relay protocol
 
 The JSON frames the relay and `vrelay` send each other over the
 `/connect` WebSocket (`src/lib.rs`), and the numbers both ends must agree
