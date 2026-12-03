@@ -153,26 +153,6 @@ private let wholeHome = SpeakerDevice(id: "structure@s", type: "Structure", name
     }
 }
 
-/// Waits for an outcome rather than a fixed time: a slow CI Mac finishes
-/// later than a laptop, and a fixed sleep read the result before it existed.
-/// Its bound is `waitBound` (240 s), longer than any whole run takes: a 5 s
-/// limit gave up mid-restore on the 3-core CI Mac, and with the suite run 60
-/// times at once even 30 s did (#5749). Only an outcome that never comes
-/// reaches it.
-@MainActor
-func eventually(_ done: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    let start = ContinuousClock.now
-    var said = start
-    while !done() {
-        guard ContinuousClock.now - start < waitBound else {
-            Issue.record("waited \(waitBound) and it never happened", sourceLocation: sourceLocation)
-            return
-        }
-        try await Task.sleep(for: .milliseconds(20))
-        stillWaiting(since: &said, at: sourceLocation)
-    }
-}
-
 /// Restore timers the test releases itself. A real timer races the test's
 /// own checks, and a busy CI Mac can delay either by seconds (#4529); these
 /// wait until `releaseAll()`, so the order is the test's, not the machine's.

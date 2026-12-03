@@ -510,7 +510,7 @@ private final class Bag<T>: @unchecked Sendable {
         #expect(ClaudeStopHook.verdict(entries: entries) == .speak("Answer."))
     }
 
-    @Test func appendersWaitForTheLogLockBeforeTrimmingOrWriting() throws {
+    @Test func appendersWaitForTheLogLockBeforeTrimmingOrWriting() async throws {
         // A log close to its cap, so the next appends each trim it.
         let url = scratchDir().appendingPathComponent("d.log")
         let maxBytes = 2_000
@@ -538,11 +538,14 @@ private final class Bag<T>: @unchecked Sendable {
             }.start()
         }
         // Without the lock they trim and write at once, under the holder.
-        #expect(done.wait(timeout: .now() + 0.5) == .timedOut, "an append did not wait for the lock")
+        // All four reach the held lock and wait there before anything is
+        // checked, so the check is not a guess at how long that takes.
+        await until { FileLock.waiters(at: HookDecisionLog(url: url).lockURL) == 4 }
+        #expect(done.wait(timeout: .now()) == .timedOut, "an append did not wait for the lock")
         #expect(try Data(contentsOf: url) == before, "the log changed while another hook held the lock")
         flock(lockFD, LOCK_UN)
         close(lockFD)
-        #expect(done.wait(timeout: .now() + 240) == .success, "a hang guard: the appends finish once the lock is free")
+        #expect(done.wait(timeout: .now() + waitLeftSeconds()) == .success, "a hang guard: the appends finish once the lock is free")
         // Then each trims in turn: whole lines, under the cap, none lost.
         let text = try String(contentsOf: url, encoding: .utf8)
         #expect(text.utf8.count <= maxBytes)

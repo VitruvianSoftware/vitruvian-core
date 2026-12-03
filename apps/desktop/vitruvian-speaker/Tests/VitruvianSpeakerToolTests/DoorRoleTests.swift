@@ -20,7 +20,7 @@
 
 import XCTest
 
-import VitruvianSpeakerCore
+@testable import VitruvianSpeakerCore
 import VitruvianSpeakerToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -672,7 +672,7 @@ final class ExtensionPartsTests: XCTestCase {
             answers.add($0)
             answered.fulfill()
         }
-        await fulfillment(of: [answered], timeout: 10)
+        await fulfillment(of: [answered], timeout: waitBound)
         return answers.all.first
     }
 
@@ -709,7 +709,7 @@ final class ExtensionPartsTests: XCTestCase {
         let token = CredentialsChangedNotice.listen(name: profile.messageName(.credentialsChanged)) { heard.fulfill() }
         defer { DistributedNotificationCenter.default().removeObserver(token) }
         parts.credentialsChanged()
-        await fulfillment(of: [heard], timeout: 5)
+        await fulfillment(of: [heard], timeout: waitBound)
     }
 
     func testNoJobStartsTheAppsProgram() async throws {
@@ -759,9 +759,11 @@ final class ExtensionPartsTests: XCTestCase {
         _ = tool.settingsPage()
         _ = tool.settingsEvent(PanelEvent(block: Pages.Block.section, kind: .tap, value: .string(Pages.Section.monitor.rawValue)))
         _ = tool.settingsEvent(PanelEvent(block: Pages.Block.startChatMonitor, kind: .tap))
-        ChatMonitorControlNotice.post(.start, name: rig.profile.messageName(.chatMonitorControl))
+        let control = rig.profile.messageName(.chatMonitorControl)
+        let handled = HandledNotices.count(of: control)
+        ChatMonitorControlNotice.post(.start, name: control)
         tool.refreshRole()
-        try await Task.sleep(for: .milliseconds(500))
+        await until { HandledNotices.count(of: control) > handled }
         XCTAssertEqual(rig.monitor.calls, [], "the process without the lock started its monitor")
 
         // Control: the same, holding the lock, starts it.
@@ -822,15 +824,21 @@ final class ExtensionPartsTests: XCTestCase {
             rig.engine.config.reloadIfChangedExternally()
         }
         try switchSlack(true)
-        CredentialsChangedNotice.post(name: profile.messageName(.credentialsChanged))
-        ChatMonitorControlNotice.post(.start, name: profile.messageName(.chatMonitorControl))
-        try await Task.sleep(for: .milliseconds(500))
+        let changed = profile.messageName(.credentialsChanged)
+        let control = profile.messageName(.chatMonitorControl)
+        let handled = (changed: HandledNotices.count(of: changed), control: HandledNotices.count(of: control))
+        CredentialsChangedNotice.post(name: changed)
+        ChatMonitorControlNotice.post(.start, name: control)
+        // Both notices handled, and so everything they would start, started.
+        await until {
+            HandledNotices.count(of: changed) > handled.changed && HandledNotices.count(of: control) > handled.control
+        }
         XCTAssertEqual(rig.monitor.calls, [], "a side that may not run starts nothing")
 
         // The same paths, once it may.
         rig.gate.permission.set(true)
         ChatMonitorControlNotice.post(.start, name: profile.messageName(.chatMonitorControl))
-        for _ in 0..<100 where rig.monitor.calls.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        await until { !rig.monitor.calls.isEmpty }
         XCTAssertEqual(rig.monitor.calls, ["start"], "the control message starts it once it may")
         try switchSlack(false)
         XCTAssertEqual(rig.monitor.calls, ["start", "stop"], "stopping is never held back")
@@ -851,9 +859,7 @@ final class ExtensionPartsTests: XCTestCase {
         monitor.start()
         defer { monitor.stop() }
         let statusURL = rig.profile.monitorStatusURL
-        for _ in 0..<200 where ChatMonitorStatusFile(url: statusURL).read()?.lastPollDate == nil {
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        await until { ChatMonitorStatusFile(url: statusURL).read()?.lastPollDate != nil }
         let status = try XCTUnwrap(ChatMonitorStatusFile(url: statusURL).read(), "the extension's status file was not written")
         XCTAssertTrue(status.isRunning)
         XCTAssertNotNil(status.lastPollDate, "it polled")

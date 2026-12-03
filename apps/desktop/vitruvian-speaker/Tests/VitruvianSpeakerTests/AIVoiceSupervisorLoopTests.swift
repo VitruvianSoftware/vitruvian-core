@@ -443,7 +443,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(!runtime.isQueuedBehind(mine, modelLoaded: true), "but its model is the one loaded")
         // Ready at once; the limit only guards a hang (2 s raced a busy machine:
         // the deadline is checked before the first look).
-        let url = try await runtime.waitUntilReady(model: .stock, timeout: 240, poll: 0.01, holding: mine, started: true)
+        let url = try await runtime.waitUntilReady(model: .stock, timeout: waitLeftSeconds(), poll: 0.01, holding: mine, started: true)
         #expect(url == AIVoiceServerRecord.baseURL)
         let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                                      makePlayer: { RecordingPlayer() }, log: { _ in })
@@ -676,7 +676,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
                                      home: root, environment: [:], lock: "x", clock: fastClock)
         // The limit only guards a hang: 120 s ran out once at 60 copies at once,
         // where a single wait took up to two minutes.
-        let waiting = Task { try await runtime.waitUntilReady(model: .design, timeout: 240, poll: 0.01) }
+        let waiting = Task { try await runtime.waitUntilReady(model: .design, timeout: waitLeftSeconds(), poll: 0.01) }
         await until { !AIVoiceTicket.live(in: layout).isEmpty }
         try runtime.start(model: .stock)
         let sup = supervisor(layout.root, model: .design, server: server, launcher: StandInServerLauncher(),

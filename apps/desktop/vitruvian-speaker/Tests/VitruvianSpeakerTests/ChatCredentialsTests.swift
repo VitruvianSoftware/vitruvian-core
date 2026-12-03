@@ -144,7 +144,7 @@ private func creds(_ refresh: String, scopes: [String] = []) -> GoogleCredential
             try? SecretStore(fileURL: url).update { $0.google = creds("home") }
             done.add(true)
         }
-        try await Task.sleep(for: .milliseconds(300))
+        await until { FileLock.waiters(at: store.lockURL) == 1 }
         #expect(done.values.isEmpty, "the update waits while the lock is held")
         // The holder's own write, made while it held the lock.
         let data = try JSONEncoder().encode(Secrets(slackToken: "holder"))

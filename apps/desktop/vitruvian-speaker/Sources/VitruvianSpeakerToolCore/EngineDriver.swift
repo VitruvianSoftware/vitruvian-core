@@ -79,6 +79,11 @@ public final class EngineDriver: SpeakerDriver, Sendable {
         /// How long a job may run, given the command line's limit for its
         /// flag: that limit itself, unless a test shortens it.
         public var allowed: @Sendable (_ limit: TimeInterval) -> TimeInterval
+        /// Told when a job's work has finished and handed in what it printed,
+        /// even after its time ran out and that answer was dropped. Nothing
+        /// by default; a test waits on it to know a late answer has come and
+        /// gone, instead of sleeping.
+        public var workEnded: @Sendable () -> Void = {}
 
         /// The engine's own parts: its announcer, its Google Home client
         /// and its sign-in; the browser and the notices the command line
@@ -149,6 +154,7 @@ public final class EngineDriver: SpeakerDriver, Sendable {
             let work = Task.detached {
                 let printed = await Self.output(of: job, engine: engine, door: door, history: history, parts: parts)
                 answer.give(printed)
+                parts.workEnded()
             }
             answer.stop(work)
         }

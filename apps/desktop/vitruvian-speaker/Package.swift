@@ -62,14 +62,19 @@ let package = Package(
             dependencies: ["VitruvianSpeakerCore", "VitruvianSpeakerToolCore"],
             path: "Sources/VitruvianSpeakerTool"
         ),
+        // One hang guard per test, shared by its waits (BUILD's twin).
+        .target(
+            name: "VitruvianSpeakerTestSupport",
+            path: "Tests/VitruvianSpeakerTestSupport"
+        ),
         .testTarget(
             name: "VitruvianSpeakerToolTests",
-            dependencies: ["VitruvianSpeakerCore", "VitruvianSpeakerToolCore"],
+            dependencies: ["VitruvianSpeakerCore", "VitruvianSpeakerTestSupport", "VitruvianSpeakerToolCore"],
             path: "Tests/VitruvianSpeakerToolTests"
         ),
         .testTarget(
             name: "VitruvianSpeakerTests",
-            dependencies: ["VitruvianSpeakerCore"],
+            dependencies: ["VitruvianSpeakerCore", "VitruvianSpeakerTestSupport"],
             path: "Tests/VitruvianSpeakerTests"
         ),
     ]

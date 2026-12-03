@@ -196,7 +196,7 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
         #expect(fd >= 0)
         #expect(flock(fd, LOCK_EX) == 0)
         let writer = Task.detached { try? BroadcastHistory(fileURL: url).append(item("waiter")) }
-        try await Task.sleep(for: .milliseconds(300))
+        await until { FileLock.waiters(at: history.lockURL) == 1 }
         #expect(history.load().map(\.text) == ["before"], "the append waits while the lock is held")
         let held = [item("holder")] + history.load()
         try JSONEncoder().encode(held).write(to: url, options: .atomic)

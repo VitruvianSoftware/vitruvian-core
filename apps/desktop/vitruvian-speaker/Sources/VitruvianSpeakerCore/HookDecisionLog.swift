@@ -98,22 +98,21 @@ public struct HookDecisionLog: Sendable {
     /// The log itself is trimmed in place, never replaced, so no writer
     /// is left appending to a file that was swapped out.
     public func append(agent: CodingAgent, decision: HookDecision, date: Date = Date()) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let record = Array((Self.line(agent: agent, decision: decision, date: date) + "\n").utf8)
-        let lockFD = open(url.path + ".lock", O_RDWR | O_CREAT, 0o600)
-        guard lockFD >= 0 else { return }
-        defer { close(lockFD) }
-        flock(lockFD, LOCK_EX)
-        defer { flock(lockFD, LOCK_UN) }
-        let fd = open(url.path, O_RDWR | O_CREAT | O_APPEND, 0o600)
-        guard fd >= 0 else { return }
-        defer { close(fd) }
-        var info = stat()
-        if fstat(fd, &info) == 0, Int(info.st_size) + record.count > maxBytes {
-            trim(fd, size: Int(info.st_size))
+        try? FileLock.withExclusiveLock(at: lockURL) {
+            let fd = open(url.path, O_RDWR | O_CREAT | O_APPEND, 0o600)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            var info = stat()
+            if fstat(fd, &info) == 0, Int(info.st_size) + record.count > maxBytes {
+                trim(fd, size: Int(info.st_size))
+            }
+            _ = record.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         }
-        _ = record.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
+
+    /// The lock file beside the log, `<log>.lock`, that every append holds.
+    var lockURL: URL { URL(fileURLWithPath: url.path + ".lock") }
 
     /// Keeps the newest half of the log, from a line start, in place.
     private func trim(_ fd: Int32, size: Int) {
