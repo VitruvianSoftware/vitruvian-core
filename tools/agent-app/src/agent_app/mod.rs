@@ -27,6 +27,7 @@
 //! hands to `gh --jq` are handed to gh unchanged.
 
 pub mod jq;
+pub mod pr_view_rest;
 
 #[cfg(test)]
 mod tests;
@@ -1542,28 +1543,158 @@ impl Tool {
         read_args(rest)?;
         let tok = self.read_token(&agent)?;
         to_caller_dir()?;
-        if let Some(rw) = rewrite_pr_view_json_args(rest) {
-            let arg_refs: Vec<&[u8]> = rw.gh_args.iter().map(Vec::as_slice).collect();
-            let (st, o) = self.gh(&tok, &arg_refs, Io::Capture, Io::Inherit);
-            if st != 0 {
-                out(&o);
-                return Err(st);
-            }
-            let enrichment =
-                extract_json_str(&o, "id").and_then(|id| self.pr_enrichment(&tok, id.as_bytes()));
-            if let Some(enriched) = enrich_pr_view_json(
-                &o,
-                &rw.requested_fields,
-                rw.id_was_requested,
-                enrichment.as_ref(),
-            ) {
-                out(&enriched);
-            } else {
-                out(&o);
-            }
-            return Ok(());
+        if is_pr_view(rest) {
+            return self.pr_view(&tok, rest);
         }
         self.pass(&tok, &[], rest)
+    }
+
+    /// `read pr view`: gh's GraphQL view, enriched when `--json` asks for
+    /// queue or review state; and, where GitHub GraphQL is refused (Claude
+    /// Code cloud sessions), the same view built from REST instead
+    /// (pr_view_rest.rs). Any other failure surfaces as gh reported it.
+    fn pr_view(&self, tok: &[u8], rest: &[Vec<u8>]) -> Res {
+        let rw = rewrite_pr_view_json_args(rest);
+        let gh_args: Vec<&[u8]> = match &rw {
+            Some(rw) => rw.gh_args.iter().map(Vec::as_slice).collect(),
+            None => rest.iter().map(Vec::as_slice).collect(),
+        };
+        let (st, o, e) = self.gh_both(tok, &gh_args);
+        if st != 0 {
+            if pr_view_rest::graphql_refused(&e) {
+                err(b"agent-app: GitHub GraphQL is refused here; showing the PR from the REST API instead\n");
+                return self.pr_view_rest(tok, rest);
+            }
+            err(&e);
+            out(&o);
+            return Err(st);
+        }
+        err(&e);
+        let Some(rw) = rw else {
+            out(&o);
+            return Ok(());
+        };
+        let enrichment =
+            extract_json_str(&o, "id").and_then(|id| self.pr_enrichment(tok, id.as_bytes()));
+        if let Some(enriched) = enrich_pr_view_json(
+            &o,
+            &rw.requested_fields,
+            rw.id_was_requested,
+            enrichment.as_ref(),
+        ) {
+            out(&enriched);
+        } else {
+            out(&o);
+        }
+        Ok(())
+    }
+
+    /// gh with stdout and stderr both captured: (status, stdout, stderr).
+    fn gh_both(&self, token: &[u8], args: &[&[u8]]) -> (i32, Vec<u8>, Vec<u8>) {
+        let _ = std::io::stdout().flush();
+        let mut c = self.gh_cmd(token, args);
+        c.stdin(Stdio::null());
+        match c.output() {
+            Ok(r) => (sh::status_code(r.status), r.stdout, r.stderr),
+            Err(x) => (
+                sh::spawn_failure_status(&x),
+                Vec::new(),
+                sh::spawn_diag(line::GH_AS, &c, &x),
+            ),
+        }
+    }
+
+    /// GET one REST path with `gh api`, parsed. gh's own error goes to stderr.
+    fn rest_get(&self, tok: &[u8], path: &str) -> Res<serde_json::Value> {
+        let (st, o) = self.gh(
+            tok,
+            &[
+                b"api",
+                b"-H",
+                b"Accept: application/vnd.github+json",
+                path.as_bytes(),
+            ],
+            Io::Capture,
+            Io::Inherit,
+        );
+        if st != 0 {
+            return Err(st);
+        }
+        serde_json::from_slice(&o)
+            .map_err(|e| die(format!("GitHub's answer for {path} is not JSON: {e}").as_bytes()))
+    }
+
+    /// `pr view` from REST: the pull request, then reviews, comments and check
+    /// runs only when the view needs them (one page of 100 each).
+    fn pr_view_rest(&self, tok: &[u8], rest: &[Vec<u8>]) -> Res {
+        use pr_view_rest as rv;
+        let words: Vec<String> = rest[2..]
+            .iter()
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect();
+        let a = rv::parse_args(&words).map_err(|m| die(m.as_bytes()))?;
+        let t = rv::target(&a, || {
+            let mut c = Command::new("git");
+            c.args(["branch", "--show-current"]);
+            let (st, o) = run(line::GH_AS, &mut c, Io::Capture, Io::Null);
+            (st == 0).then(|| String::from_utf8_lossy(&sh::subst(o)).into_owned())
+        })
+        .map_err(|m| die(m.as_bytes()))?;
+        let repo = rv::repo_path(&t);
+        let number = match &t.sel {
+            rv::Selector::Number(n) => *n,
+            rv::Selector::Branch(b) => {
+                let found = self.rest_get(tok, &rv::branch_lookup_path(&t, b))?;
+                found[0]["number"].as_u64().ok_or_else(|| {
+                    die(format!("no pull requests found for branch \"{b}\"").as_bytes())
+                })?
+            }
+        };
+        let base = format!("repos/{repo}");
+        let mut f = rv::Fetched {
+            pr: self.rest_get(tok, &format!("{base}/pulls/{number}"))?,
+            ..Default::default()
+        };
+        let need = rv::needs(&a);
+        if need.reviews {
+            f.reviews =
+                Some(self.rest_get(tok, &format!("{base}/pulls/{number}/reviews?per_page=100"))?);
+        }
+        if need.comments {
+            f.comments = Some(self.rest_get(
+                tok,
+                &format!("{base}/issues/{number}/comments?per_page=100"),
+            )?);
+        }
+        if need.checks {
+            let sha = f.pr["head"]["sha"].as_str().unwrap_or("").to_string();
+            f.checks = Some(self.rest_get(
+                tok,
+                &format!("{base}/commits/{sha}/check-runs?per_page=100"),
+            )?);
+        }
+        let Some(fields) = &a.json else {
+            out(rv::render_text(&f).as_bytes());
+            return Ok(());
+        };
+        let v = rv::render_json(fields, &f).map_err(|m| die(m.as_bytes()))?;
+        let Some(expr) = &a.jq else {
+            let pretty = serde_json::to_string_pretty(&v).unwrap_or_default();
+            out(format!("{pretty}\n").as_bytes());
+            return Ok(());
+        };
+        // gh applies --jq with its built-in jq: strings raw, other values as
+        // compact JSON when not on a terminal. With no gh to do that here,
+        // the jq on PATH does the same (-r -c).
+        let compact = serde_json::to_vec(&v).unwrap_or_default();
+        let mut c = Command::new("jq");
+        c.args(["-r", "-c"]).arg(expr);
+        let (st, o) = run_with_input(line::GH_AS, &mut c, &compact);
+        out(&o);
+        if st != 0 {
+            return Err(st);
+        }
+        Ok(())
     }
 
     /// Fetch `mergeQueueEntry` and `latestReviews` for a PR node ID via GraphQL.
@@ -2611,6 +2742,15 @@ const PR_VIEW_ENRICH_TRIGGERS: &[&str] = &[
     "latestReviews",
     "reviews",
 ];
+
+/// `pr view ...` other than `--web` (which opens a browser, and goes to gh
+/// as it is).
+pub fn is_pr_view(args: &[Vec<u8>]) -> bool {
+    args.len() >= 2
+        && args[0] == b"pr"
+        && args[1] == b"view"
+        && !args[2..].iter().any(|a| a == b"--web" || a == b"-w")
+}
 
 /// Rewrite `pr view ... --json <fields>` so `mergeQueueEntry` does not fail
 /// `gh pr view` and `id` is fetched when GraphQL enrichment is needed.
