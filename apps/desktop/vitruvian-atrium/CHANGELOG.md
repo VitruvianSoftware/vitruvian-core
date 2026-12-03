@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.105.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.1...vitruvian-atrium-v3.105.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** detect and install rolling beta releases when beta updates are enabled ([#5759](https://github.com/VitruvianSoftware/vitruvian-core/issues/5759)) ([caa8bc8](https://github.com/VitruvianSoftware/vitruvian-core/commit/caa8bc841284574233a771c5238c6f7cc1aae536))
+
 ## [3.105.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.0...vitruvian-atrium-v3.105.1) (2026-12-03)
 
 
