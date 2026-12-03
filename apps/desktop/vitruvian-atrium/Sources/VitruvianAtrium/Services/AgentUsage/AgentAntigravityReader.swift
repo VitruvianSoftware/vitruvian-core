@@ -204,9 +204,90 @@ package enum AgentAntigravityReader {
 
     // MARK: - Live Quota Probe
 
-    /// Discovers the local language_server port and CSRF token, and requests quota limits.
+    /// Locates the `agy` CLI executable for querying live Antigravity quota.
+    package static func findAgyExecutable(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        searchPath: String? = ProcessInfo.processInfo.environment["PATH"]
+    ) -> URL? {
+        var folders: [String] = [
+            home.appending(path: ".local/bin").path,
+            "/opt/homebrew/bin",
+            "/usr/local/bin"
+        ]
+        if let searchPath {
+            for entry in searchPath.split(separator: ":").map(String.init) where entry.hasPrefix("/") {
+                if !folders.contains(entry) {
+                    folders.append(entry)
+                }
+            }
+        }
+        let fm = FileManager.default
+        for folder in folders {
+            let candidate = URL(fileURLWithPath: folder, isDirectory: true).appending(path: "agy", directoryHint: .notDirectory)
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: candidate.path, isDirectory: &isDir),
+               !isDir.boolValue,
+               fm.isExecutableFile(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    /// Environment for running `agy usage --json`, ensuring GUI launches include standard CLI paths.
+    package static func cliEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String: String] {
+        var env = base
+        env["HOME"] = home.path
+        var pathParts: [String] = [
+            home.appending(path: ".local/bin").path,
+            "/opt/homebrew/bin",
+            "/usr/local/bin"
+        ]
+        if let existing = base["PATH"], !existing.isEmpty {
+            for entry in existing.split(separator: ":").map(String.init) where !entry.isEmpty {
+                if !pathParts.contains(entry) {
+                    pathParts.append(entry)
+                }
+            }
+        }
+        env["PATH"] = pathParts.joined(separator: ":")
+        return env
+    }
+
+    /// Probes live quota limits by invoking `agy usage --json`.
+    package static func probeViaCLI(
+        executable: URL? = nil,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        searchPath: String? = ProcessInfo.processInfo.environment["PATH"],
+        timeout: TimeInterval = 15.0,
+        observed: Date? = nil
+    ) -> AgentLimits? {
+        guard let cli = executable ?? findAgyExecutable(home: home, searchPath: searchPath) else {
+            return nil
+        }
+        let result = BoundedProcessRunner.runInNewSession(
+            cli.path,
+            ["usage", "--json"],
+            timeout: timeout,
+            maxOutputBytes: 256 * 1024,
+            environment: cliEnvironment(home: home)
+        )
+        guard !result.timedOut, result.status == 0, !result.output.isEmpty else {
+            return nil
+        }
+        return parseQuotaResponse(result.output, observed: observed ?? Date())
+    }
+
+    /// Queries live Antigravity quota limits, preferring `agy usage --json` and falling back
+    /// to the local `language_server` daemon when `agy` is unavailable.
     /// Results are cached and throttled to at most once every 25 seconds unless forced.
-    package static func probeQuota(force: Bool = false) -> AgentLimits? {
+    package static func probeQuota(
+        force: Bool = false,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> AgentLimits? {
         let now = Date()
         let (shouldProbe, connection) = cache.lock.withLock { () -> (Bool, DaemonConnection?) in
             if !force && now.timeIntervalSince(cache.lastProbeDate) < 25.0 {
@@ -217,6 +298,14 @@ package enum AgentAntigravityReader {
 
         if !shouldProbe {
             return cache.lock.withLock { cache.cachedLimits }
+        }
+
+        if let limits = probeViaCLI(home: home) {
+            cache.lock.withLock {
+                cache.lastProbeDate = Date()
+                cache.cachedLimits = limits
+            }
+            return limits
         }
 
         // Check if cached connection PID is still alive via kill(pid, 0)
@@ -378,13 +467,33 @@ package enum AgentAntigravityReader {
         return parseQuotaResponse(responseData, observed: Date())
     }
 
-    /// Parses RetrieveUserQuotaSummary JSON response payload into AgentLimits.
+    /// Parses `agy usage --json` or `RetrieveUserQuotaSummary` JSON payloads into `AgentLimits`.
     package static func parseQuotaResponse(_ data: Data, observed: Date) -> AgentLimits? {
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        let parsedObject: Any?
+        if let direct = try? JSONSerialization.jsonObject(with: data) {
+            parsedObject = direct
+        } else if let start = data.firstIndex(of: 0x7B),
+                  let end = data.lastIndex(of: 0x7D),
+                  start < end {
+            parsedObject = try? JSONSerialization.jsonObject(with: data[start...end])
+        } else {
+            parsedObject = nil
+        }
+
+        guard let json = parsedObject as? [String: Any] else {
             return nil
         }
-        let container = (json["response"] as? [String: Any]) ?? json
-        guard let groups = container["groups"] as? [[String: Any]] else {
+
+        let groups: [[String: Any]]?
+        if let commandGroups = ((json["command"] as? [String: Any])?["data"] as? [String: Any])?["groups"] as? [[String: Any]] {
+            groups = commandGroups
+        } else if let responseGroups = (json["response"] as? [String: Any])?["groups"] as? [[String: Any]] {
+            groups = responseGroups
+        } else {
+            groups = json["groups"] as? [[String: Any]]
+        }
+
+        guard let groups else {
             return nil
         }
 
@@ -393,20 +502,25 @@ package enum AgentAntigravityReader {
             let groupName = (group["displayName"] as? String) ?? (group["name"] as? String)
             guard let buckets = group["buckets"] as? [[String: Any]] else { continue }
             for bucket in buckets {
-                guard let bucketId = bucket["bucketId"] as? String ?? bucket["id"] as? String else { continue }
-                let remainingFraction = (bucket["remainingFraction"] as? NSNumber)?.doubleValue ?? 1.0
-                let resetTimeStr = bucket["resetTime"] as? String ?? ""
-                let resetsAt = AgentTimestamp.parse(resetTimeStr)
+                guard let bucketId = (bucket["bucketId"] as? String) ?? (bucket["id"] as? String) else { continue }
+                guard let rawRemaining = (bucket["remaining_fraction"] as? NSNumber)?.doubleValue
+                    ?? (bucket["remainingFraction"] as? NSNumber)?.doubleValue else {
+                    continue
+                }
+                let remainingFraction = max(0.0, min(1.0, rawRemaining))
+                let resetTimeStr = (bucket["reset_time"] as? String) ?? (bucket["resetTime"] as? String) ?? ""
+                let resetsAt = AgentTimestamp.parse(resetTimeStr).flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
 
-                let isWeekly = bucketId.lowercased().contains("weekly")
+                let windowTag = (bucket["window"] as? String)?.lowercased() ?? ""
+                let isWeekly = windowTag == "weekly" || bucketId.lowercased().contains("weekly")
                 let kind: AgentLimitWindow.Kind = isWeekly ? .weekly : .session
                 let minutes = isWeekly ? 10080 : 300
                 let usedPercent = max(0.0, min(100.0, (1.0 - remainingFraction) * 100.0))
 
                 // gemini-weekly and gemini-5h are primary plan-wide limits (scope: nil)
                 // so NotchAgentLimitsCard and chosenLimit can directly display and focus them.
-                let isPrimary = bucketId == "gemini-weekly" || bucketId == "gemini-5h"
-                let scope = isPrimary ? nil : groupName
+                let isPrimary = bucketId.contains("gemini-weekly") || bucketId.contains("gemini-5h")
+                let scope: String? = isPrimary ? nil : (bucketId.contains("3p") ? "Claude/GPT" : groupName)
 
                 let window = AgentLimitWindow(
                     id: bucketId,

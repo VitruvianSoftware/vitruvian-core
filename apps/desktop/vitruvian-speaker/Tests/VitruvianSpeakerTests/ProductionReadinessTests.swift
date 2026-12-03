@@ -756,6 +756,19 @@ private final class SentinelClass {}
         #expect(SaidLedger.claim(key: again, directory: dir) != nil)
     }
 
+    @Test func theLegacyLockWindowIsReadOnTheCallersClock() throws {
+        // The older python hook's lock counts for 10 s from its modification
+        // time, measured on the hook's clock, not the wall's, so a busy
+        // machine cannot stretch or shrink the window in a test.
+        let dir = tempDir()
+        let said = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: "hello"))
+        try "1800000000.25".write(to: lock, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: said], ofItemAtPath: lock.path)
+        #expect(ClaudeStopHook.legacyLockHeld(spoken: "hello", directory: dir, now: said.addingTimeInterval(9.9)))
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: "hello", directory: dir, now: said.addingTimeInterval(10.1)))
+    }
+
     @Test func sharesTheLegacyPythonHooksLockSoNothingIsSpokenTwice() throws {
         // The 1.x google-home skill still installs stop_broadcast.py, which
         // Claude Code runs alongside ours. It locks on

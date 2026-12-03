@@ -746,13 +746,14 @@ public enum ClaudeStopHook {
     /// seconds, so it is speaking them. Only reads: the lock is the python
     /// hook's, and one this app left (marked) is not a reason to stay quiet,
     /// since the ledger already says whether a turn's reply was said.
+    /// `now` is the hook's clock, so a test's moment and the window agree.
     public static func legacyLockHeld(
-        spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory
+        spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory, now: Date = Date()
     ) -> Bool {
         let url = directory.appendingPathComponent(dedupeKey(for: spoken))
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let modified = attributes[.modificationDate] as? Date,
-              Date().timeIntervalSince(modified) < window,
+              now.timeIntervalSince(modified) < window,
               let content = try? String(contentsOf: url, encoding: .utf8), !content.isEmpty else { return false }
         return !content.hasPrefix(legacyLockMarker)
     }
@@ -816,7 +817,8 @@ public enum ClaudeStopHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
-        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
               let transcriptPath = payload["transcript_path"] as? String else { return .silent("hook input unreadable") }
@@ -836,7 +838,7 @@ public enum ClaudeStopHook {
             session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, session: session) },
-            broadcaster: broadcaster)
+            broadcaster: broadcaster, clock: clock)
     }
 
     /// The most of one subagent's transcript read for its tool calls.
@@ -898,7 +900,8 @@ public enum ClaudeStopHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: @Sendable (String) -> Void,
-        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         let config = await MainActor.run { makeConfig().config }
         guard config.enabled else { return .silent("Vitruvian Speaker is switched off") }
@@ -915,7 +918,8 @@ public enum ClaudeStopHook {
         }
         let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         guard !spoken.isEmpty else { return .silent("nothing left to say once cleaned", text: text) }
-        guard !legacyLockHeld(spoken: spoken, directory: lockDirectory) else {
+        let now = clock()
+        guard !legacyLockHeld(spoken: spoken, directory: lockDirectory, now: now) else {
             return .silent("the older google-home hook is saying it", text: spoken)
         }
         // One reply is said once per turn: the key is the turn and the whole
@@ -924,7 +928,7 @@ public enum ClaudeStopHook {
         // snoozed reply or a failed broadcast leaves it free to be tried
         // again at the turn's next stop.
         let key = SaidLedger.key(agent: agent, session: session?.id, turn: analysis.turn, text: text)
-        guard let claim = SaidLedger.claim(key: key, directory: lockDirectory) else {
+        guard let claim = SaidLedger.claim(key: key, directory: lockDirectory, now: now) else {
             return .silent("this reply was already said for this turn", text: spoken)
         }
         func handedOver(_ decision: HookDecision) -> HookDecision {
@@ -935,7 +939,7 @@ public enum ClaudeStopHook {
             claim.release()
             return decision
         }
-        if config.isSnoozed() {
+        if config.isSnoozed(at: now) {
             if config.effectiveSnoozeQueue {
                 let forwarded = AnnouncementStylist.rewrites(config)
                     ? String(text.prefix(detachedTextLimit))
@@ -1037,15 +1041,20 @@ public enum SaidLedger {
             return true
         }
         // A ledger that cannot be opened must not silence the hook.
-        return granted == false ? nil : Claim(key: key, directory: directory)
+        return granted == false ? nil : Claim(key: key, directory: directory, now: now)
     }
 
     public final class Claim: @unchecked Sendable {
         let key: String
         let directory: URL
-        init(key: String, directory: URL) {
+        /// The moment of the claim, on the hook's clock. Said lines are
+        /// stamped with it too, so the ledger is kept on one clock: one
+        /// stamped on the wall's would be pruned by a claim on another.
+        let now: Date
+        init(key: String, directory: URL, now: Date) {
             self.key = key
             self.directory = directory
+            self.now = now
         }
 
         /// The reply was said, or handed to what will say it. `legacyDirectory`
@@ -1053,10 +1062,11 @@ public enum SaidLedger {
         /// keeps clear of it.
         public func commit(spoken: String? = nil, legacyDirectory: URL? = nil) {
             let key = key
+            let stamp = now.timeIntervalSince1970
             _ = SaidLedger.edit(directory) { lines in
                 if let index = lines.firstIndex(where: { $0.key == key }) {
                     lines[index].state = "S"
-                    lines[index].time = Date().timeIntervalSince1970
+                    lines[index].time = stamp
                 }
             }
             if let spoken, let legacyDirectory {
