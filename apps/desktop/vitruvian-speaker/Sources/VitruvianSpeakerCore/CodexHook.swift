@@ -58,11 +58,16 @@ public enum CodexHook {
         public var originator: String
         /// `thread_source`, when the rollout has one (`user`, `subagent`, ...).
         public var threadSource: String?
+        /// The thread this rollout belongs to (`id`): what `CODEX_THREAD_ID`
+        /// names in the commands the thread runs, so what
+        /// `speaker-broadcast` records. Nil for a rollout without one.
+        public var id: String?
 
-        public init(source: String, originator: String = "", threadSource: String? = nil) {
+        public init(source: String, originator: String = "", threadSource: String? = nil, id: String? = nil) {
             self.source = source
             self.originator = originator
             self.threadSource = threadSource
+            self.id = id
         }
 
         /// Why Codex did not start this session for a person, or nil when
@@ -95,7 +100,8 @@ public enum CodexHook {
         }
         return SessionMeta(
             source: source, originator: payload["originator"] as? String ?? "",
-            threadSource: payload["thread_source"] as? String)
+            threadSource: payload["thread_source"] as? String,
+            id: (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// The first line of the file at `url`, read no further than `maxBytes`.
@@ -150,14 +156,30 @@ public enum CodexHook {
         // The last prompt and reply of the turn, so a turn written in both shapes counts once.
         var lastPrompt: String?
         var lastReply: String?
+        // When the turn began (`task_started`), and when the line being read was written.
+        var turnStarted: Date?
+        var lineTime: Date?
         func addPrompt(_ message: String) {
             if message == lastPrompt { return }
             lastPrompt = message
             let human = !automatedTurn && ClaudeStopHook.isHumanUserText(message)
                 && !automatedTextPrefixes.contains { message.hasPrefix($0) }
+            // A turn begins at its `task_started`, not at the prompt written just after it: the
+            // time the session's own record is asked about.
             entries.append(.init(
                 role: "user", text: message, isPlainUserPrompt: human,
-                mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(message), isPrompt: true))
+                mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(message), isPrompt: true,
+                time: turnStarted ?? lineTime))
+        }
+        func addCall(_ call: [String: Any]) {
+            let kinds = broadcastKinds(call)
+            // A tool that only announces counts as it is; a shell command is read from its
+            // text, which the session's own record overrides where it can speak.
+            if kinds.byTool {
+                entries.append(.init(role: "assistant", mentionsBroadcast: true, time: lineTime))
+            } else if kinds.byCommand {
+                entries.append(.init(role: "assistant", mentionsBroadcast: true, time: lineTime, broadcastByCommand: true))
+            }
         }
         func addReply(_ message: String, phase: String?) {
             // Narration between tool calls is not the reply.
@@ -172,8 +194,10 @@ public enum CodexHook {
                   let type = object["type"] as? String,
                   let payload = object["payload"] as? [String: Any],
                   let kind = payload["type"] as? String else { continue }
+            lineTime = ClaudeStopHook.transcriptTime(object["timestamp"])
             switch (type, kind) {
             case ("event_msg", "task_started"):
+                turnStarted = lineTime
                 let trigger = (payload["turn_attribution"] as? [String: Any])?["turn_trigger"] as? String
                 automatedTurn = trigger.map { !$0.isEmpty && !personTurnTriggers.contains($0.lowercased()) } ?? false
                 lastPrompt = nil
@@ -188,13 +212,13 @@ public enum CodexHook {
                 case "UserMessage": addPrompt(itemText(item))
                 case "AgentMessage": addReply(itemText(item), phase: item["phase"] as? String)
                 case "CommandExecution":
-                    if callBroadcasts(["command": item["command"] as Any]) { entries.append(.init(role: "assistant", mentionsBroadcast: true)) }
+                    addCall(["command": item["command"] as Any])
                 default: continue
                 }
             case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
                 entries.append(.init(role: "system", isTurnEnd: true))
             case ("response_item", "function_call"), ("response_item", "custom_tool_call"), ("response_item", "local_shell_call"):
-                if callBroadcasts(payload) { entries.append(.init(role: "assistant", mentionsBroadcast: true)) }
+                addCall(payload)
             default:
                 continue
             }
@@ -215,7 +239,16 @@ public enum CodexHook {
     /// broadcaster, or an MCP tool that is one (the Home actions with the
     /// broadcast trait).
     static func callBroadcasts(_ call: [String: Any]) -> Bool {
+        let kinds = broadcastKinds(call)
+        return kinds.byCommand || kinds.byTool
+    }
+
+    /// How a call announces, if it does: by a shell command that runs a
+    /// broadcaster (`byCommand`), or by being a tool that only announces
+    /// (`byTool`).
+    static func broadcastKinds(_ call: [String: Any]) -> (byCommand: Bool, byTool: Bool) {
         let name = ((call["namespace"] as? String) ?? "") + ((call["name"] as? String) ?? "")
+        let byTool = { ClaudeStopHook.toolBroadcasts(name: name, input: $0) }
         var arguments: Any?
         // A function call's `arguments` and a custom tool call's `input` are
         // both a string: JSON for most tools, the bare command for a shell one.
@@ -223,7 +256,7 @@ public enum CodexHook {
             arguments = text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) }
             if arguments == nil, (call["arguments"] as? String) == nil, shellToolNames.contains(name.lowercased()),
                ClaudeStopHook.commandBroadcasts(text) {
-                return true
+                return (true, false)
             }
         } else if let action = call["action"] as? [String: Any] {
             arguments = action
@@ -232,10 +265,10 @@ public enum CodexHook {
         }
         if let dict = arguments as? [String: Any] {
             for key in ["cmd", "command", "script"] {
-                if let command = shellCommand(dict[key]), ClaudeStopHook.commandBroadcasts(command) { return true }
+                if let command = shellCommand(dict[key]), ClaudeStopHook.commandBroadcasts(command) { return (true, false) }
             }
         }
-        return ClaudeStopHook.toolBroadcasts(name: name, input: arguments)
+        return (false, byTool(arguments))
     }
 
     /// Tools whose freeform input is a shell command line.
@@ -285,7 +318,9 @@ public enum CodexHook {
         guard let entries = AntigravityHook.readTurn(of: url, parse: parseRollout) else {
             return .silent("transcript unreadable")
         }
-        let session = SessionOrigin.codex(sessionID: payload["session_id"] as? String ?? "", cwd: payload["cwd"] as? String)
+        // The thread the rollout belongs to is the one whose commands `speaker-broadcast`
+        // recorded (`CODEX_THREAD_ID`); the payload's `session_id` stands in without one.
+        let session = SessionOrigin.codex(sessionID: meta.id ?? payload["session_id"] as? String ?? "", cwd: payload["cwd"] as? String)
         return await ClaudeStopHook.speakTurn(
             entries, agent: .codex, finalReply: payload["last_assistant_message"] as? String,
             session: session, config: makeConfig, history: history,
