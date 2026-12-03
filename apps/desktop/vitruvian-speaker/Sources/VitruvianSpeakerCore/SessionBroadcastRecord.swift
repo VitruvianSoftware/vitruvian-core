@@ -35,8 +35,10 @@ import Foundation
 ///   conversation folder its transcript sits in;
 /// - OpenCode (2.3.2): `OPENCODE_SESSION_ID`, set by its bash tool to the
 ///   session the plugin names;
-/// - Codex (0.173.0): `CODEX_THREAD_ID`. Speaker has no Codex hook; the
-///   line is kept so the record says what ran.
+/// - Codex (0.173.0): `CODEX_THREAD_ID`, the thread id. Its Stop hook asks
+///   the record by the rollout's own `session_meta.id` (the same id), the
+///   hook's `session_id` standing in when a rollout names none, and since
+///   the turn's `task_started`.
 ///
 /// A line reads `<unix time> <agent> <session>`. The file sits beside the
 /// settings of the Vitruvian Speaker in use (so in the extension's data

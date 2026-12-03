@@ -45,11 +45,13 @@ import Testing
     /// as the file stands when `Stop` runs.
     private static func run(
         _ fixture: String, lines: Int? = nil, lastReply: String? = "Synthetic second answer.",
-        event: String = "Stop", transcript: Bool = true, style: AnnouncementStyle = .verbatim, snoozed: Bool = false
+        event: String = "Stop", transcript: Bool = true, style: AnnouncementStyle = .verbatim, snoozed: Bool = false,
+        edit: ((String) -> String)? = nil, broadcasts: [(thread: String, at: Date)] = []
     ) async throws -> Outcome {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speaker-codex-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var text = try AgentHookRegressionTests.testdata(fixture)
+        if let edit { text = edit(text) }
         if let lines { text = text.split(separator: "\n", omittingEmptySubsequences: true).prefix(lines).joined(separator: "\n") + "\n" }
         let rollout = dir.appendingPathComponent("rollout-2026-12-02T18-00-00-019e0000-0000-7000-8000-000000000001.jsonl")
         try text.write(to: rollout, atomically: true, encoding: .utf8)
@@ -63,6 +65,10 @@ import Testing
         let manager = await AgentHookRegressionTests.manager(dir)
         await MainActor.run { manager.config.effectiveAnnouncementStyle = style }
         if snoozed { await MainActor.run { manager.config.snoozeUntil = Date().addingTimeInterval(3600) } }
+        // What `speaker-broadcast` leaves when it says something: a line for the
+        // thread Codex names in `CODEX_THREAD_ID` (`SessionBroadcastRecord`).
+        let record = await SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: manager.settingsURL))
+        for broadcast in broadcasts { record.append(environment: ["CODEX_THREAD_ID": broadcast.thread], at: broadcast.at) }
         let spoken = Calls()
         let detached = Calls()
         let decision = await CodexHook.run(
@@ -74,6 +80,88 @@ import Testing
             return true
         }
         return Outcome(decision: decision, spoken: spoken.all, detached: detached.all)
+    }
+
+    /// The real 0.173.0 interactive rollout: its thread (`session_meta.id`,
+    /// the id `CODEX_THREAD_ID` names) and when its turn started (`task_started`).
+    private static let liveThread = "01a23cfe-3906-7930-8adf-8a88b9528385"
+    private static let liveTurnStart = ClaudeStopHook.transcriptTime("2026-12-03T17:40:23.556Z")!
+    /// The older synthetic rollouts' thread and turn start (their second turn).
+    private static let oldTurnStart = ClaudeStopHook.transcriptTime("2026-12-02T18:00:01.000Z")!
+
+    // MARK: A broadcast the thread itself made
+    //
+    // `speaker-broadcast` leaves a note for the thread named in
+    // `CODEX_THREAD_ID` when it says something. The hook asks that note
+    // whether the thread announced since its turn started, as the Claude Code
+    // hook does, so the reply is not read a second time. The real 0.173.0
+    // interactive rollout holds no tool call at all: only the note can say.
+
+    @Test func aBroadcastFromThisThreadSinceTheTurnStartedKeepsTheTurnSilent() async throws {
+        let outcome = try await Self.run(
+            "codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            broadcasts: [(Self.liveThread, Self.liveTurnStart.addingTimeInterval(10))])
+        #expect(outcome.spoken.isEmpty)
+        #expect(outcome.detached.isEmpty)
+        #expect(outcome.decision.reason == "the agent already announced this turn")
+    }
+
+    @Test func aBroadcastFromAnotherThreadDoesNotSilenceThisOne() async throws {
+        let outcome = try await Self.run(
+            "codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            broadcasts: [("01a23cfe-aaaa-7930-8adf-000000000000", Self.liveTurnStart.addingTimeInterval(10))])
+        #expect(outcome.spoken == ["The Codex speaker test worked successfully."], Comment(rawValue: outcome.decision.reason))
+    }
+
+    @Test func aBroadcastFromBeforeTheTurnDoesNotSilenceIt() async throws {
+        let outcome = try await Self.run(
+            "codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            broadcasts: [(Self.liveThread, Self.liveTurnStart.addingTimeInterval(-60))])
+        #expect(outcome.spoken == ["The Codex speaker test worked successfully."], Comment(rawValue: outcome.decision.reason))
+    }
+
+    @Test func aBroadcastRightAtTheTurnStartCounts() async throws {
+        let outcome = try await Self.run(
+            "codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            broadcasts: [(Self.liveThread, Self.liveTurnStart)])
+        #expect(outcome.spoken.isEmpty)
+    }
+
+    @Test func aCommandInTheRolloutThatSaidNothingLeavesTheTurnSpoken() async throws {
+        // The rollout shows a `speaker-broadcast` call, but no note exists for the
+        // thread: the call was suppressed or failed, so the reply is still read.
+        let outcome = try await Self.run("codex_0173_broadcast_turn.jsonl", lastReply: "The Codex speaker test worked successfully.")
+        #expect(outcome.spoken == ["The Codex speaker test worked successfully."], Comment(rawValue: outcome.decision.reason))
+    }
+
+    @Test func theRolloutsOwnThreadIdIsTheKeyNotThePayloads() async throws {
+        // The hook's payload names another id than the rollout's `session_meta`
+        // (the test's payload always does): the rollout's is the thread that ran.
+        let outcome = try await Self.run(
+            "codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            broadcasts: [("019e0000-0000-7000-8000-000000000001", Self.liveTurnStart.addingTimeInterval(10))])
+        #expect(outcome.spoken == ["The Codex speaker test worked successfully."], "the payload's id is only the fallback")
+    }
+
+    @Test func theHooksSessionIdIsTheKeyWhenTheRolloutNamesNoThread() async throws {
+        // The first line without its ids: the payload's `session_id` stands in.
+        let outcome = try await Self.run(
+            "codex_0173_interactive.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            edit: { text in
+                var lines = text.components(separatedBy: "\n")
+                lines[0] = lines[0].replacingOccurrences(of: "\"id\":\"\(Self.liveThread)\"", with: "\"x\":\"\"")
+                    .replacingOccurrences(of: "\"session_id\":\"\(Self.liveThread)\"", with: "\"y\":\"\"")
+                return lines.joined(separator: "\n")
+            },
+            broadcasts: [("019e0000-0000-7000-8000-000000000001", Self.liveTurnStart.addingTimeInterval(10))])
+        #expect(outcome.spoken.isEmpty)
+        #expect(outcome.decision.reason == "the agent already announced this turn")
+    }
+
+    @Test func theRolloutsTurnStartAndPromptsCarryTheirTimes() throws {
+        let entries = CodexHook.parseRollout(try AgentHookRegressionTests.testdata("codex_0173_interactive.jsonl"))
+        let prompt = try #require(entries.filter(\.isPrompt).first)
+        #expect(prompt.time == Self.liveTurnStart, "a turn begins at its task_started, not at the prompt written after it")
     }
 
     // MARK: A real Codex 0.173.0 rollout
@@ -104,7 +192,9 @@ import Testing
     }
 
     @Test func aCodex0173TurnThatAlreadyBroadcastStaysSilent() async throws {
-        let outcome = try await Self.run("codex_0173_broadcast_turn.jsonl", lastReply: "The Codex speaker test worked successfully.")
+        let outcome = try await Self.run(
+            "codex_0173_broadcast_turn.jsonl", lastReply: "The Codex speaker test worked successfully.",
+            broadcasts: [(Self.liveThread, Self.liveTurnStart.addingTimeInterval(5))])
         #expect(outcome.spoken.isEmpty)
         #expect(outcome.decision.reason == "the agent already announced this turn")
     }
@@ -210,7 +300,9 @@ import Testing
     }
 
     @Test func aTurnThatAlreadyBroadcastStaysSilent() async throws {
-        let outcome = try await Self.run("codex_broadcast_turn.jsonl", lastReply: "Synthetic written answer.")
+        let outcome = try await Self.run(
+            "codex_broadcast_turn.jsonl", lastReply: "Synthetic written answer.",
+            broadcasts: [("019e0000-0000-7000-8000-000000000001", Self.oldTurnStart.addingTimeInterval(3))])
         #expect(outcome.spoken.isEmpty)
         #expect(outcome.decision.reason == "the agent already announced this turn")
     }
