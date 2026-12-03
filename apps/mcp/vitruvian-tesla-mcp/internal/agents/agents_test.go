@@ -24,6 +24,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -614,6 +615,64 @@ func TestReplaceDirKeepsTheOldFolderOnFailure(t *testing.T) {
 	entries, _ := os.ReadDir(root)
 	if len(entries) != 1 {
 		t.Errorf("temporary folder left behind: %v", entries)
+	}
+}
+
+// failingFS fails to open one file, like a disk error part way through a copy.
+type failingFS struct {
+	fs.FS
+	bad string
+}
+
+func (f failingFS) Open(name string) (fs.File, error) {
+	if name == f.bad {
+		return nil, errors.New("read error")
+	}
+	return f.FS.Open(name)
+}
+
+// A copy that fails part way leaves the installed skill as it was, still
+// marked, so the next install replaces it.
+func TestOpenCodeInstallSurvivesAFailedSkillCopy(t *testing.T) {
+	f := newFake(t, "opencode")
+	in := newInstaller(t, f)
+	if r := in.Install(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Installed {
+		t.Fatalf("%+v", r)
+	}
+	skill := filepath.Join(in.openCodeSkillsDir(), "tesla-control")
+	writeTestFile(t, filepath.Join(skill, "SKILL.md"), "previous version")
+
+	in.Plugin = failingFS{FS: plugin, bad: "skills/tesla-control/SKILL.md"}
+	if r := in.Install(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Failed {
+		t.Fatalf("want failed, got %+v", r)
+	}
+	if data, _ := os.ReadFile(filepath.Join(skill, "SKILL.md")); string(data) != "previous version" {
+		t.Errorf("installed skill changed by a failed copy: %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(skill, skillMarker)); err != nil {
+		t.Error("marker lost, so a rerun would refuse the folder")
+	}
+
+	in.Plugin = plugin
+	if r := in.Install(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Installed {
+		t.Fatalf("rerun: %+v", r)
+	}
+	if data, _ := os.ReadFile(filepath.Join(skill, "SKILL.md")); !strings.Contains(string(data), "name: tesla-control") {
+		t.Errorf("rerun did not install the skill: %q", data)
+	}
+}
+
+func TestSkillLinkOwnership(t *testing.T) {
+	for target, want := range map[string]bool{
+		"/h/.gemini/config/plugins/" + Name + "/skills/tesla-setup":   true,
+		"/src/apps/mcp/" + Name + "/plugin/skills/tesla-setup":        false, // plugin/ sits between
+		"/src/" + Name + "-fork/skills/tesla-setup":                   false,
+		"/h/.gemini/config/plugins/" + Name + "/skills/tesla-control": false, // a different skill
+		"/h/notes/" + Name + ".md":                                    false,
+	} {
+		if got := linksToOurSkill(target, "tesla-setup"); got != want {
+			t.Errorf("linksToOurSkill(%q) = %v, want %v", target, got, want)
+		}
 	}
 }
 

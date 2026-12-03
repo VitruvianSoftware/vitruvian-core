@@ -66,13 +66,9 @@ func runAgents(ctx context.Context, paths tesla.Paths, args []string, remove boo
 	if !filepath.IsAbs(paths.Dir) {
 		return fmt.Errorf("teslactl's folder must be an absolute path, got %q (check TESLA_MCP_HOME)", paths.Dir)
 	}
-	configHome := os.Getenv("XDG_CONFIG_HOME")
-	if !filepath.IsAbs(configHome) {
-		configHome = "" // the XDG spec says to ignore a relative value
-	}
 	in := &agents.Installer{
 		Home:       home,
-		ConfigHome: configHome,
+		ConfigHome: xdgConfigHome(os.Getenv),
 		DataDir:    paths.Dir,
 		Plugin:     vitruviantesla.Plugin(),
 		Run:        agents.ExecRunner,
@@ -90,6 +86,15 @@ func runAgents(ctx context.Context, paths tesla.Paths, args []string, remove boo
 		results = in.Install(ctx, list)
 	}
 	return report(out, results, remove)
+}
+
+// xdgConfigHome is XDG_CONFIG_HOME, or "" for the default when it is unset or
+// relative: the XDG spec says to ignore a relative value.
+func xdgConfigHome(getenv func(string) string) string {
+	if v := getenv("XDG_CONFIG_HOME"); filepath.IsAbs(v) {
+		return v
+	}
+	return ""
 }
 
 func report(out io.Writer, results []agents.Result, remove bool) error {

@@ -140,6 +140,15 @@ func TestReport(t *testing.T) {
 }
 
 // Bad arguments are refused before anything on the machine is touched.
+func TestXDGConfigHomeIgnoresRelativeValues(t *testing.T) {
+	for v, want := range map[string]string{"": "", "rel/xdg": "", "./x": "", "/abs/xdg": "/abs/xdg"} {
+		got := xdgConfigHome(func(string) string { return v })
+		if got != want {
+			t.Errorf("XDG_CONFIG_HOME=%q: got %q, want %q", v, got, want)
+		}
+	}
+}
+
 // A relative TESLA_MCP_HOME would make uninstall delete a folder under the
 // current directory.
 func TestRunAgentsRefusesRelativeDataDir(t *testing.T) {

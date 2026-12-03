@@ -579,19 +579,21 @@ func (in *Installer) uninstallOpenCode() (Outcome, string, error) {
 	}
 	remove = append(remove, stale...)
 
+	// Skills first: if one cannot be deleted, the config is still untouched
+	// and a rerun finishes the job.
 	var done []string
-	file, found, err := in.removeOpenCodeServer()
-	if err != nil {
-		return "", "", err
-	}
-	if found {
-		done = append(done, "MCP server in "+file)
-	}
 	for _, s := range remove {
 		if err := os.RemoveAll(filepath.Join(root, s)); err != nil {
 			return "", "", err
 		}
 		done = append(done, "skill "+s)
+	}
+	file, found, err := in.removeOpenCodeServer()
+	if err != nil {
+		return "", "", err
+	}
+	if found {
+		done = append([]string{"MCP server in " + file}, done...)
 	}
 	if len(done) == 0 {
 		return Skipped, "not installed", nil
@@ -608,11 +610,11 @@ func (in *Installer) removeOpenCodeServer() (file string, found bool, err error)
 		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(file)
+		target, err := filepath.EvalSymlinks(file)
 		if err != nil {
 			return file, false, err
 		}
-		data, err := os.ReadFile(real)
+		data, err := os.ReadFile(target)
 		if err != nil {
 			return file, false, err
 		}
@@ -630,11 +632,11 @@ func (in *Installer) removeOpenCodeServer() (file string, found bool, err error)
 		if !removedAny {
 			continue
 		}
-		info, err := os.Stat(real)
+		info, err := os.Stat(target)
 		if err != nil {
 			return file, false, err
 		}
-		if err := writeFileMode(real, []byte(text), info.Mode().Perm()); err != nil {
+		if err := writeFileMode(target, []byte(text), info.Mode().Perm()); err != nil {
 			return file, false, err
 		}
 		return file, true, nil
@@ -649,7 +651,8 @@ const skillMarker = "." + Name
 const skillMarkerNote = "Written by `teslactl install`; `teslactl uninstall` removes this folder.\n"
 
 // checkSkillOwned refuses a skill folder that is not this plugin's: one with
-// no marker, unless it is a link into this plugin (an older hand install).
+// no marker, unless it is a link to the same skill inside a copy of this
+// plugin (.../vitruvian-tesla-mcp/skills/<name>, an older hand install).
 func checkSkillOwned(dir string) error {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -659,13 +662,19 @@ func checkSkillOwned(dir string) error {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		if target, err := os.Readlink(dir); err == nil && strings.Contains(target, Name) {
+		if target, err := os.Readlink(dir); err == nil && linksToOurSkill(target, filepath.Base(dir)) {
 			return nil
 		}
 	} else if _, err := os.Stat(filepath.Join(dir, skillMarker)); err == nil {
 		return nil
 	}
 	return fmt.Errorf("%s exists but is not this plugin's skill, so it was left alone: move it away and run this again", dir)
+}
+
+func linksToOurSkill(target, skill string) bool {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(target)), "/")
+	n := len(parts)
+	return n >= 3 && parts[n-1] == skill && parts[n-2] == "skills" && parts[n-3] == Name
 }
 
 // staleSkills lists skill folders carrying this plugin's marker whose names are
