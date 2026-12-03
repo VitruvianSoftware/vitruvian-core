@@ -1215,6 +1215,45 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         ]
         for command in mentions { #expect(!ClaudeStopHook.commandBroadcasts(command), "\(command)") }
     }
+
+    /// A `;`, `&` or `|` inside quotes is text, not the start of a command.
+    /// This repo writes about speaker-broadcast in commit messages, and a
+    /// reply was lost when one of them read as an announcement.
+    static let quotedMentions = [
+        "git commit -m \"docs: a; speaker-broadcast note\"",
+        "git commit -m 'fix: x && speaker-broadcast reads the room'",
+        "echo \"a | speaker-broadcast\"",
+        "printf '%s\\n' \"done; speaker-broadcast next\"",
+        "echo speaker-broadcast",
+        "printf 'speaker-broadcast\\n'",
+        "git commit -F - <<'EOF'\nfix: x\n\nspeaker-broadcast now waits for the room\nEOF",
+        "cat > notes.md <<EOF\nA list:\n; speaker-broadcast \"x\"\nEOF",
+        "echo \"it's fine; speaker-broadcast\"",
+    ]
+
+    @Test(arguments: quotedMentions)
+    func aSeparatorInsideQuotesDoesNotStartACommand(command: String) async throws {
+        #expect(!ClaudeStopHook.commandBroadcasts(command), "\(command)")
+        let rows = [claudePrompt("Commit the docs"), claudeRan(command), claudeReply("Committed.")]
+        let run = try await runClaudeThroughLog(rows, finalReply: "Committed.")
+        #expect(run.spoken == ["Committed."], "\(command): \(run.lines)")
+    }
+
+    static let realCallsBesideQuotes = [
+        "timeout 20 speaker-broadcast \"The build is green.\"",
+        "cd x && speaker-broadcast \"Done.\"",
+        "git commit -m \"a; b\" && speaker-broadcast \"Committed.\"",
+        "bash -c 'cd x; speaker-broadcast \"a; b\"'",
+        "echo \"$(speaker-broadcast hi)\"",
+        "ls # don't\nspeaker-broadcast \"x\"",
+        "bash <<'EOF'\nspeaker-broadcast \"x\"\nEOF",
+        "cat <<EOF\nnotes\nEOF\nspeaker-broadcast \"x\"",
+    ]
+
+    @Test(arguments: realCallsBesideQuotes)
+    func aRealCallBesideQuotedTextIsStillSeen(command: String) {
+        #expect(ClaudeStopHook.commandBroadcasts(command), "\(command)")
+    }
 }
 
 @Suite struct QuietRequestTests {
@@ -1231,22 +1270,50 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         #expect(run.spoken.isEmpty, "\(prompt): \(run.lines)")
     }
 
-    /// Orders that leave the agent to decide, and quiet otherwise: nothing in
-    /// the transcript shows the quiet the person asked for, so these are read
-    /// from the prompt. (They were quiet before this change too.)
-    static let quietUnlessTheAgentDecides = [
-        "Run speaker-broadcast only if the deploy fails.",
-        "If anything is unhealthy, run speaker-broadcast.",
+    /// Plain requests for no speech. Nothing in the transcript shows them,
+    /// so they are read from the prompt.
+    static let noSpeechRequests = [
+        "Don't announce this.",
+        "Do not announce it.",
+        "No need to announce it.",
+        "Stay quiet on this one.",
+        "Fix it, and please keep quiet about it.",
         "Don't run speaker-broadcast for this one.",
         "Do not commit or push. Do not run speaker-broadcast or any other notification command.",
         "Check the homelab cluster health. Keep the conversational response concise; do not run `speaker-broadcast` on an all-green check.",
-        "Only announce if a test fails.",
     ]
 
-    @Test(arguments: quietUnlessTheAgentDecides)
-    func aConditionalOrNegativeOrderStaysQuietWhenTheAgentStaysQuiet(prompt: String) async throws {
+    @Test(arguments: noSpeechRequests)
+    func aRequestForNoSpeechStaysQuiet(prompt: String) async throws {
         let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("All green.")], finalReply: "All green.")
         #expect(run.spoken.isEmpty, "\(prompt): \(run.lines)")
+    }
+
+    /// Requests to announce on a condition. Whether it was met is not known
+    /// here, so when the agent made no announcement the reply is read: a
+    /// needed reply is never lost silently, and an unwanted one is only heard.
+    static let conditionalAnnouncements = [
+        "Only announce the result when the tests finish.",
+        "Announce only if it fails.",
+        "Run speaker-broadcast only if the deploy fails.",
+        "If anything is unhealthy, run speaker-broadcast.",
+        "Only announce if a test fails.",
+        "Don't announce unless something fails.",
+        "Do not run speaker-broadcast except when the deploy breaks.",
+    ]
+
+    @Test(arguments: conditionalAnnouncements)
+    func aConditionalAnnouncementTheAgentDidNotMakeIsRead(prompt: String) async throws {
+        let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("All green.")], finalReply: "All green.")
+        #expect(run.spoken == ["All green."], "\(prompt): \(run.lines)")
+        let made = [claudePrompt(prompt), claudeRan("speaker-broadcast \"It failed.\""), claudeReply("It failed.")]
+        #expect(try await runClaudeThroughLog(made, finalReply: "It failed.").spoken.isEmpty, "\(prompt)")
+    }
+
+    @Test func quietWordsAboutSomethingElseAreNotARequest() async throws {
+        let prompt = "Why do the fans stay quiet at idle but roar under load?"
+        let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("Fan curve.")], finalReply: "Fan curve.")
+        #expect(run.spoken == ["Fan curve."], "\(run.lines)")
     }
 }
 

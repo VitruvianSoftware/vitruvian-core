@@ -316,28 +316,42 @@ public enum ClaudeStopHook {
         return out
     }
 
-    /// The words in a prompt that ask for quiet. Only quiet is read from a
-    /// prompt: an order to announce is not, since whether the agent did is
+    /// The words in a prompt that ask for no speech. Only that is read from
+    /// a prompt: an order to announce is not, since whether the agent did is
     /// in the transcript (`toolBroadcasts`). The person asking for quiet
     /// leaves nothing there to see, so for that the prompt is all there is.
     ///
     /// - "don't announce" and its kin (`do not`, `dont`, `don't have to`,
     ///   `no need to`, `not to`);
     /// - an order *not* to run `speaker-broadcast`;
-    /// - an order to run it only on a condition ("only if it fails", "if
-    ///   anything is down, run speaker-broadcast"): the agent decides, and
-    ///   when it decides not to, the person asked for quiet.
+    /// - "stay quiet", "keep quiet", "be silent", said as an order.
+    ///
+    /// A request to announce on a condition is *not* quiet: "only announce
+    /// when the tests finish", "announce only if it fails", "if anything is
+    /// down, run speaker-broadcast", "don't announce unless it fails". The
+    /// hook cannot tell whether the condition was met. When it was, the agent
+    /// announces and the hook stays silent for that (`analyze`); when the
+    /// agent made no announcement, either the condition was not met or the
+    /// agent forgot, and reading the reply is the safer default: a needed
+    /// reply is never lost silently, and the cost of the other case is one
+    /// reply heard that was not needed. Automated runs, where an all-green
+    /// reply read aloud would recur, start with `<scheduled-task` or "This is
+    /// an automated" and stay quiet on that alone (`quietWords`).
     ///
     /// A person talking *about* the command ("why did speaker-broadcast print
-    /// the wrong room?", "how do I use speaker-broadcast?") matches none.
+    /// the wrong room?", "how do I use speaker-broadcast?"), or about quiet
+    /// things ("why do the fans stay quiet?"), matches none.
     private static let quietPatterns: [NSRegularExpression] = ([
         "\\b(?:(?:do\\s+not|don'?t)\\s+(?:(?:have|need)\\s+to\\s+)?|not\\s+to\\s+|no\\s+need\\s+to\\s+)announce",
         "\\b(?:do\\s+not|don'?t|not\\s+to)\\s+(?:ever\\s+)?(?:(?:run|use|call|invoke|execute|trigger|send)\\s+)?(?:the\\s+)?"
             + "[`'\"]?(?:[\\w./~-]*/)?speaker-broadcast",
-        "(?:speaker-broadcast|\\bannounce)[^.!?;\\n]*\\bonly\\s+(?:if|when)\\b",
-        "\\bonly\\s+(?:run\\s+|use\\s+|call\\s+)?(?:speaker-broadcast|announce)\\b[^.!?;\\n]*\\b(?:if|when)\\b",
-        "(?:^|[.!?;\\n])\\s*if\\b[^.!?;\\n,]*,\\s*(?:please\\s+)?(?:(?:run|use|call)\\s+)?(?:the\\s+)?[`'\"]?(?:speaker-broadcast|announce)",
-    ] as [String]).map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+        "(?:^|[.!?;,:\\n]|\\b(?:please|and|just|then))\\s*(?:please\\s+)?(?:stay|keep|be)\\s+(?:quiet|silent)\\b",
+    ] as [String]).map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive, .anchorsMatchLines]) }
+
+    /// After a "don't announce", the words that make it conditional ("…
+    /// unless it fails", "… except when the deploy breaks"): not quiet.
+    private static let exception = try! NSRegularExpression(
+        pattern: "^[^.!?;\\n]*\\b(?:unless|except|but\\s+(?:if|when)|only\\s+(?:if|when))\\b", options: [.caseInsensitive])
 
     /// Curly apostrophes as straight ones: macOS types `’` for `'`.
     static func straightApostrophes(_ text: String) -> String {
@@ -355,9 +369,12 @@ public enum ClaudeStopHook {
         let own = straightApostrophes(withoutQuotedText(body))
         var found: Range<String.Index>?
         for pattern in quietPatterns {
-            if let match = pattern.firstMatch(in: own, range: NSRange(own.startIndex..., in: own)),
-               let range = Range(match.range, in: own), found.map({ range.lowerBound < $0.lowerBound }) ?? true {
-                found = range
+            for match in pattern.matches(in: own, range: NSRange(own.startIndex..., in: own)) {
+                guard let range = Range(match.range, in: own) else { continue }
+                let rest = String(own[range.upperBound...])
+                if exception.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) != nil { continue }
+                if found.map({ range.lowerBound < $0.lowerBound }) ?? true { found = range }
+                break
             }
         }
         guard let found else { return nil }
@@ -421,54 +438,175 @@ public enum ClaudeStopHook {
         return name
     }
 
-    /// Where a command starts: the line's start, or after `;`, `&`, `|`, a
-    /// backtick or `$(`, then any `(` or `{` that opens a group there.
-    private static let commandStart = "(?:^|[\\n;&|`]|\\$\\()[ \\t]*(?:[({][ \\t]*)*"
+    /// Where a simple command starts, at the head of one of
+    /// `commandSegments`: past any `(` or `{` that opens a group there.
+    private static let segmentStart = "^[ \\t]*(?:[({][ \\t]*)*"
 
     /// Words that run the word after them as a command, so the command
-    /// still starts after them: shell keywords (`then`, `do`), wrappers
+    /// still starts after them: shell keywords (`then`, `do`, `if`), wrappers
     /// (`nohup`, `timeout 20`, `env`), and `NAME=value` settings.
-    private static let commandPrefixes = "(?:(?:then|do|else|elif|!|time|nohup|exec|command|builtin"
+    private static let commandPrefixes = "(?:(?:then|do|else|elif|if|while|until|!|time|nohup|exec|command|builtin"
         + "|caffeinate(?:[ \\t]+-\\w+)*|env(?:[ \\t]+-\\w+)*|g?timeout(?:[ \\t]+-\\S+)*[ \\t]+[\\d.]+[smhd]?"
         + "|\\w+=(?:'[^'\\n]*'|\"[^\"\\n]*\"|[^\\s;&|'\"]*))[ \\t]+)*"
+
+    /// A shell, at the head of a command (`bash`, `/bin/sh`, `zsh`).
+    private static let shellName = "(?:[\\w./~-]*/)?(?:ba|z|da|k)?sh"
 
     /// A shell given a command string (`bash -lc '…'`, `sh -c "…"`): the
     /// string is commands too.
     private static let shellString = try! NSRegularExpression(
-        pattern: commandStart + commandPrefixes + "(?:[\\w./~-]*/)?(?:ba|z|da|k)?sh(?:[ \\t]+-[a-zA-Z]+)*?[ \\t]+-[a-zA-Z]*c[a-zA-Z]*"
-            + "[ \\t]+(?:'([^']*)'|\"((?:[^\"\\\\]|\\\\.)*)\")",
-        options: [.anchorsMatchLines])
+        pattern: segmentStart + commandPrefixes + shellName + "(?:[ \\t]+-[a-zA-Z]+)*?[ \\t]+-[a-zA-Z]*c[a-zA-Z]*"
+            + "[ \\t]+(?:'([^']*)'|\"((?:[^\"\\\\]|\\\\.)*)\")")
 
     /// True when `command` *invokes* a broadcaster, rather than merely
-    /// containing its name. The tool name has to sit where a command goes:
-    /// start of line, or after `;`, `&`, `|`, a backtick, `$(` or a group's
-    /// `(` or `{`, past any `then`, `do`, `nohup`, `timeout 20`, `env` or
-    /// `NAME=value` — never inside a quoted string, unless that string is
-    /// one a shell is told to run (`bash -lc '…'`). It may be run by a path,
-    /// plain or quoted as one word (`'/Users/a b/…/bin/speaker-broadcast'`),
-    /// as the Antigravity and OpenCode skills do.
+    /// containing its name. The tool name has to head one of the command's
+    /// simple commands (`commandSegments`), past any group's `(` or `{` and
+    /// any `then`, `do`, `nohup`, `timeout 20`, `env` or `NAME=value`. Text
+    /// in quotes is never split into commands, so a commit message that says
+    /// "a; speaker-broadcast …" is not a call, unless the string is one a
+    /// shell is told to run (`bash -lc '…'`). It may be run by a path, plain
+    /// or quoted as one word (`'/Users/a b/…/bin/speaker-broadcast'`), as the
+    /// Antigravity and OpenCode skills do.
     static func commandBroadcasts(_ command: String) -> Bool {
+        commandSegments(command).contains(where: segmentBroadcasts)
+    }
+
+    private static func segmentBroadcasts(_ segment: String) -> Bool {
         func invokes(_ tool: String) -> Bool {
-            let start = commandStart + commandPrefixes
+            let start = segmentStart + commandPrefixes
             let plain = start + "(?:[\\w./~-]*/)?(?:[\\w .-]*\\.app/Contents/MacOS/)?\(tool)\\b"
             let quoted = start + "(['\"])(?:[^'\"\\n]*/)?\(tool)\\1"
-            return command.range(of: plain, options: [.regularExpression]) != nil
-                || command.range(of: quoted, options: [.regularExpression]) != nil
+            return segment.range(of: plain, options: [.regularExpression]) != nil
+                || segment.range(of: quoted, options: [.regularExpression]) != nil
         }
         if invokes("speaker-broadcast") { return true }
         // The app binary does many things; only --say speaks.
-        if invokes("VitruvianSpeaker") && command.range(of: "(?:^|\\s)--say(?:\\s|$)", options: .regularExpression) != nil {
+        if invokes("VitruvianSpeaker") && segment.range(of: "(?:^|\\s)--say(?:\\s|$)", options: .regularExpression) != nil {
             return true
         }
-        let whole = NSRange(command.startIndex..., in: command)
-        for match in shellString.matches(in: command, range: whole) {
-            if let single = Range(match.range(at: 1), in: command), commandBroadcasts(String(command[single])) { return true }
-            if let double = Range(match.range(at: 2), in: command) {
-                let inner = command[double].replacingOccurrences(of: "\\\\(.)", with: "$1", options: .regularExpression)
-                if commandBroadcasts(inner) { return true }
-            }
+        guard let match = shellString.firstMatch(in: segment, range: NSRange(segment.startIndex..., in: segment)) else {
+            return false
+        }
+        if let single = Range(match.range(at: 1), in: segment) { return commandBroadcasts(String(segment[single])) }
+        if let double = Range(match.range(at: 2), in: segment) {
+            return commandBroadcasts(segment[double].replacingOccurrences(of: "\\\\(.)", with: "$1", options: .regularExpression))
         }
         return false
+    }
+
+    /// The simple commands in a shell command line, split where the shell
+    /// splits them: at `;`, `&`, `|` and line breaks, and where a `$(…)` or
+    /// backtick substitution starts. Only outside quotes: a quoted string is
+    /// one word of text, whatever it says. A substitution inside double
+    /// quotes (`"$(speaker-broadcast hi)"`) still runs, so it is split out.
+    /// A `#` comment is skipped, and so is a here-document's body, unless the
+    /// here-document is fed to a shell (`bash <<'EOF'`), where it is code.
+    /// Unbalanced quotes leave the rest as text: at worst a reply is read
+    /// twice, never lost.
+    static func commandSegments(_ command: String) -> [String] {
+        enum Quote { case none, single, double }
+        let chars = Array(command)
+        var segments: [String] = []
+        var current = ""
+        var quote = Quote.none
+        // Inside a substitution: the quoting to go back to, and what closes it.
+        var open: [(back: Quote, closer: Character)] = []
+        var heredocs: [(delimiter: String, stripTabs: Bool, code: Bool)] = []
+        func cut() {
+            segments.append(current)
+            current = ""
+        }
+        func atWordStart() -> Bool {
+            guard let last = current.last else { return true }
+            return last == " " || last == "\t" || ";&|()".contains(last)
+        }
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            let next: Character? = i + 1 < chars.count ? chars[i + 1] : nil
+            if quote == .single {
+                current.append(c)
+                if c == "'" { quote = .none }
+                i += 1
+                continue
+            }
+            if quote == .double {
+                if c == "\\", let next {
+                    current.append(c); current.append(next); i += 2
+                } else if c == "\"" {
+                    current.append(c); quote = .none; i += 1
+                } else if c == "$", next == "(" {
+                    open.append((.double, ")")); quote = .none; cut(); i += 2
+                } else if c == "`" {
+                    open.append((.double, "`")); quote = .none; cut(); i += 1
+                } else {
+                    current.append(c); i += 1
+                }
+                continue
+            }
+            if let top = open.last, c == top.closer {
+                open.removeLast()
+                quote = top.back
+                current.append(c)
+                i += 1
+                continue
+            }
+            switch c {
+            case "\\":
+                current.append(c)
+                if let next { current.append(next) }
+                i += 2
+            case "'":
+                quote = .single; current.append(c); i += 1
+            case "\"":
+                quote = .double; current.append(c); i += 1
+            case "#" where atWordStart():
+                while i < chars.count, chars[i] != "\n" { i += 1 }
+            case "$" where next == "(":
+                open.append((.none, ")")); cut(); i += 2
+            case "`":
+                open.append((.none, "`")); cut(); i += 1
+            case "<" where next == "<" && (i == 0 || chars[i - 1] != "<") && (i + 2 >= chars.count || chars[i + 2] != "<"):
+                // A here-document: `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`.
+                var j = i + 2
+                let stripTabs = j < chars.count && chars[j] == "-"
+                if stripTabs { j += 1 }
+                while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
+                var word = ""
+                while j < chars.count, !" \t\n;&|<>()".contains(chars[j]) {
+                    if !"'\"\\".contains(chars[j]) { word.append(chars[j]) }
+                    j += 1
+                }
+                let fedToShell = current.range(of: segmentStart + commandPrefixes + shellName + "(?:\\s|$)",
+                                               options: .regularExpression) != nil
+                // A delimiter is a name (`EOF`, `'END'`), not a number: `$((1 << 2))` is a shift.
+                if let first = word.first, first.isLetter || first == "_" { heredocs.append((word, stripTabs, fedToShell)) }
+                current += String(chars[i..<j])
+                i = j
+            case ";", "&", "|":
+                cut(); i += 1
+            case "\n":
+                cut(); i += 1
+                for doc in heredocs {
+                    var body: [String] = []
+                    while i < chars.count {
+                        var end = i
+                        while end < chars.count, chars[end] != "\n" { end += 1 }
+                        let line = String(chars[i..<end])
+                        i = min(end + 1, chars.count)
+                        let bare = doc.stripTabs ? String(line.drop(while: { $0 == "\t" })) : line
+                        if bare == doc.delimiter { break }
+                        body.append(line)
+                    }
+                    if doc.code { segments += commandSegments(body.joined(separator: "\n")) }
+                }
+                heredocs.removeAll()
+            default:
+                current.append(c); i += 1
+            }
+        }
+        cut()
+        return segments
     }
 
     /// The last assistant text of the current turn (everything after the last
