@@ -827,7 +827,7 @@ fn earlier_map_base_rules() {
         ("zzz", "d", 9, false, "not an ancestor"),
     ];
     for (m, base, max, ok, why) in cases {
-        let (got_ok, got_why) = earlier_map_base(&g, m, base, *max);
+        let (got_ok, got_why, _) = earlier_map_base(&g, m, base, *max);
         assert!(
             got_ok == *ok && got_why.contains(why),
             "{m}..{base}: ({got_ok}, {got_why})"
@@ -835,8 +835,78 @@ fn earlier_map_base_rules() {
     }
     assert_eq!(
         earlier_map_base(&g, "c", "d", 9).1,
-        "note: dependency map is from 1 commit(s) back (c); planning against that commit, so everything changed since then counts as changed"
+        "note: dependency map is from 1 commit(s) back (c); nothing since then changed the build graph, so it plans this change's own files as a map of the diff base would"
     );
+    assert_eq!(earlier_map_base(&g, "c", "d", 9).2, Widening::None);
+}
+
+#[test]
+fn earlier_map_base_says_how_far_it_widens() {
+    let g = FakeGraph {
+        commits: vec!["a", "b", "c", "d"],
+        files: [
+            ("b", v(&["apps/x/BUILD.bazel", "apps/x/main.go"])),
+            ("c", v(&["apps/y/defs.bzl"])),
+            ("d", v(&["apps/z/main.go"])),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    let (ok, why, w) = earlier_map_base(&g, "a", "b", 9);
+    assert!(ok, "{why}");
+    assert_eq!(w, Widening::BuildFiles(v(&["apps/x/BUILD.bazel"])));
+    assert!(
+        why.contains("only BUILD files changed since then (apps/x/BUILD.bazel)"),
+        "{why}"
+    );
+    let (ok, why, w) = earlier_map_base(&g, "a", "d", 9);
+    assert!(ok, "{why}");
+    assert_eq!(w, Widening::Full("apps/y/defs.bzl".into()));
+    assert!(
+        why.contains(
+            "apps/y/defs.bzl changed since then, so everything changed since that commit counts"
+        ),
+        "{why}"
+    );
+}
+
+#[test]
+fn widening_for_files_that_shape_the_build_graph() {
+    let cases: &[(&[&str], Widening)] = &[
+        (&[], Widening::None),
+        (
+            &["apps/a/x.swift", "apps/a/README.md", "apps/a/BUILD.txt"],
+            Widening::None,
+        ),
+        (
+            &["apps/a/BUILD", "apps/a/x.swift", "apps/b/BUILD.bazel"],
+            Widening::BuildFiles(v(&["apps/a/BUILD", "apps/b/BUILD.bazel"])),
+        ),
+        (
+            &["apps/a/BUILD", "apps/a/defs.bzl"],
+            Widening::Full("apps/a/defs.bzl".into()),
+        ),
+        (
+            &["apps/web/pnpm-lock.yaml"],
+            Widening::Full("apps/web/pnpm-lock.yaml".into()),
+        ),
+        (
+            &["apps/cli/go.mod"],
+            Widening::Full("apps/cli/go.mod".into()),
+        ),
+        (
+            &["apps/r/Cargo.lock"],
+            Widening::Full("apps/r/Cargo.lock".into()),
+        ),
+        (
+            &["apps/a/REPO.bazel"],
+            Widening::Full("apps/a/REPO.bazel".into()),
+        ),
+        (&[".bazelignore"], Widening::Full(".bazelignore".into())),
+    ];
+    for (files, want) in cases {
+        assert_eq!(&widening_for(&v(files)), want, "{files:?}");
+    }
 }
 
 #[test]
@@ -1740,9 +1810,9 @@ fn live_query_plans_the_change_not_the_commits_since_the_map() {
 
 #[test]
 fn a_map_that_answers_still_plans_the_widened_diff() {
-    // Widening is what makes an older map safe to use: a package changed
-    // since its commit may have new dependents it does not record. When it
-    // answers, the commits since it count as changed, as before.
+    // The engine plans the files it is given. When the commits since an
+    // older map changed what the diff cannot bound (a .bzl macro, a
+    // lockfile), the cli widens to them, and a map that answers plans them.
     let d = queue_repo("queue-map");
     let failing = Mock::failing();
     let mut e = Engine::new(d.to_str().unwrap(), &failing);
@@ -1816,4 +1886,182 @@ fn widening_is_kept_only_for_a_map_that_loaded() {
         (own.clone(), None)
     );
     assert_eq!(settle_widening(own.clone(), None, false), (own, None));
+}
+
+use crate::git::{rev_parse, DiffOptions};
+use unitfile::gocompat::exec::{self, Cmd, Ctx};
+
+/// A repository whose main has an older map's commit, the commits a queue
+/// entry sits on, and the entry itself: (root, map commit, entry base, head).
+fn queue_git_repo(tag: &str, between: &[(&str, &str)]) -> (PathBuf, String, String, String) {
+    let d = queue_repo(tag);
+    let root = d.to_str().unwrap().to_string();
+    let ctx = Ctx::background();
+    let run_git = |args: &[&str]| {
+        let mut c = Cmd::new("git", args);
+        c.dir = root.clone();
+        let (r, out) = exec::run(&c, &ctx);
+        assert!(
+            r.is_ok(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    write(&d, "apps/courier/Inbox.swift", "v1\n");
+    write(&d, "apps/wand/Chip.swift", "v1\n");
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "map commit"]);
+    let map_commit = rev_parse(&ctx, &root, "HEAD");
+    // The entries ahead in the queue, or commits that landed since the map.
+    for (path, content) in between {
+        write(&d, path, content);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", &format!("ahead: {path}")]);
+    }
+    let base = rev_parse(&ctx, &root, "HEAD");
+    // The entry: a Courier-only change.
+    write(&d, "apps/courier/Inbox.swift", "v2\n");
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "the entry"]);
+    let head = rev_parse(&ctx, &root, "HEAD");
+    (d, map_commit, base, head)
+}
+
+/// Plans a queue entry the way the cli does against an older map, and
+/// returns the files planned, the base, the units woken and the log line.
+fn plan_queue_entry(
+    tag: &str,
+    between: &[(&str, &str)],
+) -> (Vec<String>, String, Vec<String>, String, String) {
+    let (d, map_commit, base, head) = queue_git_repo(tag, between);
+    let root = d.to_str().unwrap().to_string();
+    let map_path = d.join("rdeps-map.json");
+    fs::write(
+        &map_path,
+        format!(r#"{{"schema":1,"commit":"{map_commit}"}}"#),
+    )
+    .unwrap();
+    let ctx = Ctx::background();
+    let diff = DiffOptions {
+        repo_root: root.clone(),
+        base: base.clone(),
+        head: head.clone(),
+        event: "merge_group".to_string(),
+        ..Default::default()
+    };
+    let (own, own_base) = match git::extract_changed_files(&ctx, &diff) {
+        (Ok(f), rev) => (f, rev),
+        (Err(e), _) => panic!("diff: {e}"),
+    };
+    assert_eq!(own, v(&["apps/courier/Inbox.swift"]));
+    let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
+        &ctx,
+        &diff,
+        map_path.to_str().unwrap(),
+        9,
+        own.clone(),
+        own_base.clone(),
+    );
+    assert_eq!(own_change, Some((own, own_base)), "{why}");
+    let failing = Mock::failing();
+    let mut e = Engine::new(&root, &failing);
+    let mut m = old_map(&["", "apps/courier", "apps/wand", "apps/newpkg"]);
+    m.commit = map_commit.clone();
+    e.rdeps_map = Some(m);
+    e.own_change = own_change;
+    let p = e.compute_plan(files.clone(), &rev, &head).unwrap();
+    assert_eq!(p.plan_source, PLAN_SOURCE_MAP, "{}", p.plan_source_note);
+    let units = names(&p).into_iter().map(String::from).collect();
+    (files, rev, units, why, map_commit)
+}
+
+#[test]
+fn a_queue_entry_plans_only_its_own_change_when_nothing_ahead_touched_the_graph() {
+    // #5664: a Courier entry behind a Wand fix ran the Wand Mac job too.
+    let (files, rev, units, why, map_commit) =
+        plan_queue_entry("fresh-none", &[("apps/wand/Chip.swift", "v2\n")]);
+    assert_eq!(files, v(&["apps/courier/Inbox.swift"]), "{why}");
+    assert_eq!(rev, map_commit, "the map is loaded for its own commit");
+    assert_eq!(units, vec!["courier-macos"], "{why}");
+    assert!(
+        why.contains("nothing since then changed the build graph"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_build_file_changed_ahead_is_planned_with_the_entry() {
+    let (files, rev, units, why, map_commit) = plan_queue_entry(
+        "fresh-build",
+        &[
+            ("apps/wand/Chip.swift", "v2\n"),
+            (
+                "apps/wand/BUILD",
+                &(unit_build("wand-macos", "//apps/wand:wand_test") + "# a new dep\n"),
+            ),
+        ],
+    );
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/wand/BUILD"]),
+        "{why}"
+    );
+    assert_eq!(rev, map_commit);
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+}
+
+#[test]
+fn a_macro_changed_ahead_widens_to_everything_since_the_map() {
+    let (files, _, units, why, _) = plan_queue_entry(
+        "fresh-bzl",
+        &[
+            ("apps/wand/Chip.swift", "v2\n"),
+            ("apps/newpkg/defs.bzl", "X = 1\n"),
+        ],
+    );
+    assert_eq!(
+        files,
+        v(&[
+            "apps/courier/Inbox.swift",
+            "apps/newpkg/defs.bzl",
+            "apps/wand/Chip.swift"
+        ]),
+        "{why}"
+    );
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+    assert!(
+        why.contains("apps/newpkg/defs.bzl changed since then"),
+        "{why}"
+    );
+}
+
+#[test]
+fn no_older_map_leaves_the_diff_alone() {
+    let (d, _, base, head) = queue_git_repo("fresh-nomap", &[("apps/wand/Chip.swift", "v2\n")]);
+    let ctx = Ctx::background();
+    let diff = DiffOptions {
+        repo_root: d.to_str().unwrap().to_string(),
+        base: base.clone(),
+        head,
+        event: "merge_group".to_string(),
+        ..Default::default()
+    };
+    let own = v(&["apps/courier/Inbox.swift"]);
+    // No map, and a map for the diff base itself: nothing to decide.
+    let got = crate::cli::plan_against_older_map(&ctx, &diff, "", 9, own.clone(), base.clone());
+    assert_eq!(got, (own.clone(), base.clone(), None, String::new()));
+    let map_path = d.join("same.json");
+    fs::write(&map_path, format!(r#"{{"schema":1,"commit":"{base}"}}"#)).unwrap();
+    let got = crate::cli::plan_against_older_map(
+        &ctx,
+        &diff,
+        map_path.to_str().unwrap(),
+        9,
+        own.clone(),
+        base.clone(),
+    );
+    assert_eq!(got, (own, base, None, String::new()));
 }

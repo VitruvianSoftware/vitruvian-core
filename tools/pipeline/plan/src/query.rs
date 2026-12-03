@@ -525,14 +525,74 @@ pub fn peek_rdeps_map_commit(p: &str) -> String {
     commit
 }
 
+/// What the commits between an older map and the diff base mean for planning
+/// against that map. The map records which tests reach each package, and only
+/// the build graph decides that: what the commits in between did to file
+/// contents is theirs to test, in their own queue run, not this change's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Widening {
+    /// Nothing in between changed the build graph, so for this change the old
+    /// map answers as the base's own map would: plan the change's own files.
+    None,
+    /// Only BUILD files changed in between. A test that reaches the change
+    /// through an edge one of them added reaches that BUILD file's package
+    /// over edges the old map already has, so planning the change plus these
+    /// files is enough.
+    BuildFiles(Vec<String>),
+    /// A file changed in between that can rewrite packages we cannot list
+    /// from the diff (a .bzl macro, a lockfile a module extension reads), so
+    /// plan everything changed since the map. The string names the file.
+    Full(String),
+}
+
+/// Files, by name, whose change can rewrite rules in packages other than
+/// their own without a BUILD file changing: what loads them, or what a module
+/// extension generates from them, is not in the diff.
+const GRAPH_WIDE_FILES: &[&str] = &[
+    ".bazelignore",
+    "REPO.bazel",
+    "WORKSPACE",
+    "WORKSPACE.bazel",
+    "WORKSPACE.bzlmod",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "go.mod",
+    "go.sum",
+    "go.work",
+    "go.work.sum",
+    "Cargo.toml",
+    "Cargo.lock",
+];
+
+/// How to plan against an older map, given what changed between its commit
+/// and the diff base.
+pub fn widening_for(between: &[String]) -> Widening {
+    let mut build = Vec::new();
+    for f in between {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        if name.ends_with(".bzl") || GRAPH_WIDE_FILES.contains(&name) {
+            return Widening::Full(f.clone());
+        }
+        if name == "BUILD" || name == "BUILD.bazel" {
+            build.push(f.clone());
+        }
+    }
+    if build.is_empty() {
+        Widening::None
+    } else {
+        Widening::BuildFiles(build)
+    }
+}
+
 /// Whether a map computed at map_commit may stand in for the missing map of
-/// base_commit (#2841), and what was decided, for the log.
+/// base_commit (#2841), what was decided, for the log, and how far the diff
+/// must widen to plan against it.
 pub fn earlier_map_base(
     g: &dyn RevGraph,
     map_commit: &str,
     base_commit: &str,
     max_behind: i64,
-) -> (bool, String) {
+) -> (bool, String, Widening) {
     let short = if map_commit.len() > 12 {
         map_commit.get(..12).unwrap_or(map_commit)
     } else {
@@ -542,6 +602,7 @@ pub fn earlier_map_base(
         return (
             false,
             format!("dependency map not used (it is for {short}, which is not an ancestor of the diff base)"),
+            Widening::None,
         );
     }
     let behind = match g.commits_between(map_commit, base_commit) {
@@ -550,6 +611,7 @@ pub fn earlier_map_base(
             return (
                 false,
                 format!("dependency map not used (cannot count commits since {short}: {e})"),
+                Widening::None,
             )
         }
     };
@@ -557,6 +619,7 @@ pub fn earlier_map_base(
         return (
             false,
             format!("dependency map not used (it is {behind} commits behind the diff base, limit {max_behind})"),
+            Widening::None,
         );
     }
     let between = match g.changed_files(map_commit, base_commit) {
@@ -565,6 +628,7 @@ pub fn earlier_map_base(
             return (
                 false,
                 format!("dependency map not used (cannot list changes since {short}: {e})"),
+                Widening::None,
             )
         }
     };
@@ -573,10 +637,23 @@ pub fn earlier_map_base(
         return (
             false,
             format!("dependency map not used (since {short}, {reason})"),
+            Widening::None,
         );
     }
+    let widening = widening_for(&between);
+    let how = match &widening {
+        Widening::None => "nothing since then changed the build graph, so it plans this change's own files as a map of the diff base would".to_string(),
+        Widening::BuildFiles(b) => format!(
+            "only BUILD files changed since then ({}), so it plans this change's own files plus those",
+            b.join(", ")
+        ),
+        Widening::Full(f) => format!(
+            "{f} changed since then, so everything changed since that commit counts as changed"
+        ),
+    };
     (
         true,
-        format!("note: dependency map is from {behind} commit(s) back ({short}); planning against that commit, so everything changed since then counts as changed"),
+        format!("note: dependency map is from {behind} commit(s) back ({short}); {how}"),
+        widening,
     )
 }

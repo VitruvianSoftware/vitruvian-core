@@ -35,7 +35,7 @@ use crate::git::{self, DiffOptions, GitRevGraph};
 use crate::query::{self, BazelQueryRunner};
 use crate::{
     check_global_impact, earlier_map_base, is_docs_only, load_rdeps_map, peek_rdeps_map_commit,
-    Engine, MatrixEntry,
+    Engine, MatrixEntry, Widening,
 };
 
 fn flags() -> Vec<Flag> {
@@ -222,40 +222,21 @@ pub fn main_with(args: Vec<String>) -> i32 {
 
     let rdeps_map_path = f.str("rdeps-map");
     let max_behind = f.int("rdeps-map-max-behind");
-    // Set when the diff is widened back to an older map's commit: the
-    // change's own files and base, for when that map turns out not to answer.
+    // Set when the plan moves back to an older map's commit: the change's own
+    // files and base, for when that map turns out not to answer.
     let mut own_change: Option<(Vec<String>, String)> = None;
-    if diff_ok && !rdeps_map_path.is_empty() && max_behind > 0 && !is_docs_only(&changed_files) {
-        let (global, _) = check_global_impact(&changed_files);
-        if !global {
-            let map_commit = peek_rdeps_map_commit(&rdeps_map_path);
-            let base_commit = git::rev_parse(&ctx, &repo_root, &base_rev);
-            if !map_commit.is_empty() && !base_commit.is_empty() && map_commit != base_commit {
-                let graph = GitRevGraph {
-                    root: repo_root.clone(),
-                    ctx: &ctx,
-                };
-                let (ok, mut why) = earlier_map_base(&graph, &map_commit, &base_commit, max_behind);
-                if ok {
-                    let mut widened = diff_opts.clone();
-                    widened.base = map_commit.clone();
-                    let (wres, rev) = git::extract_changed_files(&ctx, &widened);
-                    match wres {
-                        Ok(files) => {
-                            own_change = Some((
-                                std::mem::replace(&mut changed_files, files),
-                                std::mem::replace(&mut base_rev, rev),
-                            ));
-                        }
-                        Err(werr) => {
-                            why = format!(
-                                "dependency map not used (cannot diff against {map_commit}: {werr})"
-                            );
-                        }
-                    }
-                }
-                eprint(&format!("{why}\n"));
-            }
+    if diff_ok {
+        let (files, rev, own, why) = plan_against_older_map(
+            &ctx,
+            &diff_opts,
+            &rdeps_map_path,
+            max_behind,
+            changed_files,
+            base_rev,
+        );
+        (changed_files, base_rev, own_change) = (files, rev, own);
+        if !why.is_empty() {
+            eprint(&format!("{why}\n"));
         }
     }
 
@@ -404,4 +385,75 @@ pub fn settle_widening(
         Some(own) => (own, None),
         None => (planned, None),
     }
+}
+
+/// When the dependency map is for an older commit than the diff base, whether
+/// to plan against it and with which files (#2841, #5735). Returns the files
+/// and base to plan, the change's own files and base when they differ from
+/// those (for the engine to fall back to if the map cannot answer), and what
+/// was decided, for the log ("" when there was nothing to decide).
+///
+/// The map lists the tests that reach each package, which only the build
+/// graph decides. So when the commits in between changed no file that shapes
+/// the graph, the old map answers for this change exactly as a map of the
+/// diff base would, and the plan is the change's own files: a queue entry no
+/// longer runs the tests of the entries ahead of it. Only when they did does
+/// the plan take in more: the BUILD files they changed, or, for a change no
+/// diff can bound (a .bzl macro, a lockfile), everything since the map.
+pub fn plan_against_older_map(
+    ctx: &Ctx,
+    diff: &DiffOptions,
+    rdeps_map_path: &str,
+    max_behind: i64,
+    changed_files: Vec<String>,
+    base_rev: String,
+) -> (Vec<String>, String, Option<(Vec<String>, String)>, String) {
+    let unchanged = |files, rev, why| (files, rev, None, why);
+    if rdeps_map_path.is_empty() || max_behind <= 0 || is_docs_only(&changed_files) {
+        return unchanged(changed_files, base_rev, String::new());
+    }
+    if check_global_impact(&changed_files).0 {
+        return unchanged(changed_files, base_rev, String::new());
+    }
+    let map_commit = peek_rdeps_map_commit(rdeps_map_path);
+    let base_commit = git::rev_parse(ctx, &diff.repo_root, &base_rev);
+    if map_commit.is_empty() || base_commit.is_empty() || map_commit == base_commit {
+        return unchanged(changed_files, base_rev, String::new());
+    }
+    let graph = GitRevGraph {
+        root: diff.repo_root.clone(),
+        ctx,
+    };
+    let (ok, why, widening) = earlier_map_base(&graph, &map_commit, &base_commit, max_behind);
+    if !ok {
+        return unchanged(changed_files, base_rev, why);
+    }
+    let (planned, rev) = match widening {
+        Widening::None => (changed_files.clone(), map_commit),
+        Widening::BuildFiles(build) => {
+            let mut files = changed_files.clone();
+            files.extend(build);
+            files.sort();
+            files.dedup();
+            (files, map_commit)
+        }
+        Widening::Full(_) => {
+            // As before: the diff from the map's commit. (On a pull_request
+            // merge checkout the base resolves to HEAD^1 whatever is asked,
+            // so the map does not load and the change's own files are
+            // planned live.)
+            let mut widened = diff.clone();
+            widened.base = map_commit.clone();
+            match git::extract_changed_files(ctx, &widened) {
+                (Ok(files), rev) => (files, rev),
+                (Err(werr), _) => {
+                    let why = format!(
+                        "dependency map not used (cannot diff against {map_commit}: {werr})"
+                    );
+                    return unchanged(changed_files, base_rev, why);
+                }
+            }
+        }
+    };
+    (planned, rev, Some((changed_files, base_rev)), why)
 }
