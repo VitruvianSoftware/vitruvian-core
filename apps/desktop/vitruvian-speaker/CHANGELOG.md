@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.47.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.3...vitruvian-speaker-v1.47.4) (2026-12-03)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** fix seven bugs in how Speaker reads agent replies ([#5755](https://github.com/VitruvianSoftware/vitruvian-core/issues/5755)) ([4312d5e](https://github.com/VitruvianSoftware/vitruvian-core/commit/4312d5e75b92aa531c958e9d7cd8fe3a198be650))
+
 ## [1.47.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.2...vitruvian-speaker-v1.47.3) (2026-12-01)
 
 
