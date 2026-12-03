@@ -81,7 +81,8 @@ instead):
   `go mod download` rather than Bazel's downloader.
 - **LLVM linker `.debs`** (`ci-debs-1-linux-x64-<sha256s>` at `$HOME/.cache/ci-debs`):
   checksum-verified Ubuntu 24.04 `libicu74` and `libxml2` packages needed by `ld.lld` on
-  Ubuntu 26.04+.
+  Ubuntu 26.04+ (restored by any Linux runner lacking `libxml2.so.2`, including
+  self-hosted runners when not preinstalled in the runner image).
 
 Only [`.github/workflows/bazel-repo-cache.yaml`](../../.github/workflows/bazel-repo-cache.yaml)
 (via [`.github/actions/bazel-repo-cache-warm`](../../.github/actions/bazel-repo-cache-warm/action.yml))
