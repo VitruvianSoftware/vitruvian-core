@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-03T20:59:53Z",
+  "generated": "2026-12-03T23:16:42Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -274,25 +274,25 @@
         "zh-TW": "為 Antigravity 代理程式執行你的 Telegram 機器人，並透過快速提問隨時隨地向代理程式提問",
         "zh-HK": "為 Antigravity 代理程式執行你的 Telegram 機械人，並透過快速提問隨時隨地向代理程式提問"
       },
-      "version": "1.55.0",
+      "version": "1.55.1",
       "protocol": "2",
       "minimumAppVersion": "3.72.1",
       "source": "https://github.com/VitruvianSoftware/vitruvian-code",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/vitruvian-code-tool-1.55.0.zip",
-        "sha256": "a97d9ba0bc3202b0ccc1e84b95e891340f334c65a91e0f983120f82a056b179a",
-        "size": 91234510
+        "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.1/vitruvian-code-tool-1.55.1.zip",
+        "sha256": "89f199723dc0d06c185c19afdd0e2dd641d2dd93713596349d3ef2c9be1bc87c",
+        "size": 91237125
       },
       "downloads": {
         "arm64": {
-          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/vitruvian-code-tool-1.55.0-arm64.zip",
-          "sha256": "ddd35fd2a25fa586488a362bba72012fc549f808dff215aa57282e082f45cc8c",
-          "size": 45354894
+          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.1/vitruvian-code-tool-1.55.1-arm64.zip",
+          "sha256": "3b7d6e8a1701f51f324d0e57fd9e4d14d28c3a738c31c55697998c3b8b0c95a1",
+          "size": 45354209
         },
         "x86_64": {
-          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.0/vitruvian-code-tool-1.55.0-x86_64.zip",
-          "sha256": "dc979420c959b6c3297e1caca6d4bc123a9d3d97d2c69eee604923a737c31b31",
-          "size": 47345187
+          "url": "https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.55.1/vitruvian-code-tool-1.55.1-x86_64.zip",
+          "sha256": "b38c4a62a1627ce7cfb2f1254d7a27edde1472b65fc88082d38a86171b8996a2",
+          "size": 47344257
         }
       },
       "uses": ["notify", "storage"],
