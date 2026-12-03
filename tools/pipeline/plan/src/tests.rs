@@ -1658,3 +1658,116 @@ fn a_dot_slash_path_is_read_like_the_plain_one() {
     names.sort();
     assert_eq!(names, vec!["design-system-android", "remote"]);
 }
+
+// #5664: a Courier-only queue entry ran the Wand and Code Mac units. The map
+// was three commits old, so the diff was widened back to its commit (taking in
+// a Wand fix and a Go bump that had already landed). The map then could not
+// answer and the live query ran on the widened files. The live query reads the
+// graph at HEAD, so it must plan the change's own files.
+fn unit_build(name: &str, target: &str) -> String {
+    format!("pipeline_unit(\n    name = \"{name}\",\n    runner = \"xcode-27\",\n    test_targets = [\"{target}\"],\n)\n")
+}
+
+fn queue_repo(tag: &str) -> PathBuf {
+    let d = tmp(tag);
+    write(
+        &d,
+        "apps/courier/BUILD",
+        &unit_build("courier-macos", "//apps/courier:courier_test"),
+    );
+    write(
+        &d,
+        "apps/wand/BUILD",
+        &unit_build("wand-macos", "//apps/wand:wand_test"),
+    );
+    write(&d, "apps/newpkg/BUILD", "");
+    d
+}
+
+fn queue_mock() -> Mock {
+    Mock::new(&[
+        ("apps/courier", &["//apps/courier:courier_test"]),
+        ("apps/wand", &["//apps/wand:wand_test"]),
+    ])
+}
+
+fn old_map(packages: &[&str]) -> RdepsMap {
+    let mut tests = BTreeMap::new();
+    tests.insert(
+        "apps/courier".to_string(),
+        v(&["//apps/courier:courier_test"]),
+    );
+    tests.insert("apps/wand".to_string(), v(&["//apps/wand:wand_test"]));
+    RdepsMap {
+        schema: RDEPS_MAP_SCHEMA,
+        commit: "old".into(),
+        packages: Some(v(packages)),
+        tests: Some(tests),
+        unit_packages: None,
+    }
+}
+
+fn names(p: &Plan) -> Vec<&str> {
+    let mut n: Vec<&str> = p.matrix.iter().map(|m| m.name.as_str()).collect();
+    n.sort();
+    n
+}
+
+#[test]
+fn live_query_plans_the_change_not_the_commits_since_the_map() {
+    let d = queue_repo("queue-live");
+    let mock = queue_mock();
+    let mut e = Engine::new(d.to_str().unwrap(), &mock);
+    // The map predates apps/newpkg, so it cannot answer for the widened diff.
+    e.rdeps_map = Some(old_map(&["", "apps/courier", "apps/wand"]));
+    e.own_change = Some((v(&["apps/courier/Inbox.swift"]), "base".into()));
+    let widened = v(&[
+        "apps/courier/Inbox.swift",
+        "apps/wand/Chip.swift",
+        "apps/newpkg/go.sum",
+    ]);
+    let p = e.compute_plan(widened, "old", "HEAD").unwrap();
+    assert_eq!(p.plan_source, PLAN_SOURCE_LIVE);
+    assert_eq!(names(&p), vec!["courier-macos"], "{}", p.plan_source_note);
+    assert_eq!(p.base_rev, "base");
+    assert_eq!(p.changed_files, Some(v(&["apps/courier/Inbox.swift"])));
+    assert!(
+        p.plan_source_note.contains("own files"),
+        "{}",
+        p.plan_source_note
+    );
+}
+
+#[test]
+fn a_map_that_answers_still_plans_the_widened_diff() {
+    // Widening is what makes an older map safe to use: a package changed
+    // since its commit may have new dependents it does not record. When it
+    // answers, the commits since it count as changed, as before.
+    let d = queue_repo("queue-map");
+    let failing = Mock::failing();
+    let mut e = Engine::new(d.to_str().unwrap(), &failing);
+    e.rdeps_map = Some(old_map(&["", "apps/courier", "apps/wand", "apps/newpkg"]));
+    e.own_change = Some((v(&["apps/courier/Inbox.swift"]), "base".into()));
+    let widened = v(&["apps/courier/Inbox.swift", "apps/wand/Chip.swift"]);
+    let p = e.compute_plan(widened, "old", "HEAD").unwrap();
+    assert_eq!(p.plan_source, PLAN_SOURCE_MAP, "{}", p.plan_source_note);
+    assert_eq!(names(&p), vec!["courier-macos", "wand-macos"]);
+    assert_eq!(p.base_rev, "old");
+}
+
+#[test]
+fn without_a_widened_diff_a_map_miss_plans_what_it_was_given() {
+    let d = queue_repo("queue-nowiden");
+    let mock = queue_mock();
+    let mut e = Engine::new(d.to_str().unwrap(), &mock);
+    e.rdeps_map = Some(old_map(&["", "apps/courier"]));
+    let p = e
+        .compute_plan(
+            v(&["apps/courier/Inbox.swift", "apps/wand/Chip.swift"]),
+            "base",
+            "HEAD",
+        )
+        .unwrap();
+    assert_eq!(p.plan_source, PLAN_SOURCE_LIVE);
+    assert_eq!(names(&p), vec!["courier-macos", "wand-macos"]);
+}

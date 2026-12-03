@@ -222,6 +222,9 @@ pub fn main_with(args: Vec<String>) -> i32 {
 
     let rdeps_map_path = f.str("rdeps-map");
     let max_behind = f.int("rdeps-map-max-behind");
+    // Set when the diff is widened back to an older map's commit: the
+    // change's own files and base, for when that map turns out not to answer.
+    let mut own_change: Option<(Vec<String>, String)> = None;
     if diff_ok && !rdeps_map_path.is_empty() && max_behind > 0 && !is_docs_only(&changed_files) {
         let (global, _) = check_global_impact(&changed_files);
         if !global {
@@ -239,8 +242,10 @@ pub fn main_with(args: Vec<String>) -> i32 {
                     let (wres, rev) = git::extract_changed_files(&ctx, &widened);
                     match wres {
                         Ok(files) => {
-                            changed_files = files;
-                            base_rev = rev;
+                            own_change = Some((
+                                std::mem::replace(&mut changed_files, files),
+                                std::mem::replace(&mut base_rev, rev),
+                            ));
                         }
                         Err(werr) => {
                             why = format!(
@@ -266,6 +271,16 @@ pub fn main_with(args: Vec<String>) -> i32 {
                 eprint("no dependency map for this diff base; falling back to the live query\n")
             }
             Ok(Some(m)) => engine.rdeps_map = Some(m),
+        }
+    }
+    if let Some((files, rev)) = own_change {
+        if engine.rdeps_map.is_some() {
+            engine.own_change = Some((files, rev));
+        } else {
+            // Widened for a map that did not load: the live query plans
+            // the change's own files.
+            changed_files = files;
+            base_rev = rev;
         }
     }
 
