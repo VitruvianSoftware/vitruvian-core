@@ -419,9 +419,10 @@ public enum ClaudeStopHook {
     /// explicitly, so a test's clock and the file agree: a test that says
     /// "a moment later" is not undone by a busy machine taking seconds.
     ///
-    /// `now` is read by the caller before the lock is taken. A racer that
-    /// waited on the lock therefore compares a moment at or before the
-    /// winner's, which can only make it a duplicate, never a second speaker.
+    /// `now` is read by the caller before the lock is taken, so a hook that
+    /// waited on the lock compares the moment it read before waiting. Any
+    /// moment earlier than the winner's, or less than `window` after it,
+    /// counts as a duplicate: racing on the same words, it stays silent.
     public static func isDuplicate(
         spoken: String, window: TimeInterval = 10, directory: URL = ClaudeStopHook.lockDirectory,
         now: Date = Date()
