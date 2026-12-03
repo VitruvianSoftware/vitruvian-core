@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.56.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.55.1...vitruvian-code-v1.56.0) (2026-12-03)
+
+
+### Features
+
+* **vitruvian-code:** no Accessibility prompt on launch, and show compaction in a reopened chat ([#5771](https://github.com/VitruvianSoftware/vitruvian-core/issues/5771)) ([d82e277](https://github.com/VitruvianSoftware/vitruvian-core/commit/d82e277e253db5cf0ffe897a2e6512ba0da31366))
+* **vitruvian-code:** open recent chats with ⌘Y and let Escape close the innermost thing first ([#5773](https://github.com/VitruvianSoftware/vitruvian-core/issues/5773)) ([04eb9a2](https://github.com/VitruvianSoftware/vitruvian-core/commit/04eb9a2ed320a47aa40a5649663922cf5c98745f))
+
 ## [1.55.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.55.0...vitruvian-code-v1.55.1) (2026-12-03)
 
 
