@@ -754,7 +754,9 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
     }
 
     @Test func aKilledScriptThatPausedNothingSaysWhy() async {
-        let result = await OSAScriptRunner(deadline: 1).run("delay 30")
+        // The deadline passes at once: the script is always killed, never
+        // left to race a real one-second clock against its 30 s delay.
+        let result = await OSAScriptRunner(deadline: 1, expire: {}).run("delay 30")
         #expect(result == .failure(ScriptFailure("it did not answer within 1 seconds")))
     }
 

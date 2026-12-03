@@ -492,7 +492,8 @@ private let oneSecondPCM = Data(count: 48_000)
 
     @Test func aSlowAnswerTimesOut() async {
         let speaker = GeminiSpeaker(send: { request in
-            try await Task.sleep(for: .seconds(30))
+            // Never answers until cancelled, so only the timeout can end it.
+            try await Task.sleep(for: .seconds(3600))
             return ok(request, "{}")
         }, player: FakePlayer(), timeout: 0.2)
         await #expect(throws: GeminiSpeechError.timedOut) {

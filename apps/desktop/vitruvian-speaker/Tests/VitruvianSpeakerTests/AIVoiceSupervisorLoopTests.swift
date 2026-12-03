@@ -441,7 +441,9 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(mine.waiter.order == clone.waiter.order, "an exact tie")
         #expect(runtime.isQueuedBehind(mine), "on its own the model id would put the clone claim first")
         #expect(!runtime.isQueuedBehind(mine, modelLoaded: true), "but its model is the one loaded")
-        let url = try await runtime.waitUntilReady(model: .stock, timeout: 2, poll: 0.01, holding: mine, started: true)
+        // Ready at once; the limit only guards a hang (2 s raced a busy machine:
+        // the deadline is checked before the first look).
+        let url = try await runtime.waitUntilReady(model: .stock, timeout: 240, poll: 0.01, holding: mine, started: true)
         #expect(url == AIVoiceServerRecord.baseURL)
         let speaker = AIVoiceSpeaker(runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                                      makePlayer: { RecordingPlayer() }, log: { _ in })
@@ -672,7 +674,9 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let server = StandInModelServer()
         let runtime = AIVoiceRuntime(layout: layout, supported: true, http: server, launcher: CountingLauncher(),
                                      home: root, environment: [:], lock: "x", clock: fastClock)
-        let waiting = Task { try await runtime.waitUntilReady(model: .design, timeout: 120, poll: 0.01) }
+        // The limit only guards a hang: 120 s ran out once at 60 copies at once,
+        // where a single wait took up to two minutes.
+        let waiting = Task { try await runtime.waitUntilReady(model: .design, timeout: 240, poll: 0.01) }
         await until { !AIVoiceTicket.live(in: layout).isEmpty }
         try runtime.start(model: .stock)
         let sup = supervisor(layout.root, model: .design, server: server, launcher: StandInServerLauncher(),
