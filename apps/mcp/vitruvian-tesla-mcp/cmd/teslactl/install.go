@@ -63,9 +63,16 @@ func runAgents(ctx context.Context, paths tesla.Paths, args []string, remove boo
 	if err != nil {
 		return fmt.Errorf("finding the home directory: %w", err)
 	}
+	if !filepath.IsAbs(paths.Dir) {
+		return fmt.Errorf("teslactl's folder must be an absolute path, got %q (check TESLA_MCP_HOME)", paths.Dir)
+	}
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(configHome) {
+		configHome = "" // the XDG spec says to ignore a relative value
+	}
 	in := &agents.Installer{
 		Home:       home,
-		ConfigHome: os.Getenv("XDG_CONFIG_HOME"),
+		ConfigHome: configHome,
 		DataDir:    paths.Dir,
 		Plugin:     vitruviantesla.Plugin(),
 		Run:        agents.ExecRunner,
@@ -137,20 +144,23 @@ func installCommand(explicit string, executable func() (string, error)) (string,
 	return abs, nil
 }
 
+// looksTemporary reports a path inside a Bazel output tree, Go's build cache
+// or a `go run` folder, or a temporary folder that is cleared on reboot.
 func looksTemporary(p string) bool {
-	candidates := []string{p}
+	candidates := []string{filepath.Clean(p)}
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		candidates = append(candidates, r)
 	}
-	tmp := filepath.Clean(os.TempDir())
-	tmps := []string{tmp}
-	if r, err := filepath.EvalSymlinks(tmp); err == nil {
-		tmps = append(tmps, r)
+	var tmps []string
+	for _, t := range []string{os.TempDir(), "/tmp", "/private/tmp"} {
+		tmps = append(tmps, filepath.Clean(t))
+		if r, err := filepath.EvalSymlinks(t); err == nil {
+			tmps = append(tmps, r)
+		}
 	}
 	for _, c := range candidates {
-		slashed := filepath.ToSlash(c)
-		for _, marker := range []string{"/bazel-out/", "/_bazel_", "/execroot/", "/go-build"} {
-			if strings.Contains(slashed, marker) {
+		for _, elem := range strings.Split(filepath.ToSlash(c), "/") {
+			if elem == "bazel-out" || elem == "execroot" || strings.HasPrefix(elem, "_bazel_") || isGoBuildDir(elem) {
 				return true
 			}
 		}
@@ -161,4 +171,19 @@ func looksTemporary(p string) bool {
 		}
 	}
 	return false
+}
+
+// isGoBuildDir matches "go-build" (the build cache) and "go-build123456" (a
+// `go run` work folder), not names that merely start with it.
+func isGoBuildDir(elem string) bool {
+	rest, ok := strings.CutPrefix(elem, "go-build")
+	if !ok {
+		return false
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

@@ -102,6 +102,12 @@ func TestLooksTemporary(t *testing.T) {
 		"/repo/bazel-out/k8-fastbuild/bin/teslactl_/teslactl":                                         true,
 		"/Users/me/Library/Caches/go-build/ab/teslactl":                                               true,
 		filepath.Join(os.TempDir(), "go-run-1", "exe", "teslactl"):                                    true,
+		"/var/folders/x/T/go-build2251/b001/exe/teslactl":                                             true,
+		"/tmp/teslactl":                     true,
+		"/private/tmp/bin/teslactl":         true,
+		"/Users/me/src/go-builder/teslactl": false,
+		"/Users/me/bazel-outlet/teslactl":   false,
+		"/Users/me/tmp/teslactl":            false,
 	} {
 		if got := looksTemporary(p); got != want {
 			t.Errorf("looksTemporary(%q) = %v, want %v", p, got, want)
@@ -134,6 +140,16 @@ func TestReport(t *testing.T) {
 }
 
 // Bad arguments are refused before anything on the machine is touched.
+// A relative TESLA_MCP_HOME would make uninstall delete a folder under the
+// current directory.
+func TestRunAgentsRefusesRelativeDataDir(t *testing.T) {
+	var out bytes.Buffer
+	err := runAgents(context.Background(), tesla.Paths{Dir: "rel/tesla"}, nil, true, &out)
+	if err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestRunAgentsRejectsBadArguments(t *testing.T) {
 	paths := tesla.Paths{Dir: t.TempDir()}
 	for _, tc := range []struct {

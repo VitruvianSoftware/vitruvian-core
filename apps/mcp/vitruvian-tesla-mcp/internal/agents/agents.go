@@ -24,9 +24,11 @@
 // Every agent gets the same skills and the same MCP server, pointed at the
 // absolute path of the teslactl doing the install, so the agent does not depend
 // on PATH. Where an agent has its own installer (Claude Code's plugin commands,
-// `opencode mcp add`) it is used; otherwise the plugin folder is written
-// directly. Nothing outside the plugin's own files is touched, and a folder that
-// is not this plugin's is never overwritten.
+// `opencode mcp add`) it is used, so those agents' settings change through
+// their own tools; otherwise the plugin folder is written directly. Uninstall
+// also edits OpenCode's config file, removing only this plugin's entry. A
+// folder, link or marketplace that is not this plugin's is never overwritten
+// or removed.
 package agents
 
 import (
@@ -155,6 +157,9 @@ type Installer struct {
 // Install sets the plugin up in each agent and reports one result per agent.
 func (in *Installer) Install(ctx context.Context, agents []Agent) []Result {
 	return in.each(agents, func(a Agent) (Outcome, string, error) {
+		if err := in.validate(); err != nil {
+			return "", "", err
+		}
 		switch a {
 		case ClaudeCode:
 			return in.installClaude(ctx)
@@ -169,6 +174,9 @@ func (in *Installer) Install(ctx context.Context, agents []Agent) []Result {
 // Uninstall removes the plugin from each agent and reports one result per agent.
 func (in *Installer) Uninstall(ctx context.Context, agents []Agent) []Result {
 	return in.each(agents, func(a Agent) (Outcome, string, error) {
+		if err := in.validate(); err != nil {
+			return "", "", err
+		}
 		switch a {
 		case ClaudeCode:
 			return in.uninstallClaude(ctx)
@@ -178,6 +186,20 @@ func (in *Installer) Uninstall(ctx context.Context, agents []Agent) []Result {
 			return in.uninstallOpenCode()
 		}
 	})
+}
+
+// validate refuses relative folders: a relative DataDir would make uninstall
+// delete a folder under whatever directory it was run from.
+func (in *Installer) validate() error {
+	for _, d := range []struct{ name, path string }{{"home folder", in.Home}, {"teslactl folder", in.DataDir}} {
+		if !filepath.IsAbs(d.path) {
+			return fmt.Errorf("the %s must be an absolute path, got %q", d.name, d.path)
+		}
+	}
+	if in.ConfigHome != "" && !filepath.IsAbs(in.ConfigHome) {
+		return fmt.Errorf("the config folder must be an absolute path, got %q", in.ConfigHome)
+	}
+	return nil
 }
 
 func (in *Installer) each(agents []Agent, do func(Agent) (Outcome, string, error)) []Result {
@@ -222,15 +244,23 @@ func (in *Installer) installClaude(ctx context.Context) (Outcome, string, error)
 	if err != nil {
 		return "", "", err
 	}
+	detail := "plugin " + Name + "@" + Name + ", read from " + dir
 	where, registered := markets[Name]
 	if registered && !samePath(where, dir) {
-		// An older install from somewhere else, such as a repository checkout.
+		// A marketplace of the same name registered from somewhere else, such
+		// as a repository checkout. Two cannot share the name, so it moves
+		// here; if the move fails, the old one is put back.
 		if _, err := in.Run(ctx, claude, "plugin", "marketplace", "remove", Name); err != nil {
 			return "", "", err
 		}
-		registered = false
-	}
-	if !registered {
+		if _, err := in.Run(ctx, claude, "plugin", "marketplace", "add", dir); err != nil {
+			if _, restoreErr := in.Run(ctx, claude, "plugin", "marketplace", "add", where); restoreErr != nil {
+				return "", "", fmt.Errorf("%w; putting back the marketplace at %s also failed: %v", err, where, restoreErr)
+			}
+			return "", "", fmt.Errorf("%w (the marketplace at %s is registered again)", err, where)
+		}
+		detail += " (replaced the marketplace registered from " + where + ")"
+	} else if !registered {
 		if _, err := in.Run(ctx, claude, "plugin", "marketplace", "add", dir); err != nil {
 			return "", "", err
 		}
@@ -238,7 +268,7 @@ func (in *Installer) installClaude(ctx context.Context) (Outcome, string, error)
 	if _, err := in.Run(ctx, claude, "plugin", "install", Name+"@"+Name, "--scope", "user"); err != nil {
 		return "", "", err
 	}
-	return Installed, "plugin " + Name + "@" + Name + ", read from " + dir, nil
+	return Installed, detail, nil
 }
 
 func (in *Installer) uninstallClaude(ctx context.Context) (Outcome, string, error) {
@@ -257,6 +287,20 @@ func (in *Installer) uninstallClaude(ctx context.Context) (Outcome, string, erro
 		return Removed, "deleted " + dir + " (claude is not on PATH, so its settings were left alone)", nil
 	}
 	did := hadDir
+	markets, err := in.claudeMarketplaces(ctx, claude)
+	if err != nil {
+		return "", "", err
+	}
+	if where, ok := markets[Name]; ok && !samePath(where, dir) {
+		// Someone registered this plugin from elsewhere, such as a repository
+		// checkout. That is theirs to remove.
+		if err := os.RemoveAll(dir); err != nil {
+			return "", "", err
+		}
+		_ = os.Remove(filepath.Dir(dir))
+		return Skipped, "registered from " + where + ", not by teslactl install, so it was left alone" +
+			" (remove it with `claude plugin marketplace remove " + Name + "`)", nil
+	}
 	installed, err := in.claudePluginInstalled(ctx, claude)
 	if err != nil {
 		return "", "", err
@@ -266,10 +310,6 @@ func (in *Installer) uninstallClaude(ctx context.Context) (Outcome, string, erro
 			return "", "", err
 		}
 		did = true
-	}
-	markets, err := in.claudeMarketplaces(ctx, claude)
-	if err != nil {
-		return "", "", err
 	}
 	if _, ok := markets[Name]; ok {
 		if _, err := in.Run(ctx, claude, "plugin", "marketplace", "remove", Name); err != nil {
@@ -424,10 +464,19 @@ func (in *Installer) uninstallAntigravity() (Outcome, string, error) {
 	return Removed, "deleted " + dir, nil
 }
 
-// checkAntigravityOwned refuses a plugin folder that some other plugin owns.
+// checkAntigravityOwned refuses a plugin folder that some other plugin owns,
+// and a link: install never writes one, so it is someone's own setup, such as
+// a link into a checkout.
 func checkAntigravityOwned(dir string) error {
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a link, not a folder teslactl wrote, so it was left alone: remove the link and run this again", dir)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
 	if err == nil {
@@ -451,6 +500,8 @@ func (in *Installer) openCodeDir() string {
 	return filepath.Join(base, "opencode")
 }
 
+func (in *Installer) openCodeSkillsDir() string { return filepath.Join(in.openCodeDir(), "skills") }
+
 func (in *Installer) installOpenCode(ctx context.Context) (Outcome, string, error) {
 	opencode, err := in.LookPath("opencode")
 	if err != nil {
@@ -463,7 +514,8 @@ func (in *Installer) installOpenCode(ctx context.Context) (Outcome, string, erro
 	if err != nil {
 		return "", "", err
 	}
-	root := filepath.Join(in.openCodeDir(), "skills")
+	root := in.openCodeSkillsDir()
+	// Check every folder before changing anything.
 	for _, s := range skills {
 		if err := checkSkillOwned(filepath.Join(root, s)); err != nil {
 			return "", "", err
@@ -474,35 +526,43 @@ func (in *Installer) installOpenCode(ctx context.Context) (Outcome, string, erro
 		return "", "", err
 	}
 	for _, s := range skills {
-		dst := filepath.Join(root, s)
-		if err := os.RemoveAll(dst); err != nil {
-			return "", "", err
-		}
-		if err := copyTree(in.Plugin, path.Join("skills", s), dst); err != nil {
-			return "", "", err
-		}
-		note := []byte("Written by `teslactl install`; `teslactl uninstall` removes this folder.\n")
-		if err := writeFile(filepath.Join(dst, skillMarker), note); err != nil {
+		// Built whole, marker included, then swapped in: a failure part way
+		// never leaves a folder a later run would not recognise.
+		err := replaceDir(filepath.Join(root, s), func(tmp string) error {
+			if err := copyTree(in.Plugin, path.Join("skills", s), tmp); err != nil {
+				return err
+			}
+			return writeFile(filepath.Join(tmp, skillMarker), []byte(skillMarkerNote))
+		})
+		if err != nil {
 			return "", "", err
 		}
 	}
-	return Installed, "MCP server " + Name + " and skills " + strings.Join(skills, ", "), nil
-}
-
-func (in *Installer) uninstallOpenCode() (Outcome, string, error) {
-	var done []string
-	file, found, err := in.removeOpenCodeServer()
+	// Skills an earlier version installed that this one no longer ships.
+	stale, err := staleSkills(root, skills)
 	if err != nil {
 		return "", "", err
 	}
-	if found {
-		done = append(done, "MCP server in "+file)
+	for _, s := range stale {
+		if err := os.RemoveAll(filepath.Join(root, s)); err != nil {
+			return "", "", err
+		}
 	}
+	detail := "MCP server " + Name + " and skills " + strings.Join(skills, ", ")
+	if len(stale) > 0 {
+		detail += "; removed old skills " + strings.Join(stale, ", ")
+	}
+	return Installed, detail, nil
+}
+
+func (in *Installer) uninstallOpenCode() (Outcome, string, error) {
 	skills, err := in.skillNames()
 	if err != nil {
 		return "", "", err
 	}
-	root := filepath.Join(in.openCodeDir(), "skills")
+	root := in.openCodeSkillsDir()
+	// Check every folder before changing anything, the config included.
+	var remove []string
 	for _, s := range skills {
 		dst := filepath.Join(root, s)
 		if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
@@ -511,7 +571,24 @@ func (in *Installer) uninstallOpenCode() (Outcome, string, error) {
 		if err := checkSkillOwned(dst); err != nil {
 			return "", "", err
 		}
-		if err := os.RemoveAll(dst); err != nil {
+		remove = append(remove, s)
+	}
+	stale, err := staleSkills(root, skills)
+	if err != nil {
+		return "", "", err
+	}
+	remove = append(remove, stale...)
+
+	var done []string
+	file, found, err := in.removeOpenCodeServer()
+	if err != nil {
+		return "", "", err
+	}
+	if found {
+		done = append(done, "MCP server in "+file)
+	}
+	for _, s := range remove {
+		if err := os.RemoveAll(filepath.Join(root, s)); err != nil {
 			return "", "", err
 		}
 		done = append(done, "skill "+s)
@@ -523,14 +600,19 @@ func (in *Installer) uninstallOpenCode() (Outcome, string, error) {
 }
 
 // removeOpenCodeServer deletes the server entry from OpenCode's global config,
-// keeping the rest of the file, comments included, as it was.
+// keeping the rest of the file, comments included, as it was. A config that is
+// a link (into a dotfiles repository, say) is edited where it points.
 func (in *Installer) removeOpenCodeServer() (file string, found bool, err error) {
 	for _, name := range []string{"opencode.jsonc", "opencode.json"} {
 		file = filepath.Join(in.openCodeDir(), name)
-		data, err := os.ReadFile(file)
-		if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
+		real, err := filepath.EvalSymlinks(file)
+		if err != nil {
+			return file, false, err
+		}
+		data, err := os.ReadFile(real)
 		if err != nil {
 			return file, false, err
 		}
@@ -548,11 +630,11 @@ func (in *Installer) removeOpenCodeServer() (file string, found bool, err error)
 		if !removedAny {
 			continue
 		}
-		info, err := os.Stat(file)
+		info, err := os.Stat(real)
 		if err != nil {
 			return file, false, err
 		}
-		if err := writeFileMode(file, []byte(text), info.Mode().Perm()); err != nil {
+		if err := writeFileMode(real, []byte(text), info.Mode().Perm()); err != nil {
 			return file, false, err
 		}
 		return file, true, nil
@@ -563,6 +645,8 @@ func (in *Installer) removeOpenCodeServer() (file string, found bool, err error)
 // skillMarker is left in each skill folder install writes, so a later install
 // or uninstall knows the folder is this plugin's.
 const skillMarker = "." + Name
+
+const skillMarkerNote = "Written by `teslactl install`; `teslactl uninstall` removes this folder.\n"
 
 // checkSkillOwned refuses a skill folder that is not this plugin's: one with
 // no marker, unless it is a link into this plugin (an older hand install).
@@ -582,6 +666,32 @@ func checkSkillOwned(dir string) error {
 		return nil
 	}
 	return fmt.Errorf("%s exists but is not this plugin's skill, so it was left alone: move it away and run this again", dir)
+}
+
+// staleSkills lists skill folders carrying this plugin's marker whose names are
+// not in current: skills an earlier version shipped.
+func staleSkills(root string, current []string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for _, s := range current {
+		keep[s] = true
+	}
+	var stale []string
+	for _, e := range entries {
+		if keep[e.Name()] || !e.IsDir() { // e.IsDir is false for links
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, e.Name(), skillMarker)); err == nil {
+			stale = append(stale, e.Name())
+		}
+	}
+	return stale, nil
 }
 
 func (in *Installer) skillNames() ([]string, error) {

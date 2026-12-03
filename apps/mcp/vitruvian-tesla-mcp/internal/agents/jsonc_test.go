@@ -81,6 +81,46 @@ func TestRemoveJSONCMember(t *testing.T) {
 			want: "{\n  \"mcp\": {\n  }\n}",
 		},
 		{
+			name: "only member keeps the comment on the brace line and elsewhere",
+			doc: `{
+  "mcp": { // my servers
+    // about x
+    "x": true // x note
+    // closing note
+  }
+}`,
+			path: []string{"mcp", "x"},
+			want: `{
+  "mcp": { // my servers
+    // closing note
+  }
+}`,
+		},
+		{
+			name: "only member on one line",
+			doc:  `{"x": 1}`,
+			path: []string{"x"},
+			want: `{}`,
+		},
+		{
+			name: "last member's own trailing comment goes with it",
+			doc:  "{\n  \"a\": 1,\n  \"x\": 2 // about x\n}",
+			path: []string{"x"},
+			want: "{\n  \"a\": 1\n}",
+		},
+		{
+			name: "CRLF last member",
+			doc:  "{\r\n  \"a\": 1,\r\n  // about x\r\n  \"x\": 2\r\n}\r\n",
+			path: []string{"x"},
+			want: "{\r\n  \"a\": 1\r\n}\r\n",
+		},
+		{
+			name: "CRLF middle member",
+			doc:  "{\r\n  \"x\": 2,\r\n  \"a\": 1\r\n}",
+			path: []string{"x"},
+			want: "{\r\n  \"a\": 1\r\n}",
+		},
+		{
 			name: "trailing comma after the last member",
 			doc:  "{\n  \"a\": 1,\n  \"x\": 2,\n}",
 			path: []string{"x"},
@@ -96,7 +136,7 @@ func TestRemoveJSONCMember(t *testing.T) {
 			name: "block comments and escaped quotes are skipped",
 			doc:  "{ /* \"x\": 0 */ \"k\\\"\": \"v\\\\\", \"x\": null }",
 			path: []string{"x"},
-			want: "{ /* \"x\": 0 */ \"k\\\"\": \"v\\\\\"  }",
+			want: "{ /* \"x\": 0 */ \"k\\\"\": \"v\\\\\" }",
 		},
 	}
 	for _, tt := range tests {

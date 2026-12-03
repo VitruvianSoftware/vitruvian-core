@@ -68,16 +68,21 @@ func removeJSONCMember(doc string, path ...string) (string, bool, error) {
 		// "key": value,  -> drop through the comma and the rest of its line.
 		out = doc[:start] + doc[trailingEnd(doc, m.comma+1):]
 	case idx > 0:
-		// Last member: drop the comma before it, then the member itself.
+		// Last member: drop the comma before it, then the member itself and
+		// any comment after it, keeping the line break that closes the object.
 		prevComma := obj.members[idx-1].comma
 		from := start
 		if lineStart && from > prevComma+1 {
 			from-- // the newline before the member's first line
+			if from > prevComma+1 && doc[from-1] == '\r' {
+				from--
+			}
 		}
-		out = doc[:prevComma] + doc[prevComma+1:from] + doc[m.valueEnd:]
+		out = doc[:prevComma] + doc[prevComma+1:from] + doc[lineRestEnd(doc, m.valueEnd):]
 	default:
-		// The only member.
-		out = doc[:obj.open+1] + doc[m.valueEnd:]
+		// The only member: its comment lines and the rest of its line go with
+		// it; comments elsewhere in the object stay.
+		out = doc[:start] + doc[trailingEnd(doc, m.valueEnd):]
 	}
 
 	// Never hand back something that no longer reads, or still has the member.
@@ -107,6 +112,21 @@ func leadingStart(doc string, keyStart, bound int) (int, bool) {
 		ls = prev
 	}
 	return ls, true
+}
+
+// lineRestEnd extends past spaces and a trailing // comment, stopping before
+// the line break.
+func lineRestEnd(doc string, i int) int {
+	j := i
+	for j < len(doc) && (doc[j] == ' ' || doc[j] == '\t') {
+		j++
+	}
+	if strings.HasPrefix(doc[j:], "//") {
+		for j < len(doc) && doc[j] != '\n' && doc[j] != '\r' {
+			j++
+		}
+	}
+	return j
 }
 
 // trailingEnd extends past spaces and a trailing // comment to the end of the

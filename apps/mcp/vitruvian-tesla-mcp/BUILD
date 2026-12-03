@@ -6,7 +6,6 @@
 load("@rules_go//go:def.bzl", "go_library")
 
 # The inter-app boundary (#82): nothing outside this app depends on it.
-
 package(default_visibility = ["//apps/mcp/vitruvian-tesla-mcp:__subpackages__"])
 
 # The plugin manifests, for anything that packages or validates them.

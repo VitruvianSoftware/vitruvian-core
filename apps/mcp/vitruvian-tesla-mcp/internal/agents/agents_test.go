@@ -449,6 +449,174 @@ func TestUninstallHonoursXDGConfigHome(t *testing.T) {
 	}
 }
 
+func TestInstallReportsAndRestoresAMovedMarketplace(t *testing.T) {
+	old := "/src/vitruvian-core/apps/mcp/vitruvian-tesla-mcp"
+
+	f := newFake(t, "claude")
+	f.markets[Name] = old
+	in := newInstaller(t, f)
+	r := in.Install(context.Background(), []Agent{ClaudeCode})[0]
+	if r.Outcome != Installed || !strings.Contains(r.Detail, "replaced the marketplace registered from "+old) {
+		t.Errorf("move not reported: %+v", r)
+	}
+
+	// If registering the new folder fails, the old registration comes back.
+	f = newFake(t, "claude")
+	f.markets[Name] = old
+	in = newInstaller(t, f)
+	f.failOn = "claude plugin marketplace add " + in.claudeDir()
+	r = in.Install(context.Background(), []Agent{ClaudeCode})[0]
+	if r.Outcome != Failed || !strings.Contains(r.Detail, "registered again") {
+		t.Errorf("%+v", r)
+	}
+	if f.markets[Name] != old {
+		t.Errorf("old marketplace not restored: %v", f.markets)
+	}
+}
+
+func TestUninstallLeavesAForeignClaudeMarketplace(t *testing.T) {
+	f := newFake(t, "claude")
+	checkout := "/src/vitruvian-core/apps/mcp/vitruvian-tesla-mcp"
+	f.markets[Name] = checkout
+	f.plugins[Name+"@"+Name] = true
+	in := newInstaller(t, f)
+	r := in.Uninstall(context.Background(), []Agent{ClaudeCode})[0]
+	if r.Outcome != Skipped || !strings.Contains(r.Detail, checkout) {
+		t.Errorf("%+v", r)
+	}
+	if f.markets[Name] != checkout || !f.plugins[Name+"@"+Name] {
+		t.Errorf("removed someone else's registration: %v %v", f.markets, f.plugins)
+	}
+}
+
+func TestRelativeFoldersAreRefused(t *testing.T) {
+	for _, mutate := range []func(*Installer){
+		func(in *Installer) { in.DataDir = "agents-here" },
+		func(in *Installer) { in.Home = "home" },
+		func(in *Installer) { in.ConfigHome = "xdg" },
+	} {
+		f := newFake(t, "claude", "agy", "opencode")
+		in := newInstaller(t, f)
+		mutate(in)
+		for _, r := range append(in.Install(context.Background(), All), in.Uninstall(context.Background(), All)...) {
+			if r.Outcome != Failed || !strings.Contains(r.Detail, "absolute") {
+				t.Errorf("%s: %+v", r.Agent, r)
+			}
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("ran %v", f.calls)
+		}
+	}
+}
+
+func TestUninstallEditsASymlinkedOpenCodeConfigWhereItPoints(t *testing.T) {
+	f := newFake(t)
+	in := newInstaller(t, f)
+	real := filepath.Join(in.Home, "dotfiles", "opencode.jsonc")
+	writeTestFile(t, real, `{"mcp": {"servers": {"`+Name+`": {}, "b": {}}}}`)
+	link := filepath.Join(in.Home, ".config", "opencode", "opencode.jsonc")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Removed {
+		t.Fatalf("%+v", r)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Error("the config link was replaced by a file")
+	}
+	if data, _ := os.ReadFile(real); string(data) != `{"mcp": {"servers": {"b": {}}}}` {
+		t.Errorf("target: %s", data)
+	}
+}
+
+func TestUninstallOpenCodeChecksSkillsBeforeEditingTheConfig(t *testing.T) {
+	f := newFake(t)
+	in := newInstaller(t, f)
+	file := filepath.Join(in.Home, ".config", "opencode", "opencode.jsonc")
+	cfg := `{"mcp": {"servers": {"` + Name + `": {}}}}`
+	writeTestFile(t, file, cfg)
+	writeTestFile(t, filepath.Join(in.openCodeSkillsDir(), "tesla-control", "SKILL.md"), "someone else's")
+	if r := in.Uninstall(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Failed {
+		t.Fatalf("%+v", r)
+	}
+	if data, _ := os.ReadFile(file); string(data) != cfg {
+		t.Error("edited the config before refusing")
+	}
+}
+
+func TestOldSkillsAreCleanedUp(t *testing.T) {
+	f := newFake(t, "opencode")
+	in := newInstaller(t, f)
+	root := in.openCodeSkillsDir()
+	writeTestFile(t, filepath.Join(root, "tesla-old", "SKILL.md"), "old")
+	writeTestFile(t, filepath.Join(root, "tesla-old", skillMarker), skillMarkerNote)
+	writeTestFile(t, filepath.Join(root, "unrelated", "SKILL.md"), "keep")
+
+	r := in.Install(context.Background(), []Agent{OpenCode})[0]
+	if r.Outcome != Installed || !strings.Contains(r.Detail, "removed old skills tesla-old") {
+		t.Errorf("%+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(root, "tesla-old")); !os.IsNotExist(err) {
+		t.Error("old skill kept on install")
+	}
+
+	writeTestFile(t, filepath.Join(root, "tesla-older", skillMarker), skillMarkerNote)
+	if r := in.Uninstall(context.Background(), []Agent{OpenCode})[0]; r.Outcome != Removed {
+		t.Errorf("%+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(root, "tesla-older")); !os.IsNotExist(err) {
+		t.Error("old skill kept on uninstall")
+	}
+	if _, err := os.Stat(filepath.Join(root, "unrelated", "SKILL.md")); err != nil {
+		t.Error("removed an unrelated skill")
+	}
+}
+
+func TestAntigravityLinkIsLeftAlone(t *testing.T) {
+	f := newFake(t, "agy")
+	in := newInstaller(t, f)
+	target := filepath.Join(in.Home, "src", "plugin")
+	writeTestFile(t, filepath.Join(target, "plugin.json"), `{"name":"`+Name+`"}`)
+	dir := in.antigravityDir()
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range append(in.Install(context.Background(), []Agent{Antigravity}), in.Uninstall(context.Background(), []Agent{Antigravity})...) {
+		if r.Outcome != Failed || !strings.Contains(r.Detail, "link") {
+			t.Errorf("%+v", r)
+		}
+	}
+	if info, err := os.Lstat(dir); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced")
+	}
+}
+
+func TestReplaceDirKeepsTheOldFolderOnFailure(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "skill")
+	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "old")
+	err := replaceDir(dir, func(tmp string) error {
+		writeTestFile(t, filepath.Join(tmp, "SKILL.md"), "half")
+		return errors.New("disk full")
+	})
+	if err == nil {
+		t.Fatal("want the error")
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "SKILL.md")); string(data) != "old" {
+		t.Errorf("old folder changed: %q", data)
+	}
+	entries, _ := os.ReadDir(root)
+	if len(entries) != 1 {
+		t.Errorf("temporary folder left behind: %v", entries)
+	}
+}
+
 func writeTestFile(t *testing.T, name, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
