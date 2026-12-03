@@ -403,15 +403,19 @@ private let app = "/Applications/Vitruvian Speaker.app/Contents/MacOS/VitruvianS
         #expect(history.first?.source == "Antigravity")
     }
 
-    @Test func antigravitysHookIsSilentWhenSwitchedOffOrNotDone() async throws {
+    @Test func antigravitysHookIsSilentWhenSwitchedOffOrNotFinished() async throws {
         let dir = scratch()
         let path = try Self.antigravityLogs(dir, reply: "Not yet.")
         let off = await Self.manager(dir, antigravity: false)
         let done: [String: Any] = ["transcript_path": path.path]
         #expect(try await Self.runAntigravity(dir, done, manager: off).isEmpty)
         let on = await Self.manager(dir)
+        // Not idle (a background task runs) is no reason for silence when the reply
+        // answers a person: it is the answer to what they asked.
         let busy: [String: Any] = ["transcriptPath": path.path, "terminationReason": "NO_TOOL_CALL", "fullyIdle": false]
-        #expect(try await Self.runAntigravity(dir, busy, manager: on).isEmpty)
+        #expect(try await Self.runAntigravity(dir, busy, manager: on) == ["Not yet."])
+        let cancelled: [String: Any] = ["transcriptPath": path.path, "terminationReason": "USER_CANCELED", "fullyIdle": true]
+        #expect(try await Self.runAntigravity(dir, cancelled, manager: on).isEmpty)
 
         // A subagent conversation recorded under <brain>/<parent>/.system_generated/subagents/<id>.json is silent.
         let brain = dir.appendingPathComponent("brain")

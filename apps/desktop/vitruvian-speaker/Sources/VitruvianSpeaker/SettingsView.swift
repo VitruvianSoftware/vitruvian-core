@@ -1207,6 +1207,11 @@ public struct SettingsView: View {
                                     .controlSize(.small)
                             }
                         }
+                        if let warning = st.disabledWarning {
+                            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption).foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         let quiet = door.plan.role.isQuiet
                         LabeledContent {
                             switch st.hook {

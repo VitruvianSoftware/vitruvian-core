@@ -638,9 +638,21 @@ public struct AgentIntegration {
         /// True when Claude Code uses `~/.claude/settings.json` directly because
         /// the `claude` CLI is unavailable to install the unified plugin.
         public var usingSettingsFallback: Bool
+        /// The person switched our plugin off inside the agent itself
+        /// (`enabledPlugins` in Claude Code's settings, `"enabled": false` in
+        /// Antigravity's `config.json`). It is installed, and it says nothing.
+        /// Speaker leaves it that way: that switch is theirs.
+        public var disabledInAgent: Bool
 
         /// Announcements will happen one way or another.
-        public var isConfigured: Bool { hook == .installed || configuredByInstruction }
+        public var isConfigured: Bool { (hook == .installed || configuredByInstruction) && !disabledInAgent }
+
+        /// The note Settings shows when `disabledInAgent`; nil otherwise.
+        public var disabledWarning: String? {
+            disabledInAgent
+                ? "The Vitruvian Speaker plugin is switched off in \(agent.displayName), so nothing is announced. Switch it back on there."
+                : nil
+        }
 
         /// True when two hooks would both speak the same reply. Only an
         /// agent this app hooks can be doubled up this way: the rival is a
@@ -664,7 +676,8 @@ public struct AgentIntegration {
         public init(
             agent: CodingAgent, isInstalled: Bool, hook: HookStatus, configuredByInstruction: Bool, rivalHook: URL?,
             hookProgram: String? = nil,
-            usingSettingsFallback: Bool = false
+            usingSettingsFallback: Bool = false,
+            disabledInAgent: Bool = false
         ) {
             self.agent = agent
             self.isInstalled = isInstalled
@@ -673,6 +686,7 @@ public struct AgentIntegration {
             self.rivalHook = rivalHook
             self.hookProgram = hookProgram
             self.usingSettingsFallback = usingSettingsFallback
+            self.disabledInAgent = disabledInAgent
         }
     }
 
@@ -706,7 +720,8 @@ public struct AgentIntegration {
             agent: agent, isInstalled: installed, hook: hook,
             configuredByInstruction: byInstruction, rivalHook: rival,
             hookProgram: command.map(Self.program(ofHookCommand:)),
-            usingSettingsFallback: fallback)
+            usingSettingsFallback: fallback,
+            disabledInAgent: command != nil && pluginSwitchedOff(agent))
     }
 
     /// The `speaker-broadcast` the instruction line names: a two-line shim in
@@ -840,6 +855,7 @@ public struct AgentIntegration {
                         )
                     }
                 }
+                try refreshClaudePluginCache()
                 // Remove Speaker's old Stop hook from ~/.claude/settings.json once the plugin
                 // is installed so replies are never announced twice.
                 if let settings = try? readSettings(.claudeCode),
@@ -867,6 +883,29 @@ public struct AgentIntegration {
             }
             trashLegacyPlugin(for: .opencode)
             stripBroadcastInstructions(for: .opencode)
+        }
+    }
+
+    /// Brings the copy Claude Code runs up to date with the marketplace folder
+    /// just written. Asks Claude Code to update it; when the copy is still
+    /// old (it keeps a plugin whose version did not change), installs it
+    /// again from the marketplace.
+    private func refreshClaudePluginCache() throws {
+        guard claudePluginCacheIsStale() else { return }
+        _ = try? claudeCLI.run(["plugin", "marketplace", "update", AgentPlugins.claudeMarketplaceName])
+        _ = try? claudeCLI.run(["plugin", "update", AgentPlugins.claudePluginID])
+        guard claudePluginCacheIsStale() else { return }
+        _ = try? claudeCLI.run(["plugin", "uninstall", AgentPlugins.claudePluginID])
+        _ = try? claudeCLI.run(["plugin", "marketplace", "remove", AgentPlugins.claudeMarketplaceName])
+        let added = try claudeCLI.run(["plugin", "marketplace", "add", claudeMarketplaceDirectory.path])
+        guard added.exitCode == 0 else {
+            throw IntegrationError.claudePluginCommandFailed(
+                Self.claudeFailureMessage(command: "plugin marketplace add", result: added))
+        }
+        let installed = try claudeCLI.run(["plugin", "install", AgentPlugins.claudePluginID])
+        guard installed.exitCode == 0 else {
+            throw IntegrationError.claudePluginCommandFailed(
+                Self.claudeFailureMessage(command: "plugin install", result: installed))
         }
     }
 
@@ -959,6 +998,7 @@ public struct AgentIntegration {
                     return false
                 }
                 guard files.allSatisfy({ isCurrent($0, in: claudeMarketplaceDirectory) }) else { return false }
+                guard !claudePluginCacheIsStale() else { return false }
                 let leftoverSettingsHook = (try? readSettings(.claudeCode))
                     .flatMap { Self.installedHookCommand(in: $0, agent: .claudeCode) }
                 return leftoverSettingsHook == nil
@@ -1006,23 +1046,66 @@ public struct AgentIntegration {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    private func claudePluginEnabledInSettings() -> Bool {
+    /// True when the person switched the Claude Code plugin off
+    /// (`enabledPlugins[id] == false` in `settings.json`). Absent means on.
+    private func claudePluginSwitchedOff() -> Bool {
         guard let settings = try? readSettings(.claudeCode),
-              let enabled = settings["enabledPlugins"] as? [String: Any],
-              let value = enabled[AgentPlugins.claudePluginID] as? Bool else {
-            return true
+              let enabled = settings["enabledPlugins"] as? [String: Any] else { return false }
+        return enabled[AgentPlugins.claudePluginID] as? Bool == false
+    }
+
+    /// True when Antigravity's `config.json` has the plugin switched off. It
+    /// runs a plugin it finds unless that file says `"enabled": false`.
+    private func antigravityPluginSwitchedOff() -> Bool {
+        let config = home.appendingPathComponent(".gemini/config/config.json")
+        guard let plugins = readJSONObject(at: config)?["plugins"] as? [String: Any],
+              let entry = plugins[AgentPlugins.name] as? [String: Any] else { return false }
+        return entry["enabled"] as? Bool == false
+    }
+
+    private func pluginSwitchedOff(_ agent: CodingAgent) -> Bool {
+        switch agent {
+        case .claudeCode: return claudePluginInstalled() && claudePluginSwitchedOff()
+        case .antigravity: return antigravityPluginSwitchedOff()
+        case .opencode: return false
         }
-        return value
     }
 
     private func claudePluginInstalled() -> Bool {
-        guard claudePluginEnabledInSettings(),
-              let installed = readJSONObject(at: claudePluginsDirectory.appendingPathComponent("installed_plugins.json")),
+        guard let installed = readJSONObject(at: claudePluginsDirectory.appendingPathComponent("installed_plugins.json")),
               let plugins = installed["plugins"] as? [String: Any],
               let entries = plugins[AgentPlugins.claudePluginID] as? [[String: Any]] else {
             return false
         }
         return !entries.isEmpty
+    }
+
+    /// Where Claude Code keeps the copy of the plugin it runs: the
+    /// `installPath` it recorded. Nil when it recorded none.
+    private func claudePluginCacheFolder() -> URL? {
+        guard let installed = readJSONObject(at: claudePluginsDirectory.appendingPathComponent("installed_plugins.json")),
+              let plugins = installed["plugins"] as? [String: Any],
+              let entries = plugins[AgentPlugins.claudePluginID] as? [[String: Any]],
+              let path = entries.first?["installPath"] as? String, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// True when the copy Claude Code runs is not what this app would write
+    /// now (the hook at an old path, an older skill). Claude Code copies a
+    /// plugin out of the marketplace folder once and runs the copy, so
+    /// rewriting the marketplace folder alone changes nothing it runs. False
+    /// when Claude Code recorded no copy: there is nothing to compare.
+    private func claudePluginCacheIsStale() -> Bool {
+        guard let cache = claudePluginCacheFolder() else { return false }
+        guard fileManager.fileExists(atPath: cache.path) else { return true }
+        guard let files = try? AgentPlugins.claudeMarketplaceFiles(
+            program: executablePath, hookCommand: hookCommand(for: .claudeCode)) else { return false }
+        let prefix = "plugins/\(AgentPlugins.name)/"
+        return !files.filter { $0.relativePath.hasPrefix(prefix) }.allSatisfy { file in
+            var inCache = file
+            inCache.relativePath = String(file.relativePath.dropFirst(prefix.count))
+            return isCurrent(inCache, in: cache)
+        }
     }
 
     private func claudePluginMarketplaceLocation() -> URL? {
@@ -1147,6 +1230,8 @@ public struct AgentIntegration {
                 }
                 continue
             }
+            // Switched off inside the agent: theirs to switch back on.
+            if st.disabledInAgent { continue }
             switch st.hook {
             case .installed:
                 if !st.usingSettingsFallback {
@@ -1201,14 +1286,29 @@ public struct AgentIntegration {
         return json
     }
 
+    /// Writes `settings` to the agent's settings file, changing only what
+    /// differs from what the file holds: the rest keeps its key order,
+    /// indentation and slashes (`SettingsText`). A settings file that is a
+    /// symbolic link (a dotfiles repo) is written through, so the link stays,
+    /// and the file keeps its permissions.
     private func writeSettings(_ settings: [String: Any], _ agent: CodingAgent) throws {
-        let url = agent.settingsURL(home: home)
+        let url = agent.settingsURL(home: home).resolvingSymlinksInPath()
         let dir = url.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: dir.path) {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: url, options: .atomic)
+        let existing = (try? String(contentsOf: url, encoding: .utf8))
+        var text: String?
+        if let existing, let before = try? readSettings(agent) {
+            if SettingsText.equal(before, settings) { return }
+            text = SettingsText.patch(existing, from: before, to: settings)
+        }
+        let out = text ?? SettingsText.render(settings, indent: "", unit: "  ") + "\n"
+        let permissions = (try? fileManager.attributesOfItem(atPath: url.path))?[.posixPermissions]
+        try Data(out.utf8).write(to: url, options: .atomic)
+        if let permissions {
+            try? fileManager.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+        }
     }
 
     // MARK: Legacy 1.x launch agent

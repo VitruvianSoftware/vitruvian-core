@@ -1061,3 +1061,70 @@ private let unreadableSettings = "{ not json"
         #expect(rig.home.calls.all == ["Dinner is ready.", "Antigravity: Tests pass."])
     }
 }
+
+// MARK: - A hook whose stdin never closes
+
+/// A flag one task sets and another reads.
+private final class Finished: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
+}
+
+@Suite(.serialized) struct HookStandardInputTests {
+    /// An agent that starts the hook and never closes its stdin used to
+    /// hang the hook forever: the read ran before the 8 s limit started,
+    /// and the limit's timeout fallback only exists once the read returns.
+    @Test func aHookWhoseStandardInputNeverClosesStillGetsAnAnswer() async throws {
+        var ends: [Int32] = [0, 0]
+        #expect(pipe(&ends) == 0)
+        let saved = dup(0)
+        dup2(ends[0], 0)
+        let finished = Finished()
+        let engine = try await MainActor.run { try scratchEngine(settings: nil) }
+        let settingsURL = await MainActor.run { engine.profile.settingsURL }
+        Task { @MainActor in
+            // The real reader: no stand-in for standard input.
+            let action = VitruvianSpeakerCommandLine.action(for: ["--claude-stop-hook"], engine: engine, parts: scratchParts)
+            if case .headless(let timeout, _, let body) = action {
+                #expect(timeout == 8)
+                let output = await body()
+                #expect(output == CLIOutput(stdout: ["{}"]))
+            } else {
+                Issue.record("not a headless action")
+            }
+            finished.set()
+        }
+        var waited = 0
+        while !finished.isSet, waited < 90 {
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        let answered = finished.isSet
+        // Let a reader that waits for the end of input finish, so a build
+        // that still has the bug fails here instead of hanging the run.
+        close(ends[1])
+        var more = 0
+        while !finished.isSet, more < 30 {
+            try await Task.sleep(for: .milliseconds(100))
+            more += 1
+        }
+        dup2(saved, 0)
+        close(saved)
+        close(ends[0])
+        #expect(answered, "the hook was still waiting for its input after \(Double(waited) / 10) s")
+        let log = (try? String(contentsOf: HookDecisionLog.url(beside: settingsURL), encoding: .utf8)) ?? ""
+        #expect(log.contains("claude-code silent the agent did not finish sending the hook's input"), "\(log)")
+    }
+
+    @Test func aHookThatTakesLongerThanItsLimitSaysSo() async throws {
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2) {
+            try? await Task.sleep(for: .seconds(5))
+            return CLIOutput(stdout: ["late"])
+        }
+        #expect(output == nil)
+        let quick = await VitruvianSpeakerCommandLine.boundedRun(within: 5) { CLIOutput(stdout: ["{}"]) }
+        #expect(quick == CLIOutput(stdout: ["{}"]))
+    }
+}

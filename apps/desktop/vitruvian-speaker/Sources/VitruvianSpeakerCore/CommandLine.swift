@@ -349,7 +349,7 @@ public enum VitruvianSpeakerCommandLine {
     @MainActor
     public static func action(
         for arguments: [String], engine: VitruvianSpeakerEngine, parts: Parts,
-        standardInput: () -> Data = { FileHandle.standardInput.readDataToEndOfFile() },
+        standardInput: @escaping @Sendable () -> Data = { FileHandle.standardInput.readDataToEndOfFile() },
         environment: [String: String] = [:]
     ) -> Action {
         guard let command = parse(arguments) else {
@@ -383,13 +383,30 @@ public enum VitruvianSpeakerCommandLine {
                     standsAside: standsAside())
             }
         case .stopHook(let agent):
-            let input = standardInput()
+            let log = HookDecisionLog(url: HookDecisionLog.url(beside: profile.settingsURL))
+            // The input is read inside the time limit, not before it: an
+            // agent that never closes the hook's input must not hold the hook
+            // past the agent's own limit.
             return headless {
-                await stopHook(
-                    agent, input: input, config: { engine.config }, history: history, standsAside: standsAside(),
-                    speechLockURL: profile.speechLockURL,
-                    log: HookDecisionLog(url: HookDecisionLog.url(beside: profile.settingsURL)),
-                    broadcaster: ClaudeStopHook.broadcaster(for: home))
+                let started = Date()
+                guard let input = await boundedRead(standardInput, within: hookInputSeconds) else {
+                    log.append(agent: agent, decision: .silent(
+                        "the agent did not finish sending the hook's input in \(Int(hookInputSeconds)) s"))
+                    return CLIOutput(stdout: ["{}"])
+                }
+                let left = max(0.5, hookWorkSeconds - Date().timeIntervalSince(started))
+                let finished = await boundedRun(within: left) {
+                    await stopHook(
+                        agent, input: input, config: { engine.config }, history: history, standsAside: standsAside(),
+                        speechLockURL: profile.speechLockURL, log: log,
+                        broadcaster: ClaudeStopHook.broadcaster(for: home))
+                }
+                guard let finished else {
+                    log.append(agent: agent, decision: .silent(
+                        "took longer than \(Int(hookWorkSeconds)) s, so the agent's limit would have ended it"))
+                    return CLIOutput(stdout: ["{}"])
+                }
+                return finished
             }
         case .app(.failure(let usage)), .chatMonitor(.failure(let usage)):
             return .now(usageError(usage))
@@ -817,6 +834,52 @@ public enum VitruvianSpeakerCommandLine {
         await stopHook(
             .claudeCode, input: input, config: config, history: history, standsAside: standsAside,
             lockDirectory: lockDirectory, launchDetached: launchDetached, broadcaster: broadcaster)
+    }
+
+    /// How long a hook waits for the agent to finish sending its input, and
+    /// how long the whole run may take: under the 8 s limit every hook has
+    /// (`timeLimit(for:)`), so that a run that is stuck is logged before the
+    /// limit ends it.
+    static let hookInputSeconds: TimeInterval = 4
+    static let hookWorkSeconds: TimeInterval = 7
+
+    /// Once-only flag for a continuation resumed from two places.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func first() -> Bool { lock.withLock { defer { done = true }; return !done } }
+    }
+
+    /// What `read` returns, or nil when it has not returned in `seconds`.
+    /// `read` blocks, so it runs on a thread of its own, and a read that
+    /// never ends is left there: the process exits soon after.
+    static func boundedRead(_ read: @escaping @Sendable () -> Data, within seconds: TimeInterval) async -> Data? {
+        await withCheckedContinuation { continuation in
+            let once = Once()
+            DispatchQueue.global().async {
+                let data = read()
+                if once.first() { continuation.resume(returning: data) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                if once.first() { continuation.resume(returning: nil) }
+            }
+        }
+    }
+
+    /// What `work` returns, or nil when it has not finished in `seconds`.
+    static func boundedRun(
+        within seconds: TimeInterval, _ work: @escaping @Sendable () async -> CLIOutput
+    ) async -> CLIOutput? {
+        await withCheckedContinuation { continuation in
+            let once = Once()
+            Task.detached {
+                let output = await work()
+                if once.first() { continuation.resume(returning: output) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                if once.first() { continuation.resume(returning: nil) }
+            }
+        }
     }
 
     /// Any agent's end-of-turn hook (`--claude-stop-hook`,

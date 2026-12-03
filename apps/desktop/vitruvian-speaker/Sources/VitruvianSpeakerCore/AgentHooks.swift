@@ -36,7 +36,9 @@ public enum AntigravityHook {
 
     /// Parses Antigravity's `transcript.jsonl`: `USER_INPUT` steps are the
     /// person, `PLANNER_RESPONSE` steps the model (its `content` is the
-    /// reply, its `tool_calls` what it ran). Every other step is skipped.
+    /// reply, its `tool_calls` what it ran). A `SYSTEM_MESSAGE` that says a
+    /// background task or subagent reported back is a wake (`isWake`): the
+    /// model runs again, inside the same turn. Every other step is skipped.
     public static func parseTranscript(_ text: String) -> [ClaudeStopHook.Entry] {
         var entries: [ClaudeStopHook.Entry] = []
         for line in text.split(separator: "\n") {
@@ -49,7 +51,13 @@ public enum AntigravityHook {
                 entries.append(.init(
                     role: "user", text: content,
                     isPlainUserPrompt: ClaudeStopHook.isHumanUserText(content),
-                    mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(content), isPrompt: true))
+                    mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(content), isPrompt: true,
+                    id: stepID(obj, content)))
+            case "SYSTEM_MESSAGE":
+                let content = obj["content"] as? String ?? ""
+                if isWakeMessage(content, source: obj["source"] as? String) {
+                    entries.append(.init(role: "system", text: content, isWake: true, id: stepID(obj, content)))
+                }
             case "PLANNER_RESPONSE":
                 let calls = (obj["tool_calls"] as? [[String: Any]]) ?? []
                 entries.append(.init(
@@ -60,6 +68,22 @@ public enum AntigravityHook {
             }
         }
         return entries
+    }
+
+    /// A step's name: its number in the conversation and a hash of its
+    /// words, so two steps are told apart even where the numbers repeat.
+    static func stepID(_ step: [String: Any], _ content: String) -> String {
+        "\(step["step_index"] as? Int ?? -1):" + ClaudeStopHook.shortHash(content)
+    }
+
+    /// True for the system's own note that something reported back: a
+    /// background task or a subagent (`[Message] … sender=<id> … content=…`).
+    /// The `[Notice]` Antigravity attaches to the first input after a
+    /// restart is a `[Message]` too, but wakes nothing. The hook's own notes
+    /// (`source: SYSTEM_SDK`) are not wakes either.
+    static func isWakeMessage(_ content: String, source: String?) -> Bool {
+        guard source == "SYSTEM", content.contains("[Message] ") else { return false }
+        return !content.contains("content=[Notice]")
     }
 
     /// True when one of Antigravity's tool calls announces something:
@@ -94,9 +118,9 @@ public enum AntigravityHook {
     }
 
     /// True when the payload is a finished turn: the model stopped of its
-    /// own accord and nothing is still running in the background (a
-    /// background task wakes the model again, and that turn's own `Stop`
-    /// speaks its end).
+    /// own accord and nothing is still running in the background. When
+    /// something is, the stop is read all the same (see `run`): it ends a
+    /// turn a person started, and not one a background task woke.
     public static func isTurnEnd(_ payload: [String: Any]) -> Bool {
         let reason = payload["terminationReason"] as? String ?? "NO_TOOL_CALL"
         let idle = payload["fullyIdle"] as? Bool ?? true
@@ -149,9 +173,12 @@ public enum AntigravityHook {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
             return .silent("hook input unreadable")
         }
-        guard isTurnEnd(payload) else {
-            let reason = payload["terminationReason"] as? String ?? "?"
-            let idle = payload["fullyIdle"] as? Bool ?? true
+        // Only a model that stopped of its own accord ends a turn. One that
+        // stopped for any other reason (cancelled, an error, a hook's own
+        // end) said nothing that is news.
+        let reason = payload["terminationReason"] as? String ?? "NO_TOOL_CALL"
+        let idle = payload["fullyIdle"] as? Bool ?? true
+        guard reason == "NO_TOOL_CALL" else {
             return .silent("not a finished turn (terminationReason \(reason), fullyIdle \(idle))")
         }
         guard let path = (payload["transcriptPath"] ?? payload["transcript_path"]) as? String else {
@@ -160,6 +187,17 @@ public enum AntigravityHook {
         guard !isSubagentTranscript(path) else { return .silent("subagent transcript") }
         guard let entries = readAntigravityTurn(of: transcriptURL(path)) else {
             return .silent("transcript unreadable")
+        }
+        // `fullyIdle: false` means a background task is still running. The
+        // model's reply to a person is still the answer to what they asked
+        // ("I started a monitor"), so it is said. But a stop after the task
+        // woke the model ("no reply yet, still watching") comes every few
+        // minutes for as long as the task runs, and each is left to the stop
+        // where nothing is running.
+        if !idle, let wake = entries.lastIndex(where: \.isWake),
+           wake > (entries.lastIndex(where: \.isPlainUserPrompt) ?? -1) {
+            let skipped = entries[wake...].last(where: { $0.role == "assistant" })?.text ?? ""
+            return .silent("woken by a background task that is still running (fullyIdle false)", text: skipped)
         }
         let session = SessionOrigin.antigravity(transcriptPath: path, cwd: FileManager.default.currentDirectoryPath)
         return await ClaudeStopHook.speakTurn(
@@ -261,7 +299,8 @@ public enum OpenCodeHook {
                     return ClaudeStopHook.Entry(
                         role: "user", text: text,
                         isPlainUserPrompt: ClaudeStopHook.isHumanUserText(text),
-                        mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(text), isPrompt: true)
+                        mentionsBroadcast: ClaudeStopHook.isSilentUnlessExplicitPrompt(text), isPrompt: true,
+                        id: message["id"] as? String)
                 case "synthetic":
                     // Input OpenCode admits on its own and then runs a turn
                     // for (`session.synthetic`): in 2.3.2, a background
@@ -303,7 +342,7 @@ public enum OpenCodeHook {
             let info = message["info"] as? [String: Any] ?? [:]
             guard let role = info["role"] as? String else { return nil }
             let parts = (message["parts"] as? [[String: Any]]) ?? []
-            var entry = ClaudeStopHook.Entry(role: role)
+            var entry = ClaudeStopHook.Entry(role: role, id: info["id"] as? String)
             var hasText = false
             for part in parts {
                 switch part["type"] as? String {

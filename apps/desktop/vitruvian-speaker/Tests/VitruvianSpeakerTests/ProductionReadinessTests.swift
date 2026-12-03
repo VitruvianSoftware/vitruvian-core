@@ -741,11 +741,19 @@ private final class SentinelClass {}
                 "a new prompt with no reply yet means nothing to say")
     }
 
-    @Test func dedupesWithinTheWindow() {
+    @Test func saysAReplyOnceOnceItWasSaid() throws {
         let dir = tempDir()
-        #expect(!ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir))
-        #expect(ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir))
-        #expect(!ClaudeStopHook.isDuplicate(spoken: "different", directory: dir))
+        let key = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t1", text: "hello")
+        let claim = try #require(SaidLedger.claim(key: key, directory: dir))
+        #expect(SaidLedger.claim(key: key, directory: dir) == nil, "another hook is saying it")
+        claim.commit()
+        #expect(SaidLedger.claim(key: key, directory: dir) == nil, "it was said")
+        let other = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t2", text: "hello")
+        #expect(SaidLedger.claim(key: other, directory: dir) != nil, "the same words in another turn")
+        // Given back, it can be tried again.
+        let again = SaidLedger.key(agent: .claudeCode, session: "s", turn: "t3", text: "hello")
+        SaidLedger.claim(key: again, directory: dir)?.release()
+        #expect(SaidLedger.claim(key: again, directory: dir) != nil)
     }
 
     @Test func sharesTheLegacyPythonHooksLockSoNothingIsSpokenTwice() throws {
@@ -763,7 +771,15 @@ private final class SentinelClass {}
         let dir = tempDir()
         let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: spoken))
         try String(Date().timeIntervalSince1970).write(to: lock, atomically: true, encoding: .utf8)
-        #expect(ClaudeStopHook.isDuplicate(spoken: spoken, directory: dir))
+        #expect(ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        // An old one does not.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: lock.path)
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        // And the one this app leaves behind, for the python hook to read, is not a reason to stay quiet.
+        let key = SaidLedger.key(agent: .claudeCode, session: nil, turn: "t", text: spoken)
+        try #require(SaidLedger.claim(key: key, directory: dir)).commit(spoken: spoken, legacyDirectory: dir)
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        #expect(try String(contentsOf: lock, encoding: .utf8).hasPrefix(ClaudeStopHook.legacyLockMarker))
     }
 
     @Test func runWithoutConfigNeverThrowsOrSpeaks() async {
