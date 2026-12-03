@@ -53,6 +53,10 @@ pub struct Unit {
     pub artifacts: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub build_flags: Vec<String>,
+    /// go.sum globs keying a warmed Go module cache the job restores
+    /// (`go_module_cache` in pipeline_unit()).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub go_module_cache: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
 }
@@ -82,6 +86,7 @@ const FIELDS: &[&str] = &[
     "needs_emulator",
     "artifacts",
     "build_flags",
+    "go_module_cache",
     "tags",
 ];
 
@@ -91,6 +96,7 @@ fn unmarshal_unit(b: &[u8]) -> Result<Unit, String> {
     let mut u = Unit::default();
     let mut depends: Option<Vec<String>> = None;
     let mut flags: Option<Vec<String>> = None;
+    let mut go_cache: Option<Vec<String>> = None;
     let mut tags: Option<Vec<String>> = None;
     let mut env: Option<BTreeMap<String, String>> = None;
     let mut artifacts: Option<BTreeMap<String, String>> = None;
@@ -110,12 +116,14 @@ fn unmarshal_unit(b: &[u8]) -> Result<Unit, String> {
         "needs_emulator" => d.bool(val, &mut u.needs_emulator),
         "artifacts" => d.string_map(val, &mut artifacts),
         "build_flags" => d.strings(val, &mut flags),
+        "go_module_cache" => d.strings(val, &mut go_cache),
         "tags" => d.strings(val, &mut tags),
         _ => unreachable!(),
     });
     d.finish()?;
     u.depends_on = depends.unwrap_or_default();
     u.build_flags = flags.unwrap_or_default();
+    u.go_module_cache = go_cache.unwrap_or_default();
     u.tags = tags.unwrap_or_default();
     u.env = env.unwrap_or_default();
     u.artifacts = artifacts.unwrap_or_default();

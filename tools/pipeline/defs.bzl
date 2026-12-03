@@ -45,6 +45,7 @@ def pipeline_unit(
         needs_emulator = False,
         artifacts = {},
         build_flags = [],
+        go_module_cache = [],
         tags = []):
     """Declares one modular pipeline unit.
 
@@ -73,6 +74,15 @@ def pipeline_unit(
         ["--fat_apk_cpu=arm64-v8a,x86_64"]. For flags a unit needs that the
         shared configs do not provide; prefer a .bazelrc config when the need is
         repo-wide.
+      go_module_cache: go.sum globs naming a Go module cache the job restores
+        before its targets run, for a target that runs `go` itself and so
+        downloads modules outside Bazel (pulumi_go_test). The list is the
+        cache key: it must be the `cache-dependency-path` of a warm job in
+        .github/workflows/go-cache.yaml, which
+        //.github/actions/setup-go:go_cache_consistency_test enforces. On an
+        exact hit the job runs with GOPROXY=off, so nothing reaches the module
+        proxy; on a miss it warns and falls back to the network. Linux only.
+        Default: none.
       tags: additional tags to append.
     """
     if not name:
@@ -112,6 +122,16 @@ def pipeline_unit(
         if not f.startswith("--"):
             fail("pipeline_unit(%s): build_flag %r must start with -- " % (name, f))
 
+    for g in go_module_cache:
+        if type(g) != "string":
+            fail("pipeline_unit(%s): go_module_cache must be strings, got %r" % (name, g))
+        if not g.endswith("go.sum"):
+            fail("pipeline_unit(%s): go_module_cache entry %r must be a go.sum path or glob" % (name, g))
+        if g.startswith("/"):
+            fail("pipeline_unit(%s): go_module_cache entry %r must be workspace-relative" % (name, g))
+    if go_module_cache and (runner.startswith("macos") or runner.startswith("xcode")):
+        fail("pipeline_unit(%s): go_module_cache requires a Linux runner -- the warm jobs save Linux caches only" % name)
+
     if needs_emulator and (runner.startswith("macos") or runner.startswith("xcode")):
         fail("pipeline_unit(%s): needs_emulator requires a Linux runner -- the Android emulator needs KVM, which the macOS runners do not expose" % name)
 
@@ -132,6 +152,7 @@ def pipeline_unit(
         "needs_emulator": needs_emulator,
         "artifacts": artifacts,
         "build_flags": build_flags,
+        "go_module_cache": go_module_cache,
         "tags": tags,
     }
 

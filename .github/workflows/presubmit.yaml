@@ -1144,6 +1144,34 @@ jobs:
         id: llvm-contents
         uses: ./.github/actions/llvm-cache-restore
 
+      - name: Restore the Go module cache
+        id: go-mod-cache
+        uses: ./.github/actions/setup-go
+        with:
+          mode: restore
+          install: "false"
+          image-os-fallback: ubuntu26
+          go-version-file: go.mod
+          cache-dependency-path: |
+            infrastructure/pulumi/**/go.sum
+            apps/*/*/infra/**/go.sum
+            packages/pulumi/examples/**/go.sum
+
+      - name: Serve Go modules from the cache only
+        env:
+          CACHE_HIT: ${{ steps.go-mod-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.go-mod-cache.outputs.cache-key }}
+          GOMODCACHE_PATH: ${{ steps.go-mod-cache.outputs.GOMODCACHE }}
+        run: |
+          set -euo pipefail
+          echo "GOMODCACHE=${GOMODCACHE_PATH}" >> "$GITHUB_ENV"
+          if [ "${CACHE_HIT}" = "true" ]; then
+            echo "GOPROXY=off" >> "$GITHUB_ENV"
+            echo "Go module cache hit (${CACHE_KEY}): GOPROXY=off, nothing is downloaded."
+          else
+            echo "::warning title=Go module cache miss::No warm Go module cache for '${CACHE_KEY}'. This run downloads Go modules from the proxy. go-cache.yaml warms it on main, daily and on every go.sum change."
+          fi
+
       - name: Build & Test Unit pulumi-repo-config
         run: |
           set -euo pipefail

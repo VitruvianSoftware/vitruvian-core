@@ -106,6 +106,9 @@ jobs:
             infrastructure/pulumi/**/go.sum
             apps/*/*/infra/**/go.sum
             packages/pulumi/examples/**/go.sum
+      # `go list -deps -test` after `go mod download`: it resolves every
+      # package `go test ./...` compiles, tests included, and fetches any
+      # module the download left out, so the saved cache serves the test.
       - name: Warm Go module cache
         if: steps.setup-go.outputs.cache-hit != 'true'
         run: |
@@ -113,10 +116,41 @@ jobs:
           while IFS= read -r sum; do
             dir="$(dirname "$sum")"
             if [ -f "$dir/go.mod" ]; then
-              (cd "$dir" && go mod download)
+              (cd "$dir" && go mod download && go list -deps -test ./... >/dev/null)
             fi
           done < <(find infrastructure/pulumi apps/*/*/infra packages/pulumi/examples -name go.sum -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
           mkdir -p "$(go env GOCACHE)"
+
+      # Proof, on a hit as well as after a warm: with the proxy off, every
+      # module resolves every package its tests compile from this cache
+      # alone. PR and merge-queue jobs (presubmit.yaml pulumi-repo-config,
+      # through pipeline_unit's go_module_cache) set GOPROXY=off on an exact
+      # hit of this key, so an incomplete cache has to fail HERE, before it is
+      # saved, and not in someone's PR. A failure after a warm saves nothing
+      # (the cache step saves only from a green job); a failure on a hit means
+      # the saved entry is bad: delete it and re-run this workflow.
+      - name: Prove the cache serves every module offline
+        env:
+          GOPROXY: "off"
+          GOFLAGS: "-mod=readonly"
+        run: |
+          set -euo pipefail
+          checked=0
+          while IFS= read -r sum; do
+            dir="$(dirname "$sum")"
+            if [ -f "$dir/go.mod" ]; then
+              if ! (cd "$dir" && go list -deps -test ./... >/dev/null); then
+                echo "::error title=Go module cache incomplete::$dir needs a module that is not in the cache (GOPROXY=off)."
+                exit 1
+              fi
+              checked=$((checked + 1))
+            fi
+          done < <(find infrastructure/pulumi apps/*/*/infra packages/pulumi/examples -name go.sum -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::found no Go modules to check; the find above no longer matches the layout"
+            exit 1
+          fi
+          echo "All $checked modules resolve with GOPROXY=off."
 
   warm-example-build:
     name: warm-example-build
