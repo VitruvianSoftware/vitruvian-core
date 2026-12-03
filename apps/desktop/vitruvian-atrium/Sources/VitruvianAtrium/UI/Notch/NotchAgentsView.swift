@@ -500,7 +500,7 @@ private struct NotchAgentLimitsCard: View {
                     estimate
                 } else {
                     meters(windows)
-                    if windows.count == 1 { caption }
+                    if windows.count == 1 || (provider == .antigravity && stale) { caption }
                 }
             }
         }

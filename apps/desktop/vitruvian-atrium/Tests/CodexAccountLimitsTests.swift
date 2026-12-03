@@ -62,8 +62,12 @@ enum CodexAccountLimitsTests {
         suite.expect(NotchAgentSupport.limitsAreStale(reading(.codex, age: 11 * 60, source: .account),
                                                       provider: .codex, account: true, now: now)
                         && !NotchAgentSupport.limitsAreStale(reading(.codex, age: 9 * 60, source: .account),
-                                                             provider: .codex, account: true, now: now),
-                     "an account card dims a reading that missed its checks")
+                                                             provider: .codex, account: true, now: now)
+                        && NotchAgentSupport.limitsAreStale(reading(.antigravity, age: 11 * 60, source: .account),
+                                                            provider: .antigravity, account: false, now: now)
+                        && !NotchAgentSupport.limitsAreStale(reading(.antigravity, age: 60, source: .account),
+                                                             provider: .antigravity, account: false, now: now),
+                     "an account card or Antigravity card dims a reading that missed its checks")
 
         let ids = [UUID().uuidString, UUID().uuidString]
         let tiles = NotchAgentSupport.tiles(cards: [.limits, .resets], providers: [.claude, .codex, .opencode], codexAccounts: ids)
