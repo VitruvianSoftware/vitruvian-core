@@ -273,16 +273,11 @@ pub fn main_with(args: Vec<String>) -> i32 {
             Ok(Some(m)) => engine.rdeps_map = Some(m),
         }
     }
-    if let Some((files, rev)) = own_change {
-        if engine.rdeps_map.is_some() {
-            engine.own_change = Some((files, rev));
-        } else {
-            // Widened for a map that did not load: the live query plans
-            // the change's own files.
-            changed_files = files;
-            base_rev = rev;
-        }
-    }
+    ((changed_files, base_rev), engine.own_change) = settle_widening(
+        (changed_files, base_rev),
+        own_change,
+        engine.rdeps_map.is_some(),
+    );
 
     let head = f.str("head");
     let p = match engine.compute_plan(changed_files, &base_rev, &head) {
@@ -392,4 +387,21 @@ pub fn main_with(args: Vec<String>) -> i32 {
         print(&output);
     }
     0
+}
+
+/// What to plan once the dependency map has loaded, or failed to: the files
+/// and base to hand compute_plan, and the change's own files and base for the
+/// engine to fall back to. `planned` is the diff as it stands, widened back to
+/// the map's commit when `own` is set. A widening only helps a map that loaded;
+/// without one, the live query plans the change's own files.
+pub fn settle_widening(
+    planned: (Vec<String>, String),
+    own: Option<(Vec<String>, String)>,
+    map_loaded: bool,
+) -> ((Vec<String>, String), Option<(Vec<String>, String)>) {
+    match own {
+        Some(own) if map_loaded => (planned, Some(own)),
+        Some(own) => (own, None),
+        None => (planned, None),
+    }
 }

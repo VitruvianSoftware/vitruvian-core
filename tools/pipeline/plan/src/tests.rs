@@ -1771,3 +1771,49 @@ fn without_a_widened_diff_a_map_miss_plans_what_it_was_given() {
     assert_eq!(p.plan_source, PLAN_SOURCE_LIVE);
     assert_eq!(names(&p), vec!["courier-macos", "wand-macos"]);
 }
+
+#[test]
+fn a_failed_live_query_on_the_own_change_says_so() {
+    let d = queue_repo("queue-degraded");
+    let failing = Mock::failing();
+    let mut e = Engine::new(d.to_str().unwrap(), &failing);
+    e.rdeps_map = Some(old_map(&["", "apps/courier", "apps/wand"]));
+    e.own_change = Some((v(&["apps/courier/Inbox.swift"]), "base".into()));
+    let widened = v(&["apps/courier/Inbox.swift", "apps/newpkg/go.sum"]);
+    let p = e.compute_plan(widened, "old", "HEAD").unwrap();
+    assert!(p.is_degraded);
+    assert!(p.is_global_impact);
+    assert!(
+        p.plan_source_note.contains("failed, so every unit runs"),
+        "{}",
+        p.plan_source_note
+    );
+    assert!(
+        !p.plan_source_note.contains("used the live query"),
+        "{}",
+        p.plan_source_note
+    );
+}
+
+#[test]
+fn widening_is_kept_only_for_a_map_that_loaded() {
+    use crate::cli::settle_widening;
+    let widened = (v(&["a/x", "b/y"]), "old".to_string());
+    let own = (v(&["a/x"]), "base".to_string());
+    // Map loaded: plan the widened diff, fall back to the own change.
+    assert_eq!(
+        settle_widening(widened.clone(), Some(own.clone()), true),
+        (widened.clone(), Some(own.clone()))
+    );
+    // Map did not load: the live query plans the own change.
+    assert_eq!(
+        settle_widening(widened.clone(), Some(own.clone()), false),
+        (own.clone(), None)
+    );
+    // Nothing was widened: plan what was given either way.
+    assert_eq!(
+        settle_widening(own.clone(), None, true),
+        (own.clone(), None)
+    );
+    assert_eq!(settle_widening(own.clone(), None, false), (own, None));
+}

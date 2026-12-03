@@ -353,8 +353,13 @@ impl<'a> Engine<'a> {
                         // nothing: plan the change's own files live.
                         let live = Engine::new(&self.repo_root, self.runner);
                         let mut p = live.compute_plan(own_files.clone(), own_base, head_rev)?;
+                        let what = if p.is_degraded {
+                            "the live query on this change's own files failed, so every unit runs"
+                        } else {
+                            "used the live query on this change's own files"
+                        };
                         p.plan_source_note = format!(
-                            "dependency map does not know every changed package (new package?); used the live query on this change's own files (from {own_base}), not the commits since the map"
+                            "dependency map does not know every changed package (new package?); {what} (from {own_base}), not the commits since the map"
                         );
                         p.duration_ms = start.elapsed().as_millis();
                         return Ok(p);
