@@ -283,6 +283,31 @@ final class TimelineTests: XCTestCase {
         XCTAssertEqual(messages.map(\.text), ["Describe the attached image.", "A chat window."])
     }
 
+    /// The live chat shows "Context compacted · 65549 -> 32121 tokens" where
+    /// /compact cut the context, but a reopened chat showed nothing there
+    /// (1.55.0 click-through), so nothing said the agent no longer saw what
+    /// came before. The reply after it stays a bubble of its own.
+    func testAReopenedClaudeChatShowsWhereTheContextWasCompacted() throws {
+        let transcript = """
+        {"type":"user","message":{"role":"user","content":"Reply with just the word hi"}}
+        {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}
+        {"type":"system","subtype":"compact_boundary","uuid":"cb-1","timestamp":"2026-12-03T19:00:00Z","compactMetadata":{"trigger":"manual","preTokens":65549,"postTokens":32121}}
+        {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Compacted."}]}}
+        {"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":900000.4}}
+        """
+        let messages = try XCTUnwrap(VitruvianCodeEngine.parseClaudeTranscript(transcript))
+        XCTAssertEqual(messages.map(\.text), ["Reply with just the word hi", "hi", "", "Compacted.", ""])
+        guard messages.count == 5 else { return XCTFail("expected a row for each compaction") }
+        let first = try XCTUnwrap(messages[2].compaction)
+        XCTAssertEqual(first.id, "cb-1")
+        XCTAssertEqual(first.summary, "65549 -> 32121 tokens", "worded as the live row")
+        XCTAssertFalse(first.isInProgress || first.isFailed || first.isInterrupted)
+        XCTAssertEqual(try XCTUnwrap(messages[2].createdAt).timeIntervalSince1970, 1_796_324_400, accuracy: 0.001)
+        XCTAssertNil(messages[3].compaction, "the reply after it is not folded into the row")
+        XCTAssertEqual(messages[4].compaction?.summary, "900000 tokens compacted")
+        XCTAssertNil(VitruvianCodeEngine.claudeCompactionSummary(["preTokens": 0]))
+    }
+
     func testAClaudeTranscriptGivesEachMessageItsRecordsTime() throws {
         let transcript = """
         {"type":"user","timestamp":"2026-10-22T01:20:49.851Z","message":{"role":"user","content":"Fix it"}}
