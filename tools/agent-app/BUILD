@@ -138,11 +138,30 @@ rust_test(
     },
 )
 
+# read pr view falls back to REST only when GitHub GraphQL is refused (the
+# Claude Code cloud proxy). Real binary, fake gh, no network.
+rust_test(
+    name = "pr_view_rest_test",
+    size = "small",
+    srcs = ["tests/pr_view_rest.rs"],
+    data = [
+        "agents.tsv",
+        ":agent-app",
+    ],
+    edition = "2021",
+    env = {
+        "AGENT_APP_BIN": "$(rootpath :agent-app)",
+        "AGENT_REGISTRY_TSV": "$(rootpath agents.tsv)",
+    },
+    deps = ["@crates//:serde_json"],
+)
+
 test_suite(
     name = "agent-app_test",
     tests = [
         ":branch_delete_gate_test",
         ":permission_drift_lib_test",
+        ":pr_view_rest_test",
         ":read_token_fallback_test",
         ":workflow_run_inputs_test",
     ],
@@ -153,6 +172,7 @@ test_suite(
     tests = [
         ":branch_delete_gate_test",
         ":permission_drift_lib_test",
+        ":pr_view_rest_test",
         ":read_token_fallback_test",
         ":workflow_run_inputs_test",
     ],

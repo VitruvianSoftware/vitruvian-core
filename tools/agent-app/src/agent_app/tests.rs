@@ -1220,3 +1220,270 @@ fn write_client_creds_creates_0600_file_and_refuses_overwrite() {
     );
     assert!(super::write_client_creds(&creds_b, resp).is_err());
 }
+
+// --- pr view over REST (pr_view_rest.rs) -------------------------------------
+
+mod pr_view_rest_tests {
+    use super::super::is_pr_view;
+    use super::super::pr_view_rest::*;
+    use serde_json::json;
+
+    fn w(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_args_reads_the_flags_gh_takes() {
+        let a = parse_args(&w(&[
+            "7",
+            "--json",
+            "number, state",
+            "--jq",
+            ".number",
+            "-R=o/r",
+        ]))
+        .unwrap();
+        assert_eq!(a.selector.as_deref(), Some("7"));
+        assert_eq!(a.json, Some(w(&["number", "state"])));
+        assert_eq!(a.jq.as_deref(), Some(".number"));
+        assert_eq!(a.repo.as_deref(), Some("o/r"));
+        let a = parse_args(&w(&["--comments", "--repo", "o/r"])).unwrap();
+        assert!(a.comments && a.selector.is_none());
+        assert_eq!(
+            parse_args(&w(&["--json=url"])).unwrap().json,
+            Some(w(&["url"]))
+        );
+    }
+
+    #[test]
+    fn parse_args_refuses_what_rest_cannot_honour() {
+        for (args, want) in [
+            (vec!["7", "--template", "{{.title}}"], "not supported"),
+            (vec!["7", "--jq", ".x"], "without specifying --json"),
+            (
+                vec!["7", "--json", "mergeQueueEntry"],
+                "needs GitHub GraphQL",
+            ),
+            (
+                vec!["7", "--json", "reviewDecision"],
+                "needs GitHub GraphQL",
+            ),
+            (
+                vec!["7", "--json", "nonsense"],
+                "unsupported field nonsense",
+            ),
+            (vec!["7", "8"], "one pull request"),
+            (vec!["7", "--repo"], "--repo needs a value"),
+            (vec!["7", "--json="], "--json needs a value"),
+        ] {
+            let e = parse_args(&w(&args)).unwrap_err();
+            assert!(e.contains(want), "{args:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn every_supported_field_is_mapped() {
+        let f = Fetched {
+            pr: json!({}),
+            reviews: Some(json!([])),
+            comments: Some(json!([])),
+            checks: Some(json!({"check_runs": []})),
+        };
+        for name in SUPPORTED {
+            assert!(field(name, &f).is_ok(), "{name}");
+        }
+        for name in GRAPHQL_ONLY {
+            assert!(!SUPPORTED.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn target_resolves_numbers_urls_and_branches() {
+        let a = |s: Option<&str>| Args {
+            selector: s.map(str::to_string),
+            ..Default::default()
+        };
+        let none = || None;
+        assert_eq!(
+            target(&a(Some("#12")), none).unwrap(),
+            Target {
+                repo: None,
+                sel: Selector::Number(12)
+            }
+        );
+        assert_eq!(
+            target(&a(Some("https://github.com/o/r/pull/9/files")), none).unwrap(),
+            Target {
+                repo: Some("o/r".into()),
+                sel: Selector::Number(9)
+            }
+        );
+        assert_eq!(
+            target(&a(Some("feat/x")), none).unwrap().sel,
+            Selector::Branch("feat/x".into())
+        );
+        assert_eq!(
+            target(&a(None), || Some("here".into())).unwrap().sel,
+            Selector::Branch("here".into())
+        );
+        assert!(target(&a(None), none).is_err());
+        assert!(target(&a(Some("https://github.com/o/r/issues/9")), none).is_err());
+    }
+
+    #[test]
+    fn branch_lookup_keeps_gh_placeholders_and_escapes_the_branch() {
+        let t = Target {
+            repo: None,
+            sel: Selector::Branch("a#b c".into()),
+        };
+        assert_eq!(
+            branch_lookup_path(&t, "a#b c"),
+            "repos/{owner}/{repo}/pulls?head={owner}:a%23b%20c&state=all&per_page=1"
+        );
+        let t = Target {
+            repo: Some("o/r".into()),
+            sel: Selector::Number(1),
+        };
+        assert_eq!(
+            branch_lookup_path(&t, "claude/x"),
+            "repos/o/r/pulls?head=o:claude/x&state=all&per_page=1"
+        );
+    }
+
+    fn pr() -> serde_json::Value {
+        json!({
+            "number": 7, "title": "t", "body": null, "state": "closed",
+            "merged_at": "2026-12-01T00:00:00Z", "merge_commit_sha": "abc",
+            "mergeable": null, "mergeable_state": "clean", "draft": false,
+            "html_url": "https://github.com/o/r/pull/7",
+            "user": {"login": "bot[bot]", "type": "Bot", "node_id": "U1"},
+            "head": {"ref": "h", "sha": "s1", "repo": {"full_name": "fork/r", "owner": {"login": "fork", "node_id": "O1"}}},
+            "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+            "auto_merge": {"enabled_by": {"login": "x"}, "merge_method": "squash",
+                           "commit_title": "ct", "commit_message": "cm"},
+            "labels": [{"name": "l1", "color": "fff", "description": null, "node_id": "L1"}],
+            "requested_reviewers": [{"login": "rev"}],
+            "requested_teams": [{"name": "Team", "slug": "team"}],
+            "additions": 3, "deletions": 1
+        })
+    }
+
+    #[test]
+    fn fields_take_gh_names_and_shapes() {
+        let f = Fetched {
+            pr: pr(),
+            reviews: Some(json!([
+                {"user": {"login": "a"}, "state": "COMMENTED", "node_id": "R1"},
+                {"user": {"login": "b"}, "state": "APPROVED", "node_id": "R2"},
+                {"user": {"login": "a"}, "state": "CHANGES_REQUESTED", "node_id": "R3"},
+                {"user": {"login": "c"}, "state": "PENDING", "node_id": "R4"}
+            ])),
+            ..Default::default()
+        };
+        let g = |n: &str| field(n, &f).unwrap();
+        assert_eq!(g("state"), json!("MERGED"));
+        assert_eq!(g("closed"), json!(true));
+        assert_eq!(g("mergeable"), json!("UNKNOWN"));
+        assert_eq!(g("mergeStateStatus"), json!("CLEAN"));
+        assert_eq!(g("mergeCommit"), json!({"oid": "abc"}));
+        assert_eq!(g("body"), json!(""));
+        assert_eq!(g("isCrossRepository"), json!(true));
+        assert_eq!(
+            g("author"),
+            json!({"id": "U1", "is_bot": true, "login": "bot[bot]"})
+        );
+        assert_eq!(g("autoMergeRequest")["mergeMethod"], json!("SQUASH"));
+        assert_eq!(g("autoMergeRequest")["enabledBy"], json!({"login": "x"}));
+        assert_eq!(
+            g("reviewRequests"),
+            json!([{"__typename": "User", "login": "rev"},
+                   {"__typename": "Team", "name": "Team", "slug": "team"}])
+        );
+        let latest: Vec<_> = g("latestReviews")
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["author"]["login"].clone(), r["state"].clone()))
+            .collect();
+        assert_eq!(
+            latest,
+            vec![
+                (json!("b"), json!("APPROVED")),
+                (json!("a"), json!("CHANGES_REQUESTED"))
+            ]
+        );
+        assert_eq!(g("reviews").as_array().unwrap().len(), 4);
+        // Open and unmerged: OPEN, no merge commit; mergeable maps both ways.
+        let mut open = pr();
+        open["state"] = json!("open");
+        open["merged_at"] = json!(null);
+        open["mergeable"] = json!(false);
+        let f = Fetched {
+            pr: open,
+            ..Default::default()
+        };
+        assert_eq!(field("state", &f).unwrap(), json!("OPEN"));
+        assert_eq!(field("mergeCommit", &f).unwrap(), json!(null));
+        assert_eq!(field("mergeable", &f).unwrap(), json!("CONFLICTING"));
+    }
+
+    #[test]
+    fn render_json_sorts_keys_like_gh() {
+        let f = Fetched {
+            pr: pr(),
+            ..Default::default()
+        };
+        let v = render_json(&w(&["url", "number", "state", "number"]), &f).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"number":7,"state":"MERGED","url":"https://github.com/o/r/pull/7"}"#
+        );
+    }
+
+    #[test]
+    fn render_text_follows_gh_non_terminal_layout() {
+        let f = Fetched {
+            pr: pr(),
+            reviews: Some(json!([{"user": {"login": "b"}, "state": "APPROVED"}])),
+            comments: Some(
+                json!([{"user": {"login": "c"}, "author_association": "MEMBER",
+                                   "created_at": "t0", "body": "hi"}]),
+            ),
+            ..Default::default()
+        };
+        let t = render_text(&f);
+        for want in [
+            "title:\tt\n",
+            "state:\tMERGED\n",
+            "author:\tbot[bot]\n",
+            "labels:\tl1\n",
+            "reviewers:\tb (Approved), rev (Requested), team (Requested)\n",
+            "number:\t7\n",
+            "auto-merge:\tenabled\tsquash\n",
+            "--\n\n--\nauthor:\tc\nassociation:\tmember\ncreated:\tt0\n--\nhi\n",
+        ] {
+            assert!(t.contains(want), "missing {want:?} in:\n{t}");
+        }
+    }
+
+    #[test]
+    fn only_a_refused_graphql_call_falls_back() {
+        assert!(graphql_refused(
+            b"HTTP 403: GitHub GraphQL is not available from Claude Code sessions; use the REST API (https://api.github.com/graphql)\n"
+        ));
+        assert!(!graphql_refused(b"GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)\n"));
+        assert!(!graphql_refused(b"HTTP 403: Resource not accessible by integration (https://api.github.com/repos/o/r/pulls/1)\n"));
+        assert!(!graphql_refused(
+            b"HTTP 502: Bad Gateway (https://api.github.com/graphql)\n"
+        ));
+    }
+
+    #[test]
+    fn is_pr_view_leaves_web_to_gh() {
+        let v = |s: &[&str]| s.iter().map(|x| x.as_bytes().to_vec()).collect::<Vec<_>>();
+        assert!(is_pr_view(&v(&["pr", "view", "1"])));
+        assert!(is_pr_view(&v(&["pr", "view"])));
+        assert!(!is_pr_view(&v(&["pr", "view", "1", "--web"])));
+        assert!(!is_pr_view(&v(&["pr", "list"])));
+    }
+}
