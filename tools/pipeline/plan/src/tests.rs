@@ -870,9 +870,13 @@ fn widening_for_files_that_shape_the_build_graph() {
         // A macro: the packages that load it, not everything since the map.
         (
             &["apps/a/defs.bzl", "apps/b/x.go"],
-            Widening::BuildFiles(v(&["apps/a/BUILD"])),
+            Widening::BuildFiles(v(&["apps/a/BUILD", "apps/a/defs.bzl"])),
         ),
-        (&["apps/b/unused.bzl"], Widening::None),
+        // Loaded by nothing, but a target may still use it as a file.
+        (
+            &["apps/b/unused.bzl"],
+            Widening::BuildFiles(v(&["apps/b/unused.bzl"])),
+        ),
         (
             &["apps/web/pnpm-lock.yaml"],
             Widening::Full("apps/web/pnpm-lock.yaml changed since then".into()),
@@ -936,6 +940,11 @@ fn a_changed_macro_reaches_every_package_that_loads_it() {
             "apps/four/BUILD",
             "load(\"@@//apps/lib:core.bzl\", \"f\")\n",
         ),
+        // A line continuation before the label.
+        (
+            "apps/seven/BUILD",
+            "load( \\\n    \"//apps/lib:core.bzl\", \"f\")\n",
+        ),
         // Not loaders: another repository's file of the same path, a
         // function whose name ends in "load", and a file nobody loads.
         (
@@ -959,14 +968,16 @@ fn a_changed_macro_reaches_every_package_that_loads_it() {
         widening_for(&v(&["apps/lib/core.bzl"]), &trees),
         Widening::BuildFiles(v(&[
             "apps/four/BUILD",
+            "apps/lib/core.bzl",
             "apps/one/BUILD",
+            "apps/seven/BUILD",
             "apps/three/BUILD",
             "apps/two/BUILD.bazel",
         ]))
     );
     assert_eq!(
         widening_for(&v(&["apps/six/lib.bzl"]), &trees),
-        Widening::BuildFiles(v(&["apps/six/BUILD"]))
+        Widening::BuildFiles(v(&["apps/six/BUILD", "apps/six/lib.bzl"]))
     );
     // What MODULE.bazel reads, directly or through a .bzl, has no list of
     // users: everything since the map counts.
@@ -981,6 +992,26 @@ fn a_changed_macro_reaches_every_package_that_loads_it() {
         Widening::Full(
             "apps/ext/helper.bzl changed since then and apps/ext/extension.bzl, which MODULE.bazel reads, loads it".into()
         )
+    );
+}
+
+#[test]
+fn the_module_name_is_name_not_repo_name() {
+    let t = tree(&[
+        (
+            "MODULE.bazel",
+            "module(\n    repo_name = \"vr\",\n    name = \"vitruvian_core\",\n)\n",
+        ),
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", ""),
+        (
+            "apps/u/BUILD",
+            "load(\"@vitruvian_core//apps/m:defs.bzl\", \"x\")\n",
+        ),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["apps/m/defs.bzl"]), &[t]),
+        Widening::BuildFiles(v(&["apps/m/defs.bzl", "apps/u/BUILD"]))
     );
 }
 
@@ -1002,7 +1033,7 @@ fn a_package_that_loads_the_macro_at_either_end_counts() {
     ]);
     assert_eq!(
         widening_for(&v(&["apps/m/defs.bzl"]), &[base, head]),
-        Widening::BuildFiles(v(&["apps/new/BUILD", "apps/old/BUILD"]))
+        Widening::BuildFiles(v(&["apps/m/defs.bzl", "apps/new/BUILD", "apps/old/BUILD"]))
     );
 }
 
@@ -2155,7 +2186,11 @@ fn a_macro_changed_ahead_is_planned_through_the_packages_that_load_it() {
     );
     assert_eq!(
         files,
-        v(&["apps/courier/Inbox.swift", "apps/wand/BUILD"]),
+        v(&[
+            "apps/courier/Inbox.swift",
+            "apps/wand/BUILD",
+            "apps/wand/defs.bzl"
+        ]),
         "{why}"
     );
     assert_eq!(rev, map_commit, "the map is loaded for its own commit");
@@ -2292,4 +2327,41 @@ fn no_older_map_leaves_the_diff_alone() {
         base.clone(),
     );
     assert_eq!(got, (own, base, None, String::new()));
+}
+
+#[test]
+fn build_files_are_read_whatever_their_names_or_bytes() {
+    // A quote and a non-ASCII letter in a path (git quotes both unless told
+    // not to), a .bzl git thinks is binary, and an empty BUILD file.
+    let odd_build = "load(\"//apps/wand:defs.bzl\", \"m\")\n";
+    let (d, _, _, head) = queue_git_repo(
+        "odd-paths",
+        &[
+            ("apps/wand/defs.bzl", "M = 1\n"),
+            ("apps/q\"uote/BUILD", odd_build),
+            ("apps/caf\u{e9}/BUILD", odd_build),
+            ("apps/bin/BUILD", ""),
+            (
+                "apps/bin/blob.bzl",
+                "load(\"//apps/wand:defs.bzl\", \"m\")\n\u{0}\n",
+            ),
+        ],
+        &[],
+    );
+    let ctx = Ctx::background();
+    let t = git::build_files_at(&ctx, d.to_str().unwrap(), &head).unwrap();
+    let get = |p: &str| t.iter().find(|(q, _)| q == p).map(|(_, c)| c.clone());
+    assert_eq!(get("apps/q\"uote/BUILD").as_deref(), Some(odd_build));
+    assert_eq!(get("apps/caf\u{e9}/BUILD").as_deref(), Some(odd_build));
+    assert_eq!(get("apps/bin/BUILD").as_deref(), Some(""));
+    assert!(get("apps/bin/blob.bzl")
+        .unwrap()
+        .contains("//apps/wand:defs.bzl"));
+    let planned = match widening_for(&v(&["apps/wand/defs.bzl"]), &[t]) {
+        Widening::BuildFiles(b) => b,
+        w => panic!("{w:?}"),
+    };
+    for want in ["apps/q\"uote/BUILD", "apps/caf\u{e9}/BUILD"] {
+        assert!(planned.contains(&want.to_string()), "{planned:?}");
+    }
 }

@@ -535,8 +535,8 @@ pub enum Widening {
     /// map answers as the base's own map would: plan the change's own files.
     None,
     /// What changed in between can only have rewritten the rules of these
-    /// BUILD files' packages: the BUILD files that changed, and those that
-    /// load a .bzl file that changed. A test that reaches the change through
+    /// files' packages: the BUILD and .bzl files that changed, and the BUILD
+    /// files that load a .bzl file that changed. A test that reaches the change through
     /// an edge one of them added reaches that package over edges the old map
     /// already has, so planning the change plus these files is enough.
     BuildFiles(Vec<String>),
@@ -613,6 +613,10 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
             }
         }
     }
+    // The .bzl files themselves too: a target can use one as a file (a
+    // bzl_library, a docs test's data) without loading it, and its package
+    // is planned as it would be were the change this entry's own.
+    build.extend(bzl);
     if build.is_empty() {
         Widening::None
     } else {
@@ -633,7 +637,7 @@ pub fn widening_note(w: &Widening) -> String {
                 String::new()
             };
             format!(
-                "since then the build graph changed only in the packages of {}{more} (their BUILD files, or macros they load), so it plans this change's own files plus those",
+                "since then the build graph changed only in the packages of {}{more} (their BUILD or .bzl files, or macros they load), so it plans this change's own files plus those",
                 shown.join(", ")
             )
         }
@@ -737,15 +741,23 @@ fn module_name(module: &str) -> String {
     let rest = &module[i..];
     let end = rest.find(')').unwrap_or(rest.len());
     let call = &rest[..end];
+    let cb = call.as_bytes();
     let mut at = 0;
     while let Some(j) = call[at..].find("name") {
-        let after = call[at + j + 4..].trim_start();
+        let i = at + j;
+        // `name`, not `repo_name` or `name_x`.
+        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        if (i > 0 && ident(cb[i - 1])) || cb.get(i + 4).is_some_and(|&c| ident(c)) {
+            at = i + 4;
+            continue;
+        }
+        let after = call[i + 4..].trim_start();
         if let Some(v) = after.strip_prefix('=') {
             if let Some(lit) = string_literals(v.trim_start()).into_iter().next() {
                 return lit;
             }
         }
-        at += j + 4;
+        at = i + 4;
     }
     String::new()
 }
@@ -819,6 +831,11 @@ fn load_labels(content: &str) -> Vec<String> {
                 while k < b.len() && b[k] != b'\n' {
                     k += 1;
                 }
+                continue;
+            }
+            // A line continuation.
+            if k + 1 < b.len() && b[k] == b'\\' && (b[k + 1] == b'\n' || b[k + 1] == b'\r') {
+                k += 2;
                 continue;
             }
             break;

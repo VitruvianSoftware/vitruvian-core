@@ -203,26 +203,44 @@ pub fn is_build_graph_file(path: &str) -> bool {
 /// (path, content). Read from git, not the checkout, so it works for any
 /// commit. An empty BUILD file is listed too: it still makes a package.
 pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, String)>, String> {
-    let listing = git_output(
-        ctx,
-        root,
-        &["ls-tree", "-r", "--name-only", "--full-tree", rev],
-    )
-    .map_err(|e| format!("cannot list the files at {rev}: {e}"))?;
-    let mut files: std::collections::BTreeMap<String, String> = listing
-        .lines()
-        .filter(|p| is_build_graph_file(p))
-        .map(|p| (p.to_string(), String::new()))
-        .collect();
+    // -z: paths as they are, never quoted; -l: sizes, to tell an empty file
+    // from one the grep below did not return.
+    let mut c = git_cmd(root, &["ls-tree", "-r", "-z", "-l", "--full-tree", rev]);
+    c.stdout = Io::Capture;
+    c.stderr = Io::Capture;
+    let (r, out) = exec::run(&c, ctx);
+    if let Err(e) = r {
+        return Err(format!(
+            "cannot list the files at {rev}: {e}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let listing = String::from_utf8_lossy(&out.stdout).into_owned();
+    // "<mode> <type> <sha> <size>\t<path>"
+    let mut sizes: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+    for entry in listing.split('\0') {
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if is_build_graph_file(path) && meta.split_whitespace().nth(1) == Some("blob") {
+            let empty = meta.split_whitespace().nth(3) == Some("0");
+            sizes.insert(path.to_string(), empty);
+        }
+    }
+    let mut files: std::collections::BTreeMap<String, String> =
+        sizes.keys().map(|p| (p.clone(), String::new())).collect();
     if files.is_empty() {
         return Ok(Vec::new());
     }
     // One `git grep` for every line of every such file: "<rev>:<path>\0<line>".
+    // -a: a file git thinks binary is still read.
     let mut c = git_cmd(
         root,
         &[
+            "-c",
+            "core.quotePath=false",
             "grep",
-            "-I",
+            "-a",
             "--full-name",
             "--null",
             "--no-color",
@@ -257,6 +275,24 @@ pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, S
         if let Some(content) = files.get_mut(path) {
             content.push_str(text);
             content.push('\n');
+        }
+    }
+    // A file with content the grep did not return (a name it wrote some
+    // other way, a newline in a line it split): read it on its own.
+    for (path, content) in files.iter_mut() {
+        if content.is_empty() && sizes.get(path) == Some(&false) {
+            let spec = format!("{rev}:{path}");
+            let mut c = git_cmd(root, &["cat-file", "blob", &spec]);
+            c.stdout = Io::Capture;
+            c.stderr = Io::Capture;
+            let (r, out) = exec::run(&c, ctx);
+            if let Err(e) = r {
+                return Err(format!(
+                    "cannot read {path} at {rev}: {e}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            *content = String::from_utf8_lossy(&out.stdout).into_owned();
         }
     }
     Ok(files.into_iter().collect())
