@@ -127,6 +127,7 @@ package final class AgentUsageService: ObservableObject {
     nonisolated(unsafe) private var cachedDailySpend: [AgentProvider: [AgentDailyCost]] = [:]
     nonisolated(unsafe) private var lastCodexBarProbe = Date.distantPast
     nonisolated(unsafe) private var isProbingCodexBar = false
+    nonisolated(unsafe) private var isProbingAntigravity = false
     /// Claude's limits as CodexBar last read them from the account.
     nonisolated(unsafe) private var claudeAccountLimits: AgentLimits?
 
@@ -234,6 +235,7 @@ package final class AgentUsageService: ObservableObject {
             claudeAccountLimits = nil
             // The next start asks CodexBar at once.
             lastCodexBarProbe = .distantPast
+            isProbingAntigravity = false
             cursors.removeAll()
             published = AgentUsageSnapshot()
             previousLimits.removeAll()
@@ -918,7 +920,7 @@ package final class AgentUsageService: ObservableObject {
         return latest.source == .claudeApp ? AgentClaudeAppUsage.merged(latest, with: account, now: now) : latest
     }
 
-    /// Probes live quota limits for Antigravity from the local daemon.
+    /// Probes live quota limits for Antigravity without blocking `queue`.
     /// Runs on `queue`.
     nonisolated private func readAntigravityQuota(now: Date, force: Bool = false) {
         guard enabled.contains(.antigravity) else { return }
@@ -926,11 +928,26 @@ package final class AgentUsageService: ObservableObject {
             email: identities[.antigravity]?.email,
             planTier: identities[.antigravity]?.planTier ?? "Google AI Ultra"
         )
-        if let limits = AgentAntigravityReader.probeQuota(force: force) {
-            if store.limits[.antigravity] != limits {
-                store.updateLimits(limits)
-                checkLimits()
-                schedulePublish()
+        guard !isProbingAntigravity else { return }
+        isProbingAntigravity = true
+        let currentSession = readerSession
+        let home = self.home
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            let limits = AgentAntigravityReader.probeQuota(force: force, home: home)
+            self.queue.async {
+                guard self.readerSession == currentSession, currentSession >= 0 else { return }
+                defer { self.isProbingAntigravity = false }
+                guard self.enabled.contains(.antigravity) else { return }
+                if let limits {
+                    let previous = self.store.limits[.antigravity]
+                    self.store.updateLimits(limits)
+                    if self.store.limits[.antigravity] != previous {
+                        self.checkLimits()
+                        self.schedulePublish()
+                    }
+                }
             }
         }
     }
@@ -1104,9 +1121,11 @@ package final class AgentUsageService: ObservableObject {
                             let used = (wObj["usedPercent"] as? NSNumber)?.doubleValue ?? 0
                             let minutes = (wObj["windowMinutes"] as? NSNumber)?.intValue ?? 300
                             let resetStr = (wObj["resetsAt"] as? String) ?? ""
+                            let parsedReset = AgentTimestamp.parse(resetStr)
+                            let resetsAt = parsedReset.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
                             let kind: AgentLimitWindow.Kind = minutes <= 300 ? .session : .weekly
                             let scope: String? = (eId.contains("3p") || title.contains("Claude/GPT")) ? "Claude/GPT" : nil
-                            windows.append(AgentLimitWindow(id: eId, kind: kind, minutes: minutes, scope: scope, usedPercent: used, resetsAt: AgentTimestamp.parse(resetStr)))
+                            windows.append(AgentLimitWindow(id: eId, kind: kind, minutes: minutes, scope: scope, usedPercent: used, resetsAt: resetsAt))
                         }
                     }
                     if !windows.isEmpty {
@@ -1121,7 +1140,8 @@ package final class AgentUsageService: ObservableObject {
                             let ra = rank(a.id), rb = rank(b.id)
                             return ra != rb ? ra < rb : a.id < b.id
                         }
-                        newAntigravityLimits = AgentLimits(provider: .antigravity, windows: windows, observedAt: now, source: .account)
+                        let observedAt = (agUsageObj["updatedAt"] as? String).flatMap(AgentTimestamp.parse) ?? Date()
+                        newAntigravityLimits = AgentLimits(provider: .antigravity, windows: windows, observedAt: observedAt, source: .account)
                     }
                 }
             }
@@ -1156,9 +1176,8 @@ package final class AgentUsageService: ObservableObject {
                 }
 
                 if let ag = antigravityLimits {
-                    if (self.store.limits[.antigravity]?.windows ?? []).isEmpty {
-                        self.store.setLimits(ag)
-                    }
+                    self.store.updateLimits(ag)
+                    self.checkLimits()
                 }
 
                 self.schedulePublish()

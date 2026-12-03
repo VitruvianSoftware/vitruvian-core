@@ -211,7 +211,8 @@ public enum CodexHook {
         lockDirectory: URL = ClaudeStopHook.lockDirectory,
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
-        broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster
+        broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
+        clock: @Sendable () -> Date = { Date() }
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
             return .silent("hook input unreadable")
@@ -237,7 +238,7 @@ public enum CodexHook {
             session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,
             launchDetached: launchDetached ?? { DetachedAnnouncement.launch(text: $0, agent: .codex, session: session) },
-            broadcaster: broadcaster)
+            broadcaster: broadcaster, clock: clock)
     }
 }
 

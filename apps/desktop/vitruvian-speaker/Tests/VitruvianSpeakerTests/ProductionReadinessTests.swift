@@ -748,6 +748,21 @@ private final class SentinelClass {}
         #expect(!ClaudeStopHook.isDuplicate(spoken: "different", directory: dir))
     }
 
+    @Test func theLockRecordsTheCallersClockAndTheWindowReadsIt() throws {
+        // The lock's modification time is the caller's `now`, not the
+        // wall's, so the 10 s window is measured on one clock only.
+        let dir = tempDir()
+        let said = Date(timeIntervalSince1970: 1_800_000_000.25)
+        #expect(!ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said))
+        let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: "hello"))
+        let mtime = try #require(try FileManager.default.attributesOfItem(atPath: lock.path)[.modificationDate] as? Date)
+        #expect(abs(mtime.timeIntervalSince(said)) < 0.001, "lock time \(mtime), said at \(said)")
+        #expect(ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said.addingTimeInterval(9.9)))
+        // A duplicate is not recorded, so the window still runs from `said`.
+        #expect(!ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said.addingTimeInterval(10.1)))
+        #expect(ClaudeStopHook.isDuplicate(spoken: "hello", directory: dir, now: said.addingTimeInterval(15)))
+    }
+
     @Test func sharesTheLegacyPythonHooksLockSoNothingIsSpokenTwice() throws {
         // The 1.x google-home skill still installs stop_broadcast.py, which
         // Claude Code runs alongside ours. It locks on
