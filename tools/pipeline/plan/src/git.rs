@@ -93,7 +93,9 @@ pub fn resolve_diff_base(ctx: &Ctx, o: &DiffOptions) -> String {
 /// `git diff --name-only` against the resolved base: the files, and the base.
 pub fn extract_changed_files(ctx: &Ctx, o: &DiffOptions) -> (Result<Vec<String>, String>, String) {
     let base = resolve_diff_base(ctx, o);
-    let mut args: Vec<&str> = vec!["diff", "--name-only", &base];
+    // --no-renames: a moved file is a delete and an add, so the package it
+    // left counts as changed too, whatever the user's diff.renames says.
+    let mut args: Vec<&str> = vec!["diff", "--name-only", "--no-renames", &base];
     if !o.head.is_empty() {
         args.push(&o.head);
     }
@@ -184,8 +186,119 @@ impl RevGraph for GitRevGraph<'_> {
         let out = git_output(
             self.ctx,
             &self.root,
-            &["diff", "--name-only", older, newer, "--"],
+            &["diff", "--name-only", "--no-renames", older, newer, "--"],
         )?;
         Ok(crate::query::non_empty_lines(&out))
     }
+}
+
+/// Whether a path is one the build graph is read from: a BUILD file, a .bzl
+/// file, or MODULE.bazel.
+pub fn is_build_graph_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == "BUILD" || name == "BUILD.bazel" || name.ends_with(".bzl") || path == "MODULE.bazel"
+}
+
+/// Every BUILD, BUILD.bazel and .bzl file, and MODULE.bazel, at a commit, as
+/// (path, content). Read from git, not the checkout, so it works for any
+/// commit. An empty BUILD file is listed too: it still makes a package.
+pub fn build_files_at(ctx: &Ctx, root: &str, rev: &str) -> Result<Vec<(String, String)>, String> {
+    // -z: paths as they are, never quoted; -l: sizes, to tell an empty file
+    // from one the grep below did not return.
+    let mut c = git_cmd(root, &["ls-tree", "-r", "-z", "-l", "--full-tree", rev]);
+    c.stdout = Io::Capture;
+    c.stderr = Io::Capture;
+    let (r, out) = exec::run(&c, ctx);
+    if let Err(e) = r {
+        return Err(format!(
+            "cannot list the files at {rev}: {e}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let listing = String::from_utf8_lossy(&out.stdout).into_owned();
+    // "<mode> <type> <sha> <size>\t<path>"
+    let mut sizes: std::collections::BTreeMap<String, bool> = std::collections::BTreeMap::new();
+    for entry in listing.split('\0') {
+        let Some((meta, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        if is_build_graph_file(path) && meta.split_whitespace().nth(1) == Some("blob") {
+            // A symlink's blob is its target's path, not the file Bazel
+            // reads: who it loads cannot be told from it.
+            if meta.starts_with("120000") {
+                return Err(format!("{path} is a symlink at {rev}"));
+            }
+            let empty = meta.split_whitespace().nth(3) == Some("0");
+            sizes.insert(path.to_string(), empty);
+        }
+    }
+    let mut files: std::collections::BTreeMap<String, String> =
+        sizes.keys().map(|p| (p.clone(), String::new())).collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    // One `git grep` for every line of every such file: "<rev>:<path>\0<line>".
+    // -a: a file git thinks binary is still read.
+    let mut c = git_cmd(
+        root,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "grep",
+            "-a",
+            "--full-name",
+            "--null",
+            "--no-color",
+            "-e",
+            "",
+            rev,
+            "--",
+            ":(glob)**/BUILD",
+            ":(glob)**/BUILD.bazel",
+            ":(glob)**/*.bzl",
+            "MODULE.bazel",
+        ],
+    );
+    c.stdout = Io::Capture;
+    c.stderr = Io::Capture;
+    let (r, out) = exec::run(&c, ctx);
+    // Exit 1 is "no line matched": every file is empty.
+    if let Err(e) = r {
+        if !out.stdout.is_empty() || !out.stderr.is_empty() {
+            return Err(format!(
+                "cannot read the build files at {rev}: {e}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    let prefix = format!("{rev}:");
+    for line in String::from_utf8_lossy(&out.stdout).split('\n') {
+        let Some((name, text)) = line.split_once('\0') else {
+            continue;
+        };
+        let path = name.strip_prefix(&prefix).unwrap_or(name);
+        if let Some(content) = files.get_mut(path) {
+            content.push_str(text);
+            content.push('\n');
+        }
+    }
+    // A file with content the grep did not return (a name it wrote some
+    // other way, a newline in a line it split): read it on its own.
+    for (path, content) in files.iter_mut() {
+        if content.is_empty() && sizes.get(path) == Some(&false) {
+            let spec = format!("{rev}:{path}");
+            let mut c = git_cmd(root, &["cat-file", "blob", &spec]);
+            c.stdout = Io::Capture;
+            c.stderr = Io::Capture;
+            let (r, out) = exec::run(&c, ctx);
+            if let Err(e) = r {
+                return Err(format!(
+                    "cannot read {path} at {rev}: {e}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            *content = String::from_utf8_lossy(&out.stdout).into_owned();
+        }
+    }
+    Ok(files.into_iter().collect())
 }

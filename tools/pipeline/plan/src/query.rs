@@ -525,14 +525,385 @@ pub fn peek_rdeps_map_commit(p: &str) -> String {
     commit
 }
 
+/// What the commits between an older map and the diff base mean for planning
+/// against that map. The map records which tests reach each package, and only
+/// the build graph decides that: what the commits in between did to file
+/// contents is theirs to test, in their own queue run, not this change's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Widening {
+    /// Nothing in between changed the build graph, so for this change the old
+    /// map answers as the base's own map would: plan the change's own files.
+    None,
+    /// What changed in between can only have rewritten the rules of these
+    /// files' packages: the BUILD and .bzl files that changed, and the BUILD
+    /// files that load a .bzl file that changed. A test that reaches the change through
+    /// an edge one of them added reaches that package over edges the old map
+    /// already has, so planning the change plus these files is enough.
+    BuildFiles(Vec<String>),
+    /// Something changed in between whose reach no file list bounds (a
+    /// lockfile a module extension reads, a .bzl that MODULE.bazel loads), so
+    /// plan everything changed since the map. The string says what, for the log.
+    Full(String),
+}
+
+/// Files, by name, whose change can rewrite rules in packages other than
+/// their own without a BUILD or .bzl file changing: what a module extension
+/// generates from them is not in the diff.
+const GRAPH_WIDE_FILES: &[&str] = &[
+    ".bazelignore",
+    "REPO.bazel",
+    "WORKSPACE",
+    "WORKSPACE.bazel",
+    "WORKSPACE.bzlmod",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "go.mod",
+    "go.sum",
+    "go.work",
+    "go.work.sum",
+    "Cargo.toml",
+    "Cargo.lock",
+];
+
+fn base_name(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or(p)
+}
+
+fn is_build_file(p: &str) -> bool {
+    matches!(base_name(p), "BUILD" | "BUILD.bazel")
+}
+
+/// How to plan against an older map, given what changed between its commit
+/// and the diff base (`between`), and the build files at the diff base and at
+/// the head (`trees`, from git::build_files_at), which say who loads a .bzl
+/// file. Both trees are read because a package that loads a changed macro at
+/// either end can have had its rules rewritten by it.
+pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Widening {
+    let mut build: BTreeSet<String> = BTreeSet::new();
+    let mut bzl: Vec<String> = Vec::new();
+    for f in between {
+        let name = base_name(f);
+        if GRAPH_WIDE_FILES.contains(&name) {
+            return Widening::Full(format!("{f} changed since then"));
+        }
+        if name.ends_with(".bzl") {
+            bzl.push(f.clone());
+        } else if is_build_file(f) {
+            build.insert(f.clone());
+        }
+    }
+    if !bzl.is_empty() && trees.is_empty() {
+        return Widening::Full(format!(
+            "{} changed since then and who loads it was not read",
+            bzl[0]
+        ));
+    }
+    for tree in trees {
+        let g = LoadGraph::new(tree);
+        if let Some(f) = between.iter().find(|f| g.module_reads.contains(f.as_str())) {
+            return Widening::Full(format!("{f}, which MODULE.bazel reads, changed since then"));
+        }
+        match g.loaders(&bzl) {
+            Ok(b) => build.extend(b),
+            Err(via) => {
+                return Widening::Full(format!(
+                    "{} changed since then and {via}, which MODULE.bazel reads, loads it",
+                    bzl.join(", ")
+                ))
+            }
+        }
+    }
+    // The .bzl files themselves too: a target can use one as a file (a
+    // bzl_library, a docs test's data) without loading it, and its package
+    // is planned as it would be were the change this entry's own.
+    build.extend(bzl);
+    if build.is_empty() {
+        Widening::None
+    } else {
+        Widening::BuildFiles(build.into_iter().collect())
+    }
+}
+
+/// The log's account of a widening, after "note: dependency map is from N
+/// commit(s) back (...)".
+pub fn widening_note(w: &Widening) -> String {
+    match w {
+        Widening::None => "nothing since then changed the build graph, so it plans this change's own files as a map of the diff base would".to_string(),
+        Widening::BuildFiles(b) => {
+            let shown: Vec<&str> = b.iter().take(5).map(|s| s.as_str()).collect();
+            let more = if b.len() > 5 {
+                format!(" and {} more", b.len() - 5)
+            } else {
+                String::new()
+            };
+            format!(
+                "since then the build graph changed only in the packages of {}{more} (their BUILD or .bzl files, or macros they load), so it plans this change's own files plus those",
+                shown.join(", ")
+            )
+        }
+        Widening::Full(why) => {
+            format!("{why}, so everything changed since that commit counts as changed")
+        }
+    }
+}
+
+/// Who loads what, at one commit: built from its BUILD, .bzl and
+/// MODULE.bazel files.
+struct LoadGraph {
+    /// Each loaded file, by path, and the files that load it.
+    loaded_by: BTreeMap<String, Vec<String>>,
+    /// Main-repository files MODULE.bazel names: extensions, lockfiles,
+    /// patches. What they produce is not in any BUILD file.
+    module_reads: BTreeSet<String>,
+}
+
+impl LoadGraph {
+    fn new(tree: &[(String, String)]) -> LoadGraph {
+        let packages: BTreeSet<String> = tree
+            .iter()
+            .filter(|(p, _)| is_build_file(p))
+            .map(|(p, _)| parent_dir(p).to_string())
+            .collect();
+        let module = tree
+            .iter()
+            .find(|(p, _)| p == "MODULE.bazel")
+            .map(|(_, c)| c.as_str())
+            .unwrap_or("");
+        let module_name = module_name(module);
+        let mut module_reads = BTreeSet::new();
+        for lit in string_literals(module) {
+            if lit.starts_with("//") || lit.starts_with('@') {
+                if let Some(p) = resolve_label(&lit, "MODULE.bazel", &packages, &module_name) {
+                    module_reads.insert(p);
+                }
+            }
+        }
+        let mut loaded_by: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (path, content) in tree {
+            if path == "MODULE.bazel" {
+                continue;
+            }
+            for label in load_labels(content) {
+                if let Some(target) = resolve_label(&label, path, &packages, &module_name) {
+                    loaded_by.entry(target).or_default().push(path.clone());
+                }
+            }
+        }
+        LoadGraph {
+            loaded_by,
+            module_reads,
+        }
+    }
+
+    /// The BUILD files that load any of `bzl`, directly or through other .bzl
+    /// files; Err names a file MODULE.bazel reads that loads one of them.
+    fn loaders(&self, bzl: &[String]) -> Result<BTreeSet<String>, String> {
+        let mut out = BTreeSet::new();
+        let mut seen: BTreeSet<String> = bzl.iter().cloned().collect();
+        let mut todo: Vec<String> = bzl.to_vec();
+        while let Some(f) = todo.pop() {
+            if self.module_reads.contains(&f) {
+                return Err(f);
+            }
+            for by in self.loaded_by.get(&f).into_iter().flatten() {
+                if is_build_file(by) {
+                    out.insert(by.clone());
+                } else if seen.insert(by.clone()) {
+                    todo.push(by.clone());
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn parent_dir(p: &str) -> &str {
+    p.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
+}
+
+/// The package a file belongs to: the nearest directory, its own included,
+/// that has a BUILD file ("" for the root).
+fn package_of<'a>(file: &'a str, packages: &BTreeSet<String>) -> &'a str {
+    let mut dir = parent_dir(file);
+    loop {
+        if packages.contains(dir) || dir.is_empty() {
+            return dir;
+        }
+        dir = parent_dir(dir);
+    }
+}
+
+/// `module(name = "...")` in MODULE.bazel, or "".
+fn module_name(module: &str) -> String {
+    let Some(i) = module.find("module(") else {
+        return String::new();
+    };
+    let rest = &module[i..];
+    let end = rest.find(')').unwrap_or(rest.len());
+    let call = &rest[..end];
+    let cb = call.as_bytes();
+    let mut at = 0;
+    while let Some(j) = call[at..].find("name") {
+        let i = at + j;
+        // `name`, not `repo_name` or `name_x`.
+        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        if (i > 0 && ident(cb[i - 1])) || cb.get(i + 4).is_some_and(|&c| ident(c)) {
+            at = i + 4;
+            continue;
+        }
+        let after = call[i + 4..].trim_start();
+        if let Some(v) = after.strip_prefix('=') {
+            if let Some(lit) = string_literals(v.trim_start()).into_iter().next() {
+                return lit;
+            }
+        }
+        at = i + 4;
+    }
+    String::new()
+}
+
+/// The path of the main-repository file a label names, or None for another
+/// repository's. `from` is the file the label is written in.
+fn resolve_label(
+    label: &str,
+    from: &str,
+    packages: &BTreeSet<String>,
+    module_name: &str,
+) -> Option<String> {
+    let mut rest = label.trim();
+    if let Some(r) = rest.strip_prefix("@@").or_else(|| rest.strip_prefix('@')) {
+        let i = r.find("//")?;
+        let repo = &r[..i];
+        if !repo.is_empty() && repo != module_name {
+            return None;
+        }
+        rest = &r[i..];
+    }
+    let join = |pkg: &str, name: &str| {
+        if pkg.is_empty() {
+            name.to_string()
+        } else {
+            format!("{pkg}/{name}")
+        }
+    };
+    if let Some(abs) = rest.strip_prefix("//") {
+        return Some(match abs.split_once(':') {
+            Some((pkg, name)) => join(pkg, name),
+            None => join(abs, base_name(abs)),
+        });
+    }
+    let name = rest.strip_prefix(':').unwrap_or(rest);
+    let pkg = if from == "MODULE.bazel" {
+        ""
+    } else {
+        package_of(from, packages)
+    };
+    Some(join(pkg, name))
+}
+
+/// The first argument of every `load(` call: the file it loads. A `load(`
+/// inside a comment or string counts too, which can only add a loader.
+fn load_labels(content: &str) -> Vec<String> {
+    let b = content.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(j) = content[at..].find("load") {
+        let i = at + j;
+        at = i + 4;
+        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        if i > 0 && ident(b[i - 1]) {
+            continue;
+        }
+        let mut k = i + 4;
+        while k < b.len() && (b[k] == b' ' || b[k] == b'\t') {
+            k += 1;
+        }
+        if k >= b.len() || b[k] != b'(' {
+            continue;
+        }
+        k += 1;
+        // Blank lines and comments may come before the label.
+        loop {
+            while k < b.len() && b[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if k < b.len() && b[k] == b'#' {
+                while k < b.len() && b[k] != b'\n' {
+                    k += 1;
+                }
+                continue;
+            }
+            // A line continuation.
+            if k + 1 < b.len() && b[k] == b'\\' && (b[k + 1] == b'\n' || b[k + 1] == b'\r') {
+                k += 2;
+                continue;
+            }
+            break;
+        }
+        if let Some(lit) = string_literals(&content[k..]).into_iter().next() {
+            if content[k..].starts_with(['"', '\'']) {
+                out.push(lit);
+            }
+        }
+    }
+    out
+}
+
+/// The string literals in Starlark source, in order (one-line and triple
+/// quoted, with backslash escapes kept as written: labels have none).
+fn string_literals(src: &str) -> Vec<String> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'#' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c != b'"' && c != b'\'' {
+            i += 1;
+            continue;
+        }
+        let triple = i + 2 < b.len() && b[i + 1] == c && b[i + 2] == c;
+        let open = if triple { 3 } else { 1 };
+        let start = i + open;
+        let mut k = start;
+        loop {
+            if k >= b.len() {
+                i = k;
+                break;
+            }
+            if b[k] == b'\\' {
+                k += 2;
+                continue;
+            }
+            if b[k] == c && (!triple || (k + 2 < b.len() && b[k + 1] == c && b[k + 2] == c)) {
+                out.push(src[start..k].to_string());
+                i = k + open;
+                break;
+            }
+            if !triple && b[k] == b'\n' {
+                i = k;
+                break;
+            }
+            k += 1;
+        }
+    }
+    out
+}
+
 /// Whether a map computed at map_commit may stand in for the missing map of
-/// base_commit (#2841), and what was decided, for the log.
+/// base_commit (#2841), what was decided, for the log, and the files changed
+/// between them (for widening_for), when it may.
 pub fn earlier_map_base(
     g: &dyn RevGraph,
     map_commit: &str,
     base_commit: &str,
     max_behind: i64,
-) -> (bool, String) {
+) -> (bool, String, Vec<String>) {
     let short = if map_commit.len() > 12 {
         map_commit.get(..12).unwrap_or(map_commit)
     } else {
@@ -542,6 +913,7 @@ pub fn earlier_map_base(
         return (
             false,
             format!("dependency map not used (it is for {short}, which is not an ancestor of the diff base)"),
+            Vec::new(),
         );
     }
     let behind = match g.commits_between(map_commit, base_commit) {
@@ -550,6 +922,7 @@ pub fn earlier_map_base(
             return (
                 false,
                 format!("dependency map not used (cannot count commits since {short}: {e})"),
+                Vec::new(),
             )
         }
     };
@@ -557,6 +930,7 @@ pub fn earlier_map_base(
         return (
             false,
             format!("dependency map not used (it is {behind} commits behind the diff base, limit {max_behind})"),
+            Vec::new(),
         );
     }
     let between = match g.changed_files(map_commit, base_commit) {
@@ -565,6 +939,7 @@ pub fn earlier_map_base(
             return (
                 false,
                 format!("dependency map not used (cannot list changes since {short}: {e})"),
+                Vec::new(),
             )
         }
     };
@@ -573,10 +948,12 @@ pub fn earlier_map_base(
         return (
             false,
             format!("dependency map not used (since {short}, {reason})"),
+            Vec::new(),
         );
     }
     (
         true,
-        format!("note: dependency map is from {behind} commit(s) back ({short}); planning against that commit, so everything changed since then counts as changed"),
+        format!("note: dependency map is from {behind} commit(s) back ({short})"),
+        between,
     )
 }
