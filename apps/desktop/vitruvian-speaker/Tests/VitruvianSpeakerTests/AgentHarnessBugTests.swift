@@ -1248,7 +1248,42 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         "ls # don't\nspeaker-broadcast \"x\"",
         "bash <<'EOF'\nspeaker-broadcast \"x\"\nEOF",
         "cat <<EOF\nnotes\nEOF\nspeaker-broadcast \"x\"",
+        // eval runs its arguments as a command line.
+        "eval \"speaker-broadcast hi\"",
+        "eval 'cd x; speaker-broadcast \"done\"'",
+        // xargs runs its first non-option argument.
+        "echo hi | xargs speaker-broadcast",
+        "find . -print0 | xargs -0 speaker-broadcast",
+        "echo hi | xargs -I {} speaker-broadcast {}",
+        "echo hi | xargs -n1 -P 2 speaker-broadcast",
+        // sudo and doas run the command after their options.
+        "sudo speaker-broadcast hi",
+        "sudo -u james speaker-broadcast hi",
+        "sudo -E -u james speaker-broadcast hi",
+        "doas speaker-broadcast hi",
+        "doas -u james speaker-broadcast hi",
+        // A here-document or a printed line piped into a shell is code.
+        "cat <<EOF | bash\nspeaker-broadcast \"x\"\nEOF",
+        "cat <<'EOF' | sh -s\nspeaker-broadcast \"x\"\nEOF",
+        "cat <<EOF | tee run.log | zsh\nspeaker-broadcast \"x\"\nEOF",
+        "echo 'speaker-broadcast hi' | bash",
+        "printf 'cd x\\nspeaker-broadcast hi\\n' | sh",
     ]
+
+    /// Text that only passes near these wrappers stays text.
+    static let wrapperMentions = [
+        "cat <<EOF | grep speaker\nspeaker-broadcast \"x\"\nEOF",
+        "echo 'speaker-broadcast hi' | wc -c",
+        "cat <<EOF | bash -c 'wc -l'\nspeaker-broadcast \"x\"\nEOF",
+        "echo \"eval speaker-broadcast\"",
+        "sudo grep speaker-broadcast /etc/x",
+        "grep -l speaker-broadcast *.md | xargs wc -l",
+    ]
+
+    @Test(arguments: wrapperMentions)
+    func textNearAWrapperIsNotACall(command: String) {
+        #expect(!ClaudeStopHook.commandBroadcasts(command), "\(command)")
+    }
 
     @Test(arguments: realCallsBesideQuotes)
     func aRealCallBesideQuotedTextIsStillSeen(command: String) {
@@ -1278,6 +1313,10 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         "No need to announce it.",
         "Stay quiet on this one.",
         "Fix it, and please keep quiet about it.",
+        "Fix it. Don't read it out.",
+        "No speech for this one.",
+        "Please don\u{2019}t read this aloud.",
+        "Fix the typo, no speech.",
         "Don't run speaker-broadcast for this one.",
         "Do not commit or push. Do not run speaker-broadcast or any other notification command.",
         "Check the homelab cluster health. Keep the conversational response concise; do not run `speaker-broadcast` on an all-green check.",
@@ -1310,10 +1349,14 @@ private func claudeSubagentResult(_ agentID: String) -> String {
         #expect(try await runClaudeThroughLog(made, finalReply: "It failed.").spoken.isEmpty, "\(prompt)")
     }
 
-    @Test func quietWordsAboutSomethingElseAreNotARequest() async throws {
-        let prompt = "Why do the fans stay quiet at idle but roar under load?"
+    @Test(arguments: [
+        "Why do the fans stay quiet at idle but roar under load?",
+        "Why is there no speech when the Mac is muted?",
+        "Don't read it out unless the build fails.",
+    ])
+    func quietWordsAboutSomethingElseAreNotARequest(prompt: String) async throws {
         let run = try await runClaudeThroughLog([claudePrompt(prompt), claudeReply("Fan curve.")], finalReply: "Fan curve.")
-        #expect(run.spoken == ["Fan curve."], "\(run.lines)")
+        #expect(run.spoken == ["Fan curve."], "\(prompt): \(run.lines)")
     }
 }
 

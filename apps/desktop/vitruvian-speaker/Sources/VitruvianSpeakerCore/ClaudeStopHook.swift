@@ -324,7 +324,9 @@ public enum ClaudeStopHook {
     /// - "don't announce" and its kin (`do not`, `dont`, `don't have to`,
     ///   `no need to`, `not to`);
     /// - an order *not* to run `speaker-broadcast`;
-    /// - "stay quiet", "keep quiet", "be silent", said as an order.
+    /// - "stay quiet", "keep quiet", "be silent", "no speech", said as an
+    ///   order;
+    /// - "don't read it out", "do not read this aloud".
     ///
     /// A request to announce on a condition is *not* quiet: "only announce
     /// when the tests finish", "announce only if it fails", "if anything is
@@ -345,7 +347,8 @@ public enum ClaudeStopHook {
         "\\b(?:(?:do\\s+not|don'?t)\\s+(?:(?:have|need)\\s+to\\s+)?|not\\s+to\\s+|no\\s+need\\s+to\\s+)announce",
         "\\b(?:do\\s+not|don'?t|not\\s+to)\\s+(?:ever\\s+)?(?:(?:run|use|call|invoke|execute|trigger|send)\\s+)?(?:the\\s+)?"
             + "[`'\"]?(?:[\\w./~-]*/)?speaker-broadcast",
-        "(?:^|[.!?;,:\\n]|\\b(?:please|and|just|then))\\s*(?:please\\s+)?(?:stay|keep|be)\\s+(?:quiet|silent)\\b",
+        "(?:^|[.!?;,:\\n]|\\b(?:please|and|just|then))\\s*(?:please\\s+)?(?:(?:stay|keep|be)\\s+(?:quiet|silent)|no\\s+speech)\\b",
+        "\\b(?:do\\s+not|don'?t)\\s+read\\s+(?:(?:it|this|that|them|the\\s+\\w+)\\s+)?(?:out\\b|aloud\\b)",
     ] as [String]).map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive, .anchorsMatchLines]) }
 
     /// After a "don't announce", the words that make it conditional ("…
@@ -444,13 +447,26 @@ public enum ClaudeStopHook {
 
     /// Words that run the word after them as a command, so the command
     /// still starts after them: shell keywords (`then`, `do`, `if`), wrappers
-    /// (`nohup`, `timeout 20`, `env`), and `NAME=value` settings.
+    /// (`nohup`, `timeout 20`, `env`, `sudo -u x`, `doas`, `xargs -0`) with
+    /// their options, and `NAME=value` settings.
     private static let commandPrefixes = "(?:(?:then|do|else|elif|if|while|until|!|time|nohup|exec|command|builtin"
         + "|caffeinate(?:[ \\t]+-\\w+)*|env(?:[ \\t]+-\\w+)*|g?timeout(?:[ \\t]+-\\S+)*[ \\t]+[\\d.]+[smhd]?"
+        + "|sudo(?:[ \\t]+(?:-[uUgCDhprtT][ \\t]*[^ \\t-][^ \\t]*|-[AbEHiKklnPSsVv]+|--[\\w-]+(?:=[^ \\t]+)?))*"
+        + "|doas(?:[ \\t]+(?:-[uC][ \\t]*[^ \\t-][^ \\t]*|-[ns]+))*"
+        + "|xargs(?:[ \\t]+(?:-[0rtpxo]+|-[IJLnPsEdR][ \\t]*[^ \\t]+|--[\\w-]+(?:=[^ \\t]+)?))*"
         + "|\\w+=(?:'[^'\\n]*'|\"[^\"\\n]*\"|[^\\s;&|'\"]*))[ \\t]+)*"
 
     /// A shell, at the head of a command (`bash`, `/bin/sh`, `zsh`).
     private static let shellName = "(?:[\\w./~-]*/)?(?:ba|z|da|k)?sh"
+
+    /// A shell that runs what it reads on standard input: no script file and
+    /// no `-c` string, or `-s` (`bash`, `sh -s`, `bash -s arg`, `zsh -e`).
+    private static let stdinShell = segmentStart + commandPrefixes + shellName
+        + "(?:[ \\t]+-[a-bd-zA-Z]+)*(?:[ \\t]+-[a-bd-zA-Z]*s[a-bd-zA-Z]*(?:[ \\t].*)?)?[ \\t]*$"
+
+    static func readsScriptFromStdin(_ segment: String) -> Bool {
+        segment.range(of: stdinShell, options: .regularExpression) != nil
+    }
 
     /// A shell given a command string (`bash -lc '…'`, `sh -c "…"`): the
     /// string is commands too.
@@ -484,6 +500,11 @@ public enum ClaudeStopHook {
         if invokes("VitruvianSpeaker") && segment.range(of: "(?:^|\\s)--say(?:\\s|$)", options: .regularExpression) != nil {
             return true
         }
+        // `eval` runs its arguments, joined, as a command line.
+        if let range = segment.range(of: segmentStart + commandPrefixes + "eval(?:[ \\t]+|$)", options: .regularExpression),
+           commandBroadcasts(unquoted(String(segment[range.upperBound...]))) {
+            return true
+        }
         guard let match = shellString.firstMatch(in: segment, range: NSRange(segment.startIndex..., in: segment)) else {
             return false
         }
@@ -494,13 +515,42 @@ public enum ClaudeStopHook {
         return false
     }
 
+    /// `words` as the shell hands them on: quotes taken off (what is inside
+    /// single quotes kept as is), backslash escapes resolved.
+    static func unquoted(_ words: String) -> String {
+        var out = ""
+        var quote: Character?
+        var chars = words.makeIterator()
+        while let c = chars.next() {
+            switch (quote, c) {
+            case (nil, "'"), (nil, "\""): quote = c
+            case ("'", "'"), ("\"", "\""): quote = nil
+            case (nil, "\\"), ("\"", "\\"): if let next = chars.next() { out.append(next) }
+            default: out.append(c)
+            }
+        }
+        return out
+    }
+
+    /// The text an `echo` or `printf` stage prints, as a script it pipes to a
+    /// shell: quotes off, `\n` as a line break. Nil for any other command.
+    private static func printedScript(_ segment: String) -> String? {
+        guard let range = segment.range(of: segmentStart + "(?:echo|printf)(?:[ \\t]+-[neE]+)*(?:[ \\t]+|$)",
+                                        options: .regularExpression) else { return nil }
+        return String(segment[range.upperBound...])
+            .replacingOccurrences(of: "\\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false).map { unquoted(String($0)) }.joined(separator: "\n")
+    }
+
     /// The simple commands in a shell command line, split where the shell
     /// splits them: at `;`, `&`, `|` and line breaks, and where a `$(…)` or
     /// backtick substitution starts. Only outside quotes: a quoted string is
     /// one word of text, whatever it says. A substitution inside double
     /// quotes (`"$(speaker-broadcast hi)"`) still runs, so it is split out.
     /// A `#` comment is skipped, and so is a here-document's body, unless the
-    /// here-document is fed to a shell (`bash <<'EOF'`), where it is code.
+    /// here-document feeds a shell, directly (`bash <<'EOF'`) or through a
+    /// pipeline (`cat <<EOF | bash`), where it is code. So is what an `echo`
+    /// or `printf` pipes into a shell (`echo '…' | sh`).
     /// Unbalanced quotes leave the rest as text: at worst a reply is read
     /// twice, never lost.
     static func commandSegments(_ command: String) -> [String] {
@@ -511,10 +561,22 @@ public enum ClaudeStopHook {
         var quote = Quote.none
         // Inside a substitution: the quoting to go back to, and what closes it.
         var open: [(back: Quote, closer: Character)] = []
-        var heredocs: [(delimiter: String, stripTabs: Bool, code: Bool)] = []
+        var heredocs: [(delimiter: String, stripTabs: Bool, code: Bool, segment: Int)] = []
+        // Segments that read the one before them through a `|`.
+        var piped = Set<Int>()
         func cut() {
             segments.append(current)
             current = ""
+        }
+        // True when a stage after segment `from`, in its pipeline, is a shell
+        // reading its script from standard input.
+        func feedsAShell(_ from: Int) -> Bool {
+            var k = from + 1
+            while piped.contains(k), k < segments.count {
+                if readsScriptFromStdin(segments[k]) { return true }
+                k += 1
+            }
+            return false
         }
         func atWordStart() -> Bool {
             guard let last = current.last else { return true }
@@ -577,13 +639,18 @@ public enum ClaudeStopHook {
                     if !"'\"\\".contains(chars[j]) { word.append(chars[j]) }
                     j += 1
                 }
-                let fedToShell = current.range(of: segmentStart + commandPrefixes + shellName + "(?:\\s|$)",
-                                               options: .regularExpression) != nil
+                let fedToShell = readsScriptFromStdin(current)
                 // A delimiter is a name (`EOF`, `'END'`), not a number: `$((1 << 2))` is a shift.
-                if let first = word.first, first.isLetter || first == "_" { heredocs.append((word, stripTabs, fedToShell)) }
+                if let first = word.first, first.isLetter || first == "_" {
+                    heredocs.append((word, stripTabs, fedToShell, segments.count))
+                }
                 current += String(chars[i..<j])
                 i = j
-            case ";", "&", "|":
+            case "|" where next == "|":
+                cut(); i += 2
+            case "|":
+                cut(); piped.insert(segments.count); i += 1
+            case ";", "&":
                 cut(); i += 1
             case "\n":
                 cut(); i += 1
@@ -598,7 +665,7 @@ public enum ClaudeStopHook {
                         if bare == doc.delimiter { break }
                         body.append(line)
                     }
-                    if doc.code { segments += commandSegments(body.joined(separator: "\n")) }
+                    if doc.code || feedsAShell(doc.segment) { segments += commandSegments(body.joined(separator: "\n")) }
                 }
                 heredocs.removeAll()
             default:
@@ -606,6 +673,9 @@ public enum ClaudeStopHook {
             }
         }
         cut()
+        for (index, segment) in segments.enumerated() where feedsAShell(index) {
+            if let script = printedScript(segment) { segments += commandSegments(script) }
+        }
         return segments
     }
 
