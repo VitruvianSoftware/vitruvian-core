@@ -24,8 +24,10 @@
 //! A cloud session holds a `GH_TOKEN` but no agent key. Reads run with that
 //! token (it grants nothing the caller lacks, and `read` only runs reads);
 //! every write still needs an agent's App token, so it fails with no key and
-//! never reaches gh. Run against the real binary with an empty key folder and
-//! a fake gh that records what it was called with.
+//! never reaches gh. The same holds when a key IS present but minting fails,
+//! as in a cloud session, where the proxy refuses GitHub's token endpoint.
+//! Run against the real binary with an empty (or unusable) key folder, an API
+//! URL nothing answers, and a fake gh that records what it was called with.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -64,7 +66,22 @@ fn fake_gh(bin: &Path) -> PathBuf {
 }
 
 fn run(tag: &str, args: &[&str], gh_token: Option<&str>) -> (Output, String) {
+    run_keys(tag, args, gh_token, false)
+}
+
+/// `with_key`: put a key for wren and atlas in the key folder. Minting still
+/// fails (GITHUB_API_URL points at a closed port), as behind the cloud proxy.
+fn run_keys(tag: &str, args: &[&str], gh_token: Option<&str>, with_key: bool) -> (Output, String) {
     let keys = scratch(&format!("{tag}-keys"));
+    if with_key {
+        for a in ["wren", "atlas"] {
+            std::fs::write(
+                keys.join(format!("{a}.pem")),
+                "-----BEGIN RSA PRIVATE KEY-----\nnot-a-real-key\n-----END RSA PRIVATE KEY-----\n",
+            )
+            .unwrap();
+        }
+    }
     let home = scratch(&format!("{tag}-home"));
     let bin = scratch(&format!("{tag}-bin"));
     let gh = fake_gh(&bin);
@@ -156,4 +173,55 @@ fn read_still_refuses_a_write_before_any_token() {
     assert_ne!(o.status.code(), Some(0), "{errs}");
     assert!(errs.contains("not a read"), "{errs}");
     assert!(calls.is_empty(), "gh ran: {calls}");
+}
+
+#[test]
+fn read_with_a_key_that_fails_to_mint_uses_gh_token() {
+    // 2026-12-03: cloud sessions got wren's key from Secret Manager, the proxy
+    // refused every mint, and `read` failed instead of using GH_TOKEN.
+    for (tag, args) in [
+        ("kapi", vec!["read", "api", "repos/o/r/pulls"]),
+        ("kagent", vec!["read", "--agent", "atlas", "pr", "list"]),
+    ] {
+        let (o, calls) = run_keys(tag, &args, Some("tok-from-env"), true);
+        let (out, errs) = (text(&o.stdout), text(&o.stderr));
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{tag}: stdout={out} stderr={errs}"
+        );
+        assert!(out.contains("token=tok-from-env"), "{tag}: {out}");
+        assert!(
+            errs.contains("could not mint a token for the ")
+                && errs.contains(" app; reading with GH_TOKEN instead (reads only)"),
+            "{tag}: the fallback is not announced: {errs}"
+        );
+        assert_eq!(calls.lines().count(), 1, "{tag}: gh calls: {calls}");
+    }
+}
+
+#[test]
+fn read_with_a_key_that_fails_to_mint_and_no_credential_reads_nothing() {
+    let (o, calls) = run_keys("knocred", &["read", "api", "repos/o/r/pulls"], None, true);
+    let errs = text(&o.stderr);
+    assert_ne!(o.status.code(), Some(0), "stderr={errs}");
+    assert!(errs.contains("no fallback credential"), "{errs}");
+    assert!(errs.contains("nothing was read"), "{errs}");
+    assert!(calls.is_empty(), "gh ran: {calls}");
+}
+
+#[test]
+fn a_write_with_a_key_that_fails_to_mint_never_falls_back() {
+    for (tag, args) in [
+        ("kcomment", vec!["pr-comment", "1", "--body", "x"]),
+        ("kcreate", vec!["pr-create", "--title", "t", "--body", "b"]),
+        ("kclose", vec!["issue-close", "1"]),
+    ] {
+        let (o, calls) = run_keys(tag, &args, Some("tok-from-env"), true);
+        let errs = text(&o.stderr);
+        assert_ne!(o.status.code(), Some(0), "{tag}: a write ran: {errs}");
+        assert!(errs.contains("could not mint a token"), "{tag}: {errs}");
+        assert!(!errs.contains("reads only"), "{tag}: fell back: {errs}");
+        assert!(calls.is_empty(), "{tag}: gh ran: {calls}");
+    }
 }

@@ -899,45 +899,77 @@ impl Tool {
         Ok(tok)
     }
 
-    /// The token a READ runs with: the agent's App token, or, when this
-    /// machine holds no key for that agent (a cloud session), the caller's own
-    /// GitHub credential (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`).
+    /// The token a READ runs with: the agent's App token, or the caller's own
+    /// GitHub credential (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`)
+    /// when this machine cannot get one: it holds no key for that agent, or
+    /// it holds the key but minting fails.
+    ///
+    /// The second case is a cloud session: the bootstrap writes wren's key from
+    /// Secret Manager, but the Claude Code proxy refuses GitHub's
+    /// installation-token endpoint ("Access to this GitHub API path is not
+    /// permitted through this proxy"), so every mint fails there. Treating that
+    /// as an error left cloud sessions unable to read at all, though they hold
+    /// a working GH_TOKEN (2026-12-03).
     ///
     /// Reads only. It grants nothing new: the caller already holds that
     /// credential, and the read checks have refused anything but a read before
     /// this runs. Writes keep `mint_token`, which never falls back, so they
-    /// stay attributed to an agent's App. A key that is present but fails to
-    /// mint is an error, not a reason to fall back.
+    /// stay attributed to an agent's App. An agent the registry does not know
+    /// is still an error.
     fn read_token(&self, agent: &[u8]) -> Res<Vec<u8>> {
         let known = sh::is_readable(&self.registry)
             && !column(&self.registry, agent, 2).is_empty()
             && !column(&self.registry, agent, 3).is_empty();
-        let key = cat(&[&self.key_dir, b"/", agent, b".pem"]);
-        if !known || sh::is_readable(&key) {
+        if !known {
             return self.mint_token(agent, b"nothing was read");
         }
+        let key = cat(&[&self.key_dir, b"/", agent, b".pem"]);
+        if !sh::is_readable(&key) {
+            return self.read_fallback(
+                agent,
+                &cat(&[b"no ", agent, b" key on this machine"]),
+                &key,
+            );
+        }
+        let (o, st) = self.login(agent);
+        let tok = sh::subst(o);
+        if st == 0 && !tok.is_empty() {
+            return Ok(tok);
+        }
+        self.read_fallback(
+            agent,
+            &cat(&[b"could not mint a token for the ", agent, b" app"]),
+            &key,
+        )
+    }
+
+    /// `read_token`'s fallback to the caller's credential, announced on stderr
+    /// with `why` (no key, or a failed mint).
+    fn read_fallback(&self, _agent: &[u8], why: &[u8], key: &[u8]) -> Res<Vec<u8>> {
         match crate::token() {
             Ok((tok, from)) => {
                 err(&cat(&[
-                    b"agent-app: no ",
-                    agent,
-                    b" key on this machine; reading with ",
+                    b"agent-app: ",
+                    why,
+                    b"; reading with ",
                     from.as_bytes(),
                     b" instead (reads only)\n",
                 ]));
                 Ok(tok.into_bytes())
             }
             Err(crate::TokenFail::Read(m)) => Err(die(&cat(&[
-                b"no key at ",
-                &key,
-                b" and no fallback credential (",
+                why,
+                b" (key: ",
+                key,
+                b") and no fallback credential (",
                 m.as_bytes(),
                 b"); nothing was read",
             ]))),
             Err(crate::TokenFail::Crash(_)) => Err(die(&cat(&[
-                b"no key at ",
-                &key,
-                b" and reading the fallback credential failed; nothing was read",
+                why,
+                b" (key: ",
+                key,
+                b") and reading the fallback credential failed; nothing was read",
             ]))),
         }
     }
