@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 560" width="100%" height="auto" role="img" aria-labelledby="t-v1 d-v1" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-v1">Per-Prompt CLI Subprocesses vs Live Persistent Agent Connections</title>
+  <desc id="d-v1">Before-and-after architecture comparing per-prompt CLI spawning (killing subprocesses on cancel, fragile stdout scraping, stuck subagent state) against a persistent live AgentConnection per chat over stdio JSON-RPC 2.0 ACP or the Claude Agent SDK.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-err { stroke: #d2907b; stroke-width: 1.5; stroke-dasharray: 4,4; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-err" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d2907b" />
+    </marker>
+  </defs>
+  <rect width="1080" height="560" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <text x="36" y="42" class="title">Before vs. After: Per-Prompt CLI vs. Live ACP &amp; SDK Connections</text>
+  <text x="36" y="64" class="subtitle">Moving from disposable one-shot subprocesses to one persistent JSON-RPC/SDK session per open chat.</text>
+
+  <!-- Left Half: BEFORE -->
+  <rect x="36" y="94" width="490" height="414" rx="6" class="box-bg" style="stroke:#523434;" />
+  <text x="58" y="124" class="err">BEFORE: One Subprocess Per Prompt</text>
+
+  <rect x="58" y="146" width="160" height="72" rx="5" class="box-hi" />
+  <text x="74" y="172" class="box-head">Turn 1 -&gt; Spawn</text>
+  <text x="74" y="192" class="code">claude -p "..."</text>
+  <text x="74" y="208" class="small">cold boot + auth</text>
+
+  <rect x="266" y="146" width="238" height="72" rx="5" style="fill:#241b1b; stroke:#d2907b; stroke-width:1.2;" />
+  <text x="282" y="172" class="err">Process Dies at Turn End</text>
+  <text x="282" y="192" class="small">Stop = SIGTERM kills child</text>
+  <text x="282" y="208" class="small">No live approval/question path</text>
+
+  <path d="M 218 182 L 262 182" class="flow-err" marker-end="url(#arr-err)" />
+
+  <rect x="58" y="242" width="446" height="244" rx="5" class="box-hi" />
+  <text x="74" y="268" class="warn">Structural Pain Points</text>
+  <text x="74" y="294" class="code">- Per-agent stdout scrapers:</text>
+  <text x="74" y="312" class="small">  Custom regex/JSON parsers for Claude, agy, Codex, Qwen, ...</text>
+  <text x="74" y="338" class="code">- Guessed UI state from unstructured text:</text>
+  <text x="74" y="356" class="small">  Subagent cards can get stuck running when streams end early</text>
+  <text x="74" y="382" class="code">- Global settings instead of per-chat controls:</text>
+  <text x="74" y="400" class="small">  Hard-coded model lists; no live capability negotiation</text>
+  <text x="74" y="426" class="code">- Cold-start tax on every follow-up message:</text>
+  <text x="74" y="444" class="small">  Re-spawns runtime, reloads MCP servers, re-reads files</text>
+  <text x="74" y="470" class="small">Note: CLI mode remains only as an explicit fallback option.</text>
+
+  <!-- Right Half: AFTER -->
+  <rect x="554" y="94" width="490" height="414" rx="6" class="box-hi" style="stroke:#45735c;" />
+  <text x="576" y="124" class="ok">AFTER: Live AgentConnection Per Chat</text>
+
+  <rect x="576" y="146" width="446" height="76" rx="5" style="fill:#15251f; stroke:#7fbf9a; stroke-width:1.2;" />
+  <text x="594" y="172" class="ok">One Persistent Process + Bidir Stream</text>
+  <text x="594" y="192" class="code">ACP (stdio JSON-RPC 2.0)  OR  Claude Agent SDK (Node helper)</text>
+  <text x="594" y="208" class="small">Stays warm across turns; emits typed AgentEvent values</text>
+
+  <rect x="576" y="242" width="446" height="244" rx="5" class="box-bg" />
+  <text x="594" y="268" class="ok">What a Live Connection Unlocks</text>
+  <text x="594" y="294" class="code">- Mid-turn interrupts without losing state:</text>
+  <text x="594" y="312" class="small">  session/cancel or interrupt() stops the turn, keeps session</text>
+  <text x="594" y="338" class="code">- Interactive approval &amp; elicitation cards:</text>
+  <text x="594" y="356" class="small">  session/request_permission &amp; canUseTool pause safely in chat</text>
+  <text x="594" y="382" class="code">- Live model, effort, plan mode &amp; slash commands:</text>
+  <text x="594" y="400" class="small">  Negotiated via initialize + configOptions per agent</text>
+  <text x="594" y="426" class="code">- Structured tool cards, diffs &amp; plans:</text>
+  <text x="594" y="444" class="small">  Typed tool_call / locations / plan events, zero guessing</text>
+  <text x="594" y="470" class="small">Unified UI across notch chat, popped-out window &amp; schedules.</text>
+
+  <text x="36" y="534" class="small">Figure: Persistent bidirectional transport removes brittle CLI text scraping and enables mid-turn controls for every agent.</text>
+</svg>

@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 620" width="100%" height="auto" role="img" aria-labelledby="t-u2 d-u2" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-u2">Gap-Free Streaming Playback Under Heavy Apple Silicon Load</title>
+  <desc id="d-u2">Comparison from PR #5661 showing a naive 0.15 second prebuffer stuttering 29 times on an M4 Max at 0.54x generation speed versus adaptive pacing that caps first-word wait at 30 seconds, inserts at most one cushioned pause on long texts, and flushes stalled chunks on an injected clock.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+    </style>
+  </defs>
+  <rect width="1080" height="620" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Killing the Stutter at 0.54× Real-Time on an M4 Max Under Build Load</text>
+  <text x="44" y="69" class="subtitle">When a Mac compiles Rust or Swift, local MLX synthesis drops slower than 1.0× playback speed — naive prebuffering breaks (PR #5661)</text>
+
+  <!-- Track 1: Naive 0.15s Prebuffer -->
+  <rect x="24" y="104" width="1032" height="190" rx="6" class="box-bg" />
+  <rect x="24" y="104" width="4" height="190" fill="#d2907b" />
+  <text x="44" y="130" class="err">BEFORE: FIXED 0.15s PREBUFFER (`7,200` BYTES) — 9.8s SPEECH TAKES 18.3s WITH 29 STUTTERS</text>
+
+  <!-- Timeline visualization -->
+  <rect x="44" y="148" width="992" height="44" fill="#0d141b" stroke="#233547" rx="4" />
+  <rect x="48" y="156" width="14" height="28" fill="#5980a6" />
+  <rect x="74" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="96" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <rect x="114" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="136" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <rect x="154" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="176" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <rect x="194" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="216" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <rect x="234" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="256" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <rect x="274" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="296" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <rect x="314" y="156" width="22" height="28" fill="#7fbf9a" />
+  <rect x="336" y="156" width="18" height="28" fill="#b4553c" opacity="0.7" />
+  <text x="372" y="175" class="err">... 29 repeated micro-stutters (120s text hit 73 gaps, 89s broken silence)</text>
+
+  <text x="44" y="216" class="box-body">1. `EnginePCMPlayer` drains the 0.15 s buffer twice as fast as the GPU produces new PCM chunks.</text>
+  <text x="44" y="234" class="box-body">2. Every time `AVAudioEngine` runs dry, playback clicks and immediately plays the very next 300 ms syllable alone.</text>
+  <text x="44" y="252" class="box-body">3. Older deadline logic only flushed held audio when the next chunk arrived — stranding audio if the stream stalled.</text>
+  <text x="44" y="276" class="small">Measured live on Apple Silicon M4 Max at 0.54× real-time during heavy Bazel / Xcode builds.</text>
+
+  <!-- Track 2: Adaptive Pacer -->
+  <rect x="24" y="314" width="1032" height="282" rx="6" class="box-hi" />
+  <rect x="24" y="314" width="4" height="282" fill="#7fbf9a" />
+  <text x="44" y="340" class="ok">AFTER: ADAPTIVE `AIVoicePacer` CUSHION — CONTINUOUS PLAYBACK, MAX ONE PAUSE ON LONG TEXTS</text>
+
+  <rect x="44" y="358" width="992" height="44" fill="#0d141b" stroke="#233547" rx="4" />
+  <!-- First-word buffer -->
+  <rect x="48" y="366" width="140" height="28" fill="#5980a6" />
+  <text x="118" y="384" text-anchor="middle" style="fill:#0e1317; font-size:10px; font-weight:600;">Cushion (&lt;=30s cap)</text>
+  <!-- Smooth green playback -->
+  <rect x="192" y="366" width="390" height="28" fill="#7fbf9a" />
+  <text x="387" y="384" text-anchor="middle" style="fill:#0e1317; font-size:10px; font-weight:600;">Smooth continuous 24 kHz PCM playback</text>
+  <!-- Single pause if 60-120s text -->
+  <rect x="586" y="366" width="100" height="28" fill="#c89a3c" />
+  <text x="636" y="384" text-anchor="middle" style="fill:#0e1317; font-size:10px; font-weight:600;">1x Rebuffer (long)</text>
+  <!-- Remainder -->
+  <rect x="690" y="366" width="340" height="28" fill="#7fbf9a" />
+  <text x="860" y="384" text-anchor="middle" style="fill:#0e1317; font-size:10px; font-weight:600;">Finishes inside speech time limit</text>
+
+  <!-- 3 Engineering Rules Grid -->
+  <rect x="44" y="420" width="318" height="156" rx="4" class="box-bg" />
+  <text x="60" y="444" class="accent">1. Measure Arrival Rate</text>
+  <text x="60" y="464" class="box-body">Fast server (&gt; 1×): keeps the crisp</text>
+  <text x="60" y="480" class="code">0.15 s (7,200 B) fast start.</text>
+  <text x="60" y="502" class="box-body">Busy server (e.g. 0.54×): buffers</text>
+  <text x="60" y="518" class="box-body">enough ahead to finish gap-free,</text>
+  <text x="60" y="534" class="warn">capped at 30s wait for first word.</text>
+  <text x="60" y="558" class="small">10–20s announcements: 0 gaps.</text>
+
+  <rect x="382" y="420" width="318" height="156" rx="4" class="box-bg" />
+  <text x="398" y="444" class="warn">2. Low-Estimate + Long Text</text>
+  <text x="398" y="464" class="box-body">For 60s–120s texts, speaking starts</text>
+  <text x="398" y="480" class="box-body">by 30s and takes at most one</text>
+  <text x="398" y="496" class="box-body">clean rebuffer pause instead of</text>
+  <text x="398" y="512" class="box-body">waiting 71s in silence first.</text>
+  <text x="398" y="534" class="code">Under-estimated duration × 1.5</text>
+  <text x="398" y="558" class="small">Avoids repeated dry-buffer pauses.</text>
+
+  <rect x="720" y="420" width="316" height="156" rx="4" class="box-bg" />
+  <text x="736" y="444" class="ok">3. Injected Clock &amp; Time Limit</text>
+  <text x="736" y="464" class="box-body">Deadline timer re-arms whenever</text>
+  <text x="736" y="480" class="box-body">chunks shift it, flushing held PCM</text>
+  <text x="736" y="496" class="box-body">even if a stream stops silently.</text>
+  <text x="736" y="518" class="code">Never holds past (limit - speech)</text>
+  <text x="736" y="534" class="box-body">Reserves `speech + 5s` so the</text>
+  <text x="736" y="558" class="small">entire tail finishes before timeout.</text>
+</svg>

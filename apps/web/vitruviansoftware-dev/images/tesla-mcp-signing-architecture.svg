@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 600" width="100%" height="auto" role="img" aria-labelledby="t-m1 d-m1" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-m1">Single-Binary Local Tesla Command Signing Architecture</title>
+  <desc id="d-m1">Architecture diagram of teslactl mcp: an AI agent speaks stdio MCP to one Go binary embedding teslamotors/vehicle-command v0.4.1, signing commands in-process with a 0600 private key and session cache while Tesla verifies the paired public key served from .well-known.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+      .flow-dash { stroke: #d9b264; stroke-width: 1.5; stroke-dasharray: 4,4; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d9b264" />
+    </marker>
+  </defs>
+  <rect width="1080" height="600" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">End-to-End Signed Vehicle Commands From One Local Go Binary</text>
+  <text x="44" y="69" class="subtitle">Zero third-party SaaS telemetry bridges and zero separate `tesla-http-proxy` containers: crypto runs inside `teslactl`</text>
+
+  <!-- Main Flow Boxes -->
+  <rect x="24" y="108" width="214" height="234" rx="6" class="box-bg" />
+  <text x="42" y="136" class="accent">1. CODING AGENT</text>
+  <text x="42" y="158" class="box-head">Claude Code / agy</text>
+  <text x="42" y="182" class="box-body">"Warm the car to 70"</text>
+  <text x="42" y="202" class="box-body">"Is it still plugged in?"</text>
+  <text x="42" y="242" class="code">transport: stdio JSON-RPC</text>
+  <text x="42" y="266" class="small">Re-reads config on every</text>
+  <text x="42" y="282" class="small">tool call — setup needs</text>
+  <text x="42" y="298" class="small">zero agent restarts.</text>
+
+  <path d="M 238 225 L 266 225" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="272" y="108" width="320" height="234" rx="6" class="box-hi" />
+  <rect x="272" y="108" width="4" height="234" fill="#7fbf9a" />
+  <text x="292" y="136" class="ok">2. SINGLE GO BINARY (`teslactl mcp`)</text>
+  <text x="292" y="158" class="box-head">Embeds `vehicle-command` v0.4.1</text>
+  <rect x="292" y="172" width="280" height="72" rx="4" class="box-bg" />
+  <text x="304" y="192" class="code">acct.GetVehicle(ctx, vin, key, cache)</text>
+  <text x="304" y="210" class="code">car.StartSession(...) → fn(ctx, car)</text>
+  <text x="304" y="228" class="ok">Writes `sessions.json` (skips handshake)</text>
+  <text x="292" y="266" class="box-body">• Rotates &amp; persists single-use OAuth refresh</text>
+  <text x="306" y="282" class="box-body">tokens cleanly in `0600` `tokens.json`.</text>
+  <text x="292" y="302" class="box-body">• Keys &amp; sessions stay local on your Mac.</text>
+  <text x="292" y="324" class="small">Config home: `~/.config/vitruvian/tesla-mcp/` (0700)</text>
+
+  <path d="M 592 225 L 620 225" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <rect x="626" y="108" width="220" height="234" rx="6" class="box-bg" />
+  <text x="644" y="136" class="accent">3. TESLA FLEET API</text>
+  <text x="644" y="158" class="box-head">Signed Protobuf + REST</text>
+  <text x="644" y="182" class="box-body">• Reads / wakes / nav</text>
+  <text x="658" y="198" class="small">via Fleet REST API</text>
+  <text x="644" y="222" class="box-body">• Mutating commands are</text>
+  <text x="658" y="238" class="ok">EC-signed end to end</text>
+  <text x="644" y="262" class="small">Tesla proxies the ciphertext</text>
+  <text x="644" y="278" class="small">to the car — Tesla itself</text>
+  <text x="644" y="294" class="small">cannot forge commands.</text>
+
+  <path d="M 846 225 L 874 225" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="880" y="108" width="176" height="234" rx="6" class="box-bg" />
+  <rect x="880" y="108" width="4" height="234" fill="#93b0ca" />
+  <text x="898" y="136" class="box-head">4. YOUR CAR</text>
+  <text x="898" y="162" class="ok">Paired Key Verify</text>
+  <text x="898" y="182" class="box-body">Verifies signature</text>
+  <text x="898" y="198" class="box-body">against paired key</text>
+  <text x="898" y="214" class="box-body">under Controls →</text>
+  <text x="898" y="230" class="box-body">Locks in cabin.</text>
+  <text x="898" y="280" class="small">Revoke anytime in</text>
+  <text x="898" y="296" class="small">car or accounts.</text>
+  <text x="898" y="312" class="small">tesla.com.</text>
+
+  <!-- Bottom Row: Key Hosting + Jekyll Dot-Folder Gotcha -->
+  <path d="M 736 392 L 736 346" class="flow-warn" marker-end="url(#arr-warn)" />
+  <text x="748" y="374" class="warn">fetches public key at register &amp; pair time</text>
+
+  <rect x="24" y="394" width="1032" height="182" rx="6" class="box-bg" />
+  <text x="44" y="422" class="warn">PUBLIC VIRTUAL KEY HOSTING (`teslactl keygen`) + THE JEKYLL DOT-FOLDER TRAP (#5656)</text>
+
+  <rect x="44" y="440" width="484" height="118" rx="4" class="box-hi" />
+  <text x="60" y="462" class="accent">Keypair Ordering Matters (`keygen` Before `setup`)</text>
+  <text x="60" y="482" class="code">1. teslactl keygen → creates 0600 private-key.pem + public-key.pem</text>
+  <text x="60" y="500" class="code">2. Host at /.well-known/appspecific/com.tesla.3p.public-key.pem</text>
+  <text x="60" y="520" class="box-body">3. `teslactl setup` keeps the existing keypair intact — regenerating</text>
+  <text x="74" y="536" class="box-body">it during setup would silently invalidate the already-paired car.</text>
+
+  <rect x="548" y="440" width="488" height="118" rx="4" class="box-hi" />
+  <text x="564" y="462" class="err">Static Site Trap We Hit in Production:</text>
+  <text x="564" y="482" class="box-body">Jekyll / GitHub Pages silently ignores any folder starting with `.`</text>
+  <text x="564" y="498" class="box-body">unless explicitly allow-listed in `_config.yml`:</text>
+  <text x="564" y="520" class="ok">include: [.claude-plugin, .well-known]</text>
+  <text x="564" y="540" class="small">Live key check: vitruviansoftware.dev/.well-known/appspecific/com.tesla.3p.public-key.pem</text>
+</svg>
