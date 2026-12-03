@@ -28,7 +28,7 @@
 # replica (the chart's own, with Recreate): the relay holds each computer's
 # connection and each sign-in session in memory.
 image:
-  digest: "2263a014b8c670444a91798877c4ee81de8315bb@sha256:17e26f4426a620463d7f5d7865fa2cd306b3a7c2792515137fadd3da4ed9224a"
+  digest: "b75918f1bfca1cbf894f7eef2d935ba45bd2102a@sha256:e47bd8db3896c31d6c7d42327fd94f5f18dde0e2bffd9bf78b5d6e9d75c43313"
 
 hostname: relay.vitruviansoftware.dev
 
