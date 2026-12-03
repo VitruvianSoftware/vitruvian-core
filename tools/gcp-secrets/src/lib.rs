@@ -38,13 +38,23 @@ fn die(msg: &[u8]) -> Exit {
 }
 
 const USAGE: &str = "usage:
-  bazel run //tools/gcp-secrets:status -- <infra-dir>
-  bazel run //tools/gcp-secrets:seed   -- <infra-dir> [--force] [SECRET_NAME...]
+  bazel run //tools/gcp-secrets:status -- <infra-dir> [--account <email>]
+  bazel run //tools/gcp-secrets:seed   -- <infra-dir> [--force] [--account <email>] [--from-file <path>] [SECRET_NAME...]
 
 <infra-dir> is the app's Pulumi infra directory as it appears in
 infrastructure/gcp-identities.tsv, e.g. apps/suites/vitruvian-tabs/infra/build \u{2014} the identity and
 target project are resolved from there, never from ambient gcloud.
+
+Service-account rows (*.iam.gserviceaccount.com) cannot use `gcloud auth login`;
+the wrapper uses --impersonate-service-account by default (or CLOUDSDK_AUTH_ACCESS_TOKEN
+when set), or pass --account <your-gcloud-email> to act as your human account directly.
+Use --from-file <path> (with one SECRET_NAME) to seed multi-line values such as PEM keys.
 ";
+
+/// Whether `account` is a GCP service account email (`*.iam.gserviceaccount.com`).
+pub fn is_service_account(account: &[u8]) -> bool {
+    account.ends_with(b".iam.gserviceaccount.com")
+}
 
 /// The (account, project) the identity map lists for `dir`, exactly as
 /// //tools/pulumi:resolve-identity prints them; both empty when it is not
@@ -70,6 +80,22 @@ fn workspace() -> Vec<u8> {
     sh::path_bytes(&dir)
 }
 
+/// Resolve a caller-supplied path: under `bazel run`, relative paths are
+/// resolved against `$BUILD_WORKING_DIRECTORY` (the shell cwd where the user
+/// ran bazel) so `--from-file tools/sync-env-secrets/agent-keys/wren.pem`
+/// works from any directory.
+fn resolve_user_path(raw: &[u8]) -> std::path::PathBuf {
+    let p = std::path::Path::new(sh::os(raw));
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    if sh::env_set_nonempty("BUILD_WORKING_DIRECTORY") {
+        let base = sh::env_or_empty("BUILD_WORKING_DIRECTORY");
+        return std::path::Path::new(sh::os(&base)).join(p);
+    }
+    p.to_path_buf()
+}
+
 /// The number of non-empty lines, `grep -c .` over `printf '%s\n' "$out"`.
 pub fn count_lines(out: &[u8]) -> usize {
     out.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count()
@@ -93,17 +119,64 @@ pub fn secret_names(out: &[u8]) -> Vec<u8> {
     sh::subst(v)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum AuthMode {
+    /// Human account from gcp-identities.tsv (or explicit --account override).
+    UserAccount(Vec<u8>),
+    /// Service account row from gcp-identities.tsv impersonated by the active
+    /// human gcloud login (`--impersonate-service-account=<sa>`).
+    ImpersonateServiceAccount(Vec<u8>),
+    /// Service account row with `CLOUDSDK_AUTH_ACCESS_TOKEN` already set
+    /// (e.g. Pulumi ESC / cloud session); omit `--account` so gcloud uses it.
+    AccessToken(Vec<u8>),
+}
+
+fn choose_auth_mode(
+    mapped_account: &[u8],
+    account_override: Option<&[u8]>,
+    has_access_token: bool,
+) -> AuthMode {
+    if let Some(ov) = account_override {
+        return AuthMode::UserAccount(ov.to_vec());
+    }
+    if is_service_account(mapped_account) {
+        if has_access_token {
+            AuthMode::AccessToken(mapped_account.to_vec())
+        } else {
+            AuthMode::ImpersonateServiceAccount(mapped_account.to_vec())
+        }
+    } else {
+        AuthMode::UserAccount(mapped_account.to_vec())
+    }
+}
+
 struct Gcloud {
     bin: Vec<u8>,
-    account: Vec<u8>,
+    auth: AuthMode,
     project: Vec<u8>,
 }
 
 impl Gcloud {
+    fn identity_label(&self) -> &[u8] {
+        match &self.auth {
+            AuthMode::UserAccount(a)
+            | AuthMode::ImpersonateServiceAccount(a)
+            | AuthMode::AccessToken(a) => a,
+        }
+    }
+
     fn cmd(&self, args: &[&[u8]]) -> Command {
         let mut c = Command::new(sh::os(&self.bin));
-        c.arg(sh::os(&sh::cat(&[b"--account=", &self.account])))
-            .arg(sh::os(&sh::cat(&[b"--project=", &self.project])));
+        match &self.auth {
+            AuthMode::UserAccount(a) => {
+                c.arg(sh::os(&sh::cat(&[b"--account=", a])));
+            }
+            AuthMode::ImpersonateServiceAccount(sa) => {
+                c.arg(sh::os(&sh::cat(&[b"--impersonate-service-account=", sa])));
+            }
+            AuthMode::AccessToken(_) => {}
+        }
+        c.arg(sh::os(&sh::cat(&[b"--project=", &self.project])));
         for a in args {
             c.arg(sh::os(a));
         }
@@ -120,18 +193,48 @@ impl Gcloud {
                 b"error: gcloud ",
                 &joined,
                 b" failed as ",
-                &self.account,
+                self.identity_label(),
                 b" on ",
                 &self.project,
                 b":\n",
             ]));
             sh::err(&sh::indent(&ran.stderr));
-            if sh::grep_qi(&ran.stderr, &["reauth", "auth tokens", "credentials"]) {
-                sh::err(&sh::cat(&[
-                    "  \u{2192} refresh the pinned identity:  gcloud auth login ".as_bytes(),
-                    &self.account,
-                    b"\n",
-                ]));
+            match &self.auth {
+                AuthMode::UserAccount(a) => {
+                    if sh::grep_qi(&ran.stderr, &["reauth", "auth tokens", "credentials"]) {
+                        sh::err(&sh::cat(&[
+                            "  \u{2192} refresh the pinned identity:  gcloud auth login "
+                                .as_bytes(),
+                            a,
+                            b"\n",
+                        ]));
+                    }
+                }
+                AuthMode::ImpersonateServiceAccount(_) => {
+                    if sh::grep_qi(
+                        &ran.stderr,
+                        &[
+                            "reauth",
+                            "auth tokens",
+                            "credentials",
+                            "impersonate",
+                            "PERMISSION_DENIED",
+                        ],
+                    ) {
+                        sh::err(
+                            "  \u{2192} ensure a human gcloud account is signed in (`gcloud auth login`),\n    or pass `--account <your-gcloud-email>` (e.g. james@vitruviansoftware.dev) to act directly.\n"
+                                .as_bytes(),
+                        );
+                    }
+                }
+                AuthMode::AccessToken(_) => {
+                    if sh::grep_qi(&ran.stderr, &["reauth", "auth tokens", "credentials"]) {
+                        sh::err(
+                            "  \u{2192} refresh CLOUDSDK_AUTH_ACCESS_TOKEN or unset it and pass `--account <your-gcloud-email>`.\n"
+                                .as_bytes(),
+                        );
+                    }
+                }
             }
             return Err(Exit(1));
         }
@@ -184,15 +287,46 @@ fn body(args: &[Vec<u8>]) -> Result<(), Exit> {
         return Err(Exit(2));
     }
     let mut force = false;
+    let mut account_override: Option<Vec<u8>> = None;
+    let mut from_file: Option<Vec<u8>> = None;
     let mut names: Vec<Vec<u8>> = Vec::new();
-    for a in it {
+    while let Some(a) = it.next() {
         if a == b"--force" {
             force = true;
+        } else if a == b"--account" {
+            let Some(v) = it.next() else {
+                return Err(die(b"--account requires an email argument"));
+            };
+            account_override = Some(v.clone());
+        } else if let Some(v) = a.strip_prefix(b"--account=") {
+            if v.is_empty() {
+                return Err(die(b"--account requires a non-empty email"));
+            }
+            account_override = Some(v.to_vec());
+        } else if a == b"--from-file" {
+            let Some(v) = it.next() else {
+                return Err(die(b"--from-file requires a path argument"));
+            };
+            from_file = Some(v.clone());
+        } else if let Some(v) = a.strip_prefix(b"--from-file=") {
+            if v.is_empty() {
+                return Err(die(b"--from-file requires a non-empty path"));
+            }
+            from_file = Some(v.to_vec());
         } else if a.starts_with(b"-") {
             return Err(die(&sh::cat(&[b"unknown flag: ", a])));
         } else {
             names.push(a.clone());
         }
+    }
+
+    if from_file.is_some() && sub.as_slice() != b"seed" {
+        return Err(die(b"--from-file is only valid with `seed`"));
+    }
+    if from_file.is_some() && names.len() != 1 {
+        return Err(die(
+            b"--from-file requires exactly one SECRET_NAME (cannot seed multiple secrets from one file)",
+        ));
     }
 
     let ws = workspace();
@@ -221,21 +355,31 @@ fn body(args: &[Vec<u8>]) -> Result<(), Exit> {
             b" (found '-'); secrets need a concrete project",
         ])));
     }
+    let auth = choose_auth_mode(
+        &account,
+        account_override.as_deref(),
+        sh::env_set_nonempty("CLOUDSDK_AUTH_ACCESS_TOKEN"),
+    );
+    let mode_note: &[u8] = match &auth {
+        AuthMode::UserAccount(_) => b"",
+        AuthMode::ImpersonateServiceAccount(_) => b" (impersonated)",
+        AuthMode::AccessToken(_) => b" (via CLOUDSDK_AUTH_ACCESS_TOKEN)",
+    };
+    let gc = Gcloud {
+        bin: gcloud_bin,
+        auth,
+        project: project.clone(),
+    };
     sh::err(&sh::cat(&[
         "\u{2192} GCP identity: ".as_bytes(),
-        &account,
+        gc.identity_label(),
+        mode_note,
         b"   project: ",
         &project,
         b"   (",
         &infra,
         b")\n",
     ]));
-
-    let gc = Gcloud {
-        bin: gcloud_bin,
-        account: account.clone(),
-        project: project.clone(),
-    };
 
     match sub.as_slice() {
         b"status" => {
@@ -306,13 +450,21 @@ fn body(args: &[Vec<u8>]) -> Result<(), Exit> {
                     skipped += 1;
                     continue;
                 }
-                sh::err(&sh::cat(&[
-                    b"value for ",
-                    s,
-                    b" (input hidden, empty to skip): ",
-                ]));
-                let mut value = read_hidden();
-                sh::err(b"\n");
+                let mut value = if let Some(ref f) = from_file {
+                    let path = resolve_user_path(f);
+                    std::fs::read(&path).map_err(|e| {
+                        die(format!("cannot read --from-file {}: {e}", path.display()).as_bytes())
+                    })?
+                } else {
+                    sh::err(&sh::cat(&[
+                        b"value for ",
+                        s,
+                        b" (input hidden, empty to skip): ",
+                    ]));
+                    let v = read_hidden();
+                    sh::err(b"\n");
+                    v
+                };
                 if value.is_empty() {
                     sh::out(&sh::cat(&[b"  ", s, b": skipped (no value entered)\n"]));
                     skipped += 1;
@@ -330,7 +482,7 @@ fn body(args: &[Vec<u8>]) -> Result<(), Exit> {
                     return Err(die(&sh::cat(&[
                         s,
                         b": failed to add a version (identity ",
-                        &account,
+                        gc.identity_label(),
                         b" may lack secretmanager.versions.add on ",
                         &project,
                         b")",
@@ -398,5 +550,117 @@ mod tests {
         );
         assert_eq!(secret_names(b"PLAIN\nends/with/\n\n"), b"PLAIN");
         assert_eq!(secret_names(b""), b"");
+    }
+
+    #[test]
+    fn service_account_detection_and_gcloud_flags() {
+        let sa = b"sa-tabula-build@prj-c-bu2-infra-pipeline-3d09.iam.gserviceaccount.com";
+        let human = b"james@vitruviansoftware.dev";
+        assert!(is_service_account(sa));
+        assert!(!is_service_account(human));
+
+        // Human account row -> --account=<human>
+        let gc = Gcloud {
+            bin: b"gcloud".to_vec(),
+            auth: choose_auth_mode(human, None, false),
+            project: b"prj-p".to_vec(),
+        };
+        let argv: Vec<String> = gc
+            .cmd(&[b"secrets", b"list"])
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            vec![
+                "--account=james@vitruviansoftware.dev",
+                "--project=prj-p",
+                "secrets",
+                "list"
+            ]
+        );
+
+        // Service account row without override or access token -> --impersonate-service-account=<sa>
+        let gc = Gcloud {
+            bin: b"gcloud".to_vec(),
+            auth: choose_auth_mode(sa, None, false),
+            project: b"prj-p".to_vec(),
+        };
+        let argv: Vec<String> = gc
+            .cmd(&[b"secrets", b"list"])
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            vec![
+                "--impersonate-service-account=sa-tabula-build@prj-c-bu2-infra-pipeline-3d09.iam.gserviceaccount.com",
+                "--project=prj-p",
+                "secrets",
+                "list"
+            ]
+        );
+
+        // Service account row with --account override -> --account=<override>
+        let gc = Gcloud {
+            bin: b"gcloud".to_vec(),
+            auth: choose_auth_mode(sa, Some(human), false),
+            project: b"prj-p".to_vec(),
+        };
+        let argv: Vec<String> = gc
+            .cmd(&[b"secrets", b"list"])
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            vec![
+                "--account=james@vitruviansoftware.dev",
+                "--project=prj-p",
+                "secrets",
+                "list"
+            ]
+        );
+
+        // Service account row with CLOUDSDK_AUTH_ACCESS_TOKEN -> no --account or --impersonate
+        let gc = Gcloud {
+            bin: b"gcloud".to_vec(),
+            auth: choose_auth_mode(sa, None, true),
+            project: b"prj-p".to_vec(),
+        };
+        let argv: Vec<String> = gc
+            .cmd(&[b"secrets", b"list"])
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(argv, vec!["--project=prj-p", "secrets", "list"]);
+    }
+
+    #[test]
+    fn from_file_requires_single_secret_name_and_seed_subcommand() {
+        let err_status = body(&[
+            b"status".to_vec(),
+            b"apps/suites/vitruvian-tabs/infra/build".to_vec(),
+            b"--from-file".to_vec(),
+            b"/tmp/x".to_vec(),
+        ]);
+        assert!(err_status.is_err());
+
+        let err_zero = body(&[
+            b"seed".to_vec(),
+            b"apps/suites/vitruvian-tabs/infra/build".to_vec(),
+            b"--from-file".to_vec(),
+            b"/tmp/x".to_vec(),
+        ]);
+        assert!(err_zero.is_err());
+
+        let err_two = body(&[
+            b"seed".to_vec(),
+            b"apps/suites/vitruvian-tabs/infra/build".to_vec(),
+            b"--from-file=/tmp/x".to_vec(),
+            b"ONE".to_vec(),
+            b"TWO".to_vec(),
+        ]);
+        assert!(err_two.is_err());
     }
 }
