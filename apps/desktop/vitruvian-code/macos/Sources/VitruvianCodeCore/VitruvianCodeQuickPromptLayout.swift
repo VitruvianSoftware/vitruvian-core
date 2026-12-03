@@ -585,6 +585,11 @@ public struct VitruvianCodeSessionSummary: Identifiable, Equatable, Sendable {
                     }
                 } else if type == "user" {
                     steps += 1
+                    // Records Claude Code writes itself (a note, the summary /compact leaves) and a
+                    // subagent's prompt are not what the user typed (T3 Code hides them the same way).
+                    let isHidden = (json["isMeta"] as? Bool) == true || (json["isCompactSummary"] as? Bool) == true
+                        || (json["isSidechain"] as? Bool) == true
+                    if isHidden { continue }
                     var userPromptText = ""
                     if let msg = json["message"] as? [String: Any] {
                         if let text = msg["content"] as? String, !text.isEmpty {

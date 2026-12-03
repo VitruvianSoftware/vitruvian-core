@@ -251,6 +251,13 @@ fn thinned_copy(r: &mut dyn Runner, app: &Path, stage: &Path, arch: &str) -> Res
     Ok(thin)
 }
 
+/// Release metadata stamped into the bundle's `Info.plist` before signing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReleaseMetadata {
+    pub commit: Option<String>,
+    pub channel: Option<String>,
+}
+
 /// Packages `archive` into `<pkg_dir>/dist`, and returns the version.
 pub fn package_release(
     r: &mut dyn Runner,
@@ -258,6 +265,26 @@ pub fn package_release(
     pkg_dir: &Path,
     archive: &Path,
     tmp_root: &Path,
+) -> Result<String, i32> {
+    package_release_with_metadata(
+        r,
+        tools,
+        pkg_dir,
+        archive,
+        tmp_root,
+        &ReleaseMetadata::default(),
+    )
+}
+
+/// Packages `archive` into `<pkg_dir>/dist` with optional release metadata stamped
+/// into `Contents/Info.plist` prior to signing, and returns the version.
+pub fn package_release_with_metadata(
+    r: &mut dyn Runner,
+    tools: &mut dyn Packaging,
+    pkg_dir: &Path,
+    archive: &Path,
+    tmp_root: &Path,
+    metadata: &ReleaseMetadata,
 ) -> Result<String, i32> {
     if !archive.is_file() {
         eprintln!("{}", USAGE);
@@ -304,6 +331,34 @@ pub fn package_release(
             .args(["-exec", "touch", "{}", "+"]),
     )?;
     clear_xattrs(r, &layout.app);
+
+    let info_plist = layout.app.join("Contents/Info.plist");
+    if let Some(commit) = metadata.commit.as_deref().filter(|s| !s.is_empty()) {
+        run(
+            r,
+            &Cmd::new("/usr/bin/plutil")
+                .args([
+                    "-replace",
+                    "VitruvianAtriumReleaseCommit",
+                    "-string",
+                    commit,
+                ])
+                .path(&info_plist),
+        )?;
+    }
+    if let Some(channel) = metadata.channel.as_deref().filter(|s| !s.is_empty()) {
+        run(
+            r,
+            &Cmd::new("/usr/bin/plutil")
+                .args([
+                    "-replace",
+                    "VitruvianAtriumReleaseChannel",
+                    "-string",
+                    channel,
+                ])
+                .path(&info_plist),
+        )?;
+    }
 
     let developer_id = detect_developer_id(r);
     let dev = developer_id.as_deref();
@@ -743,5 +798,51 @@ mod tests {
             Err(7)
         );
         assert_eq!(fs::read_dir(&s.tmp).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn release_metadata_stamps_info_plist_before_signing() {
+        let s = scene("package_release_metadata");
+        let mut r = mac(Some("Developer ID Application: V (T)"), None);
+        let meta = ReleaseMetadata {
+            commit: Some("abcdef1234567890abcdef1234567890abcdef12".into()),
+            channel: Some("beta".into()),
+        };
+        package_release_with_metadata(&mut r, &mut LoggedTools, &s.pkg, &s.archive, &s.tmp, &meta)
+            .unwrap();
+        let commit_idx = r
+            .calls
+            .iter()
+            .position(|c| {
+                c.starts_with("/usr/bin/plutil -replace VitruvianAtriumReleaseCommit -string abcdef1234567890abcdef1234567890abcdef12 ")
+            })
+            .expect("commit plutil call");
+        let channel_idx = r
+            .calls
+            .iter()
+            .position(|c| {
+                c.starts_with(
+                    "/usr/bin/plutil -replace VitruvianAtriumReleaseChannel -string beta ",
+                )
+            })
+            .expect("channel plutil call");
+        let sign_idx = r
+            .calls
+            .iter()
+            .position(|c| c.starts_with("codesign "))
+            .expect("codesign call");
+        assert!(commit_idx < sign_idx && channel_idx < sign_idx);
+
+        let s_default = scene("package_release_no_metadata");
+        let mut r_default = mac(None, None);
+        package_release(
+            &mut r_default,
+            &mut LoggedTools,
+            &s_default.pkg,
+            &s_default.archive,
+            &s_default.tmp,
+        )
+        .unwrap();
+        assert_eq!(r_default.count("/usr/bin/plutil"), 0);
     }
 }

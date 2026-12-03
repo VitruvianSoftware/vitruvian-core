@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 
+import CryptoKit
 import Foundation
 
 /// The plugin files Vitruvian Speaker writes for Antigravity and OpenCode. Each
@@ -97,13 +98,6 @@ public enum AgentPlugins {
                 "license": "MIT",
             ]],
         ]
-        let pluginManifest: [String: Any] = [
-            "name": name,
-            "version": "1.0.0",
-            "description": description,
-            "author": author,
-            "license": "MIT",
-        ]
         let hooks: [String: Any] = [
             "hooks": [
                 "Stop": [[
@@ -115,9 +109,7 @@ public enum AgentPlugins {
                 ]],
             ],
         ]
-        return [
-            GeneratedPluginFile(relativePath: ".claude-plugin/marketplace.json", data: try json(marketplace)),
-            GeneratedPluginFile(relativePath: "plugins/\(name)/.claude-plugin/plugin.json", data: try json(pluginManifest)),
+        let content = [
             GeneratedPluginFile(relativePath: "plugins/\(name)/hooks/hooks.json", data: try json(hooks)),
             GeneratedPluginFile(
                 relativePath: "plugins/\(name)/skills/\(name)/SKILL.md",
@@ -125,6 +117,36 @@ public enum AgentPlugins {
             ),
             GeneratedPluginFile(relativePath: "plugins/\(name)/\(commandRelativePath)", data: broadcastShim(program: program), isExecutable: true),
         ]
+        let pluginManifest: [String: Any] = [
+            "name": name,
+            "version": claudePluginVersion(content),
+            "description": description,
+            "author": author,
+            "license": "MIT",
+        ]
+        return [
+            GeneratedPluginFile(relativePath: ".claude-plugin/marketplace.json", data: try json(marketplace)),
+            GeneratedPluginFile(relativePath: "plugins/\(name)/.claude-plugin/plugin.json", data: try json(pluginManifest)),
+        ] + content
+    }
+
+    /// The plugin's version, taken from what is in it. Claude Code keeps a
+    /// plugin in a folder named for its version and only takes a new copy
+    /// when the version changes, so a fixed version meant that a new hook
+    /// path or a better skill never reached the copy it runs. This one is
+    /// `1.0.<n>`, `n` from a hash of the files: the same files always give
+    /// the same version, and any change gives another.
+    static func claudePluginVersion(_ files: [GeneratedPluginFile]) -> String {
+        var hasher = SHA256()
+        for file in files.sorted(by: { $0.relativePath < $1.relativePath }) {
+            hasher.update(data: Data(file.relativePath.utf8))
+            hasher.update(data: Data([0]))
+            hasher.update(data: file.data)
+            hasher.update(data: Data([file.isExecutable ? 1 : 0]))
+        }
+        let digest = Array(hasher.finalize())
+        let n = digest.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        return "1.0.\(n)"
     }
 
     // MARK: Antigravity
@@ -233,19 +255,90 @@ public enum AgentPlugins {
         let quoted = String(data: (try? JSONSerialization.data(
             withJSONObject: program, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(), encoding: .utf8) ?? "\"\""
         let turnEnds = openCodeTurnEndEvents.map { "\"\($0)\"" }.joined(separator: ", ")
+        // The extension's data folder, worked out from its program as the
+        // extension does (`ExtensionLocation.locate`); null for the app.
+        let extensionData = VitruvianSpeakerProfile.extensionFolders(program: URL(fileURLWithPath: program)).flatMap {
+            String(data: (try? JSONSerialization.data(
+                withJSONObject: $0.data.path, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(), encoding: .utf8)
+        } ?? "null"
         return """
         // Vitruvian Speaker: speaks each finished OpenCode reply on your Google Home
         // speakers or this Mac. Written by Vitruvian Speaker; install, update or
         // remove it from Vitruvian Speaker's Settings, AI Agents.
         \(openCodeCommandPrefix)\(command)
         import { spawn } from "node:child_process"
+        import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+        import { homedir } from "node:os"
 
         const PROGRAM = \(quoted)
-        const MESSAGES = 40
+        // A turn longer than this is sent as its first messages (the prompt)
+        // and its last ones (the reply).
+        const MAX_MESSAGES = 400
+        const HEAD_MESSAGES = 20
         const TURN_ENDS = new Set([\(turnEnds)])
         // The last message each session was read up to: one turn is read
         // once, even when OpenCode sends more than one turn-end event for it.
+        // A turn is marked read only once its hook is started, and freed
+        // again if starting it fails, so the next turn-end event tries again.
         const READ = new Map()
+        const LOG_LIMIT = \(HookDecisionLog.defaultMaxBytes)
+        // The extension's data folder when PROGRAM is the extension's, else null.
+        const EXTENSION_DATA = \(extensionData)
+
+        // Vitruvian Speaker's hook log, where PROGRAM's own hook writes it:
+        // beside the app's settings in ~/.gemini, or in the extension's data
+        // folder (the one VITRUVIAN_SPEAKER_DATA_FOLDER names, when set).
+        function logFolder() {
+          if (!EXTENSION_DATA) return homedir() + "/.gemini"
+          const named = process.env.VITRUVIAN_SPEAKER_DATA_FOLDER
+          return named ? named : EXTENSION_DATA
+        }
+
+        // Appends one line. Past LOG_LIMIT the file keeps its newest half,
+        // from a line start, rewritten in place, as the hook's own log does.
+        function appendToLog(line) {
+          const folder = logFolder()
+          const file = folder + "/speaker_hook_decisions.log"
+          mkdirSync(folder, { recursive: true })
+          let size = 0
+          try { size = statSync(file).size } catch {}
+          if (size + line.length > LOG_LIMIT) {
+            const text = String(readFileSync(file, "utf8"))
+            let kept = text.slice(Math.max(0, text.length - Math.floor(LOG_LIMIT / 2)))
+            if (kept.length < text.length) {
+              const newline = kept.indexOf("\\n")
+              kept = newline < 0 ? "" : kept.slice(newline + 1)
+            }
+            writeFileSync(file, kept)
+          }
+          appendFileSync(file, line)
+        }
+
+        // Says what went wrong where it can be found: OpenCode's own log, and
+        // Vitruvian Speaker's hook log, in the line format that log uses.
+        function report(where, error) {
+          const text = String(error && error.message ? error.message : error).replace(/\\s+/g, " ").slice(0, 200)
+          try { console.error("vitruvian-speaker: " + where + ": " + text) } catch {}
+          try {
+            appendToLog(new Date().toISOString().slice(0, 19) + "Z opencode silent plugin " + where + ": " + text + "\\n")
+          } catch {}
+        }
+
+        // The messages of the turn that just ended: from the idle marker
+        // before it (OpenCode 2.x), or from the person's last message (1.x).
+        function lastTurn(all) {
+          const isIdle = (m) => m && m.type === "idle"
+          let end = all.length
+          while (end > 0 && isIdle(all[end - 1])) end -= 1
+          let start = 0
+          for (let i = end - 1; i >= 0; i -= 1) {
+            if (isIdle(all[i])) { start = i; break }
+            if (all[i] && all[i].info && all[i].info.role === "user") { start = Math.max(0, i - 1); break }
+          }
+          const turn = all.slice(start)
+          if (turn.length <= MAX_MESSAGES) return turn
+          return turn.slice(0, HEAD_MESSAGES).concat(turn.slice(turn.length - (MAX_MESSAGES - HEAD_MESSAGES)))
+        }
 
         export default {
           id: "\(name)",
@@ -266,18 +359,25 @@ public enum AgentPlugins {
                     const last = all.filter((m) => m && m.type !== "idle").pop()
                     const turn = (last && (last.id || (last.info && last.info.id))) || String(all.length)
                     if (READ.get(sessionID) === turn) continue
-                    READ.set(sessionID, turn)
                     const child = spawn(PROGRAM, ["\(OpenCodeHook.argument)"], {
                       stdio: ["pipe", "ignore", "ignore"],
                       detached: true,
                     })
-                    child.on("error", () => {})
-                    child.stdin.on("error", () => {})
-                    child.stdin.end(JSON.stringify({ sessionID, messages: all.slice(-MESSAGES) }))
+                    READ.set(sessionID, turn)
+                    child.on("error", (error) => {
+                      if (READ.get(sessionID) === turn) READ.delete(sessionID)
+                      report("could not start " + PROGRAM, error)
+                    })
+                    child.stdin.on("error", (error) => report("could not send the turn", error))
+                    child.stdin.end(JSON.stringify({ sessionID, messages: lastTurn(all) }))
                     child.unref()
-                  } catch {}
+                  } catch (error) {
+                    if (!controller.signal.aborted) report("could not read the turn", error)
+                  }
                 }
-              } catch {}
+              } catch (error) {
+                if (!controller.signal.aborted) report("stopped listening", error)
+              }
             })()
 
             return () => controller.abort()

@@ -165,13 +165,16 @@ def pulumi_go_test(name = "test", extra_data = [], timeout = None, visibility = 
         # Hand the test Bazel's registered Go SDK via VITRUVIAN_GO_BIN so
         # self-hosted queue runners without an ambient `go` on PATH still pass,
         # while inheriting HOME and the GO* cache vars so `go test` reuses any
-        # warm module/build cache on the machine.
+        # warm module/build cache on the machine. GOPROXY too: a CI job that
+        # restored a complete module cache sets GOPROXY=off (pipeline_unit's
+        # go_module_cache), and only an inherited value reaches the test.
         env_inherit = [
             "PATH",
             "HOME",
             "GOPATH",
             "GOCACHE",
             "GOMODCACHE",
+            "GOPROXY",
         ],
         tags = [
             "exclusive",

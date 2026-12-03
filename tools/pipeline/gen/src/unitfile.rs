@@ -59,6 +59,7 @@ pub struct Unit {
     pub env: BTreeMap<String, String>,
     pub artifacts: BTreeMap<String, String>,
     pub build_flags: Vec<String>,
+    pub go_module_cache: Vec<String>,
     pub line: usize,
 }
 
@@ -592,6 +593,7 @@ fn unit_from_call(c: &Call, pkg: &str) -> Result<Unit, Msg> {
         ("test_targets", &mut u.test_targets),
         ("depends_on", &mut u.depends_on),
         ("build_flags", &mut u.build_flags),
+        ("go_module_cache", &mut u.go_module_cache),
     ] {
         match c.args.get(attr.as_bytes()) {
             None => {}
@@ -628,6 +630,17 @@ fn unit_from_call(c: &Call, pkg: &str) -> Result<Unit, Msg> {
                     "{attr} must be a dict written out in the call, {{\"...\": \"...\"}}"
                 )))
             }
+        }
+    }
+    for g in &u.go_module_cache {
+        // Each entry becomes one line of a YAML block scalar in the workflow.
+        if g.trim().is_empty() || g.contains('\n') || g.contains('\r') || g.trim() != g {
+            return Err(fail("every entry of go_module_cache must be one non-empty line with no surrounding spaces"));
+        }
+        if !g.ends_with("go.sum") {
+            return Err(fail(&format!(
+                "go_module_cache entry {g:?} must be a go.sum path or glob"
+            )));
         }
     }
     if u.test_targets.is_empty() {
@@ -722,6 +735,7 @@ pipeline_unit(
     artifacts = {"apk": "apps/x/app.apk"},
     env = {"REF": "main#head"},
     build_flags = ["--fat_apk_cpu=arm64-v8a,x86_64"],
+    go_module_cache = ["infra/**/go.sum"],
     test_targets = [
         ":app",
         "//other:lib",
@@ -737,6 +751,7 @@ pipeline_unit(
         assert_eq!(u.artifacts["apk"], "apps/x/app.apk");
         assert_eq!(u.env["REF"], "main#head");
         assert_eq!(u.build_flags, ["--fat_apk_cpu=arm64-v8a,x86_64"]);
+        assert_eq!(u.go_module_cache, ["infra/**/go.sum"]);
         assert_eq!((u.timeout_minutes, u.needs_emulator), (30, true));
         assert_eq!(
             (u.runner.as_str(), u.persona.as_str()),
@@ -762,6 +777,14 @@ pipeline_unit(
         assert_eq!(
             e("pipeline_unit(name = \"u\", test_targets = [\":t\"]]"),
             "line 1: pipeline_unit(name = \"u\"): line 1: \"]\" closes the \"(\" opened on line 1"
+        );
+        assert_eq!(
+            e("pipeline_unit(name = \"u\", test_targets = [\":t\"], go_module_cache = [\"go.mod\"])"),
+            "line 1: pipeline_unit(name = \"u\"): go_module_cache entry \"go.mod\" must be a go.sum path or glob"
+        );
+        assert_eq!(
+            e("pipeline_unit(name = \"u\", test_targets = [\":t\"], go_module_cache = [\" a/go.sum\"])"),
+            "line 1: pipeline_unit(name = \"u\"): every entry of go_module_cache must be one non-empty line with no surrounding spaces"
         );
         assert!(parse(
             b"def pipeline_unit(name): pass\nx.pipeline_unit(name = 1)",

@@ -54,6 +54,7 @@ pub fn unit_of(u: unitfile::Unit) -> Unit {
         artifacts: u.artifacts,
         env: u.env,
         build_flags: u.build_flags,
+        go_module_cache: u.go_module_cache,
         tags: Vec::new(),
     }
 }
@@ -354,6 +355,49 @@ mod tests {
         assert!(got.contains("cp -L \"$f\" '.pipeline-artifacts/alpha/'"));
         assert!(got.find("name: alpha").unwrap() < got.find("name: zebra").unwrap());
         assert!(got.contains("--config=remotecache-ci"));
+    }
+
+    /// A unit that runs `go` itself restores the warmed module cache before
+    /// its targets, without installing Go, and turns the proxy off only on
+    /// an exact hit. A unit without the attribute gets neither step.
+    #[test]
+    fn go_module_cache_restores_before_the_targets_and_gates_the_proxy() {
+        let mut u = unit("iac");
+        u.go_module_cache = vec![
+            "infrastructure/pulumi/**/go.sum".into(),
+            "apps/*/*/infra/**/go.sum".into(),
+        ];
+        let got = render(&[u, unit("plain")]);
+        let job = &got[got.find("  unit-iac:\n").unwrap()..got.find("  unit-plain:\n").unwrap()];
+        assert!(job.contains(
+            "      - name: Restore the Go module cache\n        id: go-mod-cache\n        uses: ./.github/actions/setup-go\n        with:\n          mode: restore\n          install: \"false\"\n          image-os-fallback: ubuntu26\n          go-version-file: go.mod\n          cache-dependency-path: |\n            infrastructure/pulumi/**/go.sum\n            apps/*/*/infra/**/go.sum\n\n"
+        ), "{job}");
+        assert!(job.contains("          if [ \"${CACHE_HIT}\" = \"true\" ]; then\n            echo \"GOPROXY=off\" >> \"$GITHUB_ENV\"\n"));
+        assert!(job.contains("::warning title=Go module cache miss::"));
+        assert!(job.contains("echo \"GOMODCACHE=${GOMODCACHE_PATH}\" >> \"$GITHUB_ENV\""));
+        // Restored before the targets run, or GOPROXY=off arrives too late.
+        assert!(
+            job.find("Serve Go modules from the cache only").unwrap()
+                < job.find("Build & Test Unit iac").unwrap()
+        );
+        let plain = &got[got.find("  unit-plain:\n").unwrap()..];
+        assert!(!plain.contains("go-mod-cache"), "{plain}");
+        assert!(!plain.contains("GOPROXY"), "{plain}");
+    }
+
+    #[test]
+    fn hosted_image_os_maps_only_ubuntu_labels() {
+        assert_eq!(
+            render::hosted_image_os("ubuntu-26.04").as_deref(),
+            Some("ubuntu26")
+        );
+        assert_eq!(
+            render::hosted_image_os("ubuntu-24.04").as_deref(),
+            Some("ubuntu24")
+        );
+        assert_eq!(render::hosted_image_os("xcode-27"), None);
+        assert_eq!(render::hosted_image_os("ubuntu-latest"), None);
+        assert_eq!(render::hosted_image_os("vitruvian-queue"), None);
     }
 
     #[test]

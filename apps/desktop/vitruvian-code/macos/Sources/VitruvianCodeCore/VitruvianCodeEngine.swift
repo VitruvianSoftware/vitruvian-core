@@ -1518,6 +1518,9 @@ extension VitruvianCodeEngine {
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let type = json["type"] as? String else { continue }
 
+            // A subagent's turns (`isSidechain`) are not the main chat's.
+            if (json["isSidechain"] as? Bool) == true { continue }
+
             // Where /compact (or auto-compaction) cut the context: the same
             // "Context compacted" row the live chat shows, so a reopened chat
             // still says where the agent stopped seeing what came before.
@@ -1539,10 +1542,10 @@ extension VitruvianCodeEngine {
             }
 
             if type == "user" {
-                // A record Claude Code adds itself (`isMeta`), such as the
-                // "[Image: source: …]" note after a pasted image, is not
+                // A record Claude Code adds itself, such as the "[Image: source: …]"
+                // note after a pasted image or the summary /compact writes, is not
                 // something the user typed.
-                let isClaudesOwn = (json["isMeta"] as? Bool) == true
+                let isClaudesOwn = isClaudesOwnRecord(json)
                 var userText = ""
                 if let message = json["message"] as? [String: Any] {
                     if let strContent = message["content"] as? String {
@@ -2089,10 +2092,18 @@ extension VitruvianCodeEngine {
         return ids
     }
 
+    /// A Claude `user` record that Claude Code writes itself: a note it adds (`isMeta`) or the
+    /// summary of the chat that /compact leaves (`isCompactSummary`). T3 Code's session scanner
+    /// hides the same records, with a subagent's (`isSidechain`).
+    nonisolated static func isClaudesOwnRecord(_ json: [String: Any]) -> Bool {
+        (json["isMeta"] as? Bool) == true || (json["isCompactSummary"] as? Bool) == true
+    }
+
     /// True for a Claude `user` line that is something the user typed, not
     /// a tool result or a message Claude Code adds itself.
     nonisolated static func isTypedPrompt(message: [String: Any]?, json: [String: Any]) -> Bool {
-        if (json["isMeta"] as? Bool) == true || json["toolUseResult"] != nil || json["tool_use_result"] != nil {
+        if isClaudesOwnRecord(json) || (json["isSidechain"] as? Bool) == true
+            || json["toolUseResult"] != nil || json["tool_use_result"] != nil {
             return false
         }
         if let text = message?["content"] as? String { return !extractUserPrompt(text).isEmpty }

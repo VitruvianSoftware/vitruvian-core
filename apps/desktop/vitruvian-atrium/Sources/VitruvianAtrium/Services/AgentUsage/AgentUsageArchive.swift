@@ -39,12 +39,17 @@ package enum AgentUsageArchive {
     /// read is not taken for what another would have.
     package static var build: String { build(info: Bundle.main.infoDictionary) }
 
-    /// A Developer build keeps the version of the release it comes from, so
-    /// its build stamp tells two of them apart.
+    /// A Developer or rolling-beta build keeps the version of the release it
+    /// comes from, so its commit stamp tells two of them apart.
     package static func build(info: [String: Any]?) -> String {
         let version = "\(info?["CFBundleShortVersionString"] as? String ?? "")-\(info?["CFBundleVersion"] as? String ?? "")"
-        guard let stamp = info?["VitruvianAtriumBuildCommit"] as? String else { return version }
-        return "\(version) \(stamp)"
+        if let stamp = info?["VitruvianAtriumBuildCommit"] as? String {
+            return "\(version) \(stamp)"
+        }
+        if let commit = info?["VitruvianAtriumReleaseCommit"] as? String, !commit.isEmpty {
+            return "\(version) \(commit.prefix(7))"
+        }
+        return version
     }
 
     /// A cache the logs can rebuild: Time Machine leaves it out of backups,

@@ -81,6 +81,18 @@ const HOSTED_LINUX: &str = "ubuntu-26.04";
 /// the exact text //tools/ci:queue_runner_routing allows.
 const QUEUE_ROUTED_LINUX: &str = "${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}";
 
+/// The ImageOS a GitHub-hosted runner label sets ("ubuntu-26.04" ->
+/// "ubuntu26"), for a job that may be routed to a self-hosted runner that
+/// sets none: setup-go puts ImageOS in its cache key.
+pub fn hosted_image_os(runner: &str) -> Option<String> {
+    let version = runner.strip_prefix("ubuntu-")?;
+    let major = version.split('.').next()?;
+    if major.is_empty() || !major.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("ubuntu{major}"))
+}
+
 /// The `runs-on` value for a job declared on `runner`: the default Linux
 /// runner is routed, any other label (macOS, a larger runner) is kept as is.
 pub fn runs_on(runner: &str) -> &str {
@@ -555,6 +567,50 @@ pub fn render_presubmit_workflow(
             b.push_str("      - name: Restore the extracted LLVM toolchain\n");
             b.push_str("        id: llvm-contents\n");
             b.push_str("        uses: ./.github/actions/llvm-cache-restore\n\n");
+        }
+
+        // A unit whose targets run `go` themselves (pulumi_go_test) downloads
+        // Go modules outside Bazel's caches. Restore the warmed module cache
+        // go-cache.yaml saves on main, without installing Go (the test runs
+        // the registered Go SDK). On an exact hit, GOPROXY=off reaches the
+        // test (pulumi_go_test inherits it), so a module missing from the
+        // cache fails loudly instead of quietly downloading; a run that
+        // depends on proxy.golang.org is what failed PR #5750. On a miss (a
+        // go.sum this change edits, or an evicted entry) the run warns and
+        // uses the network, since a new dependency has nowhere else to come
+        // from. The warm job proves its cache serves every module offline.
+        if !u.go_module_cache.is_empty() && !is_mac_runner(&u.runner) {
+            b.push_str("      - name: Restore the Go module cache\n");
+            b.push_str("        id: go-mod-cache\n");
+            b.push_str("        uses: ./.github/actions/setup-go\n");
+            b.push_str("        with:\n");
+            b.push_str("          mode: restore\n");
+            b.push_str("          install: \"false\"\n");
+            if let Some(image_os) = hosted_image_os(&u.runner) {
+                b.push_str(&format!("          image-os-fallback: {image_os}\n"));
+            }
+            // The registered Go SDK comes from the root go.mod (MODULE.bazel
+            // go_sdk.from_file), so that is the version in the key.
+            b.push_str("          go-version-file: go.mod\n");
+            b.push_str("          cache-dependency-path: |\n");
+            for g in &u.go_module_cache {
+                b.push_str(&format!("            {g}\n"));
+            }
+            b.push('\n');
+            b.push_str("      - name: Serve Go modules from the cache only\n");
+            b.push_str("        env:\n");
+            b.push_str("          CACHE_HIT: ${{ steps.go-mod-cache.outputs.cache-hit }}\n");
+            b.push_str("          CACHE_KEY: ${{ steps.go-mod-cache.outputs.cache-key }}\n");
+            b.push_str("          GOMODCACHE_PATH: ${{ steps.go-mod-cache.outputs.GOMODCACHE }}\n");
+            b.push_str("        run: |\n");
+            b.push_str("          set -euo pipefail\n");
+            b.push_str("          echo \"GOMODCACHE=${GOMODCACHE_PATH}\" >> \"$GITHUB_ENV\"\n");
+            b.push_str("          if [ \"${CACHE_HIT}\" = \"true\" ]; then\n");
+            b.push_str("            echo \"GOPROXY=off\" >> \"$GITHUB_ENV\"\n");
+            b.push_str("            echo \"Go module cache hit (${CACHE_KEY}): GOPROXY=off, nothing is downloaded.\"\n");
+            b.push_str("          else\n");
+            b.push_str("            echo \"::warning title=Go module cache miss::No warm Go module cache for '${CACHE_KEY}'. This run downloads Go modules from the proxy. go-cache.yaml warms it on main, daily and on every go.sum change.\"\n");
+            b.push_str("          fi\n\n");
         }
 
         // A unit that drives a device needs one booted before its targets run.

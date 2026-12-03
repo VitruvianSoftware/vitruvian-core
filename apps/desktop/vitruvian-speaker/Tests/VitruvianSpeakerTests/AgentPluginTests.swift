@@ -407,21 +407,27 @@ private let app = "/Applications/Vitruvian Speaker.app/Contents/MacOS/VitruvianS
         let payload: [String: Any] = ["transcriptPath": path.path, "terminationReason": "NO_TOOL_CALL", "fullyIdle": true]
         #expect(try await Self.runAntigravity(dir, payload, manager: manager) == ["The plugin is installed."])
         #expect(try await Self.runAntigravity(dir, payload, manager: manager).isEmpty, "the same words a moment later")
-        #expect(try await Self.runAntigravity(dir, payload, manager: manager, at: Self.hookTime.addingTimeInterval(11))
-                    == ["The plugin is installed."], "the same words past the 10 s window are said again")
+        // A reply is said once per turn, however late its next stop comes
+        // (`SaidLedger`): past the old 10 s window it is still not said again.
+        #expect(try await Self.runAntigravity(dir, payload, manager: manager, at: Self.hookTime.addingTimeInterval(11)).isEmpty,
+                "the same reply in the same turn, 11 s later")
         let history = BroadcastHistory(fileURL: dir.appendingPathComponent("hist.json")).load()
         #expect(history.first?.source == "Antigravity")
     }
 
-    @Test func antigravitysHookIsSilentWhenSwitchedOffOrNotDone() async throws {
+    @Test func antigravitysHookIsSilentWhenSwitchedOffOrNotFinished() async throws {
         let dir = scratch()
         let path = try Self.antigravityLogs(dir, reply: "Not yet.")
         let off = await Self.manager(dir, antigravity: false)
         let done: [String: Any] = ["transcript_path": path.path]
         #expect(try await Self.runAntigravity(dir, done, manager: off).isEmpty)
         let on = await Self.manager(dir)
+        // Not idle (a background task runs) is no reason for silence when the reply
+        // answers a person: it is the answer to what they asked.
         let busy: [String: Any] = ["transcriptPath": path.path, "terminationReason": "NO_TOOL_CALL", "fullyIdle": false]
-        #expect(try await Self.runAntigravity(dir, busy, manager: on).isEmpty)
+        #expect(try await Self.runAntigravity(dir, busy, manager: on) == ["Not yet."])
+        let cancelled: [String: Any] = ["transcriptPath": path.path, "terminationReason": "USER_CANCELED", "fullyIdle": true]
+        #expect(try await Self.runAntigravity(dir, cancelled, manager: on).isEmpty)
 
         // A subagent conversation recorded under <brain>/<parent>/.system_generated/subagents/<id>.json is silent.
         let brain = dir.appendingPathComponent("brain")

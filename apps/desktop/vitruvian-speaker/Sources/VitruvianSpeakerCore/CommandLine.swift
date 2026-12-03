@@ -349,7 +349,7 @@ public enum VitruvianSpeakerCommandLine {
     @MainActor
     public static func action(
         for arguments: [String], engine: VitruvianSpeakerEngine, parts: Parts,
-        standardInput: () -> Data = { FileHandle.standardInput.readDataToEndOfFile() },
+        standardInput: @escaping @Sendable () -> Data = { FileHandle.standardInput.readDataToEndOfFile() },
         environment: [String: String] = [:]
     ) -> Action {
         guard let command = parse(arguments) else {
@@ -383,13 +383,27 @@ public enum VitruvianSpeakerCommandLine {
                     standsAside: standsAside())
             }
         case .stopHook(let agent):
-            let input = standardInput()
+            let log = HookDecisionLog(url: HookDecisionLog.url(beside: profile.settingsURL))
+            // The input is read inside the time limit, not before it: an
+            // agent that never closes the hook's input must not hold the hook
+            // past the agent's own limit.
             return headless {
-                await stopHook(
-                    agent, input: input, config: { engine.config }, history: history, standsAside: standsAside(),
-                    speechLockURL: profile.speechLockURL,
-                    log: HookDecisionLog(url: HookDecisionLog.url(beside: profile.settingsURL)),
-                    broadcaster: ClaudeStopHook.broadcaster(for: home))
+                let started = Date()
+                guard let input = await boundedRead(standardInput, within: hookInputSeconds) else {
+                    log.append(agent: agent, decision: .silent(
+                        "the agent did not finish sending the hook's input in \(Int(hookInputSeconds)) s"))
+                    return CLIOutput(stdout: ["{}"])
+                }
+                let left = max(0.5, hookWorkSeconds - Date().timeIntervalSince(started))
+                return await boundedRun(within: left, late: {
+                    log.append(agent: agent, decision: .silent(
+                        "still running after \(Int(hookWorkSeconds)) s; the hook's 8 s limit ends it if it is not done by then"))
+                }) {
+                    await stopHook(
+                        agent, input: input, config: { engine.config }, history: history, standsAside: standsAside(),
+                        speechLockURL: profile.speechLockURL, log: log,
+                        broadcaster: ClaudeStopHook.broadcaster(for: home))
+                }
             }
         case .app(.failure(let usage)), .chatMonitor(.failure(let usage)):
             return .now(usageError(usage))
@@ -472,15 +486,19 @@ public enum VitruvianSpeakerCommandLine {
             let inUseSettings = parts.inUseSettings
             let inUseEngine = parts.inUseEngine
             return headless {
-                let (settings, activeAnnouncer, activeHistory) = await MainActor.run {
+                let (settings, activeAnnouncer, activeHistory, activeSettingsURL) = await MainActor.run {
                     let active = inUseEngine() ?? engine
-                    return (engine.config.config, active.announcer, active.history)
+                    return (engine.config.config, active.announcer, active.history, active.profile.settingsURL)
                 }
-                return await say(
+                let out = await say(
                     text, config: settings, announcer: activeAnnouncer, history: activeHistory,
                     standsAside: standsAside(), door: profile.door, note: asideNote(),
                     source: source, session: SessionOrigin.fromEnvironment(environment, agent: source.agent),
-                    inUse: inUseSettings(), records: records)
+                    inUse: inUseSettings(), records: records
+                ) {
+                    SessionBroadcastRecord(url: SessionBroadcastRecord.url(beside: activeSettingsURL)).append(environment: environment)
+                }
+                return out
             }
         case .volume(.invalidLevel):
             return .now(volumeFailure(badLevelReason))
@@ -644,12 +662,15 @@ public enum VitruvianSpeakerCommandLine {
     /// own switch are read from `inUse` (the other Vitruvian Speaker's settings,
     /// while it is the one in use), else from `config`; either off says so
     /// and speaks nothing (`agentRefusal`). `records` false speaks without
-    /// adding to the history: a replay of what is already in it.
+    /// adding to the history: a replay of what is already in it. `spoke` is
+    /// called only when speech started here or on the phone, or was handed
+    /// to the home speakers: not on exit 0 alone, which quiet hours, snooze
+    /// and the snooze queue also give.
     public static func say(
         _ text: String, config: SpeakerConfig, announcer: Announcer, history: BroadcastHistory,
         standsAside: Bool, door: VitruvianSpeakerProfile.Door, note: String? = nil,
         source: BroadcastSource = .user, session: SessionOrigin? = nil, inUse: SpeakerConfig? = nil,
-        records: Bool = true, force: Bool = true, at date: Date = Date()
+        records: Bool = true, force: Bool = true, at date: Date = Date(), spoke: (@Sendable () -> Void)? = nil
     ) async -> CLIOutput {
         let active = inUse ?? config
         if let agent = source.agent, let refusal = agentRefusal(agent, config: active) {
@@ -662,7 +683,7 @@ public enum VitruvianSpeakerCommandLine {
         }
         var out = await announcement(
             text, force: force, source: source.historyLabel, records: records, lead: lead, session: session,
-            config: active, announcer: announcer, history: history, at: date)
+            config: active, announcer: announcer, history: history, at: date, spoke: spoke)
         if standsAside {
             let other = door == .app ? "extension" : "app"
             out.stderr.insert(note ?? "note: the Vitruvian Speaker \(other) is the one in use", at: 0)
@@ -695,7 +716,8 @@ public enum VitruvianSpeakerCommandLine {
     static func announcement(
         _ text: String, force: Bool, source: String, records: Bool = true, restyle: Bool = false,
         lead: String? = nil, session: SessionOrigin? = nil,
-        config: SpeakerConfig, announcer: Announcer, history: BroadcastHistory, at date: Date
+        config: SpeakerConfig, announcer: Announcer, history: BroadcastHistory, at date: Date,
+        spoke: (@Sendable () -> Void)? = nil
     ) async -> CLIOutput {
         guard config.enabled else { return CLIOutput(stderr: ["broadcasting is switched off"], exitCode: 1) }
         // Home only with no speaker picked: the same message as before.
@@ -731,6 +753,7 @@ public enum VitruvianSpeakerCommandLine {
             // Heard here with the home speaker failed is one line that says
             // both, so the tool, which shows this output, says it.
             out.stdout += outcome.spokenLines(homeName: config.defaultDevice?.name ?? "the home speakers")
+            if outcome.anySpoke { spoke?() }
             if outcome.anySpoke, records {
                 let heardOn = outcome.spokenLabel(homeName: config.defaultDevice?.name ?? "Home speakers")
                 do {
@@ -818,6 +841,58 @@ public enum VitruvianSpeakerCommandLine {
         await stopHook(
             .claudeCode, input: input, config: config, history: history, standsAside: standsAside,
             lockDirectory: lockDirectory, launchDetached: launchDetached, broadcaster: broadcaster)
+    }
+
+    /// How long a hook waits for the agent to finish sending its input, and
+    /// how long the whole run may take: under the 8 s limit every hook has
+    /// (`timeLimit(for:)`), so that a run that is stuck is logged before the
+    /// limit ends it.
+    static let hookInputSeconds: TimeInterval = 4
+    static let hookWorkSeconds: TimeInterval = 7
+
+    /// Once-only flag for a continuation resumed from two places.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func first() -> Bool { lock.withLock { defer { done = true }; return !done } }
+    }
+
+    /// What `read` returns, or nil when it has not returned in `seconds`.
+    /// `read` blocks, so it runs on a thread of its own, and a read that
+    /// never ends is left there: the process exits soon after.
+    static func boundedRead(_ read: @escaping @Sendable () -> Data, within seconds: TimeInterval) async -> Data? {
+        await withCheckedContinuation { continuation in
+            let once = Once()
+            DispatchQueue.global().async {
+                let data = read()
+                if once.first() { continuation.resume(returning: data) }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                if once.first() { continuation.resume(returning: nil) }
+            }
+        }
+    }
+
+    /// What `work` returns. When it has not finished in `seconds`, `late`
+    /// runs (to log it) and the wait goes on: the work may be a broadcast
+    /// still being sent, and returning would exit the process under it,
+    /// losing the announcement. The command's own limit (`timeLimit(for:)`,
+    /// 8 s for a hook) ends work that never finishes, as before.
+    ///
+    /// Nothing already playing is cut either way: Mac, phone and reworded
+    /// announcements run in a detached `--announce` (its own session,
+    /// `DetachedAnnouncement.spawnDetached`), and a home speaker plays a
+    /// broadcast itself once Google accepted it, with the menu bar app
+    /// putting the volume and media back.
+    static func boundedRun(
+        within seconds: TimeInterval, late: (@Sendable () -> Void)? = nil,
+        _ work: @escaping @Sendable () async -> CLIOutput
+    ) async -> CLIOutput {
+        let timer = DispatchWorkItem { late?() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: timer)
+        let output = await work()
+        timer.cancel()
+        return output
     }
 
     /// Any agent's end-of-turn hook (`--claude-stop-hook`,

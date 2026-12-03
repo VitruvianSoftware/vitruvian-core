@@ -44,6 +44,22 @@ inputs:
     description: "Cache mode: 'auto' (default: restore on non-main, restore+save on main), 'restore' (restore only), or 'save' (main only: restore+save)."
     required: false
     default: "auto"
+  install:
+    description: >-
+      'true' (default) installs Go with actions/setup-go. 'false' installs
+      nothing and only restores the cache, for a job that brings its own Go
+      (a Bazel test on the registered Go SDK): it skips the toolchain download
+      from GitHub, reads the exact version from go-version-file, and puts the
+      cache where Go looks by default. Needs mode 'restore'.
+    required: false
+    default: "true"
+  image-os-fallback:
+    description: >-
+      Image name for the cache key when the runner does not set ImageOS (a
+      self-hosted runner), e.g. 'ubuntu26' for a job that otherwise runs on
+      ubuntu-26.04. Lets it find the entry the hosted warm job saved.
+    required: false
+    default: ""
 
 outputs:
   go-version:
@@ -66,6 +82,7 @@ runs:
   using: composite
   steps:
     - id: setup-go
+      if: inputs.install != 'false'
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version: ${{ inputs.go-version }}
@@ -91,6 +108,9 @@ runs:
         GOCACHE_OUT: ${{ steps.setup-go.outputs.GOCACHE }}
         CACHE_DEPENDENCY_PATH: ${{ inputs.cache-dependency-path }}
         SETUP_GO_MODE: ${{ inputs.mode }}
+        SETUP_GO_INSTALL: ${{ inputs.install }}
+        GO_VERSION_FILE: ${{ inputs.go-version-file }}
+        IMAGE_OS_FALLBACK: ${{ inputs.image-os-fallback }}
       run: |
         set -euo pipefail
         python3 "${GITHUB_ACTION_PATH}/cache_key.py" --github-output "${GITHUB_OUTPUT}"

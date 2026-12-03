@@ -75,6 +75,11 @@ package final class UpdateService: ObservableObject {
     package private(set) var downloadURL: URL?
     /// Size the release advertises for the asset, used to bound the download.
     private var downloadExpectedBytes: Int64?
+    /// `CFBundleShortVersionString` expected inside the downloaded bundle (`tagName`
+    /// for stable/semver tags, or `bundleVersion` for rolling beta builds).
+    private var downloadExpectedBundleVersion: String?
+    /// `VitruvianAtriumReleaseCommit` expected inside the downloaded bundle for rolling betas.
+    private var downloadExpectedCommit: String?
     private var refreshTimer: Timer?
     private var notifiedVersion: String?   // last release we posted a notification for
     private var downloadSession: URLSession?
@@ -108,6 +113,9 @@ package final class UpdateService: ObservableObject {
         }
         set {
             UserDefaults.standard[Preferences.includeBetaUpdates] = newValue
+            if !AppInfo.isDeveloperBuild {
+                check(manual: true)
+            }
         }
     }
 
@@ -178,9 +186,15 @@ package final class UpdateService: ObservableObject {
         // None of it is api.github.com, whose 60 requests an hour are shared
         // by everything on the network (VitruvianAtriumReleases).
         let includeBetas = includeBetaUpdates
+        let currentVersion = AppInfo.version
+        let currentCommit = AppInfo.releaseCommit
         let transport = self.transport
         Task { [weak self] in
-            let found = await VitruvianAtriumReleases.findNewest(includeBetas: includeBetas, transport: transport)
+            let found = await VitruvianAtriumReleases.findNewest(
+                includeBetas: includeBetas,
+                currentVersion: currentVersion,
+                currentCommit: currentCommit,
+                transport: transport)
             guard let self else { return }
             switch found {
             case let .failure(failure):
@@ -188,7 +202,8 @@ package final class UpdateService: ObservableObject {
             case let .success(release):
                 var notes: String?
                 if UpdateServiceSupport.selectUpdate(from: [release.candidate(notes: nil)],
-                                                     currentVersion: AppInfo.version,
+                                                     currentVersion: currentVersion,
+                                                     currentCommit: currentCommit,
                                                      includeBetas: includeBetas) != nil {
                     if let held = self.notesHeld, held.version == release.version {
                         notes = held.notes
@@ -224,8 +239,11 @@ package final class UpdateService: ObservableObject {
         guard let chosen = UpdateServiceSupport.selectUpdate(
             from: [candidate],
             currentVersion: AppInfo.version,
+            currentCommit: AppInfo.releaseCommit,
             includeBetas: includeBetas
         ) else {
+            downloadExpectedBundleVersion = nil
+            downloadExpectedCommit = nil
             availableNotes = nil
             state = .upToDate
             return
@@ -234,6 +252,8 @@ package final class UpdateService: ObservableObject {
         let version = chosen.tagName
         downloadURL = chosen.dmgURL
         downloadExpectedBytes = chosen.dmgExpectedBytes
+        downloadExpectedBundleVersion = chosen.bundleVersion ?? version
+        downloadExpectedCommit = chosen.commit
         availableNotes = ReleaseNotes.inAppUpdateNotes(from: chosen.body)
         state = .available(version: version)
         // Notify once per distinct release, not on every hourly re-check.
@@ -385,23 +405,31 @@ package final class UpdateService: ObservableObject {
         try? fm.removeItem(at: resultURL)
         try? fm.removeItem(at: resultURL.appendingPathExtension("progress"))
 
+        let expectedBundleVersion = downloadExpectedBundleVersion ?? expectedVersion
+        let expectedCommit = downloadExpectedCommit ?? ""
+
         let appDirectory = (appPath as NSString).deletingLastPathComponent
         let lastFailure = UserDefaults.standard.string(forKey: DefaultsKey.updateLastInstallFailure)
         if fm.isWritableFile(atPath: appDirectory),
            !UpdateInstallerSupport.shouldForceAdminInstall(afterFailureCode: lastFailure) {
             launchUserInstaller(appPath: appPath, dmgPath: dmgPath, pid: pid,
-                                resultPath: resultURL.path, expectedVersion: expectedVersion)
+                                resultPath: resultURL.path,
+                                expectedVersion: expectedBundleVersion,
+                                expectedCommit: expectedCommit)
         } else {
             // Either the folder is not writable, or the last attempt died at
             // the copy/swap step: retry with admin rights instead of failing
             // the same way twice.
             launchAdminInstaller(appPath: appPath, dmgPath: dmgPath, pid: pid,
-                                 resultPath: resultURL.path, expectedVersion: expectedVersion)
+                                 resultPath: resultURL.path,
+                                 expectedVersion: expectedBundleVersion,
+                                 expectedCommit: expectedCommit)
         }
     }
 
     private func launchUserInstaller(appPath: String, dmgPath: String, pid: Int32,
-                                     resultPath: String, expectedVersion: String) {
+                                     resultPath: String, expectedVersion: String,
+                                     expectedCommit: String = "") {
         let scriptURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("vitruvian-update-\(pid)-\(UUID().uuidString).sh")
         do {
@@ -417,7 +445,7 @@ package final class UpdateService: ObservableObject {
             // app's session and launchd job, before the swap it is here for.
             try DetachedProcess.spawn("/bin/sh",
                                       [scriptURL.path, appPath, dmgPath, "\(pid)", resultPath,
-                                       "\(getuid())", expectedVersion])
+                                       "\(getuid())", expectedVersion, expectedCommit])
         } catch {
             try? FileManager.default.removeItem(at: scriptURL)
             failInstall(dmgPath: dmgPath, message: error.localizedDescription)
@@ -436,13 +464,15 @@ package final class UpdateService: ObservableObject {
     /// its own session so the prompt returns while the installer waits for our
     /// exit — and so it survives that exit.
     package func launchAdminInstaller(appPath: String, dmgPath: String, pid: Int32,
-                                      resultPath: String, expectedVersion: String) {
+                                      resultPath: String, expectedVersion: String,
+                                      expectedCommit: String = "") {
         let command = UpdateInstallerSupport.elevatedInstallCommand(appPath: appPath,
                                                                     dmgPath: dmgPath,
                                                                     pid: pid,
                                                                     resultPath: resultPath,
                                                                     uid: getuid(),
-                                                                    expectedVersion: expectedVersion)
+                                                                    expectedVersion: expectedVersion,
+                                                                    expectedCommit: expectedCommit)
         // The in-process authorization holds the main thread until it is
         // answered, and the system dialog never appears while the Extra
         // Brightness overlay is on screen (#1917). Once the request waits,

@@ -246,6 +246,133 @@ enum VitruvianAtriumReleaseFeedContract {
             suite.expect(!strings.updateRateLimited.isEmpty && !strings.updateNoReleaseFound.isEmpty,
                    "the update check's failure reasons are written in \(language.rawValue)")
         }
+
+        // Rolling beta support (`vitruvian-atrium-beta-latest`).
+        let betaReqBody = String(decoding: VitruvianAtriumReleases.tagListRequestBody(includeBetas: true), as: UTF8.self)
+        suite.expect(betaReqBody.contains("peel\n")
+                && betaReqBody.contains("ref-prefix refs/tags/vitruvian-atrium-v\n")
+                && betaReqBody.contains("ref-prefix refs/tags/vitruvian-atrium-beta-latest\n"),
+               "the beta tag list request asks git to peel refs and includes the rolling beta tag")
+
+        func pktLine(_ s: String) -> Data {
+            let payload = Data(s.utf8)
+            return Data(String(format: "%04x", payload.count + 4).utf8) + payload
+        }
+        let stableSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let betaSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let newerStableSha = "cccccccccccccccccccccccccccccccccccccccc"
+        let annotatedPacket = pktLine("1111111111111111111111111111111111111111 refs/tags/vitruvian-atrium-v3.105.0 peeled:\(stableSha)\n")
+            + pktLine("\(betaSha) refs/tags/vitruvian-atrium-beta-latest\n")
+            + Data("0000".utf8)
+        let stableOnlyPacket = pktLine("\(stableSha) refs/tags/vitruvian-atrium-v3.105.0\n") + Data("0000".utf8)
+        let parsedRefs = VitruvianAtriumReleases.tagRefs(fromRefList: annotatedPacket)
+        suite.expect(parsedRefs == [
+            VitruvianAtriumReleases.TagRef(tag: "vitruvian-atrium-v3.105.0", sha: stableSha),
+            VitruvianAtriumReleases.TagRef(tag: "vitruvian-atrium-beta-latest", sha: betaSha),
+        ], "tagRefs prefers peeled commit SHAs for annotated tags and keeps lightweight SHAs")
+
+        let betaPlistData = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+          <key>CFBundleShortVersionString</key><string>3.105.0</string>
+        </dict></plist>
+        """.utf8)
+        let newerStablePlistData = Data("""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+          <key>CFBundleShortVersionString</key><string>3.105.1</string>
+        </dict></plist>
+        """.utf8)
+
+        let rollingTransport: VitruvianAtriumReleases.Transport = { request in
+            let url = request.url?.absoluteString ?? ""
+            let method = request.httpMethod ?? "GET"
+            if url == VitruvianAtriumReleases.tagListURL.absoluteString, method == "POST" {
+                let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                if body.contains(VitruvianAtriumReleases.betaTag) {
+                    return VitruvianAtriumReleases.Reply(status: 200, body: annotatedPacket)
+                }
+                return VitruvianAtriumReleases.Reply(status: 200, body: stableOnlyPacket)
+            }
+            if url == VitruvianAtriumReleases.infoPlistURL(ref: betaSha).absoluteString {
+                return VitruvianAtriumReleases.Reply(status: 200, body: betaPlistData)
+            }
+            if url == VitruvianAtriumReleases.betaDiskImageURL.absoluteString, method == "HEAD" {
+                return VitruvianAtriumReleases.Reply(status: 200, headers: ["Content-Length": "90000000"])
+            }
+            if url == VitruvianAtriumReleases.diskImageURL(tag: "vitruvian-atrium-v3.105.0", version: "3.105.0").absoluteString, method == "HEAD" {
+                return VitruvianAtriumReleases.Reply(status: 200, headers: ["Content-Length": "86000000"])
+            }
+            return VitruvianAtriumReleases.Reply(status: 404)
+        }
+
+        // 1. Installed stable 3.105.0, beta-latest ahead -> offers 3.105.0-beta.bbbbbbb
+        let offeredBeta = try? wait {
+            await VitruvianAtriumReleases.findNewest(includeBetas: true, currentVersion: "3.105.0", currentCommit: nil, transport: rollingTransport)
+        }?.get()
+        suite.expect(offeredBeta?.tag == VitruvianAtriumReleases.betaTag
+                && offeredBeta?.version == "3.105.0-beta.bbbbbbb"
+                && offeredBeta?.bundleVersion == "3.105.0"
+                && offeredBeta?.commit == betaSha
+                && offeredBeta?.diskImageURL == VitruvianAtriumReleases.betaDiskImageURL
+                && offeredBeta?.diskImageBytes == 90_000_000,
+               "installed stable 3.105.0 with betas enabled is offered the rolling beta DMG when ahead")
+
+        // 2. Installed beta already at betaSha -> up to date (falls back to 3.105.0, selectUpdate returns nil)
+        let alreadyOnBeta = try? wait {
+            await VitruvianAtriumReleases.findNewest(includeBetas: true, currentVersion: "3.105.0", currentCommit: betaSha, transport: rollingTransport)
+        }?.get()
+        suite.expect(alreadyOnBeta?.tag == "vitruvian-atrium-v3.105.0"
+                && alreadyOnBeta.flatMap {
+                    UpdateServiceSupport.selectUpdate(from: [$0.candidate(notes: nil)], currentVersion: "3.105.0", currentCommit: betaSha, includeBetas: true)
+                } == nil,
+               "a rolling beta already running the beta tag's commit is up to date")
+
+        // 3. Installed stable 3.105.1 while beta-latest is still 3.105.0 -> does NOT offer older beta
+        let newerInstalled = try? wait {
+            await VitruvianAtriumReleases.findNewest(includeBetas: true, currentVersion: "3.105.1", currentCommit: nil, transport: rollingTransport)
+        }?.get()
+        suite.expect(newerInstalled?.tag == "vitruvian-atrium-v3.105.0"
+                && newerInstalled.flatMap {
+                    UpdateServiceSupport.selectUpdate(from: [$0.candidate(notes: nil)], currentVersion: "3.105.1", currentCommit: nil, includeBetas: true)
+                } == nil,
+               "an installed 3.105.1 build is never downgraded to an older 3.105.0 rolling beta")
+
+        // 4. Installed beta 3.105.0-beta.bbbbbbb while stable 3.105.1 is released and beta-latest is still 3.105.0 -> offers 3.105.1
+        let stableAheadPacket = pktLine("\(newerStableSha) refs/tags/vitruvian-atrium-v3.105.1\n")
+            + pktLine("\(betaSha) refs/tags/vitruvian-atrium-beta-latest\n")
+            + Data("0000".utf8)
+        let stableAheadTransport: VitruvianAtriumReleases.Transport = { request in
+            let url = request.url?.absoluteString ?? ""
+            let method = request.httpMethod ?? "GET"
+            if url == VitruvianAtriumReleases.tagListURL.absoluteString, method == "POST" {
+                return VitruvianAtriumReleases.Reply(status: 200, body: stableAheadPacket)
+            }
+            if url == VitruvianAtriumReleases.infoPlistURL(ref: betaSha).absoluteString {
+                return VitruvianAtriumReleases.Reply(status: 200, body: betaPlistData)
+            }
+            if url == VitruvianAtriumReleases.diskImageURL(tag: "vitruvian-atrium-v3.105.1", version: "3.105.1").absoluteString, method == "HEAD" {
+                return VitruvianAtriumReleases.Reply(status: 200, headers: ["Content-Length": "87000000"])
+            }
+            return VitruvianAtriumReleases.Reply(status: 404)
+        }
+        let upgradeToStable = try? wait {
+            await VitruvianAtriumReleases.findNewest(includeBetas: true, currentVersion: "3.105.0", currentCommit: betaSha, transport: stableAheadTransport)
+        }?.get()
+        suite.expect(upgradeToStable?.tag == "vitruvian-atrium-v3.105.1"
+                && upgradeToStable?.version == "3.105.1"
+                && upgradeToStable.flatMap {
+                    UpdateServiceSupport.selectUpdate(from: [$0.candidate(notes: nil)], currentVersion: "3.105.0", currentCommit: betaSha, includeBetas: true)
+                }?.tagName == "3.105.1",
+               "a rolling beta on 3.105.0 upgrades to newly released stable 3.105.1")
+
+        // 5. includeBetas == false ignores beta-latest completely
+        let betaOff = try? wait {
+            await VitruvianAtriumReleases.findNewest(includeBetas: false, currentVersion: "3.105.0", currentCommit: nil, transport: rollingTransport)
+        }?.get()
+        suite.expect(betaOff?.tag == "vitruvian-atrium-v3.105.0" && betaOff?.commit == nil,
+               "with betas disabled, vitruvian-atrium-beta-latest is ignored")
+        _ = newerStablePlistData
     }
 }
 

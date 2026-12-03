@@ -324,6 +324,25 @@ final class TimelineTests: XCTestCase {
         XCTAssertFalse(usage.isEstimate)
     }
 
+    func testAReopenedClaudeChatLeavesOutTheCompactionSummaryAndSidechains() throws {
+        // After /compact, Claude Code writes its summary of the chat as a `user` record marked
+        // `isCompactSummary`, and a subagent's turns can sit in the file marked `isSidechain`.
+        // Neither is something the user typed or the main agent said (T3 Code hides both).
+        let transcript = """
+        {"type":"user","message":{"role":"user","content":"Reply with just the word hi"}}
+        {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}
+        {"type":"system","subtype":"compact_boundary","content":"Conversation compacted"}
+        {"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."}}
+        {"type":"user","isSidechain":true,"message":{"role":"user","content":"Look through the tests"}}
+        {"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"Found three."}]}}
+        {"type":"user","message":{"role":"user","content":"Thanks"}}
+        """
+        let messages = try XCTUnwrap(VitruvianCodeEngine.parseClaudeTranscript(transcript))
+        // The empty row is the "Context compacted" line; the summary itself stays hidden.
+        XCTAssertEqual(messages.map(\.text), ["Reply with just the word hi", "hi", "", "Thanks"])
+        XCTAssertNotNil(messages[2].compaction)
+    }
+
     func testAClaudeTranscriptGivesEachMessageItsRecordsTime() throws {
         let transcript = """
         {"type":"user","timestamp":"2026-10-22T01:20:49.851Z","message":{"role":"user","content":"Fix it"}}
