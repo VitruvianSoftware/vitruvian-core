@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.4...vitruvian-speaker-v1.48.0) (2026-12-03)
+
+
+### Features
+
+* **vitruvian-speaker:** read Codex replies aloud ([#5753](https://github.com/VitruvianSoftware/vitruvian-core/issues/5753)) ([38b6bc7](https://github.com/VitruvianSoftware/vitruvian-core/commit/38b6bc71998b8b93a01429c8178fcda20c864ad2))
+
 ## [1.47.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.3...vitruvian-speaker-v1.47.4) (2026-12-03)
 
 
