@@ -1077,6 +1077,7 @@ async fn server_discover_is_answered() {
     let res = &r.json()["result"];
     assert_eq!(res["serverInfo"]["name"], SERVER_NAME);
     assert_eq!(res["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(res["serverInfo"]["title"], "Vitruvian Desktop Relay");
     assert_eq!(
         res["capabilities"],
         json!({"tools": {"listChanged": false}})

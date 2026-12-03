@@ -1100,7 +1100,11 @@ mod tests {
     async fn initialize_agrees_a_known_version_or_offers_ours() {
         let (m, _) = mcp();
         for (asked, agreed) in [
+            ("2025-11-25", "2025-11-25"),
             ("2025-06-18", "2025-06-18"),
+            // 2025-03-26 has no `title` in its Implementation object; clients
+            // ignore fields they do not know, so it is sent there too.
+            ("2025-03-26", "2025-03-26"),
             ("1999-01-01", LEGACY_VERSIONS[0]),
             // The handshake is the older revisions' way in; agreeing to the
             // stateless one here would leave a session whose every request

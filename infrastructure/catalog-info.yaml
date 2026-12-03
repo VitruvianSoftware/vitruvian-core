@@ -283,7 +283,7 @@ apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: pulumi-zitadel-apps-relay
-  title: Zitadel Project & OAuth Clients (Relay)
+  title: Zitadel Project & OAuth Clients (Vitruvian Desktop Relay)
   description: As-code Zitadel project and public OIDC clients for the Vitruvian Desktop Relay (connector device sign-in, Claude and ChatGPT connectors)
   annotations:
     github.com/project-slug: VitruvianSoftware/vitruvian-core

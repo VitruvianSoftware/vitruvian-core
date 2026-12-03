@@ -223,7 +223,7 @@ stack config) is in [CONTRIBUTING §7](../../CONTRIBUTING.md#7-secrets-handling)
 `bazel build --config=macos-app //apps/desktop/vitruvian-atrium:VitruvianAtrium` (tests:
 `bazel test --config=macos-app //apps/desktop/vitruvian-atrium:unit_tests //apps/desktop/vitruvian-atrium:selftest`;
 after changing its `build.sh` source lists: `bazel run //apps/desktop/vitruvian-atrium:sync_sources`).
-Vitruvian Relay's Mac agent: `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`
+Vitruvian Desktop Relay's Mac agent: `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`
 (signs `vrelay` and installs it as a LaunchAgent; `-- --unsigned`, `-- --node <path>`) and
 `:uninstall` (keeps the sign-in, key, rules and logs); `//apps/suites/vitruvian-relay/connector:vrelay`
 runs it from the tree. See [the connector's README](../../apps/suites/vitruvian-relay/connector/README.md).
