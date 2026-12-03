@@ -1861,14 +1861,14 @@ pub(crate) fn debs_restore_problems(content: &str) -> Vec<(String, String, Strin
                 .as_deref()
                 .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ").replace('"', "'"))
                 .unwrap_or_default();
-            if !norm.contains("runner.environment == 'github-hosted'")
-                || !norm.contains("runner.os == 'Linux'")
+            if !norm.contains("runner.os == 'Linux'")
+                || !norm.contains("steps.ci-debs.outputs.needed == 'true'")
                 || norm.contains("||")
             {
                 problems.push((
                     format!("debs restore if: {}", st.if_expr.as_deref().unwrap_or("unset")),
-                    "runner.os == 'Linux' && runner.environment == 'github-hosted'".to_string(),
-                    "ci-debs restore must run only on GitHub-hosted Linux runners".to_string(),
+                    "runner.os == 'Linux' && steps.ci-debs.outputs.needed == 'true'".to_string(),
+                    "ci-debs restore must run only on Linux runners that lack libxml2.so.2".to_string(),
                 ));
             }
             let key = st.key.as_deref().unwrap_or("");
@@ -2466,7 +2466,7 @@ pub fn check_cache_save(ctx: &Context) {
             for (found, want, why) in debs_restore_problems(content) {
                 ctx.emit_fail(
                     "cachesave", setup_rel, &found, &want, &why,
-                    "restore ci-debs-1-linux-x64- on GitHub-hosted Linux runners before installing libxml2.so.2",
+                    "restore ci-debs-1-linux-x64- on Linux runners lacking libxml2.so.2 before installing it",
                 );
                 ok = false;
             }
@@ -4105,7 +4105,7 @@ runs:
   using: composite
   steps:
     - name: Restore LLVM linker .debs cache
-      if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && steps.ci-debs.outputs.needed == 'true' }}
+      if: ${{ runner.os == 'Linux' && steps.ci-debs.outputs.needed == 'true' }}
       uses: actions/cache/restore@abc # v6
       with:
         path: ${{ steps.ci-debs.outputs.path }}
@@ -4150,11 +4150,17 @@ runs:
         );
         assert!(!gomod_restore_problems(&unguarded_gomod).is_empty());
 
-        let unguarded_debs = good.replace(
-            "runner.os == 'Linux' && runner.environment == 'github-hosted'",
+        let unguarded_debs_needed = good.replace(
+            "runner.os == 'Linux' && steps.ci-debs.outputs.needed == 'true'",
             "runner.os == 'Linux'",
         );
-        assert!(!debs_restore_problems(&unguarded_debs).is_empty());
+        assert!(!debs_restore_problems(&unguarded_debs_needed).is_empty());
+
+        let unguarded_debs_os = good.replace(
+            "runner.os == 'Linux' && steps.ci-debs.outputs.needed == 'true'",
+            "steps.ci-debs.outputs.needed == 'true'",
+        );
+        assert!(!debs_restore_problems(&unguarded_debs_os).is_empty());
 
         let missing_modcache_env = good.replace("GO_REPOSITORY_USE_HOST_MODCACHE=1", "OTHER=1");
         assert!(!gomod_restore_problems(&missing_modcache_env).is_empty());
