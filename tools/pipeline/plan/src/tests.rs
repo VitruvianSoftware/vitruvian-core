@@ -877,17 +877,18 @@ fn widening_for_files_that_shape_the_build_graph() {
             &["apps/b/unused.bzl"],
             Widening::BuildFiles(v(&["apps/b/unused.bzl"])),
         ),
+        // A lockfile no extension here reads: who uses it is unknown.
         (
             &["apps/web/pnpm-lock.yaml"],
-            Widening::Full("apps/web/pnpm-lock.yaml changed since then".into()),
+            Widening::Full(format!("apps/web/pnpm-lock.yaml changed since then and no module extension MODULE.bazel names is known to read it")),
         ),
         (
             &["apps/cli/go.mod"],
-            Widening::Full("apps/cli/go.mod changed since then".into()),
+            Widening::Full(format!("apps/cli/go.mod changed since then and no module extension MODULE.bazel names is known to read it")),
         ),
         (
             &["apps/r/Cargo.lock"],
-            Widening::Full("apps/r/Cargo.lock changed since then".into()),
+            Widening::Full(format!("apps/r/Cargo.lock changed since then and no module extension MODULE.bazel names is known to read it")),
         ),
         (
             &["apps/a/REPO.bazel"],
@@ -901,10 +902,238 @@ fn widening_for_files_that_shape_the_build_graph() {
     for (files, want) in cases {
         assert_eq!(&widening_for(&v(files), &trees), want, "{files:?}");
     }
-    // Who loads a macro cannot be told without the trees.
+    // Who loads a macro, or uses a lockfile, cannot be told without the
+    // trees.
     assert_eq!(
         widening_for(&v(&["apps/a/defs.bzl"]), &[]),
         Widening::Full("apps/a/defs.bzl changed since then and who loads it was not read".into())
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/r/Cargo.lock"]), &[]),
+        Widening::Full("apps/r/Cargo.lock changed since then and who uses it was not read".into())
+    );
+}
+
+/// A MODULE.bazel with a hub of each kind: two crate hubs (one at the root,
+/// one renamed by use_repo), go_deps, and two pnpm locks.
+const HUBS_MODULE: &str = r#"module(name = "vitruvian_core")
+
+crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
+crate.from_cargo(
+    # Wand's own workspace.
+    name = "wand_crates",
+    cargo_lock = "//apps/wand:Cargo.lock",
+    cargo_toml = "//apps/wand:Cargo.toml",
+)
+crate.from_cargo(name = "crates", cargo_lock = "//:Cargo.lock", cargo_toml = "//:Cargo.toml")
+use_repo(crate, "crates", wc = "wand_crates")
+
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_work = "//:go.work")
+use_repo(
+    go_deps,
+    "org_golang_x_net",
+    "com_github_spf13_cobra",
+)
+
+npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+npm.npm_translate_lock(name = "npm", pnpm_lock = "//:pnpm-lock.yaml")
+use_repo(npm, "npm")
+npm.npm_translate_lock(
+    name = "web_npm",
+    pnpm_lock = "//apps/web:pnpm-lock.yaml",
+)
+use_repo(npm, "web_npm")
+
+maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
+maven.install(
+    artifacts = ["androidx.core:core:1.0"],
+    lock_file = "//:maven_install.json",
+)
+maven.install(name = "tools_maven", lock_file = "//tools:tools_maven_install.json")
+use_repo(maven, "maven", "unpinned_maven", "tools_maven")
+"#;
+
+fn hubs_tree(extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut t = tree(&[
+        ("MODULE.bazel", HUBS_MODULE),
+        (
+            "BUILD",
+            "load(\"@npm//:defs.bzl\", \"npm_link_all_packages\")\n",
+        ),
+        // Wand's crates, each way a file can name them: a macro from the
+        // hub, a label by the name use_repo gives it, a canonical label in a
+        // .bzl a package loads.
+        (
+            "apps/wand/BUILD",
+            "load(\"@wc//:defs.bzl\", \"all_crate_deps\")\n",
+        ),
+        (
+            "apps/wand/core/BUILD",
+            "rust_library(deps = [\"@wc//:serde\"])\n",
+        ),
+        (
+            "apps/wand/rules.bzl",
+            "DEPS = [\"@@rules_rs++crate+wand_crates//:tokio\"]\n",
+        ),
+        (
+            "apps/wand/ui/BUILD",
+            "load(\"//apps/wand:rules.bzl\", \"DEPS\")\n",
+        ),
+        // The root crates, and names that only start like Wand's.
+        (
+            "apps/other/BUILD",
+            "deps = [\"@crates//:serde\", \"@wcx//:y\", \"@wand_crates_extra//:z\"]\n",
+        ),
+        (
+            "apps/cli/BUILD",
+            "go_library(deps = [\"@org_golang_x_net//html\"])\n",
+        ),
+        (
+            "apps/web/BUILD",
+            "load(\"@web_npm//:defs.bzl\", \"npm_link_all_packages\")\n",
+        ),
+        ("apps/quiet/BUILD", "# uses nothing\n"),
+        // Maven: the default hub, and the unpinned one, which no lock feeds.
+        (
+            "apps/droid/BUILD",
+            "deps = [\"@maven//:androidx_core_core\"]\n",
+        ),
+        (
+            "apps/pin/BUILD",
+            "alias(actual = \"@unpinned_maven//:pin\")\n",
+        ),
+        ("tools/BUILD", "deps = [\"@tools_maven//:x\"]\n"),
+    ]);
+    t.extend(tree(extra));
+    t
+}
+
+#[test]
+fn a_changed_lockfile_reaches_the_packages_that_use_its_hub() {
+    let trees = vec![hubs_tree(&[])];
+    let wand_users = [
+        "apps/wand/BUILD",
+        "apps/wand/core/BUILD",
+        "apps/wand/ui/BUILD",
+    ];
+    let with = |users: &[&str], f: &str| {
+        let mut b: Vec<&str> = users.to_vec();
+        b.push(f);
+        b.sort();
+        Widening::BuildFiles(v(&b))
+    };
+    let cases: Vec<(&str, Widening)> = vec![
+        ("apps/wand/Cargo.lock", with(&wand_users, "apps/wand/Cargo.lock")),
+        // A manifest belongs to the nearest workspace above it, as Cargo
+        // finds it: Wand's, not the root's.
+        (
+            "apps/wand/sub/Cargo.toml",
+            with(&wand_users, "apps/wand/sub/Cargo.toml"),
+        ),
+        ("apps/wand/Cargo.toml", with(&wand_users, "apps/wand/Cargo.toml")),
+        ("apps/cli/Cargo.toml", with(&["apps/other/BUILD"], "apps/cli/Cargo.toml")),
+        ("Cargo.lock", with(&["apps/other/BUILD"], "Cargo.lock")),
+        // go_deps reads every module go.work lists.
+        ("apps/cli/go.mod", with(&["apps/cli/BUILD"], "apps/cli/go.mod")),
+        ("go.work.sum", with(&["apps/cli/BUILD"], "go.work.sum")),
+        ("pnpm-lock.yaml", with(&["BUILD"], "pnpm-lock.yaml")),
+        ("apps/web/pnpm-lock.yaml", with(&["apps/web/BUILD"], "apps/web/pnpm-lock.yaml")),
+        (
+            "apps/web/pnpm-workspace.yaml",
+            with(&["apps/web/BUILD"], "apps/web/pnpm-workspace.yaml"),
+        ),
+        // An install with no name makes the hub "maven".
+        ("maven_install.json", with(&["apps/droid/BUILD"], "maven_install.json")),
+        (
+            "tools/tools_maven_install.json",
+            with(&["tools/BUILD"], "tools/tools_maven_install.json"),
+        ),
+        // A Maven lock no install names.
+        (
+            "apps/x/other_install.json",
+            Widening::Full(
+                "apps/x/other_install.json changed since then and no module extension MODULE.bazel names is known to read it".into(),
+            ),
+        ),
+        // A lock no crate hub names, not even the root one.
+        (
+            "apps/zzz/Cargo.lock",
+            Widening::Full(
+                "apps/zzz/Cargo.lock changed since then and no module extension MODULE.bazel names is known to read it".into(),
+            ),
+        ),
+    ];
+    for (f, want) in cases {
+        assert_eq!(widening_for(&v(&[f]), &trees), want, "{f}");
+    }
+    // With a BUILD change and a macro change at once.
+    assert_eq!(
+        widening_for(&v(&["apps/cli/go.sum", "apps/quiet/BUILD"]), &trees),
+        Widening::BuildFiles(v(&[
+            "apps/cli/BUILD",
+            "apps/cli/go.sum",
+            "apps/quiet/BUILD"
+        ]))
+    );
+}
+
+#[test]
+fn a_package_that_uses_the_hub_at_either_end_counts() {
+    let base = hubs_tree(&[("apps/new/BUILD", "")]);
+    let head = hubs_tree(&[(
+        "apps/new/BUILD",
+        "deps = [\"@com_github_spf13_cobra//:cobra\"]\n",
+    )]);
+    assert_eq!(
+        widening_for(&v(&["go.mod"]), &[base, head]),
+        Widening::BuildFiles(v(&["apps/cli/BUILD", "apps/new/BUILD", "go.mod"]))
+    );
+}
+
+#[test]
+fn a_hub_named_where_module_bazel_reads_plans_everything() {
+    // Another repository may depend on the hub without any BUILD file
+    // saying so: through MODULE.bazel itself, a patch it applies, or a .bzl
+    // its extensions load.
+    let named = HUBS_MODULE.to_string()
+        + "crate.annotation(crate = \"x\", deps = [\"@wc//:serde\"], repositories = [\"crates\"])\n";
+    let t = tree(&[("MODULE.bazel", &named), ("apps/wand/BUILD", "")]);
+    assert_eq!(
+        widening_for(&v(&["apps/wand/Cargo.lock"]), &[t]),
+        Widening::Full(
+            "apps/wand/Cargo.lock changed since then and MODULE.bazel names @wc, which it feeds, so another repository may depend on it".into()
+        )
+    );
+    let patched = HUBS_MODULE.to_string()
+        + "go_deps.module_override(path = \"x\", patches = [\"//tools/go_deps:fix.patch\"])\n";
+    let t = tree(&[
+        ("MODULE.bazel", &patched),
+        ("tools/go_deps/BUILD", ""),
+        (
+            "tools/go_deps/fix.patch",
+            "+    deps = [\"@web_npm//:x\"],\n",
+        ),
+        ("apps/web/BUILD", ""),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["apps/web/pnpm-lock.yaml"]), &[t]),
+        Widening::Full(
+            "apps/web/pnpm-lock.yaml changed since then and tools/go_deps/fix.patch, which MODULE.bazel reads, names @web_npm, which it feeds".into()
+        )
+    );
+    let ext = HUBS_MODULE.to_string() + "e = use_extension(\"//tools/ext:ext.bzl\", \"e\")\n";
+    let t = tree(&[
+        ("MODULE.bazel", &ext),
+        ("tools/ext/BUILD", ""),
+        ("tools/ext/ext.bzl", "load(\":names.bzl\", \"N\")\n"),
+        ("tools/ext/names.bzl", "N = \"@org_golang_x_net//:net\"\n"),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["go.mod"]), &[t]),
+        Widening::Full(
+            "go.mod changed since then and tools/ext/ext.bzl, which MODULE.bazel reads, loads a file that names a repository it feeds".into()
+        )
     );
 }
 
@@ -2233,6 +2462,66 @@ fn a_macro_module_bazel_loads_widens_to_everything_since_the_map() {
     );
 }
 
+const WAND_HUB_MODULE: &str = "module(name = \"t\")\n\
+    crate = use_extension(\"@rules_rs//rs:extensions.bzl\", \"crate\")\n\
+    crate.from_cargo(name = \"wand_crates\", cargo_lock = \"//apps/wand:Cargo.lock\")\n\
+    use_repo(crate, \"wand_crates\")\n";
+
+#[test]
+fn a_lockfile_changed_ahead_is_planned_through_the_packages_that_use_it() {
+    let wand_build = format!(
+        "load(\"@wand_crates//:defs.bzl\", \"all_crate_deps\")\n{}",
+        unit_build("wand-macos", "//apps/wand:wand_test")
+    );
+    let (files, rev, units, why, map_commit) = plan_queue_entry(
+        "fresh-lock",
+        &[
+            ("MODULE.bazel", WAND_HUB_MODULE),
+            ("apps/wand/BUILD", &wand_build),
+            ("apps/wand/Cargo.lock", "version = 3\n"),
+        ],
+        &[
+            ("apps/newpkg/notes.txt", "x\n"),
+            ("apps/wand/Cargo.lock", "version = 4\n"),
+        ],
+    );
+    assert_eq!(
+        files,
+        v(&[
+            "apps/courier/Inbox.swift",
+            "apps/wand/BUILD",
+            "apps/wand/Cargo.lock"
+        ]),
+        "{why}"
+    );
+    assert_eq!(rev, map_commit, "the map is loaded for its own commit");
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+    assert!(
+        why.contains("only in the packages of apps/wand/BUILD, apps/wand/Cargo.lock"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_lockfile_whose_hub_nobody_uses_adds_only_itself() {
+    // #5664 again: a Wand lockfile bump ahead of a Courier entry. Here no
+    // package uses the hub, so only the lockfile's own package is added.
+    let (files, _, units, why, _) = plan_queue_entry(
+        "fresh-lock-unused",
+        &[
+            ("MODULE.bazel", WAND_HUB_MODULE),
+            ("apps/wand/Cargo.lock", "version = 3\n"),
+        ],
+        &[("apps/wand/Cargo.lock", "version = 4\n")],
+    );
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/wand/Cargo.lock"]),
+        "{why}"
+    );
+    assert!(units.contains(&"courier-macos".to_string()), "{why}");
+}
+
 #[test]
 fn root_config_changed_ahead_still_keeps_the_older_map_out() {
     // A root-config change ahead reaches everything; the older
@@ -2387,4 +2676,74 @@ fn a_symlinked_build_file_is_not_read_as_its_link() {
     run_git(&["commit", "-m", "link"]);
     let err = git::build_files_at(&ctx, &root, "HEAD").unwrap_err();
     assert!(err.contains("apps/newpkg/link.bzl is a symlink"), "{err}");
+}
+
+const PATCHED_MODULE: &str = "module(name = \"t\")\n\
+    go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")\n\
+    go_deps.from_file(go_work = \"//:go.work\")\n\
+    go_deps.module_override(path = \"x\", patches = [\"//tools/go_deps:fix.patch\"])\n\
+    tool = use_extension(\"//tools/go_deps:tool.bzl\", \"tool\", dev_dependency = True)\n";
+
+#[test]
+fn files_module_bazel_names_are_read_but_not_its_lockfiles() {
+    let (d, _, _, head) = queue_git_repo(
+        "named-files",
+        &[
+            ("MODULE.bazel", PATCHED_MODULE),
+            ("go.work", "go 1.26\n"),
+            ("tools/go_deps/BUILD", ""),
+            ("tools/go_deps/fix.patch", "+deps = [\"@x//:y\"]\n"),
+            ("tools/go_deps/tool.bzl", "T = 1\n"),
+            ("tools/go_deps/other.patch", "named by nothing\n"),
+        ],
+        &[],
+    );
+    let ctx = Ctx::background();
+    let t = git::build_files_at(&ctx, d.to_str().unwrap(), &head).unwrap();
+    let get = |p: &str| t.iter().find(|(q, _)| q == p).map(|(_, c)| c.clone());
+    assert_eq!(
+        get("tools/go_deps/fix.patch").as_deref(),
+        Some("+deps = [\"@x//:y\"]\n")
+    );
+    assert_eq!(get("tools/go_deps/tool.bzl").as_deref(), Some("T = 1\n"));
+    assert_eq!(get("go.work"), None, "a lockfile is not read");
+    assert_eq!(
+        get("tools/go_deps/other.patch"),
+        None,
+        "MODULE.bazel does not name it"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_file_module_bazel_names_is_not_read_as_its_link() {
+    let (d, _, _, _) = queue_git_repo(
+        "named-symlink",
+        &[
+            ("MODULE.bazel", PATCHED_MODULE),
+            ("tools/go_deps/BUILD", ""),
+            ("real.patch", "x\n"),
+        ],
+        &[],
+    );
+    let root = d.to_str().unwrap().to_string();
+    std::os::unix::fs::symlink("../../real.patch", d.join("tools/go_deps/fix.patch")).unwrap();
+    let ctx = Ctx::background();
+    let run_git = |args: &[&str]| {
+        let mut c = Cmd::new("git", args);
+        c.dir = root.clone();
+        let (r, out) = exec::run(&c, &ctx);
+        assert!(
+            r.is_ok(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "link"]);
+    let err = git::build_files_at(&ctx, &root, "HEAD").unwrap_err();
+    assert!(
+        err.contains("tools/go_deps/fix.patch is a symlink"),
+        "{err}"
+    );
 }
