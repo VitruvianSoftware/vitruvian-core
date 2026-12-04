@@ -28,15 +28,73 @@ desktop-commander (`dc/`), within the rules in `rules.toml`.
 
 ## Install and remove
 
+There are two ways in. Both end the same way: vrelay as a LaunchAgent, with
+desktop-commander next to it.
+
+**From a release (no checkout, no Bazel).** Needs an Apple silicon Mac and
+Node.js 22.12 or newer (`brew install node`). Pick the version from the
+[releases](https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-relay-connector)
+(tags `vitruvian-relay-connector-v<version>`), then:
+
+```
+v=0.1.1; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v
+cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256"
+shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz"
+"vrelay-$v/install" --from "vrelay-$v"
+```
+
+The binaries in a release are signed with our Developer ID and notarized.
+`install --from` checks that signature and refuses a binary that does not
+have one; it never signs anything itself. `"vrelay-$v/install" --uninstall`
+removes vrelay again.
+
+**From a checkout.**
+
 ```
 bazel run //apps/suites/vitruvian-relay/connector/scripts:install    # -- --unsigned, -- --node <path>
 bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall
 ```
 
-The installer signs the binary with your Developer ID, copies
-desktop-commander next to it, checks that search works, and only then
-replaces a running agent. Uninstall keeps your sign-in, device key, rules
-and logs.
+This installer signs the binary with your Developer ID. Either way it copies
+desktop-commander next to the binary, checks that search works, and only then
+replaces a running agent. If loading the new copy fails it puts the old one
+back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
+
+## Releases and updates
+
+A merged `fix` or `feat` to this folder makes release-please open a release PR.
+When that PR merges, the release workflow
+(`.github/workflows/vitruvian-relay-connector-release.yaml`) builds
+`scripts:package`, signs and notarizes it, and attaches
+`vrelay-<version>-darwin-arm64.tar.gz` and its `.sha256` to the GitHub release
+`vitruvian-relay-connector-v<version>`. The version lives in `src/version.rs`
+(release-please edits it), not in `Cargo.toml`.
+
+**Auto-update.** The installer also loads a second LaunchAgent,
+`com.vitruvian.vrelay.update`, which runs `vrelay update` when you log in and
+every 6 hours. It reads the newest release from GitHub's public API (no token)
+and does nothing unless it is newer than the vrelay you have. If it is, it
+installs it by itself, keeping your sign-in, device key and rules. It
+refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
+
+- the tarball does not match its `.sha256`;
+- `vrelay` or `install` in it fail `codesign --verify --strict`, or are
+  signed by a different Team ID than the vrelay that is running (an unsigned
+  vrelay, such as `--unsigned`, never updates);
+- the release is older than what you have, or its `vrelay` does not report
+  the version its tag says;
+- the tag is not exactly `vitruvian-relay-connector-vMAJOR.MINOR.PATCH`;
+- this is not an Apple silicon Mac.
+
+Each attempt is one line in `update.log`. To look without installing, run
+`vrelay update --check`.
+
+**Turning it off.** `vrelay update --disable` (and `--enable` to undo it), or
+`VRELAY_AUTO_UPDATE=0` in the environment. While it is off, `vrelay update`
+does nothing and the agent only logs that it skipped. Do this if you install
+vrelay from a checkout and want your own build to stay: a build signed with
+the same Developer ID is otherwise replaced by the newest release at the next
+check.
 
 ## Commands
 
@@ -49,6 +107,8 @@ and logs.
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
 | `vrelay logout` | Removes the sign-in and the device key; the running agent drops its link |
 | `vrelay tools` | Lists desktop-commander's tools and what the rules do with each (`--raw` for its own list) |
+| `vrelay version` | Prints the version |
+| `vrelay update [--check\|--disable\|--enable]` | Installs the newest release if there is one (see Releases and updates); `--check` only says whether there is; `--disable` / `--enable` turn automatic updates off / on |
 | `vrelay run` | The agent itself (launchd runs it) |
 
 ## Files
@@ -56,9 +116,11 @@ and logs.
 | Where | What |
 |---|---|
 | `~/Library/Application Support/vrelay/` (`VRELAY_HOME`) | `device.json`, `rules.toml`, `status.json`, `seen_calls.jsonl`; folder 0700. The sign-in and the device key are in the login Keychain (service `dev.vitruvian.vrelay`, accounts `tokens` and `device_key`); a `token.json` or `device.key` left by an older vrelay is moved there the first time it runs. `VRELAY_SECRETS=file` keeps them as `token.json` and `device.key` (0600) instead |
-| `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated) and `vrelay.log` (the agent's own output, cut back past 10 MiB) |
+| `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated), `vrelay.log` (the agent's own output, cut back past 10 MiB), `update.log` (one line per update attempt, 256 KiB then rotated) and `update-agent.log` (what the update agent printed) |
 | `~/.local/share/vrelay/` | The installed binary, desktop-commander and `bridge.json` |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent |
+| `~/Library/LaunchAgents/com.vitruvian.vrelay.update.plist` | The update agent (`vrelay update` at login and every 6 hours) |
+| `<state folder>/auto-update-off` | Present while `vrelay update --disable` is in force |
 
 A remote call that names a path in these folders, or in
 `~/.claude-server-commander` (desktop-commander's own log), is refused,

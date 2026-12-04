@@ -1,0 +1,291 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+
+# release-please and the release for vrelay, the Mac connector
+# (apps/suites/vitruvian-relay/connector). The same shape as
+# vitruvian-speaker-release.yaml:
+# 1. Authors release PRs from conventional commits under
+#    apps/suites/vitruvian-relay/connector/.
+# 2. When the release PR merges, cuts the GitHub Release
+#    (tag: vitruvian-relay-connector-vX.Y.Z).
+# 3. On an Apple silicon Mac, builds
+#    //apps/suites/vitruvian-relay/connector/scripts:package (vrelay, its
+#    installer and desktop-commander), signs vrelay and install with the
+#    Developer ID, has Apple notarise them, and attaches
+#    vrelay-<version>-darwin-arm64.tar.gz and its .sha256 to the release.
+#    A Mac with vrelay installed reads that release and installs it by
+#    itself (`vrelay update`, every 6 hours), so a merged fix reaches Macs
+#    with nobody running an installer. Design:
+#    docs/superpowers/specs/2026-12-04-vrelay-release-and-plugins-design.md.
+#
+# The publishing job refuses to publish without the repository secrets
+# VITRUVIAN_SIGNING_CERT_P12, VITRUVIAN_SIGNING_CERT_PASSWORD,
+# VITRUVIAN_NOTARY_API_KEY_P8, VITRUVIAN_NOTARY_KEY_ID and
+# VITRUVIAN_NOTARY_ISSUER_ID (the ones every Mac app here is released with).
+# Notarising is for the binaries: a bare executable cannot carry a stapled
+# ticket, and Gatekeeper looks the ticket up by the binary's hash.
+name: vitruvian-relay-connector-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/suites/vitruvian-relay/connector/**"
+      - ".github/workflows/vitruvian-relay-connector-release.yaml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package and upload (e.g. vitruvian-relay-connector-v0.1.1). Empty runs release-please."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # Never cancel a release run; serialize them on the branch so rapid merges
+    # to main cannot race the release PR / tag creation.
+    concurrency:
+      group: vitruvian-relay-connector-release-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      release_created: ${{ steps.release.outputs['apps/suites/vitruvian-relay/connector--release_created'] }}
+      tag_name: ${{ steps.release.outputs['apps/suites/vitruvian-relay/connector--tag_name'] }}
+      version: ${{ steps.release.outputs['apps/suites/vitruvian-relay/connector--version'] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # release-please PRs must be authored by an App (not GITHUB_TOKEN) so the
+      # PR triggers the merge queue's required checks.
+      - name: Mint App token for the release PR
+        id: app-token
+        uses: ./.github/actions/mint-sync-app-token
+        with:
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+
+      # GitHub refuses a branch update while its PR is in the merge queue. A
+      # fix that lands on main while the release PR is queued then makes
+      # release-please's push fail: the PR merges with stale notes and a tag
+      # that holds the newer code. Out of the queue it can be refreshed. After
+      # release-please, `rearm` puts back a PR that release-please had nothing
+      # to push to. See tools/ci/src/release_pr_dequeue/README.md.
+      - name: Build //tools/ci:release_pr_dequeue (no Bazel on this job)
+        id: dequeue-bin
+        if: ${{ inputs.tag == '' }}
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: release_pr_dequeue
+
+      - name: Take a stale release PR out of the merge queue
+        if: ${{ inputs.tag == '' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMPONENT: vitruvian-relay-connector
+          CODE_PATH: apps/suites/vitruvian-relay/connector
+          MAIN_SHA: ${{ github.sha }}
+          DEQUEUE_BIN: ${{ steps.dequeue-bin.outputs.path }}
+        run: '"$DEQUEUE_BIN"'
+
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        if: ${{ inputs.tag == '' }}
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: apps/suites/vitruvian-relay/connector/release-please-config.json
+          manifest-file: apps/suites/vitruvian-relay/connector/.release-please-manifest.json
+          target-branch: main
+
+      # release-please pushes only when the release PR's text changes, so a PR
+      # that was dequeued for a commit that adds nothing to its notes would stay
+      # out of the queue. Put it back (a held, draft or already-armed PR is left alone).
+      - name: Put the release PR back in the merge queue
+        if: ${{ !cancelled() && steps.dequeue-bin.outcome == 'success' && (inputs.tag == '') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMPONENT: vitruvian-relay-connector
+          DEQUEUE_BIN: ${{ steps.dequeue-bin.outputs.path }}
+        run: '"$DEQUEUE_BIN" rearm'
+
+  publish-package:
+    needs: release-please
+    # Runs only from main: a hand-started run of a branch must not get the
+    # signing secrets. //tools/conformance (DISPATCHGATE) checks it.
+    if: ${{ github.ref == 'refs/heads/main' && always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    # The same Xcode as CI and developers (.xcode-version); see ci.yaml.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    concurrency:
+      group: vitruvian-relay-connector-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Select the pinned Xcode
+        uses: ./.github/actions/select-xcode
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      # The bundled ripgrep and node modules are for the Mac that builds them,
+      # and the updater refuses anything but darwin-arm64.
+      - name: Check this is an Apple silicon Mac
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+            echo "::error::vrelay releases are darwin-arm64; this runner is $(uname -s)/$(uname -m)"
+            exit 1
+          fi
+
+      # REQUIRE_SIGNING: a connector signed ad hoc would be refused by every
+      # Mac's updater, so missing signing secrets fail here rather than ship.
+      - name: Import the signing identity
+        env:
+          SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}
+          REQUIRE_SIGNING: "1"
+        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
+
+      # -c opt: the connector that ships is the optimised build. --sign signs
+      # vrelay and install with the Developer ID (hardened runtime, secure
+      # timestamp). --expect-version fails the build when the tag's version is
+      # not the one in src/version.rs: the release PR moves both.
+      - name: Build and sign the release package
+        id: package
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#vitruvian-relay-connector-v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::the tag '$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          out="$RUNNER_TEMP/vrelay-release"
+          rm -rf "$out"
+          bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- \
+            --out "$out" --sign --expect-version "$version"
+          {
+            echo "version=$version"
+            echo "out=$out"
+            echo "tarball=$out/vrelay-$version-darwin-arm64.tar.gz"
+          } >> "$GITHUB_OUTPUT"
+
+      # Apple notarises the two signed binaries (the only Mach-O files that are
+      # ours; node_modules holds upstream's). A bare binary cannot be stapled:
+      # Gatekeeper finds the ticket by the binary's hash. notarytool exits 0
+      # even when Apple says Invalid, so the status is read, and Apple's log is
+      # printed when it is not Accepted.
+      - name: Notarise vrelay and install
+        env:
+          NOTARY_API_KEY_P8: ${{ secrets.VITRUVIAN_NOTARY_API_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}
+          VERSION: ${{ steps.package.outputs.version }}
+          TARBALL: ${{ steps.package.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          for v in NOTARY_API_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            if [ -z "${!v}" ]; then
+              echo "::error::$v is empty: a release is not published without notarisation"
+              exit 1
+            fi
+          done
+          work="$RUNNER_TEMP/vrelay-notarise"
+          rm -rf "$work"
+          mkdir -p "$work/unpacked" "$work/submit"
+          trap 'rm -f "$work/AuthKey.p8"' EXIT
+          tar -xzf "$TARBALL" -C "$work/unpacked"
+          folder="$work/unpacked/vrelay-$VERSION"
+          for f in vrelay install; do
+            codesign --verify --strict "$folder/$f"
+            cp "$folder/$f" "$work/submit/$f"
+          done
+          ditto -c -k "$work/submit" "$work/vrelay-binaries.zip"
+          key="$work/AuthKey.p8"
+          if printf '%s' "$NOTARY_API_KEY_P8" | grep -q -- '-----BEGIN'; then
+            printf '%s\n' "$NOTARY_API_KEY_P8" > "$key"
+          else
+            printf '%s' "$NOTARY_API_KEY_P8" | tr -d ' \r\n' | base64 --decode > "$key"
+          fi
+          grep -q -- '-----BEGIN' "$key" || { echo "::error::NOTARY_API_KEY_P8 is neither a PEM key nor base64 of one"; exit 1; }
+          result="$work/result.json"
+          xcrun notarytool submit "$work/vrelay-binaries.zip" \
+            --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --output-format json > "$result"
+          cat "$result"
+          status="$(plutil -extract status raw -o - "$result")"
+          id="$(plutil -extract id raw -o - "$result")"
+          if [ "$status" != "Accepted" ]; then
+            xcrun notarytool log "$id" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+            echo "::error::Apple did not accept the binaries (status: $status, submission $id)"
+            exit 1
+          fi
+          # What ships is what was signed, and the binary reports its version.
+          codesign -dvv "$folder/vrelay" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier='
+          [ "$("$folder/vrelay" version)" = "vrelay $VERSION" ]
+
+      # `publish` (a Bazel target, as the other Mac apps' are) attaches both
+      # files to the release, after checking the tag is this build's and the
+      # checksum still matches the tarball, then asks GitHub what the release
+      # holds and fails unless both are there at the size uploaded.
+      - name: Attach the tarball and its checksum to the release
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OUT: ${{ steps.package.outputs.out }}
+        run: |
+          bazel run //apps/suites/vitruvian-relay/connector/scripts:publish -- \
+            --tag "$TAG" --dir "$OUT"
+
+      # The job's last word, and not the publisher's: ask GitHub what the release
+      # holds (Vitruvian Speaker 1.12.0 and 1.13.0 were published with no files
+      # and a green job). Both files must be there and not empty, or the job
+      # fails naming them: a Mac's updater treats a release without them as
+      # "not published yet" and would wait for it forever.
+      - name: Check the release has every file
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="vrelay-$VERSION-darwin-arm64.tar.gz"
+          listing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | "\(.name)\t\(.size)"')"
+          printf '%s\n' "$listing"
+          missing=0
+          for want in "$name" "$name.sha256"; do
+            size="$(printf '%s\n' "$listing" | awk -F '\t' -v n="$want" '$1 == n { print $2 }')"
+            if [ -z "$size" ] || [ "$size" -le 0 ]; then
+              echo "::error::the release $TAG has no (or an empty) $want"
+              missing=1
+            fi
+          done
+          exit "$missing"

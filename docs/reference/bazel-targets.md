@@ -226,7 +226,11 @@ after changing its `build.sh` source lists: `bazel run //apps/desktop/vitruvian-
 Vitruvian Desktop Relay's Mac agent: `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`
 (signs `vrelay` and installs it as a LaunchAgent; `-- --unsigned`, `-- --node <path>`) and
 `:uninstall` (keeps the sign-in, key, rules and logs); `//apps/suites/vitruvian-relay/connector:vrelay`
-runs it from the tree. See [the connector's README](../../apps/suites/vitruvian-relay/connector/README.md).
+runs it from the tree. The release (run by `.github/workflows/vitruvian-relay-connector-release.yaml`):
+`bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir>` (`--sign` with a
+Developer ID in the keychain) writes `vrelay-<version>-darwin-arm64.tar.gz` and its `.sha256`, and
+`:publish -- --tag <tag> --dir <dir>` attaches them to the release. See
+[the connector's README](../../apps/suites/vitruvian-relay/connector/README.md).
 
 ## CI helper scripts (context, not targets)
 

@@ -2905,7 +2905,7 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test; else exit $rc; fi; }
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test //apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy //apps/suites/vitruvian-relay/connector/scripts:package_tarball_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/suites/vitruvian-relay/connector/dc:desktop_commander_builds //apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy //apps/suites/vitruvian-relay/connector/scripts:package_layout_test //apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy //apps/suites/vitruvian-relay/connector/scripts:package_tarball_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
