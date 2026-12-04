@@ -1135,13 +1135,13 @@ fn redact_secret_header(arg: &str) -> Option<(usize, String)> {
 const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
 
 /// Where a stateless App installation token's body (`<app id>_<JWT>`,
-/// starting at `body`) ends, or None if it is not that shape: 1-20 digits,
+/// starting at `body`) ends, or None if it is not that shape: 1+ digits,
 /// `_`, then three non-empty parts joined by `.`. Nothing is assumed about
 /// what the JWT header says.
 fn stateless_token_end(bytes: &[u8], body: usize) -> Option<usize> {
     let rest = &bytes[body..];
     let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if !(1..=20).contains(&digits) || rest.get(digits) != Some(&b'_') {
+    if digits == 0 || rest.get(digits) != Some(&b'_') {
         return None;
     }
     let jwt = body + digits + 1;
@@ -3075,6 +3075,14 @@ mod tests {
             ),
             (
                 format!("t={}", stateless(60, "Q")),
+                "t=<redacted>".to_string(),
+            ),
+            // An app id longer than any GitHub issues.
+            (
+                format!(
+                    "t={}",
+                    stateless(9, "").replacen("1234567", &"9".repeat(25), 1)
+                ),
                 "t=<redacted>".to_string(),
             ),
             // A header that is not the usual `eyJ…` JSON start.
