@@ -208,9 +208,7 @@ private final class StandInBeeper: URLProtocol {
         guard limit >= 1, limit <= 20 else { return (400, #"{"message":"limit must be 1 to 20"}"#) }
         let after = query["dateAfter"].flatMap { ISO8601DateFormatter.fractional.date(from: $0) } ?? .distantPast
         let dated: [(Date, String)] = items.compactMap { item in
-            guard let json = try? JSONSerialization.jsonObject(with: Data(item.utf8)) as? [String: Any],
-                  let stamp = (json["timestamp"] as? String).flatMap({ ISO8601DateFormatter.fractional.date(from: $0) }),
-                  stamp > after else { return nil }
+            guard let stamp = timestamp(of: item), stamp > after else { return nil }
             return (stamp, item)
         }
         let ordered = dated.sorted { newestFirst ? $0.0 > $1.0 : $0.0 < $1.0 }.map(\.1)
@@ -230,7 +228,20 @@ private final class StandInBeeper: URLProtocol {
         return (200, body)
     }
 
+    /// When `item` was sent, read from its JSON once and remembered: every
+    /// page of a long listing looks at every message, and parsing them all
+    /// again for each of 50 pages made the flood tests take seconds.
+    private static func timestamp(of item: String) -> Date? {
+        if let known = lock.withLock({ timestamps[item] }) { return known }
+        let stamp = (try? JSONSerialization.jsonObject(with: Data(item.utf8)) as? [String: Any])
+            .flatMap { $0["timestamp"] as? String }
+            .flatMap { ISO8601DateFormatter.fractional.date(from: $0) }
+        lock.withLock { timestamps[item] = .some(stamp) }
+        return stamp
+    }
+
     private static let lock = NSLock()
+    nonisolated(unsafe) private static var timestamps: [String: Date?] = [:]
     nonisolated(unsafe) private static var scenarios: [String: Scenario] = [:]
     /// Requests no scenario owned, or that broke a rule: any is a failure.
     nonisolated(unsafe) private static var strays: [Request] = []
@@ -382,8 +393,12 @@ private struct Rig {
 
     /// A monitor on an engine in a scratch folder, speaking (silently) on
     /// "this Mac", reading Beeper through the stand-in with `token`.
+    /// `plainHistory` writes the history file without the atomic swap and
+    /// sync: for the flood tests, which speak hundreds of messages and check
+    /// none of the history. An atomic, synced write each was most of their
+    /// time. BroadcastHistoryTests cover the atomic write.
     init(monitorConfig: ChatMonitorConfig, beeperToken: String?, slackToken: String? = nil,
-         beeper: StandInBeeper.Scenario) throws {
+         beeper: StandInBeeper.Scenario, plainHistory: Bool = false) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("vitruvian-speaker-beeper-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let profile = VitruvianSpeakerProfile.extension(
@@ -394,7 +409,11 @@ private struct Rig {
         }
         // Never the real Beeper: the address the monitor is given is not its port.
         try #require(standInBase.port != 23373 && ChatAppClient.isLoopback(standInBase))
-        engine = VitruvianSpeakerEngine(profile: profile, session: StandInSlack.session, local: local)
+        engine = VitruvianSpeakerEngine(
+            profile: profile, session: StandInSlack.session, local: local,
+            history: plainHistory
+                ? BroadcastHistory(fileURL: profile.historyURL, write: BroadcastHistory.plainWrite)
+                : BroadcastHistory(fileURL: profile.historyURL))
         var config = SpeakerConfig(enabled: true, quietHoursEnabled: false, chatMonitor: monitorConfig)
         config.speakHome = false
         config.speakLocal = true
@@ -906,7 +925,8 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
             answers.append(.messages(all))
         }
         let scenario = StandInBeeper.Scenario(searches: answers)
-        var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario)
+        var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario,
+                          plainHistory: true)
         defer { rig.finish() }
         await rig.startMonitor()
         for poll in 1...6 { await rig.poll(at: Double(poll * 400)) }
@@ -957,7 +977,8 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
             message("m\($0)", chat: "wa-dm", account: "local-whatsapp_ba_FAKE", from: "Alice", at: 10 + Double($0) / 10, text: "m\($0)")
         }
         let scenario = StandInBeeper.Scenario(searches: [.messages(many)])
-        var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario)
+        var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario,
+                          plainHistory: true)
         defer { rig.finish() }
         await rig.startMonitor()
         await rig.poll(at: 60)
@@ -989,7 +1010,8 @@ private func fakeToken() -> String { "fake-beeper-test-token-\(UUID().uuidString
         let dm = message("dm", chat: "wa-dm", account: "local-whatsapp_ba_FAKE", from: "Alice", at: 515, text: "the new one")
         answers.append(.messages(all + [dm]))
         let scenario = StandInBeeper.Scenario(searches: answers)
-        var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario)
+        var rig = try Rig(monitorConfig: ChatMonitorConfig(beeperEnabled: true), beeperToken: fakeToken(), beeper: scenario,
+                          plainHistory: true)
         defer { rig.finish() }
         await rig.startMonitor()
         await rig.poll(at: 400)

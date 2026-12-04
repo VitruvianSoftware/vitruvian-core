@@ -901,12 +901,16 @@ public enum VitruvianSpeakerCommandLine {
     /// `DetachedAnnouncement.spawnDetached`), and a home speaker plays a
     /// broadcast itself once Google accepted it, with the menu bar app
     /// putting the volume and media back.
+    ///
+    /// `schedule` starts the limit's timer: after `seconds` on a global
+    /// queue, unless a test holds the timer and fires it itself.
     static func boundedRun(
         within seconds: TimeInterval, late: (@Sendable () -> Void)? = nil,
+        schedule: (TimeInterval, DispatchWorkItem) -> Void = { DispatchQueue.global().asyncAfter(deadline: .now() + $0, execute: $1) },
         _ work: @escaping @Sendable () async -> CLIOutput
     ) async -> CLIOutput {
         let timer = DispatchWorkItem { late?() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: timer)
+        schedule(seconds, timer)
         let output = await work()
         timer.cancel()
         return output

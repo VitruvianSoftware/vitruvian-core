@@ -84,8 +84,17 @@ public final class VitruvianSpeakerEngine {
         session: URLSession = .shared,
         local: LocalSpeaking = LocalSpeaker.shared
     ) {
+        self.init(profile: profile, session: session, local: local, history: BroadcastHistory(fileURL: profile.historyURL))
+    }
+
+    /// The same, adding to `history` instead of the profile's own: a test's.
+    convenience init(
+        profile: VitruvianSpeakerProfile,
+        session: URLSession,
+        local: LocalSpeaking,
+        history: BroadcastHistory
+    ) {
         let secrets = SecretStore(fileURL: profile.secretsURL)
-        let history = BroadcastHistory(fileURL: profile.historyURL)
         let snoozeQueue = SnoozeQueue(fileURL: profile.snoozeQueueURL)
         let auth = GoogleAuth(store: secrets, session: session, shippedClient: { profile.shippedClient })
         let home = GoogleHomeClient(auth: auth, session: session, messages: profile)

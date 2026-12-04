@@ -977,7 +977,15 @@ public struct SupervisorLauncher: AIVoiceLaunching {
     /// Starts `program`, detached, and reaps it when it exits, then calls
     /// `onExit`.
     @discardableResult
-    static func spawn(program: String, arguments: [String], onExit: @escaping @Sendable () -> Void = {}) throws -> pid_t {
+    ///
+    /// `reapChild` reaps one child, waiting or not; a test gives one that
+    /// never finds the child without waiting, which macOS sometimes does
+    /// just after reporting the exit.
+    static func spawn(
+        program: String, arguments: [String],
+        reapChild: @escaping @Sendable (_ child: pid_t, _ wait: Bool) -> pid_t = SupervisorLauncher.reapChild,
+        onExit: @escaping @Sendable () -> Void = {}
+    ) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -998,19 +1006,37 @@ public struct SupervisorLauncher: AIVoiceLaunching {
         }
         let child = pid
         let source = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: .global(qos: .utility))
-        let reap: @Sendable () -> Void = {
-            var status: Int32 = 0
-            guard waitpid(child, &status, WNOHANG) == child else { return }
-            let source = watches.lock.withLock { watches.sources.removeValue(forKey: child) }
-            source?.cancel()
+        // `wait` false checks without waiting. The exit event waits: macOS
+        // can report the exit a moment before the child can be reaped, and a
+        // check then finds nothing, with no second event to try again. Once
+        // in a few hundred exits under load the supervisor was never reaped
+        // and its exit never seen. The child has exited by then, so the wait
+        // is short.
+        let reap: @Sendable (_ wait: Bool) -> Void = { wait in
+            guard reapChild(child, wait) == child else { return }
+            // Only this child's own source: once reaped, its id can be
+            // given to a new child at once, with a source of its own.
+            watches.lock.withLock {
+                if watches.sources[child] === source { watches.sources.removeValue(forKey: child) }
+            }
+            source.cancel()
             onExit()
         }
-        source.setEventHandler(handler: reap)
+        source.setEventHandler { reap(true) }
         watches.lock.withLock { watches.sources[child] = source }
         source.resume()
         // It may have ended before the source was watching; waitpid reaps
         // it once, so only one of these goes on to `onExit`.
-        reap()
+        reap(false)
         return child
+    }
+
+    /// Reaps `child` once: `waitpid`, retried when a signal interrupts it.
+    /// Returns `child` when it was reaped now.
+    static func reapChild(_ child: pid_t, wait: Bool) -> pid_t {
+        var status: Int32 = 0
+        var reaped = waitpid(child, &status, wait ? 0 : WNOHANG)
+        while reaped == -1 && errno == EINTR { reaped = waitpid(child, &status, wait ? 0 : WNOHANG) }
+        return reaped
     }
 }

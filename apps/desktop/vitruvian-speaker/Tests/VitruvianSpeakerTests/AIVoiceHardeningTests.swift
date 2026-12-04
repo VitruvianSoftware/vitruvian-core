@@ -787,6 +787,44 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(kill(pid, 0) == -1 && errno == ESRCH, "reaped: no zombie is left")
     }
 
+    /// macOS can report a child's exit a moment before it can be reaped, so
+    /// a look without waiting finds nothing then. Here a look without
+    /// waiting never finds it: the exit is still seen, because the exit
+    /// event waits for the child. Checking without waiting there missed a
+    /// few exits in every few thousand under load.
+    @Test func anExitReportedBeforeTheChildCanBeReapedIsStillSeen() async throws {
+        let exited = EventLog()
+        let looks = EventLog()
+        let pid = try SupervisorLauncher.spawn(
+            program: "/usr/bin/true", arguments: [],
+            reapChild: { child, wait in
+                looks.add(wait ? "wait" : "look")
+                return wait ? SupervisorLauncher.reapChild(child, wait: true) : 0
+            }
+        ) { exited.add("exit") }
+        await until { exited.has("exit") }
+        #expect(exited.events == ["exit"])
+        #expect(looks.events.first == "look", "it looks once at the start, in case the child already ended")
+        #expect(looks.events.contains("wait"), "and the exit event waits for the child")
+        #expect(kill(pid, 0) == -1 && errno == ESRCH, "reaped: no zombie is left")
+    }
+
+    /// Many supervisors ending at once are each reaped and each seen to end.
+    /// Checking without waiting when the exit was reported missed a few in
+    /// every few thousand under load: the exit can be reported a moment
+    /// before the child can be reaped.
+    @Test func manySupervisorsEndingAtOnceAreAllSeen() async throws {
+        let count = 300
+        let exited = EventLog()
+        for _ in 0..<count {
+            try SupervisorLauncher.spawn(program: "/usr/bin/true", arguments: []) { exited.add("exit") }
+        }
+        // Each exit is reported only after its child was reaped. (No check by
+        // process id here: with 300 just ended, one may already be reused.)
+        await until { exited.events.count == count }
+        #expect(exited.events.count == count)
+    }
+
     @Test func twoLooksAtTheLockAtOnceDoNotSeeAHolder() throws {
         let root = try scratch()
         let url = root.appendingPathComponent("supervisor.lock")

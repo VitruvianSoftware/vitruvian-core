@@ -1468,15 +1468,17 @@ private let extensionLog = "/Users/me/Library/Application Support/com.vitruvians
 @Suite struct HookTimeLimitTests {
     @Test func workStillRunningAtTheSoftLimitIsWaitedFor() async {
         // A broadcast still being sent at 7 s used to be left behind, and the
-        // process exited under it.
-        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2) {
-            try? await Task.sleep(for: .seconds(3))
+        // process exited under it. The limit passes while the work runs: the
+        // test fires the limit's timer from inside the work.
+        let timer = HeldTimer()
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2, schedule: timer.schedule) {
+            timer.fire()
             return CLIOutput(stdout: ["sent"])
         }
         #expect(output == CLIOutput(stdout: ["sent"]))
     }
 
-    @Test func aDetachedAnnouncementRunsInASessionOfItsOwn() throws {
+    @Test func aDetachedAnnouncementRunsInASessionOfItsOwn() async throws {
         // What makes Mac, phone and reworded announcements outlive the hook:
         // the child leads its own session and process group, with no
         // terminal, so the hook's exit (or the agent killing it) does not
@@ -1486,9 +1488,9 @@ private let extensionLog = "/Users/me/Library/Application Support/com.vitruvians
         let script = "echo \"$$ $(ps -o pgid= -p $$)\" > '\(out.path)'"
         #expect(DetachedAnnouncement.spawnDetached("/bin/sh", ["/bin/sh", "-c", script]))
         var text = ""
-        for _ in 0..<50 where text.isEmpty {
-            Thread.sleep(forTimeInterval: 0.1)
+        await until {
             text = (try? String(contentsOf: out, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !text.isEmpty
         }
         let ids = text.split(separator: " ").compactMap { Int32($0) }
         #expect(ids.count == 2, "\(text)")

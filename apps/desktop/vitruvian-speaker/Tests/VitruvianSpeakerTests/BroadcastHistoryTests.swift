@@ -186,6 +186,17 @@ private func item(_ text: String, source: String = "Test", at time: Date = Date(
         #expect(Set(saved.map(\.id)) == Set((cliItems + appItems).map(\.id)))
     }
 
+    /// A history written plainly (a test's) keeps the same list in the same
+    /// file, newest first and capped, only without the atomic write.
+    @Test func aPlainWriteKeepsTheSameList() throws {
+        let url = try scratchDir().appendingPathComponent("h.json")
+        let plain = BroadcastHistory(fileURL: url, write: BroadcastHistory.plainWrite)
+        for n in 0..<(BroadcastHistory.limit + 5) { try plain.append(item("n\(n)")) }
+        let expected = (5..<(BroadcastHistory.limit + 5)).reversed().map { "n\($0)" }
+        #expect(plain.load().map(\.text) == expected)
+        #expect(BroadcastHistory(fileURL: url).load().map(\.text) == expected, "the same file, read as any history reads it")
+    }
+
     /// Held from another descriptor, the lock makes an append wait; let go,
     /// the append lands on top of what the holder wrote.
     @Test func anAppendWaitsForTheHolder() async throws {
