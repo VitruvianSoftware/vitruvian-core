@@ -21,6 +21,11 @@
 //! `bazel run //apps/suites/vitruvian-relay/connector/scripts:install [-- --unsigned] [-- --node /path/to/node]`
 //! and `bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall`.
 //! One source for both: the `uninstall` target sets `VRELAY_SCRIPT`.
+//!
+//! The same `install` binary is in every release tarball, where it needs no
+//! Bazel: `install --from vrelay-<version>` installs that release (its
+//! binaries are already signed; see `vrelay_install::verify_prebuilt`) and
+//! `install --uninstall` removes vrelay.
 
 use std::path::PathBuf;
 
@@ -33,7 +38,9 @@ const SCRIPT: &str = match option_env!("VRELAY_SCRIPT") {
     None => "install",
 };
 const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:install \
-                     [-- [--unsigned] [--node /absolute/path/to/node]]";
+                     [-- [--unsigned] [--node /absolute/path/to/node]]\n       \
+                     install --from <unpacked release folder> [--node /absolute/path/to/node]\n       \
+                     install --uninstall";
 
 /// The person running it, never root: a LaunchAgent is per user.
 fn uid() -> Result<u32> {
@@ -51,26 +58,40 @@ fn uid() -> Result<u32> {
 fn run_install(args: &[String]) -> Result<()> {
     let mut unsigned = false;
     let mut node = None;
+    let mut from = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--unsigned" => unsigned = true,
             "--node" => node = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
+            "--from" => from = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
+            "--uninstall" if args.len() == 1 => return run_uninstall(&[]),
             _ => return Err(USAGE.into()),
         }
     }
+    if from.is_some() && unsigned {
+        return Err(format!(
+            "--from and --unsigned cannot go together: a release is installed only with the \
+             Developer ID signature it was built with.\n{USAGE}"
+        ));
+    }
     let uid = uid()?;
     let home = dc_home(std::env::var_os("HOME"))?;
-    let mut runfiles = Vec::new();
-    if let Some(d) = std::env::var_os("RUNFILES_DIR") {
-        runfiles.push(PathBuf::from(d));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        let mut d = exe.into_os_string();
-        d.push(".runfiles");
-        runfiles.push(PathBuf::from(d));
-    }
-    let inputs = Inputs::from_runfiles(&runfiles)?;
+    let inputs = match &from {
+        Some(dir) => Inputs::from_release_dir(dir)?,
+        None => {
+            let mut runfiles = Vec::new();
+            if let Some(d) = std::env::var_os("RUNFILES_DIR") {
+                runfiles.push(PathBuf::from(d));
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                let mut d = exe.into_os_string();
+                d.push(".runfiles");
+                runfiles.push(PathBuf::from(d));
+            }
+            Inputs::from_runfiles(&runfiles)?
+        }
+    };
     // Under `bazel run`, the checkout: a node from in there would not last.
     let workspace = std::env::var_os("BUILD_WORKSPACE_DIRECTORY").map(PathBuf::from);
     let path = std::env::var("PATH").ok();
@@ -83,6 +104,9 @@ fn run_install(args: &[String]) -> Result<()> {
             tools: Tools::system(),
             node,
             unsigned,
+            from_release: from.is_some(),
+            // `vrelay update` runs this, from its own LaunchAgent.
+            updating: std::env::var_os(vrelay_install::UPDATING_ENV).is_some_and(|v| v == "1"),
             workspace,
             timing: Timing::default(),
         },

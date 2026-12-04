@@ -1,0 +1,199 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! `bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir>`:
+//! lays out the release tarball and its checksum.
+//!
+//! ```text
+//! vrelay-<v>-darwin-arm64.tar.gz       one folder, vrelay-<v>/:
+//!   vrelay                               the connector
+//!   install                              the installer (`install --from .`)
+//!   com.vitruvian.vrelay.plist           the agent's plist template
+//!   com.vitruvian.vrelay.update.plist    the update agent's template
+//!   node_modules/                        desktop-commander and what it imports
+//!   plugin/                              only if connector/plugin/ exists
+//! vrelay-<v>-darwin-arm64.tar.gz.sha256  `<sha256>  <tarball name>`
+//! ```
+//!
+//! With `--sign` the two binaries are signed with the Developer ID identity in
+//! the keychain (hardened runtime, secure timestamp), as the installer signs
+//! a local build. Without it nothing is signed, which is what the tests use.
+//! The workflow signs, then notarizes the signed binaries; notarizing is not
+//! done here because it needs the Apple credentials.
+//!
+//! To add the agent plugins, put the folder at `connector/plugin/`: it goes
+//! into the tarball as it is, with no change here (the BUILD file's
+//! `plugin_files` filegroup picks up everything under it).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use vitruvian_relay_connector::update::{checksum_name, folder_name, sha256_file, tarball_name};
+use vitruvian_relay_connector::version::Version;
+use vitruvian_relay_connector::Result;
+
+use crate::{layout, Tools};
+
+/// The inputs, relative to the runfiles folder (`install` and `plugin` are
+/// beside the ones in the crate root).
+pub const RUNFILES_INSTALL: &str = "_main/apps/suites/vitruvian-relay/connector/scripts/install";
+pub const RUNFILES_PLUGIN: &str = "_main/apps/suites/vitruvian-relay/connector/plugin";
+/// The identifier the release's `install` is signed with.
+pub const INSTALL_IDENTIFIER: &str = "dev.vitruvian.vrelay-install";
+
+/// What goes in the tarball.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageInputs {
+    pub vrelay: PathBuf,
+    pub install: PathBuf,
+    pub plist: PathBuf,
+    pub update_plist: PathBuf,
+    pub node_modules: PathBuf,
+    /// `connector/plugin/`, when it exists.
+    pub plugin: Option<PathBuf>,
+}
+
+impl PackageInputs {
+    pub fn from_runfiles(dirs: &[PathBuf]) -> Result<PackageInputs> {
+        dirs.iter()
+            .find_map(|d| {
+                let i = PackageInputs {
+                    vrelay: d.join(crate::RUNFILES_VRELAY),
+                    install: d.join(RUNFILES_INSTALL),
+                    plist: d.join(crate::RUNFILES_PLIST),
+                    update_plist: d.join(crate::RUNFILES_UPDATE_PLIST),
+                    node_modules: d.join(crate::RUNFILES_NODE_MODULES),
+                    plugin: Some(d.join(RUNFILES_PLUGIN)).filter(|p| p.is_dir()),
+                };
+                (i.vrelay.is_file()
+                    && i.install.is_file()
+                    && i.plist.is_file()
+                    && i.update_plist.is_file()
+                    && i.node_modules.join(layout::DC_PACKAGE).is_dir())
+                .then_some(i)
+            })
+            .ok_or_else(|| {
+                let looked: Vec<_> = dirs.iter().map(|d| d.display().to_string()).collect();
+                format!(
+                    "cannot find vrelay, install, the plists and desktop-commander in the \
+                     runfiles (looked in {}). Run it with: \
+                     bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir>",
+                    looked.join(", ")
+                )
+            })
+    }
+}
+
+/// Lays the release folder out inside `stage` and returns it
+/// (`stage/vrelay-<version>`). `stage` is made if it is not there; the
+/// folder must not be.
+pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = stage.join(folder_name(version));
+    if std::fs::symlink_metadata(&folder).is_ok() {
+        return Err(format!("{} already exists", folder.display()));
+    }
+    std::fs::create_dir_all(&folder).map_err(|e| format!("create {}: {e}", folder.display()))?;
+    let put = |from: &Path, name: &str, mode: u32| -> Result<()> {
+        let to = folder.join(name);
+        std::fs::copy(from, &to).map_err(|e| format!("copy {}: {e}", from.display()))?;
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("chmod {}: {e}", to.display()))
+    };
+    put(&i.vrelay, "vrelay", 0o755)?;
+    put(&i.install, "install", 0o755)?;
+    put(&i.plist, "com.vitruvian.vrelay.plist", 0o644)?;
+    put(&i.update_plist, "com.vitruvian.vrelay.update.plist", 0o644)?;
+    // Bazel's runfiles hold absolute links into its output tree: copying
+    // follows them, so the tarball stands alone.
+    let nm = folder.join("node_modules");
+    layout::copy_tree(&i.node_modules, &nm)?;
+    // The search the install checks for on this Mac must be in the package.
+    let platform = layout::rg_platform()
+        .ok_or("@vscode/ripgrep has no rg for this platform, so search would not work")?;
+    layout::find_rg(&nm, &platform)
+        .map_err(|e| format!("the package would not be able to search: {e}"))?;
+    if let Some(plugin) = &i.plugin {
+        layout::copy_tree(plugin, &folder.join("plugin"))?;
+    }
+    Ok(folder)
+}
+
+/// Signs `vrelay` and `install` in `folder` with the keychain's Developer ID
+/// identity, the way the installer signs a local build.
+pub fn sign_folder(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> Result<String> {
+    let id = crate::find_identity(tools)?;
+    crate::sign(
+        tools,
+        &id,
+        &folder.join("vrelay"),
+        crate::IDENTIFIER,
+        backoff,
+    )?;
+    crate::sign(
+        tools,
+        &id,
+        &folder.join("install"),
+        INSTALL_IDENTIFIER,
+        backoff,
+    )?;
+    Ok(id.name)
+}
+
+/// The tarball and its checksum, written to `out`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packaged {
+    pub tarball: PathBuf,
+    pub checksum: PathBuf,
+}
+
+/// `tar`s the release folder (the one `assemble` returned) into
+/// `out/vrelay-<v>-darwin-arm64.tar.gz` and writes the `.sha256` beside it, in
+/// the form `shasum -a 256` prints.
+pub fn pack(folder: &Path, version: &Version, out: &Path, tar: &Path) -> Result<Packaged> {
+    std::fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
+    let tarball = out.join(tarball_name(version));
+    let checksum = out.join(checksum_name(version));
+    let parent = folder.parent().ok_or("the release folder has no parent")?;
+    let name = folder
+        .file_name()
+        .ok_or("the release folder has no name")?
+        .to_owned();
+    let made = Command::new(tar)
+        .arg("-czf")
+        .arg(&tarball)
+        .arg("-C")
+        .arg(parent)
+        .arg(&name)
+        // macOS's tar would otherwise add ._ files for extended attributes.
+        .env("COPYFILE_DISABLE", "1")
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", tar.display()))?;
+    if !made.status.success() {
+        return Err(format!(
+            "tar failed: {}",
+            String::from_utf8_lossy(&made.stderr).trim()
+        ));
+    }
+    let sum = sha256_file(&tarball)?;
+    std::fs::write(&checksum, format!("{sum}  {}\n", tarball_name(version)))
+        .map_err(|e| format!("write {}: {e}", checksum.display()))?;
+    Ok(Packaged { tarball, checksum })
+}

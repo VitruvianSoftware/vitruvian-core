@@ -35,14 +35,25 @@
 //! - `~/Library/LaunchAgents/com.vitruvian.vrelay.plist`, from the template
 //!   beside this crate. Its `PATH` starts with `node`'s folder, because
 //!   launchd starts agents with a `PATH` that has no Homebrew or mise.
+//! - `~/Library/LaunchAgents/com.vitruvian.vrelay.update.plist`, a second
+//!   agent that runs `vrelay update` at load and every 6 hours
+//!   ([`UPDATE_LABEL`]). Uninstall removes it too.
 //! - `~/Library/Logs/vrelay/` (mode 0700), made before the agent is loaded:
 //!   launchd does not make it, and the agent would never start.
+//!
+//! `--from <dir>` installs from an unpacked release (`vrelay-<v>/`) instead of
+//! the Bazel runfiles. Binaries there must already carry a valid Developer ID
+//! signature: they are checked, never re-signed, and an unsigned one is
+//! refused ([`verify_prebuilt`]). If loading the new copy fails, the old one is
+//! put back and started again ([`finish`]).
 //!
 //! Every command it runs (`launchctl`, `codesign`, `security`, `plutil`,
 //! `node`) comes in through [`Tools`] and [`Install::node`], so the tests run
 //! the whole install against fakes in a temporary home.
 
 pub mod layout;
+pub mod package;
+pub mod publish;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -57,6 +68,10 @@ use vitruvian_relay_connector::state::write_private;
 use vitruvian_relay_connector::Result;
 
 pub const LABEL: &str = "com.vitruvian.vrelay";
+/// Set to `1` by `vrelay update` for the installer it runs.
+pub const UPDATING_ENV: &str = vitruvian_relay_connector::update::ENV_UPDATING;
+/// The agent that runs `vrelay update` (at load, then every 6 hours).
+pub const UPDATE_LABEL: &str = "com.vitruvian.vrelay.update";
 /// The code-signing identifier.
 pub const IDENTIFIER: &str = "dev.vitruvian.vrelay";
 /// Where the binary, the package and `bridge.json` go, relative to `HOME`.
@@ -71,6 +86,8 @@ pub const RUNFILES_NODE_MODULES: &str =
     "_main/apps/suites/vitruvian-relay/connector/dc/node_modules";
 pub const RUNFILES_PLIST: &str =
     "_main/apps/suites/vitruvian-relay/connector/scripts/com.vitruvian.vrelay.plist";
+pub const RUNFILES_UPDATE_PLIST: &str =
+    "_main/apps/suites/vitruvian-relay/connector/scripts/com.vitruvian.vrelay.update.plist";
 
 /// Where an install puts things, for one home folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +100,9 @@ pub struct Paths {
     pub log_dir: PathBuf,
     pub log: PathBuf,
     pub plist: PathBuf,
+    /// The update agent's plist and its output.
+    pub update_plist: PathBuf,
+    pub update_log: PathBuf,
 }
 
 impl Paths {
@@ -96,6 +116,10 @@ impl Paths {
             bridge_json: home.join(vitruvian_relay_connector::bridge::BRIDGE_JSON),
             log: log_dir.join("vrelay.log"),
             plist: home.join(PLIST_REL_DIR).join(format!("{LABEL}.plist")),
+            update_plist: home
+                .join(PLIST_REL_DIR)
+                .join(format!("{UPDATE_LABEL}.plist")),
+            update_log: log_dir.join("update-agent.log"),
             node_modules,
             share,
             log_dir,
@@ -232,6 +256,7 @@ pub struct Inputs {
     pub vrelay: PathBuf,
     pub node_modules: PathBuf,
     pub plist_template: PathBuf,
+    pub update_plist_template: PathBuf,
 }
 
 impl Inputs {
@@ -241,11 +266,13 @@ impl Inputs {
                 vrelay: d.join(RUNFILES_VRELAY),
                 node_modules: d.join(RUNFILES_NODE_MODULES),
                 plist_template: d.join(RUNFILES_PLIST),
+                update_plist_template: d.join(RUNFILES_UPDATE_PLIST),
             })
             .find(|i| {
                 i.vrelay.is_file()
                     && i.node_modules.join(layout::DC_PACKAGE).is_dir()
                     && i.plist_template.is_file()
+                    && i.update_plist_template.is_file()
             })
             .ok_or_else(|| {
                 let looked: Vec<_> = dirs.iter().map(|d| d.display().to_string()).collect();
@@ -260,6 +287,41 @@ impl Inputs {
                     }
                 )
             })
+    }
+}
+
+impl Inputs {
+    /// An unpacked release folder (`vrelay-<v>/`): what `package` lays out.
+    pub fn from_release_dir(dir: &Path) -> Result<Inputs> {
+        let i = Inputs {
+            vrelay: dir.join("vrelay"),
+            node_modules: dir.join("node_modules"),
+            plist_template: dir.join("com.vitruvian.vrelay.plist"),
+            update_plist_template: dir.join("com.vitruvian.vrelay.update.plist"),
+        };
+        for (what, path, is_dir) in [
+            ("vrelay", &i.vrelay, false),
+            ("node_modules", &i.node_modules, true),
+            ("com.vitruvian.vrelay.plist", &i.plist_template, false),
+            (
+                "com.vitruvian.vrelay.update.plist",
+                &i.update_plist_template,
+                false,
+            ),
+        ] {
+            let ok = std::fs::symlink_metadata(path).is_ok_and(|m| {
+                let t = m.file_type();
+                !t.is_symlink() && if is_dir { t.is_dir() } else { t.is_file() }
+            });
+            if !ok {
+                return Err(format!(
+                    "{} has no {what} (or it is a link): --from takes an unpacked release \
+                     folder, such as vrelay-<version>/",
+                    dir.display()
+                ));
+            }
+        }
+        Ok(i)
     }
 }
 
@@ -426,6 +488,13 @@ pub struct Install {
     pub node: PathBuf,
     /// `--unsigned`: install without signing, with a warning.
     pub unsigned: bool,
+    /// `--from <dir>`: the binaries are a release's, already signed with a
+    /// Developer ID. They are checked and never re-signed; an unsigned one is
+    /// refused.
+    pub from_release: bool,
+    /// Run by `vrelay update` (`VRELAY_UPDATING`), whose own agent must not be
+    /// stopped: it is this process's parent.
+    pub updating: bool,
     /// The repo checkout (`BUILD_WORKSPACE_DIRECTORY`): no `node` from in it.
     pub workspace: Option<PathBuf>,
     pub timing: Timing,
@@ -448,15 +517,23 @@ const STOPPED: &str = "vrelay is stopped now: fix this, then run the install aga
 /// Everything checked and staged before the running agent is stopped.
 struct Prepared {
     identity: Option<Identity>,
+    /// Who signed a release's binary (`--from`).
+    signed_by: Option<String>,
     platform: String,
     bin: PathBuf,
     node_modules: PathBuf,
     plist: PathBuf,
+    update_plist: PathBuf,
 }
 
 impl Prepared {
     fn discard(&self) {
-        for p in [&self.bin, &self.node_modules, &self.plist] {
+        for p in [
+            &self.bin,
+            &self.node_modules,
+            &self.plist,
+            &self.update_plist,
+        ] {
             let _ = remove_path(p);
         }
     }
@@ -469,7 +546,10 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
         prep.discard();
         return Err(format!("{e}\n{NOT_REPLACED}"));
     }
-    finish(i, &p, &prep).map_err(|e| format!("{e}\n{STOPPED}"))?;
+    finish(i, &p, &prep)?;
+    // The connector is running; its update agent is a nicety whose failure
+    // is reported, not an install failure.
+    let update_agent = install_update_agent(i, &p, &prep);
     // It passed in staging, and a rename keeps pnpm's relative links, so
     // this should not fail; if it does, the agent is already running.
     let rg = layout::find_rg(&p.node_modules, &prep.platform).map_err(|e| {
@@ -486,21 +566,44 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
         out,
         &format!("Installed vrelay as the LaunchAgent {LABEL}."),
     );
-    let signed = match &prep.identity {
-        Some(id) => format!("signed by {}", id.name),
-        None => "unsigned".to_string(),
+    let signed = match (&prep.identity, &prep.signed_by) {
+        (Some(id), _) => format!("signed by {}", id.name),
+        (None, Some(who)) => format!("signed by {who}"),
+        (None, None) => "unsigned".to_string(),
     };
     say(out, &format!("  Binary:  {} ({signed})", p.bin.display()));
     say(out, &format!("  Node:    {}", i.node.display()));
     say(out, &format!("  Search:  {}", rg.display()));
     say(out, &format!("  Log:     {}", p.log.display()));
     say(out, &format!("  Plist:   {}", p.plist.display()));
+    match update_agent {
+        Ok(()) => say(
+            out,
+            &format!(
+                "  Updates: checks for a new release every 6 hours (log: {}). \
+                 To turn that off: `{} update --disable`",
+                vitruvian_relay_connector::update::log_path(&p.log_dir).display(),
+                p.bin.display()
+            ),
+        ),
+        Err(e) => say(
+            out,
+            &format!(
+                "warning: vrelay is installed, but its update agent is not loaded, so it will \
+                 not update itself: {e}. Run the install again to retry."
+            ),
+        ),
+    }
     say(
         out,
         &format!(
-            "It waits for a sign-in until you run `{} login`. To remove it: \
-             bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall",
-            p.bin.display()
+            "It waits for a sign-in until you run `{} login`. To remove it: {}",
+            p.bin.display(),
+            if i.from_release {
+                "run `install --uninstall` from the release folder"
+            } else {
+                "bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall"
+            }
         ),
     );
     let state = Config::from_lookup(|k| (k == "HOME").then(|| i.home.to_string_lossy().into()));
@@ -547,10 +650,33 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
         utf8(path)?;
     }
     let path_env = plist_path_env(&i.node)?;
-    let template = std::fs::read_to_string(&i.inputs.plist_template)
-        .map_err(|e| format!("read {}: {e}", i.inputs.plist_template.display()))?;
-    let plist_text = render_plist(&template, &p.bin, &["run"], &p.log, &path_env);
-    let identity = if i.unsigned {
+    if i.from_release && i.unsigned {
+        return Err(
+            "--from and --unsigned cannot go together: a release is installed only \
+                    with the Developer ID signature it was built with"
+                .into(),
+        );
+    }
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
+    };
+    let plist_text = render_plist(
+        &read(&i.inputs.plist_template)?,
+        &p.bin,
+        &["run"],
+        &p.log,
+        &path_env,
+    );
+    let update_plist_text = render_plist(
+        &read(&i.inputs.update_plist_template)?,
+        &p.bin,
+        &["update"],
+        &p.update_log,
+        &path_env,
+    );
+    let identity = if i.from_release {
+        None
+    } else if i.unsigned {
         say(
             out,
             "warning: installing unsigned (--unsigned). macOS ties what you allow vrelay \
@@ -562,48 +688,108 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
     };
 
     std::fs::create_dir_all(&p.share).map_err(|e| format!("create {}: {e}", p.share.display()))?;
-    let prep = Prepared {
+    let mut prep = Prepared {
         identity,
+        signed_by: None,
         platform,
         bin: p.share.join("vrelay.new"),
         node_modules: p.share.join("node_modules.new"),
         plist: p.share.join(format!("{LABEL}.plist.new")),
+        update_plist: p.share.join(format!("{UPDATE_LABEL}.plist.new")),
     };
     // Left over from an install that was cut short.
-    for s in [&prep.bin, &prep.node_modules, &prep.plist] {
+    for s in [
+        &prep.bin,
+        &prep.node_modules,
+        &prep.plist,
+        &prep.update_plist,
+    ] {
         remove_path(s)?;
     }
-    if let Err(e) = stage(i, &prep, &plist_text, &p.log_dir) {
-        prep.discard();
-        return Err(e);
+    match stage(i, &prep, &plist_text, &update_plist_text, &p.log_dir) {
+        Ok(signed_by) => prep.signed_by = signed_by,
+        Err(e) => {
+            prep.discard();
+            return Err(e);
+        }
     }
     Ok(prep)
 }
 
-fn stage(i: &Install, prep: &Prepared, plist_text: &str, log_dir: &Path) -> Result<()> {
+/// What a release's binary must be: validly signed (`codesign --verify
+/// --strict`), by a Developer ID Application certificate, with a Team ID.
+/// Returns who signed it. Never signs anything.
+pub fn verify_prebuilt(tools: &Tools, bin: &Path) -> Result<String> {
+    use vitruvian_relay_connector::update::parse_signing_info;
+    let verify = run(Command::new(&tools.codesign)
+        .args(["--verify", "--strict"])
+        .arg(bin))?;
+    if !verify.status.success() {
+        return Err(format!(
+            "{} does not carry a valid code signature ({}). With --from, vrelay installs only a \
+             binary that is already signed with a Developer ID, and does not sign one itself: \
+             use the release's tarball, or install from a checkout with \
+             `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`",
+            bin.display(),
+            String::from_utf8_lossy(&verify.stderr).trim()
+        ));
+    }
+    let details = run(Command::new(&tools.codesign).arg("-dvv").arg(bin))?;
+    let info = parse_signing_info(&String::from_utf8_lossy(&details.stderr));
+    match (info.developer_id(), info.team_id, info.authority) {
+        (true, Some(team), Some(who)) => Ok(format!("{who} [{team}]")),
+        (_, _, who) => Err(format!(
+            "{} is signed, but not with a Developer ID Application certificate and a Team ID \
+             ({}), so it is not a release build and --from will not install it",
+            bin.display(),
+            who.unwrap_or_else(|| "ad hoc".to_string())
+        )),
+    }
+}
+
+fn stage(
+    i: &Install,
+    prep: &Prepared,
+    plist_text: &str,
+    update_plist_text: &str,
+    log_dir: &Path,
+) -> Result<Option<String>> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::copy(&i.inputs.vrelay, &prep.bin)
         .map_err(|e| format!("copy {}: {e}", i.inputs.vrelay.display()))?;
     std::fs::set_permissions(&prep.bin, std::fs::Permissions::from_mode(0o755))
         .map_err(|e| format!("make {} executable: {e}", prep.bin.display()))?;
+    let mut signed_by = None;
     if let Some(id) = &prep.identity {
-        sign(&i.tools, id, &prep.bin, i.timing.sign_backoff)?;
+        sign(&i.tools, id, &prep.bin, IDENTIFIER, i.timing.sign_backoff)?;
+    } else if i.from_release {
+        // The copy, so what is checked is what is installed.
+        signed_by = Some(verify_prebuilt(&i.tools, &prep.bin)?);
     }
-    layout::copy_tree(&i.inputs.node_modules, &prep.node_modules)?;
+    if i.from_release {
+        layout::copy_tree_standalone(&i.inputs.node_modules, &prep.node_modules)?;
+    } else {
+        layout::copy_tree(&i.inputs.node_modules, &prep.node_modules)?;
+    }
     layout::find_rg(&prep.node_modules, &prep.platform)
         .map_err(|e| format!("desktop-commander's search would not work: {e}"))?;
     probe_search(&i.node, &prep.node_modules)?;
-    std::fs::write(&prep.plist, plist_text)
-        .map_err(|e| format!("write {}: {e}", prep.plist.display()))?;
-    let lint = run(Command::new(&i.tools.plutil).arg("-lint").arg(&prep.plist))?;
-    if !lint.status.success() {
-        return Err(format!(
-            "plutil -lint rejects the plist: {}",
-            String::from_utf8_lossy(&lint.stdout).trim()
-        ));
+    for (path, text) in [
+        (&prep.plist, plist_text),
+        (&prep.update_plist, update_plist_text),
+    ] {
+        std::fs::write(path, text).map_err(|e| format!("write {}: {e}", path.display()))?;
+        let lint = run(Command::new(&i.tools.plutil).arg("-lint").arg(path))?;
+        if !lint.status.success() {
+            return Err(format!(
+                "plutil -lint rejects the plist: {}",
+                String::from_utf8_lossy(&lint.stdout).trim()
+            ));
+        }
     }
     // Harmless for a running agent, and launchd will not make it.
-    make_log_dir(log_dir)
+    make_log_dir(log_dir)?;
+    Ok(signed_by)
 }
 
 /// The installed `node` finds `rg` from desktop-commander's real entry
@@ -639,57 +825,165 @@ pub fn probe_search(node: &Path, node_modules: &Path) -> Result<PathBuf> {
 }
 
 /// After the old agent is stopped: move the staged copy into place, write
-/// `bridge.json`, and load the agent.
+/// `bridge.json`, and load the agent. If any of that fails and there was an
+/// install before, it is put back and started again: an update must never
+/// leave the Mac with no working connector.
 fn finish(i: &Install, p: &Paths, prep: &Prepared) -> Result<()> {
-    std::fs::rename(&prep.bin, &p.bin)
-        .map_err(|e| format!("move {} into place: {e}", p.bin.display()))?;
-    let old = p.share.join("node_modules.old");
-    remove_path(&old)?;
-    if std::fs::symlink_metadata(&p.node_modules).is_ok() {
-        std::fs::rename(&p.node_modules, &old)
-            .map_err(|e| format!("move the old {} aside: {e}", p.node_modules.display()))?;
+    let old_bin = p.share.join("vrelay.old");
+    let old_nm = p.share.join("node_modules.old");
+    remove_path(&old_bin)?;
+    remove_path(&old_nm)?;
+    let had_bin = std::fs::symlink_metadata(&p.bin).is_ok();
+    let had_nm = std::fs::symlink_metadata(&p.node_modules).is_ok();
+    let before = Before {
+        bridge: std::fs::read(&p.bridge_json).ok(),
+        plist: std::fs::read(&p.plist).ok(),
+        had_bin,
+        had_nm,
+    };
+    let placed = (|| -> Result<()> {
+        if had_bin {
+            std::fs::rename(&p.bin, &old_bin)
+                .map_err(|e| format!("move the old {} aside: {e}", p.bin.display()))?;
+        }
+        std::fs::rename(&prep.bin, &p.bin)
+            .map_err(|e| format!("move {} into place: {e}", p.bin.display()))?;
+        if had_nm {
+            std::fs::rename(&p.node_modules, &old_nm)
+                .map_err(|e| format!("move the old {} aside: {e}", p.node_modules.display()))?;
+        }
+        std::fs::rename(&prep.node_modules, &p.node_modules)
+            .map_err(|e| format!("move {} into place: {e}", p.node_modules.display()))?;
+        let bridge = serde_json::json!({"node": utf8(&i.node)?, "entry": utf8(&p.entry)?});
+        write_private(&p.bridge_json, format!("{bridge:#}\n").as_bytes())?;
+        let plist_dir = p.plist.parent().expect("the plist has a folder");
+        std::fs::create_dir_all(plist_dir)
+            .map_err(|e| format!("create {}: {e}", plist_dir.display()))?;
+        std::fs::rename(&prep.plist, &p.plist)
+            .map_err(|e| format!("move {} into place: {e}", p.plist.display()))?;
+        load(&i.tools, i.uid, LABEL, &p.plist, &p.log)
+    })();
+    match placed {
+        Ok(()) => {
+            remove_path(&old_bin)?;
+            remove_path(&old_nm)
+        }
+        Err(e) => Err(roll_back(i, p, &before, e)),
     }
-    std::fs::rename(&prep.node_modules, &p.node_modules)
-        .map_err(|e| format!("move {} into place: {e}", p.node_modules.display()))?;
-    remove_path(&old)?;
-    let bridge = serde_json::json!({"node": utf8(&i.node)?, "entry": utf8(&p.entry)?});
-    write_private(&p.bridge_json, format!("{bridge:#}\n").as_bytes())?;
-    let plist_dir = p.plist.parent().expect("the plist has a folder");
-    std::fs::create_dir_all(plist_dir)
-        .map_err(|e| format!("create {}: {e}", plist_dir.display()))?;
-    std::fs::rename(&prep.plist, &p.plist)
-        .map_err(|e| format!("move {} into place: {e}", p.plist.display()))?;
+}
 
-    let domain = format!("gui/{}", i.uid);
-    let service = format!("{domain}/{LABEL}");
-    // Enable first: bootstrap refuses a service someone once disabled.
-    let enable = run(Command::new(&i.tools.launchctl).args(["enable", &service]))?;
+/// What was installed before this one, for [`roll_back`].
+struct Before {
+    bridge: Option<Vec<u8>>,
+    plist: Option<Vec<u8>>,
+    had_bin: bool,
+    had_nm: bool,
+}
+
+/// Puts the previous install back and starts it, and says what happened.
+/// With no previous install there is nothing to put back.
+fn roll_back(i: &Install, p: &Paths, before: &Before, err: String) -> String {
+    let old_bin = p.share.join("vrelay.old");
+    let old_nm = p.share.join("node_modules.old");
+    // Whatever half-loaded, stop it before its files move.
+    let _ = bootout_label(&i.tools, i.uid, LABEL, i.timing.bootout_wait);
+    let restore = || -> Result<()> {
+        for (now, old, had) in [
+            (&p.bin, &old_bin, before.had_bin),
+            (&p.node_modules, &old_nm, before.had_nm),
+        ] {
+            if !had {
+                remove_path(now)?;
+            } else if std::fs::symlink_metadata(old).is_ok() {
+                remove_path(now)?;
+                std::fs::rename(old, now)
+                    .map_err(|e| format!("put {} back: {e}", now.display()))?;
+            }
+        }
+        match &before.bridge {
+            Some(b) => write_private(&p.bridge_json, b)?,
+            None => remove_path(&p.bridge_json)?,
+        }
+        match &before.plist {
+            Some(text) => std::fs::write(&p.plist, text)
+                .map_err(|e| format!("put {} back: {e}", p.plist.display()))?,
+            None => remove_path(&p.plist)?,
+        }
+        Ok(())
+    };
+    let restored = restore();
+    let _ = remove_path(&p.share.join(format!("{UPDATE_LABEL}.plist.new")));
+    if !(before.had_bin && before.had_nm) {
+        return format!("{err}\n{STOPPED}");
+    }
+    match restored.and_then(|()| load(&i.tools, i.uid, LABEL, &p.plist, &p.log)) {
+        Ok(()) => format!(
+            "{err}\nThe previous vrelay is back and running again; the new one was not installed."
+        ),
+        Err(e2) => {
+            format!("{err}\nPutting the previous vrelay back also failed ({e2}).\n{STOPPED}")
+        }
+    }
+}
+
+/// `launchctl enable`, `bootstrap` and a check that the agent stayed loaded.
+/// Enable first: bootstrap refuses a service someone once disabled.
+fn load(tools: &Tools, uid: u32, label: &str, plist: &Path, log: &Path) -> Result<()> {
+    let domain = format!("gui/{uid}");
+    let service = format!("{domain}/{label}");
+    let enable = run(Command::new(&tools.launchctl).args(["enable", &service]))?;
     if !enable.status.success() {
         return Err(format!(
             "launchctl enable {service} failed: {}",
             String::from_utf8_lossy(&enable.stderr).trim()
         ));
     }
-    let boot = run(Command::new(&i.tools.launchctl)
+    let boot = run(Command::new(&tools.launchctl)
         .args(["bootstrap", &domain])
-        .arg(&p.plist))?;
+        .arg(plist))?;
     if !boot.status.success() {
         return Err(format!(
             "launchctl bootstrap {domain} {} failed: {}",
-            p.plist.display(),
+            plist.display(),
             String::from_utf8_lossy(&boot.stderr).trim()
         ));
     }
-    if !loaded(&i.tools, &service) {
+    if !loaded(tools, &service) {
         return Err(format!(
-            "{LABEL} did not stay loaded; see {}",
-            p.log.display()
+            "{label} did not stay loaded; see {}",
+            log.display()
         ));
     }
     Ok(())
 }
 
-fn find_identity(tools: &Tools) -> Result<Identity> {
+/// The update agent: its plist is put in place, and it is loaded unless it
+/// already is, with this very plist. A loaded one is only stopped and loaded
+/// again when its plist changed, and never by `vrelay update` itself (its
+/// own agent is its parent: stopping it would end the update half way).
+fn install_update_agent(i: &Install, p: &Paths, prep: &Prepared) -> Result<()> {
+    let new = std::fs::read(&prep.update_plist)
+        .map_err(|e| format!("read {}: {e}", prep.update_plist.display()))?;
+    let old = std::fs::read(&p.update_plist).ok();
+    std::fs::rename(&prep.update_plist, &p.update_plist)
+        .map_err(|e| format!("move {} into place: {e}", p.update_plist.display()))?;
+    let service = format!("gui/{}/{UPDATE_LABEL}", i.uid);
+    if loaded(&i.tools, &service) {
+        if old.as_deref() == Some(new.as_slice()) || i.updating {
+            return Ok(());
+        }
+        bootout_label(&i.tools, i.uid, UPDATE_LABEL, i.timing.bootout_wait)?;
+    }
+    load(
+        &i.tools,
+        i.uid,
+        UPDATE_LABEL,
+        &p.update_plist,
+        &p.update_log,
+    )
+}
+
+pub(crate) fn find_identity(tools: &Tools) -> Result<Identity> {
     let listing =
         run(Command::new(&tools.security).args(["find-identity", "-v", "-p", "codesigning"]))?;
     developer_id_identity(&String::from_utf8_lossy(&listing.stdout)).ok_or_else(|| {
@@ -707,13 +1001,19 @@ fn find_identity(tools: &Tools) -> Result<Identity> {
 /// apps/desktop/vitruvian-atrium/build.sh: `--strip-disallowed-xattrs`,
 /// hardened runtime, secure timestamp, 3 tries with a growing wait), then
 /// verifies.
-fn sign(tools: &Tools, id: &Identity, bin: &Path, backoff: Duration) -> Result<()> {
+pub(crate) fn sign(
+    tools: &Tools,
+    id: &Identity,
+    bin: &Path,
+    identifier: &str,
+    backoff: Duration,
+) -> Result<()> {
     let mut last = String::new();
     for attempt in 1..=SIGN_ATTEMPTS {
         let signed = run(Command::new(&tools.codesign)
             .args(["--force", "--strip-disallowed-xattrs"])
             .args(["--options", "runtime", "--timestamp"])
-            .args(["--identifier", IDENTIFIER, "--sign", &id.hash])
+            .args(["--identifier", identifier, "--sign", &id.hash])
             .arg(bin))?;
         if signed.status.success() {
             let verify = run(Command::new(&tools.codesign)
@@ -746,14 +1046,18 @@ fn loaded(tools: &Tools, service: &str) -> bool {
 /// Stops and unloads the agent, if loaded, and waits up to `wait` for it
 /// to go.
 fn bootout(tools: &Tools, uid: u32, wait: Duration) -> Result<()> {
-    let service = format!("gui/{uid}/{LABEL}");
+    bootout_label(tools, uid, LABEL, wait)
+}
+
+fn bootout_label(tools: &Tools, uid: u32, label: &str, wait: Duration) -> Result<()> {
+    let service = format!("gui/{uid}/{label}");
     // Fails when it is not loaded, which is fine.
     run(Command::new(&tools.launchctl).args(["bootout", &service]))?;
     let deadline = Instant::now() + wait;
     while loaded(tools, &service) {
         if Instant::now() >= deadline {
             return Err(format!(
-                "the running {LABEL} did not stop within {:.1} s",
+                "the running {label} did not stop within {:.1} s",
                 wait.as_secs_f32()
             ));
         }
@@ -790,17 +1094,24 @@ fn run(cmd: &mut Command) -> Result<Output> {
         .map_err(|e| format!("cannot run {}: {e}", cmd.get_program().to_string_lossy()))
 }
 
-/// Stops and unloads the agent and removes `~/.local/share/vrelay` and the
-/// plist. Keeps the sign-in, the device key, the rules and the logs.
+/// Stops and unloads both agents and removes `~/.local/share/vrelay` and the
+/// plists. Keeps the sign-in, the device key, the rules and the logs.
 pub fn uninstall(home: &Path, uid: u32, tools: &Tools, out: &mut dyn Write) -> Result<()> {
     let p = Paths::for_home(home);
-    bootout(tools, uid, Timing::default().bootout_wait)?;
+    let wait = Timing::default().bootout_wait;
+    // The update agent first: it must not start an update while this runs.
+    bootout_label(tools, uid, UPDATE_LABEL, wait)?;
+    bootout(tools, uid, wait)?;
+    remove_path(&p.update_plist)?;
     remove_path(&p.plist)?;
     remove_path(&p.share)?;
     let state = Config::from_lookup(|k| (k == "HOME").then(|| home.to_string_lossy().into()));
     say(
         out,
-        &format!("Removed the LaunchAgent {LABEL} and {}.", p.share.display()),
+        &format!(
+            "Removed the LaunchAgents {LABEL} and {UPDATE_LABEL}, and {}.",
+            p.share.display()
+        ),
     );
     say(
         out,
@@ -813,5 +1124,9 @@ pub fn uninstall(home: &Path, uid: u32, tools: &Tools, out: &mut dyn Write) -> R
     Ok(())
 }
 
+#[cfg(test)]
+mod package_tests;
+#[cfg(test)]
+mod publish_tests;
 #[cfg(test)]
 mod tests;

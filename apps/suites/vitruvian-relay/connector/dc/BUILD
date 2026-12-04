@@ -63,6 +63,8 @@ pipeline_unit(
         ":desktop_commander_builds",
         "//apps/suites/vitruvian-relay/connector/scripts:package_layout_clippy",
         "//apps/suites/vitruvian-relay/connector/scripts:package_layout_test",
+        "//apps/suites/vitruvian-relay/connector/scripts:package_tarball_clippy",
+        "//apps/suites/vitruvian-relay/connector/scripts:package_tarball_test",
     ],
     tier = "L1",
     timeout_minutes = 15,

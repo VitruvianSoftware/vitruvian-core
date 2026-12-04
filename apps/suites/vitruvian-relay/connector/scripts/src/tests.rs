@@ -39,6 +39,7 @@ use std::time::Duration;
 use vitruvian_relay_connector::bridge::{locate_from, BridgeCommand};
 
 const TEMPLATE: &str = include_str!("../com.vitruvian.vrelay.plist");
+const UPDATE_TEMPLATE: &str = include_str!("../com.vitruvian.vrelay.update.plist");
 const LISTING: &str = "  1) 0123456789ABCDEF0123456789ABCDEF01234567 \"Apple Development: Someone (AAAAAAAAAA)\"\n  2) FEDCBA9876543210FEDCBA9876543210FEDCBA98 \"Developer ID Application: Some One (TEAM123456)\"\n     2 valid identities found\n";
 const NO_IDENTITY: &str = "     0 valid identities found\n";
 const UID: u32 = 501;
@@ -100,13 +101,21 @@ fn world(name: &str, listing: &str, node_version: &str, probe_exit: i32) -> Worl
         &format!(
             r#"echo "launchctl $*" >> {log}
 case "$1" in
-  print) [ -e {loaded} ] || [ -e {t}/stuck ] ;;
-  bootout) rm -f {loaded} ;;
+  print) case "$2" in
+    *.update) [ -e {t}/loaded-update ] ;;
+    *) [ -e {loaded} ] || [ -e {t}/stuck ] ;;
+  esac ;;
+  bootout) case "$2" in *.update) rm -f {t}/loaded-update ;; *) rm -f {loaded} ;; esac ;;
   enable) rm -f {t}/disabled ;;
   bootstrap)
+    case "$3" in *.update.plist)
+      [ -e {t}/fail-update-bootstrap ] && {{ echo "update agent refused" >&2; exit 5; }}
+      touch {t}/loaded-update; exit 0 ;;
+    esac
     [ -d {logs} ] || {{ echo "no log folder" >&2; exit 5; }}
     [ -e {t}/disabled ] && {{ echo "Service is disabled" >&2; exit 119; }}
     [ -e {t}/fail-bootstrap ] && {{ echo "Input/output error" >&2; exit 5; }}
+    [ -e {t}/fail-bootstrap-once ] && {{ rm -f {t}/fail-bootstrap-once; echo "Input/output error" >&2; exit 5; }}
     [ -e {t}/break-rg ] && find {share} -path '*/bin/rg' -exec rm {{}} +
     touch {loaded} ;;
   *) exit 0 ;;
@@ -125,6 +134,18 @@ esac"#,
 if [ "$1" = "--force" ] && [ -s {t}/sign-failures ]; then
   n=$(cat {t}/sign-failures); echo $((n - 1)) > {t}/sign-failures
   [ "$n" -gt 0 ] && {{ echo "timestamp service unavailable" >&2; exit 1; }}
+fi
+if [ "$1" = "--verify" ] && [ -e {t}/unsigned-bin ]; then
+  echo "code object is not signed at all" >&2; exit 1
+fi
+if [ "$1" = "-dvv" ]; then
+  if [ -e {t}/adhoc ]; then
+    printf 'Signature=adhoc\nTeamIdentifier=not set\n' >&2
+  elif [ -e {t}/dev-cert ]; then
+    printf 'Authority=Apple Development: Some One (AAAAAAAAAA)\nTeamIdentifier=AAAAAAAAAA\n' >&2
+  else
+    printf 'Authority=Developer ID Application: Some One (TEAM123456)\nAuthority=Developer ID Certification Authority\nTeamIdentifier=TEAM123456\n' >&2
+  fi
 fi
 exit 0"#,
             t = t.display()
@@ -166,6 +187,8 @@ exit {probe_exit}"#
     let plist = runfiles.join(RUNFILES_PLIST);
     std::fs::create_dir_all(plist.parent().unwrap()).unwrap();
     std::fs::write(&plist, TEMPLATE).unwrap();
+    let update_plist = runfiles.join(RUNFILES_UPDATE_PLIST);
+    std::fs::write(&update_plist, UPDATE_TEMPLATE).unwrap();
     let install = Install {
         home: home.clone(),
         uid: UID,
@@ -178,6 +201,8 @@ exit {probe_exit}"#
         },
         node: bin.join("node"),
         unsigned: false,
+        from_release: false,
+        updating: false,
         workspace: None,
         timing: Timing {
             bootout_wait: Duration::from_millis(400),
@@ -749,4 +774,488 @@ fn search_lost_after_loading_says_vrelay_is_running_without_search() {
         "{err}"
     );
     assert!(w.t.join("loaded").exists());
+}
+
+// ---- The update agent ------------------------------------------------------
+
+#[test]
+fn the_update_plist_runs_vrelay_update_at_load_and_every_six_hours() {
+    let p = render_plist(
+        UPDATE_TEMPLATE,
+        Path::new("/Users/a&b/.local/share/vrelay/vrelay"),
+        &["update"],
+        Path::new("/Users/a&b/Library/Logs/vrelay/update-agent.log"),
+        "/opt/homebrew/bin:/usr/bin:/bin",
+    );
+    assert!(!p.contains("__"), "{p}");
+    assert!(
+        p.contains("<string>com.vitruvian.vrelay.update</string>"),
+        "{p}"
+    );
+    assert!(
+        p.contains(
+            "<string>/Users/a&amp;b/.local/share/vrelay/vrelay</string>\n\t\t<string>update</string>"
+        ),
+        "{p}"
+    );
+    assert!(p.contains("<key>RunAtLoad</key>\n\t<true/>"), "{p}");
+    assert!(
+        p.contains("<key>StartInterval</key>\n\t<integer>21600</integer>"),
+        "{p}"
+    );
+    // It runs and finishes: launchd must not restart it.
+    assert!(!p.contains("KeepAlive"), "{p}");
+    assert!(
+        p.contains("<string>/opt/homebrew/bin:/usr/bin:/bin</string>"),
+        "{p}"
+    );
+    assert_eq!(
+        p.matches("<string>/Users/a&amp;b/Library/Logs/vrelay/update-agent.log</string>")
+            .count(),
+        2,
+        "{p}"
+    );
+    // The real thing accepts it, where there is one.
+    if Path::new("/usr/bin/plutil").exists() {
+        let t = outside_dir("update-plist-lint");
+        let _rm = Rm(t.clone());
+        std::fs::write(t.join("u.plist"), &p).unwrap();
+        let lint = Command::new("/usr/bin/plutil")
+            .arg("-lint")
+            .arg(t.join("u.plist"))
+            .output()
+            .unwrap();
+        assert!(
+            lint.status.success(),
+            "{}",
+            String::from_utf8_lossy(&lint.stdout)
+        );
+    }
+    // The two agents are different services.
+    assert_ne!(LABEL, UPDATE_LABEL);
+}
+
+#[test]
+fn install_writes_and_loads_the_update_agent_after_the_main_one() {
+    let w = ok_world("update-agent");
+    let (r, out) = w.run();
+    r.unwrap();
+    let p = Paths::for_home(&w.home);
+    let plist = std::fs::read_to_string(&p.update_plist).unwrap();
+    assert!(plist.contains("<string>update</string>"), "{plist}");
+    assert!(
+        plist.contains(&format!("<string>{}</string>", p.update_log.display())),
+        "{plist}"
+    );
+    assert!(
+        plist.contains(&format!("<string>{}</string>", p.bin.display())),
+        "{plist}"
+    );
+    assert_eq!(p.update_log, p.log_dir.join("update-agent.log"));
+    assert!(w.t.join("loaded-update").exists());
+    let calls = w.calls();
+    let main = calls
+        .find(&format!(
+            "launchctl bootstrap gui/{UID} {}",
+            p.plist.display()
+        ))
+        .unwrap();
+    let update = calls
+        .find(&format!(
+            "launchctl bootstrap gui/{UID} {}",
+            p.update_plist.display()
+        ))
+        .unwrap();
+    assert!(main < update, "{calls}");
+    // The plist was linted before anything was stopped.
+    assert!(
+        calls.contains(&format!(
+            "plutil -lint {}",
+            p.share
+                .join("com.vitruvian.vrelay.update.plist.new")
+                .display()
+        )),
+        "{calls}"
+    );
+    assert!(
+        out.contains("every 6 hours") && out.contains("update --disable"),
+        "{out}"
+    );
+    // Nothing staged is left.
+    let mut names: Vec<_> = std::fs::read_dir(&p.share)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["bridge.json", "node_modules", "vrelay"]);
+}
+
+#[test]
+fn reinstalling_leaves_an_unchanged_update_agent_alone() {
+    let w = ok_world("update-agent-same");
+    w.run().0.unwrap();
+    let update_plist = Paths::for_home(&w.home).update_plist;
+    let loads = |calls: &str| {
+        calls
+            .matches(&format!(
+                "launchctl bootstrap gui/{UID} {}",
+                update_plist.display()
+            ))
+            .count()
+    };
+    assert_eq!(loads(&w.calls()), 1);
+    w.run().0.unwrap();
+    let calls = w.calls();
+    // Loaded with this very plist: no stop, no second load.
+    assert_eq!(loads(&calls), 1, "{calls}");
+    assert!(
+        !calls.contains("launchctl bootout gui/501/com.vitruvian.vrelay.update"),
+        "{calls}"
+    );
+    assert!(w.t.join("loaded-update").exists());
+}
+
+#[test]
+fn a_changed_update_plist_is_reloaded_except_by_the_update_itself() {
+    let w = ok_world("update-agent-changed");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    // The installed plist is out of date (an older vrelay's).
+    std::fs::write(&p.update_plist, "old").unwrap();
+    let mut w2 = w;
+    w2.install.updating = true;
+    w2.run().0.unwrap();
+    let calls = w2.calls();
+    // Run by `vrelay update`: its own agent is its parent, and is not stopped.
+    assert!(
+        !calls.contains("launchctl bootout gui/501/com.vitruvian.vrelay.update"),
+        "{calls}"
+    );
+    assert_ne!(std::fs::read_to_string(&p.update_plist).unwrap(), "old");
+    // Run by a person: the agent is stopped and loaded again.
+    std::fs::write(&p.update_plist, "old").unwrap();
+    w2.install.updating = false;
+    w2.run().0.unwrap();
+    assert!(
+        w2.calls()
+            .contains("launchctl bootout gui/501/com.vitruvian.vrelay.update"),
+        "{}",
+        w2.calls()
+    );
+    assert!(w2.t.join("loaded-update").exists());
+}
+
+#[test]
+fn a_failing_update_agent_is_a_warning_not_a_failed_install() {
+    let w = ok_world("update-agent-fails");
+    std::fs::write(w.t.join("fail-update-bootstrap"), "").unwrap();
+    let (r, out) = w.run();
+    r.unwrap();
+    assert!(
+        out.contains("warning:")
+            && out.contains("update agent")
+            && out.contains("update agent refused"),
+        "{out}"
+    );
+    // The connector itself is installed and loaded.
+    assert!(w.t.join("loaded").exists());
+    assert!(Paths::for_home(&w.home).bin.is_file());
+}
+
+#[test]
+fn uninstall_stops_and_removes_the_update_agent_first() {
+    let w = ok_world("uninstall-update");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert!(p.update_plist.exists());
+    let mut out = Vec::new();
+    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    assert!(!p.update_plist.exists() && !p.plist.exists());
+    assert!(!w.t.join("loaded-update").exists());
+    let calls = w.calls();
+    let update = calls
+        .find(&format!(
+            "launchctl bootout gui/{UID}/com.vitruvian.vrelay.update"
+        ))
+        .unwrap();
+    let main = calls
+        .rfind(&format!(
+            "launchctl bootout gui/{UID}/com.vitruvian.vrelay\n"
+        ))
+        .unwrap();
+    assert!(update < main, "the update agent goes first: {calls}");
+    assert!(String::from_utf8(out).unwrap().contains(UPDATE_LABEL));
+}
+
+// ---- A failed install puts the old one back --------------------------------
+
+fn installed_then(name: &str) -> (World, Vec<u8>, String) {
+    let w = ok_world(name);
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    // What a person would have: the old binary says so.
+    std::fs::write(&p.bin, "#!/bin/sh\necho OLD\n").unwrap();
+    std::fs::set_permissions(&p.bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(p.node_modules.join("old-marker"), "old").unwrap();
+    let old_bridge = std::fs::read(&p.bridge_json).unwrap();
+    let old_plist = std::fs::read_to_string(&p.plist).unwrap();
+    (w, old_bridge, old_plist)
+}
+
+fn assert_old_install_is_back(w: &World, old_bridge: &[u8], old_plist: &str) {
+    let p = Paths::for_home(&w.home);
+    assert_eq!(
+        std::fs::read_to_string(&p.bin).unwrap(),
+        "#!/bin/sh\necho OLD\n"
+    );
+    assert!(p.node_modules.join("old-marker").exists());
+    assert_eq!(std::fs::read(&p.bridge_json).unwrap(), old_bridge);
+    assert_eq!(std::fs::read_to_string(&p.plist).unwrap(), old_plist);
+    let mut names: Vec<_> = std::fs::read_dir(&p.share)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["bridge.json", "node_modules", "vrelay"],
+        "nothing staged is left"
+    );
+}
+
+#[test]
+fn a_failed_load_puts_the_previous_vrelay_back_and_starts_it() {
+    let (w, old_bridge, old_plist) = installed_then("rollback");
+    std::fs::write(w.t.join("fail-bootstrap-once"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(err.contains("Input/output error"), "{err}");
+    assert!(
+        err.contains("previous vrelay is back and running again"),
+        "{err}"
+    );
+    assert!(!err.contains("is stopped"), "{err}");
+    assert_old_install_is_back(&w, &old_bridge, &old_plist);
+    // And it is the old one that is loaded.
+    assert!(w.t.join("loaded").exists());
+}
+
+#[test]
+fn if_putting_the_old_one_back_fails_too_it_says_vrelay_is_stopped() {
+    let (w, old_bridge, old_plist) = installed_then("rollback-fails");
+    std::fs::write(w.t.join("fail-bootstrap"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("Putting the previous vrelay back also failed"),
+        "{err}"
+    );
+    assert!(err.contains("vrelay is stopped"), "{err}");
+    // The files are the old ones all the same, so one more install fixes it.
+    assert_old_install_is_back(&w, &old_bridge, &old_plist);
+}
+
+#[test]
+fn a_failed_first_install_leaves_nothing_to_put_back() {
+    let w = ok_world("rollback-none");
+    std::fs::write(w.t.join("fail-bootstrap"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(err.contains("vrelay is stopped"), "{err}");
+    let p = Paths::for_home(&w.home);
+    assert!(!p.bin.exists() && !p.node_modules.exists() && !p.bridge_json.exists());
+    assert!(!p.plist.exists());
+}
+
+// ---- --from: installing a release ------------------------------------------
+
+/// An unpacked release folder, the way `package` lays it out.
+fn release_dir(w: &World) -> PathBuf {
+    let dir = w.t.join("vrelay-9.9.9");
+    std::fs::create_dir_all(&dir).unwrap();
+    script(&dir.join("vrelay"), "echo RELEASE");
+    script(&dir.join("install"), "echo install");
+    std::fs::write(dir.join("com.vitruvian.vrelay.plist"), TEMPLATE).unwrap();
+    std::fs::write(
+        dir.join("com.vitruvian.vrelay.update.plist"),
+        UPDATE_TEMPLATE,
+    )
+    .unwrap();
+    fake_package(&dir.join("node_modules"), &rg_platform().unwrap());
+    dir
+}
+
+fn from_world(name: &str) -> World {
+    let mut w = ok_world(name);
+    let dir = release_dir(&w);
+    w.install.inputs = Inputs::from_release_dir(&dir).unwrap();
+    w.install.from_release = true;
+    w
+}
+
+#[test]
+fn from_installs_a_release_without_signing_it_again() {
+    let w = from_world("from-ok");
+    let (r, out) = w.run();
+    r.unwrap();
+    let calls = w.calls();
+    // Checked, never re-signed, and no keychain involved.
+    assert!(!calls.contains("--force"), "{calls}");
+    assert!(!calls.contains("security"), "{calls}");
+    assert!(calls.contains("codesign --verify --strict"), "{calls}");
+    assert!(calls.contains("codesign -dvv"), "{calls}");
+    // What was checked is the staged copy, which is what ends up installed.
+    let staged = Paths::for_home(&w.home).share.join("vrelay.new");
+    assert!(
+        calls.contains(&format!("codesign --verify --strict {}", staged.display())),
+        "{calls}"
+    );
+    let p = Paths::for_home(&w.home);
+    assert_eq!(
+        std::fs::read_to_string(&p.bin).unwrap(),
+        "#!/bin/sh\necho RELEASE\n"
+    );
+    assert!(
+        out.contains("signed by Developer ID Application: Some One (TEAM123456) [TEAM123456]"),
+        "{out}"
+    );
+    assert!(out.contains("install --uninstall"), "{out}");
+    assert!(w.t.join("loaded").exists() && w.t.join("loaded-update").exists());
+}
+
+#[test]
+fn from_refuses_an_unsigned_binary_and_changes_nothing() {
+    let w = from_world("from-unsigned");
+    std::fs::write(w.t.join("unsigned-bin"), "").unwrap();
+    let (r, _) = w.run();
+    let err = r.unwrap_err();
+    assert!(
+        err.contains("does not carry a valid code signature") && err.contains("not signed at all"),
+        "{err}"
+    );
+    assert!(err.contains("keeps running"), "{err}");
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
+    assert!(
+        !w.calls().contains("--force"),
+        "it must not sign it either: {}",
+        w.calls()
+    );
+    let p = Paths::for_home(&w.home);
+    assert!(!p.bin.exists() && !p.plist.exists() && !p.bridge_json.exists());
+    let left: Vec<_> = std::fs::read_dir(&p.share).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn from_refuses_a_signature_that_is_not_a_developer_id() {
+    let w = from_world("from-adhoc");
+    std::fs::write(w.t.join("adhoc"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("not with a Developer ID Application certificate"),
+        "{err}"
+    );
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
+    assert!(!Paths::for_home(&w.home).bin.exists());
+}
+
+#[test]
+fn from_refuses_a_valid_signature_from_a_development_certificate() {
+    // Signed, with a Team ID, but not a Developer ID: not a release build.
+    let w = from_world("from-dev-cert");
+    std::fs::write(w.t.join("dev-cert"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("not with a Developer ID Application certificate")
+            && err.contains("Apple Development"),
+        "{err}"
+    );
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
+    assert!(!Paths::for_home(&w.home).bin.exists());
+}
+
+#[test]
+fn from_cannot_be_combined_with_unsigned() {
+    let mut w = from_world("from-unsigned-flag");
+    w.install.unsigned = true;
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("--from") && err.contains("--unsigned"),
+        "{err}"
+    );
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
+}
+
+#[test]
+fn from_refuses_a_release_whose_node_modules_link_to_an_absolute_path() {
+    let w = from_world("from-abs-link");
+    let nm = w.t.join("vrelay-9.9.9/node_modules");
+    std::fs::write(w.t.join("secret"), "s3cret").unwrap();
+    std::os::unix::fs::symlink(w.t.join("secret"), nm.join("leak")).unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(err.contains("absolute"), "{err}");
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
+    // A Bazel install (not --from) still follows them: that is how it flattens
+    // the runfiles.
+    let mut w = ok_world("from-abs-link-bazel");
+    let nm = &w.install.inputs.node_modules;
+    std::fs::write(w.t.join("secret"), "s3cret").unwrap();
+    std::os::unix::fs::symlink(w.t.join("secret"), nm.join("leak")).unwrap();
+    w.install.from_release = false;
+    w.run().0.unwrap();
+}
+
+#[test]
+fn from_takes_only_a_release_folder() {
+    let t = test_dir("from-dir");
+    let err = Inputs::from_release_dir(&t.join("nowhere")).unwrap_err();
+    assert!(err.contains("unpacked release folder"), "{err}");
+    // Each part is needed.
+    for missing in [
+        "vrelay",
+        "node_modules",
+        "com.vitruvian.vrelay.plist",
+        "com.vitruvian.vrelay.update.plist",
+    ] {
+        let dir = t.join(format!("without-{missing}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        script(&dir.join("vrelay"), "echo");
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::write(dir.join("com.vitruvian.vrelay.plist"), "").unwrap();
+        std::fs::write(dir.join("com.vitruvian.vrelay.update.plist"), "").unwrap();
+        let gone = dir.join(missing);
+        if gone.is_dir() {
+            std::fs::remove_dir_all(gone).unwrap();
+        } else {
+            std::fs::remove_file(gone).unwrap();
+        }
+        let err = Inputs::from_release_dir(&dir).unwrap_err();
+        assert!(err.contains(missing), "{missing}: {err}");
+    }
+    // A binary that is a link is not taken: it could point anywhere.
+    let dir = t.join("linked");
+    std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+    std::fs::write(dir.join("com.vitruvian.vrelay.plist"), "").unwrap();
+    std::fs::write(dir.join("com.vitruvian.vrelay.update.plist"), "").unwrap();
+    std::os::unix::fs::symlink("/bin/sh", dir.join("vrelay")).unwrap();
+    assert!(Inputs::from_release_dir(&dir).is_err());
+}
+
+#[test]
+fn a_release_install_keeps_the_sign_in_the_key_and_the_rules() {
+    let w = from_world("from-keeps");
+    let state = w.home.join("Library/Application Support/vrelay");
+    std::fs::create_dir_all(&state).unwrap();
+    for (f, body) in [
+        ("device.json", "{}"),
+        ("rules.toml", "paused = false\n"),
+        ("token.json", "t"),
+    ] {
+        std::fs::write(state.join(f), body).unwrap();
+    }
+    w.run().0.unwrap();
+    for (f, body) in [
+        ("device.json", "{}"),
+        ("rules.toml", "paused = false\n"),
+        ("token.json", "t"),
+    ] {
+        assert_eq!(std::fs::read_to_string(state.join(f)).unwrap(), body, "{f}");
+    }
 }

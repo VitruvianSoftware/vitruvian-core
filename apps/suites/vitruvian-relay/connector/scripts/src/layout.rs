@@ -73,23 +73,47 @@ const MAX_FOLLOWS: u32 = 40;
 /// are followed and what they point to is copied. Files keep their mode
 /// (plus write for the owner, so the copy can be replaced); folders are 0755.
 pub fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_tree_with(src, dst, true)
+}
+
+/// [`copy_tree`] for a folder that came from a release: it is already
+/// self-contained, so an absolute symlink (which could pull in a file from
+/// anywhere on this Mac) is an error.
+pub fn copy_tree_standalone(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_tree_with(src, dst, false)
+}
+
+fn copy_tree_with(src: &Path, dst: &Path, follow_absolute: bool) -> Result<(), String> {
     if std::fs::symlink_metadata(dst).is_ok() {
         return Err(format!("{} already exists", dst.display()));
     }
-    copy_entry(src, dst, dst, 0)
+    copy_entry(src, dst, dst, 0, follow_absolute)
 }
 
-fn copy_entry(src: &Path, dst: &Path, root: &Path, follows: u32) -> Result<(), String> {
+fn copy_entry(
+    src: &Path,
+    dst: &Path,
+    root: &Path,
+    follows: u32,
+    follow_absolute: bool,
+) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let meta =
         std::fs::symlink_metadata(src).map_err(|e| format!("read {}: {e}", src.display()))?;
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src).map_err(|e| format!("read {}: {e}", src.display()))?;
         if target.is_absolute() {
+            if !follow_absolute {
+                return Err(format!(
+                    "{} is a link to {}: a release holds no absolute links",
+                    src.display(),
+                    target.display()
+                ));
+            }
             if follows >= MAX_FOLLOWS {
                 return Err(format!("{}: too many links (a loop?)", src.display()));
             }
-            return copy_entry(&target, dst, root, follows + 1);
+            return copy_entry(&target, dst, root, follows + 1, follow_absolute);
         }
         let base = dst.parent().unwrap_or(root);
         if !lexical_join(base, &target).is_some_and(|p| p.starts_with(root)) {
@@ -114,7 +138,7 @@ fn copy_entry(src: &Path, dst: &Path, root: &Path, follows: u32) -> Result<(), S
             .map_err(|e| format!("read {}: {e}", src.display()))?;
         names.sort();
         for n in names {
-            copy_entry(&src.join(&n), &dst.join(&n), root, follows)?;
+            copy_entry(&src.join(&n), &dst.join(&n), root, follows, follow_absolute)?;
         }
         return Ok(());
     }
