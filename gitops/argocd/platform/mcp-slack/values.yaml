@@ -27,7 +27,7 @@
 image:
   # Updated automatically by argocd-image-updater when a new digest lands
   # behind ghcr.io/vitruviansoftware/vitruvian-slack-mcp:main.
-  digest: "main@sha256:ef388942aa1e2302dfa413ba68298d8e7ada3fb4708846a6be434d35aa3cf132"
+  digest: "main@sha256:c3b06af0f12d05ee379490322c08635ed6d38769b0743726e772b51ad5586365"
   # Must match the ImageUpdater's imageName (imageupdater-mcp-slack.yaml): the image
   # build publishes only under this name, so the updater watching any other name
   # never sees a new build.
