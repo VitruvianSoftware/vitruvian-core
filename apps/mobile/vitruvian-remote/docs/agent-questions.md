@@ -60,12 +60,12 @@ waits for the phone (`permission.rs`); this generalises that queue from "permiss
 | Kind | Hook | How we answer | Confidence |
 |---|---|---|---|
 | Tool permission | `PermissionRequest` | `decision.behavior` allow / deny + message (unchanged) | Built and working today |
-| Multiple choice | `PermissionRequest` with `tool_name: AskUserQuestion` | allow with `updatedInput` = the original `questions` plus `answers` (keyed by question text; a label, or a list of labels for multi-select) and optional free-text `response` | **Not yet proven.** The `answers` shape is documented for the Agent SDK's `canUseTool`; that the CLI hook fires for this tool and honours the same shape is not documented. Phase 0 measures it |
-| Plan approval | `PermissionRequest` with `tool_name: ExitPlanMode` | allow = approve; deny + message = keep planning, the message becomes Claude's feedback | **Not yet proven.** Docs say a hook allow skips the prompt; what deny's message does for this tool is not documented. Phase 0 measures it |
-| MCP form | `Elicitation` | `hookSpecificOutput.action` = accept with `content` keyed by the schema's property names, or decline, or cancel. No output = the normal dialog | Documented in the hooks reference |
+| Multiple choice | `PermissionRequest` with `tool_name: AskUserQuestion` | allow with `updatedInput` = the original `questions` plus `answers` keyed by question text. A value is one label, a list of labels for multi-select, or any free text ("Other") | **Measured, works** (Phase 0) |
+| Plan approval | `PermissionRequest` with `tool_name: ExitPlanMode` | approve = allow **with `updatedInput` = the original input (the `plan`)**, plus `updatedPermissions: [{type: setMode, mode, destination: session}]` to pick the mode Claude carries on in. Keep planning = deny + message; the message becomes Claude's feedback | **Measured, works** (Phase 0). A bare allow without `updatedInput` is ignored |
+| MCP form | `Elicitation` | `hookSpecificOutput.action` = accept with `content` keyed by the schema's property names, or decline, or cancel. No output = the normal dialog | **Measured, works** (Phase 0) for `mode: form` |
 
-Sources: Claude Code hooks reference and Agent SDK "user input" guide, read against Claude Code
-2.1.331 (2.1.335 is the latest; Phase 0 runs on the latest).
+Sources: Claude Code hooks reference and Agent SDK "user input" guide, then measured on Claude
+Code 2.1.336 (the latest on 2026-12-04). See [Phase 0 results](#phase-0-results).
 
 **The toggle installs two hook entries now**, `PermissionRequest` (as today) and `Elicitation`,
 both pointing at the same `vitruvian-remote-agent permission-hook` command. The one-switch rule
@@ -86,7 +86,7 @@ the translator is the only code that names them, so a rename touches one file.
 |---|---|
 | Permission | Title `Claude wants to: <tool>`, project, the `detail` text (as today, at most 4 KiB), Approve / Deny |
 | Multiple choice | Per question: its header and text, a ChoicePicker (single or multi), each option's description under it, an "Other…" TextField. One **Send** button for all questions |
-| Plan | The plan as text (at most 16 KiB; when cut, a line says "the full plan is on the Mac"), **Approve**, **Keep planning**, a TextField for the note |
+| Plan | The plan as text (at most 16 KiB; when cut, a line says "the full plan is on the Mac"). The same choices as the Mac dialog: **Approve, auto mode**, **Approve, I'll approve edits**, and **Keep planning** with a TextField for the note |
 | MCP form | The server name and its message. One control per schema property: string → TextField, boolean → CheckBox, enum → ChoicePicker, number/integer → numeric TextField. Required fields marked. Submit / Decline. A schema the translator cannot map (nested objects, arrays of objects) → no phone screen; the helper answers "ask" at once so the Mac dialog shows |
 | MCP link (`mode: url`) | The message and the host of the link. **Open link** opens it in the phone's browser; the helper then answers "ask" so the Mac still owns completion. We never auto-accept a URL elicitation |
 
@@ -100,7 +100,8 @@ holds, not against anything the phone sends back about the question:
 
 - The action name must be one the question's kind allows; else `400`, the question stays open.
 - Multiple choice: every picked label must be one of that question's options; one label unless
-  `multiSelect`; "Other" text at most 1,000 characters. The `questions` sent back to Claude are
+  `multiSelect`; or, instead of labels, "Other" text of at most 1,000 characters (Claude Code
+  takes any string as an answer, so the check is ours to make). The `questions` sent back to Claude are
   the helper's stored copy, never the phone's.
 - MCP form: every value must match its property's type and enum; required properties present;
   unknown properties dropped; strings at most 4 KiB.
@@ -164,13 +165,10 @@ a contained job if the library stalls.
 
 Each phase ships on its own and leaves things working.
 
-0. **Measure the unknowns** on the latest Claude Code: does `PermissionRequest` fire for
-   `AskUserQuestion` and `ExitPlanMode`; does allow with `answers` in `updatedInput` answer the
-   question; what does deny's message do for `ExitPlanMode`; does `Elicitation` fire for a test
-   MCP server. Record versions and results here. **If the CLI does not let a hook answer
-   `AskUserQuestion` or `ExitPlanMode`, those rows are dropped and the design ships with
-   permission + MCP forms only.** No guessing past this step.
-1. **Mac helper:** the question queue, the translator, the answer check, the new endpoints, the
+0. **Measure the unknowns.** Done 2026-12-04: all four kinds can be answered from a hook. See
+   [Phase 0 results](#phase-0-results).
+1. **Mac helper:** first, stop forwarding `AskUserQuestion` and `ExitPlanMode` as plain
+   permission questions (see Phase 0, finding 2). Then the question queue, the translator, the answer check, the new endpoints, the
    second hook entry, the `a2ui` capability gate. Golden-file tests: one hook input per kind in,
    the exact A2UI messages out; answer-check tests for every rejection above; a test that a
    phone without `a2ui` gets "ask" at once.
@@ -180,6 +178,51 @@ Each phase ships on its own and leaves things working.
 3. **MCP forms**, then URL elicitations.
 4. After one release with both paths, the hand-built Approve / Deny card is removed; the old
    endpoints stay for older phones.
+
+## Phase 0 results
+
+Measured 2026-12-04 on Claude Code **2.1.336** (the latest), interactive sessions, model Sonnet
+5.5. Method: a throwaway session started with `--setting-sources local`, an extra `--settings`
+file that points `PermissionRequest`, `PreToolUse` and `Elicitation` at a logging script, and a
+tiny stdio MCP server whose one tool sends `elicitation/create`. The script logged every hook
+input and replied from a table, so each row below is one scripted reply and what Claude did next.
+
+| Test | Hook reply | What happened |
+|---|---|---|
+| One question, two options | allow, `updatedInput` = original `questions` + `answers: {"Which colour do you prefer?": "Blue"}` | No dialog. Claude received "Blue". The transcript shows "Allowed by PermissionRequest hook" |
+| Two questions in one call, the first multi-select | `answers` = `["Tea","Juice"]` and `"Something purple and fizzy"` (not an option) | No dialog. Claude received "Tea, Juice" and the free text verbatim |
+| Multiple choice, bare allow (no `answers`) | allow, no `updatedInput` | **The normal dialog showed on the Mac anyway.** This is what Remote's current Approve button does today: nothing harmful, but nothing useful |
+| Multiple choice, no reply | nothing printed | The normal dialog showed (the fallback works) |
+| Plan, keep planning | deny, message "Keep planning: add a step that also creates NOTES.md containing the word PINEAPPLE." | No dialog. Claude saw the message as an error, rewrote the plan to add NOTES.md, and called `ExitPlanMode` again |
+| Plan, bare allow | allow, no `updatedInput` (also tried with `setMode`) | **Ignored: the normal plan dialog showed.** |
+| Plan, allow with the plan echoed | allow, `updatedInput` = the original `tool_input` | No dialog. Claude left plan mode in the default mode and asked on the Mac before writing the file |
+| Plan, allow + mode | as above, plus `updatedPermissions: [{type: setMode, mode: acceptEdits, destination: session}]` | No dialog. Claude switched to accept-edits and wrote the file without asking |
+| MCP form | `Elicitation`, accept with `content: {name: "Ada", color: "blue", ok: true}` | No dialog. The MCP server received exactly that content |
+
+What the hooks send, for the Phase 1 golden files:
+
+- `AskUserQuestion` `tool_input`: `{"questions":[{"question","header","options":[{"label","description"}],"multiSelect"}]}`.
+- `ExitPlanMode` `tool_input`: `{"plan": "<markdown>"}`.
+- `Elicitation`: `mcp_server_name`, `message`, `mode` (`form` here), `requested_schema` (a JSON
+  Schema object: `properties` with `type`, `title`, optional `enum`, plus `required`), and the
+  usual `session_id`, `cwd`, `transcript_path`, `prompt_id`. `url` and `elicitation_id` were
+  absent for a form request.
+- `PermissionRequest` also carries `permission_mode` (`plan`, `default`, …).
+
+Two findings that change the design's emphasis:
+
+1. **Auto mode is now Claude Code's default.** In it, ordinary tool calls (our MCP tool included)
+   ran with no permission prompt, so the existing Approve/Deny feature fires much less than when
+   it was built. Multiple-choice questions and plan approval still always stop and ask, so they
+   are now the main reason to have the phone answer at all.
+2. **Today's phone already receives these questions and can't answer them.** Remote's hook
+   forwards `AskUserQuestion` and `ExitPlanMode` as "Claude wants to: AskUserQuestion" with
+   Approve/Deny. Approve does nothing (the Mac dialog shows anyway, after the wait); Deny hands
+   Claude a refusal instead of an answer. Phase 1 fixes this first: until the phone can draw them, the
+   helper answers "ask" at once for these two tools, so the Mac dialog shows straight away.
+
+Not measured: `mode: url` elicitations, decline and cancel replies, and `setMode` values other
+than `acceptEdits`. Phase 1's tests cover them.
 
 ## Not in scope
 
