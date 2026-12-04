@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! The Claude Desktop extension, `vrelay-<version>.mcpb`: a zip that holds
+//! The Claude Desktop extension, `vitruvian-desktop-relay-mcp-<version>.mcpb`: a zip that holds
 //! `plugin/claude-desktop/` (a `manifest.json` and `server/launch.sh`) and
 //! nothing else. It is a second way to give Claude Desktop the vrelay tools
 //! (the first is `vrelay agents install`, which edits Desktop's config and
@@ -51,9 +51,10 @@ use serde_json::Value;
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
 
-/// The extension's file name for a release.
+/// The extension's file name for a release: the plugin's own name (the
+/// repository's `vitruvian-<product>-mcp`), then the version.
 pub fn mcpb_name(v: &Version) -> String {
-    format!("vrelay-{v}.mcpb")
+    format!("{}-{v}.mcpb", vitruvian_relay_connector::agents::NAME)
 }
 
 /// Where the extension's files are, inside a release folder.
@@ -334,7 +335,7 @@ pub fn check_file(path: &Path, version: &Version) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Writes `out/vrelay-<version>.mcpb` from `folder/plugin/claude-desktop/`
+/// Writes `out/vitruvian-desktop-relay-mcp-<version>.mcpb` from `folder/plugin/claude-desktop/`
 /// (the release folder, so the files are the sealed ones). `None` when the
 /// release has no plugin folder at all; an error when it has one without the
 /// extension.

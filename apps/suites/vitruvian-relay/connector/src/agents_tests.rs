@@ -338,7 +338,10 @@ fn the_manifests_parse_and_agree_on_name_version_and_description() {
     let codex = read_json_str(embedded(".codex-plugin/plugin.json"));
     assert_eq!(codex["skills"], "./skills/");
     assert_eq!(codex["mcpServers"], "./.mcp.json");
-    assert_eq!(codex["interface"]["displayName"], "Vitruvian Relay");
+    assert_eq!(
+        codex["interface"]["displayName"],
+        "Vitruvian Desktop Relay MCP"
+    );
     // Claude Code and Antigravity read the same manifest.
     assert_eq!(
         embedded(".claude-plugin/plugin.json"),
@@ -411,7 +414,10 @@ fn the_shipped_command_fails_with_an_install_link_when_vrelay_is_missing() {
     let (code, out, err) = run_shipped(&r.home, r.bin.to_str().unwrap());
     assert_eq!(code, 127, "{out}{err}");
     assert!(out.is_empty(), "stdout is the protocol's: {out}");
-    assert!(err.contains("vrelay is not installed"), "{err}");
+    assert!(
+        err.contains("the vrelay connector is not installed"),
+        "{err}"
+    );
     assert!(err.contains("https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove"), "{err}");
 }
 
@@ -622,7 +628,8 @@ fn claude_install_registers_a_one_plugin_marketplace_that_runs_this_vrelay() {
     let rep = r.install(Agent::ClaudeCode);
     assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
     assert!(
-        rep.detail.contains("vitruvian-relay@vitruvian-relay"),
+        rep.detail
+            .contains("vitruvian-desktop-relay-mcp@vitruvian-desktop-relay-mcp"),
         "{rep:?}"
     );
     let dir = r.claude_dir();
@@ -650,10 +657,13 @@ fn claude_install_registers_a_one_plugin_marketplace_that_runs_this_vrelay() {
     assert_eq!(
         r.calls(),
         [
+            // First, what an earlier version may have left (nothing here).
+            "claude plugin marketplace list --json".to_string(),
+            "claude plugin list --json".to_string(),
             "claude plugin marketplace list --json".to_string(),
             format!("claude plugin marketplace add {}", dir.display()),
             "claude plugin list --json".to_string(),
-            "claude plugin install vitruvian-relay@vitruvian-relay --scope user".to_string(),
+            "claude plugin install vitruvian-desktop-relay-mcp@vitruvian-desktop-relay-mcp --scope user".to_string(),
         ]
     );
     let home = format!("HOME={}", r.home.display());
@@ -697,12 +707,12 @@ fn claude_install_twice_changes_nothing_and_refreshes_the_installed_copy() {
         "{calls:?}"
     );
     assert!(
-        calls.contains(&"claude plugin marketplace update vitruvian-relay".to_string()),
+        calls.contains(&"claude plugin marketplace update vitruvian-desktop-relay-mcp".to_string()),
         "{calls:?}"
     );
     assert!(
         calls.contains(
-            &"claude plugin update vitruvian-relay@vitruvian-relay --scope user".to_string()
+            &"claude plugin update vitruvian-desktop-relay-mcp@vitruvian-desktop-relay-mcp --scope user".to_string()
         ),
         "{calls:?}"
     );
@@ -1009,7 +1019,7 @@ fn gemini_install_twice_replaces_its_own_extension() {
     assert_eq!(
         calls
             .iter()
-            .filter(|c| c.contains("extensions uninstall vitruvian-relay"))
+            .filter(|c| c.contains("extensions uninstall vitruvian-desktop-relay-mcp"))
             .count(),
         2,
         "{calls:?}"
@@ -1035,7 +1045,7 @@ fn gemini_install_twice_replaces_its_own_extension() {
 
 #[test]
 fn gemini_never_replaces_an_extension_of_the_same_name_it_did_not_install() {
-    // Each is an extension called vitruvian-relay that vrelay did not install.
+    // Each is an extension called vitruvian-desktop-relay-mcp that vrelay did not install.
     let make: [(&str, Setup); 4] = [
         ("no-record", |r| {
             std::fs::create_dir_all(r.gemini_dir()).unwrap();
@@ -1096,7 +1106,7 @@ fn gemini_uninstall_removes_the_extension_and_its_source() {
     assert!(!r.data.join("agents").exists());
     assert!(r
         .calls()
-        .contains(&"gemini extensions uninstall vitruvian-relay".to_string()));
+        .contains(&"gemini extensions uninstall vitruvian-desktop-relay-mcp".to_string()));
     // Other extensions are not touched.
     r.install(Agent::Gemini);
     let other = r.home.join(".gemini/extensions/other");
@@ -1169,7 +1179,7 @@ fn opencode_install_adds_the_server_with_opencodes_command_and_writes_the_skills
     assert_eq!(
         r.calls(),
         [format!(
-            "opencode mcp add --global vitruvian-relay -- {} mcp",
+            "opencode mcp add --global vitruvian-desktop-relay-mcp -- {} mcp",
             r.cmd.display()
         )]
     );
@@ -1181,7 +1191,10 @@ fn opencode_install_adds_the_server_with_opencodes_command_and_writes_the_skills
             std::fs::read_to_string(d.join("SKILL.md")).unwrap(),
             embedded(&format!("skills/{s}/SKILL.md"))
         );
-        assert!(d.join(".vitruvian-relay").is_file(), "no marker in {s}");
+        assert!(
+            d.join(".vitruvian-desktop-relay-mcp").is_file(),
+            "no marker in {s}"
+        );
     }
     // Safe to repeat.
     let files = tree(&r.opencode_dir());
@@ -1233,7 +1246,7 @@ fn opencode_install_removes_skills_an_earlier_version_shipped_and_only_those() {
     r.install(Agent::OpenCode);
     let old = skills_dir(&r).join("vrelay-old");
     std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join(".vitruvian-relay"), "").unwrap();
+    std::fs::write(old.join(".vitruvian-desktop-relay-mcp"), "").unwrap();
     let theirs = skills_dir(&r).join("their-skill");
     std::fs::create_dir_all(&theirs).unwrap();
     let rep = r.install(Agent::OpenCode);
@@ -1288,7 +1301,8 @@ fn opencode_uninstall_removes_the_entry_and_every_comment_of_the_person_stays() 
     assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
     let with_entry = std::fs::read_to_string(&config).unwrap();
     assert!(
-        with_entry.contains("vitruvian-relay") && with_entry.contains("// My OpenCode settings.")
+        with_entry.contains("vitruvian-desktop-relay-mcp")
+            && with_entry.contains("// My OpenCode settings.")
     );
     let rep = r.uninstall(Agent::OpenCode);
     assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
@@ -1306,7 +1320,7 @@ fn opencode_uninstall_finds_the_entry_under_mcp_servers_too_and_in_a_plain_json_
     let config = r.opencode_dir().join("opencode.json");
     std::fs::write(
         &config,
-        "{\n  \"mcp\": {\n    \"servers\": {\n      \"vitruvian-relay\": {\"type\": \"local\"},\n      \"keep\": {\"type\": \"local\"}\n    }\n  }\n}\n",
+        "{\n  \"mcp\": {\n    \"servers\": {\n      \"vitruvian-desktop-relay-mcp\": {\"type\": \"local\"},\n      \"keep\": {\"type\": \"local\"}\n    }\n  }\n}\n",
     )
     .unwrap();
     let rep = r.uninstall(Agent::OpenCode);
@@ -1330,7 +1344,7 @@ fn opencode_uninstall_edits_a_linked_config_where_it_points() {
     r.install(Agent::OpenCode);
     assert!(std::fs::read_to_string(&dotfiles)
         .unwrap()
-        .contains("vitruvian-relay"));
+        .contains("vitruvian-desktop-relay-mcp"));
     r.uninstall(Agent::OpenCode);
     // Still a link, the target edited, its mode kept.
     assert!(std::fs::symlink_metadata(&link)
@@ -1351,7 +1365,8 @@ fn opencode_uninstall_checks_every_skill_before_touching_the_config() {
     let config = r.opencode_dir().join("opencode.jsonc");
     let before = std::fs::read_to_string(&config).unwrap();
     // One of the two skill folders stops being this plugin's.
-    std::fs::remove_file(skills_dir(&r).join("vrelay-control/.vitruvian-relay")).unwrap();
+    std::fs::remove_file(skills_dir(&r).join("vrelay-control/.vitruvian-desktop-relay-mcp"))
+        .unwrap();
     let rep = r.uninstall(Agent::OpenCode);
     assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
     assert!(rep.detail.contains("is not this plugin's skill"), "{rep:?}");
@@ -1367,13 +1382,13 @@ fn opencode_uninstall_of_a_config_it_cannot_edit_says_so_and_leaves_it() {
     let r = rig("opencode-unreadable", &["opencode"]);
     std::fs::create_dir_all(r.opencode_dir()).unwrap();
     let config = r.opencode_dir().join("opencode.jsonc");
-    std::fs::write(&config, "{\"mcp\": {\"vitruvian-relay\": ").unwrap();
+    std::fs::write(&config, "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": ").unwrap();
     let rep = r.uninstall(Agent::OpenCode);
     assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
     assert!(rep.detail.contains("by hand"), "{rep:?}");
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
-        "{\"mcp\": {\"vitruvian-relay\": "
+        "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": "
     );
 }
 
@@ -1839,7 +1854,8 @@ fn the_extensions_launcher_runs_the_installed_vrelay_or_says_how_to_get_it() {
     assert_eq!(code, 127, "{out}{err}");
     assert!(out.is_empty());
     assert!(
-        err.contains("vrelay is not installed") && err.contains("#install-and-remove"),
+        err.contains("the vrelay connector is not installed")
+            && err.contains("#install-and-remove"),
         "{err}"
     );
     executable(
@@ -1862,7 +1878,8 @@ fn codex_install_registers_a_one_plugin_marketplace_through_codexs_own_commands(
     let rep = r.install(Agent::Codex);
     assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
     assert!(
-        rep.detail.contains("vitruvian-relay@vitruvian-relay"),
+        rep.detail
+            .contains("vitruvian-desktop-relay-mcp@vitruvian-desktop-relay-mcp"),
         "{rep:?}"
     );
     let dir = r.codex_dir();
@@ -1872,7 +1889,7 @@ fn codex_install_registers_a_one_plugin_marketplace_through_codexs_own_commands(
     assert_eq!(market["plugins"][0]["name"], NAME);
     assert_eq!(
         market["plugins"][0]["source"],
-        json!({"source": "local", "path": "./plugins/vitruvian-relay"})
+        json!({"source": "local", "path": "./plugins/vitruvian-desktop-relay-mcp"})
     );
     let plugin = codex_plugin_dir(&r);
     assert_eq!(
@@ -1890,9 +1907,12 @@ fn codex_install_registers_a_one_plugin_marketplace_through_codexs_own_commands(
     assert_eq!(
         r.calls(),
         [
+            // First, what an earlier version may have left (nothing here).
+            "codex plugin marketplace list".to_string(),
+            "codex plugin list --json".to_string(),
             "codex plugin marketplace list".to_string(),
             format!("codex plugin marketplace add {}", dir.display()),
-            "codex plugin add vitruvian-relay@vitruvian-relay".to_string(),
+            "codex plugin add vitruvian-desktop-relay-mcp@vitruvian-desktop-relay-mcp".to_string(),
         ]
     );
     assert_eq!(r.json_state("cplugins.json").len(), 1);
@@ -2101,7 +2121,7 @@ fn desktop_text(r: &Rig) -> String {
 fn entry_text(r: &Rig, pad: &str) -> String {
     let cmd = r.cmd.to_str().unwrap();
     format!(
-        "\"vitruvian-relay\": {{\n{pad}  \"args\": [\n{pad}    \"mcp\"\n{pad}  ],\n{pad}  \"command\": \"{cmd}\"\n{pad}}}"
+        "\"vitruvian-desktop-relay-mcp\": {{\n{pad}  \"args\": [\n{pad}    \"mcp\"\n{pad}  ],\n{pad}  \"command\": \"{cmd}\"\n{pad}}}"
     )
 }
 
@@ -2122,7 +2142,8 @@ fn claude_desktop_install_creates_the_config_when_there_is_none() {
     let rep = r.install(Agent::ClaudeDesktop);
     assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
     assert!(
-        rep.detail.contains("added mcpServers.vitruvian-relay"),
+        rep.detail
+            .contains("added mcpServers.vitruvian-desktop-relay-mcp"),
         "{rep:?}"
     );
     assert_eq!(
@@ -2220,9 +2241,12 @@ fn claude_desktop_install_keeps_the_files_own_indentation_and_line_endings() {
         }
         match name {
             "crlf" => assert!(!text.replace("\r\n", "").contains('\n'), "{name}: {text:?}"),
-            "tabs" => assert!(text.contains("\n\t\t\"vitruvian-relay\""), "{name}: {text}"),
+            "tabs" => assert!(
+                text.contains("\n\t\t\"vitruvian-desktop-relay-mcp\""),
+                "{name}: {text}"
+            ),
             "four" => assert!(
-                text.contains("\n        \"vitruvian-relay\""),
+                text.contains("\n        \"vitruvian-desktop-relay-mcp\""),
                 "{name}: {text}"
             ),
             "oneline" => assert_eq!(text.lines().count(), 1, "{name}: {text}"),
@@ -2318,7 +2342,7 @@ fn claude_desktop_never_overwrites_or_removes_an_entry_it_did_not_write() {
     ] {
         let r = desktop_rig("desktop-foreign");
         let doc = format!(
-            "{{\n  \"mcpServers\": {{\n    \"vitruvian-relay\": {entry}\n  }},\n  \"x\": 1\n}}\n"
+            "{{\n  \"mcpServers\": {{\n    \"vitruvian-desktop-relay-mcp\": {entry}\n  }},\n  \"x\": 1\n}}\n"
         );
         std::fs::write(r.desktop_config(), &doc).unwrap();
         let rep = r.install(Agent::ClaudeDesktop);
@@ -2358,7 +2382,7 @@ fn claude_desktop_leaves_a_config_it_cannot_read_alone() {
     assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
     assert!(
         rep.detail
-            .contains("add the \"vitruvian-relay\" entry by hand"),
+            .contains("add the \"vitruvian-desktop-relay-mcp\" entry by hand"),
         "{rep:?}"
     );
     assert_eq!(desktop_text(&r), "{\"mcpServers\": []}");
@@ -2392,7 +2416,7 @@ fn claude_desktop_edits_a_linked_config_where_it_points_and_keeps_its_mode() {
         .is_symlink());
     assert!(std::fs::read_to_string(&dotfiles)
         .unwrap()
-        .contains("vitruvian-relay"));
+        .contains("vitruvian-desktop-relay-mcp"));
     assert_eq!(
         std::fs::metadata(&dotfiles).unwrap().permissions().mode() & 0o777,
         0o640
@@ -2403,4 +2427,374 @@ fn claude_desktop_edits_a_linked_config_where_it_points_and_keeps_its_mode() {
         .unwrap()
         .file_type()
         .is_symlink());
+}
+
+// ---------------------------------------- the earlier name, and moving off it
+
+const OLD: &str = LEGACY_NAME;
+
+fn put_state(r: &Rig, file: &str, v: Value) {
+    std::fs::create_dir_all(r.state()).unwrap();
+    std::fs::write(r.state().join(file), v.to_string()).unwrap();
+}
+
+fn names(list: &[Value], key: &str) -> Vec<String> {
+    list.iter()
+        .map(|m| m[key].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn the_names_are_the_repositorys_convention_and_the_old_one_is_kept_for_cleaning_up() {
+    assert_eq!(NAME, "vitruvian-desktop-relay-mcp");
+    assert_eq!(TITLE, "Vitruvian Desktop Relay MCP");
+    assert_eq!(LEGACY_NAME, "vitruvian-relay");
+    assert_ne!(NAME, OLD);
+}
+
+#[test]
+fn claude_install_removes_what_it_wrote_under_the_old_name_so_nothing_is_listed_twice() {
+    let r = rig("migrate-claude", &["claude"]);
+    std::fs::create_dir_all(r.claude_dir()).unwrap();
+    put_state(
+        &r,
+        "markets.json",
+        json!([{"name": OLD, "path": r.claude_dir()}]),
+    );
+    put_state(
+        &r,
+        "plugins.json",
+        json!([{"id": format!("{OLD}@{OLD}"), "scope": "user"}]),
+    );
+    let rep = r.install(Agent::ClaudeCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail.contains(&format!("removed the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert_eq!(names(&r.json_state("markets.json"), "name"), [NAME]);
+    assert_eq!(
+        names(&r.json_state("plugins.json"), "id"),
+        [format!("{NAME}@{NAME}")]
+    );
+    let calls = r.calls();
+    assert!(
+        calls.contains(&format!("claude plugin uninstall {OLD}@{OLD} --scope user")),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&format!("claude plugin marketplace remove {OLD}")),
+        "{calls:?}"
+    );
+    // A second install finds nothing to move and says nothing about it.
+    let again = r.install(Agent::ClaudeCode);
+    assert!(!again.detail.contains("earlier"), "{again:?}");
+}
+
+#[test]
+fn claude_install_leaves_an_old_name_marketplace_that_is_not_vrelays_alone() {
+    let r = rig("migrate-claude-foreign", &["claude"]);
+    let checkout = r.root.join("elsewhere");
+    std::fs::create_dir_all(checkout.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        checkout.join(".claude-plugin/marketplace.json"),
+        json!({"name": OLD, "plugins": []}).to_string(),
+    )
+    .unwrap();
+    put_state(&r, "markets.json", json!([{"name": OLD, "path": checkout}]));
+    let rep = r.install(Agent::ClaudeCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(!rep.detail.contains("removed the earlier"), "{rep:?}");
+    let markets = r.json_state("markets.json");
+    assert_eq!(markets.len(), 2, "{markets:?}");
+    assert!(
+        r.calls()
+            .iter()
+            .all(|c| !c.contains(&format!("remove {OLD}"))),
+        "{:?}",
+        r.calls()
+    );
+}
+
+#[test]
+fn codex_install_removes_what_it_wrote_under_the_old_name() {
+    let r = rig("migrate-codex", &["codex"]);
+    std::fs::create_dir_all(r.codex_dir()).unwrap();
+    put_state(
+        &r,
+        "cmarkets.json",
+        json!([{"name": OLD, "path": r.codex_dir()}]),
+    );
+    put_state(
+        &r,
+        "cplugins.json",
+        json!([{"pluginId": format!("{OLD}@{OLD}")}]),
+    );
+    let rep = r.install(Agent::Codex);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail.contains(&format!("removed the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert_eq!(names(&r.json_state("cmarkets.json"), "name"), [NAME]);
+    assert_eq!(
+        names(&r.json_state("cplugins.json"), "pluginId"),
+        [format!("{NAME}@{NAME}")]
+    );
+    // One from elsewhere under the old name is not ours to touch.
+    let r = rig("migrate-codex-foreign", &["codex"]);
+    put_state(
+        &r,
+        "cmarkets.json",
+        json!([{"name": OLD, "path": "/somewhere/else"}]),
+    );
+    let rep = r.install(Agent::Codex);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert_eq!(r.json_state("cmarkets.json").len(), 2);
+}
+
+#[test]
+fn antigravity_install_removes_its_old_folder_and_not_somebody_elses() {
+    let r = rig("migrate-agy", &["agy"]);
+    let old = r.home.join(".gemini/config/plugins").join(OLD);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("plugin.json"), json!({"name": OLD}).to_string()).unwrap();
+    let rep = r.install(Agent::Antigravity);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail.contains(&format!("removed the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert!(!old.exists());
+    assert!(r.antigravity_dir().join("plugin.json").is_file());
+    // A folder of that name that is another plugin's stays.
+    let r = rig("migrate-agy-foreign", &["agy"]);
+    let old = r.home.join(".gemini/config/plugins").join(OLD);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(
+        old.join("plugin.json"),
+        json!({"name": "someone-elses"}).to_string(),
+    )
+    .unwrap();
+    let rep = r.install(Agent::Antigravity);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail
+            .contains(&format!("could not remove the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert!(old.join("plugin.json").is_file());
+}
+
+#[test]
+fn gemini_install_removes_its_old_extension_and_not_one_it_did_not_install() {
+    let record = |r: &Rig, source: &Path| {
+        let old = r.home.join(".gemini/extensions").join(OLD);
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(
+            old.join("gemini-extension.json"),
+            json!({"name": OLD}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            old.join(".gemini-extension-install.json"),
+            json!({"source": source, "type": "local"}).to_string(),
+        )
+        .unwrap();
+        old
+    };
+    let r = rig("migrate-gemini", &["gemini"]);
+    std::fs::create_dir_all(r.gemini_source()).unwrap();
+    let old = record(&r, &r.gemini_source());
+    let rep = r.install(Agent::Gemini);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail.contains(&format!("removed the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert!(!old.exists());
+    assert!(r.gemini_dir().join("gemini-extension.json").is_file());
+    assert!(r
+        .calls()
+        .contains(&format!("gemini extensions uninstall {OLD}")));
+    // Installed from somewhere else: not vrelay's.
+    let r = rig("migrate-gemini-foreign", &["gemini"]);
+    let old = record(&r, Path::new("/somewhere/else"));
+    let rep = r.install(Agent::Gemini);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail
+            .contains(&format!("could not remove the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert!(old.is_dir());
+    assert!(
+        r.calls()
+            .iter()
+            .all(|c| !c.contains(&format!("uninstall {OLD}"))),
+        "{:?}",
+        r.calls()
+    );
+}
+
+#[test]
+fn opencode_install_moves_its_old_entry_and_skills_and_keeps_every_comment() {
+    let ours = "/Users/me/.local/share/vrelay/vrelay";
+    let config = format!(
+        "{{\n  // mine\n  \"mcp\": {{\n    // old vrelay\n    \"{OLD}\": {{\"type\": \"local\", \"command\": [\"{ours}\", \"mcp\"]}},\n    \"pagerduty\": {{\"type\": \"remote\", \"url\": \"https://x\"}}\n  }}\n}}\n"
+    );
+    let r = rig("migrate-opencode", &["opencode"]);
+    std::fs::create_dir_all(r.opencode_dir().join("skills")).unwrap();
+    let file = r.opencode_dir().join("opencode.jsonc");
+    std::fs::write(&file, &config).unwrap();
+    for s in ["vrelay-setup", "vrelay-control"] {
+        let d = skills_dir(&r).join(s);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("SKILL.md"), "old").unwrap();
+        std::fs::write(d.join(".vitruvian-relay"), "").unwrap();
+    }
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail
+            .contains(&format!("removed the earlier {OLD} MCP server")),
+        "{rep:?}"
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains(&format!("\"{OLD}\"")), "{text}");
+    assert!(
+        text.contains(&format!("\"{NAME}\""))
+            && text.contains("// mine")
+            && text.contains("\"pagerduty\""),
+        "{text}"
+    );
+    assert!(
+        !text.contains("// old vrelay"),
+        "its own comment goes with it: {text}"
+    );
+    for s in ["vrelay-setup", "vrelay-control"] {
+        let d = skills_dir(&r).join(s);
+        assert_ne!(std::fs::read_to_string(d.join("SKILL.md")).unwrap(), "old");
+        assert!(d.join(".vitruvian-desktop-relay-mcp").is_file());
+        assert!(!d.join(".vitruvian-relay").exists());
+    }
+    // An entry of the old name that is another program's stays.
+    let r = rig("migrate-opencode-foreign", &["opencode"]);
+    std::fs::create_dir_all(r.opencode_dir()).unwrap();
+    let theirs = format!("{{\n  \"mcp\": {{\n    \"{OLD}\": {{\"type\": \"local\", \"command\": [\"/usr/bin/other\", \"serve\"]}}\n  }}\n}}\n");
+    std::fs::write(r.opencode_dir().join("opencode.jsonc"), &theirs).unwrap();
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(!rep.detail.contains("removed the earlier"), "{rep:?}");
+    assert!(
+        std::fs::read_to_string(r.opencode_dir().join("opencode.jsonc"))
+            .unwrap()
+            .contains("/usr/bin/other")
+    );
+}
+
+#[test]
+fn claude_desktop_install_moves_its_old_entry_and_not_one_that_is_another_programs() {
+    let r = desktop_rig("migrate-desktop");
+    let old = format!(
+        "{{\n  \"mcpServers\": {{\n    \"{OLD}\": {{\n      \"args\": [\n        \"mcp\"\n      ],\n      \"command\": \"/Users/me/.local/share/vrelay/vrelay\"\n    }},\n    \"keep\": {{\"command\": \"x\"}}\n  }},\n  \"prefs\": 1\n}}\n"
+    );
+    std::fs::write(r.desktop_config(), &old).unwrap();
+    let rep = r.install(Agent::ClaudeDesktop);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(
+        rep.detail.contains(&format!("removed the earlier {OLD}")),
+        "{rep:?}"
+    );
+    let v = read_json(&r.desktop_config());
+    let servers = v["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.keys().collect::<Vec<_>>(), ["keep", NAME]);
+    assert_eq!(v["prefs"], 1);
+    // The one that is another program's is left, and the new one is added.
+    let r = desktop_rig("migrate-desktop-foreign");
+    std::fs::write(
+        r.desktop_config(),
+        format!("{{\n  \"mcpServers\": {{\n    \"{OLD}\": {{\"command\": \"/usr/bin/other\", \"args\": [\"x\"]}}\n  }}\n}}\n"),
+    )
+    .unwrap();
+    let rep = r.install(Agent::ClaudeDesktop);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    let servers = read_json(&r.desktop_config())["mcpServers"].clone();
+    assert_eq!(servers[OLD]["command"], "/usr/bin/other");
+    assert_eq!(servers[NAME]["args"], json!(["mcp"]));
+}
+
+#[test]
+fn uninstall_clears_the_old_name_too_even_when_only_that_is_there() {
+    // Claude Code: only the old registration exists.
+    let r = rig("migrate-uninstall", &["claude", "codex"]);
+    std::fs::create_dir_all(r.claude_dir()).unwrap();
+    put_state(
+        &r,
+        "markets.json",
+        json!([{"name": OLD, "path": r.claude_dir()}]),
+    );
+    put_state(
+        &r,
+        "plugins.json",
+        json!([{"id": format!("{OLD}@{OLD}"), "scope": "user"}]),
+    );
+    let rep = r.uninstall(Agent::ClaudeCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    assert!(
+        rep.detail.contains(&format!("removed the earlier {OLD}")),
+        "{rep:?}"
+    );
+    assert!(r.json_state("markets.json").is_empty() && r.json_state("plugins.json").is_empty());
+    assert!(!r.claude_dir().exists());
+    // Codex: old and new both there.
+    std::fs::create_dir_all(r.codex_dir()).unwrap();
+    put_state(
+        &r,
+        "cmarkets.json",
+        json!([{"name": OLD, "path": r.codex_dir()}]),
+    );
+    put_state(
+        &r,
+        "cplugins.json",
+        json!([{"pluginId": format!("{OLD}@{OLD}")}]),
+    );
+    assert_eq!(r.install(Agent::Codex).outcome, Outcome::Installed);
+    put_state(
+        &r,
+        "cmarkets.json",
+        json!([{"name": OLD, "path": r.codex_dir()}, {"name": NAME, "path": r.codex_dir()}]),
+    );
+    put_state(
+        &r,
+        "cplugins.json",
+        json!([{"pluginId": format!("{OLD}@{OLD}")}, {"pluginId": format!("{NAME}@{NAME}")}]),
+    );
+    let rep = r.uninstall(Agent::Codex);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    assert!(r.json_state("cmarkets.json").is_empty() && r.json_state("cplugins.json").is_empty());
+    // Nothing of either: skipped, no mention of an earlier name.
+    let r = rig("migrate-uninstall-none", &["claude"]);
+    let rep = r.uninstall(Agent::ClaudeCode);
+    assert_eq!(
+        (rep.outcome, rep.detail.as_str()),
+        (Outcome::Skipped, "not installed")
+    );
+}
+
+#[test]
+fn the_opencode_uninstall_clears_the_old_entry_too() {
+    let r = rig("migrate-opencode-uninstall", &["opencode"]);
+    std::fs::create_dir_all(r.opencode_dir()).unwrap();
+    let file = r.opencode_dir().join("opencode.jsonc");
+    let doc = format!("{{\n  \"mcp\": {{\n    \"{OLD}\": {{\"type\": \"local\", \"command\": [\"/a/vrelay\", \"mcp\"]}}\n  }}\n}}\n");
+    std::fs::write(&file, &doc).unwrap();
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    assert!(
+        rep.detail
+            .contains(&format!("the earlier {OLD} MCP server")),
+        "{rep:?}"
+    );
+    assert!(!std::fs::read_to_string(&file).unwrap().contains(OLD));
 }

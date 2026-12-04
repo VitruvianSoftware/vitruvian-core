@@ -25,7 +25,7 @@
 # other manifest in this plugin runs (agents_tests holds that).
 v="$HOME/.local/share/vrelay/vrelay"
 [ -x "$v" ] || v="$(command -v vrelay)" || {
-	echo "vitruvian-relay: vrelay is not installed. Install it: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove" >&2
+	echo "vitruvian-desktop-relay-mcp: the vrelay connector is not installed. Install it: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove" >&2
 	exit 127
 }
 exec "$v" mcp

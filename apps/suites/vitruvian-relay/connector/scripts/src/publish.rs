@@ -20,7 +20,7 @@
 
 //! `bazel run //apps/suites/vitruvian-relay/connector/scripts:publish -- --tag <tag> --dir <dir>`:
 //! attaches what `package` wrote (the tarball, its `.sha256` and the Claude
-//! Desktop extension `vrelay-<v>.mcpb`) to the GitHub release `<tag>`, then
+//! Desktop extension `vitruvian-desktop-relay-mcp-<v>.mcpb`) to the GitHub release `<tag>`, then
 //! asks GitHub what the release holds and fails unless all three are there at
 //! the size they were uploaded. The release workflow
 //! runs it after the binaries are notarised. (Vitruvian Speaker 1.12.0 and

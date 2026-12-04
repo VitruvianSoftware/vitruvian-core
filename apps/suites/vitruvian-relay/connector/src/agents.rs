@@ -50,8 +50,18 @@ use crate::jsonc;
 use crate::proc::output_within;
 use crate::Result;
 
-/// The plugin's name in every agent, and the MCP server's name.
-pub const NAME: &str = "vitruvian-relay";
+/// The plugin's name in every agent, and the MCP server's name: the
+/// repository's convention (`vitruvian-<product>-mcp`, as `vitruvian-tesla-mcp`
+/// and `vitruvian-slack-mcp`), for the product's current name, Vitruvian
+/// Desktop Relay.
+pub const NAME: &str = "vitruvian-desktop-relay-mcp";
+
+/// What it was called before: `vrelay agents install` removes what an earlier
+/// version wrote under this name, so nothing is listed twice.
+pub const LEGACY_NAME: &str = "vitruvian-relay";
+
+/// The title every manifest and registry entry shows.
+pub const TITLE: &str = "Vitruvian Desktop Relay MCP";
 
 /// The plugin folder (`connector/plugin/`), file by file. A test holds that
 /// this is every file in the folder except [`NOT_EMBEDDED`].
@@ -345,6 +355,8 @@ impl Installer<'_> {
     pub fn install(&self, agents: &[Agent]) -> Vec<Report> {
         self.each(agents, |a| {
             self.validate()?;
+            // Before anything is read or changed, earlier installs included.
+            self.command_str()?;
             match a {
                 Agent::ClaudeCode => self.install_claude(),
                 Agent::Antigravity => self.install_antigravity(),
@@ -394,6 +406,85 @@ impl Installer<'_> {
             }
         }
         Ok(())
+    }
+
+    /// What to tell the person about the removal of what an earlier version
+    /// wrote under [`LEGACY_NAME`]: nothing if there was nothing.
+    fn legacy_note(r: &Result<(Outcome, String)>) -> Option<String> {
+        match r {
+            Ok((Outcome::Removed, d)) => Some(format!("removed the earlier {LEGACY_NAME} ({d})")),
+            Err(e) => Some(format!("could not remove the earlier {LEGACY_NAME}: {e}")),
+            _ => None,
+        }
+    }
+
+    /// An uninstall that also clears the earlier name: `legacy` ran first.
+    fn with_legacy(
+        legacy: Result<(Outcome, String)>,
+        new: Result<(Outcome, String)>,
+    ) -> Result<(Outcome, String)> {
+        let note = Self::legacy_note(&legacy);
+        let removed = matches!(legacy, Ok((Outcome::Removed, _)));
+        match (new, note) {
+            (Ok((Outcome::Skipped, _)), Some(n)) if removed => Ok((Outcome::Removed, n)),
+            (Ok((o, d)), Some(n)) => Ok((o, format!("{d}; {n}"))),
+            (new, _) => new,
+        }
+    }
+
+    fn migrate_claude(&self) -> Option<String> {
+        Self::legacy_note(&self.uninstall_claude_as(LEGACY_NAME))
+    }
+
+    fn migrate_codex(&self) -> Option<String> {
+        Self::legacy_note(&self.uninstall_codex_as(LEGACY_NAME))
+    }
+
+    fn migrate_antigravity(&self) -> Option<String> {
+        Self::legacy_note(&self.uninstall_antigravity_as(LEGACY_NAME))
+    }
+
+    fn migrate_gemini(&self) -> Option<String> {
+        Self::legacy_note(&self.uninstall_gemini_as(LEGACY_NAME))
+    }
+
+    fn migrate_claude_desktop(&self) -> Option<String> {
+        Self::legacy_note(&self.uninstall_claude_desktop_as(LEGACY_NAME))
+    }
+
+    fn uninstall_claude(&self) -> Result<(Outcome, String)> {
+        Self::with_legacy(
+            self.uninstall_claude_as(LEGACY_NAME),
+            self.uninstall_claude_as(NAME),
+        )
+    }
+
+    fn uninstall_codex(&self) -> Result<(Outcome, String)> {
+        Self::with_legacy(
+            self.uninstall_codex_as(LEGACY_NAME),
+            self.uninstall_codex_as(NAME),
+        )
+    }
+
+    fn uninstall_antigravity(&self) -> Result<(Outcome, String)> {
+        Self::with_legacy(
+            self.uninstall_antigravity_as(LEGACY_NAME),
+            self.uninstall_antigravity_as(NAME),
+        )
+    }
+
+    fn uninstall_gemini(&self) -> Result<(Outcome, String)> {
+        Self::with_legacy(
+            self.uninstall_gemini_as(LEGACY_NAME),
+            self.uninstall_gemini_as(NAME),
+        )
+    }
+
+    fn uninstall_claude_desktop(&self) -> Result<(Outcome, String)> {
+        Self::with_legacy(
+            self.uninstall_claude_desktop_as(LEGACY_NAME),
+            self.uninstall_claude_desktop_as(NAME),
+        )
     }
 
     fn each(
@@ -457,6 +548,7 @@ impl Installer<'_> {
             return Ok((Outcome::Skipped, "claude is not on PATH".into()));
         };
         let dir = self.claude_dir();
+        let migrated = self.migrate_claude();
         replace_dir(&dir, |tmp| self.write_claude_marketplace(tmp))?;
         let markets = self.claude_marketplaces(&claude)?;
         let id = format!("{NAME}@{NAME}");
@@ -504,12 +596,17 @@ impl Installer<'_> {
         } else {
             self.run(&claude, &["plugin", "install", &id, "--scope", "user"])?;
         }
+        if let Some(n) = migrated {
+            detail.push_str(&format!("; {n}"));
+        }
         Ok((Outcome::Installed, detail))
     }
 
-    fn uninstall_claude(&self) -> Result<(Outcome, String)> {
+    fn uninstall_claude_as(&self, name: &str) -> Result<(Outcome, String)> {
         let dir = self.claude_dir();
-        let had_dir = std::fs::symlink_metadata(&dir).is_ok();
+        // The folder is the one the current name uses too: only that name's
+        // uninstall clears it, the earlier name's only clears its registration.
+        let had_dir = name == NAME && std::fs::symlink_metadata(&dir).is_ok();
         let Some(claude) = (self.look_path)("claude") else {
             if !had_dir {
                 return Ok((Outcome::Skipped, "claude is not on PATH".into()));
@@ -526,38 +623,42 @@ impl Installer<'_> {
         };
         let mut did = had_dir;
         let markets = self.claude_marketplaces(&claude)?;
-        let ours = markets.iter().find(|(n, _)| n == NAME).map(|(_, p)| p);
+        let ours = markets.iter().find(|(n, _)| n == name).map(|(_, p)| p);
         if let Some(where_) = ours {
             if !same_path(where_, &dir) {
                 // Someone registered this plugin from elsewhere, such as a
                 // repository checkout. That is theirs to remove.
-                remove_all(&dir)?;
+                if name == NAME {
+                    remove_all(&dir)?;
+                }
                 let _ = std::fs::remove_dir(self.agents_dir());
                 return Ok((
                     Outcome::Skipped,
                     format!(
                         "registered from {}, not by vrelay agents install, so it was left alone \
-                         (remove it with `claude plugin marketplace remove {NAME}`)",
+                         (remove it with `claude plugin marketplace remove {name}`)",
                         where_.display()
                     ),
                 ));
             }
         }
-        let id = format!("{NAME}@{NAME}");
+        let id = format!("{name}@{name}");
         if self.claude_plugin_installed(&claude, &id)? {
             self.run(&claude, &["plugin", "uninstall", &id, "--scope", "user"])?;
             did = true;
         }
         if ours.is_some() {
-            self.run(&claude, &["plugin", "marketplace", "remove", NAME])?;
+            self.run(&claude, &["plugin", "marketplace", "remove", name])?;
             did = true;
         }
-        remove_all(&dir)?;
+        if name == NAME {
+            remove_all(&dir)?;
+        }
         let _ = std::fs::remove_dir(self.agents_dir()); // if nothing else is in it
         if !did {
             return Ok((Outcome::Skipped, "not installed".into()));
         }
-        Ok((Outcome::Removed, format!("plugin and marketplace {NAME}")))
+        Ok((Outcome::Removed, format!("plugin and marketplace {name}")))
     }
 
     /// Lays out a marketplace whose one plugin is `./plugin`, with an
@@ -632,8 +733,8 @@ impl Installer<'_> {
 
     // ---- Antigravity --------------------------------------------------------
 
-    fn antigravity_dir(&self) -> PathBuf {
-        self.home.join(".gemini/config/plugins").join(NAME)
+    fn antigravity_dir(&self, name: &str) -> PathBuf {
+        self.home.join(".gemini/config/plugins").join(name)
     }
 
     fn install_antigravity(&self) -> Result<(Outcome, String)> {
@@ -643,8 +744,9 @@ impl Installer<'_> {
                 "agy is not on PATH and ~/.gemini does not exist".into(),
             ));
         }
-        let dir = self.antigravity_dir();
-        check_antigravity_owned(&dir)?;
+        let dir = self.antigravity_dir(NAME);
+        let migrated = self.migrate_antigravity();
+        check_antigravity_owned(&dir, NAME)?;
         let mcp = self.mcp_config()?;
         replace_dir(&dir, |tmp| {
             write_file(
@@ -654,18 +756,19 @@ impl Installer<'_> {
             write_file(&tmp.join("mcp_config.json"), &mcp)?;
             self.write_skills(&tmp.join("skills"))
         })?;
-        Ok((
-            Outcome::Installed,
-            format!("plugin folder {}", dir.display()),
-        ))
+        let mut detail = format!("plugin folder {}", dir.display());
+        if let Some(n) = migrated {
+            detail.push_str(&format!("; {n}"));
+        }
+        Ok((Outcome::Installed, detail))
     }
 
-    fn uninstall_antigravity(&self) -> Result<(Outcome, String)> {
-        let dir = self.antigravity_dir();
+    fn uninstall_antigravity_as(&self, name: &str) -> Result<(Outcome, String)> {
+        let dir = self.antigravity_dir(name);
         if std::fs::symlink_metadata(&dir).is_err() {
             return Ok((Outcome::Skipped, "not installed".into()));
         }
-        check_antigravity_owned(&dir)?;
+        check_antigravity_owned(&dir, name)?;
         remove_all(&dir)?;
         Ok((Outcome::Removed, format!("deleted {}", dir.display())))
     }
@@ -679,8 +782,8 @@ impl Installer<'_> {
     }
 
     /// Where Gemini CLI keeps the installed extension.
-    fn gemini_dir(&self) -> PathBuf {
-        self.home.join(".gemini/extensions").join(NAME)
+    fn gemini_dir(&self, name: &str) -> PathBuf {
+        self.home.join(".gemini/extensions").join(name)
     }
 
     fn install_gemini(&self) -> Result<(Outcome, String)> {
@@ -688,9 +791,10 @@ impl Installer<'_> {
             return Ok((Outcome::Skipped, "gemini is not on PATH".into()));
         };
         let source = self.gemini_source();
-        let installed = self.gemini_dir();
+        let installed = self.gemini_dir(NAME);
+        let migrated = self.migrate_gemini();
         // Before anything is written or changed.
-        check_gemini_owned(&installed, &source)?;
+        check_gemini_owned(&installed, &source, NAME)?;
         let mut manifest = self.plugin.json("gemini-extension.json")?;
         manifest["mcpServers"] = json!({NAME: self.server()?});
         let manifest = marshal(&manifest)?;
@@ -715,22 +819,25 @@ impl Installer<'_> {
                 "--skip-settings",
             ],
         )?;
+        if let Some(n) = migrated {
+            detail.push_str(&format!("; {n}"));
+        }
         Ok((Outcome::Installed, detail))
     }
 
-    fn uninstall_gemini(&self) -> Result<(Outcome, String)> {
+    fn uninstall_gemini_as(&self, name: &str) -> Result<(Outcome, String)> {
         let source = self.gemini_source();
-        let installed = self.gemini_dir();
-        let had_source = std::fs::symlink_metadata(&source).is_ok();
+        let installed = self.gemini_dir(name);
+        let had_source = name == NAME && std::fs::symlink_metadata(&source).is_ok();
         let has_extension = std::fs::symlink_metadata(&installed).is_ok();
         let mut done = Vec::new();
         if has_extension {
             // Refuses an extension of this name that is not ours.
-            check_gemini_owned(&installed, &source)?;
+            check_gemini_owned(&installed, &source, name)?;
             match (self.look_path)("gemini") {
                 Some(gemini) => {
-                    self.run(&gemini, &["extensions", "uninstall", NAME])?;
-                    done.push(format!("extension {NAME}"));
+                    self.run(&gemini, &["extensions", "uninstall", name])?;
+                    done.push(format!("extension {name}"));
                 }
                 None => {
                     remove_all(&installed)?;
@@ -777,6 +884,7 @@ impl Installer<'_> {
             return Ok((Outcome::Skipped, "codex is not on PATH".into()));
         };
         let dir = self.codex_dir();
+        let migrated = self.migrate_codex();
         replace_dir(&dir, |tmp| self.write_codex_marketplace(tmp))?;
         let markets = self.codex_marketplaces(&codex)?;
         let id = format!("{NAME}@{NAME}");
@@ -810,12 +918,17 @@ impl Installer<'_> {
         // The install and the update in one: it takes the folder as it is now
         // (a new version is a new cached copy) and is harmless twice.
         self.run(&codex, &["plugin", "add", &id])?;
+        if let Some(n) = migrated {
+            detail.push_str(&format!("; {n}"));
+        }
         Ok((Outcome::Installed, detail))
     }
 
-    fn uninstall_codex(&self) -> Result<(Outcome, String)> {
+    fn uninstall_codex_as(&self, name: &str) -> Result<(Outcome, String)> {
         let dir = self.codex_dir();
-        let had_dir = std::fs::symlink_metadata(&dir).is_ok();
+        // The folder is the one the current name uses too: only that name's
+        // uninstall clears it, the earlier name's only clears its registration.
+        let had_dir = name == NAME && std::fs::symlink_metadata(&dir).is_ok();
         let Some(codex) = (self.look_path)("codex") else {
             if !had_dir {
                 return Ok((Outcome::Skipped, "codex is not on PATH".into()));
@@ -832,36 +945,40 @@ impl Installer<'_> {
         };
         let mut did = had_dir;
         let markets = self.codex_marketplaces(&codex)?;
-        let ours = markets.iter().find(|(n, _)| n == NAME).map(|(_, p)| p);
+        let ours = markets.iter().find(|(n, _)| n == name).map(|(_, p)| p);
         if let Some(where_) = ours {
             if !same_path(where_, &dir) {
-                remove_all(&dir)?;
+                if name == NAME {
+                    remove_all(&dir)?;
+                }
                 let _ = std::fs::remove_dir(self.agents_dir());
                 return Ok((
                     Outcome::Skipped,
                     format!(
                         "registered from {}, not by vrelay agents install, so it was left alone \
-                         (remove it with `codex plugin marketplace remove {NAME}`)",
+                         (remove it with `codex plugin marketplace remove {name}`)",
                         where_.display()
                     ),
                 ));
             }
         }
-        let id = format!("{NAME}@{NAME}");
+        let id = format!("{name}@{name}");
         if self.codex_plugin_installed(&codex, &id)? {
             self.run(&codex, &["plugin", "remove", &id])?;
             did = true;
         }
         if ours.is_some() {
-            self.run(&codex, &["plugin", "marketplace", "remove", NAME])?;
+            self.run(&codex, &["plugin", "marketplace", "remove", name])?;
             did = true;
         }
-        remove_all(&dir)?;
+        if name == NAME {
+            remove_all(&dir)?;
+        }
         let _ = std::fs::remove_dir(self.agents_dir());
         if !did {
             return Ok((Outcome::Skipped, "not installed".into()));
         }
-        Ok((Outcome::Removed, format!("plugin and marketplace {NAME}")))
+        Ok((Outcome::Removed, format!("plugin and marketplace {name}")))
     }
 
     /// Lays out a marketplace whose one plugin is `plugins/<name>`, with an
@@ -971,6 +1088,7 @@ impl Installer<'_> {
                 "Claude Desktop has not been run (no ~/Library/Application Support/Claude)".into(),
             ));
         }
+        let migrated = self.migrate_claude_desktop();
         let entry = self.server()?;
         let file = self.desktop_config();
         let (target, text) = match self.read_desktop_config()? {
@@ -1005,10 +1123,11 @@ impl Installer<'_> {
             )
         })?;
         if put == jsonc::Put::Unchanged {
-            return Ok((
-                Outcome::Installed,
-                format!("mcpServers.{NAME} in {} is already set", file.display()),
-            ));
+            let mut detail = format!("mcpServers.{NAME} in {} is already set", file.display());
+            if let Some(n) = migrated {
+                detail.push_str(&format!("; {n}"));
+            }
+            return Ok((Outcome::Installed, detail));
         }
         let mode = {
             use std::os::unix::fs::PermissionsExt;
@@ -1021,21 +1140,22 @@ impl Installer<'_> {
             jsonc::Put::Replaced => "updated",
             _ => "added",
         };
-        Ok((
-            Outcome::Installed,
-            format!(
-                "{what} mcpServers.{NAME} in {} (restart Claude Desktop to use it)",
-                file.display()
-            ),
-        ))
+        let mut detail = format!(
+            "{what} mcpServers.{NAME} in {} (restart Claude Desktop to use it)",
+            file.display()
+        );
+        if let Some(n) = migrated {
+            detail.push_str(&format!("; {n}"));
+        }
+        Ok((Outcome::Installed, detail))
     }
 
-    fn uninstall_claude_desktop(&self) -> Result<(Outcome, String)> {
+    fn uninstall_claude_desktop_as(&self, name: &str) -> Result<(Outcome, String)> {
         let file = self.desktop_config();
         let Some((target, text)) = self.read_desktop_config()? else {
             return Ok((Outcome::Skipped, "not installed".into()));
         };
-        let path = ["mcpServers", NAME];
+        let path = ["mcpServers", name];
         let broken = |e: String| {
             format!(
                 "{} is not JSON vrelay can edit ({e}), so it was left alone",
@@ -1052,7 +1172,7 @@ impl Installer<'_> {
             return Ok((
                 Outcome::Skipped,
                 format!(
-                    "the mcpServers entry named {NAME:?} in {} was not written by vrelay, so it \
+                    "the mcpServers entry named {name:?} in {} was not written by vrelay, so it \
                      was left alone",
                     file.display()
                 ),
@@ -1060,7 +1180,7 @@ impl Installer<'_> {
         }
         let (new, _) = jsonc::remove_member(&text, &path).map_err(|e| {
             format!(
-                "could not edit {} ({e}): remove the {NAME:?} entry under \"mcpServers\" by hand",
+                "could not edit {} ({e}): remove the {name:?} entry under \"mcpServers\" by hand",
                 file.display()
             )
         })?;
@@ -1075,7 +1195,7 @@ impl Installer<'_> {
         write_file_mode(&target, new.as_bytes(), mode)?;
         Ok((
             Outcome::Removed,
-            format!("mcpServers.{NAME} in {}", file.display()),
+            format!("mcpServers.{name} in {}", file.display()),
         ))
     }
 
@@ -1103,6 +1223,15 @@ impl Installer<'_> {
         for s in &skills {
             check_skill_owned(&root.join(s))?;
         }
+        // The entry an earlier version wrote under its old name goes first.
+        let migrated = match self.remove_opencode_server(LEGACY_NAME, true) {
+            Ok(Some(f)) => Some(format!(
+                "removed the earlier {LEGACY_NAME} MCP server from {}",
+                f.display()
+            )),
+            Ok(None) => None,
+            Err(e) => Some(format!("could not remove the earlier {LEGACY_NAME}: {e}")),
+        };
         // OpenCode's own command edits its config and keeps the comments in it.
         self.run(
             &opencode,
@@ -1126,6 +1255,9 @@ impl Installer<'_> {
         let mut detail = format!("MCP server {NAME} and skills {}", skills.join(", "));
         if !stale.is_empty() {
             detail.push_str(&format!("; removed old skills {}", stale.join(", ")));
+        }
+        if let Some(n) = migrated {
+            detail.push_str(&format!("; {n}"));
         }
         Ok((Outcome::Installed, detail))
     }
@@ -1152,8 +1284,17 @@ impl Installer<'_> {
             remove_all(&root.join(s))?;
             done.push(format!("skill {s}"));
         }
-        if let Some(file) = self.remove_opencode_server()? {
+        if let Some(file) = self.remove_opencode_server(NAME, false)? {
             done.insert(0, format!("MCP server in {}", file.display()));
+        }
+        // And the one an earlier version wrote under its old name.
+        match self.remove_opencode_server(LEGACY_NAME, true) {
+            Ok(Some(file)) => done.insert(
+                0,
+                format!("the earlier {LEGACY_NAME} MCP server in {}", file.display()),
+            ),
+            Ok(None) => {}
+            Err(e) => done.push(format!("could not remove the earlier {LEGACY_NAME}: {e}")),
         }
         if done.is_empty() {
             return Ok((Outcome::Skipped, "not installed".into()));
@@ -1164,9 +1305,12 @@ impl Installer<'_> {
     /// Deletes the server entry from OpenCode's global config, keeping the
     /// rest of the file, comments included, as it was. A config that is a
     /// link (into a dotfiles repository, say) is edited where it points.
-    fn remove_opencode_server(&self) -> Result<Option<PathBuf>> {
-        for name in ["opencode.jsonc", "opencode.json"] {
-            let file = self.opencode_dir().join(name);
+    ///
+    /// With `only_ours`, an entry is removed only if it is shaped like the one
+    /// this installer writes (`command` = `[<a vrelay>, "mcp"]`, nothing else).
+    fn remove_opencode_server(&self, name: &str, only_ours: bool) -> Result<Option<PathBuf>> {
+        for fname in ["opencode.jsonc", "opencode.json"] {
+            let file = self.opencode_dir().join(fname);
             if std::fs::symlink_metadata(&file).is_err() {
                 continue;
             }
@@ -1175,10 +1319,18 @@ impl Installer<'_> {
             let mut text = std::fs::read_to_string(&target)
                 .map_err(|e| format!("read {}: {e}", target.display()))?;
             let mut removed_any = false;
-            for at in [&["mcp", "servers", NAME][..], &["mcp", NAME][..]] {
+            for at in [&["mcp", "servers", name][..], &["mcp", name][..]] {
+                if only_ours
+                    && !jsonc::member_value(&text, at)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| opencode_entry_is_ours(&v))
+                {
+                    continue;
+                }
                 let (out, removed) = jsonc::remove_member(&text, at).map_err(|e| {
                     format!(
-                        "could not edit {} ({e}): remove the {NAME:?} entry under \"mcp\" by hand",
+                        "could not edit {} ({e}): remove the {name:?} entry under \"mcp\" by hand",
                         file.display()
                     )
                 })?;
@@ -1205,10 +1357,24 @@ impl Installer<'_> {
     }
 }
 
+/// Whether an OpenCode MCP entry is the one this installer writes: a local
+/// server whose `command` is exactly `[<path ending /vrelay>, "mcp"]`.
+fn opencode_entry_is_ours(v: &Value) -> bool {
+    let Some(cmd) = v.get("command").and_then(Value::as_array) else {
+        return false;
+    };
+    cmd.len() == 2
+        && cmd[1] == "mcp"
+        && cmd[0].as_str().is_some_and(|c| {
+            let p = Path::new(c);
+            p.is_absolute() && p.file_name().is_some_and(|n| n == "vrelay")
+        })
+}
+
 /// Refuses a plugin folder that some other plugin owns, and a link: install
 /// never writes one, so it is someone's own setup, such as a link into a
 /// checkout.
-fn check_antigravity_owned(dir: &Path) -> Result<()> {
+fn check_antigravity_owned(dir: &Path, name: &str) -> Result<()> {
     let Ok(info) = std::fs::symlink_metadata(dir) else {
         return Ok(());
     };
@@ -1222,7 +1388,7 @@ fn check_antigravity_owned(dir: &Path) -> Result<()> {
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string));
-    if named.as_deref() == Some(NAME) {
+    if named.as_deref() == Some(name) {
         return Ok(());
     }
     Err(format!(
@@ -1234,14 +1400,14 @@ fn check_antigravity_owned(dir: &Path) -> Result<()> {
 /// Refuses an extension folder Gemini CLI holds under this name that vrelay
 /// did not install: one that is a link, or that was not installed from
 /// vrelay's own source folder.
-fn check_gemini_owned(installed: &Path, source: &Path) -> Result<()> {
+fn check_gemini_owned(installed: &Path, source: &Path, name: &str) -> Result<()> {
     let Ok(info) = std::fs::symlink_metadata(installed) else {
         return Ok(());
     };
     if info.file_type().is_symlink() {
         return Err(format!(
             "{} is a link (a `gemini extensions link`), not an extension vrelay installed, so it was left alone: \
-             run `gemini extensions uninstall {NAME}` and run this again",
+             run `gemini extensions uninstall {name}` and run this again",
             installed.display()
         ));
     }
@@ -1258,18 +1424,27 @@ fn check_gemini_owned(installed: &Path, source: &Path) -> Result<()> {
         return Ok(());
     }
     Err(format!(
-        "the Gemini CLI extension {NAME} ({}) was not installed by vrelay, so it was left alone: \
-         run `gemini extensions uninstall {NAME}` and run this again",
+        "the Gemini CLI extension {name} ({}) was not installed by vrelay, so it was left alone: \
+         run `gemini extensions uninstall {name}` and run this again",
         installed.display()
     ))
 }
 
 /// Left in each skill folder install writes, so a later install or uninstall
 /// knows the folder is this plugin's.
-const SKILL_MARKER: &str = ".vitruvian-relay";
+const SKILL_MARKER: &str = ".vitruvian-desktop-relay-mcp";
+
+/// What an earlier version left in its skill folders.
+const LEGACY_SKILL_MARKER: &str = ".vitruvian-relay";
 
 const SKILL_MARKER_NOTE: &str =
     "Written by `vrelay agents install`; `vrelay agents uninstall` removes this folder.\n";
+
+/// Whether a skill folder carries this plugin's marker, or the one an earlier
+/// version of it left.
+fn has_marker(dir: &Path) -> bool {
+    dir.join(SKILL_MARKER).exists() || dir.join(LEGACY_SKILL_MARKER).exists()
+}
 
 /// Refuses a skill folder that is not this plugin's: one with no marker,
 /// unless it is a link to the same skill inside a copy of this plugin (a hand
@@ -1284,7 +1459,7 @@ fn check_skill_owned(dir: &Path) -> Result<()> {
             links_to_our_skill(&t, &dir.file_name().unwrap_or_default().to_string_lossy())
         })
     } else {
-        dir.join(SKILL_MARKER).exists()
+        has_marker(dir)
     };
     if ours {
         return Ok(());
@@ -1307,7 +1482,9 @@ fn links_to_our_skill(target: &Path, skill: &str) -> bool {
     if n < 3 || parts[n - 1] != skill || parts[n - 2] != "skills" {
         return false;
     }
-    parts[n - 3] == NAME || (n >= 4 && parts[n - 3] == "plugin" && parts[n - 4] == "connector")
+    parts[n - 3] == NAME
+        || parts[n - 3] == LEGACY_NAME
+        || (n >= 4 && parts[n - 3] == "plugin" && parts[n - 4] == "connector")
 }
 
 /// Skill folders carrying this plugin's marker whose names are not in
@@ -1326,7 +1503,7 @@ fn stale_skills(root: &Path, current: &[String]) -> Result<Vec<String>> {
         if current.contains(&name) || !is_dir {
             continue;
         }
-        if e.path().join(SKILL_MARKER).exists() {
+        if has_marker(&e.path()) {
             stale.push(name);
         }
     }

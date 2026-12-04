@@ -1,6 +1,6 @@
 ---
 name: vrelay-setup
-description: Install vrelay (the Vitruvian Relay connector on a Mac), sign it in, add its URL to Claude, and understand the rules that limit what a remote call may do. Use when the user wants to set up, install, sign in to or fix vrelay, or when a vrelay tool says it is not installed, signed out, or not connected.
+description: Install vrelay (the connector of Vitruvian Desktop Relay on a Mac), sign it in, add its URL to Claude, and understand the rules that limit what a remote call may do. Use when the user wants to set up, install, sign in to or fix vrelay, or when a vrelay tool says it is not installed, signed out, or not connected.
 ---
 
 # vrelay setup
@@ -39,10 +39,10 @@ through its own tools and points at the installed vrelay by its full path.
 Restart the agent session afterwards so the tools appear; Claude Desktop needs
 to be quit and reopened. `vrelay agents uninstall` takes it all out again.
 
-Claude Desktop can also take the `vrelay-<version>.mcpb` extension from the
+Claude Desktop can also take the `vitruvian-desktop-relay-mcp-<version>.mcpb` extension from the
 same release (open it in Claude Desktop). It runs the installed vrelay too, so
 install vrelay first. Use either that or `agents install`, not both: both are
-called `vitruvian-relay`.
+called `vitruvian-desktop-relay-mcp`.
 
 ## Sign in
 

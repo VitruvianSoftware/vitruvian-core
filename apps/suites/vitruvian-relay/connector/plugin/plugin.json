@@ -1,7 +1,7 @@
 {
-  "name": "vitruvian-relay",
+  "name": "vitruvian-desktop-relay-mcp",
   "version": "0.1.0",
-  "description": "Check on and control the Vitruvian Relay connector (vrelay) on this Mac: status, pause, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+  "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
   "author": {
     "name": "VitruvianSoftware",
     "url": "https://github.com/VitruvianSoftware"

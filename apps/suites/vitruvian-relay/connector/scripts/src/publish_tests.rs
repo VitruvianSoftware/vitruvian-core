@@ -50,7 +50,7 @@ fn out_dir(name: &str) -> (PathBuf, Vec<u8>) {
 /// A `.mcpb` whose manifest says `version`.
 fn extension(version: &str) -> Vec<u8> {
     let manifest = serde_json::json!({
-        "manifest_version": "0.3", "name": "vitruvian-relay", "version": version,
+        "manifest_version": "0.3", "name": "vitruvian-desktop-relay-mcp", "version": version,
         "description": "d", "author": {"name": "a"},
         "server": {"type": "binary", "entry_point": "server/launch.sh",
                    "mcp_config": {"command": "/bin/sh", "args": ["${__dirname}/server/launch.sh"]}},

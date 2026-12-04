@@ -46,11 +46,11 @@ use crate::update::{self, Host, SystemHost};
 use crate::{control, status, Result};
 
 /// The server's name, and the plugin's.
-pub const SERVER_NAME: &str = "vitruvian-relay";
+pub const SERVER_NAME: &str = crate::agents::NAME;
 
 /// What the agent is told about the tools.
-pub const INSTRUCTIONS: &str = "Checks on and controls the vrelay connector on this Mac, \
-which lets Claude use this Mac from elsewhere.
+pub const INSTRUCTIONS: &str = "Checks on and controls Vitruvian Desktop Relay on this Mac: the vrelay connector, \
+which lets Claude on the web or your phone use this Mac.
 Start with status. If it says signed out, or the link is not connected, walk the person through the vrelay-setup skill: they sign in themselves with `vrelay login` in a terminal.
 pause stops all remote access at once and is safe whenever the person asks, or something looks wrong. There is no tool to turn remote access back on: that is `vrelay resume`, which the person runs in a terminal.
 These tools cannot sign in or out and cannot edit the rules (rules.toml); do not try to do either another way. The person does that at a terminal.
@@ -260,7 +260,7 @@ fn initialize(params: &Value) -> Value {
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {
             "name": SERVER_NAME,
-            "title": "Vitruvian Relay",
+            "title": crate::agents::TITLE,
             "version": crate::version::VERSION,
         },
         "instructions": INSTRUCTIONS,

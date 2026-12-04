@@ -39,7 +39,7 @@ fn removes_the_member_and_keeps_everything_else() {
     "servers": {
       // About relay.
       // Second line.
-      "vitruvian-relay": {
+      "vitruvian-desktop-relay-mcp": {
         "type": "local",
         "command": ["/x/vrelay", "mcp"]
       },
@@ -48,7 +48,7 @@ fn removes_the_member_and_keeps_everything_else() {
   }
 }
 "#,
-            path: &["mcp", "servers", "vitruvian-relay"],
+            path: &["mcp", "servers", "vitruvian-desktop-relay-mcp"],
             want: r#"{
   "mcp": {
     "servers": {
@@ -194,8 +194,8 @@ fn a_real_opencode_config_loses_only_the_entry_and_its_comment() {
       }
     },
     "servers": {
-      // Vitruvian Relay: status and control for the Mac connector.
-      "vitruvian-relay": {
+      // Vitruvian Desktop Relay MCP: status and control for the Mac connector.
+      "vitruvian-desktop-relay-mcp": {
         "type": "local",
         "command": ["/Users/me/.local/share/vrelay/vrelay", "mcp"]
       },
@@ -207,10 +207,11 @@ fn a_real_opencode_config_loses_only_the_entry_and_its_comment() {
   }
 }
 "#;
-    let (got, removed) = remove_member(doc, &["mcp", "servers", "vitruvian-relay"]).unwrap();
+    let (got, removed) =
+        remove_member(doc, &["mcp", "servers", "vitruvian-desktop-relay-mcp"]).unwrap();
     assert!(removed);
     assert!(
-        !got.contains("vrelay") && !got.contains("Vitruvian Relay"),
+        !got.contains("vrelay") && !got.contains("Vitruvian Desktop Relay"),
         "{got}"
     );
     for keep in [
@@ -221,7 +222,7 @@ fn a_real_opencode_config_loses_only_the_entry_and_its_comment() {
     ] {
         assert!(got.contains(keep), "lost {keep:?}:\n{got}");
     }
-    let entry = "      // Vitruvian Relay: status and control for the Mac connector.\n      \"vitruvian-relay\": {\n        \"type\": \"local\",\n        \"command\": [\"/Users/me/.local/share/vrelay/vrelay\", \"mcp\"]\n      },\n";
+    let entry = "      // Vitruvian Desktop Relay MCP: status and control for the Mac connector.\n      \"vitruvian-desktop-relay-mcp\": {\n        \"type\": \"local\",\n        \"command\": [\"/Users/me/.local/share/vrelay/vrelay\", \"mcp\"]\n      },\n";
     assert_eq!(
         got,
         doc.replacen(entry, "", 1),

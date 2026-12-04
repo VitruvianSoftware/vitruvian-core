@@ -32,7 +32,7 @@ fn v() -> Version {
 
 fn manifest(version: &str) -> serde_json::Value {
     serde_json::json!({
-        "manifest_version": "0.3", "name": "vitruvian-relay", "version": version,
+        "manifest_version": "0.3", "name": "vitruvian-desktop-relay-mcp", "version": version,
         "description": "d", "author": {"name": "a"},
         "server": {"type": "binary", "entry_point": "server/launch.sh",
                    "mcp_config": {"command": "/bin/sh", "args": ["${__dirname}/server/launch.sh"]}},
@@ -314,7 +314,7 @@ fn write_makes_the_extension_from_the_release_folders_own_plugin() {
     let folder = release_folder(&t, "0.3.1", true, true);
     let out = t.join("out");
     let path = write(&folder, &v(), &out).unwrap().unwrap();
-    assert_eq!(path, out.join("vrelay-0.3.1.mcpb"));
+    assert_eq!(path, out.join("vitruvian-desktop-relay-mcp-0.3.1.mcpb"));
     let got = check_file(&path, &v()).unwrap();
     assert_eq!(
         got.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
@@ -360,7 +360,7 @@ fn write_makes_the_extension_from_the_release_folders_own_plugin() {
 
 #[test]
 fn the_name_is_per_version_and_not_per_platform() {
-    assert_eq!(mcpb_name(&v()), "vrelay-0.3.1.mcpb");
+    assert_eq!(mcpb_name(&v()), "vitruvian-desktop-relay-mcp-0.3.1.mcpb");
 }
 
 #[test]

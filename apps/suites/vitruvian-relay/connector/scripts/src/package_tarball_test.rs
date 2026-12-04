@@ -103,11 +103,10 @@ fn the_package_target_makes_the_release_tarball() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     files.sort();
-    let mcpb = format!("vrelay-{version}.mcpb");
-    assert_eq!(
-        files,
-        [name.clone(), format!("{name}.sha256"), mcpb.clone()]
-    );
+    let mcpb = format!("vitruvian-desktop-relay-mcp-{version}.mcpb");
+    let mut want = vec![name.clone(), format!("{name}.sha256"), mcpb.clone()];
+    want.sort();
+    assert_eq!(files, want);
 
     let folder = format!("vrelay-{version}");
     let names = tar_list(&tarball);

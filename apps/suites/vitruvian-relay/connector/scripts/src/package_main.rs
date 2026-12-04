@@ -20,7 +20,7 @@
 
 //! `bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir> [--sign]`
 //! writes `vrelay-<version>-darwin-arm64.tar.gz`, its `.sha256` and the Claude
-//! Desktop extension `vrelay-<version>.mcpb` to `<dir>`.
+//! Desktop extension `vitruvian-desktop-relay-mcp-<version>.mcpb` to `<dir>`.
 //! What it holds, and what `--sign` does, is in `vrelay_install::package`.
 //!
 //! `--expect-version <v>` fails unless this build is that version (the

@@ -1,6 +1,6 @@
 ---
 name: vrelay-control
-description: Check on or control vrelay, the Vitruvian Relay connector on this Mac - status, pausing and resuming remote calls, reloading rules, what remote calls ran recently, and whether an update is available. Use when the user asks whether their Mac is reachable from Claude, wants to stop or restart remote access, or asks what was run on it.
+description: Check on or control vrelay, the connector of Vitruvian Desktop Relay on this Mac - status, pausing remote calls, reloading rules, what remote calls ran recently, and whether an update is available. Use when the user asks whether their Mac is reachable from Claude, wants to stop or restart remote access, or asks what was run on it.
 ---
 
 # vrelay control

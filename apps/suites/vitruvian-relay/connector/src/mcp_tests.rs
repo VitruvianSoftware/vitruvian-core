@@ -123,7 +123,10 @@ fn initialize_agrees_a_version_and_says_what_the_server_is() {
     assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(r["id"], 1);
     assert_eq!(r["jsonrpc"], "2.0");
-    assert_eq!(r["result"]["serverInfo"]["name"], "vitruvian-relay");
+    assert_eq!(
+        r["result"]["serverInfo"]["name"],
+        "vitruvian-desktop-relay-mcp"
+    );
     assert_eq!(
         r["result"]["serverInfo"]["version"],
         crate::version::VERSION
@@ -206,7 +209,7 @@ fn serve_answers_each_line_in_order_and_writes_only_json_lines() {
     assert_eq!(replies.len(), 4, "{text}");
     assert_eq!(
         replies[0]["result"]["serverInfo"]["name"],
-        "vitruvian-relay"
+        "vitruvian-desktop-relay-mcp"
     );
     assert_eq!(replies[1]["error"]["code"], -32700);
     assert_eq!(
