@@ -1134,6 +1134,29 @@ fn redact_secret_header(arg: &str) -> Option<(usize, String)> {
 /// installation token) and refresh.
 const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
 
+/// Where a stateless App installation token's body (`<app id>_<JWT>`,
+/// starting at `body`) ends, or None if it is not that shape: 1-20 digits,
+/// `_`, then three non-empty parts joined by `.`. Nothing is assumed about
+/// what the JWT header says.
+fn stateless_token_end(bytes: &[u8], body: usize) -> Option<usize> {
+    let rest = &bytes[body..];
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if !(1..=20).contains(&digits) || rest.get(digits) != Some(&b'_') {
+        return None;
+    }
+    let jwt = body + digits + 1;
+    let mut end = jwt
+        + bytes[jwt..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
+            .count();
+    while end > jwt && bytes[end - 1] == b'.' {
+        end -= 1;
+    }
+    let parts: Vec<&[u8]> = bytes[jwt..end].split(|&b| b == b'.').collect();
+    (parts.len() >= 3 && parts.iter().all(|p| !p.is_empty())).then_some(end)
+}
+
 /// `text` with every GitHub token hidden by its prefix, wherever it sits:
 /// after `;`, `=`, `(`, a quote or at the start of a word, not only where a
 /// name like `token=` or a URL's userinfo announces it. A token runs while
@@ -1142,30 +1165,11 @@ const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_",
 /// (`xghp_…`) or with nothing after it is not a token.
 ///
 /// Since 2026-10-02 an App installation token is `ghs_<app id>_<JWT>`, and a
-/// JWT is three base64url parts (which use `-` too) joined by `.`, its header
-/// always starting `eyJ`. Stopping at the first `.` or `-` would show most of
-/// it, so a token that starts `<digits>_eyJ` runs through `-` and `.` as well,
-/// to its end; only a trailing `.` (a sentence's full stop) is kept outside
-/// it, since a signature can end in `-`.
-/// Where a stateless App installation token's body (`<app id>_<JWT>`,
-/// starting at `body`) ends, or None if it is not that shape.
-fn stateless_token_end(bytes: &[u8], body: usize) -> Option<usize> {
-    let rest = &bytes[body..];
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if !(1..=20).contains(&digits) || !rest[digits..].starts_with(b"_eyJ") {
-        return None;
-    }
-    let mut end = body
-        + rest
-            .iter()
-            .take_while(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
-            .count();
-    while bytes[end - 1] == b'.' {
-        end -= 1;
-    }
-    Some(end)
-}
-
+/// JWT is three base64url parts (which use `-` too) joined by `.`. Stopping at
+/// the first `.` or `-` would show most of it, so a token of that shape (see
+/// [`stateless_token_end`]) runs through `-` and `.` as well, to its end; only
+/// a trailing `.` (a sentence's full stop) is kept outside it, since a
+/// signature can end in `-`.
 pub fn redact_github_tokens(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -3073,6 +3077,14 @@ mod tests {
                 format!("t={}", stateless(60, "Q")),
                 "t=<redacted>".to_string(),
             ),
+            // A header that is not the usual `eyJ…` JSON start.
+            (
+                format!(
+                    "t={}",
+                    stateless(9, "").replacen("_eyJhbGci", "_QUJDREVG", 1)
+                ),
+                "t=<redacted>".to_string(),
+            ),
         ] {
             assert_eq!(
                 red("tool", &[arg.as_str()]),
@@ -3102,6 +3114,7 @@ mod tests {
             (format!("{classic}-tail"), "<redacted>-tail"),
             (format!("{classic}.md"), "<redacted>.md"),
             ("ghs_1234567_notajwt.txt".to_string(), "<redacted>.txt"),
+            ("ghs_1234567_a..b.txt".to_string(), "<redacted>..b.txt"),
         ] {
             assert_eq!(
                 red("tool", &[arg.as_str()]),
