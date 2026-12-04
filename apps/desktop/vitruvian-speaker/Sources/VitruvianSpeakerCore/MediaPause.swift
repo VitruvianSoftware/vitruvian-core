@@ -601,9 +601,15 @@ public struct NowPlayingSession: Equatable, Sendable {
     /// resumed (resume only plays what is paused); but its app is not
     /// counted as paused, so the scripts try it too.
     public var confirmed: Bool
+    /// When the app's process started (`ProcessIdentity.started`), read by
+    /// the helper as it paused it. A resume plays only that same process:
+    /// once the app has quit, macOS can give its id to another program, and
+    /// that one is left alone. Every session the helper reports has it (one
+    /// without is not held); nil only in a test's made-up session.
+    public var started: Double?
 
     public init(pid: Int32, bundleID: String, parentBundleID: String? = nil, name: String,
-                title: String? = nil, item: String? = nil, confirmed: Bool = true) {
+                title: String? = nil, item: String? = nil, confirmed: Bool = true, started: Double? = nil) {
         self.pid = pid
         self.bundleID = bundleID
         self.parentBundleID = parentBundleID
@@ -611,6 +617,13 @@ public struct NowPlayingSession: Equatable, Sendable {
         self.title = title
         self.item = item
         self.confirmed = confirmed
+        self.started = started
+    }
+
+    /// Whether `pid` is still the process that was paused, by its start
+    /// (`startOf` reads a process's start now).
+    func isSameProcess(startOf: (Int32) -> Double?) -> Bool {
+        started.map { startOf(pid) == $0 } ?? true
     }
 
     /// Whether audio from `bundleID` (CoreAudio's answer) is this session's
@@ -622,13 +635,18 @@ public struct NowPlayingSession: Equatable, Sendable {
         }
     }
 
+    /// A session as the helper reported it. Refused without its process's
+    /// start: the helper leaves it out only when the process had already
+    /// gone, and a session that cannot be told apart from a later process
+    /// at its id is never played.
     init?(json: [String: Any], confirmed: Bool = true) {
         guard let pid = (json["pid"] as? NSNumber)?.int32Value, pid > 0,
-              let bundleID = json["bundleID"] as? String, !bundleID.isEmpty else { return nil }
+              let bundleID = json["bundleID"] as? String, !bundleID.isEmpty,
+              let started = (json["started"] as? NSNumber)?.doubleValue else { return nil }
         let name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? bundleID
         self.init(pid: pid, bundleID: bundleID, parentBundleID: json["parentBundleID"] as? String,
                   name: name, title: (json["title"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                  item: json["item"] as? String, confirmed: confirmed)
+                  item: json["item"] as? String, confirmed: confirmed, started: started)
     }
 }
 
@@ -730,6 +748,14 @@ public struct PerlNowPlayingRunner: NowPlayingRunner {
            let text = String(data: data, encoding: .utf8) {
             env["VITRUVIAN_SPEAKER_MR_TITLES"] = text
         }
+        // Each process's start, so the helper checks once more, just before
+        // it plays: the id may have gone to another program since.
+        let starts = Dictionary(sessions.compactMap { s in s.started.map { (String(s.pid), $0) } },
+                                uniquingKeysWith: { a, _ in a })
+        if !starts.isEmpty, let data = try? JSONSerialization.data(withJSONObject: starts),
+           let text = String(data: data, encoding: .utf8) {
+            env["VITRUVIAN_SPEAKER_MR_STARTS"] = text
+        }
         return env
     }
 
@@ -821,6 +847,10 @@ enum NowPlayingRemote {
         let name: String
         let path: NSObject
         let isCurrent: Bool
+        /// When its process started, read as MediaRemote named the client:
+        /// read later (after a pause has settled), the id could be another
+        /// program's by then.
+        let started: Double?
         var state: UInt32?
         var info: [String: Any] = [:]
 
@@ -838,6 +868,7 @@ enum NowPlayingRemote {
 
         var session: [String: Any] {
             var s: [String: Any] = ["pid": pid, "bundleID": bundleID, "name": name]
+            if let started { s["started"] = started }
             if let parentBundleID { s["parentBundleID"] = parentBundleID }
             if let title { s["title"] = title }
             if let item { s["item"] = item }
@@ -889,6 +920,7 @@ enum NowPlayingRemote {
         let (currentPID, listed) = lock.withLock { (current, found) }
         var clients: [Client] = []
         for c in listed {
+            let started = ProcessIdentity.of(c.pid)?.started
             let app = NSRunningApplication(processIdentifier: c.pid)
             guard app?.isTerminated != true,
                   let bundleID = app?.bundleIdentifier ?? c.bundle, !bundleID.isEmpty,
@@ -896,7 +928,7 @@ enum NowPlayingRemote {
             let name = [c.name, app?.localizedName].compactMap { $0?.nilIfEmpty }.first ?? bundleID
             clients.append(Client(pid: c.pid, bundleID: bundleID,
                                   parentBundleID: c.parent?.nilIfEmpty.flatMap { $0 == bundleID ? nil : $0 },
-                                  name: name, path: path, isCurrent: c.pid == currentPID))
+                                  name: name, path: path, isCurrent: c.pid == currentPID, started: started))
         }
         // Each one's state and what it plays, all at once.
         let reads = DispatchGroup()
@@ -1077,11 +1109,12 @@ enum NowPlayingRemote {
 
     /// Plays each paused client again -- only if it is the same app, still
     /// paused, and showing the same title when one was recorded.
-    static func resume(pids: [Int32], titles: [String: String]) {
+    static func resume(pids: [Int32], titles: [String: String], starts: [String: Double] = [:]) {
         let all = clients()
         var resumed: [Int32] = []
         for pid in pids {
-            guard let client = all.first(where: { $0.pid == pid }), !client.isPlaying else { continue }
+            guard isSameProcess(pid, starts: starts),
+                  let client = all.first(where: { $0.pid == pid }), !client.isPlaying else { continue }
             if let expected = titles[String(pid)], let now = client.title, now != expected { continue }
             if client.state.map({ $0 != statePaused && $0 != 0 }) == true { continue }
             var sent = send(play, to: client)
@@ -1089,6 +1122,15 @@ enum NowPlayingRemote {
             if sent { resumed.append(pid) }
         }
         emit(["done": true, "resumed": resumed.map { Int($0) }])
+    }
+
+    /// Whether `pid` is still the process that was paused, by the start
+    /// Vitruvian Speaker passed (`VITRUVIAN_SPEAKER_MR_STARTS`); one with no start passed
+    /// is not checked here (Vitruvian Speaker already refused it).
+    static func isSameProcess(_ pid: Int32, starts: [String: Double],
+                              startOf: (Int32) -> Double? = { ProcessIdentity.of($0)?.started }) -> Bool {
+        guard let expected = starts[String(pid)] else { return true }
+        return startOf(pid) == expected
     }
 
     /// Every client, read only.
@@ -1114,9 +1156,12 @@ public func vitruvianSpeakerMediaRemoteEntry() {
         .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
     let titles = (env["VITRUVIAN_SPEAKER_MR_TITLES"]?.data(using: .utf8))
         .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+    let starts = (env["VITRUVIAN_SPEAKER_MR_STARTS"]?.data(using: .utf8))
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?
+        .compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
     switch env["VITRUVIAN_SPEAKER_MR_ACTION"] {
     case "pause": NowPlayingRemote.pauseAll()
-    case "resume": NowPlayingRemote.resume(pids: pids, titles: titles)
+    case "resume": NowPlayingRemote.resume(pids: pids, titles: titles, starts: starts)
     case "list": NowPlayingRemote.list()
     default: NowPlayingRemote.emit(["error": "unknown action"])
     }
@@ -1398,13 +1443,19 @@ public final class MediaPauseCoordinator: ObservableObject {
         safariRunning: @escaping @MainActor () -> Bool = {
             !NSRunningApplication.runningApplications(withBundleIdentifier: MediaPlayer.safari.bundleID).isEmpty
         },
-        clock: AIVoiceClock = .system
+        clock: AIVoiceClock = .system,
+        processStart: @escaping @Sendable (Int32) -> Double? = { ProcessIdentity.of($0)?.started }
     ) {
         self.controller = controller
         self.audio = audio
         self.safariRunning = safariRunning
         self.clock = clock
+        self.processStart = processStart
     }
+
+    /// When the process with an id started, now: a held session is resumed
+    /// only while its id is still the process that was paused.
+    private let processStart: @Sendable (Int32) -> Double?
 
     /// Queues `op` behind every request already asked for.
     @discardableResult
@@ -1535,7 +1586,9 @@ public final class MediaPauseCoordinator: ObservableObject {
         if !paused.isEmpty || !sessions.isEmpty {
             // Added to, never replaced: what is held is what gets resumed.
             for m in paused { hold(m) }
-            for s in sessions where !heldSessions.contains(where: { $0.pid == s.pid }) { heldSessions.append(s) }
+            for s in sessions where !heldSessions.contains(where: { $0.pid == s.pid && $0.started == s.started }) {
+                heldSessions.append(s)
+            }
             // Counted from when the pause landed: in the app the announcement
             // is sent only after this returns, so that is when speech starts.
             addOrUpdateLease(seconds: seconds, id: id)
@@ -1588,7 +1641,10 @@ public final class MediaPauseCoordinator: ObservableObject {
         resumeTask?.cancel()
         resumeTask = nil
         let toResume = held
-        let sessions = heldSessions
+        // Only the processes that were paused: an app that quit meanwhile
+        // may have left its id to another program, never to be played.
+        let processStart = self.processStart
+        let sessions = heldSessions.filter { $0.isSameProcess(startOf: processStart) }
         held = []
         heldSessions = []
         leases = []

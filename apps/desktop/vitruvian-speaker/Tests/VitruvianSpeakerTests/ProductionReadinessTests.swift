@@ -788,14 +788,16 @@ private final class SentinelClass {}
         #expect(ClaudeStopHook.dedupeKey(for: spoken) == "claude_broadcast_\(digest.prefix(16)).lock")
         #expect(ClaudeStopHook.lockDirectory.path == "/tmp", "a per-process TMPDIR would never collide with the python hook's")
 
-        // A lock the python hook just wrote silences ours.
+        // A lock the python hook just wrote silences ours. "Just" is a second
+        // after the file's own time, given, not read from the clock: a busy
+        // machine took over 10 s between writing it and looking (1 copy in 60).
         let dir = tempDir()
         let lock = dir.appendingPathComponent(ClaudeStopHook.dedupeKey(for: spoken))
         try String(Date().timeIntervalSince1970).write(to: lock, atomically: true, encoding: .utf8)
-        #expect(ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        let written = try #require(try FileManager.default.attributesOfItem(atPath: lock.path)[.modificationDate] as? Date)
+        #expect(ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir, now: written.addingTimeInterval(1)))
         // An old one does not.
-        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: lock.path)
-        #expect(!ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir))
+        #expect(!ClaudeStopHook.legacyLockHeld(spoken: spoken, directory: dir, now: written.addingTimeInterval(60)))
         // And the one this app leaves behind, for the python hook to read, is not a reason to stay quiet.
         let key = SaidLedger.key(agent: .claudeCode, session: nil, turn: "t", text: spoken)
         try #require(SaidLedger.claim(key: key, directory: dir)).commit(spoken: spoken, legacyDirectory: dir)

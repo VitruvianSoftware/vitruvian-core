@@ -46,20 +46,34 @@ private func sleeper(_ executable: String = "/bin/sleep", _ arguments: [String] 
     return process
 }
 
-/// A shell with `arguments` on its command line that waits on its input,
-/// with no child of its own (`read` is the shell's own): ended by a signal,
-/// it leaves nothing behind, as `sleep` under a shell did for an hour.
-/// Keep the pipe until the shell is done; dropping it ends the shell.
-private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
-    let input = Pipe()
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", "read _", "sh"] + arguments
-    process.standardInput = input
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    return (process, input)
+/// What this test process does with SIGTERM right now, for a failure
+/// message: a stand-in started while it was ignored would ignore it too.
+private func sigtermDisposition() -> String {
+    var current = sigaction()
+    sigaction(SIGTERM, nil, &current)
+    let handler = unsafeBitCast(current.__sigaction_u.__sa_handler, to: Int.self)
+    return handler == unsafeBitCast(SIG_IGN, to: Int.self) ? "ignored"
+        : handler == unsafeBitCast(SIG_DFL, to: Int.self) ? "default" : "caught"
+}
+
+/// Whether `process` has ended, asked of the kernel (an ended process is
+/// a zombie, never a running one) rather than of Foundation, which learns
+/// of the exit on a queue of its own. Hardening, not a proven cause: one
+/// copy in 60 at once once failed this wait, in a run starved past the
+/// process deadline; alone, 60 of 60 passed.
+private func hasEnded(_ process: Process, as identity: ProcessIdentity?) -> Bool {
+    identity.map { !$0.isRunning } ?? !process.isRunning
+}
+
+/// A command-line reader that gives `process` the command line `arguments`
+/// and reads every other process for real. The code under test is handed
+/// it, so the stand-in can be plain `/bin/sleep`: a stand-in that really
+/// had such a command line had to be `/bin/sh` or `/usr/bin/perl`, macOS
+/// launchers that, with the whole suite running at once, sometimes failed
+/// to start (perl exited 25 before running a line; 1 copy in 60).
+private func reading(_ process: Process, as arguments: [String]) -> (Int32) -> [String]? {
+    let pid = process.processIdentifier
+    return { $0 == pid ? ["/stand-in"] + arguments : AIVoiceSupervisor.processArguments($0) }
 }
 
 @Suite struct ProcessIdentityTests {
@@ -165,9 +179,10 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
     @Test func anExitOnTheTimeLimitPathStopsTheServer() async throws {
         let child = try sleeper()
         defer { child.terminate() }
+        let identity = ProcessIdentity.of(child.processIdentifier)
         AIVoiceSupervisor.rememberChild(child.processIdentifier)
         AIVoiceSupervisor.exitCleanup()
-        await until { !child.isRunning }
+        await until { hasEnded(child, as: identity) }
     }
 
     /// The server ended and its id went to another program: the exit
@@ -181,9 +196,10 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         // The control: the same call with the right identity stops it.
         let probe = try sleeper()
         defer { probe.terminate() }
+        let probeIdentity = ProcessIdentity.of(probe.processIdentifier)
         AIVoiceSupervisor.rememberChild(probe.processIdentifier)
         AIVoiceSupervisor.exitCleanup()
-        await until { !probe.isRunning }
+        await until { hasEnded(probe, as: probeIdentity) }
         #expect(other.isRunning, "the program now at the old id was signalled")
     }
 }
@@ -246,12 +262,9 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         let supervisor = AIVoiceSupervisor(
             options: .init(folder: root, model: .stock), doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
             watchesSignals: false, log: { _ in })
-        let (server, input) = try standIn([layout.launcherFile.path, layout.socketFolder.path])
-        defer {
-            server.terminate()
-            try? input.fileHandleForWriting.close()
-        }
-        await until { AIVoiceSupervisor.isOurServer(arguments: AIVoiceSupervisor.processArguments(server.processIdentifier), layout: layout) }
+        let server = try sleeper()
+        defer { server.terminate() }
+        let arguments = reading(server, as: [layout.launcherFile.path, layout.socketFolder.path])
         let started = try #require(ProcessIdentity.of(server.processIdentifier)?.started)
         func record(started: Double) throws {
             let record = AIVoiceServerRecord(supervisorPID: 1, pythonPID: server.processIdentifier, started: Date(), pythonStarted: started)
@@ -259,10 +272,13 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         }
 
         try record(started: started - 60)
-        supervisor.stopStaleServer()
+        supervisor.stopStaleServer(readingArguments: arguments)
+        let identity = ProcessIdentity.of(server.processIdentifier)
         try record(started: started)
-        supervisor.stopStaleServer()
-        await until { !server.isRunning }
+        supervisor.stopStaleServer(readingArguments: arguments)
+        await until { hasEnded(server, as: identity) }
+        // How it ended, which only Foundation reports, once it has noticed.
+        server.waitUntilExit()
         #expect(server.terminationReason == .uncaughtSignal && server.terminationStatus == SIGTERM)
     }
 
@@ -272,21 +288,19 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         let supervisor = AIVoiceSupervisor(
             options: .init(folder: root, model: .stock), doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
             watchesSignals: false, log: { _ in })
-        let (server, input) = try standIn([layout.launcherFile.path, layout.socketFolder.path])
-        defer {
-            server.terminate()
-            try? input.fileHandleForWriting.close()
-        }
-        await until { AIVoiceSupervisor.isOurServer(arguments: AIVoiceSupervisor.processArguments(server.processIdentifier), layout: layout) }
+        let server = try sleeper()
+        defer { server.terminate() }
+        let arguments = reading(server, as: [layout.launcherFile.path, layout.socketFolder.path])
         let started = try #require(ProcessIdentity.of(server.processIdentifier)?.started)
         let record = AIVoiceServerRecord(supervisorPID: 1, pythonPID: server.processIdentifier, started: Date(), pythonStarted: started - 60)
         try AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile)
-        supervisor.stopStaleServer()
+        supervisor.stopStaleServer(readingArguments: arguments)
         // A signal sent would already be pending: a probe signal of our own
         // to a second stand-in, sent after, has arrived by the time we look.
         let probe = try sleeper()
+        let probeIdentity = ProcessIdentity.of(probe.processIdentifier)
         kill(probe.processIdentifier, SIGTERM)
-        await until { !probe.isRunning }
+        await until { hasEnded(probe, as: probeIdentity) }
         #expect(server.isRunning, "a process whose start does not match the record was signalled")
     }
 }
@@ -317,20 +331,24 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         let stranger = try sleeper()
         defer { stranger.terminate() }
         try Data(String(stranger.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
-        runtime.stop()
+        runtime.stop(readingArguments: { _ in ["/bin/sleep", "3600"] })
 
-        // `; :` keeps the shell from replacing itself with sleep, so its
-        // command line stays the supervisor's.
+        // A stand-in that, read through `arguments`, has the supervisor's
+        // command line.
         let args = AIVoiceRuntime.serveArguments(folder: root, model: .stock, idle: 600, owner: nil)
-        let (supervisor, input) = try standIn(args)
-        defer {
-            supervisor.terminate()
-            try? input.fileHandleForWriting.close()
-        }
-        await until { AIVoiceRuntime.isOurSupervisor(arguments: AIVoiceSupervisor.processArguments(supervisor.processIdentifier), layout: layout) }
+        let supervisor = try sleeper()
+        defer { supervisor.terminate() }
+        let arguments = reading(supervisor, as: args)
+        let identity = ProcessIdentity.of(supervisor.processIdentifier)
         try Data(String(supervisor.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
-        runtime.stop()
-        await until { !supervisor.isRunning }
+        runtime.stop(readingArguments: arguments)
+        await until { hasEnded(supervisor, as: identity) }
+        if !hasEnded(supervisor, as: identity) {
+            Issue.record("""
+                the stand-in outlived stop(): this process's SIGTERM is \(sigtermDisposition()); \
+                the lock is held: \(runtime.supervisorAlive)
+                """)
+        }
         #expect(stranger.isRunning, "a process that only has the old id was signalled")
     }
 }

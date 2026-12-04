@@ -881,11 +881,17 @@ public struct AIVoiceRuntime: Sendable {
 
     /// Stops the supervisor, which stops the server.
     public func stop() {
+        stop(readingArguments: AIVoiceSupervisor.processArguments)
+    }
+
+    /// `stop()`, reading a process's command line with `readingArguments`:
+    /// a test's stand-in for a process that has the supervisor's.
+    func stop(readingArguments: (Int32) -> [String]?) {
         guard supervisorAlive else { return }
         let recorded = (try? String(contentsOf: layout.supervisorPIDFile, encoding: .utf8))
             .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         guard let pid = recorded ?? serverRecord()?.supervisorPID, pid > 1,
-              Self.isOurSupervisor(arguments: AIVoiceSupervisor.processArguments(pid), layout: layout) else { return }
+              Self.isOurSupervisor(arguments: readingArguments(pid), layout: layout) else { return }
         kill(pid, SIGTERM)
     }
 

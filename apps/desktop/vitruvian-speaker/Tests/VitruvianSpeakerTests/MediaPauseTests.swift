@@ -858,6 +858,59 @@ final class FakeNowPlaying: NowPlayingRunner, @unchecked Sendable {
         #expect(runner.ran.last?.contains("tab id 42 of window id 7") == true)
     }
 
+    /// The paused app quit and macOS gave its id to another program: that
+    /// one is not played. The app still running is.
+    @Test func aSessionWhoseIdWentToAnotherProgramIsNotResumed() async {
+        var chrome = Self.chrome, vlc = Self.vlc
+        chrome.started = 100
+        vlc.started = 200
+        let runner = FakeRunner(), np = FakeNowPlaying([chrome, vlc])
+        let starts: [Int32: Double] = [chrome.pid: 999, vlc.pid: 200]
+        let c = MediaPauseCoordinator(controller: MediaController(runner: runner, nowPlaying: np),
+                                      audio: { ["com.google.Chrome.helper", "org.videolan.vlc"] }, safariRunning: { false },
+                                      clock: TickClock().clock, processStart: { starts[$0] })
+        await c.pause(for: 30)
+        await c.resumeNow()
+        #expect(np.resumed == [[vlc]], "Chrome's id now has another start: another program")
+    }
+
+    /// A paused app that quit, its id not given out again: nothing to play.
+    @Test func aSessionWhoseProcessIsGoneIsNotResumed() async {
+        var vlc = Self.vlc
+        vlc.started = 200
+        let runner = FakeRunner(), np = FakeNowPlaying([vlc])
+        let c = MediaPauseCoordinator(controller: MediaController(runner: runner, nowPlaying: np),
+                                      audio: { ["org.videolan.vlc"] }, safariRunning: { false },
+                                      clock: TickClock().clock, processStart: { _ in nil })
+        await c.pause(for: 30)
+        await c.resumeNow()
+        #expect(np.resumed.isEmpty, "\(np.resumed)")
+    }
+
+    /// A session the helper reported carries its process's start, and is
+    /// the same process only while that id still has that start.
+    @Test func aPausedSessionRecordsItsProcessStart() throws {
+        let me = try #require(ProcessIdentity.of(getpid()))
+        let session = try #require(NowPlayingSession(json: [
+            "pid": NSNumber(value: getpid()), "bundleID": "com.example.me", "started": NSNumber(value: me.started)]))
+        #expect(session.started == me.started)
+        #expect(session.isSameProcess(startOf: { ProcessIdentity.of($0)?.started }))
+        #expect(!session.isSameProcess(startOf: { _ in 1 }))
+        #expect(NowPlayingSession(json: ["pid": NSNumber(value: getpid()), "bundleID": "com.example.me"]) == nil,
+                "no start: not held")
+    }
+
+    /// The helper checks once more just before it plays: the start passed in
+    /// must still be that id's.
+    @Test func theHelperPlaysOnlyTheProcessItWasGiven() {
+        let starts = ["10": 100.0, "11": 200.0]
+        let now: [Int32: Double] = [10: 100, 11: 999]
+        #expect(NowPlayingRemote.isSameProcess(10, starts: starts, startOf: { now[$0] }))
+        #expect(!NowPlayingRemote.isSameProcess(11, starts: starts, startOf: { now[$0] }), "another program at that id")
+        #expect(!NowPlayingRemote.isSameProcess(10, starts: starts, startOf: { _ in nil }), "gone")
+        #expect(NowPlayingRemote.isSameProcess(12, starts: starts, startOf: { _ in nil }), "no start passed: not checked here")
+    }
+
     @Test func whenNowPlayingFailsTheScriptsDoEverything() async {
         let runner = FakeRunner(), np = FakeNowPlaying()
         np.failure = ScriptFailure("cannot load")
@@ -920,18 +973,21 @@ final class FakeNowPlaying: NowPlayingRunner, @unchecked Sendable {
 
     @Test func pauseLinesParseIntoSessionsEachOnce() {
         let lines = PerlNowPlayingRunner.lines(Data("""
-        {"paused":{"pid":1373,"bundleID":"com.google.Chrome","name":"Google Chrome","title":"T","item":"A"}}
+        {"paused":{"pid":1373,"bundleID":"com.google.Chrome","name":"Google Chrome","title":"T","item":"A","started":1764800000.123456}}
         not json
-        {"unconfirmed":{"pid":9,"bundleID":"com.spotify.client","name":""}}
-        {"paused":{"pid":1373,"bundleID":"com.google.Chrome","name":"Google Chrome"}}
-        {"paused":{"pid":0,"bundleID":"x"}}
+        {"unconfirmed":{"pid":9,"bundleID":"com.spotify.client","name":"","started":1764800001.5}}
+        {"paused":{"pid":1373,"bundleID":"com.google.Chrome","name":"Google Chrome","started":1764800000.123456}}
+        {"paused":{"pid":0,"bundleID":"x","started":1}}
+        {"paused":{"pid":55,"bundleID":"org.videolan.vlc","name":"VLC"}}
         {"done":true,"playing":2}
         """.utf8))
         let s = PerlNowPlayingRunner.paused(lines)
         #expect(s == [
-            NowPlayingSession(pid: 1373, bundleID: "com.google.Chrome", name: "Google Chrome", title: "T", item: "A"),
-            NowPlayingSession(pid: 9, bundleID: "com.spotify.client", name: "com.spotify.client", confirmed: false),
-        ])
+            NowPlayingSession(pid: 1373, bundleID: "com.google.Chrome", name: "Google Chrome", title: "T", item: "A",
+                              started: 1764800000.123456),
+            NowPlayingSession(pid: 9, bundleID: "com.spotify.client", name: "com.spotify.client", confirmed: false,
+                              started: 1764800001.5),
+        ], "VLC's pause came with no start (its process had gone): not held")
     }
 
     @Test func resumeCarriesThePidsAndTitlesAndPerlGetsNoCodeFromTheEnvironment() throws {
@@ -942,6 +998,12 @@ final class FakeNowPlaying: NowPlayingRunner, @unchecked Sendable {
         #expect(env["VITRUVIAN_SPEAKER_MR_PIDS"] == "1373,4242")
         let titles = try JSONSerialization.jsonObject(with: Data(try #require(env["VITRUVIAN_SPEAKER_MR_TITLES"]).utf8))
         #expect(titles as? [String: String] == ["1373": "Water Cribs"])
+        #expect(env["VITRUVIAN_SPEAKER_MR_STARTS"] == nil, "made-up sessions carry no start")
+        var chrome = Self.chrome
+        chrome.started = 1764800000.123456
+        let withStart = PerlNowPlayingRunner.environment(action: "resume", sessions: [chrome])
+        let starts = try JSONSerialization.jsonObject(with: Data(try #require(withStart["VITRUVIAN_SPEAKER_MR_STARTS"]).utf8))
+        #expect((starts as? [String: Double])?["1373"] == 1764800000.123456, "exactly, through the environment")
         #expect(env["PERL5OPT"] == nil)
     }
 
