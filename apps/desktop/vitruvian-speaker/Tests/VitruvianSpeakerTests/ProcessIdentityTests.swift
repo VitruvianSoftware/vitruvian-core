@@ -46,6 +46,16 @@ private func sleeper(_ executable: String = "/bin/sleep", _ arguments: [String] 
     return process
 }
 
+/// What this test process does with SIGTERM right now, for a failure
+/// message: a stand-in started while it was ignored would ignore it too.
+private func sigtermDisposition() -> String {
+    var current = sigaction()
+    sigaction(SIGTERM, nil, &current)
+    let handler = unsafeBitCast(current.__sigaction_u.__sa_handler, to: Int.self)
+    return handler == unsafeBitCast(SIG_IGN, to: Int.self) ? "ignored"
+        : handler == unsafeBitCast(SIG_DFL, to: Int.self) ? "default" : "caught"
+}
+
 /// Whether `process` has ended, asked of the kernel (an ended process is
 /// a zombie, never a running one) rather than of Foundation, which learns
 /// of the exit on a queue of its own. Hardening, not a proven cause: one
@@ -55,15 +65,16 @@ private func hasEnded(_ process: Process, as identity: ProcessIdentity?) -> Bool
     identity.map { !$0.isRunning } ?? !process.isRunning
 }
 
-/// A shell with `arguments` on its command line that waits on its input,
-/// with no child of its own (`read` is the shell's own): ended by a signal,
-/// it leaves nothing behind, as `sleep` under a shell did for an hour.
-/// Keep the pipe until the shell is done; dropping it ends the shell.
+/// A process with `arguments` on its command line that waits on its input
+/// and ends at SIGTERM: perl, which puts SIGTERM back to its default first
+/// (an ignored signal is inherited, and `/bin/sh` may be any of several
+/// shells), and has no child of its own to leave behind. Keep the pipe
+/// until it is done; dropping it ends it.
 private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
     let input = Pipe()
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", "read _", "sh"] + arguments
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    process.arguments = ["-e", #"$SIG{TERM} = "DEFAULT"; <STDIN>;"#] + arguments
     process.standardInput = input
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
@@ -346,6 +357,14 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         try Data(String(supervisor.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
         runtime.stop()
         await until { hasEnded(supervisor, as: identity) }
+        if !hasEnded(supervisor, as: identity) {
+            let args = AIVoiceSupervisor.processArguments(supervisor.processIdentifier) ?? []
+            Issue.record("""
+                the stand-in outlived stop(): this process's SIGTERM is \(sigtermDisposition()); \
+                its command line is ours: \(AIVoiceRuntime.isOurSupervisor(arguments: args, layout: layout)); \
+                the lock is held: \(runtime.supervisorAlive)
+                """)
+        }
         #expect(stranger.isRunning, "a process that only has the old id was signalled")
     }
 }
