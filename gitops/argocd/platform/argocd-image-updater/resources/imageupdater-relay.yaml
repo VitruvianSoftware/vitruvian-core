@@ -1,0 +1,69 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# Watches the Vitruvian Desktop Relay server's floating `main` tag
+# (ghcr.io/vitruviansoftware/vitruvian-relay) for a new digest and writes the
+# resolved `main@sha256:...` back into gitops/argocd/platform/relay/values.yaml's
+# `image.digest`.
+#
+# Why this exists: vitruvian-relay-image.yaml builds the relay on every merge
+# that touches it and pushes the same mutable `main` tag. A tag push never
+# changes a committed manifest, so Argo CD sees no diff and the running pod
+# keeps the old image. Before this, someone copied each new digest from the
+# build's summary into values.yaml by hand. Now the digest change is an
+# ordinary git change that opens and merges itself: Argo CD rolls it out, and a
+# rollback is a revert.
+#
+# Namespace MUST be `argocd`, matching the `relay` Application: an
+# ImageUpdater CR only lists Applications in its own namespace.
+#
+# Credentials: reuses the existing argocd/buzz-image-updater-git-creds SSH
+# deploy key, like every other updater here.
+#
+# Write-back never touches `main`: it pushes to `image-updates/vitruvian-relay`
+# and .github/workflows/image-updates-vitruvian-relay-pr.yaml opens/updates a PR
+# from there into main, so the change still goes through the merge queue like
+# every other change to this repo.
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: vitruvian-relay
+  namespace: argocd
+spec:
+  writeBackConfig:
+    method: "git:secret:argocd/buzz-image-updater-git-creds"
+    gitConfig:
+      repository: "git@github.com:VitruvianSoftware/vitruvian-core.git"
+      branch: "main:image-updates/vitruvian-relay"
+      # Relative to the relay Application's first source, the chart at
+      # apps/suites/vitruvian-relay/relay/deploy/chart (six folders deep).
+      writeBackTarget: "helmvalues:../../../../../../gitops/argocd/platform/relay/values.yaml"
+  applicationRefs:
+    - namePattern: "relay"
+      images:
+        - alias: "vitruvian-relay"
+          imageName: "ghcr.io/vitruviansoftware/vitruvian-relay:main"
+          commonUpdateSettings:
+            updateStrategy: "digest"
+            forceUpdate: true
+          manifestTargets:
+            helm:
+              name: "image.repository"
+              tag: "image.digest"

@@ -26,6 +26,10 @@
 # (packages/mcp-auth), the shared token checker the relay
 # path-depends on.
 #
+# Deploying is automatic: the `main` tag pushed below is watched by
+# argocd-image-updater (gitops/argocd/platform/argocd-image-updater/resources/
+# imageupdater-relay.yaml), which opens a digest-bump PR that merges itself.
+#
 # The first push creates a NEW GHCR package, and new packages start private.
 # The anonymous-pull check then fails until someone with write:packages runs:
 #   gh api -X PATCH /orgs/vitruviansoftware/packages/container/vitruvian-relay -f visibility=public
@@ -316,7 +320,7 @@ jobs:
             echo "${IMAGE}@${DIGEST}"
             echo '```'
             echo
-            echo "Pin this in \`gitops/argocd/platform/relay/values.yaml\` as \`image.digest\`."
+            echo "argocd-image-updater sees this digest behind \`:main\` and opens a PR that pins it in \`gitops/argocd/platform/relay/values.yaml\` (image-updates-vitruvian-relay-pr.yaml); it merges itself on green CI and Argo CD rolls it out."
             echo "Tie it back to this commit via the \`org.opencontainers.image.revision\` label, never the tag —"
             echo "no AR or GHCR repository in this org sets immutable tags."
           } >> "$GITHUB_STEP_SUMMARY"
