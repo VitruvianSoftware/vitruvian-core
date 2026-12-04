@@ -396,6 +396,13 @@ pub fn resolve_packages(repo_root: &str, files: &[String]) -> Vec<String> {
         if scoped_toolchain(clean).is_some() {
             continue;
         }
+        // The root package. A changed root BUILD file never gets here (it is
+        // global); an unchanged one can, pulled in by a widening because it
+        // names a lockfile's hub (pnpm's npm_link_all_packages).
+        if clean == "BUILD" || clean == "BUILD.bazel" {
+            set.insert("//:all".to_string());
+            continue;
+        }
         if ROOT_NPM_FILES.contains(&clean) {
             set.insert("//:all".to_string());
             if clean == ".npmrc" {
