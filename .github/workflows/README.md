@@ -168,8 +168,10 @@ the queue merges it on green CI. Before 2026-10-18 nothing armed them, and they
 sat open for hours with green checks.
 
 `//tools/ci:site_pr_automerge` does the arming, tested by
-`//tools/ci:site_pr_automerge_test`. It turns auto-merge off before each push
-and arms again only at the new commit. It does not arm a PR labelled
+`//tools/ci:site_pr_automerge_test`. Before each push it takes the PR out of
+the merge queue if it is queued (GitHub refuses a push to a queued PR's branch,
+and turning auto-merge off does not dequeue it), then turns auto-merge off, and
+arms again only at the new commit. It does not arm a PR labelled
 `do-not-automerge` or `needs-human`, or a draft; it never adds or removes those
 labels. A failed arm fails the step, with a warning in the job summary.
 
