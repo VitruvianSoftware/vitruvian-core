@@ -2,6 +2,8 @@
 
 A macOS menu bar app and Telegram bot that bridges your messages to locally-installed AI coding CLI tools, giving you remote access to full coding agent capabilities (file editing, terminal commands, MCP tools, multi-provider support) from any device with Telegram or directly from your Mac's Quick Prompt.
 
+> **Deep dive:** [One Native Mac App, Any Coding Agent: How We Wired ACP and Live Mid-Chat Handoffs](https://vitruviansoftware.dev/blog/2026/12/01/one-native-mac-app-any-coding-agent-acp-and-live-handoff/)
+
 ---
 
 ## System Architecture

@@ -7,6 +7,8 @@ Ask "is the car charging?", "warm it up to 70", "lock it", or "send it to the
 airport", and the agent does it. Commands are signed on your machine with your
 own key, the same way the Tesla app signs them.
 
+> **Deep dive:** [Control Your Tesla from Claude with One Go Binary (Zero Proxy Server)](https://vitruviansoftware.dev/blog/2026/12/02/control-your-tesla-from-claude-with-one-go-binary/)
+
 ## How it works
 
 ```mermaid
