@@ -168,7 +168,7 @@ Each phase ships on its own and leaves things working.
 0. **Measure the unknowns.** Done 2026-12-04: all four kinds can be answered from a hook. See
    [Phase 0 results](#phase-0-results).
 1. **Mac helper:** first, stop forwarding `AskUserQuestion` and `ExitPlanMode` as plain
-   permission questions (see Phase 0, finding 2). Then the question queue, the translator, the answer check, the new endpoints, the
+   permission questions (see Phase 0, finding 2). Done: the helper answers "ask" for them at once. Then the question queue, the translator, the answer check, the new endpoints, the
    second hook entry, the `a2ui` capability gate. Golden-file tests: one hook input per kind in,
    the exact A2UI messages out; answer-check tests for every rejection above; a test that a
    phone without `a2ui` gets "ask" at once.

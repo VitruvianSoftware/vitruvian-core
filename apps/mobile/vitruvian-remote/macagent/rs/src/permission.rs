@@ -46,6 +46,19 @@ pub const DECISION_ALLOW: &str = "allow";
 pub const DECISION_DENY: &str = "deny";
 pub const DECISION_ASK: &str = "ask";
 
+/// Tools that reach the permission hook but are not permission questions.
+/// `AskUserQuestion` wants answers and `ExitPlanMode` wants a plan approval;
+/// a bare allow from the phone answers neither (Claude Code shows its own
+/// dialog anyway, measured on 2.1.336), so the Approve / Deny card would only
+/// make the person wait for the two-minute timeout. The helper answers "ask"
+/// at once so the Mac dialog shows straight away. The A2UI questions endpoint
+/// (docs/agent-questions.md) is what answers these from the phone.
+pub const NOT_PERMISSION_TOOLS: &[&str] = &["AskUserQuestion", "ExitPlanMode"];
+
+pub fn is_permission_tool(tool: &str) -> bool {
+    !NOT_PERMISSION_TOOLS.contains(&tool)
+}
+
 pub fn clamp_permission_wait(d: Duration) -> Duration {
     if d < PERMISSION_WAIT_MIN {
         PERMISSION_WAIT_MIN
@@ -364,6 +377,12 @@ pub fn handle_permission_ask(
     let tool_name = parsed.get_str("tool_name").trim().to_string();
     if tool_name.is_empty() {
         return HttpResponse::error(400, "tool_name is required");
+    }
+    if !is_permission_tool(&tool_name) {
+        return ask_reply(PermissionAnswer {
+            decision: DECISION_ASK.to_string(),
+            message: String::new(),
+        });
     }
     let session_id = parsed.get_str("session_id").to_string();
     let cwd = parsed.get_str("cwd").to_string();
@@ -857,6 +876,39 @@ pub mod tests {
             r#"{"id":"p-1","decision":"allow"}"#,
         );
         assert_eq!(late_status, 404);
+    }
+
+    #[test]
+    fn test_questions_and_plans_go_straight_to_the_mac() {
+        // Shapes measured in Phase 0 (docs/agent-questions.md).
+        let question = r#"{"session_id":"s-1","cwd":"/Users/alice/src/acme","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which database?","header":"DB","options":[{"label":"Postgres","description":"relational"},{"label":"SQLite","description":"a file"}],"multiSelect":false}]},"permission_mode":"default","hook_event_name":"PermissionRequest"}"#;
+        let plan = r#"{"session_id":"s-1","cwd":"/Users/alice/src/acme","tool_name":"ExitPlanMode","tool_input":{"plan":"1. do the thing"},"permission_mode":"plan","hook_event_name":"PermissionRequest"}"#;
+        let a = PermAgent::new(Duration::from_secs(5));
+        for body in [question, plan] {
+            let start = Instant::now();
+            let (status, reply) = a.ask(body).recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(status, 200);
+            assert_eq!(reply.get_str("decision"), "ask");
+            // Well under the 5 s wait: nothing was parked for the phone.
+            assert!(
+                start.elapsed() < Duration::from_secs(2),
+                "{:?}",
+                start.elapsed()
+            );
+            assert_eq!(a.perms.len(), 0);
+        }
+        // A real permission question is still parked.
+        let _bash = a.ask(BASH_ASK);
+        a.wait_pending(1);
+    }
+
+    #[test]
+    fn test_is_permission_tool() {
+        assert!(is_permission_tool("Bash"));
+        assert!(is_permission_tool("Edit"));
+        assert!(is_permission_tool("mcp__github__create_issue"));
+        assert!(!is_permission_tool("AskUserQuestion"));
+        assert!(!is_permission_tool("ExitPlanMode"));
     }
 
     #[test]
