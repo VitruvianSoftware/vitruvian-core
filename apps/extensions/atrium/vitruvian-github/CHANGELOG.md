@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-github-v1.7.0...vitruvian-github-v1.7.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-github:** require vitruvian-sdk 1.9.4 to fix autoreleasepool leak ([#5868](https://github.com/VitruvianSoftware/vitruvian-core/issues/5868)) ([f994796](https://github.com/VitruvianSoftware/vitruvian-core/commit/f9947963698123d30cfdca911b03fa781f3eea50))
+
 ## [1.7.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-github-v1.6.1...vitruvian-github-v1.7.0) (2026-11-17)
 
 
