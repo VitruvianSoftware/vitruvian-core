@@ -30,6 +30,12 @@ on:
       - 'apps/mcp/*/server.json'
       - 'apps/mcp/*/version.txt'
       - '.github/workflows/mcp-registry-publish.yaml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/mcp/vitruvian-slack-mcp/server.json'
+      - '.github/workflows/mcp-registry-publish.yaml'
   workflow_run:
     workflows:
       - 'vitruvian-slack-mcp-image'
@@ -87,8 +93,7 @@ jobs:
           manifest_version="$(jq -r '.version' apps/mcp/vitruvian-slack-mcp/server.json)"
           pkg_version="$(jq -r '.packages[0].version' apps/mcp/vitruvian-slack-mcp/server.json)"
           pkg_id="$(jq -r '.packages[0].identifier' apps/mcp/vitruvian-slack-mcp/server.json)"
-          want_id="ghcr.io/vitruviansoftware/vitruvian-slack-mcp:${slack_version}"
-          if [ "$manifest_version" != "$slack_version" ] || [ "$pkg_version" != "$slack_version" ] || [ "$pkg_id" != "$want_id" ]; then
+          if [ "$manifest_version" != "$slack_version" ] || [ "$pkg_version" != "$slack_version" ] || ! [[ "$pkg_id" =~ ^ghcr\.io/vitruviansoftware/vitruvian-slack-mcp(:[0-9]+\.[0-9]+\.[0-9]+)?$ ]]; then
             echo "::error::vitruvian-slack-mcp/server.json (${manifest_version}, ${pkg_version}, ${pkg_id}) is out of sync with version.txt (${slack_version})"
             exit 1
           fi
@@ -97,6 +102,7 @@ jobs:
     needs: validate
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -140,6 +146,20 @@ jobs:
           if [ "$existing" = "$version" ]; then
             echo "${server_name}@${version} is already published in the Official MCP Registry; skipping."
             exit 0
+          fi
+
+          token="$(curl -fsSL "https://ghcr.io/token?scope=repository:vitruviansoftware/vitruvian-slack-mcp:pull" | jq -r '.token')"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json" \
+            "https://ghcr.io/v2/vitruviansoftware/vitruvian-slack-mcp/manifests/${version}")"
+          if [ "$status" != "200" ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              echo "GHCR image ghcr.io/vitruviansoftware/vitruvian-slack-mcp:${version} not found yet (HTTP ${status}); waiting for vitruvian-slack-mcp-image workflow_run."
+              exit 0
+            fi
+            echo "::error::GHCR image tag :${version} not found (HTTP ${status})"
+            exit 1
           fi
 
           "$RUNNER_TEMP/mcp-publisher" login github-oidc
