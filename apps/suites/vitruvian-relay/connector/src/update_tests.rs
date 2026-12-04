@@ -59,6 +59,9 @@ struct Fake {
     unverified: HashSet<&'static str>,
     banner: String,
     install_error: Option<String>,
+    /// What `get` and `download` fail with, when they do.
+    get_error: Option<NetError>,
+    download_error: Option<NetError>,
     /// What `unpack` makes inside the folder it is given.
     layout: fn(&Path, &Version),
     urls: Mutex<Vec<String>>,
@@ -102,6 +105,8 @@ impl Fake {
             unverified: HashSet::new(),
             banner: "vrelay 0.2.0\n".into(),
             install_error: None,
+            get_error: None,
+            download_error: None,
             layout: good_layout,
             urls: Mutex::new(vec![]),
             installs: Mutex::new(vec![]),
@@ -131,12 +136,18 @@ impl Host for Fake {
     fn platform(&self) -> (String, String) {
         self.platform.clone()
     }
-    fn get(&self, url: &str) -> Result<String> {
+    fn get(&self, url: &str) -> std::result::Result<String, NetError> {
         self.urls.lock().unwrap().push(url.to_string());
+        if let Some(e) = &self.get_error {
+            return Err(e.clone());
+        }
         Ok(self.refs.clone())
     }
-    fn download(&self, url: &str, dest: &Path, max: u64) -> Result<Fetched> {
+    fn download(&self, url: &str, dest: &Path, max: u64) -> std::result::Result<Fetched, NetError> {
         self.urls.lock().unwrap().push(url.to_string());
+        if let Some(e) = &self.download_error {
+            return Err(e.clone());
+        }
         let asset = url.rsplit('/').next().unwrap();
         match self.assets.get(asset) {
             None => Ok(Fetched::NotFound),
@@ -629,6 +640,52 @@ fn a_release_without_files_is_not_an_error_yet() {
 }
 
 #[test]
+fn a_rate_limit_is_try_later_not_an_error() {
+    // Asking for the tag list, and downloading, with either status.
+    for (which, code) in [
+        ("get", 403),
+        ("get", 429),
+        ("download", 403),
+        ("download", 429),
+    ] {
+        let (o, t) = opts("rate-limit");
+        let mut h = Fake::new();
+        let limited = NetError::RateLimited(format!("HTTP {code}"));
+        if which == "get" {
+            h.get_error = Some(limited);
+        } else {
+            h.download_error = Some(limited);
+        }
+        let r = run(&o, &h, Mode::Update);
+        match &r {
+            Ok(Outcome::TryLater(why)) => assert!(why.contains(&code.to_string()), "{why}"),
+            other => panic!("{which} {code}: {other:?}"),
+        }
+        assert_eq!(h.installed(), 0);
+        // One calm line, and the run counts as a success (exit 0).
+        let line = describe(&r);
+        assert!(
+            line.starts_with("skipped:") && line.contains("try again later"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("failed") && !line.contains("refused"),
+            "{line}"
+        );
+        // Nothing is left behind.
+        assert!(std::fs::read_dir(t.join("tmp")).unwrap().next().is_none());
+    }
+    // Any other network failure is still a failure.
+    let (o, _t) = opts("net-failure");
+    let mut h = Fake::new();
+    h.get_error = Some(NetError::Failed("cannot reach api.test".into()));
+    assert_eq!(
+        run(&o, &h, Mode::Update),
+        Err(Failure::Failed("cannot reach api.test".into()))
+    );
+}
+
+#[test]
 fn a_second_update_does_not_start_while_one_runs() {
     let (o, _t) = opts("busy");
     let held = update_lock(&o.state_dir).unwrap().unwrap();
@@ -834,11 +891,15 @@ mod real {
         ]);
         let host = SystemHost::new();
         assert_eq!(host.get(&format!("{base}/refs")).unwrap(), "[1,2]");
-        let err = host.get(&format!("{base}/limited")).unwrap_err();
-        assert!(
-            err.contains("403") && err.contains("API rate limit exceeded"),
-            "{err}"
-        );
+        match host.get(&format!("{base}/limited")).unwrap_err() {
+            NetError::RateLimited(m) => {
+                assert!(
+                    m.contains("403") && m.contains("API rate limit exceeded"),
+                    "{m}"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
 
         let t = test_dir("real-download");
         std::fs::create_dir_all(&t).unwrap();
@@ -854,7 +915,10 @@ mod real {
         let err = host
             .download(&format!("{base}/file"), &t.join("b"), 9)
             .unwrap_err();
-        assert!(err.contains("larger than"), "{err}");
+        assert!(
+            matches!(&err, NetError::Failed(m) if m.contains("larger than")),
+            "{err:?}"
+        );
         // A 404 is "not there", not an error.
         assert_eq!(
             host.download(&format!("{base}/missing"), &t.join("c"), 10)
@@ -865,6 +929,49 @@ mod real {
         assert!(host
             .download(&format!("{base}/file"), &t.join("a"), 10)
             .is_err());
+    }
+
+    #[test]
+    fn github_saying_403_or_429_ends_a_real_run_as_try_later() {
+        let refs = format!("/repos/{REPO}/git/matching-refs/tags/{TAG_PREFIX}");
+        let refs: &'static str = Box::leak(refs.into_boxed_str());
+        for code in [403u16, 429] {
+            let base = serve(vec![(
+                refs,
+                code,
+                br#"{"message":"API rate limit exceeded"}"#.to_vec(),
+            )]);
+            let (mut o, _t) = opts("real-rate-limit");
+            o.source = Source {
+                api: base.clone(),
+                download: base,
+            };
+            let r = run(&o, &SystemHost::new(), Mode::Update);
+            match &r {
+                Ok(Outcome::TryLater(why)) => assert!(
+                    why.contains(&code.to_string()) && why.contains("API rate limit exceeded"),
+                    "{why}"
+                ),
+                other => panic!("{code}: {other:?}"),
+            }
+            // What `vrelay update` does with it: one line in the log, and it
+            // exits 0 (the result is Ok).
+            append_log(&o.log_dir, 0, &o.current, &describe(&r)).unwrap();
+            let log = std::fs::read_to_string(log_path(&o.log_dir)).unwrap();
+            assert_eq!(log.lines().count(), 1, "{log}");
+            assert!(log.contains("try again later"), "{log}");
+        }
+        // A server error is not "later": it is a failure.
+        let base = serve(vec![(refs, 500, b"oops".to_vec())]);
+        let (mut o, _t) = opts("real-500");
+        o.source = Source {
+            api: base.clone(),
+            download: base,
+        };
+        assert!(matches!(
+            run(&o, &SystemHost::new(), Mode::Update),
+            Err(Failure::Failed(_))
+        ));
     }
 
     #[test]

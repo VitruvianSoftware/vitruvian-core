@@ -37,9 +37,15 @@
 //!    nothing).
 //! 8. The staged `vrelay version` says the version the tag says (a signed
 //!    older build under a newer tag is a downgrade, whoever signed it).
-//! 9. The staged `install --from <folder>` runs. It keeps the sign-in, the
-//!    device key and the rules, checks search works before it stops the
-//!    agent, and puts the old files back if loading the new ones fails.
+//! 9. The staged `install --from <folder>` runs. It first recomputes the
+//!    hashes of the unsigned `node_modules/` and `plugin/` and compares them
+//!    with the ones sealed into the (signed) `install`; any difference ends it
+//!    before anything is copied. Then it keeps the sign-in, the device key and
+//!    the rules, checks search works before it stops the agent, and puts the
+//!    old files back if loading the new ones fails.
+//!
+//! GitHub answering 403 or 429 (its rate limit) is not a failure: the run ends
+//! as [`Outcome::TryLater`] and the next one asks again.
 //!
 //! Each attempt is one line in `update.log`. Everything outside this process
 //! (GitHub, `codesign`, `tar`, the installer) comes in through [`Host`], so
@@ -123,6 +129,21 @@ pub enum Fetched {
     NotFound,
 }
 
+/// Why a request failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NetError {
+    /// GitHub said 403 or 429 (its rate limit, for an unauthenticated
+    /// caller): not a fault, try again later.
+    RateLimited(String),
+    Failed(String),
+}
+
+impl From<String> for NetError {
+    fn from(s: String) -> NetError {
+        NetError::Failed(s)
+    }
+}
+
 /// What `codesign -dvv` says about a file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SigningInfo {
@@ -162,9 +183,14 @@ pub trait Host {
     /// `(std::env::consts::OS, std::env::consts::ARCH)`.
     fn platform(&self) -> (String, String);
     /// GET `url` as text (the API).
-    fn get(&self, url: &str) -> Result<String>;
+    fn get(&self, url: &str) -> std::result::Result<String, NetError>;
     /// Saves `url` to `dest` (a new file), taking at most `max_bytes`.
-    fn download(&self, url: &str, dest: &Path, max_bytes: u64) -> Result<Fetched>;
+    fn download(
+        &self,
+        url: &str,
+        dest: &Path,
+        max_bytes: u64,
+    ) -> std::result::Result<Fetched, NetError>;
     /// `codesign --verify --strict`.
     fn verify_signature(&self, path: &Path) -> Result<()>;
     /// `codesign -dvv`.
@@ -224,6 +250,9 @@ pub enum Outcome {
     },
     /// Another `vrelay update` is running.
     Busy,
+    /// GitHub is rate limiting this Mac (403 or 429). Nothing is wrong; the
+    /// next run (6 hours on) asks again.
+    TryLater(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +280,18 @@ fn refused<T>(msg: impl Into<String>) -> std::result::Result<T, Failure> {
 
 fn failed(msg: impl Into<String>) -> Failure {
     Failure::Failed(msg.into())
+}
+
+/// A network result: the value, or the early end of the run (a rate limit is
+/// "try later", not a failure).
+macro_rules! net {
+    ($e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(NetError::RateLimited(why)) => return Ok(Outcome::TryLater(why)),
+            Err(NetError::Failed(why)) => return Err(failed(why)),
+        }
+    };
 }
 
 /// Why updates are off, if they are: `VRELAY_AUTO_UPDATE` is `0` (also
@@ -400,21 +441,48 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
 }
 
+/// A SHA-256 fed in pieces.
+pub struct Sha256(ring::digest::Context);
+
+impl Sha256 {
+    pub fn new() -> Sha256 {
+        Sha256(ring::digest::Context::new(&ring::digest::SHA256))
+    }
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+    /// The digest, in lowercase hex.
+    pub fn finish_hex(self) -> String {
+        hex(self.0.finish().as_ref())
+    }
+    /// Feeds a whole file, read in pieces.
+    pub fn update_file(&mut self, path: &Path) -> Result<()> {
+        let mut f =
+            std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = f
+                .read(&mut buf)
+                .map_err(|e| format!("read {}: {e}", path.display()))?;
+            if n == 0 {
+                return Ok(());
+            }
+            self.0.update(&buf[..n]);
+        }
+    }
+}
+
+impl Default for Sha256 {
+    fn default() -> Sha256 {
+        Sha256::new()
+    }
+}
+
 /// The SHA-256 of a file, read in pieces.
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = f
-            .read(&mut buf)
-            .map_err(|e| format!("read {}: {e}", path.display()))?;
-        if n == 0 {
-            break;
-        }
-        ctx.update(&buf[..n]);
-    }
-    Ok(hex(ctx.finish().as_ref()))
+    let mut h = Sha256::new();
+    h.update_file(path)?;
+    Ok(h.finish_hex())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -493,7 +561,7 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
         Mode::Check => None,
     };
 
-    let refs = host.get(&o.source.refs_url()).map_err(failed)?;
+    let refs = net!(host.get(&o.source.refs_url()));
     let latest = match newest_tag(&refs).map_err(Failure::Refused)? {
         Some(v) => v,
         None => return Ok(Outcome::NoRelease),
@@ -523,18 +591,12 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
     let sum_name = checksum_name(&latest);
     let sum_path = scratch.0.join(&sum_name);
     let tar_path = scratch.0.join(&tar_name);
-    let got = |url: String, dest: &Path, max| host.download(&url, dest, max).map_err(failed);
-    if got(
-        o.source.asset_url(&latest, &sum_name),
-        &sum_path,
-        MAX_CHECKSUM_BYTES,
-    )? == Fetched::NotFound
-        || got(
-            o.source.asset_url(&latest, &tar_name),
-            &tar_path,
-            MAX_TARBALL_BYTES,
-        )? == Fetched::NotFound
-    {
+    let sum_url = o.source.asset_url(&latest, &sum_name);
+    if net!(host.download(&sum_url, &sum_path, MAX_CHECKSUM_BYTES)) == Fetched::NotFound {
+        return Ok(Outcome::NotPublished(latest));
+    }
+    let tar_url = o.source.asset_url(&latest, &tar_name);
+    if net!(host.download(&tar_url, &tar_path, MAX_TARBALL_BYTES)) == Fetched::NotFound {
         return Ok(Outcome::NotPublished(latest));
     }
 
@@ -610,6 +672,9 @@ pub fn describe(r: &Done) -> String {
         }
         Ok(Outcome::Updated { from, to }) => format!("updated {from} -> {to}"),
         Ok(Outcome::Busy) => "skipped: another vrelay update is running".into(),
+        Ok(Outcome::TryLater(why)) => format!(
+            "skipped: GitHub is limiting requests from this Mac ({why}); will try again later"
+        ),
         Err(Failure::Refused(m)) => format!("refused: {m}"),
         Err(Failure::Failed(m)) => format!("failed: {m}"),
     }
@@ -722,19 +787,16 @@ fn said(resp: ureq::Response) -> String {
         .unwrap_or_else(|| body.trim().chars().take(200).collect())
 }
 
-fn http_error(url: &str, e: ureq::Error) -> String {
+fn http_error(url: &str, e: ureq::Error) -> NetError {
     match e {
+        // GitHub's answer for a caller over its unauthenticated limit.
         ureq::Error::Status(code @ (403 | 429), resp) => {
-            let why = said(resp);
-            format!(
-                "GitHub answered {code} for {url} ({why}); if that is a rate limit it \
-                 will be tried again later"
-            )
+            NetError::RateLimited(format!("HTTP {code} for {url}: {}", said(resp)))
         }
         ureq::Error::Status(code, resp) => {
-            format!("GitHub answered {code} for {url} ({})", said(resp))
+            NetError::Failed(format!("GitHub answered {code} for {url} ({})", said(resp)))
         }
-        ureq::Error::Transport(t) => format!("cannot reach {url}: {t}"),
+        ureq::Error::Transport(t) => NetError::Failed(format!("cannot reach {url}: {t}")),
     }
 }
 
@@ -748,7 +810,7 @@ impl Host for SystemHost {
         )
     }
 
-    fn get(&self, url: &str) -> Result<String> {
+    fn get(&self, url: &str) -> std::result::Result<String, NetError> {
         let resp = self.request(url).map_err(|e| http_error(url, e))?;
         let mut body = String::new();
         resp.into_reader()
@@ -758,7 +820,12 @@ impl Host for SystemHost {
         Ok(body)
     }
 
-    fn download(&self, url: &str, dest: &Path, max_bytes: u64) -> Result<Fetched> {
+    fn download(
+        &self,
+        url: &str,
+        dest: &Path,
+        max_bytes: u64,
+    ) -> std::result::Result<Fetched, NetError> {
         use std::os::unix::fs::OpenOptionsExt;
         let resp = match self.request(url) {
             Ok(r) => r,
@@ -775,9 +842,9 @@ impl Host for SystemHost {
         let copied = std::io::copy(&mut resp.into_reader().take(max_bytes + 1), &mut file)
             .map_err(|e| format!("download {url}: {e}"))?;
         if copied > max_bytes {
-            return Err(format!(
+            return Err(NetError::Failed(format!(
                 "{url} is larger than the {max_bytes} bytes allowed"
-            ));
+            )));
         }
         file.sync_all()
             .map_err(|e| format!("write {}: {e}", dest.display()))?;
