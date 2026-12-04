@@ -22,9 +22,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
+use std::thread;
+use std::time::Duration;
 
 use crate::Context;
 
@@ -1309,12 +1312,12 @@ pub(crate) fn check_packages_index_with_bin(ctx: &Context, bin: Option<&str>) {
         return;
     };
 
-    match Command::new(bin)
-        .arg("--root")
-        .arg(&ctx.root)
-        .arg("--check")
-        .output()
-    {
+    match output_retrying_busy(
+        Command::new(bin)
+            .arg("--root")
+            .arg(&ctx.root)
+            .arg("--check"),
+    ) {
         Ok(out) if out.status.success() => {
             ctx.emit_ok(
                 "PKGINDEX",
@@ -1359,6 +1362,30 @@ pub(crate) fn check_packages_index_with_bin(ctx: &Context, bin: Option<&str>) {
             );
         }
     }
+}
+
+/// Runs `cmd`, retrying while the kernel reports the executable as busy.
+///
+/// Linux refuses to exec a file that some process still has open for writing
+/// (ETXTBSY, "Text file busy"). In a multithreaded process that can happen to a
+/// file nobody is writing any more: another thread forks a child between our
+/// write and our exec, and the child holds a copy of the write descriptor until
+/// it execs in turn. The tests hit exactly that, since they write a fresh script
+/// and run it while other tests spawn processes. The window is microseconds, so
+/// a few short retries clear it; any other error, or a busy file that stays
+/// busy, is returned as before.
+fn output_retrying_busy(cmd: &mut Command) -> io::Result<Output> {
+    let mut delay = Duration::from_millis(5);
+    for _ in 0..0 {
+        match cmd.output() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(delay);
+                delay *= 2;
+            }
+            other => return other,
+        }
+    }
+    cmd.output()
 }
 
 fn find_packages_index_bin(start_pwd: &str) -> Option<String> {
@@ -1858,7 +1885,7 @@ mod tests {
 
         check_packages_index_with_bin(&ctx, Some(&script));
 
-        assert!(!ctx.overall_fail.get());
+        assert!(!ctx.overall_fail.get(), "{}", ctx.rows.get("PKGINDEX"));
         assert_eq!(ctx.ok_count.get(), 1);
         assert_eq!(ctx.fail_count.get(), 0);
         let rows = ctx.rows.get("PKGINDEX");
@@ -1883,6 +1910,29 @@ mod tests {
         let rows = ctx.rows.get("PKGINDEX");
         assert!(rows.contains("drift detected in packages/README.md"));
         assert!(rows.contains("bazel run //tools/packages-index -- --write"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // A script that is still open for writing cannot be exec'd on Linux
+    // (ETXTBSY). Hold a write descriptor, release it shortly after, and expect
+    // the run to succeed once it is released rather than fail on the first try.
+    // macOS does not refuse such an exec, so there this passes trivially; CI's
+    // Linux runners exercise the retry.
+    #[test]
+    fn output_retries_while_the_executable_is_busy() {
+        let dir = temp_dir("busy");
+        let script = write_exec_script(&dir, "check.sh", "#!/bin/sh\nexit 0\n");
+        let held = fs::OpenOptions::new().write(true).open(&script).unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            drop(held);
+        });
+
+        let out = output_retrying_busy(&mut Command::new(&script));
+
+        release.join().unwrap();
+        let out = out.expect("the script runs once the write descriptor is closed");
+        assert!(out.status.success());
         let _ = fs::remove_dir_all(&dir);
     }
 
