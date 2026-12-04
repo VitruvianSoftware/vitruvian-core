@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.57.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.56.0...vitruvian-code-v1.57.0) (2026-12-04)
+
+
+### Features
+
+* **vitruvian-code:** find / commands by any part of the name or description ([#5813](https://github.com/VitruvianSoftware/vitruvian-core/issues/5813)) ([0fa422a](https://github.com/VitruvianSoftware/vitruvian-core/commit/0fa422a464f190c8bd1aa5690939582979e8b6c8))
+
 ## [1.56.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.55.1...vitruvian-code-v1.56.0) (2026-12-03)
 
 
