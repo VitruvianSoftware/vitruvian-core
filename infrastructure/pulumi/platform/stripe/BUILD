@@ -19,6 +19,7 @@
 # SOFTWARE.
 
 load("//tools/delivery:defs.bzl", "delivery")
+load("//tools/pipeline:defs.bzl", "pipeline_unit")
 load("//tools/pulumi:defs.bzl", "pulumi_go_test", "pulumi_project")
 
 # `bazel run //infrastructure/pulumi/platform/stripe:{setup,preview,config}`.
@@ -106,4 +107,22 @@ delivery(
     kind = "pulumi",
     render = "transcribed",
     run = "//infrastructure/pulumi/platform/stripe:up",
+)
+
+# CI runs :test in this presubmit job and nowhere else: ci.yaml's build-test
+# skips tests tagged go-module-cache. The job restores the Go module cache
+# go-cache.yaml's warm-go-test-infra job saves on main (every IaC module's
+# dependencies) and runs with GOPROXY=off on a hit, so `go test` never waits
+# on proxy.golang.org. Same go.sum set as that warm job, which
+# go_cache_consistency_test holds it to.
+pipeline_unit(
+    name = "pulumi-stripe",
+    go_module_cache = [
+        "infrastructure/pulumi/**/go.sum",
+        "apps/*/*/infra/**/go.sum",
+        "packages/pulumi/examples/**/go.sum",
+    ],
+    persona = "infra",
+    test_targets = [":test"],
+    timeout_minutes = 30,
 )

@@ -176,8 +176,14 @@ def pulumi_go_test(name = "test", extra_data = [], timeout = None, visibility = 
             "GOMODCACHE",
             "GOPROXY",
         ],
+        # go-module-cache: downloads Go modules outside Bazel, so CI runs it
+        # only in the package's presubmit unit, which restores the warm module
+        # cache (pipeline_unit's go_module_cache; the pipeline generator
+        # refuses a pulumi_go_test without one). ci.yaml's build-test skips it
+        # (.bazelrc `test:skip-go-module-cache`).
         tags = [
             "exclusive",
+            "go-module-cache",
             "no-remote-exec",
             "requires-network",
         ],
