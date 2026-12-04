@@ -89,6 +89,7 @@ fn map() -> RdepsMap {
         ])),
         tests: Some(tests),
         unit_packages: Some(up),
+        go_deps_reach: None,
     }
 }
 
