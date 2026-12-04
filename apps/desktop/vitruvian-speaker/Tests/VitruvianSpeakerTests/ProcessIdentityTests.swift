@@ -47,8 +47,10 @@ private func sleeper(_ executable: String = "/bin/sleep", _ arguments: [String] 
 }
 
 /// Whether `process` has ended, asked of the kernel (an ended process is
-/// a zombie, never a running one) rather than of Foundation, whose own
-/// notice of the exit can lag minutes behind on a starved machine.
+/// a zombie, never a running one) rather than of Foundation, which learns
+/// of the exit on a queue of its own. Hardening, not a proven cause: one
+/// copy in 60 at once once failed this wait, in a run starved past the
+/// process deadline; alone, 60 of 60 passed.
 private func hasEnded(_ process: Process, as identity: ProcessIdentity?) -> Bool {
     identity.map { !$0.isRunning } ?? !process.isRunning
 }
@@ -269,9 +271,12 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
 
         try record(started: started - 60)
         supervisor.stopStaleServer()
+        let identity = ProcessIdentity.of(server.processIdentifier)
         try record(started: started)
         supervisor.stopStaleServer()
-        await until { !server.isRunning }
+        await until { hasEnded(server, as: identity) }
+        // How it ended, which only Foundation reports, once it has noticed.
+        server.waitUntilExit()
         #expect(server.terminationReason == .uncaughtSignal && server.terminationStatus == SIGTERM)
     }
 

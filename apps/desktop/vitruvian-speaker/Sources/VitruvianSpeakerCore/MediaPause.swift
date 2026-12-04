@@ -847,6 +847,10 @@ enum NowPlayingRemote {
         let name: String
         let path: NSObject
         let isCurrent: Bool
+        /// When its process started, read as MediaRemote named the client:
+        /// read later (after a pause has settled), the id could be another
+        /// program's by then.
+        let started: Double?
         var state: UInt32?
         var info: [String: Any] = [:]
 
@@ -864,7 +868,7 @@ enum NowPlayingRemote {
 
         var session: [String: Any] {
             var s: [String: Any] = ["pid": pid, "bundleID": bundleID, "name": name]
-            if let started = ProcessIdentity.of(pid)?.started { s["started"] = started }
+            if let started { s["started"] = started }
             if let parentBundleID { s["parentBundleID"] = parentBundleID }
             if let title { s["title"] = title }
             if let item { s["item"] = item }
@@ -916,6 +920,7 @@ enum NowPlayingRemote {
         let (currentPID, listed) = lock.withLock { (current, found) }
         var clients: [Client] = []
         for c in listed {
+            let started = ProcessIdentity.of(c.pid)?.started
             let app = NSRunningApplication(processIdentifier: c.pid)
             guard app?.isTerminated != true,
                   let bundleID = app?.bundleIdentifier ?? c.bundle, !bundleID.isEmpty,
@@ -923,7 +928,7 @@ enum NowPlayingRemote {
             let name = [c.name, app?.localizedName].compactMap { $0?.nilIfEmpty }.first ?? bundleID
             clients.append(Client(pid: c.pid, bundleID: bundleID,
                                   parentBundleID: c.parent?.nilIfEmpty.flatMap { $0 == bundleID ? nil : $0 },
-                                  name: name, path: path, isCurrent: c.pid == currentPID))
+                                  name: name, path: path, isCurrent: c.pid == currentPID, started: started))
         }
         // Each one's state and what it plays, all at once.
         let reads = DispatchGroup()
