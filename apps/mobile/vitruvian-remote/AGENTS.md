@@ -29,8 +29,9 @@ no design value of its own.
   (`hid_codes_test`, `format_test`, `derive_test`, `wire_test`, `wake_on_lan_test`,
   `bridge_policy_test`, `tuning_test`) and the `macagent` Rust tests (`:macagent_test`,
   `:macagent_scripts_lib_test`, `//apps/mobile/vitruvian-remote/macagent/metrics:metrics_test`).
-  `:boot_smoke` installs the APK on an attached device or emulator and launches
-  `MainActivity`; it is `large` and needs that device, so run it by explicit label.
+  `:launch_test` installs the APK on an attached device or emulator and launches
+  `MainActivity` (the shared `//packages/android-launch-test`); it is `manual` and
+  needs that device, so run it by explicit label.
 - **Daemon.** `macagent/BUILD` carries the Rust binary (`:macagent`, built with rules_rust)
   plus its `install` and `pair` helpers (`:install`, `:pair`); the six-digit pairing code
   gates the macros, console and clipboard endpoints.

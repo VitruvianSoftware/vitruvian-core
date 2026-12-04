@@ -22,10 +22,15 @@ name: Android Emulator SDK Cache
 
 # Main-only Android emulator SDK cache warmer.
 #
-# Presubmit's remote-boot unit runs only on pull requests and in the merge
-# queue, so nothing on main would otherwise populate the Android SDK Actions
-# cache. This workflow warms and saves it on main pushes touching the action,
-# on a daily schedule, or on manual dispatch.
+# Presubmit's emulator units (remote-boot, vitruvian-wand-android-launch,
+# vitruvian-watch-launch) run only on pull requests and in the merge queue, so
+# nothing on main would otherwise populate the Android SDK Actions cache. This
+# workflow warms and saves it on main pushes touching the action, on a daily
+# schedule, or on manual dispatch.
+#
+# One entry per system image a unit boots: the phone default, and the Wear OS
+# image vitruvian-watch-launch names with emulator_system_image. A unit whose
+# image is not listed here downloads it on every run.
 
 on:
   push:
@@ -53,6 +58,20 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # One at a time: each save checks the shared cache budget first, and
+      # two saves racing would both see room that only one of them has.
+      max-parallel: 1
+      matrix:
+        include:
+          # The action's defaults: the phone image remote-boot and
+          # vitruvian-wand-android-launch boot.
+          - api-level: "35"
+            system-image: system-images;android-35;google_atd;x86_64
+          # vitruvian-watch-launch (apps/mobile/vitruvian-watch/apps/BUILD).
+          - api-level: "37.2"
+            system-image: system-images;android-37.2;android-wear-signed;x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,5 +81,7 @@ jobs:
         uses: ./.github/actions/android-emulator
         with:
           boot: "false"
+          api-level: ${{ matrix.api-level }}
+          system-image: ${{ matrix.system-image }}
           cache-limit-gb: ${{ vars.ACTIONS_CACHE_LIMIT_CONFIRMED_GB }}
           github-token: ${{ secrets.GITHUB_TOKEN }}

@@ -105,3 +105,18 @@ pipeline_unit(
     tier = "L1",
     timeout_minutes = 20,
 )
+
+# Installs the app on an emulator and launches it, failing on a crash. Its own
+# unit, like Remote's remote-boot, because booting an emulator is minutes the
+# compile lane above should not pay for. The phone image is x86_64, so the test
+# installs :vitruvian_wand_launch_test_apk (arm64-v8a + x86_64), not the
+# ARM-only release APK.
+pipeline_unit(
+    name = "vitruvian-wand-android-launch",
+    needs_emulator = True,
+    persona = "frontend",
+    runner = "ubuntu-26.04",
+    test_targets = ["//apps/suites/vitruvian-wand/android:launch_test"],
+    tier = "L1",
+    timeout_minutes = 45,
+)

@@ -43,6 +43,7 @@ def pipeline_unit(
         env = {},
         depends_on = [],
         needs_emulator = False,
+        emulator_system_image = "",
         artifacts = {},
         build_flags = [],
         go_module_cache = [],
@@ -63,6 +64,13 @@ def pipeline_unit(
         before running the unit's targets, and passes ANDROID_HOME/ANDROID_SERIAL/PATH
         through to the tests. Only meaningful on a Linux runner: the emulator needs
         KVM, which macOS runners do not provide. Default: False.
+      emulator_system_image: string, the sdkmanager system image the emulator
+        boots, as system-images;android-<api>;<tag>;<abi> (e.g.
+        "system-images;android-37.2;android-wear-signed;x86_64" for Wear OS).
+        Empty keeps the android-emulator action's phone default. Needs
+        needs_emulator = True. Warm its SDK cache in
+        .github/workflows/android-emulator-cache.yaml too, or every run
+        downloads the image. Default: "".
       artifacts: dict of artifact name -> path RELATIVE TO bazel-bin, uploaded
         after the unit's targets run (e.g. `apps/mobile/vitruvian-remote/app.apk`).
         Resolved with `bazel info bazel-bin` under this unit's own flags, because
@@ -132,6 +140,13 @@ def pipeline_unit(
     if go_module_cache and (runner.startswith("macos") or runner.startswith("xcode")):
         fail("pipeline_unit(%s): go_module_cache requires a Linux runner -- the warm jobs save Linux caches only" % name)
 
+    if emulator_system_image:
+        if not needs_emulator:
+            fail("pipeline_unit(%s): emulator_system_image needs needs_emulator = True" % name)
+        parts = emulator_system_image.split(";")
+        if len(parts) != 4 or parts[0] != "system-images" or not parts[1].startswith("android-") or not parts[2] or not parts[3]:
+            fail("pipeline_unit(%s): emulator_system_image %r must be system-images;android-<api>;<tag>;<abi>" % (name, emulator_system_image))
+
     if needs_emulator and (runner.startswith("macos") or runner.startswith("xcode")):
         fail("pipeline_unit(%s): needs_emulator requires a Linux runner -- the Android emulator needs KVM, which the macOS runners do not expose" % name)
 
@@ -150,6 +165,7 @@ def pipeline_unit(
         "env": env,
         "depends_on": depends_on,
         "needs_emulator": needs_emulator,
+        "emulator_system_image": emulator_system_image,
         "artifacts": artifacts,
         "build_flags": build_flags,
         "go_module_cache": go_module_cache,

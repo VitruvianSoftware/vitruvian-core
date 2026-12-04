@@ -36,7 +36,7 @@ load("@rules_android//android:rules.bzl", "android_binary")
 load("@rules_java//java:java_import.bzl", "java_import")
 load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library", "kt_jvm_test")
-load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//packages/android-launch-test:defs.bzl", "android_launch_test")
 load("//tools/doctor:defs.bzl", "doctor")
 load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
@@ -529,42 +529,16 @@ doctor(
 # #2197 (a runtime class-resolution failure that killed the process before the
 # first frame) compiled perfectly and shipped to main with every check green.
 #
-# `manual` keeps it out of `bazel test //...`, because it drives a real device
-# and would otherwise fail for everyone who has no emulator running. The
-# remote-boot pipeline unit names it explicitly, and CI boots a device first.
-#
-# Run it yourself against an attached phone or emulator:
-#   bazel test //mobile/android/remote:boot_smoke \
-#     --test_env=ANDROID_HOME --test_env=PATH --test_output=all
-rust_test(
-    name = "boot_smoke",
-    size = "large",
-    srcs = ["//apps/mobile/vitruvian-remote/tools:src/boot_smoke_main.rs"],
-    data = [":app.apk"],
-    edition = "2021",
-    env = {
-        "APK": "$(rlocationpath :app.apk)",
-        "APP_PACKAGE": "dev.vitruvian.remote",
-        "APP_ACTIVITY": ".MainActivity",
-    },
-    rustc_flags = ["-Copt-level=3"],
-    tags = [
-        # Drives an external device: never hermetic, never cacheable, and not
-        # something a wildcard build should pick up.
-        "external",
-        "manual",
-        # MUST run on the machine holding the device. The presubmit lane passes
-        # --config=remote when a BuildBuddy key is present, which sent this test
-        # to a remote executor that has no emulator and no adb -- it failed with
-        # "no adb found" while a perfectly healthy emulator sat idle on the
-        # runner. "no-remote" covers remote execution AND remote caching; a
-        # cached result would be just as wrong, since the verdict depends on a
-        # device rather than on the inputs.
-        "no-remote",
-        "no-sandbox",
-    ],
-    use_libtest_harness = False,
-    deps = ["//apps/mobile/vitruvian-remote/tools:vitruvian_remote_tools_lib"],
+# Manual: it drives a real device. The remote-boot pipeline unit names it, and
+# CI boots an emulator first. Run it yourself against a phone or emulator:
+#   bazel test //apps/mobile/vitruvian-remote:launch_test \
+#     --test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH \
+#     --test_output=all
+android_launch_test(
+    name = "launch_test",
+    apk = ":app.apk",
+    app_activity = ".MainActivity",
+    app_package = "dev.vitruvian.remote",
 )
 
 pipeline_unit(
@@ -577,7 +551,7 @@ pipeline_unit(
     # runner emits an x86_64-only APK that a phone refuses with
     # INSTALL_FAILED_NO_MATCHING_ABIS, off a build that reports green. arm64-v8a
     # is every modern handset; x86_64 stays for the emulator lane, which runs
-    # :boot_smoke against this same :app.apk.
+    # :launch_test against this same :app.apk.
     #
     # --android_platforms, NOT the older --fat_apk_cpu: under platform-based
     # toolchain resolution the latter is inert. It was shipped in #2359 and
@@ -622,7 +596,7 @@ pipeline_unit(
     needs_emulator = True,
     persona = "frontend",
     runner = "ubuntu-26.04",
-    test_targets = [":boot_smoke"],
+    test_targets = [":launch_test"],
     tier = "L1",
     timeout_minutes = 45,
 )

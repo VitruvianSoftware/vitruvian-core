@@ -22,6 +22,7 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/doctor:defs.bzl", "doctor")
+load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 package(default_visibility = ["//apps/mobile/vitruvian-watch:__subpackages__"])
 
@@ -73,4 +74,30 @@ doctor(
         "bazel",
         "git",
     ],
+)
+
+# Launches each watch app on a Wear OS emulator and fails on a crash. Nothing
+# else in CI builds these apps, so this lane is also what proves they package.
+#
+# A Wear OS image, not the phone default: these are watch apps, and starting
+# on a phone would not prove they start on a watch. The image is the newest
+# stable Wear OS (7.1); android-emulator-cache.yaml warms its SDK cache so a
+# run does not download it.
+#
+# The four tests share one emulator; android_launch_test makes them exclusive,
+# so Bazel runs them one at a time.
+pipeline_unit(
+    name = "vitruvian-watch-launch",
+    emulator_system_image = "system-images;android-37.2;android-wear-signed;x86_64",
+    needs_emulator = True,
+    persona = "frontend",
+    runner = "ubuntu-26.04",
+    test_targets = [
+        "//apps/mobile/vitruvian-watch/apps/code:launch_test",
+        "//apps/mobile/vitruvian-watch/apps/home-control:launch_test",
+        "//apps/mobile/vitruvian-watch/apps/remote:launch_test",
+        "//apps/mobile/vitruvian-watch/apps/vitruvian-pulse:launch_test",
+    ],
+    tier = "L1",
+    timeout_minutes = 45,
 )

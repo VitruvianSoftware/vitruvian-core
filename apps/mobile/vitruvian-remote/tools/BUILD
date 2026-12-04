@@ -18,9 +18,9 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Test helpers for //mobile/android/remote. Its own package so the app package's
-# glob(["src/main/kotlin/**/*.kt"]) never sweeps a shell script in, and so the
-# script is exportable to the sh_test next door.
+# Release helpers for //apps/mobile/vitruvian-remote. Its own package so the app
+# package's glob(["src/main/kotlin/**/*.kt"]) never sweeps them in. The launch
+# test that used to live here is now //packages/android-launch-test.
 #
 # gazelle:ignore
 
@@ -28,12 +28,9 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 package(default_visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"])
 
-exports_files(["src/boot_smoke_main.rs"])
-
 rust_library(
     name = "vitruvian_remote_tools_lib",
     srcs = [
-        "src/boot_smoke.rs",
         "src/lib.rs",
         "src/publish.rs",
     ],
@@ -45,14 +42,6 @@ rust_library(
 rust_binary(
     name = "publish",
     srcs = ["src/publish_main.rs"],
-    edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
-    deps = [":vitruvian_remote_tools_lib"],
-)
-
-rust_binary(
-    name = "boot-smoke",
-    srcs = ["src/boot_smoke_main.rs"],
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_remote_tools_lib"],

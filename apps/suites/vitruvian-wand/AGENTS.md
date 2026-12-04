@@ -80,4 +80,15 @@ bazel build //apps/suites/vitruvian-wand/desktop:vitruvian-wand
 
 # Build universal Android APK
 bazel build //apps/suites/vitruvian-wand/android:vitruvian_wand_apk
+
+# Install and launch the app on a booted emulator or phone; fails on a crash
+bazel test //apps/suites/vitruvian-wand/android:launch_test \
+  --test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH --test_output=all
 ```
+
+`:launch_test` is the shared `//packages/android-launch-test`. It is `manual`, so
+`bazel test //...` skips it; CI runs it in the `vitruvian-wand-android-launch` unit on
+an x86_64 emulator, which is why it installs `:vitruvian_wand_launch_test_apk`
+(arm64-v8a + x86_64) rather than the ARM-only release APK. On a fresh install the app
+shows its "Accessibility Service Not Enabled" banner; reaching `MainActivity`'s first
+frame without a crash is the pass.

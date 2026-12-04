@@ -7,6 +7,7 @@ load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library", "kt_jvm_test")
 load("//apps/suites/vitruvian-wand:version.bzl", "VITRUVIAN_WAND_VERSION", "VITRUVIAN_WAND_VERSION_CODE")
 load("//apps/suites/vitruvian-wand/android:defs.bzl", "vitruvian_wand_multi_abi_apk")
+load("//packages/android-launch-test:defs.bzl", "android_launch_test")
 
 package(default_visibility = ["//apps/suites/vitruvian-wand/android:__subpackages__"])
 
@@ -183,4 +184,31 @@ android_binary(
 vitruvian_wand_multi_abi_apk(
     name = "vitruvian_wand_apk",
     apk = ":vitruvian_wand_apk_binary",
+)
+
+# The same app for the launch test. The release APK above is ARM only, and the
+# CI emulator is x86_64, so this one adds x86_64; arm64-v8a stays for an
+# emulator on Apple silicon or a phone. Never published.
+vitruvian_wand_multi_abi_apk(
+    name = "vitruvian_wand_launch_test_apk",
+    apk = ":vitruvian_wand_apk_binary",
+    platforms = [
+        "@rules_android//:arm64-v8a",
+        "@rules_android//:x86_64",
+    ],
+)
+
+# Proves the app starts on a device: install, launch MainActivity, fail on a
+# crash. On a fresh install Wand shows its "Accessibility Service Not Enabled"
+# banner and asks for permissions; reaching MainActivity's first frame without
+# a crash is the pass. Manual (it needs a device); the
+# vitruvian-wand-android-launch pipeline unit runs it on an emulator.
+#   bazel test //apps/suites/vitruvian-wand/android:launch_test \
+#     --test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH \
+#     --test_output=all
+android_launch_test(
+    name = "launch_test",
+    apk = ":vitruvian_wand_launch_test_apk",
+    app_activity = ".MainActivity",
+    app_package = "com.vitruviansoftware.wand",
 )

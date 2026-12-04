@@ -51,6 +51,7 @@ pub fn unit_of(u: unitfile::Unit) -> Unit {
         timeout_minutes: u.timeout_minutes,
         depends_on: u.depends_on,
         needs_emulator: u.needs_emulator,
+        emulator_system_image: u.emulator_system_image,
         artifacts: u.artifacts,
         env: u.env,
         build_flags: u.build_flags,
@@ -355,6 +356,59 @@ mod tests {
         assert!(got.contains("cp -L \"$f\" '.pipeline-artifacts/alpha/'"));
         assert!(got.find("name: alpha").unwrap() < got.find("name: zebra").unwrap());
         assert!(got.contains("--config=remotecache-ci"));
+    }
+
+    /// A unit that names a system image (a Wear OS lane) passes it, and the
+    /// API level read from it, to the emulator action; a phone unit keeps
+    /// the action's default and passes neither.
+    #[test]
+    fn emulator_system_image_reaches_the_action_with_its_api_level() {
+        let mut wear = unit("wear");
+        wear.needs_emulator = true;
+        wear.emulator_system_image = "system-images;android-37.2;android-wear-signed;x86_64".into();
+        let mut phone = unit("phone");
+        phone.needs_emulator = true;
+        let got = render(&[wear, phone]);
+        let w = &got[got.find("  unit-wear:\n").unwrap()..];
+        let w = &w[..w.find("Build & Test Unit wear").unwrap()];
+        assert!(
+            w.contains("        uses: ./.github/actions/android-emulator\n        with:\n          api-level: \"37.2\"\n          system-image: \"system-images;android-37.2;android-wear-signed;x86_64\"\n\n"),
+            "{w}"
+        );
+        let p = &got[got.find("  unit-phone:\n").unwrap()..];
+        let p = &p[..p.find("Build & Test Unit phone").unwrap()];
+        assert!(
+            p.contains("        uses: ./.github/actions/android-emulator\n\n"),
+            "{p}"
+        );
+        assert!(!p.contains("system-image"), "{p}");
+    }
+
+    #[test]
+    fn emulator_api_level_reads_only_well_formed_coordinates() {
+        use crate::unit::emulator_api_level as api;
+        assert_eq!(
+            api("system-images;android-35;google_atd;x86_64"),
+            Some("35")
+        );
+        assert_eq!(
+            api("system-images;android-37.2;android-wear-signed;x86_64"),
+            Some("37.2")
+        );
+        assert_eq!(
+            api("system-images;android-35-ext15;android-wear;x86_64"),
+            None
+        );
+        assert_eq!(
+            api("system-images;android-37.2.1;android-wear;x86_64"),
+            None
+        );
+        assert_eq!(api("system-images;android-;android-wear;x86_64"), None);
+        assert_eq!(api("system-images;android-36;;x86_64"), None);
+        assert_eq!(api("system-images;android-36;wear;x86 64"), None);
+        assert_eq!(api("platforms;android-36;wear;x86_64"), None);
+        assert_eq!(api("system-images;android-36;wear"), None);
+        assert_eq!(api("system-images;android-36;wear;x86_64;extra"), None);
     }
 
     /// A unit that runs `go` itself restores the warmed module cache before

@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+//! The test binary every `android_launch_test` target runs (see lib.rs).
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    std::process::exit(vitruvian_remote_tools_lib::boot_smoke::run(&args));
+    std::process::exit(vitruvian_android_launch_test::run(&args));
 }

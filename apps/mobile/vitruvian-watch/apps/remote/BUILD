@@ -22,6 +22,7 @@
 
 load("@rules_android//android:rules.bzl", "android_binary")
 load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
+load("//packages/android-launch-test:defs.bzl", "android_launch_test")
 load("//tools/doctor:defs.bzl", "doctor")
 
 package(default_visibility = ["//apps/mobile/vitruvian-watch:__subpackages__"])
@@ -59,6 +60,22 @@ android_binary(
         "versionName": "0.1.0",
     },
     deps = [":lib"],
+)
+
+# Proves the app starts on a Wear OS device: install, launch MainActivity,
+# fail on a crash. Manual (it needs a Wear OS emulator or watch); the
+# vitruvian-watch-launch pipeline unit runs it on a Wear OS emulator.
+#   bazel test //apps/mobile/vitruvian-watch/apps/remote:launch_test \
+#     --test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH \
+#     --test_output=all
+android_launch_test(
+    name = "launch_test",
+    apk = ":app.apk",
+    app_activity = ".MainActivity",
+    app_package = "com.vitruviansoftware.watch.remote",
+    # A Wear OS emulator rendering in software took 61-78 s to draw the
+    # first frame in local runs, too close to the 90 s default.
+    launch_timeout_s = 240,
 )
 
 doctor(

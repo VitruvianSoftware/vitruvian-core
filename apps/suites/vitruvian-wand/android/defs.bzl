@@ -1,15 +1,17 @@
 # Copyright (c) 2026 VitruvianSoftware
 
-"""Multi-ABI Android APK packaging transition for Vitruvian Wand (`arm64-v8a` + `armeabi-v7a`)."""
+"""Multi-ABI Android APK packaging transition for Vitruvian Wand (`arm64-v8a` + `armeabi-v7a` by default)."""
 
 load("@rules_android//providers:providers.bzl", "ApkInfo")
 
-def _multi_abi_android_transition_impl(_settings, _attr):
+_RELEASE_PLATFORMS = [
+    "@rules_android//:arm64-v8a",
+    "@rules_android//:armeabi-v7a",
+]
+
+def _multi_abi_android_transition_impl(_settings, attr):
     return {
-        "//command_line_option:android_platforms": [
-            "@rules_android//:arm64-v8a",
-            "@rules_android//:armeabi-v7a",
-        ],
+        "//command_line_option:android_platforms": attr.platforms,
     }
 
 _multi_abi_android_transition = transition(
@@ -38,6 +40,10 @@ vitruvian_wand_multi_abi_apk = rule(
             mandatory = True,
             cfg = _multi_abi_android_transition,
             providers = [ApkInfo],
+        ),
+        "platforms": attr.string_list(
+            default = _RELEASE_PLATFORMS,
+            doc = "The --android_platforms the APK is built for. The default is the release set; the launch test adds x86_64 for the CI emulator.",
         ),
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
