@@ -19,7 +19,8 @@ root module's `configure` tag:
    falls back to the same empty repository upstream uses when ANDROID_HOME is
    unset, so only Android targets fail.
 
-Upstream main (checked 2026-12-03) still declares api_level as attr.int.
+rules_android 0.8.2 and upstream main (both checked 2026-12-03) still declare
+api_level as attr.int and still fail the fetch on a missing level.
 Offered upstream rather than carried indefinitely; rebase when bumping the
 module version.
 
