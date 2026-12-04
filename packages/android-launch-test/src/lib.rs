@@ -170,9 +170,114 @@ pub fn logcat_contains_displayed(logcat: &str, pkg: &str, activity: &str) -> Opt
     None
 }
 
+/// True when `name` is one of `pkg`'s processes: the main process, named
+/// exactly `pkg`, or a secondary one Android names `pkg:<suffix>`. A
+/// different package that only shares the prefix (`com.example.sub` for
+/// `com.example`) is not.
+pub fn process_name_matches(name: &str, pkg: &str) -> bool {
+    match name.strip_prefix(pkg) {
+        Some("") => true,
+        Some(rest) => rest.starts_with(':'),
+        None => false,
+    }
+}
+
+/// The process names a crash report names: `Process: <name>, PID: ...` for a
+/// Java crash, and `>>> <name> <<<` for a native (tombstone) crash.
+fn crash_process_names(text: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    for line in text.lines() {
+        if let Some(i) = line.find("Process: ") {
+            let rest = &line[i + "Process: ".len()..];
+            let end = rest
+                .find(|c: char| c == ',' || c.is_whitespace())
+                .unwrap_or(rest.len());
+            names.push(&rest[..end]);
+        }
+        if let Some(i) = line.find(">>> ") {
+            let rest = &line[i + ">>> ".len()..];
+            if let Some(end) = rest.find(" <<<") {
+                names.push(&rest[..end]);
+            }
+        }
+    }
+    names
+}
+
+/// True when the crash buffer holds a crash, Java or native, from one of
+/// `pkg`'s processes (see process_name_matches).
 pub fn crash_buffer_has_pkg(crash_text: &str, pkg: &str) -> bool {
-    let pattern = format!("Process: {}", pkg);
-    crash_text.contains(&pattern)
+    crash_process_names(crash_text)
+        .iter()
+        .any(|n| process_name_matches(n, pkg))
+}
+
+/// Pids of every process of `pkg`, from `ps -A -o PID,NAME` output: the main
+/// process and any `pkg:<suffix>` secondary process, in the order listed.
+pub fn parse_app_pids(ps_output: &str, pkg: &str) -> Vec<String> {
+    ps_output
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_whitespace();
+            let pid = cols.next()?;
+            let name = cols.last()?;
+            if !pid.bytes().all(|c| c.is_ascii_digit()) {
+                return None; // the header row
+            }
+            process_name_matches(name, pkg).then(|| pid.to_string())
+        })
+        .collect()
+}
+
+/// The main process's pid (the one named exactly `pkg`) from the same output.
+pub fn parse_main_pid(ps_output: &str, pkg: &str) -> Option<String> {
+    ps_output.lines().find_map(|line| {
+        let mut cols = line.split_whitespace();
+        let pid = cols.next()?;
+        let name = cols.last()?;
+        (name == pkg && pid.bytes().all(|c| c.is_ascii_digit())).then(|| pid.to_string())
+    })
+}
+
+/// What one look at the device during the watch window found.
+#[derive(Debug, PartialEq)]
+pub enum WatchVerdict {
+    /// Still up, nothing crashed.
+    Running,
+    /// A crash report for the package; carries the report to print.
+    Crashed(String),
+    /// No main process any more, and no crash report explains why.
+    Gone,
+    /// The main process is a different one than at the first frame: the app
+    /// died and Android started it again.
+    Restarted { was: String, now: String },
+}
+
+/// Judges one poll of the watch window from the crash buffer, the main log
+/// and `ps` output. A crash report wins over the process state, since it
+/// says why the process went.
+pub fn judge_watch(
+    crash_text: &str,
+    logcat: &str,
+    ps_output: &str,
+    pkg: &str,
+    first_pid: &str,
+) -> WatchVerdict {
+    if crash_buffer_has_pkg(crash_text, pkg) {
+        let report: Vec<&str> = crash_text.lines().take(40).collect();
+        return WatchVerdict::Crashed(report.join("\n"));
+    }
+    if let Some(excerpt) = fatal_excerpt(logcat, pkg) {
+        return WatchVerdict::Crashed(excerpt);
+    }
+    match parse_main_pid(ps_output, pkg) {
+        None => WatchVerdict::Gone,
+        Some(now) if now != first_pid => WatchVerdict::Restarted {
+            was: first_pid.to_string(),
+            now,
+        },
+        Some(_) => WatchVerdict::Running,
+    }
 }
 
 /// The activity's fully qualified class name: WindowManager titles a window
@@ -235,12 +340,15 @@ pub fn logcat_has_fatal_for_pkg(logcat: &str, pkg: &str) -> bool {
 /// stack trace after it (up to 40 lines), which is what a failure should
 /// show rather than whatever system chatter happens to end the log.
 pub fn fatal_excerpt(logcat: &str, pkg: &str) -> Option<String> {
-    let process = format!("Process: {}", pkg);
     let lines: Vec<&str> = logcat.lines().collect();
     for (i, line) in lines.iter().enumerate() {
         if line.contains("FATAL EXCEPTION") {
             let end = (i + 6).min(lines.len());
-            if lines[i..end].iter().any(|l| l.contains(&process)) {
+            if lines[i..end].iter().any(|l| {
+                crash_process_names(l)
+                    .iter()
+                    .any(|n| process_name_matches(n, pkg))
+            }) {
                 let stop = (i + 40).min(lines.len());
                 return Some(lines[i..stop].join("\n"));
             }
@@ -348,7 +456,7 @@ pub fn run(_args: &[String]) -> i32 {
     let settle_s: u64 = env::var("SETTLE_S")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(5);
+        .unwrap_or(15);
 
     let apk_runfile = match env::var("APK") {
         Ok(v) if !v.is_empty() => v,
@@ -564,82 +672,116 @@ pub fn run(_args: &[String]) -> i32 {
         println!("first frame: {}", displayed);
     }
 
-    println!("settling for {}s", settle_s);
-    thread::sleep(Duration::from_secs(settle_s));
-
-    if let Ok(output) = adb_cmd(&adb, &serial)
-        .args(["logcat", "-b", "crash", "-d"])
-        .output()
-    {
-        let crash_text = String::from_utf8_lossy(&output.stdout);
-        let _ = fs::write(&crash_file, &output.stdout);
-        if crash_buffer_has_pkg(&crash_text, &pkg) {
-            eprintln!("ERROR: {} crashed during startup:", pkg);
-            for (i, line) in crash_text.lines().enumerate() {
-                if i >= 40 {
-                    break;
-                }
-                eprintln!("{}", line);
-            }
-            return 1;
-        }
-    }
-
-    if let Ok(output) = adb_cmd(&adb, &serial).args(["logcat", "-d"]).output() {
-        let _ = fs::write(&logcat_file, &output.stdout);
-        if let Some(excerpt) = fatal_excerpt(&String::from_utf8_lossy(&output.stdout), &pkg) {
-            eprintln!("ERROR: {} crashed during startup:", pkg);
-            eprintln!("{}", excerpt);
-            return 1;
-        }
-    }
-
-    let pid_output = adb_cmd(&adb, &serial)
-        .args(["shell", "pidof", &pkg])
-        .output();
-    let pid = match pid_output {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().replace('\r', ""),
-        Err(_) => String::new(),
+    let ps = |adb: &Path, serial: &str| -> String {
+        adb_cmd(adb, serial)
+            .args(["shell", "ps", "-A", "-o", "PID,NAME"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).replace('\r', ""))
+            .unwrap_or_default()
     };
 
-    if pid.is_empty() {
-        eprintln!(
-            "ERROR: {} is no longer running {}s after launch,",
-            pkg, settle_s
-        );
-        eprintln!("       and left nothing in the crash buffer.");
+    let first_ps = ps(&adb, &serial);
+    let Some(first_pid) = parse_main_pid(&first_ps, &pkg) else {
+        eprintln!("ERROR: {} drew a frame but has no running process.", pkg);
         print_tail(&logcat_file, 60);
+        return 1;
+    };
+
+    // Watch the app for the whole window, not once at its end: a crash a
+    // few seconds after the first frame (a delayed task, a late callback)
+    // is still a startup crash, and the first sign of it fails the test.
+    // Every pid the app had along the way is kept for the linkage scan, so
+    // a secondary process that came and went is still read.
+    println!("watching for {}s", settle_s);
+    let mut seen_pids: Vec<String> = parse_app_pids(&first_ps, &pkg);
+    let watch_end = Instant::now() + Duration::from_secs(settle_s);
+    loop {
+        let crash_out = adb_cmd(&adb, &serial)
+            .args(["logcat", "-b", "crash", "-d"])
+            .output()
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let _ = fs::write(&crash_file, &crash_out);
+        let log_out = adb_cmd(&adb, &serial)
+            .args(["logcat", "-d"])
+            .output()
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let _ = fs::write(&logcat_file, &log_out);
+        let ps_out = ps(&adb, &serial);
+        for p in parse_app_pids(&ps_out, &pkg) {
+            if !seen_pids.contains(&p) {
+                seen_pids.push(p);
+            }
+        }
+
+        match judge_watch(
+            &String::from_utf8_lossy(&crash_out),
+            &String::from_utf8_lossy(&log_out),
+            &ps_out,
+            &pkg,
+            &first_pid,
+        ) {
+            WatchVerdict::Running => {}
+            WatchVerdict::Crashed(report) => {
+                eprintln!("ERROR: {} crashed after its first frame:", pkg);
+                eprintln!("{}", report);
+                return 1;
+            }
+            WatchVerdict::Gone => {
+                eprintln!(
+                    "ERROR: {} stopped running after its first frame and left no crash report.",
+                    pkg
+                );
+                print_tail(&logcat_file, 60);
+                return 1;
+            }
+            WatchVerdict::Restarted { was, now } => {
+                eprintln!(
+                    "ERROR: {} died after its first frame and was started again (pid {} -> {}).",
+                    pkg, was, now
+                );
+                print_tail(&logcat_file, 60);
+                return 1;
+            }
+        }
+
+        if Instant::now() >= watch_end {
+            break;
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+
+    let mut app_log = String::new();
+    for p in &seen_pids {
+        if let Ok(output) = adb_cmd(&adb, &serial)
+            .args(["logcat", "-d", &format!("--pid={}", p)])
+            .output()
+        {
+            app_log.push_str(&String::from_utf8_lossy(&output.stdout));
+        }
+    }
+    let _ = fs::write(outdir.join("app_logcat.txt"), &app_log);
+    let errors = linkage_errors(&app_log);
+    if !errors.is_empty() {
+        eprintln!(
+            "ERROR: {} is running, but its processes logged {} linkage error(s): a class or\n\
+             method it was built against is missing at run time. The app swallowed it,\n\
+             so a feature is broken even though nothing crashed:",
+            pkg,
+            errors.len()
+        );
+        for line in errors.iter().take(20) {
+            eprintln!("{}", line);
+        }
         return 1;
     }
 
-    // `pidof` can list several pids (a secondary process); the first is the
-    // one `am start` brought up.
-    let main_pid = pid.split_whitespace().next().unwrap_or("").to_string();
-    if let Ok(output) = adb_cmd(&adb, &serial)
-        .args(["logcat", "-d", &format!("--pid={}", main_pid)])
-        .output()
-    {
-        let app_log = String::from_utf8_lossy(&output.stdout);
-        let _ = fs::write(outdir.join("app_logcat.txt"), &output.stdout);
-        let errors = linkage_errors(&app_log);
-        if !errors.is_empty() {
-            eprintln!(
-                "ERROR: {} is running, but its process logged {} linkage error(s): a class or\n\
-                 method it was built against is missing at run time. The app swallowed it,\n\
-                 so a feature is broken even though nothing crashed:",
-                pkg,
-                errors.len()
-            );
-            for line in errors.iter().take(20) {
-                eprintln!("{}", line);
-            }
-            return 1;
-        }
-    }
-
     println!(
-        "ok: {} drew its first frame and is still running (pid {})",
-        pkg, pid
+        "ok: {} drew its first frame and stayed up for {}s (pids {})",
+        pkg,
+        settle_s,
+        seen_pids.join(" ")
     );
     0
 }
@@ -967,10 +1109,130 @@ mod tests {
     }
 
     #[test]
-    fn crash_buffer_substring_matches_like_grep_f() {
-        // grep -qF "Process: pkg" is a substring match, so com.example
-        // matches inside com.example.sub — faithful to the shell.
-        let crash = "Process: com.example.sub, PID: 1234\n";
+    fn crash_buffer_ignores_a_longer_package_with_the_same_prefix() {
+        let crash = "E AndroidRuntime: Process: com.example.sub, PID: 1234\n";
+        assert!(!crash_buffer_has_pkg(crash, "com.example"));
+    }
+
+    #[test]
+    fn crash_buffer_matches_a_secondary_process() {
+        let crash = "E AndroidRuntime: Process: com.example:sync, PID: 1234\n";
         assert!(crash_buffer_has_pkg(crash, "com.example"));
+    }
+
+    #[test]
+    fn crash_buffer_matches_a_native_crash() {
+        let crash = "F DEBUG   : pid: 4321, tid: 4321, name: main  >>> com.example <<<\n";
+        assert!(crash_buffer_has_pkg(crash, "com.example"));
+        let other = "F DEBUG   : pid: 1, tid: 1, name: main  >>> com.example.sub <<<\n";
+        assert!(!crash_buffer_has_pkg(other, "com.example"));
+    }
+
+    #[test]
+    fn process_names_match_the_package_exactly() {
+        assert!(process_name_matches("com.example", "com.example"));
+        assert!(process_name_matches("com.example:remote", "com.example"));
+        assert!(!process_name_matches("com.example.sub", "com.example"));
+        assert!(!process_name_matches("com.examplesub", "com.example"));
+        assert!(!process_name_matches("com.exam", "com.example"));
+        assert!(!process_name_matches("", "com.example"));
+    }
+
+    #[test]
+    fn fatal_in_main_log_ignores_a_longer_package() {
+        let log = "E AndroidRuntime: FATAL EXCEPTION: main\n\
+                   E AndroidRuntime: Process: com.example.sub, PID: 1\n";
+        assert!(!logcat_has_fatal_for_pkg(log, "com.example"));
+        let log = "E AndroidRuntime: FATAL EXCEPTION: main\n\
+                   E AndroidRuntime: Process: com.example:worker, PID: 1\n";
+        assert!(logcat_has_fatal_for_pkg(log, "com.example"));
+    }
+
+    const PS: &str = "  PID NAME
+    1 init
+ 4321 com.example
+ 4400 com.example:sync
+ 4500 com.example.sub
+ 4600 com.other
+";
+
+    #[test]
+    fn app_pids_include_every_process_of_the_package_only() {
+        assert_eq!(parse_app_pids(PS, "com.example"), vec!["4321", "4400"]);
+        assert_eq!(parse_app_pids(PS, "com.example.sub"), vec!["4500"]);
+        assert!(parse_app_pids(PS, "com.missing").is_empty());
+        assert!(parse_app_pids("", "com.example").is_empty());
+    }
+
+    #[test]
+    fn main_pid_is_the_process_named_exactly_the_package() {
+        assert_eq!(parse_main_pid(PS, "com.example").as_deref(), Some("4321"));
+        let only_secondary = "  PID NAME\n 4400 com.example:sync\n";
+        assert_eq!(parse_main_pid(only_secondary, "com.example"), None);
+    }
+
+    #[test]
+    fn watch_keeps_going_while_the_app_is_up() {
+        assert_eq!(
+            judge_watch("", "I App: fine\n", PS, "com.example", "4321"),
+            WatchVerdict::Running
+        );
+    }
+
+    #[test]
+    fn watch_fails_on_a_crash_late_in_the_window() {
+        // The first polls are clean; the crash lands seconds after the first
+        // frame, while the old process is still listed by ps.
+        let late = "E AndroidRuntime: FATAL EXCEPTION: main\n\
+                    E AndroidRuntime: Process: com.example, PID: 4321\n\
+                    E AndroidRuntime: java.lang.IllegalStateException: late\n";
+        match judge_watch("", late, PS, "com.example", "4321") {
+            WatchVerdict::Crashed(r) => assert!(r.contains("IllegalStateException: late")),
+            v => panic!("{v:?}"),
+        }
+        let crash_buf = "E AndroidRuntime: Process: com.example, PID: 4321\n";
+        assert!(matches!(
+            judge_watch(crash_buf, "", PS, "com.example", "4321"),
+            WatchVerdict::Crashed(_)
+        ));
+    }
+
+    #[test]
+    fn watch_fails_when_a_secondary_process_crashes() {
+        let crash_buf = "E AndroidRuntime: Process: com.example:sync, PID: 4400\n";
+        assert!(matches!(
+            judge_watch(crash_buf, "", PS, "com.example", "4321"),
+            WatchVerdict::Crashed(_)
+        ));
+    }
+
+    #[test]
+    fn watch_ignores_a_crash_in_another_package_with_the_same_prefix() {
+        let crash_buf = "E AndroidRuntime: Process: com.example.sub, PID: 4500\n";
+        assert_eq!(
+            judge_watch(crash_buf, "", PS, "com.example", "4321"),
+            WatchVerdict::Running
+        );
+    }
+
+    #[test]
+    fn watch_fails_when_the_process_is_gone_without_a_report() {
+        let ps = "  PID NAME\n 4600 com.other\n";
+        assert_eq!(
+            judge_watch("", "", ps, "com.example", "4321"),
+            WatchVerdict::Gone
+        );
+    }
+
+    #[test]
+    fn watch_fails_when_the_app_was_restarted() {
+        let ps = "  PID NAME\n 5000 com.example\n";
+        assert_eq!(
+            judge_watch("", "", ps, "com.example", "4321"),
+            WatchVerdict::Restarted {
+                was: "4321".into(),
+                now: "5000".into()
+            }
+        );
     }
 }

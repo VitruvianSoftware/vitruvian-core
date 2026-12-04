@@ -35,9 +35,10 @@ def android_launch_test(
 
     It installs `apk` on the attached device or emulator, launches
     `app_package/app_activity`, and fails if the activity draws no frame, the
-    app crashes (crash buffer or a FATAL EXCEPTION in the main log), its
-    process logs a NoClassDefFoundError or NoSuchMethodError, or the process
-    is gone after the settle period.
+    app crashes (crash buffer or a FATAL EXCEPTION in the main log, from the
+    main process or a `pkg:<name>` one), any of its processes logs a
+    NoClassDefFoundError or NoSuchMethodError, or the main process dies or
+    restarts while it is watched after the first frame.
 
     The test drives a real device, so it is `manual` (a wildcard `bazel test`
     skips it), `no-remote` (a remote executor has no device, and a cached
@@ -61,7 +62,9 @@ def android_launch_test(
         does.
       launch_timeout_s: seconds to wait for boot and for the first frame.
         Default 90.
-      settle_s: seconds the app must stay up after its first frame. Default 5.
+      settle_s: seconds the app is watched after its first frame, polling
+        about once a second for a crash (any of its processes) or the main
+        process dying or restarting; the first one fails the test. Default 15.
       tags: extra tags, added to the ones above.
       **kwargs: passed to rust_test (e.g. `target_compatible_with`).
     """

@@ -31,10 +31,12 @@
 # file is hand-authored.
 # gazelle:ignore
 
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_android//android:rules.bzl", "android_binary")
+load("@rules_java//java:java_import.bzl", "java_import")
 load("@rules_kotlin//kotlin:android.bzl", "kt_android_library")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library", "kt_jvm_test")
-load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//packages/android-launch-test:defs.bzl", "android_launch_test")
 load("//tools/doctor:defs.bzl", "doctor")
 load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
@@ -42,6 +44,7 @@ package(default_visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"])
 
 exports_files([
     "BUILD",
+    "LICENSE",
     "release-please-config.json",
 ])
 
@@ -58,7 +61,9 @@ kt_android_library(
         # taking them here too would define every symbol twice.
         exclude = [
             "src/main/kotlin/dev/vitruvian/remote/hid/HidCodes.kt",
+            "src/main/kotlin/dev/vitruvian/remote/state/AppInfo.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgePolicy.kt",
+            "src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Derive.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Format.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Markdown.kt",
@@ -66,6 +71,9 @@ kt_android_library(
             "src/main/kotlin/dev/vitruvian/remote/state/WakeOnLan.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Wire.kt",
             "src/main/kotlin/dev/vitruvian/remote/trackpad/Tuning.kt",
+            "src/main/kotlin/dev/vitruvian/remote/update/Ed25519.kt",
+            "src/main/kotlin/dev/vitruvian/remote/update/UpdateFeed.kt",
+            "src/main/kotlin/dev/vitruvian/remote/update/UpdateUi.kt",
         ],
     ),
     custom_package = "dev.vitruvian.remote",
@@ -73,13 +81,17 @@ kt_android_library(
     plugins = ["//packages/design-system/android:compose_compiler"],
     resource_files = glob(["src/main/res/**"]),
     deps = [
+        ":app_info",
         ":bridge_policy",
+        ":bridge_restart_policy",
         ":derive",
         ":format",
         ":hid_codes",
         ":tuning",
+        ":update",
         ":wake_on_lan",
         ":wire",
+        "//packages/android-crash-privacy",
         "//packages/design-system/android:lib",
         "@maven//:androidx_activity_activity_compose",
         "@maven//:androidx_compose_animation_animation",
@@ -93,6 +105,11 @@ kt_android_library(
         "@maven//:androidx_core_core",
         "@maven//:androidx_window_window",
         "@maven//:androidx_window_window_core",
+        "@maven//:com_google_mlkit_common",
+        "@maven//:com_google_mlkit_genai_common",
+        "@maven//:com_google_mlkit_genai_text_to_speech",
+        "@maven//:io_sentry_sentry",
+        "@maven//:io_sentry_sentry_android_core",
         "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
     ],
 )
@@ -102,20 +119,43 @@ kt_android_library(
 #
 # Multi-ABI APK packaged for release and distribution by
 # vitruvian-remote-release.yaml and scripts/publish.sh.
+_MANIFEST_BASE = {
+    "applicationId": "dev.vitruvian.remote",
+    # API 26 is the floor because the launcher icon is adaptive; the
+    # glass surfaces need 31 and fall back to an opaque surface below it,
+    # exactly as ANDROID.md prescribes.
+    "minSdkVersion": "26",
+    "targetSdkVersion": "35",
+    "versionName": "0.1.57",  # x-release-please-version
+}
+
+_VERSION_PARTS = [int(p) for p in _MANIFEST_BASE["versionName"].split(".")]
+
+_VERSION_CODE = (
+    _VERSION_PARTS[0] * 10000 + _VERSION_PARTS[1] * 100 + _VERSION_PARTS[2] if len(_VERSION_PARTS) == 3 else fail("versionName must be major.minor.patch, got %s" % _MANIFEST_BASE["versionName"])
+)
+
+_VERSION_CODE_VALIDATED = (
+    _VERSION_CODE if _VERSION_CODE > 1 else fail("versionCode must be > 1, got %s" % _VERSION_CODE)
+)
+
+_MANIFEST_VALUES = dict(
+    _MANIFEST_BASE,
+    versionCode = str(_VERSION_CODE_VALIDATED),
+)
+
+# Exposes the exact stamped versionCode string so tests verify what :app actually stamps.
+write_file(
+    name = "app_version_code",
+    out = "app_version_code.txt",
+    content = [_MANIFEST_VALUES["versionCode"]],
+)
+
 android_binary(
     name = "app",
     custom_package = "dev.vitruvian.remote",
     manifest = "src/main/AndroidManifest.xml",
-    manifest_values = {
-        "applicationId": "dev.vitruvian.remote",
-        # API 26 is the floor because the launcher icon is adaptive; the
-        # glass surfaces need 31 and fall back to an opaque surface below it,
-        # exactly as ANDROID.md prescribes.
-        "minSdkVersion": "26",
-        "targetSdkVersion": "35",
-        "versionCode": "1",
-        "versionName": "0.1.39",  # x-release-please-version
-    },
+    manifest_values = _MANIFEST_VALUES,
     # No explicit visibility: the package default above already scopes this to
     # the app's own subpackages, and `bazel build //<this app>:app` needs no
     # visibility at all. Making it public would punch a hole in the inter-app
@@ -188,6 +228,39 @@ kt_jvm_test(
     ],
 )
 
+# Compose's Android runtime artifact implements android.os.Parcelable and
+# probes Looper.getMainLooper() inside catch (Exception); putting the SDK
+# stub jar on the JVM test runtime classpath matches Android unit tests.
+java_import(
+    name = "android_sdk_stub_jar",
+    testonly = True,
+    jars = ["@androidsdk//:platforms/android-35/android.jar"],
+)
+
+kt_jvm_test(
+    name = "mock_host_walk_test",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/MockHostWalkTest.kt"],
+    test_class = "dev.vitruvian.remote.state.MockHostWalkTest",
+    runtime_deps = [":android_sdk_stub_jar"],
+    deps = [
+        ":app_info",
+        ":bridge_policy",
+        ":bridge_restart_policy",
+        ":derive",
+        ":format",
+        ":hid_codes",
+        ":lib",
+        ":tuning",
+        ":wake_on_lan",
+        ":wire",
+        "//packages/android-crash-privacy",
+        "//packages/design-system/android:lib",
+        "@maven//:androidx_compose_runtime_runtime",
+        "@maven//:junit_junit",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
+    ],
+)
+
 # What the v1.2 dashboards CONCLUDE from what the Mac said, split out of :lib
 # for the same reason as :format -- a plain JVM test reaches it without Compose.
 #
@@ -198,9 +271,45 @@ kt_jvm_test(
 # Depends on :wire for the Vitruvian Speaker wire types (AgentCustomVoice) rather
 # than carrying a copy of them.
 kt_jvm_library(
+    name = "app_info",
+    srcs = ["src/main/kotlin/dev/vitruvian/remote/state/AppInfo.kt"],
+    deps = [
+        "//packages/android-crash-privacy",
+        "@maven//:io_sentry_sentry",
+        "@maven//:io_sentry_sentry_android_core",
+    ],
+)
+
+kt_jvm_test(
+    name = "app_info_test",
+    size = "small",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/AppInfoTest.kt"],
+    data = [
+        "BUILD",
+        "LICENSE",
+        "src/main/AndroidManifest.xml",
+        "//packages/android-crash-privacy:BUILD",
+        "//packages/design-system/android:BUILD",
+    ] + glob([
+        "src/main/kotlin/**/*.kt",
+        "src/main/res/**",
+    ]),
+    test_class = "dev.vitruvian.remote.state.AppInfoTest",
+    runtime_deps = [":android_sdk_stub_jar"],
+    deps = [
+        ":app_info",
+        "//packages/android-crash-privacy",
+        "@maven//:io_sentry_sentry",
+        "@maven//:io_sentry_sentry_android_core",
+        "@maven//:junit_junit",
+    ],
+)
+
+kt_jvm_library(
     name = "derive",
     srcs = ["src/main/kotlin/dev/vitruvian/remote/state/Derive.kt"],
     deps = [
+        ":app_info",
         ":format",
         ":wire",
     ],
@@ -210,20 +319,39 @@ kt_jvm_test(
     name = "derive_test",
     srcs = ["src/test/kotlin/dev/vitruvian/remote/state/DeriveTest.kt"],
     data = [
+        "src/main/AndroidManifest.xml",
         "src/main/kotlin/dev/vitruvian/remote/MainActivity.kt",
+        "src/main/kotlin/dev/vitruvian/remote/RemoteApp.kt",
+        "src/main/kotlin/dev/vitruvian/remote/overlays/HostStates.kt",
+        "src/main/kotlin/dev/vitruvian/remote/overlays/MacroEditor.kt",
         "src/main/kotlin/dev/vitruvian/remote/state/AgentClient.kt",
+        "src/main/kotlin/dev/vitruvian/remote/state/AppInfo.kt",
         "src/main/kotlin/dev/vitruvian/remote/state/Derive.kt",
+        "src/main/kotlin/dev/vitruvian/remote/state/MockHost.kt",
+        "src/main/kotlin/dev/vitruvian/remote/state/Models.kt",
+        "src/main/kotlin/dev/vitruvian/remote/state/Persistence.kt",
         "src/main/kotlin/dev/vitruvian/remote/state/RemoteState.kt",
         "src/main/kotlin/dev/vitruvian/remote/state/Wire.kt",
         "//apps/desktop/vitruvian-speaker:Sources/VitruvianSpeakerToolCore/Pages.swift",
         "//apps/desktop/vitruvian-speaker:testdata/controls.json",
         "//apps/mobile/vitruvian-remote/macagent:golden_speaker_v1",
-    ] + glob(["src/main/kotlin/dev/vitruvian/remote/screens/*.kt"]),
+    ] + glob([
+        "src/main/kotlin/dev/vitruvian/remote/screens/*.kt",
+        "src/main/kotlin/dev/vitruvian/remote/shell/*.kt",
+    ]),
     test_class = "dev.vitruvian.remote.state.DeriveTest",
+    runtime_deps = [":android_sdk_stub_jar"],
     deps = [
+        ":app_info",
+        ":bridge_restart_policy",
         ":derive",
         ":format",
+        ":hid_codes",
+        ":lib",
         ":wire",
+        "//packages/design-system/android:lib",
+        "@maven//:io_sentry_sentry",
+        "@maven//:io_sentry_sentry_android_core",
         "@maven//:junit_junit",
     ],
 )
@@ -268,6 +396,49 @@ kt_jvm_test(
 kt_jvm_library(
     name = "wire",
     srcs = ["src/main/kotlin/dev/vitruvian/remote/state/Wire.kt"],
+)
+
+# The update check's trust decisions -- the feed's signature, its fields, the
+# version comparison and the downloaded APK's checksum and signer -- split out
+# of :lib for the same reason as :hid_codes. These fail DANGEROUSLY rather than
+# quietly: a check that passes what it should refuse installs someone else's
+# APK, so each refusal has its own test.
+kt_jvm_library(
+    name = "update",
+    srcs = [
+        "src/main/kotlin/dev/vitruvian/remote/update/Ed25519.kt",
+        "src/main/kotlin/dev/vitruvian/remote/update/UpdateFeed.kt",
+        "src/main/kotlin/dev/vitruvian/remote/update/UpdateUi.kt",
+    ],
+    deps = [":wire"],
+)
+
+kt_jvm_test(
+    name = "ed25519_test",
+    size = "small",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/update/Ed25519Test.kt"],
+    data = ["//apps/web/vitruviansoftware-dev:signed_feeds"],
+    test_class = "dev.vitruvian.remote.update.Ed25519Test",
+    deps = [
+        ":update",
+        "@maven//:junit_junit",
+    ],
+)
+
+kt_jvm_test(
+    name = "update_feed_test",
+    size = "small",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/update/UpdateFeedTest.kt"],
+    data = [
+        "//apps/web/vitruviansoftware-dev:signed_feeds",
+        "//catalog:android/vitruvian-remote.json",
+        "//catalog:public-key.txt",
+    ],
+    test_class = "dev.vitruvian.remote.update.UpdateFeedTest",
+    deps = [
+        ":update",
+        "@maven//:junit_junit",
+    ],
 )
 
 kt_jvm_test(
@@ -318,6 +489,21 @@ kt_jvm_test(
     ],
 )
 
+kt_jvm_library(
+    name = "bridge_restart_policy",
+    srcs = ["src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt"],
+)
+
+kt_jvm_test(
+    name = "bridge_restart_policy_test",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicyTest.kt"],
+    test_class = "dev.vitruvian.remote.state.BridgeRestartPolicyTest",
+    deps = [
+        ":bridge_restart_policy",
+        "@maven//:junit_junit",
+    ],
+)
+
 kt_jvm_test(
     name = "tuning_test",
     srcs = ["src/test/kotlin/dev/vitruvian/remote/trackpad/TuningTest.kt"],
@@ -341,42 +527,16 @@ doctor(
 # #2197 (a runtime class-resolution failure that killed the process before the
 # first frame) compiled perfectly and shipped to main with every check green.
 #
-# `manual` keeps it out of `bazel test //...`, because it drives a real device
-# and would otherwise fail for everyone who has no emulator running. The
-# remote-boot pipeline unit names it explicitly, and CI boots a device first.
-#
-# Run it yourself against an attached phone or emulator:
-#   bazel test //mobile/android/remote:boot_smoke \
-#     --test_env=ANDROID_HOME --test_env=PATH --test_output=all
-rust_test(
-    name = "boot_smoke",
-    size = "large",
-    srcs = ["//apps/mobile/vitruvian-remote/tools:src/boot_smoke_main.rs"],
-    data = [":app.apk"],
-    edition = "2021",
-    env = {
-        "APK": "$(rlocationpath :app.apk)",
-        "APP_PACKAGE": "dev.vitruvian.remote",
-        "APP_ACTIVITY": ".MainActivity",
-    },
-    rustc_flags = ["-Copt-level=3"],
-    tags = [
-        # Drives an external device: never hermetic, never cacheable, and not
-        # something a wildcard build should pick up.
-        "external",
-        "manual",
-        # MUST run on the machine holding the device. The presubmit lane passes
-        # --config=remote when a BuildBuddy key is present, which sent this test
-        # to a remote executor that has no emulator and no adb -- it failed with
-        # "no adb found" while a perfectly healthy emulator sat idle on the
-        # runner. "no-remote" covers remote execution AND remote caching; a
-        # cached result would be just as wrong, since the verdict depends on a
-        # device rather than on the inputs.
-        "no-remote",
-        "no-sandbox",
-    ],
-    use_libtest_harness = False,
-    deps = ["//apps/mobile/vitruvian-remote/tools:vitruvian_remote_tools_lib"],
+# Manual: it drives a real device. The remote-boot pipeline unit names it, and
+# CI boots an emulator first. Run it yourself against a phone or emulator:
+#   bazel test //apps/mobile/vitruvian-remote:launch_test \
+#     --test_env=ANDROID_HOME --test_env=ANDROID_SERIAL --test_env=PATH \
+#     --test_output=all
+android_launch_test(
+    name = "launch_test",
+    apk = ":app.apk",
+    app_activity = ".MainActivity",
+    app_package = "dev.vitruvian.remote",
 )
 
 pipeline_unit(
@@ -389,7 +549,7 @@ pipeline_unit(
     # runner emits an x86_64-only APK that a phone refuses with
     # INSTALL_FAILED_NO_MATCHING_ABIS, off a build that reports green. arm64-v8a
     # is every modern handset; x86_64 stays for the emulator lane, which runs
-    # :boot_smoke against this same :app.apk.
+    # :launch_test against this same :app.apk.
     #
     # --android_platforms, NOT the older --fat_apk_cpu: under platform-based
     # toolchain resolution the latter is inert. It was shipped in #2359 and
@@ -409,12 +569,17 @@ pipeline_unit(
     runner = "ubuntu-26.04",
     test_targets = [
         ":app",
+        ":app_info_test",
         ":bridge_policy_test",
+        ":bridge_restart_policy_test",
         ":derive_test",
+        ":ed25519_test",
         ":format_test",
         ":hid_codes_test",
         ":lib",
+        ":mock_host_walk_test",
         ":tuning_test",
+        ":update_feed_test",
         ":wake_on_lan_test",
         ":wire_test",
     ],
@@ -429,7 +594,7 @@ pipeline_unit(
     needs_emulator = True,
     persona = "frontend",
     runner = "ubuntu-26.04",
-    test_targets = [":boot_smoke"],
+    test_targets = [":launch_test"],
     tier = "L1",
     timeout_minutes = 45,
 )

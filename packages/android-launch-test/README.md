@@ -6,10 +6,15 @@ A Bazel test that proves an Android app starts. It installs the APK on an
 attached device or emulator, launches one activity, and fails when:
 
 - the activity never draws its first frame;
-- the app crashes (the crash buffer, or a `FATAL EXCEPTION` in the main log);
-- the app's own process logs a `NoClassDefFoundError` or `NoSuchMethodError`,
-  even if the app caught it and kept running;
-- the process is gone a few seconds after the first frame.
+- the app crashes, Java or native, in its main process or a `pkg:<name>` one
+  (read from the crash buffer and from `FATAL EXCEPTION` in the main log);
+- any of the app's processes logs a `NoClassDefFoundError` or
+  `NoSuchMethodError`, even if the app caught it and kept running;
+- the main process dies or is restarted during the 15 seconds after the first
+  frame. The test polls about once a second and fails on the first sign.
+
+A crash in another package that only shares the name's prefix
+(`com.example.sub` for `com.example`) does not count.
 
 On failure it saves the logcat, the crash buffer, the app's own log and a
 screenshot as test outputs.

@@ -13,7 +13,7 @@ Android TVs) are active on the same network:
    `_adb._tcp` Android TV instead of the primary development phone.
 3. Calling `adb connect <ip>:<port>` when macOS `adb` has already auto-attached a
    paired phone via its `_adb-tls-connect._tcp` mDNS service creates a duplicate
-   transport for the same physical device, breaking `adb -s` and `:boot_smoke`.
+   transport for the same physical device, breaking `adb -s` and the `:launch_test` targets.
 
 ## The Solution
 
@@ -68,7 +68,7 @@ bazel run //tools/adb-connect -- --discover
 # Pair a new phone using only its 6-digit code (auto-discovers pairing IP & port)
 bazel run //tools/adb-connect -- --pair 123456
 
-# Resolve the exact ADB transport serial for ANDROID_SERIAL (e.g. for :boot_smoke)
+# Resolve the exact ADB transport serial for ANDROID_SERIAL (e.g. for a :launch_test target)
 export ANDROID_SERIAL="$(bazel run //tools/adb-connect -- --print-serial --device pixel4)"
 
 # Check current ADB connection status
