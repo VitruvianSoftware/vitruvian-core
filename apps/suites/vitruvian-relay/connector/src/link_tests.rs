@@ -2331,7 +2331,7 @@ async fn a_drop_before_a_cleared_call_starts_holds_it_for_confirmation() {
             "l-drop-before-run"
         });
         let mut p = parts();
-        p.timing.reconnect_grace = Duration::from_millis(600);
+        p.timing.reconnect_grace = Duration::from_millis(1500);
         let g = gate();
         p.hooks.before_run = Some(g.clone());
         let tools = p.tools.clone();
@@ -2357,6 +2357,102 @@ async fn a_drop_before_a_cleared_call_starts_holds_it_for_confirmation() {
         }
         assert_eq!(tools.count(), usize::from(comes_back));
     }
+}
+
+/// The drop is read while desktop-commander restarts: the bridge's last
+/// check holds the call back and nothing is sent. Once the relay confirms
+/// it on the new link the call is tried again and runs, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_held_back_during_a_restart_runs_once_confirmed() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-restart-held");
+    let mut p = parts();
+    p.timing.reconnect_grace = Duration::from_millis(1500);
+    let g = gate();
+    *p.tools.restart.lock().unwrap() = Some(g.clone());
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/a"}));
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .expect("the call reached the restart");
+    drop(c);
+    let mut c = relay.next_conn().await; // the drop has been seen
+    g.go.notify_one();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(tools.count(), 0, "it ran with no link");
+    c.welcome().await;
+    c.start("c1");
+    // Tried again: it waits on the (fake) restart once more.
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .expect("the call was tried again");
+    g.go.notify_one();
+    let r = c.result().await;
+    assert_eq!(r.call_id, "c1");
+    assert!(!r.is_error, "{}", text(&r));
+    assert_eq!(tools.count(), 1);
+}
+
+/// A call held back by a drop ends at its deadline if no link has
+/// confirmed it by then, even within `reconnect_grace`: the relay gave it
+/// up. It never runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_call_ends_at_its_deadline() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-held-deadline");
+    let mut p = parts();
+    p.timing.reconnect_grace = Duration::from_secs(10);
+    let g = gate();
+    p.hooks.before_run = Some(g.clone());
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (c, _) = relay.welcome().await;
+    c.send(ToConnector::Call(Call {
+        call_id: "c1".into(),
+        tool: "read_file".into(),
+        arguments: json!({"path": "/a"}),
+        deadline_ms: 1500,
+    }));
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .unwrap();
+    drop(c);
+    let _next = relay.next_conn().await; // the drop has been seen
+    g.go.notify_one();
+    until_logged(&dir, "timed out").await;
+    assert_eq!(tools.count(), 0, "it ran past its deadline");
+}
+
+/// A call held back by a drop is refused when the rules become paused
+/// meanwhile; the refusal goes to the relay once the link is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_refuses_a_held_call() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-held-pause");
+    let mut p = parts();
+    p.rules = crate::rules::load(&dir).unwrap();
+    p.timing.reconnect_grace = Duration::from_secs(10);
+    let g = gate();
+    p.hooks.before_run = Some(g.clone());
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/a"}));
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .unwrap();
+    drop(c);
+    let mut c = relay.next_conn().await; // the drop has been seen
+    g.go.notify_one();
+    pause_now(&dir);
+    run.reload.send(()).await.unwrap();
+    until_logged(&dir, "paused before running").await;
+    c.welcome().await;
+    let r = c.result().await;
+    assert_eq!((r.call_id.as_str(), text(&r).as_str()), ("c1", PAUSED));
+    assert_eq!(tools.count(), 0, "it ran while paused");
 }
 
 // --------------------------------------------------------- final fix wave
