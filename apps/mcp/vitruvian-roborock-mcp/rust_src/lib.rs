@@ -2463,6 +2463,10 @@ mod tests {
             include_str!("../plugin/gemini-extension.json"),
         ),
         (
+            "gemini-extension.json",
+            include_str!("../gemini-extension.json"),
+        ),
+        (
             ".claude-plugin/marketplace.json",
             include_str!("../.claude-plugin/marketplace.json"),
         ),
@@ -2477,6 +2481,10 @@ mod tests {
         (
             "plugin/gemini-extension.json",
             include_str!("../plugin/gemini-extension.json"),
+        ),
+        (
+            "gemini-extension.json",
+            include_str!("../gemini-extension.json"),
         ),
     ];
 

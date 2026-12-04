@@ -72,6 +72,7 @@ rust_test(
         ".claude-plugin/marketplace.json",
         "Cargo.toml",
         "assets/dashboard.html",
+        "gemini-extension.json",
         ":plugin",
     ],
     crate = ":vitruvian_roborock_mcp_lib",

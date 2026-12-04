@@ -164,4 +164,5 @@ LABEL org.opencontainers.image.title="vitruvian-slack-mcp" \
       org.opencontainers.image.description="Vitruvian Slack MCP server (HTTP transport, OIDC-authenticated)" \
       org.opencontainers.image.source="https://github.com/VitruvianSoftware/vitruvian-core" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.revision="${GIT_REVISION}"
+      org.opencontainers.image.revision="${GIT_REVISION}" \
+      io.modelcontextprotocol.server.name="io.github.VitruvianSoftware/vitruvian-slack-mcp"
