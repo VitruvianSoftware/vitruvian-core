@@ -154,7 +154,7 @@ fn copy_entry(
 
 /// `base` joined with a relative `target`, `..` taken lexically (as the
 /// link will be read once copied). `None` if it climbs above the root.
-fn lexical_join(base: &Path, target: &Path) -> Option<PathBuf> {
+pub(crate) fn lexical_join(base: &Path, target: &Path) -> Option<PathBuf> {
     let mut out = base.to_path_buf();
     for c in target.components() {
         match c {
@@ -348,6 +348,30 @@ mod tests {
         symlink("../../outside", src.join("x/out")).unwrap();
         let err = copy_tree(&src, &t.join("dst")).unwrap_err();
         assert!(err.contains("outside"), "{err}");
+    }
+
+    #[test]
+    fn the_standalone_copy_refuses_absolute_links_the_plain_one_follows() {
+        let t = test_dir("copy-standalone");
+        let src = t.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(t.join("outside"), "s3cret").unwrap();
+        symlink(t.join("outside"), src.join("leak")).unwrap();
+        symlink("leak-target-in-tree", src.join("in-tree")).unwrap();
+        let err = copy_tree_standalone(&src, &t.join("a")).unwrap_err();
+        assert!(err.contains("absolute"), "{err}");
+        // In-tree links alone are fine for it.
+        std::fs::remove_file(src.join("leak")).unwrap();
+        copy_tree_standalone(&src, &t.join("b")).unwrap();
+        assert_eq!(
+            std::fs::read_link(t.join("b/in-tree")).unwrap(),
+            PathBuf::from("leak-target-in-tree")
+        );
+        // The plain copy follows an absolute link, which is how the Bazel
+        // runfiles are flattened.
+        symlink(t.join("outside"), src.join("leak")).unwrap();
+        copy_tree(&src, &t.join("c")).unwrap();
+        assert_eq!(std::fs::read_to_string(t.join("c/leak")).unwrap(), "s3cret");
     }
 
     #[test]

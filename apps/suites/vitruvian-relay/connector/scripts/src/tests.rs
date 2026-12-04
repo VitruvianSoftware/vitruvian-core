@@ -202,6 +202,7 @@ exit {probe_exit}"#
         node: bin.join("node"),
         unsigned: false,
         from_release: false,
+        payload: None,
         updating: false,
         workspace: None,
         timing: Timing {
@@ -1087,6 +1088,8 @@ fn from_world(name: &str) -> World {
     let dir = release_dir(&w);
     w.install.inputs = Inputs::from_release_dir(&dir).unwrap();
     w.install.from_release = true;
+    // What `package` would have sealed into the installer.
+    w.install.payload = Some(crate::payload::compute(&dir).unwrap());
     w
 }
 
@@ -1190,7 +1193,8 @@ fn from_refuses_a_release_whose_node_modules_link_to_an_absolute_path() {
     std::fs::write(w.t.join("secret"), "s3cret").unwrap();
     std::os::unix::fs::symlink(w.t.join("secret"), nm.join("leak")).unwrap();
     let err = w.run().0.unwrap_err();
-    assert!(err.contains("absolute"), "{err}");
+    // Caught by the payload check, before anything is copied.
+    assert!(err.contains("outside the folder"), "{err}");
     assert!(!w.calls().contains("launchctl"), "{}", w.calls());
     // A Bazel install (not --from) still follows them: that is how it flattens
     // the runfiles.
@@ -1258,4 +1262,162 @@ fn a_release_install_keeps_the_sign_in_the_key_and_the_rules() {
     ] {
         assert_eq!(std::fs::read_to_string(state.join(f)).unwrap(), body, "{f}");
     }
+}
+
+// ---- --from: the unsigned payload is pinned by the signed installer --------
+
+fn release_of(w: &World) -> PathBuf {
+    w.t.join("vrelay-9.9.9")
+}
+
+/// Nothing was done: no signature check even, no launchctl, no staging.
+fn assert_untouched(w: &World) {
+    let calls = w.calls();
+    assert!(
+        !calls.contains("launchctl") && !calls.contains("codesign"),
+        "{calls}"
+    );
+    let p = Paths::for_home(&w.home);
+    assert!(!p.share.exists(), "nothing was staged");
+    assert!(!p.bin.exists() && !p.plist.exists() && !p.bridge_json.exists());
+}
+
+#[test]
+fn from_refuses_one_changed_byte_of_node_modules_before_copying_anything() {
+    let w = from_world("from-byte");
+    let entry = std::fs::canonicalize(
+        release_of(&w).join("node_modules/@wonderwhy-er/desktop-commander/dist/index.js"),
+    )
+    .unwrap();
+    let mut bytes = std::fs::read(&entry).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&entry, bytes).unwrap();
+    let (r, out) = w.run();
+    let err = r.unwrap_err();
+    assert!(
+        err.contains("does not match what this installer was built with")
+            && err.contains("node_modules"),
+        "{err}"
+    );
+    assert!(err.contains("keeps running"), "{err}");
+    assert!(!out.contains("Installed"), "{out}");
+    assert_untouched(&w);
+}
+
+#[test]
+fn from_refuses_every_kind_of_change_to_the_release_folder() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 5] = [
+        ("a file added", |nm| {
+            std::fs::write(nm.join("evil.js"), "x").unwrap()
+        }),
+        ("rg removed", |nm| {
+            let rg = crate::layout::find_rg(nm, &rg_platform().unwrap()).unwrap();
+            std::fs::remove_file(rg).unwrap();
+        }),
+        ("rg made not executable", |nm| {
+            let rg = crate::layout::find_rg(nm, &rg_platform().unwrap()).unwrap();
+            std::fs::set_permissions(rg, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }),
+        ("an empty folder added", |nm| {
+            std::fs::create_dir_all(nm.join("empty")).unwrap()
+        }),
+        ("a link retargeted", |nm| {
+            let l = nm.join("@wonderwhy-er/desktop-commander");
+            std::fs::remove_file(&l).unwrap();
+            std::os::unix::fs::symlink("../.aspect_rules_js", l).unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        let w = from_world("from-change");
+        change(&release_of(&w).join("node_modules"));
+        let err = w.run().0.unwrap_err();
+        assert!(err.contains("does not match"), "{what}: {err}");
+        assert_untouched(&w);
+    }
+}
+
+#[test]
+fn from_refuses_an_installer_that_was_never_sealed() {
+    let mut w = from_world("from-unsealed");
+    w.install.payload = None;
+    let err = w.run().0.unwrap_err();
+    assert!(err.contains("not sealed"), "{err}");
+    assert_untouched(&w);
+}
+
+#[test]
+fn from_checks_a_plugin_folder_like_node_modules() {
+    // No plugin sealed, one appears.
+    let w = from_world("from-plugin-appears");
+    let plugin = release_of(&w).join("plugin");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(plugin.join("x.md"), "x").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("plugin") && err.contains("does not match"),
+        "{err}"
+    );
+    assert_untouched(&w);
+    // Sealed with one: intact installs, a changed byte does not.
+    let mut w = from_world("from-plugin-sealed");
+    let plugin = release_of(&w).join("plugin");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(plugin.join("x.md"), "x").unwrap();
+    w.install.payload = Some(crate::payload::compute(&release_of(&w)).unwrap());
+    w.run().0.unwrap();
+    let w2 = {
+        let mut w2 = from_world("from-plugin-changed");
+        let plugin = release_of(&w2).join("plugin");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(plugin.join("x.md"), "x").unwrap();
+        w2.install.payload = Some(crate::payload::compute(&release_of(&w2)).unwrap());
+        std::fs::write(plugin.join("x.md"), "y").unwrap();
+        w2
+    };
+    assert!(w2.run().0.unwrap_err().contains("plugin"));
+    assert_untouched(&w2);
+}
+
+#[test]
+fn from_uses_the_plists_compiled_into_the_installer_and_refuses_other_ones() {
+    for name in [
+        "com.vitruvian.vrelay.plist",
+        "com.vitruvian.vrelay.update.plist",
+    ] {
+        let w = from_world("from-plist");
+        // A plist that would run something else at login.
+        let evil = TEMPLATE.replace("__BIN__", "/tmp/evil");
+        std::fs::write(release_of(&w).join(name), evil).unwrap();
+        let err = w.run().0.unwrap_err();
+        assert!(
+            err.contains(name) && err.contains("compiled into this installer"),
+            "{err}"
+        );
+        assert_untouched(&w);
+    }
+    // Intact, what is installed is the embedded text, rendered.
+    let w = from_world("from-plist-ok");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    let main = std::fs::read_to_string(&p.plist).unwrap();
+    assert_eq!(
+        main,
+        render_plist(
+            crate::payload::EMBEDDED_PLIST,
+            &p.bin,
+            &["run"],
+            &p.log,
+            &plist_path_env(&w.install.node).unwrap()
+        )
+    );
+}
+
+#[test]
+fn the_bazel_install_needs_no_payload_hash() {
+    // Not --from: a tree just built from the checkout, no seal, and it works.
+    let w = ok_world("bazel-no-payload");
+    assert!(w.install.payload.is_none() && !w.install.from_release);
+    w.run().0.unwrap();
+    assert!(Paths::for_home(&w.home).bin.is_file());
 }

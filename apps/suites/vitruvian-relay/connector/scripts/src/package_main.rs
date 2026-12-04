@@ -34,7 +34,8 @@ use std::time::Duration;
 
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
-use vrelay_install::package::{assemble, pack, sign_folder, PackageInputs};
+use vrelay_install::package::{assemble, pack, resign_ad_hoc, sign_folder, PackageInputs};
+use vrelay_install::payload::seal;
 use vrelay_install::Tools;
 
 const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- \\
@@ -118,11 +119,38 @@ fn run(args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&stage).map_err(|e| format!("create {}: {e}", stage.display()))?;
     let done = (|| {
         let folder = assemble(&inputs, &version, &stage)?;
+        // The hashes of what is not signed go into `install`, which is signed next.
+        let sealed = seal(&folder)?;
+        println!(
+            "sealed install with node_modules {}{}",
+            sealed.node_modules,
+            sealed
+                .plugin
+                .as_ref()
+                .map(|p| format!(" and plugin {p}"))
+                .unwrap_or_else(|| " (no plugin folder)".into())
+        );
         if a.sign {
             let who = sign_folder(&Tools::system(), &folder, Duration::from_secs(1))?;
             println!("signed vrelay and install with {who}");
         } else {
             println!("not signed (no --sign)");
+            // Sealing broke the linker's own signature; an arm64 Mac would not run it.
+            if cfg!(target_os = "macos") {
+                resign_ad_hoc(&Tools::system(), &folder.join("install"))?;
+            }
+        }
+        // The installer in the folder agrees with the folder, as `--from` will see it.
+        let said = std::process::Command::new(folder.join("install"))
+            .arg("--verify-payload")
+            .arg(&folder)
+            .output()
+            .map_err(|e| format!("cannot run the sealed install: {e}"))?;
+        if !said.status.success() {
+            return Err(format!(
+                "the sealed install does not accept its own release folder: {}",
+                String::from_utf8_lossy(&said.stderr).trim()
+            ));
         }
         pack(
             &folder,

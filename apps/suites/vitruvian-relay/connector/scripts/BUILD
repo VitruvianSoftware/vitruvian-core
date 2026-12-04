@@ -47,6 +47,8 @@ rust_library(
         "src/lib.rs",
         "src/package.rs",
         "src/package_tests.rs",
+        "src/payload.rs",
+        "src/payload_tests.rs",
         "src/publish.rs",
         "src/publish_tests.rs",
         "src/tests.rs",

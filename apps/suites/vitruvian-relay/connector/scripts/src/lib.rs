@@ -53,6 +53,7 @@
 
 pub mod layout;
 pub mod package;
+pub mod payload;
 pub mod publish;
 
 use std::io::Write;
@@ -257,6 +258,9 @@ pub struct Inputs {
     pub node_modules: PathBuf,
     pub plist_template: PathBuf,
     pub update_plist_template: PathBuf,
+    /// The unpacked release folder, for `--from`: what the payload hashes are
+    /// checked against ([`payload`]). `None` under Bazel.
+    pub release_dir: Option<PathBuf>,
 }
 
 impl Inputs {
@@ -267,6 +271,7 @@ impl Inputs {
                 node_modules: d.join(RUNFILES_NODE_MODULES),
                 plist_template: d.join(RUNFILES_PLIST),
                 update_plist_template: d.join(RUNFILES_UPDATE_PLIST),
+                release_dir: None,
             })
             .find(|i| {
                 i.vrelay.is_file()
@@ -298,6 +303,7 @@ impl Inputs {
             node_modules: dir.join("node_modules"),
             plist_template: dir.join("com.vitruvian.vrelay.plist"),
             update_plist_template: dir.join("com.vitruvian.vrelay.update.plist"),
+            release_dir: Some(dir.to_path_buf()),
         };
         for (what, path, is_dir) in [
             ("vrelay", &i.vrelay, false),
@@ -492,6 +498,9 @@ pub struct Install {
     /// Developer ID. They are checked and never re-signed; an unsigned one is
     /// refused.
     pub from_release: bool,
+    /// The hashes this installer was sealed with ([`payload::baked`]); a
+    /// `--from` install needs them and refuses without.
+    pub payload: Option<payload::Expected>,
     /// Run by `vrelay update` (`VRELAY_UPDATING`), whose own agent must not be
     /// stopped: it is this process's parent.
     pub updating: bool,
@@ -637,6 +646,18 @@ fn utf8(p: &Path) -> Result<&str> {
 /// (`vrelay.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
 /// signed, its search working, its plist linted. Nothing running is touched.
 fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
+    // First, before anything is read from the release or copied: its
+    // node_modules (and plugin) are exactly what this signed installer was
+    // sealed with.
+    if i.from_release {
+        let dir = i
+            .inputs
+            .release_dir
+            .as_deref()
+            .ok_or("--from needs an unpacked release folder")?;
+        let expected = i.payload.as_ref().ok_or(payload::NOT_SEALED)?;
+        payload::verify(dir, expected)?;
+    }
     let platform = layout::rg_platform()
         .ok_or("@vscode/ripgrep has no rg for this platform, so search would not work")?;
     if !i.node.is_absolute() {
@@ -660,15 +681,34 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
     let read = |path: &Path| {
         std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))
     };
+    // A release's plists are the ones compiled into this installer: the loose
+    // copies in the folder must be identical and are never what is used.
+    let template = |path: &Path, embedded: &str| -> Result<String> {
+        let text = read(path)?;
+        if !i.from_release {
+            return Ok(text);
+        }
+        if text != embedded {
+            return Err(format!(
+                "{} is not the plist compiled into this installer, so the release is not \
+                 installed",
+                path.display()
+            ));
+        }
+        Ok(embedded.to_string())
+    };
     let plist_text = render_plist(
-        &read(&i.inputs.plist_template)?,
+        &template(&i.inputs.plist_template, payload::EMBEDDED_PLIST)?,
         &p.bin,
         &["run"],
         &p.log,
         &path_env,
     );
     let update_plist_text = render_plist(
-        &read(&i.inputs.update_plist_template)?,
+        &template(
+            &i.inputs.update_plist_template,
+            payload::EMBEDDED_UPDATE_PLIST,
+        )?,
         &p.bin,
         &["update"],
         &p.update_log,
@@ -1126,6 +1166,8 @@ pub fn uninstall(home: &Path, uid: u32, tools: &Tools, out: &mut dyn Write) -> R
 
 #[cfg(test)]
 mod package_tests;
+#[cfg(test)]
+mod payload_tests;
 #[cfg(test)]
 mod publish_tests;
 #[cfg(test)]

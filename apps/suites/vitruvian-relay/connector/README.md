@@ -45,7 +45,16 @@ shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-d
 
 The binaries in a release are signed with our Developer ID and notarized.
 `install --from` checks that signature and refuses a binary that does not
-have one; it never signs anything itself. `"vrelay-$v/install" --uninstall`
+have one; it never signs anything itself. The rest of the tarball is not
+signed, so it is pinned by the signed `install`: when the release is built,
+the hashes of `node_modules/` (the code that runs remote calls) and of
+`plugin/` are written into `install` before it is signed (every path, every
+byte, whether each file is executable, links as links), and the plists are
+compiled into it. `install --from` recomputes those hashes first, before it
+copies anything, and refuses on any difference, including one changed byte; a
+Bazel-built `install` carries no hashes and refuses `--from`. So swapping
+the tarball and its `.sha256` together does not get changed code installed.
+`install --verify-payload <folder>` runs only that check. `"vrelay-$v/install" --uninstall`
 removes vrelay again.
 
 **From a checkout.**
@@ -78,6 +87,8 @@ installs it by itself, keeping your sign-in, device key and rules. It
 refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
 
 - the tarball does not match its `.sha256`;
+- the unpacked `node_modules/` (or `plugin/`) is not what the release's signed
+  `install` was built with (the installer's own check, see above);
 - `vrelay` or `install` in it fail `codesign --verify --strict`, or are
   signed by a different Team ID than the vrelay that is running (an unsigned
   vrelay, such as `--unsigned`, never updates);
@@ -86,7 +97,10 @@ refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
 - the tag is not exactly `vitruvian-relay-connector-vMAJOR.MINOR.PATCH`;
 - this is not an Apple silicon Mac.
 
-Each attempt is one line in `update.log`. To look without installing, run
+Each attempt is one line in `update.log`. If GitHub is rate limiting this Mac
+(HTTP 403 or 429; an unauthenticated caller gets 60 requests an hour per
+address) that is not an error: it logs one "will try again later" line, exits
+0, and asks again at the next run. To look without installing, run
 `vrelay update --check`.
 
 **Turning it off.** `vrelay update --disable` (and `--enable` to undo it), or

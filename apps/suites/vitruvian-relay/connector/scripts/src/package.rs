@@ -32,6 +32,10 @@
 //! vrelay-<v>-darwin-arm64.tar.gz.sha256  `<sha256>  <tarball name>`
 //! ```
 //!
+//! Before anything is signed the release is sealed ([`crate::payload`]): the
+//! hashes of `node_modules/` and `plugin/` go into `install`, so that
+//! `install --from` can refuse a release whose unsigned files were swapped.
+//!
 //! With `--sign` the two binaries are signed with the Developer ID identity in
 //! the keychain (hardened runtime, secure timestamp), as the installer signs
 //! a local build. Without it nothing is signed, which is what the tests use.
@@ -134,6 +138,27 @@ pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<Pa
         layout::copy_tree(plugin, &folder.join("plugin"))?;
     }
     Ok(folder)
+}
+
+/// Gives `install` an ad hoc signature (`codesign --force --sign -`). Filling
+/// its payload slot ([`crate::payload::seal`]) breaks the one the linker put
+/// on it, and an arm64 Mac kills a binary whose signature is broken. For an
+/// unsigned package only (tests and checks); a release is signed properly.
+pub fn resign_ad_hoc(tools: &Tools, binary: &Path) -> Result<()> {
+    let out = Command::new(&tools.codesign)
+        .args(["--force", "--sign", "-"])
+        .arg(binary)
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", tools.codesign.display()))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "codesign could not sign {} ad hoc: {}",
+            binary.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
 }
 
 /// Signs `vrelay` and `install` in `folder` with the keychain's Developer ID

@@ -54,7 +54,13 @@ fn inputs(t: &Path, with_plugin: bool) -> PackageInputs {
     });
     PackageInputs {
         vrelay: put("vrelay", "#!/bin/sh\necho vrelay\n"),
-        install: put("install", "#!/bin/sh\necho install\n"),
+        install: {
+            let p = put("install", "#!/bin/sh\necho install\n");
+            let mut bytes = std::fs::read(&p).unwrap();
+            bytes.extend(crate::payload::unfilled_slot());
+            std::fs::write(&p, bytes).unwrap();
+            p
+        },
         plist: put("main.plist", "<main/>"),
         update_plist: put("update.plist", "<update/>"),
         node_modules: nm,
@@ -334,4 +340,55 @@ fn no_identity_means_nothing_is_signed() {
     let err = sign_folder(&tools, &folder, Duration::from_millis(1)).unwrap_err();
     assert!(err.contains("Developer ID Application"), "{err}");
     assert!(!t.join("calls.log").exists());
+}
+
+#[test]
+fn the_tarball_holds_an_installer_sealed_with_its_own_payload() {
+    let t = test_dir("pkg-sealed");
+    let i = inputs(&t, true);
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    // Plists as the installer was built with, as package copies them.
+    std::fs::write(
+        folder.join("com.vitruvian.vrelay.plist"),
+        crate::payload::EMBEDDED_PLIST,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("com.vitruvian.vrelay.update.plist"),
+        crate::payload::EMBEDDED_UPDATE_PLIST,
+    )
+    .unwrap();
+    let before = std::fs::read(folder.join("install")).unwrap();
+    let e = crate::payload::seal(&folder).unwrap();
+    let after = std::fs::read(folder.join("install")).unwrap();
+    assert_ne!(before, after);
+    assert_eq!(before.len(), after.len());
+    assert!(e.plugin.is_some(), "the plugin folder is sealed too");
+    // The unpacked tarball is what was sealed.
+    let packaged = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap();
+    let un = t.join("un");
+    std::fs::create_dir_all(&un).unwrap();
+    assert!(Command::new("tar")
+        .arg("-xzf")
+        .arg(&packaged.tarball)
+        .arg("-C")
+        .arg(&un)
+        .status()
+        .unwrap()
+        .success());
+    crate::payload::verify(&un.join("vrelay-0.3.1"), &e).unwrap();
+}
+
+#[test]
+fn ad_hoc_resigning_asks_codesign_for_a_dash_identity() {
+    let t = test_dir("pkg-adhoc");
+    let tools = fake_codesign(&t);
+    resign_ad_hoc(&tools, Path::new("/x/install")).unwrap();
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    assert_eq!(calls.trim(), "codesign --force --sign - /x/install");
+    let missing = Tools {
+        codesign: t.join("bin/nope"),
+        ..tools
+    };
+    assert!(resign_ad_hoc(&missing, Path::new("/x/install")).is_err());
 }

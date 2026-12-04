@@ -182,6 +182,50 @@ fn the_package_target_makes_the_release_tarball() {
         .unwrap();
     assert!(!usage.status.success());
     assert!(String::from_utf8_lossy(&usage.stderr).contains("--from"));
+    // The installer in the tarball is sealed with the hashes of the folder it
+    // came in: it accepts that folder, and not the folder with one byte changed.
+    let sealed = unpacked.join(&folder).join("install");
+    let verify = |install: &Path| {
+        Command::new(install)
+            .arg("--verify-payload")
+            .arg(unpacked.join(&folder))
+            .output()
+            .unwrap()
+    };
+    let ok = verify(&sealed);
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    // The Bazel build of the same installer carries no seal and refuses a release.
+    let bazel_install = rf.join("_main/apps/suites/vitruvian-relay/connector/scripts/install");
+    assert_ne!(
+        std::fs::read(&bazel_install).unwrap(),
+        std::fs::read(&sealed).unwrap(),
+        "the tarball's install was not sealed"
+    );
+    let unsealed = verify(&bazel_install);
+    assert!(!unsealed.status.success());
+    assert!(String::from_utf8_lossy(&unsealed.stderr).contains("not sealed"));
+    // One byte of desktop-commander changes: refused.
+    let entry = std::fs::canonicalize(nm.join(layout::DC_PACKAGE).join(layout::DC_ENTRY)).unwrap();
+    let mut bytes = std::fs::read(&entry).unwrap();
+    let original = bytes.clone();
+    bytes[0] ^= 1;
+    std::fs::write(&entry, &bytes).unwrap();
+    let tampered = verify(&sealed);
+    assert!(!tampered.status.success());
+    assert!(
+        String::from_utf8_lossy(&tampered.stderr).contains("does not match"),
+        "{}",
+        String::from_utf8_lossy(&tampered.stderr)
+    );
+    std::fs::write(&entry, original).unwrap();
+    assert!(
+        verify(&sealed).status.success(),
+        "restored, it is accepted again"
+    );
     // `vrelay version` is the version in the tarball's name.
     let said = Command::new(unpacked.join(&folder).join("vrelay"))
         .arg("version")
