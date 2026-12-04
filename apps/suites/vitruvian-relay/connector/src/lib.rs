@@ -34,6 +34,11 @@ pub mod rules;
 pub mod secrets;
 pub mod state;
 pub mod status;
+pub mod update;
+pub mod version;
+
+#[cfg(test)]
+mod update_tests;
 
 /// Every error here is a message for the person at the terminal.
 pub type Result<T> = std::result::Result<T, String>;

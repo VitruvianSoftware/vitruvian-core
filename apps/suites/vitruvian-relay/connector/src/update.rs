@@ -1,0 +1,876 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! `vrelay update`: install the newest release by itself.
+//!
+//! The steps, in order, and what each one stops:
+//!
+//! 1. `VRELAY_AUTO_UPDATE=0`, or `vrelay update --disable`: nothing runs.
+//! 2. Not an Apple silicon Mac: refused (the release is `darwin-arm64` only).
+//! 3. The newest `vitruvian-relay-connector-v*` tag, read from GitHub's public
+//!    API. A tag that is not exactly `MAJOR.MINOR.PATCH` is never chosen.
+//!    The URLs after this are built from the parsed version, never from
+//!    anything the API said.
+//! 4. Not newer than this build: nothing to do. Older: refused (a downgrade).
+//! 5. The tarball and its `.sha256` go to a new 0700 folder. The checksum must
+//!    match, and name this tarball.
+//! 6. Unpacked: the folder must be `vrelay-<version>/` and nothing else.
+//! 7. `vrelay` and `install` pass `codesign --verify --strict` and carry the
+//!    same Team ID as the running binary (an unsigned running binary updates
+//!    nothing).
+//! 8. The staged `vrelay version` says the version the tag says (a signed
+//!    older build under a newer tag is a downgrade, whoever signed it).
+//! 9. The staged `install --from <folder>` runs. It keeps the sign-in, the
+//!    device key and the rules, checks search works before it stops the
+//!    agent, and puts the old files back if loading the new ones fails.
+//!
+//! Each attempt is one line in `update.log`. Everything outside this process
+//! (GitHub, `codesign`, `tar`, the installer) comes in through [`Host`], so
+//! the tests run every step against fakes.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::proc::output_within;
+use crate::version::{parse_banner, parse_tag, Version, TAG_PREFIX};
+use crate::Result;
+
+/// The repository whose releases carry the connector.
+pub const REPO: &str = "VitruvianSoftware/vitruvian-core";
+/// The only platform a release is built for.
+pub const PLATFORM: &str = "darwin-arm64";
+/// Largest tarball taken (the real one is well under half this).
+pub const MAX_TARBALL_BYTES: u64 = 512 * 1024 * 1024;
+/// Largest `.sha256` taken.
+pub const MAX_CHECKSUM_BYTES: u64 = 4096;
+/// Largest API answer read.
+const MAX_API_BYTES: u64 = 4 * 1024 * 1024;
+/// `update.log` moves to `update.log.1` once past this.
+pub const LOG_MAX_BYTES: u64 = 256 * 1024;
+/// The environment variable that turns updates off when it is `0`.
+pub const ENV_SWITCH: &str = "VRELAY_AUTO_UPDATE";
+/// Set by `vrelay update` for the installer it runs, which must not stop the
+/// update agent (it is its own parent).
+pub const ENV_UPDATING: &str = "VRELAY_UPDATING";
+
+pub fn tarball_name(v: &Version) -> String {
+    format!("vrelay-{v}-{PLATFORM}.tar.gz")
+}
+
+pub fn checksum_name(v: &Version) -> String {
+    format!("{}.sha256", tarball_name(v))
+}
+
+/// The one folder a release tarball holds.
+pub fn folder_name(v: &Version) -> String {
+    format!("vrelay-{v}")
+}
+
+/// Where the API and the release downloads are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub api: String,
+    pub download: String,
+}
+
+impl Source {
+    pub fn github() -> Source {
+        Source {
+            api: "https://api.github.com".into(),
+            download: "https://github.com".into(),
+        }
+    }
+
+    fn refs_url(&self) -> String {
+        format!(
+            "{}/repos/{REPO}/git/matching-refs/tags/{TAG_PREFIX}",
+            self.api
+        )
+    }
+
+    fn asset_url(&self, v: &Version, asset: &str) -> String {
+        format!(
+            "{}/{REPO}/releases/download/{}/{asset}",
+            self.download,
+            v.tag()
+        )
+    }
+}
+
+/// What a download found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fetched {
+    Saved,
+    NotFound,
+}
+
+/// What `codesign -dvv` says about a file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SigningInfo {
+    /// The signing certificate (the first `Authority=` line).
+    pub authority: Option<String>,
+    /// `TeamIdentifier=`; `None` when it says `not set` (an ad-hoc signature).
+    pub team_id: Option<String>,
+}
+
+impl SigningInfo {
+    pub fn developer_id(&self) -> bool {
+        self.authority
+            .as_deref()
+            .is_some_and(|a| a.starts_with("Developer ID Application:"))
+    }
+}
+
+/// Reads `codesign -dvv` output (it goes to stderr).
+pub fn parse_signing_info(text: &str) -> SigningInfo {
+    let mut info = SigningInfo::default();
+    for line in text.lines() {
+        if let Some(a) = line.strip_prefix("Authority=") {
+            // The leaf certificate comes first; the chain follows.
+            info.authority.get_or_insert_with(|| a.trim().to_string());
+        } else if let Some(t) = line.strip_prefix("TeamIdentifier=") {
+            let t = t.trim();
+            if !t.is_empty() && t != "not set" {
+                info.team_id = Some(t.to_string());
+            }
+        }
+    }
+    info
+}
+
+/// Everything the update asks of the outside world.
+pub trait Host {
+    /// `(std::env::consts::OS, std::env::consts::ARCH)`.
+    fn platform(&self) -> (String, String);
+    /// GET `url` as text (the API).
+    fn get(&self, url: &str) -> Result<String>;
+    /// Saves `url` to `dest` (a new file), taking at most `max_bytes`.
+    fn download(&self, url: &str, dest: &Path, max_bytes: u64) -> Result<Fetched>;
+    /// `codesign --verify --strict`.
+    fn verify_signature(&self, path: &Path) -> Result<()>;
+    /// `codesign -dvv`.
+    fn signing_info(&self, path: &Path) -> Result<SigningInfo>;
+    /// Unpacks a `.tar.gz` into the existing folder `into`.
+    fn unpack(&self, tarball: &Path, into: &Path) -> Result<()>;
+    /// What the staged `vrelay version` prints.
+    fn staged_version(&self, vrelay: &Path) -> Result<String>;
+    /// Runs `install --from <from>` (with `--node <node>` when given).
+    fn install(&self, install: &Path, from: &Path, node: Option<&Path>) -> Result<()>;
+    /// The running `vrelay`.
+    fn running_exe(&self) -> Result<PathBuf>;
+}
+
+pub struct Options {
+    /// This build's version.
+    pub current: Version,
+    /// The state folder: the off switch and the lock live here.
+    pub state_dir: PathBuf,
+    /// Where `update.log` goes.
+    pub log_dir: PathBuf,
+    /// A new 0700 folder is made in here for the download.
+    pub tmp_root: PathBuf,
+    pub source: Source,
+    /// The installed `node` (from `bridge.json`), passed to the installer
+    /// when it is still there.
+    pub node: Option<PathBuf>,
+    /// The value of `VRELAY_AUTO_UPDATE`.
+    pub env_switch: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Install the newest release.
+    Update,
+    /// Only look (`--check`), and say.
+    Check,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Updates are off; the text says how.
+    Off(String),
+    /// No release has been published yet.
+    NoRelease,
+    UpToDate(Version),
+    /// `--check`: a newer release exists.
+    Available {
+        current: Version,
+        latest: Version,
+    },
+    /// The tag exists but its files are not on the release (yet).
+    NotPublished(Version),
+    Updated {
+        from: Version,
+        to: Version,
+    },
+    /// Another `vrelay update` is running.
+    Busy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// A check said no. Nothing was installed.
+    Refused(String),
+    /// Something broke (the network, the disk, the installer).
+    Failed(String),
+}
+
+impl Failure {
+    pub fn message(&self) -> &str {
+        match self {
+            Failure::Refused(m) | Failure::Failed(m) => m,
+        }
+    }
+}
+
+/// What one run came to.
+pub type Done = std::result::Result<Outcome, Failure>;
+
+fn refused<T>(msg: impl Into<String>) -> std::result::Result<T, Failure> {
+    Err(Failure::Refused(msg.into()))
+}
+
+fn failed(msg: impl Into<String>) -> Failure {
+    Failure::Failed(msg.into())
+}
+
+/// Why updates are off, if they are: `VRELAY_AUTO_UPDATE` is `0` (also
+/// `false`, `off` or `no`), or `vrelay update --disable` left its marker.
+pub fn off_reason(state_dir: &Path, env_switch: Option<&str>) -> Option<String> {
+    if let Some(v) = env_switch {
+        if ["0", "false", "off", "no"].contains(&v.trim().to_ascii_lowercase().as_str()) {
+            return Some(format!(
+                "{ENV_SWITCH}={} is set in the environment",
+                v.trim()
+            ));
+        }
+    }
+    off_marker(state_dir).exists().then(|| {
+        "turned off with `vrelay update --disable` (`vrelay update --enable` turns it on)".into()
+    })
+}
+
+pub fn off_marker(state_dir: &Path) -> PathBuf {
+    state_dir.join("auto-update-off")
+}
+
+/// `vrelay update --disable` / `--enable`.
+pub fn set_enabled(state_dir: &Path, enabled: bool) -> Result<()> {
+    let marker = off_marker(state_dir);
+    if enabled {
+        match std::fs::remove_file(&marker) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("remove {}: {e}", marker.display())),
+        }
+    } else {
+        crate::state::write_private(&marker, b"vrelay update --enable turns updates back on\n")
+    }
+}
+
+/// Held while an update runs; a second `vrelay update` does not start.
+pub struct UpdateLock(#[allow(dead_code)] std::fs::File);
+
+/// `None` when another `vrelay update` holds it.
+pub fn update_lock(state_dir: &Path) -> Result<Option<UpdateLock>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    crate::state::ensure_dir(state_dir)?;
+    let path = state_dir.join(".update.lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    loop {
+        // SAFETY: flock on a descriptor we own.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(Some(UpdateLock(f)));
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EINTR) => continue,
+            Some(libc::EWOULDBLOCK) => return Ok(None),
+            _ => return Err(format!("lock {}: {e}", path.display())),
+        }
+    }
+}
+
+/// A folder made new for one update, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(root: &Path) -> Result<Scratch> {
+        use std::os::unix::fs::DirBuilderExt;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let dir = root.join(format!("vrelay-update-{}-{nanos}", std::process::id()));
+        // Not recursive: it must not exist, so a folder or link someone put
+        // there first is an error, never used.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| format!("create {}: {e}", dir.display()))?;
+        Ok(Scratch(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The highest `MAJOR.MINOR.PATCH` among the tags in a `git/matching-refs`
+/// answer. Tags that are not that (`-rc.1`, `-vnext`) are passed over. `None`
+/// when there are no tags; an error when there are tags and none is a version.
+pub fn newest_tag(refs_json: &str) -> Result<Option<Version>> {
+    let refs: serde_json::Value =
+        serde_json::from_str(refs_json).map_err(|e| format!("GitHub's answer is not JSON: {e}"))?;
+    let refs = refs
+        .as_array()
+        .ok_or("GitHub's list of tags is not a list")?;
+    let mut best = None;
+    let mut skipped = Vec::new();
+    for r in refs {
+        let name = r
+            .get("ref")
+            .and_then(|n| n.as_str())
+            .and_then(|n| n.strip_prefix("refs/tags/"))
+            .ok_or("a tag in GitHub's answer has no name")?;
+        match parse_tag(name) {
+            Ok(v) => best = best.max(Some(v)),
+            Err(_) => skipped.push(name.to_string()),
+        }
+    }
+    if best.is_none() && !skipped.is_empty() {
+        return Err(format!(
+            "every vrelay tag is a version this connector will not install ({}): \
+             a release tag is {TAG_PREFIX}MAJOR.MINOR.PATCH",
+            skipped.join(", ")
+        ));
+    }
+    Ok(best)
+}
+
+/// The SHA-256 in a `.sha256` file for `asset`: `<64 hex>  <name>` (what
+/// `shasum -a 256` prints; the name may be left out). A name that is not
+/// `asset` is refused: the file is for something else.
+pub fn parse_checksum(text: &str, asset: &str) -> Result<String> {
+    let line = text.lines().next().unwrap_or("").trim();
+    let mut parts = line.split_whitespace();
+    let hash = parts.next().unwrap_or("");
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("{asset}.sha256 does not start with a SHA-256"));
+    }
+    if let Some(name) = parts.next() {
+        let name = name.trim_start_matches('*');
+        let name = name.strip_prefix("./").unwrap_or(name);
+        if name != asset || parts.next().is_some() {
+            return Err(format!("{asset}.sha256 is for {name:?}, not {asset}"));
+        }
+    }
+    Ok(hash.to_ascii_lowercase())
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
+}
+
+/// The SHA-256 of a file, read in pieces.
+pub fn sha256_file(path: &Path) -> Result<String> {
+    let mut f = std::fs::File::open(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        ctx.update(&buf[..n]);
+    }
+    Ok(hex(ctx.finish().as_ref()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The staged release folder after unpacking: exactly `vrelay-<v>/`, holding
+/// real files (not links) for the two binaries, and the rest the installer
+/// needs.
+pub fn check_unpacked(dir: &Path, v: &Version) -> Result<PathBuf> {
+    let want = folder_name(v);
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .map_err(|e| format!("read {}: {e}", dir.display()))?
+        .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .collect::<std::io::Result<_>>()
+        .map_err(|e| format!("read {}: {e}", dir.display()))?;
+    if names != [want.clone()] {
+        return Err(format!("the tarball holds {names:?}, not just {want:?}"));
+    }
+    let folder = dir.join(&want);
+    let kind = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type());
+    if !kind(&folder).is_ok_and(|t| t.is_dir()) {
+        return Err(format!("{want} in the tarball is not a folder"));
+    }
+    for f in ["vrelay", "install"] {
+        if !kind(&folder.join(f)).is_ok_and(|t| t.is_file()) {
+            return Err(format!("{want}/{f} is missing, or is not a plain file"));
+        }
+    }
+    for f in [
+        "com.vitruvian.vrelay.plist",
+        "com.vitruvian.vrelay.update.plist",
+    ] {
+        if !kind(&folder.join(f)).is_ok_and(|t| t.is_file()) {
+            return Err(format!("{want}/{f} is missing"));
+        }
+    }
+    if !kind(&folder.join("node_modules")).is_ok_and(|t| t.is_dir()) {
+        return Err(format!("{want}/node_modules is missing"));
+    }
+    Ok(folder)
+}
+
+fn running_team(host: &dyn Host) -> std::result::Result<String, Failure> {
+    let exe = host.running_exe().map_err(failed)?;
+    let info = host.signing_info(&exe).map_err(failed)?;
+    match info.team_id {
+        Some(t) => Ok(t),
+        None => refused(format!(
+            "{} is not signed with a Developer ID, so there is nothing to check an update \
+             against. Reinstall from a release (see the README) to get one that updates itself",
+            exe.display()
+        )),
+    }
+}
+
+/// Runs one update (or, with [`Mode::Check`], one look). Nothing outside the
+/// scratch folder changes until the installer runs.
+pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
+    if mode == Mode::Update {
+        if let Some(why) = off_reason(&o.state_dir, o.env_switch.as_deref()) {
+            return Ok(Outcome::Off(why));
+        }
+    }
+    let (os, arch) = host.platform();
+    if (os.as_str(), arch.as_str()) != ("macos", "aarch64") {
+        return refused(format!(
+            "releases are for Apple silicon Macs ({PLATFORM}); this is {os}/{arch}"
+        ));
+    }
+    let _lock = match mode {
+        Mode::Update => match update_lock(&o.state_dir).map_err(failed)? {
+            Some(l) => Some(l),
+            None => return Ok(Outcome::Busy),
+        },
+        Mode::Check => None,
+    };
+
+    let refs = host.get(&o.source.refs_url()).map_err(failed)?;
+    let latest = match newest_tag(&refs).map_err(Failure::Refused)? {
+        Some(v) => v,
+        None => return Ok(Outcome::NoRelease),
+    };
+    match latest.cmp(&o.current) {
+        std::cmp::Ordering::Equal => return Ok(Outcome::UpToDate(latest)),
+        std::cmp::Ordering::Less => {
+            return refused(format!(
+                "the newest release, {latest}, is older than this vrelay, {}: not going back",
+                o.current
+            ))
+        }
+        std::cmp::Ordering::Greater => {}
+    }
+    if mode == Mode::Check {
+        return Ok(Outcome::Available {
+            current: o.current,
+            latest,
+        });
+    }
+    // Before downloading anything: this vrelay must be one an update can be
+    // judged against.
+    let team = running_team(host)?;
+
+    let scratch = Scratch::new(&o.tmp_root).map_err(failed)?;
+    let tar_name = tarball_name(&latest);
+    let sum_name = checksum_name(&latest);
+    let sum_path = scratch.0.join(&sum_name);
+    let tar_path = scratch.0.join(&tar_name);
+    let got = |url: String, dest: &Path, max| host.download(&url, dest, max).map_err(failed);
+    if got(
+        o.source.asset_url(&latest, &sum_name),
+        &sum_path,
+        MAX_CHECKSUM_BYTES,
+    )? == Fetched::NotFound
+        || got(
+            o.source.asset_url(&latest, &tar_name),
+            &tar_path,
+            MAX_TARBALL_BYTES,
+        )? == Fetched::NotFound
+    {
+        return Ok(Outcome::NotPublished(latest));
+    }
+
+    let want = std::fs::read_to_string(&sum_path)
+        .map_err(|e| failed(format!("read {sum_name}: {e}")))
+        .and_then(|t| parse_checksum(&t, &tar_name).map_err(Failure::Refused))?;
+    let have = sha256_file(&tar_path).map_err(failed)?;
+    if have != want {
+        return refused(format!(
+            "{tar_name} does not match its checksum (expected {want}, got {have})"
+        ));
+    }
+
+    let unpacked = scratch.0.join("unpacked");
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&unpacked)
+            .map_err(|e| failed(format!("create {}: {e}", unpacked.display())))?;
+    }
+    host.unpack(&tar_path, &unpacked).map_err(failed)?;
+    let folder = check_unpacked(&unpacked, &latest).map_err(Failure::Refused)?;
+
+    for name in ["vrelay", "install"] {
+        let bin = folder.join(name);
+        host.verify_signature(&bin).map_err(|e| {
+            Failure::Refused(format!("{name} in the release is not validly signed: {e}"))
+        })?;
+        let info = host.signing_info(&bin).map_err(failed)?;
+        match info.team_id {
+            Some(t) if t == team => {}
+            Some(t) => {
+                return refused(format!(
+                    "{name} in the release is signed by team {t}, not by team {team}, \
+                     which signed this vrelay"
+                ))
+            }
+            None => return refused(format!("{name} in the release has no Team ID")),
+        }
+    }
+
+    let staged = host
+        .staged_version(&folder.join("vrelay"))
+        .and_then(|out| parse_banner(&out))
+        .map_err(Failure::Refused)?;
+    if staged != latest {
+        return refused(format!(
+            "the release is tagged {latest} but its vrelay says it is {staged}"
+        ));
+    }
+
+    let node = o.node.as_deref().filter(|n| n.is_file());
+    host.install(&folder.join("install"), &folder, node)
+        .map_err(failed)?;
+    Ok(Outcome::Updated {
+        from: o.current,
+        to: latest,
+    })
+}
+
+/// What `vrelay update` says, and the line it logs.
+pub fn describe(r: &Done) -> String {
+    match r {
+        Ok(Outcome::Off(why)) => format!("skipped: auto-update is off: {why}"),
+        Ok(Outcome::NoRelease) => "no release has been published yet".into(),
+        Ok(Outcome::UpToDate(v)) => format!("up to date at {v}"),
+        Ok(Outcome::Available { current, latest }) => {
+            format!("update available: {current} -> {latest} (run `vrelay update`)")
+        }
+        Ok(Outcome::NotPublished(v)) => {
+            format!("release {v} has no files yet; will look again next time")
+        }
+        Ok(Outcome::Updated { from, to }) => format!("updated {from} -> {to}"),
+        Ok(Outcome::Busy) => "skipped: another vrelay update is running".into(),
+        Err(Failure::Refused(m)) => format!("refused: {m}"),
+        Err(Failure::Failed(m)) => format!("failed: {m}"),
+    }
+}
+
+/// `2026-12-04T10:00:00Z` for a Unix time.
+pub fn utc_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+pub fn log_path(log_dir: &Path) -> PathBuf {
+    log_dir.join("update.log")
+}
+
+/// Adds one line to `update.log` (mode 0600, in the 0700 log folder). Past
+/// [`LOG_MAX_BYTES`] the old log moves to `update.log.1` first.
+pub fn append_log(log_dir: &Path, now: u64, current: &Version, text: &str) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    crate::state::ensure_private_dir(log_dir)?;
+    let path = log_path(log_dir);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
+        let _ = std::fs::rename(&path, log_dir.join("update.log.1"));
+    }
+    let one_line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("open {}: {e}", path.display()))?;
+    writeln!(f, "{} vrelay {current}: {one_line}", utc_stamp(now))
+        .map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// The node `bridge.json` names, if it is still a file.
+pub fn installed_node(home: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(home.join(crate::bridge::BRIDGE_JSON)).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let node = PathBuf::from(v.get("node")?.as_str()?);
+    (node.is_absolute() && node.is_file()).then_some(node)
+}
+
+/// The real thing: GitHub over HTTPS, `codesign`, `tar` and the installer.
+pub struct SystemHost {
+    agent: ureq::Agent,
+}
+
+impl SystemHost {
+    pub fn new() -> SystemHost {
+        // No overall limit (a slow link must be able to finish a download);
+        // each connect and each wait for data has one.
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(20))
+            .timeout_read(Duration::from_secs(60))
+            .timeout_write(Duration::from_secs(60))
+            .tls_config(crate::config::client_config())
+            .user_agent(&format!("vrelay/{}", crate::version::VERSION))
+            .build();
+        SystemHost { agent }
+    }
+
+    // ureq's own error type is large; it is matched on at once by the callers.
+    #[allow(clippy::result_large_err)]
+    fn request(&self, url: &str) -> std::result::Result<ureq::Response, ureq::Error> {
+        self.agent
+            .get(url)
+            .set("Accept", "application/vnd.github+json")
+            .set("X-GitHub-Api-Version", "2022-11-28")
+            .call()
+    }
+}
+
+impl Default for SystemHost {
+    fn default() -> SystemHost {
+        SystemHost::new()
+    }
+}
+
+/// What GitHub said, in a line: its own `message` when the answer has one.
+fn said(resp: ureq::Response) -> String {
+    let mut body = String::new();
+    let _ = resp.into_reader().take(2048).read_to_string(&mut body);
+    serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| {
+            v.get("message")
+                .and_then(|m| m.as_str().map(str::to_string))
+        })
+        .unwrap_or_else(|| body.trim().chars().take(200).collect())
+}
+
+fn http_error(url: &str, e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code @ (403 | 429), resp) => {
+            let why = said(resp);
+            format!(
+                "GitHub answered {code} for {url} ({why}); if that is a rate limit it \
+                 will be tried again later"
+            )
+        }
+        ureq::Error::Status(code, resp) => {
+            format!("GitHub answered {code} for {url} ({})", said(resp))
+        }
+        ureq::Error::Transport(t) => format!("cannot reach {url}: {t}"),
+    }
+}
+
+const CODESIGN: &str = "/usr/bin/codesign";
+
+impl Host for SystemHost {
+    fn platform(&self) -> (String, String) {
+        (
+            std::env::consts::OS.to_string(),
+            std::env::consts::ARCH.to_string(),
+        )
+    }
+
+    fn get(&self, url: &str) -> Result<String> {
+        let resp = self.request(url).map_err(|e| http_error(url, e))?;
+        let mut body = String::new();
+        resp.into_reader()
+            .take(MAX_API_BYTES)
+            .read_to_string(&mut body)
+            .map_err(|e| format!("read {url}: {e}"))?;
+        Ok(body)
+    }
+
+    fn download(&self, url: &str, dest: &Path, max_bytes: u64) -> Result<Fetched> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let resp = match self.request(url) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(404, _)) => return Ok(Fetched::NotFound),
+            Err(e) => return Err(http_error(url, e)),
+        };
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dest)
+            .map_err(|e| format!("create {}: {e}", dest.display()))?;
+        // One byte past the limit tells "exactly the limit" from "more".
+        let copied = std::io::copy(&mut resp.into_reader().take(max_bytes + 1), &mut file)
+            .map_err(|e| format!("download {url}: {e}"))?;
+        if copied > max_bytes {
+            return Err(format!(
+                "{url} is larger than the {max_bytes} bytes allowed"
+            ));
+        }
+        file.sync_all()
+            .map_err(|e| format!("write {}: {e}", dest.display()))?;
+        Ok(Fetched::Saved)
+    }
+
+    fn verify_signature(&self, path: &Path) -> Result<()> {
+        let out = Command::new(CODESIGN)
+            .args(["--verify", "--strict"])
+            .arg(path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run {CODESIGN}: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    fn signing_info(&self, path: &Path) -> Result<SigningInfo> {
+        let out = Command::new(CODESIGN)
+            .arg("-dvv")
+            .arg(path)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run {CODESIGN}: {e}"))?;
+        if !out.status.success() {
+            // Unsigned: nothing to read.
+            return Ok(SigningInfo::default());
+        }
+        Ok(parse_signing_info(&String::from_utf8_lossy(&out.stderr)))
+    }
+
+    fn unpack(&self, tarball: &Path, into: &Path) -> Result<()> {
+        let out = Command::new("/usr/bin/tar")
+            .arg("-xzf")
+            .arg(tarball)
+            .arg("-C")
+            .arg(into)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run tar: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "tar could not unpack the release: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        }
+    }
+
+    fn staged_version(&self, vrelay: &Path) -> Result<String> {
+        let out = output_within(
+            Command::new(vrelay).arg("version"),
+            Duration::from_secs(20),
+            4096,
+        )
+        .map_err(|e| format!("cannot run {}: {e}", vrelay.display()))?
+        .ok_or_else(|| format!("{} version did not finish", vrelay.display()))?;
+        if !out.status.success() {
+            return Err(format!("{} version failed", vrelay.display()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn install(&self, install: &Path, from: &Path, node: Option<&Path>) -> Result<()> {
+        let mut cmd = Command::new(install);
+        cmd.arg("--from").arg(from);
+        if let Some(n) = node {
+            cmd.arg("--node").arg(n);
+        }
+        cmd.env(ENV_UPDATING, "1");
+        let out = output_within(&mut cmd, Duration::from_secs(600), 1 << 16)
+            .map_err(|e| format!("cannot run {}: {e}", install.display()))?
+            .ok_or("the installer did not finish in 10 minutes")?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let tail: Vec<&str> = said.lines().rev().take(6).collect();
+        Err(format!(
+            "the installer failed: {}",
+            tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
+        ))
+    }
+
+    fn running_exe(&self) -> Result<PathBuf> {
+        std::env::current_exe().map_err(|e| format!("find the running vrelay: {e}"))
+    }
+}

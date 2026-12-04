@@ -35,7 +35,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const USAGE: &str =
-    "usage: vrelay <login [--name <name>]|run|status|logout|pause|resume|reload|tools [--raw]>";
+    "usage: vrelay <login [--name <name>]|run|status|logout|pause|resume|reload|tools [--raw]|\
+                     version|update [--check|--disable|--enable]>";
 
 /// `vrelay login [--name <name>]`. A Mac that has been registered before
 /// (even if it signed out since) signs in as that same computer: its id and
@@ -173,6 +174,65 @@ fn cmd_tools(cfg: &Config, raw: bool) -> Result<()> {
     Ok(())
 }
 
+/// `vrelay update [--check|--disable|--enable]`. Without a flag, installs the
+/// newest release if there is one (see `vitruvian_relay_connector::update`).
+/// Every attempt is a line in `update.log`.
+fn cmd_update(cfg: &Config, args: &[String]) -> Result<()> {
+    use vitruvian_relay_connector::update::{
+        append_log, describe, installed_node, off_reason, run, set_enabled, Mode, Options, Source,
+        SystemHost, ENV_SWITCH,
+    };
+    use vitruvian_relay_connector::version::Version;
+    let mode = match args {
+        [] => Mode::Update,
+        [a] if a == "--check" => Mode::Check,
+        [a] if a == "--disable" || a == "--enable" => {
+            let enable = a == "--enable";
+            ensure_dir(&cfg.dir)?;
+            set_enabled(&cfg.dir, enable)?;
+            let env = std::env::var(ENV_SWITCH).ok();
+            match (enable, off_reason(&cfg.dir, env.as_deref())) {
+                (true, None) => println!("Automatic updates are on."),
+                (true, Some(why)) => {
+                    println!("Automatic updates are enabled here, but still off: {why}.")
+                }
+                (false, _) => println!(
+                    "Automatic updates are off. `vrelay update --enable` turns them on; \
+                     `vrelay update --check` still tells you what is available."
+                ),
+            }
+            return Ok(());
+        }
+        _ => return Err("usage: vrelay update [--check|--disable|--enable]".into()),
+    };
+    let current = Version::current();
+    let opts = Options {
+        current,
+        state_dir: cfg.dir.clone(),
+        log_dir: cfg.log_dir.clone(),
+        tmp_root: std::env::temp_dir(),
+        source: Source::github(),
+        node: installed_node(&cfg.home),
+        env_switch: std::env::var(ENV_SWITCH).ok(),
+    };
+    let result = run(&opts, &SystemHost::new(), mode);
+    let line = describe(&result);
+    // A look (`--check`) is a question, not an attempt: it is not logged.
+    if mode == Mode::Update {
+        if let Err(e) = append_log(&cfg.log_dir, now_unix(), &current, &line) {
+            eprintln!("vrelay: {e}");
+        }
+    }
+    match result {
+        Ok(_) => {
+            println!("{line}");
+            Ok(())
+        }
+        // `main` prints it, to stderr, with the command's name.
+        Err(_) => Err(line),
+    }
+}
+
 /// The link to the relay, until SIGTERM or Ctrl-C. Starts without a token
 /// (it waits for `vrelay login`), but not with a rules file it cannot read.
 fn cmd_run(cfg: &Config) -> Result<()> {
@@ -284,6 +344,14 @@ fn main() {
         Some("resume") => cmd_pause(&cfg, false),
         Some("reload") => reload_agent(&cfg, "Reloaded rules.toml."),
         Some("run") => cmd_run(&cfg),
+        Some("version") => {
+            println!("{}", vitruvian_relay_connector::version::banner());
+            Ok(())
+        }
+        Some("update") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            cmd_update(&cfg, &rest)
+        }
         Some("tools") => match std::env::args().nth(2).as_deref() {
             None => cmd_tools(&cfg, false),
             Some("--raw") => cmd_tools(&cfg, true),

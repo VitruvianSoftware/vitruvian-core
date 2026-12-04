@@ -69,6 +69,9 @@ rust_library(
         "src/secrets.rs",
         "src/state.rs",
         "src/status.rs",
+        "src/update.rs",
+        "src/update_tests.rs",
+        "src/version.rs",
     ],
     crate_name = "vitruvian_relay_connector",
     crate_root = "src/lib.rs",
@@ -90,6 +93,18 @@ rust_binary(
         "@vitruvian_relay_crates//:tokio",
     ],
 )
+
+# connector/plugin/, the agent plugins (when it exists): the release tarball
+# holds the folder as it is (scripts:package).
+filegroup(
+    name = "plugin_files",
+    srcs = glob(
+        ["plugin/**"],
+        allow_empty = True,
+    ),
+)
+
+exports_files(["src/version.rs"])
 
 # A tiny stand-in MCP server for the bridge tests.
 sh_binary(
