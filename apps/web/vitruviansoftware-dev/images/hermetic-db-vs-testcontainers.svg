@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 610" width="100%" height="auto" role="img" aria-labelledby="t-cmp d-cmp" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-cmp">Testcontainers vs Hermetic rules_itest Services Inside Bazel</title>
+  <desc id="d-cmp">Side-by-side comparison showing why Testcontainers reaches out through the host Docker socket and breaks Bazel sandboxing and caching, while rules_itest boots SHA-256-pinned PostgreSQL 16.13.0 and source-built Redis directly inside each test sandbox.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-err { stroke: #d2907b; stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-err" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d2907b" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+  </defs>
+  <rect width="1080" height="610" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Real Databases Without Docker: Testcontainers vs. Hermetic Bazel</text>
+  <text x="44" y="69" class="subtitle">Same goal—testing against real PostgreSQL and Redis—without punching through the sandbox to a host daemon</text>
+
+  <!-- Left Column: Testcontainers -->
+  <rect x="24" y="104" width="492" height="360" rx="6" class="box-bg" />
+  <rect x="24" y="104" width="4" height="360" fill="#d2907b" />
+  <text x="44" y="130" class="err">TESTCONTAINERS (EXTERNAL DAEMON MODEL)</text>
+
+  <rect x="44" y="148" width="452" height="54" rx="4" class="box-hi" />
+  <text x="60" y="170" class="box-head">1. Test Binary Inside Sandbox</text>
+  <text x="60" y="188" class="code">Calls out to host /var/run/docker.sock</text>
+
+  <path d="M 270 202 L 270 228" class="flow-err" marker-end="url(#arr-err)" />
+
+  <rect x="44" y="232" width="452" height="68" rx="4" class="box-hi" />
+  <text x="60" y="254" class="err">2. Host Docker Daemon + Ryuk Reaper</text>
+  <text x="60" y="272" class="box-body">Pulls OCI images over network, spawns sibling</text>
+  <text x="60" y="288" class="box-body">containers outside Bazel's action tree</text>
+
+  <path d="M 270 300 L 270 326" class="flow-err" marker-end="url(#arr-err)" />
+
+  <rect x="44" y="330" width="452" height="114" rx="4" class="box-hi" />
+  <text x="60" y="352" class="warn">Why It Fights Our Build</text>
+  <text x="60" y="374" class="err">• Breaks hermeticity: host socket &amp; image state</text>
+  <text x="74" y="390" class="err">leak across test runs</text>
+  <text x="60" y="410" class="err">• Requires a running Docker daemon on every</text>
+  <text x="74" y="426" class="err">dev Mac and CI runner</text>
+
+  <!-- Right Column: Hermetic rules_itest -->
+  <rect x="536" y="104" width="520" height="360" rx="6" class="box-bg" />
+  <rect x="536" y="104" width="4" height="360" fill="#7fbf9a" />
+  <text x="556" y="130" class="ok">OUR SETUP (HERMETIC RULES_ITEST IN BAZEL)</text>
+
+  <rect x="556" y="148" width="480" height="66" rx="4" class="box-hi" />
+  <text x="572" y="170" class="box-head">1. Pinned Server Binaries (No Daemon)</text>
+  <text x="572" y="188" class="code">PostgreSQL 16.13.0 (SHA-256) + BCR redis-server</text>
+  <text x="572" y="204" class="small">Four platforms declared in MODULE.bazel; zero container pulls</text>
+
+  <path d="M 796 214 L 796 238" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="556" y="242" width="480" height="72" rx="4" class="box-hi" />
+  <text x="572" y="264" class="ok">2. svcinit Port + Throwaway $TEST_TMPDIR</text>
+  <text x="572" y="282" class="code">initdb --auth=trust --no-sync → 127.0.0.1:${PORT}</text>
+  <text x="572" y="298" class="small">fsync=off, synchronous_commit=off; gated by pg_isready / PING</text>
+
+  <path d="M 796 314 L 796 338" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="556" y="342" width="480" height="102" rx="4" class="box-hi" />
+  <text x="572" y="364" class="accent">3. Chained Migrations &amp;amp; Test Isolation</text>
+  <text x="572" y="384" class="code">itest_task (:migrate) → service_test</text>
+  <text x="572" y="402" class="box-body">Tabs runs Prisma migrate deploy; Relay creates</text>
+  <text x="572" y="418" class="box-body">per-test DBs (t_&lt;id&gt;); process tree exits cleanly</text>
+
+  <!-- Bottom Comparison Strip -->
+  <rect x="24" y="484" width="1032" height="102" rx="6" class="box-bg" />
+  <text x="44" y="510" class="box-head">WHAT STAYS IDENTICAL—AND WHAT WE GAIN</text>
+
+  <rect x="44" y="526" width="318" height="44" rx="4" class="box-hi" />
+  <text x="60" y="546" class="ok">Real SQL &amp;amp; Wire Protocols</text>
+  <text x="60" y="561" class="small">Exact PG 16 planner, locks, and Redis commands</text>
+
+  <rect x="382" y="526" width="318" height="44" rx="4" class="box-hi" />
+  <text x="398" y="546" class="accent">Zero Host Prerequisites</text>
+  <text x="398" y="561" class="small">`bazel test` works with no Docker installed</text>
+
+  <rect x="720" y="526" width="316" height="44" rx="4" class="box-hi" />
+  <text x="736" y="546" class="warn">Cacheable Build Graph</text>
+  <text x="736" y="561" class="small">Migrations &amp;amp; engines tracked as Bazel inputs</text>
+</svg>
