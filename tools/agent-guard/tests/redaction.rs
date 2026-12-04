@@ -106,6 +106,105 @@ fn redacts() {
     }
 }
 
+/// A stateless installation token, built at run time so no token-shaped
+/// literal is committed: `ghs_<app id>_<JWT>`, the signature ending in `sig_end`.
+fn stateless(payload_reps: usize, sig_end: &str) -> String {
+    format!(
+        "{}_1234567_eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.{}.{}{sig_end}",
+        ["gh", "s"].concat(),
+        "eyJpc3MiOiIxMjM0NTY3In0-x_Y".repeat(payload_reps),
+        "Ab-9_x".repeat(15),
+    )
+}
+
+/// A GitHub App installation token in the stateless format GitHub has issued
+/// since 2026-10-02 (`ghs_<app id>_<JWT>`) is redacted whole.
+#[test]
+fn redacts_a_stateless_installation_token_whole() {
+    let _l = shared();
+    let token = stateless(9, "");
+    assert_eq!(
+        token.len(),
+        383,
+        "the length of a token minted on 2026-12-04"
+    );
+    for (cmd, want) in [
+        (format!("echo {token}"), "echo [REDACTED]".to_string()),
+        (format!("echo {token}."), "echo [REDACTED].".to_string()),
+        (
+            format!("tool \"{token}\" x"),
+            "tool \"[REDACTED]\" x".to_string(),
+        ),
+        (
+            format!("curl -s https://api.github.com/x?t={token}&y=1"),
+            "curl -s https://api.github.com/x?t=[REDACTED]&y=1".to_string(),
+        ),
+        // `\b` misses these; a letter right before is all that stops a match.
+        (
+            format!("echo MY_TOKEN_{token}"),
+            "echo MY_TOKEN_[REDACTED]".to_string(),
+        ),
+        (
+            format!("echo run 42{token} x"),
+            "echo run 42[REDACTED] x".to_string(),
+        ),
+    ] {
+        let out = redact(&cmd);
+        assert_eq!(out, want);
+        for part in [
+            "eyJpc3MiOiIxMjM0NTY3",
+            "Ab-9_xAb-9_x",
+            "eyJhbGci",
+            "1234567",
+        ] {
+            assert!(!out.contains(part), "{part} kept: {out}");
+        }
+    }
+}
+
+/// A signature can end in `-` (a base64url character), and a token can be
+/// longer than any bound: neither leaves a character of it behind.
+#[test]
+fn redacts_a_stateless_token_ending_in_a_dash_or_longer_than_any_bound() {
+    let _l = shared();
+    for (token, after) in [
+        (stateless(9, "-"), " x"),
+        (stateless(9, "--"), "."),
+        (stateless(60, "Q"), ""),
+    ] {
+        let out = redact(&format!("echo {token}{after}"));
+        assert_eq!(
+            out,
+            format!("echo [REDACTED]{after}"),
+            "{} chars",
+            token.len()
+        );
+    }
+}
+
+/// Only the stateless shape's `<digits>_eyJ` start reaches past letters and
+/// digits, so names that merely start with a GitHub prefix keep what they
+/// kept before.
+#[test]
+fn github_prefixed_names_keep_what_they_kept() {
+    let _l = shared();
+    for (t, want) in [
+        (
+            "grep ghu_user_profile_settings_name_here x",
+            "grep ghu_user_profile_settings_name_here x",
+        ),
+        ("cat ghs_1234567_notajwt.txt", "cat ghs_1234567_notajwt.txt"),
+        (
+            "echo xghp_notatoken_but_long_enough_here",
+            "echo xghp_notatoken_but_long_enough_here",
+        ),
+        // A classic-shaped run is a token, but what follows `.` is kept.
+        ("see ghp_abcdefghijklmnopqrst.md", "see [REDACTED].md"),
+    ] {
+        assert_eq!(redact(t), want);
+    }
+}
+
 #[test]
 fn leaves_ordinary_commands_alone() {
     let _l = shared();

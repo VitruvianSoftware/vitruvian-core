@@ -385,12 +385,57 @@ fn m_url_userinfo(t: &[char], i: usize) -> Option<(usize, String)> {
     Some((pe + 1, format!("{}[REDACTED]@", s(t, i, g1_end))))
 }
 
+/// The end of a GitHub token whose prefix (`gh` + one of `pousr` + `_`)
+/// starts at i, or None.
+///
+/// Two shapes. The classic one is 20+ letters and digits. Since 2026-10-02 an
+/// App installation token is `ghs_<app id>_<JWT>` instead: about 380-520
+/// characters, where the JWT is three base64url parts (letters, digits, `_`,
+/// `-`) joined by `.`, and its header always starts `eyJ` (`{"`). The classic
+/// rule stopped at the `_` after the app id and redacted nothing. The new
+/// shape is matched only by its `<digits>_eyJ` start, so an identifier like
+/// `ghu_user_profile` or a file name like `ghp_<20 chars>.md` keeps what it
+/// kept before. It runs to the end of the token, with no length cap, and only
+/// a trailing `.` is left outside it (a sentence's full stop): `-` is a
+/// base64url character, so a signature can end with one.
+fn gh_token_end(t: &[char], i: usize) -> Option<usize> {
+    if !(starts_at(t, i, "gh")
+        && t.get(i + 2).map_or(false, |c| "pousr".contains(*c))
+        && t.get(i + 3) == Some(&'_'))
+    {
+        return None;
+    }
+    let b = i + 4;
+    let digits = run(t, b, 21, |c| c.is_ascii_digit());
+    if (1..=20).contains(&(digits - b))
+        && t.get(digits) == Some(&'_')
+        && starts_at(t, digits + 1, "eyJ")
+    {
+        let mut e = run(t, digits + 1, usize::MAX, |c| {
+            c.is_ascii_alphanumeric() || "_-.".contains(c)
+        });
+        while t[e - 1] == '.' {
+            e -= 1;
+        }
+        return Some(e);
+    }
+    let e = run(t, b, 255, |c| c.is_ascii_alphanumeric());
+    (e - b >= 20).then_some(e)
+}
+
 /// The well-known token shapes.
 fn m_token(t: &[char], i: usize) -> Option<(usize, String)> {
+    // A GitHub token counts wherever it sits unless a letter comes right
+    // before it (`xghp_…` is a longer word): after `_` (`MY_TOKEN_ghs_…`) or a
+    // digit (`run 42ghs_…`), where `\b` would miss it.
+    if i == 0 || !t[i - 1].is_alphabetic() {
+        if let Some(e) = gh_token_end(t, i) {
+            return Some((e, "[REDACTED]".to_string()));
+        }
+    }
     if !word_boundary(t, i) {
         return None;
     }
-    let alnum = |c: char| c.is_ascii_alphanumeric();
     let alnum_u = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let alnum_d = |c: char| c.is_ascii_alphanumeric() || c == '-';
     let alnum_ud = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
@@ -403,14 +448,6 @@ fn m_token(t: &[char], i: usize) -> Option<(usize, String)> {
         }
     };
     let hit = |end: usize| Some((end, "[REDACTED]".to_string()));
-    if starts_at(t, i, "gh")
-        && t.get(i + 2).map_or(false, |c| "pousr".contains(*c))
-        && t.get(i + 3) == Some(&'_')
-    {
-        if let Some(e) = body(i + 4, 20, 255, &alnum) {
-            return hit(e);
-        }
-    }
     if starts_at(t, i, "github_pat_") {
         if let Some(e) = body(i + 11, 20, 255, &alnum_u) {
             return hit(e);
