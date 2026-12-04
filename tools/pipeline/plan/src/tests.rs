@@ -948,7 +948,27 @@ fn a_root_config_toolchain_that_uses_a_changed_lockfile_keeps_the_older_map_out(
                 .into()
         )
     );
-    // A plain tools/ user, or a toolchain outside root config, is planned.
+    // A toolchain a main-repository macro declares, loaded through another
+    // .bzl, counts too.
+    let via_macro = tree(&[
+        ("MODULE.bazel", module),
+        (
+            "tools/gotc/BUILD",
+            "load(\"//tools/gotc:defs.bzl\", \"my_tc\")\nmy_tc(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+        ("tools/gotc/defs.bzl", "load(\":impl.bzl\", \"impl\")\nmy_tc = impl\n"),
+        ("tools/gotc/impl.bzl", "def impl(**kw):\n    native.toolchain(**kw)\n"),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["go.mod"]), &[via_macro]),
+        Widening::RootRewritten(
+            "tools/gotc/BUILD declares a toolchain and uses go.mod, which changed since then"
+                .into()
+        )
+    );
+    // A plain tools/ user is planned. So is a toolchain outside root config:
+    // no plan covers toolchain resolution there, a fresh map's included, and
+    // before #5743 nothing swept for it either.
     let plain = tree(&[
         ("MODULE.bazel", module),
         (

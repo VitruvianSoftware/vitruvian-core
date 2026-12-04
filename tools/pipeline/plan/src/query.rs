@@ -679,12 +679,14 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
             match g.lock_users(tree, lock) {
                 Ok(b) => {
                     // An unchanged lockfile user skips the global gate, since
-                    // its package is planned through the map. A toolchain is
-                    // reached by toolchain resolution, which no map records, so
-                    // a root config package that declares one is a root config
-                    // change when what it uses changes.
+                    // its package is planned through the map. Before, a root
+                    // config one (root BUILD, non-inert tools/) swept
+                    // everything; one that declares a toolchain keeps that
+                    // protection, as toolchain resolution is in no map. A
+                    // toolchain elsewhere was never covered, on any plan, a
+                    // fresh map's included: that gap is not this rule's.
                     if let Some(f) = b.iter().find(|f| {
-                        check_global_impact(&[f.to_string()]).0 && declares_toolchain(tree, f)
+                        check_global_impact(&[f.to_string()]).0 && declares_toolchain(g, tree, f)
                     }) {
                         return Widening::RootRewritten(format!(
                             "{f} declares a toolchain and uses {lock}, which changed since then"
@@ -709,13 +711,27 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
     }
 }
 
-/// Whether `file`'s content in `tree` declares a toolchain: any call whose
-/// name ends in `toolchain(` (`toolchain(`, `go_toolchain(`, ...). Matched as
-/// text, so a mention in a comment counts too: a wrong match refuses the map,
-/// which runs more, never less.
-fn declares_toolchain(tree: &[(String, String)], file: &str) -> bool {
+/// Whether `file` declares a toolchain: its content, or that of a
+/// main-repository .bzl it loads (directly or through other .bzl files), has
+/// a call whose name ends in `toolchain(` (`toolchain(`, `go_toolchain(`,
+/// ...), so a toolchain a macro declares counts too. Matched as text, so a
+/// mention in a comment counts as well: a wrong match refuses the map, which
+/// runs more, never less. A macro from another repository is not read.
+fn declares_toolchain(g: &LoadGraph, tree: &[(String, String)], file: &str) -> bool {
+    let mut reach: BTreeSet<&str> = BTreeSet::from([file]);
+    loop {
+        let before = reach.len();
+        for (loaded, by) in &g.loaded_by {
+            if by.iter().any(|b| reach.contains(b.as_str())) {
+                reach.insert(loaded.as_str());
+            }
+        }
+        if reach.len() == before {
+            break;
+        }
+    }
     tree.iter()
-        .any(|(p, c)| p == file && c.contains("toolchain("))
+        .any(|(p, c)| reach.contains(p.as_str()) && c.contains("toolchain("))
 }
 
 /// The log's account of a widening, after "note: dependency map is from N
