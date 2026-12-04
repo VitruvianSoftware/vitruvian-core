@@ -16,6 +16,8 @@ It lives in the menu bar (no Dock icon), talks straight to Google's hosted
 Home API over HTTPS (or casts synthesized Gemini/custom-voice audio directly
 to local Chromecast speakers on your LAN), and needs nothing else installed.
 
+> **Deep dive:** [Shipping Qwen3-TTS on Apple Silicon Inside a Native Mac App](https://vitruviansoftware.dev/blog/2026/12/03/shipping-qwen3-tts-on-apple-silicon-inside-a-native-mac-app/)
+
 ---
 
 ## How it works at a glance

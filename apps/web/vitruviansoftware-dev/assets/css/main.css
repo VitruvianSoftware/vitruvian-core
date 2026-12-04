@@ -1555,6 +1555,12 @@ img.is-expandable:focus-visible {
   flex-wrap: wrap;
 }
 
+.article-foot-actions {
+  display: flex;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+}
+
 /* Rouge syntax colours, tuned to the terminal plate. */
 .highlight .c,
 .highlight .c1,
