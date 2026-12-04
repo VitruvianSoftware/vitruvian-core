@@ -135,6 +135,7 @@ jobs:
           pkg_id="ghcr.io/vitruviansoftware/vitruvian-slack-mcp:${version}"
           manifest="apps/mcp/vitruvian-slack-mcp/server.json"
 
+          # OCI packages must encode the version solely in identifier (:tag); setting packages[0].version fails publish with HTTP 400.
           jq --arg v "$version" --arg id "$pkg_id" \
             '.version = $v | del(.packages[0].version) | .packages[0].identifier = $id' \
             "$manifest" > "$RUNNER_TEMP/server.json"
