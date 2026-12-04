@@ -141,7 +141,12 @@ mod in_sync_tests {
             .iter()
             .map(|p| p.subscript("name").unwrap().py_str().to_string_lossy())
             .collect();
-        for expected in ["ext-marketplace", "gh-watch", "vitruvian-roborock-mcp", "vitruvian-tesla-mcp"] {
+        for expected in [
+            "ext-marketplace",
+            "gh-watch",
+            "vitruvian-roborock-mcp",
+            "vitruvian-tesla-mcp",
+        ] {
             assert!(names.iter().any(|n| n == expected), "{}", expected);
         }
         let ai = registry::render_ai_catalog_json(&extensions).unwrap();
