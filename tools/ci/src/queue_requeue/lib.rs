@@ -25,8 +25,9 @@
 //! `cancelled`, with no runner and no steps, and GitHub annotates it "The job
 //! was not acquired by Runner of type hosted even after multiple attempts".
 //! The summary gate then fails, the queue drops the PR, and someone has to
-//! queue it again by hand. On 2026-12-04 #5811 was dropped three times this
-//! way (a Mac job each time) with every job that did run green.
+//! queue it again by hand. On 2026-12-03 and 2026-12-04 the queue dropped
+//! PRs this way four times (#5751, #5827, #5811 twice), a Mac job each time,
+//! with every job that ran green; #5827 then sat out for two and a half hours.
 //!
 //! Run from `.github/workflows/queue-requeue.yaml` after a merge-queue run
 //! fails. It waits for every merge-queue run on the same trial commit to
@@ -41,6 +42,9 @@
 //! and the PR is still open, on the same head commit, not a draft, not held
 //! and not already queued, and has been re-queued fewer than MAX_REQUEUES
 //! times for that head commit (counted from this tool's own PR comments).
+//! Auto-merge being armed is no reason to stop: a drop leaves it armed (the
+//! PR timelines show no auto_merge_disabled), and `gh pr merge --auto` on an
+//! armed PR puts it back in the queue, as `pr-enqueue` did for #5811.
 //!
 //! Re-queuing skips nothing: the queue builds and tests the PR again from
 //! scratch. A wrong re-queue costs one more queue run, which the cap bounds.
@@ -52,10 +56,15 @@ use std::time::{Duration, Instant};
 
 /// Jobs whose only purpose is to fail when a job they wait on did not pass.
 /// Their failure is ignored; the jobs they summarize are judged one by one.
+/// Matched by job name: `gate/all-required-passed` (presubmit.yaml) and
+/// `build-macos` (ci.yaml, which only reflects `macos-build`). A real job given
+/// one of these names would be exempt too, so keep the names unique.
 pub const GATES: &[&str] = &["gate/all-required-passed", "build-macos"];
 
-/// Labels that hold a PR out of the queue (as `pr-enqueue` and
-/// agent-pr-automerge.yaml honour them).
+/// Labels that hold a PR out of the queue, as `pr-enqueue` and
+/// agent-pr-automerge.yaml honour them. Keep in step with HOLD_LABEL in
+/// tools/ci/src/release_hold/lib.rs and the label in
+/// tools/ci/src/release_beta_gate/lib.rs.
 pub const HOLD_LABELS: &[&str] = &["do-not-automerge", "dev-deploy-red", "beta-not-built"];
 
 /// GitHub's annotation on a job it could not give a runner.
@@ -134,14 +143,13 @@ pub struct Pr {
     pub head: String,
     pub draft: bool,
     pub queued: bool,
-    pub armed: bool,
     pub labels: Vec<String>,
 }
 
-/// `state \t head \t draft \t queued \t armed \t label,label` -> Pr.
+/// `state \t head \t draft \t queued \t label,label` -> Pr.
 pub fn parse_pr(row: &str) -> Option<Pr> {
-    let f: Vec<&str> = row.trim_end_matches('\n').splitn(6, '\t').collect();
-    if f.len() != 6 || f[0].is_empty() || f[1].is_empty() {
+    let f: Vec<&str> = row.trim_end_matches('\n').splitn(5, '\t').collect();
+    if f.len() != 5 || f[0].is_empty() || f[1].is_empty() {
         return None;
     }
     let flag = |s: &str| match s {
@@ -154,8 +162,7 @@ pub fn parse_pr(row: &str) -> Option<Pr> {
         head: f[1].to_ascii_lowercase(),
         draft: flag(f[2])?,
         queued: flag(f[3])?,
-        armed: flag(f[4])?,
-        labels: f[5]
+        labels: f[4]
             .split(',')
             .filter(|s| !s.is_empty())
             .map(str::to_string)
@@ -184,9 +191,6 @@ pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
     if pr.queued {
         return Some("is already in the merge queue".into());
     }
-    if pr.armed {
-        return Some("already has auto-merge armed".into());
-    }
     if done >= max {
         return Some(format!(
             "was already re-queued {done} time(s) for {}; the limit is {max}",
@@ -194,6 +198,14 @@ pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
         ));
     }
     None
+}
+
+/// How many of `bodies` (one JSON-encoded comment body per line, as jq's
+/// `@json` prints them) carry the marker for `head`. A marker for another head
+/// does not count: a push starts the count again.
+pub fn count_marked(bodies: &str, head: &str) -> usize {
+    let mark = format!("{MARKER}{head} -->");
+    bodies.lines().filter(|l| l.contains(&mark)).count()
 }
 
 fn short(sha: &str) -> &str {
@@ -358,7 +370,7 @@ pub fn run() -> i32 {
 
     // 3. Is the PR still the one that was queued, and free to re-queue?
     let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
-    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid isDraft isInMergeQueue autoMergeRequest{enabledAt} labels(first:50){nodes{name}}}}}";
+    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
     let row = match gh(&[
         "api",
         "graphql",
@@ -371,7 +383,7 @@ pub fn run() -> i32 {
         "-f",
         &format!("query={query}"),
         "--jq",
-        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.isDraft)\t\(.isInMergeQueue)\t\(.autoMergeRequest != null)\t\([.labels.nodes[].name] | join(","))""#,
+        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
     ]) {
         Ok(t) => t,
         Err(e) => return warn(&format!("#{pr}: could not read the PR: {e}")),
@@ -379,15 +391,16 @@ pub fn run() -> i32 {
     let Some(state) = parse_pr(&row) else {
         return warn(&format!("#{pr}: unreadable PR row: {row}"));
     };
-    let mark = format!("{MARKER}{pr_head} -->");
+    // One JSON-encoded body per line, so a multi-line body stays one line and
+    // the counting is ours (count_marked), not a jq filter.
     let done = match gh(&[
         "api",
         "--paginate",
         &format!("repos/{repo}/issues/{pr}/comments?per_page=100"),
         "--jq",
-        &format!(r#".[] | select(.body | contains("{mark}")) | .id"#),
+        ".[].body | @json",
     ]) {
-        Ok(t) => t.lines().filter(|l| !l.trim().is_empty()).count(),
+        Ok(t) => count_marked(&t, &pr_head),
         Err(e) => return warn(&format!("#{pr}: could not count earlier re-queues: {e}")),
     };
     if let Some(why) = refuse(&state, &pr_head, done, max) {
@@ -395,13 +408,13 @@ pub fn run() -> i32 {
         return 0;
     }
 
-    // 4. Re-queue, then say so on the PR (the comment is also the counter).
-    if let Err(e) = gh(&["pr", "merge", &pr, "-R", &repo, "--squash", "--auto"]) {
-        return warn(&format!("#{pr}: could not put it back in the queue: {e}"));
-    }
+    // 4. Comment first, then re-queue. The comment is the counter, so a
+    //    re-queue that could not be counted must not happen: it would repeat
+    //    on every drop. A comment whose re-queue then fails uses up an attempt.
     let attempt = done + 1;
+    let mark = format!("{MARKER}{pr_head} -->");
     let body = format!(
-        "Put back in the merge queue automatically (re-queue {attempt} of {max} for {}).\n\n\
+        "Putting this back in the merge queue automatically (re-queue {attempt} of {max} for {}).\n\n\
          The queue dropped this PR because GitHub never started {}: the job got no machine \
          (\"{NOT_ACQUIRED} of type hosted\"). No test failed. The queue tests the PR again from scratch.\n\n{mark}",
         short(&pr_head),
@@ -409,8 +422,11 @@ pub fn run() -> i32 {
     );
     if let Err(e) = gh(&["pr", "comment", &pr, "-R", &repo, "--body", &body]) {
         return warn(&format!(
-            "#{pr} was re-queued, but the comment that counts re-queues failed: {e}"
+            "#{pr}: could not post the comment that counts re-queues, so it was not re-queued: {e}"
         ));
+    }
+    if let Err(e) = gh(&["pr", "merge", &pr, "-R", &repo, "--squash", "--auto"]) {
+        return warn(&format!("#{pr}: could not put it back in the queue: {e}"));
     }
     notice(&format!(
         "#{pr} put back in the merge queue (re-queue {attempt} of {max}); GitHub never started: {}",
@@ -482,7 +498,7 @@ mod tests {
     }
 
     fn pr() -> Pr {
-        parse_pr("OPEN\tABC\tfalse\tfalse\tfalse\tci,area/x\n").unwrap()
+        parse_pr("OPEN\tABC\tfalse\tfalse\tci,area/x\n").unwrap()
     }
 
     #[test]
@@ -490,15 +506,27 @@ mod tests {
         let p = pr();
         assert_eq!(p.head, "abc");
         assert_eq!(p.labels, vec!["ci", "area/x"]);
-        assert!(parse_pr("OPEN\tabc\tmaybe\tfalse\tfalse\t").is_none());
+        assert!(parse_pr("OPEN\tabc\tmaybe\tfalse\t").is_none());
         assert!(parse_pr("OPEN\tabc\tfalse").is_none());
         assert_eq!(
-            parse_pr("OPEN\tabc\tfalse\tfalse\tfalse\t")
-                .unwrap()
-                .labels
-                .len(),
+            parse_pr("OPEN\tabc\tfalse\tfalse\t").unwrap().labels.len(),
             0
         );
+    }
+
+    #[test]
+    fn counts_only_this_heads_markers() {
+        // What `.[].body | @json` prints: one JSON string per comment.
+        let bodies = concat!(
+            "\"Putting this back...\\n\\n<!-- queue-requeue:abc -->\"\n",
+            "\"<!-- queue-requeue:def -->\"\n",
+            "\"LGTM\"\n",
+            "\"<!-- queue-requeue:abcd -->\"\n",
+            "\"quoting <!-- queue-requeue:abc --> again\"\n",
+        );
+        assert_eq!(count_marked(bodies, "abc"), 2);
+        assert_eq!(count_marked(bodies, "def"), 1);
+        assert_eq!(count_marked("", "abc"), 0);
     }
 
     #[test]
@@ -517,9 +545,6 @@ mod tests {
         }
         let mut p = pr();
         p.queued = true;
-        assert!(refuse(&p, "abc", 0, 2).is_some());
-        let mut p = pr();
-        p.armed = true;
         assert!(refuse(&p, "abc", 0, 2).is_some());
         let mut p = pr();
         p.draft = true;

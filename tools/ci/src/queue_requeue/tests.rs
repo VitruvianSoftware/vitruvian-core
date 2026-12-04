@@ -132,7 +132,7 @@ impl Rq {
                  6\tskipped\t\tvitruvian-tabs-web\n",
         )
         .fx("ann.7", NOT_ACQUIRED)
-        .fx("pr", &format!("OPEN\t{SHA}\tfalse\tfalse\tfalse\tci\n"))
+        .fx("pr", &format!("OPEN\t{SHA}\tfalse\tfalse\tci\n"))
         .fx("comments", "");
         r
     }
@@ -283,21 +283,68 @@ fn a_cancel_without_githubs_note_is_not_a_runner_drop() {
 #[test]
 fn stops_at_the_limit_for_the_same_head() {
     let r = Rq::presubmit_drop();
-    r.fx("comments", "111\n222\n");
+    // What `.[].body | @json` prints. Two markers for this head; one for an
+    // older head, one near-miss and an ordinary comment do not count.
+    r.fx(
+        "comments",
+        &format!(
+            "\"Putting this back...\\n\\n<!-- queue-requeue:{SHA} -->\"\n\
+             \"<!-- queue-requeue:1111111111111111111111111111111111111111 -->\"\n\
+             \"LGTM\"\n\
+             \"<!-- queue-requeue:{SHA}0 -->\"\n\
+             \"again <!-- queue-requeue:{SHA} -->\"\n"
+        ),
+    );
     r.go().left_alone("re-queued 2 time(s)");
-    // A higher limit lets a third through.
+    // A higher limit lets a third through, counted from this head only.
     let ran = r.go_with(&[("MAX_REQUEUES", "3")]);
     ran.yes(ran.requeued(), "MAX_REQUEUES raises the cap");
     assert_has(
         &ran.posted,
         "re-queue 3 of 3",
-        "counts from the earlier comments",
+        "counts this head's comments",
     );
     assert_has(
         &ran.log,
-        &format!("<!-- queue-requeue:{SHA} -->"),
-        "counts only comments for this head",
+        ".[].body | @json",
+        "reads every body for the count",
     );
+}
+
+/// A drop leaves auto-merge armed (no auto_merge_disabled in #5811's or
+/// #5827's timeline), so an armed PR is exactly the case to re-queue.
+#[test]
+fn requeues_a_pr_that_still_has_auto_merge_armed() {
+    let r = Rq::presubmit_drop();
+    let ran = r.go();
+    ran.yes(ran.requeued(), "armed is not a reason to stop");
+    assert_lacks(
+        &ran.log,
+        "autoMergeRequest",
+        "the PR query does not ask for it",
+    );
+}
+
+/// The comment is the counter: without it the cap could never trip.
+#[test]
+fn no_comment_no_requeue() {
+    let r = Rq::presubmit_drop();
+    r.fx("comment.rc", "");
+    let ran = r.go();
+    ran.yes(ran.o.code == 0, "exits 0");
+    ran.yes(
+        !ran.requeued(),
+        "never re-queues without the counting comment",
+    );
+    assert_has(&ran.o.stdout, "so it was not re-queued", "says why");
+}
+
+#[test]
+fn comments_before_it_requeues() {
+    let ran = Rq::presubmit_drop().go();
+    let c = ran.log.find("pr comment 5811").expect("commented");
+    let m = ran.log.find("pr merge 5811").expect("re-queued");
+    ran.yes(c < m, "the counting comment comes first");
 }
 
 #[test]
@@ -305,7 +352,7 @@ fn leaves_a_pr_with_new_commits_alone() {
     let r = Rq::presubmit_drop();
     r.fx(
         "pr",
-        "OPEN\t1111111111111111111111111111111111111111\tfalse\tfalse\tfalse\t\n",
+        "OPEN\t1111111111111111111111111111111111111111\tfalse\tfalse\t\n",
     );
     r.go().left_alone("has new commits");
 }
@@ -314,29 +361,23 @@ fn leaves_a_pr_with_new_commits_alone() {
 fn leaves_held_draft_closed_and_queued_prs_alone() {
     for (row, why) in [
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tfalse\tci,do-not-automerge\n"),
+            format!("OPEN\t{SHA}\tfalse\tfalse\tci,do-not-automerge\n"),
             "is held (do-not-automerge)",
         ),
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tfalse\tdev-deploy-red\n"),
+            format!("OPEN\t{SHA}\tfalse\tfalse\tdev-deploy-red\n"),
             "is held (dev-deploy-red)",
         ),
-        (format!("OPEN\t{SHA}\ttrue\tfalse\tfalse\t\n"), "is a draft"),
         (
-            format!("CLOSED\t{SHA}\tfalse\tfalse\tfalse\t\n"),
-            "is closed",
+            format!("OPEN\t{SHA}\tfalse\tfalse\tbeta-not-built\n"),
+            "is held (beta-not-built)",
         ),
+        (format!("OPEN\t{SHA}\ttrue\tfalse\t\n"), "is a draft"),
+        (format!("CLOSED\t{SHA}\tfalse\tfalse\t\n"), "is closed"),
+        (format!("MERGED\t{SHA}\tfalse\tfalse\t\n"), "is merged"),
         (
-            format!("MERGED\t{SHA}\tfalse\tfalse\tfalse\t\n"),
-            "is merged",
-        ),
-        (
-            format!("OPEN\t{SHA}\tfalse\ttrue\tfalse\t\n"),
+            format!("OPEN\t{SHA}\tfalse\ttrue\t\n"),
             "already in the merge queue",
-        ),
-        (
-            format!("OPEN\t{SHA}\tfalse\tfalse\ttrue\t\n"),
-            "auto-merge armed",
         ),
     ] {
         let r = Rq::presubmit_drop();
@@ -385,12 +426,15 @@ fn gives_up_waiting_with_a_warning() {
 }
 
 #[test]
-fn a_failed_requeue_warns_and_posts_nothing() {
+fn a_failed_requeue_warns_after_counting() {
     let r = Rq::presubmit_drop();
     r.fx("merge.rc", "");
     let ran = r.go();
     ran.yes(ran.o.code == 0, "exits 0");
-    ran.yes(!ran.commented(), "no comment when the re-queue failed");
+    ran.yes(
+        ran.commented(),
+        "the comment went first and uses up the attempt",
+    );
     assert_has(
         &ran.o.stdout,
         "could not put it back in the queue",

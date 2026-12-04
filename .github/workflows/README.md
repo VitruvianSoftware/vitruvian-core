@@ -64,11 +64,12 @@ when the only reason was a job GitHub never started (`cancelled`, no runner,
 annotated "The job was not acquired by Runner of type hosted even after
 multiple attempts"). It waits for every queue run on the trial commit to
 finish, and leaves the PR out if any job failed for another reason, the PR
-moved, is held or a draft, or was already re-queued twice for that head. Each
-re-queue comments on the PR. Logic: `//tools/ci:queue_requeue`.
+moved, is held or a draft, or was already re-queued twice for that head. It
+comments on the PR before each re-queue; the comment is the counter. Logic:
+`//tools/ci:queue_requeue`.
 
-**Why:** five such drops in two days (#5751, #5827, #5811 three times), all Mac
-jobs, each re-queued by hand. Re-queuing skips no check; the queue tests the PR
+**Why:** four such drops in two days (#5751, #5827, #5811 twice), all Mac
+jobs, each re-queued by hand (#5827 after two and a half hours). Re-queuing skips no check; the queue tests the PR
 again. `workflows:` must list every workflow with a `merge_group` trigger, and
 `//tools/ci:queue_requeue_test` fails when one is missing.
 

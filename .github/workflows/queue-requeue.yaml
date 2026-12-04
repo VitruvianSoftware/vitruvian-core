@@ -24,14 +24,17 @@ name: Queue requeue
 # GitHub never started one of its jobs: the job ends `cancelled` with no runner
 # and GitHub's note "The job was not acquired by Runner of type hosted even
 # after multiple attempts", the summary gate fails for it, and the queue drops
-# the PR. On 2026-12-04 #5811 was dropped three times this way (a Mac job each
-# time) with every job that ran green, and was re-queued by hand each time.
+# the PR. On 2026-12-03 and 2026-12-04 that happened four times (#5751, #5827,
+# #5811 twice), a Mac job each time, with every job that ran green; each PR was
+# re-queued by hand, #5827 only after two and a half hours.
 #
 # //tools/ci:queue_requeue waits for every merge-queue run on the same trial
 # commit to finish, then re-queues only when a job carries that note and no
 # job failed for another reason, the PR is open, unchanged, not a draft, not
 # held and not queued, and it was re-queued fewer than 2 times for that head
-# commit. It comments on the PR each time (the comment is also the counter).
+# commit. It comments on the PR before each re-queue (the comment is the
+# counter, so an uncounted re-queue never happens). An armed auto-merge does
+# not stop it: a drop leaves auto-merge armed.
 #
 # Re-queuing skips no check: the queue builds and tests the PR again. Arming
 # auto-merge never uses a ruleset bypass, and protected-path PRs still wait for
