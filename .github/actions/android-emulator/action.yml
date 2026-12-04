@@ -384,6 +384,23 @@ runs:
         fi
         echo "AVD created at ${ANDROID_AVD_HOME}/ci_boot.ini"
 
+        # adb's host key must exist BEFORE the emulator starts. Wear OS
+        # images are `user` builds with ro.adb.secure=1 (google_atd is
+        # userdebug and checks nothing): adbd accepts only the host key the
+        # emulator hands the guest at boot (androidboot.qemu.adb.pubkey,
+        # read from ~/.android/adbkey.pub). A fresh runner has no key; the
+        # emulator was launched first and the adb server (`adb
+        # wait-for-device` below) a few milliseconds later, and on PR #5811
+        # the device then stayed "unauthorized" for the whole boot wait.
+        # Starting the server first creates the key pair, so the emulator
+        # and the server use the same file.
+        adb start-server
+        if [ ! -s "${HOME}/.android/adbkey.pub" ]; then
+          echo "::error::adb start-server left no ${HOME}/.android/adbkey.pub; an emulator with ro.adb.secure=1 would stay unauthorized."
+          exit 1
+        fi
+        echo "adb host key ready: ${HOME}/.android/adbkey.pub"
+
         # -no-window/-gpu swiftshader_indirect: headless, but still a real
         # rendering path -- the smoke test asserts a frame was DRAWN, so the
         # emulator must actually composite rather than skip rendering.
@@ -404,6 +421,16 @@ runs:
         # diagnostic at all. Bound it so the step fails fast and the log step
         # below actually gets to run.
         if ! timeout 300 adb wait-for-device; then
+          echo "--- adb devices ---"
+          adb devices || true
+          if adb devices 2>/dev/null | grep -q 'unauthorized'; then
+            # The two prefixes must match: the key the emulator handed the
+            # guest, and the one this host's adb server signs with.
+            echo "host adb key:     $(cut -c1-40 "${HOME}/.android/adbkey.pub" 2>/dev/null || echo none)"
+            echo "emulator sent:    $(grep -o 'Sending adb public key \[[^ ]*' "${RUNNER_TEMP}/emulator.log" | sed 's/.*\[//' | cut -c1-40)"
+            echo "::error::The emulator is running but adb is unauthorized: it refused this host's adb key (ro.adb.secure=1)."
+            exit 1
+          fi
           echo "::error::adb never saw the emulator. It most likely failed to start."
           echo "--- emulator log ---"
           tail -n 200 "${RUNNER_TEMP}/emulator.log" || echo "(no emulator log written at all)"

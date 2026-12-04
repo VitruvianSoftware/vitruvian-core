@@ -1170,3 +1170,33 @@ def test_action_and_workflow_consistency():
     assert warm_step["with"]["boot"] == "false"
     assert "cache-limit-gb" in warm_step["with"]
     assert "github-token" in warm_step["with"]
+
+
+def test_adb_key_exists_before_the_emulator_starts():
+    # Wear OS images are user builds with ro.adb.secure=1: adbd accepts only
+    # the host key the emulator hands the guest at boot. On a fresh runner the
+    # emulator used to start before anything created ~/.android/adbkey, and
+    # the Wear lane on PR #5811 stayed "unauthorized" for the whole boot wait.
+    action = yaml.safe_load(
+        Path(os.environ["ANDROID_EMULATOR_ACTION_PATH"]).read_text(encoding="utf-8")
+    )
+    boot = next(
+        s
+        for s in action["runs"]["steps"]
+        if s.get("name") == "Create and boot the emulator"
+    )
+    run = boot["run"]
+    launch = run.index("nohup emulator -avd")
+    start_server = run.find("adb start-server")
+    key_check = run.find('"${HOME}/.android/adbkey.pub"')
+    assert 0 <= start_server < launch, (
+        "adb start-server must run before the emulator starts"
+    )
+    assert 0 <= key_check < launch, (
+        "the host key must be checked before the emulator starts"
+    )
+    # No adb command that would start the server may come before it.
+    first_adb = re.search(r"^\s*adb\s+(\S+)", run, re.MULTILINE)
+    assert first_adb and first_adb.group(1) == "start-server", (
+        "the first adb command must be adb start-server"
+    )
