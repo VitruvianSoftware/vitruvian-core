@@ -1798,6 +1798,7 @@ struct StateContractTests {
             #"{"op": "agentHook", "agent": "antigravity", "action": "install"}"#,
             #"{"op": "agentHook", "agent": "opencode", "action": "install"}"#,
             #"{"op": "agentHook", "agent": "opencode", "action": "addInstruction"}"#,
+            #"{"op": "agentHook", "agent": "codex", "action": "install"}"#,
         ]
         var outInstall = CLIOutput(stdout: [], exitCode: -1)
         for op in installOps {
@@ -1818,6 +1819,13 @@ struct StateContractTests {
         #expect(ocAfterInstall["hook_state"] as? String == "installed")
         #expect(ocAfterInstall["hook_program"] as? String == rig.hookExecutablePath)
         #expect(ocAfterInstall["configured_by_instruction"] as? Bool == true)
+        // Codex runs a new hook only once the person trusts it in Codex, and
+        // the state says so in its warnings, where every screen shows them.
+        let cxAfterInstall = try #require(hooksAfterInstall["codex"] as? [String: Any])
+        #expect(cxAfterInstall["hook_state"] as? String == "installed")
+        let warningsAfterInstall = try #require(stateAfterInstall["warnings"] as? [String])
+        #expect(warningsAfterInstall.contains { $0.hasPrefix("Codex has not trusted the Vitruvian Speaker hook yet") },
+                "\(warningsAfterInstall)")
 
         // 2. Remove claude_code hook and verify settings.json is byte-for-byte identical to beforeBytes!
         let outRemove = VitruvianSpeakerCommandLine.apply(

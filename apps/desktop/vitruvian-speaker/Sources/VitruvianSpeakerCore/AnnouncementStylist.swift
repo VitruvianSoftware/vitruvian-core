@@ -106,6 +106,9 @@ public struct AnnouncementStylist: AnnouncementStyling {
         guard Self.rewrites(config), let instructions = Self.instructions(for: config) else {
             return GoogleHomeClient.cleanForSpeech(text, length: length)
         }
+        if Self.summarises(config), Self.isAlreadyShort(text) {
+            return GoogleHomeClient.cleanForSpeech(text, length: length)
+        }
         let input = Self.modelInput(text)
         guard !input.isEmpty else { return GoogleHomeClient.cleanForSpeech(text, length: length) }
 
@@ -170,6 +173,37 @@ public struct AnnouncementStylist: AnnouncementStyling {
             style = "Style: \(custom)"
         }
         return baseInstructions + "\n" + style
+    }
+
+    /// The styles that exist to make a reply shorter ("Plain", "Briefing").
+    /// "Casual" and a custom style are asked for a voice, so they reword even
+    /// a short reply.
+    static func summarises(_ config: SpeakerConfig) -> Bool {
+        switch config.effectiveAnnouncementStyle {
+        case .plain, .briefing: return true
+        case .verbatim, .casual, .custom: return false
+        }
+    }
+
+    /// The most words a reply can have and still need no summary.
+    static let shortReplyWords = 30
+
+    /// True when the whole reply, cleaned for speech, is already one or two
+    /// sentences of at most `shortReplyWords` words: what every style asks a
+    /// model for. Summarising it can only change what it says. Seen live on
+    /// 2026-12-04: "This is a Codex test through Speaker." came back from
+    /// Apple's on-device model as "The test failed. You need to check the
+    /// results." Judged on the whole reply, never on what the speech length
+    /// would keep, so a long reply cut to a headline is still summarised.
+    static func isAlreadyShort(_ text: String) -> Bool {
+        let spoken = GoogleHomeClient.cleanForSpeech(text, length: .full)
+        guard !spoken.isEmpty else { return false }
+        // cleanForSpeech leaves one line; split its sentences the way it does.
+        let sentences = spoken
+            .replacingOccurrences(of: "(?<=[.!?])\\s+", with: "\n", options: .regularExpression)
+            .split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let words = spoken.split(whereSeparator: { $0.isWhitespace }).count
+        return sentences.count <= 2 && words <= shortReplyWords
     }
 
     /// The reply as a model should see it: no code blocks, one line, capped.

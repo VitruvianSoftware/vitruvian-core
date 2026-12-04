@@ -279,6 +279,59 @@ private let reply = """
         #expect(out.count <= SpeechLength.headline.maxCharacters)
     }
 
+    /// Seen live on 2026-12-04: Codex replied "This is a Codex test through
+    /// Speaker." and Apple's on-device model, asked to summarise it, said
+    /// "The test failed. You need to check the results." A reply that is
+    /// already a sentence or two has nothing to summarise, so the summarising
+    /// styles read it as written and no model can change what it says.
+    @Test(arguments: [AnnouncementStyle.plain, .briefing])
+    func aReplyThatIsAlreadyShortIsReadAsWrittenBySummarisingStyles(_ style: AnnouncementStyle) async {
+        let gemini = FakeModel(.answer("The test failed.")), apple = FakeModel(.answer("The test failed. You need to check the results."))
+        let short = "This is a Codex test through **Speaker**."
+        for model in [StyleModel.apple, .gemini] {
+            let out = await stylist(gemini: gemini, apple: apple).style(short, config: styled(style, model: model))
+            #expect(out == "This is a Codex test through Speaker.")
+        }
+        #expect(gemini.calls.isEmpty && apple.calls.isEmpty, "no model is asked to summarise a short reply")
+    }
+
+    @Test func twoShortSentencesAreStillShort() async {
+        let apple = FakeModel(.answer("Something else."))
+        let out = await stylist(gemini: FakeModel(.fail), apple: apple)
+            .style("I updated the README. The build passes.", config: styled(.plain))
+        #expect(out == "I updated the README. The build passes.")
+        #expect(apple.calls.isEmpty)
+    }
+
+    /// Casual and custom styles are asked for the voice, not the length, so
+    /// they still reword a short reply.
+    @Test func aShortReplyIsStillReworded_inAVoiceStyle() async {
+        for config in [styled(.casual), styled(.custom, custom: "like a pirate")] {
+            let apple = FakeModel(.answer("Arr, done."))
+            let out = await stylist(gemini: FakeModel(.fail), apple: apple).style("All done.", config: config)
+            #expect(out == "Arr, done.")
+            #expect(apple.calls.count == 1)
+        }
+    }
+
+    /// Short is judged on the whole reply, not on what the speech length
+    /// would keep: a long reply cut to a headline is still summarised.
+    @Test func aLongReplyIsSummarisedEvenAtHeadlineLength() async {
+        let long = "I fixed it. Then I ran the tests. Three failed. I fixed those too. All pass now."
+        let apple = FakeModel(.answer("Fixed and passing."))
+        let out = await stylist(gemini: FakeModel(.fail), apple: apple).style(long, config: styled(.plain, length: .headline))
+        #expect(out == "Fixed and passing.")
+        #expect(apple.calls.count == 1)
+    }
+
+    /// Two sentences that run long are still worth summarising.
+    @Test func twoLongSentencesAreSummarised() async {
+        let wordy = Array(repeating: "word", count: 40).joined(separator: " ") + ". And one more."
+        let apple = FakeModel(.answer("Short."))
+        let out = await stylist(gemini: FakeModel(.fail), apple: apple).style(wordy, config: styled(.plain))
+        #expect(out == "Short.")
+    }
+
     @Test func theModelSeesAtMostTheInputLimit() {
         let huge = String(repeating: "word ", count: 2000)
         #expect(AnnouncementStylist.modelInput(huge).count <= AnnouncementStylist.inputLimit)

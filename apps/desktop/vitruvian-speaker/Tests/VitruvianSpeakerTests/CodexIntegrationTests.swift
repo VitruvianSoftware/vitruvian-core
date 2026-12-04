@@ -587,6 +587,8 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
         let home = scratch()
         let a = AgentIntegration(home: home, executablePath: app)
         try a.installHook(for: .codex)
+        // Trusted in Codex, so only the switch decides.
+        try write("[hooks.state.\"\(hooksFile(home).path):stop:0:0\"]\ntrusted_hash = \"sha256:abc\"\n", to: config(home))
         #expect(!a.status(of: .codex).disabledInAgent)
         #expect(a.status(of: .codex).isConfigured)
 
@@ -632,5 +634,110 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
         ] {
             #expect(!CodexHooksFile.hooksSwitchedOff(inConfig: text), "should read as on:\n\(text)")
         }
+    }
+}
+
+/// Codex 0.173 runs a new or changed hook only once the person trusts it, on
+/// its "Hooks need review" screen or in `/hooks`. Until then it skips the hook
+/// without a word (`codex exec` too), so Speaker must not call it installed
+/// and working. Codex records the trust in `config.toml` as
+/// `[hooks.state."<hooks.json path>:stop:<group>:<handler>"]` with a
+/// `trusted_hash`, as codex-cli 0.173.0 wrote it on 2026-12-04.
+@Suite struct CodexHookTrustTests {
+    private func config(_ home: URL) -> URL { home.appendingPathComponent(".codex/config.toml") }
+
+    private func trust(_ home: URL, group: Int = 0, handler: Int = 0, path: String? = nil) -> String {
+        let file = path ?? hooksFile(home).path
+        return "[hooks.state]\n\n[hooks.state.\"\(file):stop:\(group):\(handler)\"]\ntrusted_hash = \"sha256:354bfe6992401a42d03c2934d2e0d62150802d8558ca793340e05eafdace5957\"\n"
+    }
+
+    @Test func anUntrustedHookIsInstalledButWaitsForCodex() throws {
+        let home = scratch()
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        let status = a.status(of: .codex)
+        #expect(status.hook == .installed)
+        #expect(status.awaitingApprovalInAgent)
+        #expect(!status.isConfigured, "Codex skips a hook nobody trusted")
+        let warning = try #require(status.disabledWarning)
+        #expect(warning.contains("Trust all and continue") && warning.contains("/hooks"), "\(warning)")
+    }
+
+    @Test func aTrustedHookIsConfigured() throws {
+        let home = scratch()
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        try write("model = \"o4\"\n\n" + trust(home), to: config(home))
+        let status = a.status(of: .codex)
+        #expect(!status.awaitingApprovalInAgent)
+        #expect(status.isConfigured)
+        #expect(status.disabledWarning == nil)
+    }
+
+    /// Codex names a hook by its place under Stop: behind a foreign Stop
+    /// hook ours is `stop:1:0`, and a trust for `stop:0:0` is the other one's.
+    @Test func theTrustMustBeForOurHooksPlace() throws {
+        let home = scratch()
+        try write("""
+            {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/usr/local/bin/other-tool","timeout":5}]}]}}
+            """, to: hooksFile(home))
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        try write(trust(home, group: 0, handler: 0), to: config(home))
+        #expect(a.status(of: .codex).awaitingApprovalInAgent, "stop:0:0 is the other tool's hook")
+        try write(trust(home, group: 1, handler: 0), to: config(home))
+        #expect(!a.status(of: .codex).awaitingApprovalInAgent)
+    }
+
+    @Test func aTrustForAnotherHooksFileDoesNotCount() throws {
+        let home = scratch()
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        try write(trust(home, path: "/somewhere/else/.codex/hooks.json"), to: config(home))
+        #expect(a.status(of: .codex).awaitingApprovalInAgent)
+    }
+
+    @Test func aTrustNamingTheFileThroughASymlinkCounts() throws {
+        let home = scratch()
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        let link = home.appendingPathComponent("codex-link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home.appendingPathComponent(".codex"))
+        try write(trust(home, path: link.appendingPathComponent("hooks.json").path), to: config(home))
+        #expect(!a.status(of: .codex).awaitingApprovalInAgent)
+    }
+
+    @Test func everyWayTomlCanRecordTheTrustIsRead() throws {
+        let home = scratch()
+        let file = hooksFile(home).path
+        let hash = "\"sha256:abc\""
+        for text in [
+            "[hooks.state.\"\(file):stop:0:0\"]\ntrusted_hash = \(hash)\n",
+            "[hooks.state.\"\(file):stop:0:0\"]\r\ntrusted_hash = \(hash)\r\n",
+            "[hooks.state]\n\"\(file):stop:0:0\".trusted_hash = \(hash)\n",
+            "[hooks.state]\n\"\(file):stop:0:0\" = { trusted_hash = \(hash) }\n",
+            "[hooks]\nstate.\"\(file):stop:0:0\".trusted_hash = \(hash)\n",
+        ] {
+            #expect(CodexHooksFile.trustedHookKeys(inConfig: text).contains("\(file):stop:0:0"), "should read as trusted:\n\(text)")
+        }
+        for text in [
+            "[hooks.state.\"\(file):stop:0:0\"]\n",
+            "[hooks.state.\"\(file):stop:0:0\"]\ntrusted_hash = \"\"\n",
+            "[hooks.state.\"\(file):stop:0:0\"]\n# trusted_hash = \(hash)\n",
+            "[other.\"\(file):stop:0:0\"]\ntrusted_hash = \(hash)\n",
+        ] {
+            #expect(!CodexHooksFile.trustedHookKeys(inConfig: text).contains("\(file):stop:0:0"), "should read as untrusted:\n\(text)")
+        }
+    }
+
+    @Test func switchedOffIsTheNoteShownFirst() throws {
+        let home = scratch()
+        let a = AgentIntegration(home: home, executablePath: app)
+        try a.installHook(for: .codex)
+        #expect(a.status(of: .codex).awaitingApprovalInAgent)
+        // Switched off in the agent wins: that is the note to act on first.
+        try write("[features]\nhooks = false\n", to: config(home))
+        let off = a.status(of: .codex)
+        #expect(off.disabledWarning?.contains("hooks = false") == true)
     }
 }

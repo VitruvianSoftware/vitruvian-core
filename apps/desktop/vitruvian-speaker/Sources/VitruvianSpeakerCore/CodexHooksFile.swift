@@ -345,6 +345,77 @@ public enum CodexHooksFile {
         return kept
     }
 
+    // MARK: Codex's trust in the hook
+
+    /// Where our hook sits under `Stop` in the file at `url`, numbered the
+    /// way Codex names hooks: the group, then the handler in it, from 0.
+    static func ourPlace(at url: URL) -> (group: Int, handler: Int)? {
+        guard let groups = stopGroups(at: url) else { return nil }
+        for (index, group) in groups.enumerated() {
+            guard case .object(let members) = group, case .array(let list)? = members.value(for: "hooks") else { continue }
+            if let handler = list.firstIndex(where: isOurs) { return (index, handler) }
+        }
+        return nil
+    }
+
+    /// True when Codex has trusted our hook. Codex 0.173 runs a new or
+    /// changed hook only once the person trusts it, on its "Hooks need
+    /// review" screen or in `/hooks`, and until then skips it without a word.
+    /// It records the trust in `config.toml` under
+    /// `[hooks.state."<hooks.json path>:stop:<group>:<handler>"]` as a
+    /// `trusted_hash`. The hash is Codex's own and not reproduced here, so a
+    /// trust that went stale (the hook changed after it was trusted) still
+    /// reads as trusted; Codex asks again in that case.
+    static func hookTrusted(hooksAt hooks: URL, configAt config: URL) -> Bool {
+        guard let place = ourPlace(at: hooks),
+              let text = try? String(contentsOf: config, encoding: .utf8) else { return false }
+        let suffix = ":stop:\(place.group):\(place.handler)"
+        let want = hooks.resolvingSymlinksInPath().standardizedFileURL.path
+        return trustedHookKeys(inConfig: text).contains { key in
+            guard key.hasSuffix(suffix) else { return false }
+            let path = String(key.dropLast(suffix.count))
+            return URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path == want
+        }
+    }
+
+    /// The hook names `config.toml` records a non-empty `trusted_hash` for,
+    /// however the TOML spells it: a `[hooks.state."<name>"]` table, a
+    /// dotted key, or an inline table. Lines may end in CRLF.
+    static func trustedHookKeys(inConfig text: String) -> Set<String> {
+        var table: [String]?
+        var keys: Set<String> = []
+        for raw in text.components(separatedBy: "\n") {
+            let line = withoutComment(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("[[") {
+                table = ["[["]
+                continue
+            }
+            if line.hasPrefix("["), line.hasSuffix("]") {
+                table = keyPath(String(line.dropFirst().dropLast()))
+                continue
+            }
+            guard let (key, value) = keyAndValue(line) else { continue }
+            let path = (table ?? []) + key
+            guard path.count >= 3, path[0] == "hooks", path[1] == "state" else { continue }
+            if path.count == 4, path[3] == "trusted_hash", isNonEmptyString(value) {
+                keys.insert(path[2])
+            } else if path.count == 3, value.hasPrefix("{"), value.hasSuffix("}") {
+                for pair in splitOutsideQuotes(String(value.dropFirst().dropLast()), on: ",") {
+                    if let (inner, innerValue) = keyAndValue(pair), inner == ["trusted_hash"], isNonEmptyString(innerValue) {
+                        keys.insert(path[2])
+                    }
+                }
+            }
+        }
+        return keys
+    }
+
+    /// A quoted TOML string with something in it.
+    private static func isNonEmptyString(_ value: String) -> Bool {
+        guard value.count > 2, let first = value.first, first == "\"" || first == "'" else { return false }
+        return value.last == first
+    }
+
     // MARK: Files
 
     private static func readIfPresent(_ url: URL) throws -> String? {
