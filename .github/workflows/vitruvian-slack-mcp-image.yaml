@@ -52,6 +52,7 @@ on:
     paths:
       - 'apps/mcp/vitruvian-slack-mcp/Dockerfile'
       - 'apps/mcp/vitruvian-slack-mcp/.dockerignore'
+      - 'apps/mcp/vitruvian-slack-mcp/version.txt'
       - 'apps/mcp/vitruvian-slack-mcp/rs/**'
       - '!apps/mcp/vitruvian-slack-mcp/rs/**/BUILD'
       - '!apps/mcp/vitruvian-slack-mcp/rs/**/BUILD.bazel'
@@ -84,6 +85,7 @@ on:
     paths:
       - 'apps/mcp/vitruvian-slack-mcp/Dockerfile'
       - 'apps/mcp/vitruvian-slack-mcp/.dockerignore'
+      - 'apps/mcp/vitruvian-slack-mcp/version.txt'
       - 'apps/mcp/vitruvian-slack-mcp/rs/**'
       - '!apps/mcp/vitruvian-slack-mcp/rs/**/BUILD'
       - '!apps/mcp/vitruvian-slack-mcp/rs/**/BUILD.bazel'
@@ -188,6 +190,14 @@ jobs:
             exit 1
           fi
           echo "revision label = ${got}"
+          mcp_name="$(docker image inspect vitruvian-slack-mcp:verify \
+            --format '{{index .Config.Labels "io.modelcontextprotocol.server.name"}}')"
+          want_mcp="io.github.VitruvianSoftware/vitruvian-slack-mcp"
+          if [ "$mcp_name" != "$want_mcp" ]; then
+            echo "::error::io.modelcontextprotocol.server.name is '${mcp_name}', expected '${want_mcp}'"
+            exit 1
+          fi
+          echo "mcp server label = ${mcp_name}"
 
       # The two assertions above run against amd64, because that is the only
       # platform a runner can --load and execute. Without this step a PR would
@@ -229,6 +239,11 @@ jobs:
           # there is no package-installed application tree (APP_TREE=absent).
           # buildx's default provenance attestation records how the image was
           # built, not what is in it, so it is no substitute.
+          VERSION="$(tr -d '[:space:]' < apps/mcp/vitruvian-slack-mcp/version.txt)"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::expected X.Y.Z version in apps/mcp/vitruvian-slack-mcp/version.txt, got '${VERSION}'"
+            exit 1
+          fi
           docker buildx build --push \
             --build-arg GIT_REVISION="${GITHUB_SHA}" \
             --platform "${PLATFORMS}" \
@@ -237,6 +252,7 @@ jobs:
             --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --tag "${IMAGE}:${GITHUB_SHA}" \
+            --tag "${IMAGE}:${VERSION}" \
             --tag "${IMAGE}:main" \
             --build-context mcpauth=packages/mcp-auth \
             apps/mcp/vitruvian-slack-mcp/
@@ -278,7 +294,13 @@ jobs:
               echo "::error::${want} revision label is '${got}', expected '${GITHUB_SHA}'"
               exit 1
             fi
-            echo "${want}: revision=${got}"
+            mcp_name="$(echo "$img" | jq -r --arg p "$want" \
+              '.[$p].config.Labels["io.modelcontextprotocol.server.name"] // "ABSENT"')"
+            if [ "$mcp_name" != "io.github.VitruvianSoftware/vitruvian-slack-mcp" ]; then
+              echo "::error::${want} io.modelcontextprotocol.server.name is '${mcp_name}'"
+              exit 1
+            fi
+            echo "${want}: revision=${got} mcp=${mcp_name}"
           done
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
