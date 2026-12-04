@@ -22,9 +22,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::io;
 use std::process::{Command, Output};
 use std::thread;
 use std::time::Duration;
