@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-04T01:56:48Z",
+  "generated": "2026-12-04T03:03:09Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.48.0",
+      "version": "1.48.1",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.0/VitruvianSpeaker-1.48.0-tool.zip",
-        "sha256": "54085ffdc8d39a583e2c2590ed63157ae669cfc2b2774ffedea1486b2ef08def",
-        "size": 6090195
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.1/VitruvianSpeaker-1.48.1-tool.zip",
+        "sha256": "c4f2cb0910e39176c3b2db7b9af05f56ab39cd3d9a9accca3bc94c85045747c3",
+        "size": 6096757
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [
