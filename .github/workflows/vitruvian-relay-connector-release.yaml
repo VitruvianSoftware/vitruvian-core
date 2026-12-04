@@ -29,7 +29,8 @@
 #    installer and desktop-commander), signs vrelay and install with the
 #    Developer ID, has Apple notarise them, and attaches
 #    vrelay-<version>-darwin-arm64.tar.gz, its .sha256 and the Claude Desktop
-#    extension vrelay-<version>.mcpb to the release.
+#    extension vitruvian-desktop-relay-mcp-<version>.mcpb to the release.
+#    A last job lists the extension in the Official MCP Registry (see it).
 #    A Mac with vrelay installed reads that release and installs it by
 #    itself (`vrelay update`, every 6 hours), so a merged fix reaches Macs
 #    with nobody running an installer. Design:
@@ -268,6 +269,18 @@ jobs:
           bazel run //apps/suites/vitruvian-relay/connector/scripts:publish -- \
             --tag "$TAG" --dir "$OUT"
 
+      # The tag stays `vitruvian-relay-connector-v<version>` (every installed Mac's
+      # updater looks for that); the release's title is what a person reads.
+      - name: Title the release
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --title "Vitruvian Desktop Relay connector $VERSION"
+
       # The job's last word, and not the publisher's: ask GitHub what the release
       # holds (Vitruvian Speaker 1.12.0 and 1.13.0 were published with no files
       # and a green job). All three files (the tarball, its checksum and the Claude
@@ -282,7 +295,7 @@ jobs:
         run: |
           set -euo pipefail
           name="vrelay-$VERSION-darwin-arm64.tar.gz"
-          mcpb="vrelay-$VERSION.mcpb"
+          mcpb="vitruvian-desktop-relay-mcp-$VERSION.mcpb"
           listing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | "\(.name)\t\(.size)"')"
           printf '%s\n' "$listing"
@@ -295,3 +308,132 @@ jobs:
             fi
           done
           exit "$missing"
+
+  # Lists the release's Claude Desktop extension in the Official MCP Registry
+  # (registry.modelcontextprotocol.io), keyless, with this run's GitHub OIDC
+  # identity (the namespace io.github.VitruvianSoftware/*, as vitruvian-slack-mcp
+  # publishes under). A job of its own, after the assets are verified, so that
+  # `id-token: write` is held by this job and no other, and a registry outage
+  # cannot fail a release that is already published. Modelled on
+  # mcp-registry-publish.yaml and the roborock release (same pinned
+  # mcp-publisher, same validate / skip-if-published / publish split); not
+  # added to that workflow, which serves apps/mcp/*/server.json.
+  publish-mcp-registry:
+    name: List the Claude Desktop extension in the Official MCP Registry
+    needs: [release-please, publish-package]
+    # From main only, like the publish job; and only once that job (assets
+    # uploaded and verified, by `publish` and its own last check) succeeded.
+    if: ${{ github.ref == 'refs/heads/main' && !cancelled() && needs.publish-package.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: vitruvian-relay-connector-registry-${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      MCP_PUBLISHER_VERSION: v1.8.21
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+      SERVER_NAME: io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp
+      MANIFEST: apps/suites/vitruvian-relay/connector/server.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --output "$RUNNER_TEMP/mcp-publisher.tar.gz" "$url"
+          echo "${MCP_PUBLISHER_SHA256}  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher"
+
+      # The extension is read back from the release, not rebuilt: the URL the
+      # registry is given is the asset's download URL (it must answer), the hash
+      # is of the bytes it serves, and the manifest inside must be this version's.
+      - name: Read the uploaded extension back from the release
+        id: asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#vitruvian-relay-connector-v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::the tag '$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          name="vitruvian-desktop-relay-mcp-${version}.mcpb"
+          want_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}"
+          size="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            | jq -r --arg n "$name" '.assets[] | select(.name == $n) | .size')"
+          if [ -z "$size" ] || [ "$size" -le 0 ]; then
+            echo "::error::the release $TAG has no (or an empty) $name"
+            exit 1
+          fi
+          url="$want_url"
+          file="$RUNNER_TEMP/$name"
+          curl -fsSL --retry 3 --output "$file" "$url"
+          if [ "$(wc -c < "$file" | tr -d ' ')" != "$size" ]; then
+            echo "::error::$name downloaded at a different size than GitHub lists ($size)"
+            exit 1
+          fi
+          unzip -p "$file" manifest.json \
+            | jq -e --arg v "$version" '.version == $v and .name == "vitruvian-desktop-relay-mcp" and .server.type == "binary"' >/dev/null \
+            || { echo "::error::the manifest inside $name is not this release's"; exit 1; }
+          {
+            echo "version=$version"
+            echo "url=$url"
+            echo "sha256=$(sha256sum "$file" | awk '{print $1}')"
+          } >> "$GITHUB_OUTPUT"
+
+      # The committed server.json carries a placeholder asset URL and hash and
+      # release-please's version; this run fills in the real ones. A version that
+      # is not the tag's means release-please did not move it: stop.
+      - name: Fill in server.json and validate it
+        env:
+          VERSION: ${{ steps.asset.outputs.version }}
+          URL: ${{ steps.asset.outputs.url }}
+          SHA256: ${{ steps.asset.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          committed="$(jq -r '.version' "$MANIFEST")"
+          if [ "$committed" != "$VERSION" ] || [ "$(jq -r '.name' "$MANIFEST")" != "$SERVER_NAME" ]; then
+            echo "::error::$MANIFEST at $TAG is ($(jq -r '.name' "$MANIFEST"), $committed), not ($SERVER_NAME, $VERSION)"
+            exit 1
+          fi
+          jq --arg url "$URL" --arg sha "$SHA256" \
+            '.packages[0].identifier = $url | .packages[0].fileSha256 = $sha' \
+            "$MANIFEST" > "$RUNNER_TEMP/server.json"
+          "$RUNNER_TEMP/mcp-publisher" validate "$RUNNER_TEMP/server.json"
+
+      - name: Skip if this version is already in the registry
+        id: registry
+        env:
+          VERSION: ${{ steps.asset.outputs.version }}
+        run: |
+          set -euo pipefail
+          existing="$(curl -fsSL "https://registry.modelcontextprotocol.io/v0/servers?search=${SERVER_NAME}" \
+            | jq -r --arg n "$SERVER_NAME" --arg v "$VERSION" \
+              '.servers[]? | select(.server.name == $n and .server.version == $v) | .server.version' \
+            | head -n 1)"
+          if [ "$existing" = "$VERSION" ]; then
+            echo "${SERVER_NAME}@${VERSION} is already published in the Official MCP Registry; skipping."
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to the Official MCP Registry
+        if: steps.registry.outputs.published != 'true'
+        env:
+          VERSION: ${{ steps.asset.outputs.version }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish "$RUNNER_TEMP/server.json"
+          echo "Published ${SERVER_NAME}@${VERSION} to registry.modelcontextprotocol.io."

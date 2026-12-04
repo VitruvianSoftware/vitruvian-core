@@ -110,9 +110,19 @@ rust_binary(
 filegroup(
     name = "plugin_files",
     srcs = glob(["plugin/**"]),
+    # //tools/sync-site-tools holds the site's listing of it to these files.
+    visibility = [
+        "//apps/suites/vitruvian-relay:__subpackages__",
+        "//tools/sync-site-tools:__pkg__",
+    ],
 )
 
-exports_files(["src/version.rs"])
+exports_files([
+    "README.md",
+    "release-please-config.json",
+    "server.json",
+    "src/version.rs",
+])
 
 # Stand-ins for `claude`, `gemini`, `opencode` and `launchctl` (the agents
 # tests link it under each name in a scratch folder; it acts as the name it is

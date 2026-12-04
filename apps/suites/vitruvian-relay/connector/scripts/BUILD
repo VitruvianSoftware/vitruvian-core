@@ -53,6 +53,7 @@ rust_library(
         "src/payload_tests.rs",
         "src/publish.rs",
         "src/publish_tests.rs",
+        "src/server_json_tests.rs",
         "src/tests.rs",
     ],
     compile_data = [
@@ -126,8 +127,15 @@ rust_test(
     name = "vrelay_install_test",
     size = "small",
     crate = ":vrelay_install",
-    # mcpb_tests checks the real Claude Desktop extension's files.
-    data = ["//apps/suites/vitruvian-relay/connector:plugin_files"],
+    # mcpb_tests checks the real Claude Desktop extension's files;
+    # server_json_tests the registry entry against the release it describes.
+    data = [
+        "//apps/suites/vitruvian-relay/connector:README.md",
+        "//apps/suites/vitruvian-relay/connector:plugin_files",
+        "//apps/suites/vitruvian-relay/connector:release-please-config.json",
+        "//apps/suites/vitruvian-relay/connector:server.json",
+        "//apps/suites/vitruvian-relay/connector:src/version.rs",
+    ],
 )
 
 # Clippy over the code and its tests; a lint error fails the unit.

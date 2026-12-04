@@ -1272,4 +1272,6 @@ mod payload_tests;
 #[cfg(test)]
 mod publish_tests;
 #[cfg(test)]
+mod server_json_tests;
+#[cfg(test)]
 mod tests;
