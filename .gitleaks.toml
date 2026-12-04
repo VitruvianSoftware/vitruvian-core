@@ -43,11 +43,16 @@ useDefault = true
 # the old shape. //tools/secret-scan:gitleaks_rules_test proves both shapes are
 # caught, with the pinned gitleaks and this file.
 # https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/
+#
+# GitHub has moved only installation tokens (`ghs_`) so far. The rule takes
+# every GitHub prefix in the same `<id>_<JWT>` shape anyway: the shape is
+# specific enough not to fire on anything else, and it means a token type that
+# moves next is caught on the day it does, not after someone notices.
 [[rules]]
 id = "github-app-token-stateless"
-description = "GitHub App installation token in the stateless ghs_<app id>_<JWT> format"
-regex = '''ghs_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'''
-keywords = ["ghs_"]
+description = "GitHub token in the stateless gh?_<app id>_<JWT> format"
+regex = '''gh[pousr]_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'''
+keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
 
 # SealedSecrets are asymmetrically encrypted: the ciphertext in `encryptedData`
 # can only be decrypted by the sealed-secrets controller's private key, which

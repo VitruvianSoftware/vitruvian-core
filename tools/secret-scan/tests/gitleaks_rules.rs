@@ -27,6 +27,10 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Each scan gets its own directory, whatever its content.
+static SCAN: AtomicUsize = AtomicUsize::new(0);
 
 /// Deterministic filler from `alphabet`, so a failure reproduces exactly.
 fn filler(n: usize, alphabet: &str, seed: u64) -> String {
@@ -48,11 +52,16 @@ const B64URL: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 /// The stateless shape, with the segment lengths of a token minted on
 /// 2026-12-04 (383 characters): `ghs_` + 7-digit app id + `_` + JWT.
 fn stateless_token() -> String {
+    stateless_with_prefix("s")
+}
+
+/// The stateless shape with `gh` + `kind` + `_` in front.
+fn stateless_with_prefix(kind: &str) -> String {
     // `{"alg":"RS256","typ":"JWT"}`, base64url: every JWT header starts `eyJ`.
     let header = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9";
     format!(
         "{}_{}_{}.{}.{}",
-        ["gh", "s"].concat(),
+        ["gh", kind].concat(),
         "1234567",
         header,
         filler(247, B64URL, 1),
@@ -78,7 +87,7 @@ fn rules_hit(content: &str) -> Vec<String> {
     let dir = std::env::var("TEST_TMPDIR")
         .map(std::path::PathBuf::from)
         .unwrap();
-    let dir = dir.join(format!("scan-{}", filler(8, ALNUM, content.len() as u64)));
+    let dir = dir.join(format!("scan-{}", SCAN.fetch_add(1, Ordering::SeqCst)));
     let src = dir.join("src");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("leak.txt"), content).unwrap();
@@ -139,10 +148,28 @@ fn a_legacy_installation_token_is_still_caught() {
 }
 
 #[test]
-fn the_bare_prefix_in_prose_is_not_a_finding() {
-    let hits = rules_hit(
+fn every_github_prefix_in_the_stateless_shape_is_caught() {
+    for kind in ["p", "o", "u", "s", "r"] {
+        let hits = rules_hit(&format!("t={}\n", stateless_with_prefix(kind)));
+        assert!(
+            hits.iter().any(|r| r == "github-app-token-stateless"),
+            "gh{kind}_: {hits:?}"
+        );
+    }
+}
+
+/// Near misses: the bare prefix, an app id with no JWT after it, a JWT-like
+/// start with no `.` parts, and a prefix that is not GitHub's.
+#[test]
+fn near_misses_are_not_findings() {
+    let token = stateless_token();
+    let no_parts = token.split('.').next().unwrap().to_string();
+    let other_prefix = token.replacen("ghs_", "ghx_", 1);
+    let hits = rules_hit(&format!(
         "Installation tokens start with ghs_ and are now ghs_<app id>_<JWT>.\n\
-         See ghs_1234567_eyJ in the docs.\n",
-    );
+         cat ghs_1234567_notajwt.txt\n\
+         {no_parts}\n\
+         {other_prefix}\n"
+    ));
     assert!(hits.is_empty(), "{hits:?}");
 }
