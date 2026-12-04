@@ -202,9 +202,9 @@ pub fn run() -> i32 {
     let problems = android_sdk_problems(&android_home);
     check(
         &format!(
-            "ANDROID_HOME={} has platforms {} and build-tools {}{}",
+            "ANDROID_HOME={} has platform {} and build-tools {}{}",
             android_home,
-            ANDROID_PLATFORMS.join(", "),
+            ANDROID_PLATFORM,
             ANDROID_BUILD_TOOLS,
             if problems.is_empty() {
                 String::new()
@@ -225,9 +225,8 @@ pub fn run() -> i32 {
     }
 }
 
-/// android-37.2 is the compile SDK MODULE.bazel pins; android-35 is the stub
-/// jar some JVM tests name directly. Keep in step with the Dockerfile.
-const ANDROID_PLATFORMS: [&str; 2] = ["android-37.2", "android-35"];
+/// The compile SDK MODULE.bazel pins. Keep in step with it and the Dockerfile.
+const ANDROID_PLATFORM: &str = "android-37.2";
 const ANDROID_BUILD_TOOLS: &str = "37.0.0";
 
 /// What an Android SDK at `home` lacks for the repo's Android targets. An empty
@@ -237,15 +236,14 @@ pub fn android_sdk_problems(home: &str) -> Vec<String> {
         return vec!["ANDROID_HOME is not set".to_string()];
     }
     let root = Path::new(home);
-    ANDROID_PLATFORMS
-        .iter()
-        .map(|p| format!("platforms/{p}/android.jar"))
-        .chain([
-            format!("build-tools/{}/aapt2", ANDROID_BUILD_TOOLS),
-            "platform-tools/adb".to_string(),
-        ])
-        .filter(|rel| !root.join(rel).is_file())
-        .collect()
+    [
+        format!("platforms/{}/android.jar", ANDROID_PLATFORM),
+        format!("build-tools/{}/aapt2", ANDROID_BUILD_TOOLS),
+        "platform-tools/adb".to_string(),
+    ]
+    .into_iter()
+    .filter(|rel| !root.join(rel).is_file())
+    .collect()
 }
 
 /// `rustc --version` prints `rustc 1.75.0 (82e1608df 2023-12-21)`.
@@ -278,16 +276,12 @@ mod tests {
     fn android_sdk_missing_pieces_are_named() {
         let dir = std::env::temp_dir().join("parity_test_sdk_partial");
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("platforms/android-35")).unwrap();
-        fs::write(dir.join("platforms/android-35/android.jar"), "").unwrap();
+        fs::create_dir_all(dir.join("platforms/android-37.2")).unwrap();
+        fs::write(dir.join("platforms/android-37.2/android.jar"), "").unwrap();
         let p = android_sdk_problems(dir.to_str().unwrap());
         assert_eq!(
             p,
-            vec![
-                "platforms/android-37.2/android.jar",
-                "build-tools/37.0.0/aapt2",
-                "platform-tools/adb"
-            ],
+            vec!["build-tools/37.0.0/aapt2", "platform-tools/adb"],
             "{p:?}"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -299,7 +293,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         for f in [
             "platforms/android-37.2/android.jar",
-            "platforms/android-35/android.jar",
             "build-tools/37.0.0/aapt2",
             "platform-tools/adb",
         ] {

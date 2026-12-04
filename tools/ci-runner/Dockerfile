@@ -110,14 +110,11 @@ RUN curl -fsSL -o /tmp/rust.tar.xz \
 # Android packages, so without it every sweep fails on this runner:
 # `no such target '@@rules_android++android_sdk_repository_extension+androidsdk//:fail'`.
 # GitHub's hosted image has it at /usr/local/lib/android/sdk; same path here.
-# Only what the Android targets need, each zip pinned by SHA-256 rather than
-# fetched through sdkmanager, which would resolve "latest" at build time:
-# - platform 37.2 and build-tools 37.0.0: the compile SDK MODULE.bazel pins
-#   (android_sdk_repository_extension.configure). Bump them together with it.
-# - platform 35: JVM unit tests put platforms/android-35/android.jar on their
-#   classpath by name (apps/mobile/vitruvian-remote, apps/mobile/vitruvian-watch,
-#   apps/suites/vitruvian-wand/android).
-# Keep the parity check (src/lib.rs) in step with this list.
+# Only what the Android targets need: platform 37.2 and build-tools 37.0.0, the
+# SDK MODULE.bazel pins (android_sdk_repository_extension.configure). Bump them
+# together with it, and with the parity check in src/lib.rs. Each zip is pinned
+# by SHA-256 rather than fetched through sdkmanager, which would resolve
+# "latest" at build time.
 # Pin platform-tools to a channel-0 (stable, android-sdk-license) release in
 # https://dl.google.com/android/repository/repository2-3.xml — never channel-2
 # (preview/canary, android-sdk-preview-license, e.g. r37.0.2 / r37.0.3), which
@@ -125,9 +122,6 @@ RUN curl -fsSL -o /tmp/rust.tar.xz \
 ARG ANDROID_PLATFORM_ZIP=platform-37.2_r02.zip
 ARG ANDROID_PLATFORM_DIR=android-37.2
 ARG ANDROID_PLATFORM_SHA256=17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3
-ARG ANDROID_TEST_PLATFORM_ZIP=platform-35_r02.zip
-ARG ANDROID_TEST_PLATFORM_DIR=android-35
-ARG ANDROID_TEST_PLATFORM_SHA256=0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0
 ARG ANDROID_BUILD_TOOLS_VERSION=37.0.0
 ARG ANDROID_BUILD_TOOLS_ZIP=build-tools_r37_linux.zip
 ARG ANDROID_BUILD_TOOLS_SHA256=01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060
@@ -139,17 +133,13 @@ RUN set -eux; \
     base=https://dl.google.com/android/repository; \
     mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" /tmp/android; \
     for z in "$ANDROID_PLATFORM_ZIP:$ANDROID_PLATFORM_SHA256" \
-             "$ANDROID_TEST_PLATFORM_ZIP:$ANDROID_TEST_PLATFORM_SHA256" \
              "$ANDROID_BUILD_TOOLS_ZIP:$ANDROID_BUILD_TOOLS_SHA256" \
              "$ANDROID_PLATFORM_TOOLS_ZIP:$ANDROID_PLATFORM_TOOLS_SHA256"; do \
       curl -fsSL -o "/tmp/android/${z%%:*}" "$base/${z%%:*}"; \
       echo "${z##*:}  /tmp/android/${z%%:*}" | sha256sum -c -; \
     done; \
-    for p in "$ANDROID_PLATFORM_ZIP:$ANDROID_PLATFORM_DIR" \
-             "$ANDROID_TEST_PLATFORM_ZIP:$ANDROID_TEST_PLATFORM_DIR"; do \
-      unzip -q "/tmp/android/${p%%:*}" -d /tmp/android/platform; \
-      mv "/tmp/android/platform/${p##*:}" "$ANDROID_HOME/platforms/${p##*:}"; \
-    done; \
+    unzip -q "/tmp/android/$ANDROID_PLATFORM_ZIP" -d /tmp/android/platform; \
+    mv "/tmp/android/platform/$ANDROID_PLATFORM_DIR" "$ANDROID_HOME/platforms/$ANDROID_PLATFORM_DIR"; \
     unzip -q "/tmp/android/$ANDROID_BUILD_TOOLS_ZIP" -d /tmp/android/build-tools; \
     mv /tmp/android/build-tools/* "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"; \
     unzip -q "/tmp/android/$ANDROID_PLATFORM_TOOLS_ZIP" -d "$ANDROID_HOME"; \

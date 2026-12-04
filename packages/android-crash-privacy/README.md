@@ -50,7 +50,7 @@ public object WatchSentry {
 
 ## Constraints
 
-- Android/Kotlin library depending on `@maven//:io_sentry_sentry` and `@maven//:io_sentry_sentry_android_core` (unit-tested on JVM with `@androidsdk//:platforms/android-35/android.jar`).
+- Android/Kotlin library depending on `@maven//:io_sentry_sentry` and `@maven//:io_sentry_sentry_android_core` (unit-tested on JVM with the compile SDK's `android.jar`, via `@rules_android//tools/android:android_jar`).
 
 ## What is here
 
