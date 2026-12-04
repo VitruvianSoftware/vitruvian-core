@@ -46,6 +46,8 @@ exports_files([
     "BUILD",
     "LICENSE",
     "release-please-config.json",
+    # The Mac agent's tests check it serves every path the phone calls.
+    "src/main/kotlin/dev/vitruvian/remote/state/AgentClient.kt",
 ])
 
 # Everything but the manifest: state, shell, screens and overlays.

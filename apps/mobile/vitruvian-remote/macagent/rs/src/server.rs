@@ -1207,6 +1207,37 @@ mod tests {
         assert_eq!(got, want);
     }
 
+    /// Every path the phone's AgentClient.kt calls is routed. The Rust port
+    /// once renamed two of them and the phone got 404 for six weeks.
+    #[test]
+    fn test_every_path_the_phone_calls_is_routed() {
+        let client =
+            include_str!("../../../src/main/kotlin/dev/vitruvian/remote/state/AgentClient.kt");
+        let mut paths: Vec<&str> = client
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .filter(|s| s.starts_with("/v1/"))
+            .map(|s| s.split('?').next().unwrap_or(s))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        assert!(paths.len() > 20, "found only {paths:?}");
+        let (_, _, srv, dir) = new_test_agent("phone-paths");
+        // POST without a token never runs a handler with side effects: act
+        // paths answer 401, read-only paths 405. Only the router says
+        // "not found".
+        let mut missing = Vec::new();
+        for p in &paths {
+            let resp = srv.handle(&HttpRequest::new_test("POST", *p, "{}"));
+            if resp.status == 404 && resp.body_string().contains("\"not found\"") {
+                missing.push(*p);
+            }
+        }
+        assert!(missing.is_empty(), "the agent does not route {missing:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn test_question_routes_and_the_a2ui_gate() {
         let (_, store, srv, dir) = new_test_agent("claude-questions");

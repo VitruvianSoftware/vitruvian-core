@@ -141,6 +141,7 @@ rust_test(
     name = "macagent_test",
     size = "small",
     compile_data = [
+        "//apps/mobile/vitruvian-remote:src/main/kotlin/dev/vitruvian/remote/state/AgentClient.kt",
         "testdata/questions/choice.a2ui.json",
         "testdata/questions/choice.input.json",
         "testdata/questions/form.a2ui.json",
