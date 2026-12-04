@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 // The Vitruvian Remote extension executable (`dev.vitruvian.remote`, `bin/tool`).
+// Links `VitruvianToolKit` (1.9.4+ drains the autorelease pool per `Tool.serve` turn).
 
 import Foundation
 import RemoteMenuCore
