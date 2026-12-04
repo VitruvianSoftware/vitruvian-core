@@ -115,3 +115,9 @@ bazel-repo-cache.yaml
 # cache after an upstream package update or cache eviction without waiting for
 # the daily 07:47 UTC schedule.
 android-emulator-cache.yaml
+
+# Publishes vitruvian-slack-mcp server.json to the Official MCP Registry
+# (registry.modelcontextprotocol.io) via GitHub Actions OIDC after checking that
+# the matching GHCR multi-arch image exists and is not already published. No inputs;
+# publish is gated to refs/heads/main and workflow-run enforces --ref main.
+mcp-registry-publish.yaml
