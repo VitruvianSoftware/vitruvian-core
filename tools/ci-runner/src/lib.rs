@@ -225,8 +225,9 @@ pub fn run() -> i32 {
     }
 }
 
-const ANDROID_PLATFORM: &str = "android-35";
-const ANDROID_BUILD_TOOLS: &str = "35.0.0";
+/// The compile SDK MODULE.bazel pins. Keep in step with it and the Dockerfile.
+const ANDROID_PLATFORM: &str = "android-37.2";
+const ANDROID_BUILD_TOOLS: &str = "37.0.0";
 
 /// What an Android SDK at `home` lacks for the repo's Android targets. An empty
 /// `home` (ANDROID_HOME unset) lacks everything.
@@ -275,12 +276,12 @@ mod tests {
     fn android_sdk_missing_pieces_are_named() {
         let dir = std::env::temp_dir().join("parity_test_sdk_partial");
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("platforms/android-35")).unwrap();
-        fs::write(dir.join("platforms/android-35/android.jar"), "").unwrap();
+        fs::create_dir_all(dir.join("platforms/android-37.2")).unwrap();
+        fs::write(dir.join("platforms/android-37.2/android.jar"), "").unwrap();
         let p = android_sdk_problems(dir.to_str().unwrap());
         assert_eq!(
             p,
-            vec!["build-tools/35.0.0/aapt2", "platform-tools/adb"],
+            vec!["build-tools/37.0.0/aapt2", "platform-tools/adb"],
             "{p:?}"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -291,8 +292,8 @@ mod tests {
         let dir = std::env::temp_dir().join("parity_test_sdk_full");
         let _ = fs::remove_dir_all(&dir);
         for f in [
-            "platforms/android-35/android.jar",
-            "build-tools/35.0.0/aapt2",
+            "platforms/android-37.2/android.jar",
+            "build-tools/37.0.0/aapt2",
             "platform-tools/adb",
         ] {
             fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();

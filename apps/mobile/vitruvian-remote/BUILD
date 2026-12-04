@@ -234,7 +234,9 @@ kt_jvm_test(
 java_import(
     name = "android_sdk_stub_jar",
     testonly = True,
-    jars = ["@androidsdk//:platforms/android-35/android.jar"],
+    # The compile SDK's android.jar, from the Android SDK toolchain, so it
+    # follows whichever platform MODULE.bazel selects.
+    jars = ["@rules_android//tools/android:android_jar"],
 )
 
 kt_jvm_test(
