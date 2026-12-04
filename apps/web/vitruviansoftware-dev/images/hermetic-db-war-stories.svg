@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 560" width="100%" height="auto" role="img" aria-labelledby="t-war d-war" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-war">Four Systems Catches Solved Running Real Postgres and Redis in Bazel</title>
+  <desc id="d-war">Two-by-two grid summarizing four production test engineering lessons: macOS fork locale crashes fixed with LC_ALL=C, a 0.75-second port reservation race fixed with exclusive-if-local, Postgres refusing root under remote execution, and in-process Tokio TCP fault injection for database outages.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+    </style>
+  </defs>
+  <rect width="1080" height="560" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Four Real Bugs That Bit Us Running Embedded Postgres &amp;amp; Redis</text>
+  <text x="44" y="69" class="subtitle">Once the binaries are hermetic, the real constraints are OS threads, socket races, UID 0, and fault injection</text>
+
+  <!-- Card 1: Top Left -->
+  <rect x="24" y="104" width="506" height="206" rx="6" class="box-bg" />
+  <rect x="24" y="104" width="4" height="206" fill="#d2907b" />
+  <text x="44" y="130" class="err">1. MACOS POSTMASTER FORK() CRASH</text>
+  <text x="44" y="152" class="box-head">Locale lookups spawn CoreFoundation threads</text>
+  <text x="44" y="174" class="box-body">Symptom: macOS kills postmaster before fork:</text>
+  <text x="44" y="192" class="code">"postmaster became multithreaded during startup"</text>
+  <rect x="44" y="210" width="466" height="78" rx="4" class="box-hi" />
+  <text x="60" y="232" class="ok">Fix (tools/testinfra/postgres/src/lib.rs)</text>
+  <text x="60" y="252" class="code">env("LC_ALL", "C") + env("LANG", "C")</text>
+  <text x="60" y="270" class="small">Forces C locale on both initdb and postgres child spawns</text>
+
+  <!-- Card 2: Top Right -->
+  <rect x="550" y="104" width="506" height="206" rx="6" class="box-bg" />
+  <rect x="550" y="104" width="4" height="206" fill="#d9b264" />
+  <text x="570" y="130" class="warn">2. THE 0.75-SECOND PORT RACE (#389)</text>
+  <text x="570" y="152" class="box-head">Bind 127.0.0.1:0 → Close → initdb → Bind</text>
+  <text x="570" y="174" class="box-body">svcinit closes its probe socket before initdb</text>
+  <text x="570" y="192" class="box-body">finishes (~0.75s); concurrent tests steal the port.</text>
+  <rect x="570" y="210" width="466" height="78" rx="4" class="box-hi" />
+  <text x="586" y="232" class="ok">Fix (tags on local Postgres targets)</text>
+  <text x="586" y="252" class="code">tags = ["exclusive-if-local", ...]</text>
+  <text x="586" y="270" class="small">Serializes shared-netns local runs; cached runs stay instant</text>
+
+  <!-- Card 3: Bottom Left -->
+  <rect x="24" y="330" width="506" height="206" rx="6" class="box-bg" />
+  <rect x="24" y="330" width="4" height="206" fill="#93b0ca" />
+  <text x="44" y="356" class="accent">3. REMOTE EXECUTION RUNS AS ROOT</text>
+  <text x="44" y="378" class="box-head">PostgreSQL refuses UID 0; Redis allows it</text>
+  <text x="44" y="400" class="box-body">BuildBuddy RBE containers run actions as root.</text>
+  <text x="44" y="418" class="box-body">Redis passes RBE + asserts 127.0.0.1-only bind.</text>
+  <rect x="44" y="436" width="466" height="78" rx="4" class="box-hi" />
+  <text x="60" y="458" class="ok">Fix (split execution tags)</text>
+  <text x="60" y="478" class="code">Postgres: "no-remote-exec" | Redis: runs on RBE</text>
+  <text x="60" y="496" class="small">check_loopback reads /proc/net/tcp &amp;amp; lsof for 127.0.0.1</text>
+
+  <!-- Card 4: Bottom Right -->
+  <rect x="550" y="330" width="506" height="206" rx="6" class="box-bg" />
+  <rect x="550" y="330" width="4" height="206" fill="#7fbf9a" />
+  <text x="570" y="356" class="ok">4. IN-PROCESS OUTAGE SIMULATION</text>
+  <text x="570" y="378" class="box-head">rules_itest cannot stop Postgres mid-test</text>
+  <text x="570" y="400" class="box-body">Relay inserts a tiny Tokio TCP Proxy between</text>
+  <text x="570" y="418" class="box-body">PgStore and the live Postgres loopback port.</text>
+  <rect x="570" y="436" width="466" height="78" rx="4" class="box-hi" />
+  <text x="586" y="458" class="ok">Proxy Modes (tests/pg_support.rs)</text>
+  <text x="586" y="478" class="code">Open | Down | Silent | Slow(Duration)</text>
+  <text x="586" y="496" class="small">Each test uses CREATE DATABASE t_&lt;id&gt; with 0ms restart</text>
+</svg>
