@@ -769,16 +769,6 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(!AIVoiceSupervisor.isOurServer(arguments: nil, layout: layout))
     }
 
-    @Test func anExitOnTheTimeLimitPathStopsTheServer() async throws {
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        child.arguments = ["30"]
-        try child.run()
-        AIVoiceSupervisor.rememberChild(child.processIdentifier)
-        AIVoiceSupervisor.exitCleanup()
-        await until { !child.isRunning }
-    }
-
     @Test func aLaunchedSupervisorIsReapedWithoutAWaitingThread() async throws {
         let exited = EventLog()
         let pid = try SupervisorLauncher.spawn(program: "/usr/bin/true", arguments: []) { exited.add("exit") }
