@@ -202,7 +202,11 @@ public struct AnnouncementStylist: AnnouncementStyling {
         let sentences = spoken
             .replacingOccurrences(of: "(?<=[.!?])\\s+", with: "\n", options: .regularExpression)
             .split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let words = spoken.split(whereSeparator: { $0.isWhitespace }).count
+        // Words are counted on the reply as the model would see it too, so a
+        // reply past the cleaner's length cap is never mistaken for short.
+        let words = max(
+            spoken.split(whereSeparator: { $0.isWhitespace }).count,
+            modelInput(text).split(whereSeparator: { $0.isWhitespace }).count)
         return sentences.count <= 2 && words <= shortReplyWords
     }
 

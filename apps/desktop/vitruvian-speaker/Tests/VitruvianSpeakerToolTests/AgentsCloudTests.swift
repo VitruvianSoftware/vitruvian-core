@@ -20,7 +20,7 @@
 
 import XCTest
 
-import VitruvianSpeakerCore
+@testable import VitruvianSpeakerCore
 import VitruvianSpeakerToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -519,8 +519,9 @@ final class AgentsCloudTests: XCTestCase {
         XCTAssertTrue(installed.contains("rex session-start"), "the other tool's hook stays")
         // Codex runs it only once the person trusts it there, and the page says so.
         XCTAssertTrue(texts(tree).contains("Codex hook · Installed, waiting for you to trust it in Codex"), "\(texts(tree))")
-        XCTAssertTrue(texts(tree).contains { $0.hasPrefix("Codex has not trusted the Vitruvian Speaker hook yet") })
-        try write("[hooks.state.\"\(home.appendingPathComponent(".codex/hooks.json").path):stop:0:0\"]\ntrusted_hash = \"sha256:abc\"\n",
+        XCTAssertTrue(texts(tree).contains { $0.hasPrefix("Codex has not trusted the Vitruvian Speaker hook") })
+        let hash = try XCTUnwrap(CodexHooksFile.trustHash(ofStopHandler: CodexHooksFile.entry(command: "\"\(appProgram)\" --codex-hook")))
+        try write("[hooks.state.\"\(home.appendingPathComponent(".codex/hooks.json").path):stop:0:0\"]\ntrusted_hash = \"\(hash)\"\n",
                   ".codex/config.toml")
         tree = tool.settingsPage()
         XCTAssertTrue(texts(tree).contains("Codex hook · Installed"))

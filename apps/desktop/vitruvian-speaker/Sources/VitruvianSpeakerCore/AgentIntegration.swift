@@ -666,6 +666,9 @@ public struct AgentIntegration {
         /// it on the person's behalf: a trusted hook runs outside Codex's
         /// sandbox, and that is theirs to allow.
         public var awaitingApprovalInAgent: Bool
+        /// With `disabledInAgent`: only our hook is switched off in the
+        /// agent (Codex's `/hooks`), not the agent's hooks as a whole.
+        public var onlyOurHookSwitchedOff: Bool
 
         /// Announcements will happen one way or another.
         public var isConfigured: Bool {
@@ -677,13 +680,16 @@ public struct AgentIntegration {
         /// first: approving a hook changes nothing while hooks are off.
         public var disabledWarning: String? {
             if disabledInAgent {
+                if agent == .codex, onlyOurHookSwitchedOff {
+                    return "The Vitruvian Speaker hook is switched off in Codex, so nothing is announced. Type /hooks in Codex and switch it back on under Stop."
+                }
                 if agent == .codex {
                     return "Codex has hooks switched off (hooks = false under [features] in ~/.codex/config.toml), so nothing is announced. Remove that line to switch them back on."
                 }
                 return "The Vitruvian Speaker plugin is switched off in \(agent.displayName), so nothing is announced. Switch it back on there."
             }
             if awaitingApprovalInAgent {
-                return "Codex has not trusted the Vitruvian Speaker hook yet, so it skips it and nothing is announced. Start Codex and choose Trust all and continue on its Hooks need review screen, or type /hooks in Codex and trust it there."
+                return "Codex has not trusted the Vitruvian Speaker hook as it is now (it is new, or changed since you trusted it), so Codex skips it and nothing is announced. Start Codex and choose Trust all and continue on its Hooks need review screen, or type /hooks in Codex and trust it there."
             }
             return nil
         }
@@ -712,7 +718,8 @@ public struct AgentIntegration {
             hookProgram: String? = nil,
             usingSettingsFallback: Bool = false,
             disabledInAgent: Bool = false,
-            awaitingApprovalInAgent: Bool = false
+            awaitingApprovalInAgent: Bool = false,
+            onlyOurHookSwitchedOff: Bool = false
         ) {
             self.agent = agent
             self.isInstalled = isInstalled
@@ -723,6 +730,7 @@ public struct AgentIntegration {
             self.usingSettingsFallback = usingSettingsFallback
             self.disabledInAgent = disabledInAgent
             self.awaitingApprovalInAgent = awaitingApprovalInAgent
+            self.onlyOurHookSwitchedOff = onlyOurHookSwitchedOff
         }
     }
 
@@ -745,6 +753,14 @@ public struct AgentIntegration {
             hook = .notInstalled
         }
         let fallback = agent == .claudeCode && claudePluginMarketplaceRoot() == nil && command != nil
+        // Codex runs our hook only once it is trusted there, and not while it
+        // is switched off in its /hooks. Speaker never trusts it itself: a
+        // trusted hook runs outside Codex's sandbox, and that is the person's
+        // call.
+        let codexTrust = agent == .codex
+            ? CodexHooksFile.hookTrust(
+                hooksAt: CodexHooksFile.hooksURL(home: home), configAt: CodexHooksFile.configURL(home: home))
+            : nil
         let byInstruction = agent.instructionFiles(home: home).contains { url in
             (try? String(contentsOf: url, encoding: .utf8)).map(Self.mentionsBroadcastInstruction) ?? false
         }
@@ -759,8 +775,9 @@ public struct AgentIntegration {
             configuredByInstruction: byInstruction, rivalHook: rival,
             hookProgram: command.map(Self.program(ofHookCommand:)),
             usingSettingsFallback: fallback,
-            disabledInAgent: command != nil && pluginSwitchedOff(agent),
-            awaitingApprovalInAgent: command != nil && awaitsApproval(agent))
+            disabledInAgent: command != nil && (pluginSwitchedOff(agent) || codexTrust == .switchedOff),
+            awaitingApprovalInAgent: command != nil && codexTrust == .needsReview,
+            onlyOurHookSwitchedOff: command != nil && !pluginSwitchedOff(agent) && codexTrust == .switchedOff)
     }
 
     /// The `speaker-broadcast` the instruction line names: a two-line shim in
@@ -1138,14 +1155,6 @@ public struct AgentIntegration {
         guard let plugins = readJSONObject(at: config)?["plugins"] as? [String: Any],
               let entry = plugins[AgentPlugins.name] as? [String: Any] else { return false }
         return entry["enabled"] as? Bool == false
-    }
-
-    /// True when the agent holds our installed hook back until the person
-    /// approves it there: only Codex does.
-    private func awaitsApproval(_ agent: CodingAgent) -> Bool {
-        guard agent == .codex else { return false }
-        return !CodexHooksFile.hookTrusted(
-            hooksAt: CodexHooksFile.hooksURL(home: home), configAt: CodexHooksFile.configURL(home: home))
     }
 
     private func pluginSwitchedOff(_ agent: CodingAgent) -> Bool {

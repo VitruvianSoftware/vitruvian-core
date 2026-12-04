@@ -1824,7 +1824,7 @@ struct StateContractTests {
         let cxAfterInstall = try #require(hooksAfterInstall["codex"] as? [String: Any])
         #expect(cxAfterInstall["hook_state"] as? String == "installed")
         let warningsAfterInstall = try #require(stateAfterInstall["warnings"] as? [String])
-        #expect(warningsAfterInstall.contains { $0.hasPrefix("Codex has not trusted the Vitruvian Speaker hook yet") },
+        #expect(warningsAfterInstall.contains { $0.hasPrefix("Codex has not trusted the Vitruvian Speaker hook") },
                 "\(warningsAfterInstall)")
 
         // 2. Remove claude_code hook and verify settings.json is byte-for-byte identical to beforeBytes!
