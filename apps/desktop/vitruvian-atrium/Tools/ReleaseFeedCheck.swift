@@ -9,6 +9,7 @@
 //
 //   bazel run --config=macos-app //apps/desktop/vitruvian-atrium:release_feed_check
 //   bazel run --config=macos-app //apps/desktop/vitruvian-atrium:release_feed_check -- --verify-download
+//   bazel run --config=macos-app //apps/desktop/vitruvian-atrium:release_feed_check -- --beta --verify-download
 //
 // A bare binary reports its version as "dev", which every release is newer
 // than, so the check always names the newest stable release.
@@ -24,6 +25,7 @@ import VitruvianAtriumCore
 import VitruvianAtriumServices
 
 let verifyDownload = CommandLine.arguments.contains("--verify-download")
+let checkBeta = CommandLine.arguments.contains("--beta")
 /// The newest stable release on the day this check was written.
 let oldestAcceptable = "3.52.1"
 var failures = 0
@@ -121,35 +123,76 @@ let transport: VitruvianAtriumReleases.Transport = { request in
 
 MainActor.assumeIsolated {
     print("api.github.com unsigned quota for this network: \(apiQuota())")
-    print("\nUpdate check (UpdateService, live, with api.github.com answered as limit reached)")
-    let service = UpdateService(transport: transport)
+    print("\nUpdate check (\(checkBeta ? "rolling beta" : "UpdateService"), live, with api.github.com answered as limit reached)")
+    var offered: (version: String, url: URL, expectedCommit: String?, expectedChannel: String?)?
     let started = Date()
-    service.check(manual: true)
-    wait(until: { service.state != .checking }, seconds: 45)
-    print(String(format: "  the check took %.1f s", Date().timeIntervalSince(started)))
-    for entry in log.entries { print("  \(entry.line)") }
-    report(!log.entries.isEmpty && !log.entries.contains { $0.host == "api.github.com" },
-           "the check made no request to api.github.com")
-    report(log.entries.first?.host == "github.com"
-           && log.entries.first?.line.hasPrefix("POST \(VitruvianAtriumReleases.tagListURL.absoluteString)") == true,
-           "its first request lists the tags from git")
-    var offered: (version: String, url: URL)?
-    switch service.state {
-    case let .available(version):
-        report(!UpdateServiceSupport.isNewer(oldestAcceptable, than: version),
-               "newest stable release is \(version) (\(oldestAcceptable) or newer expected)")
-        if let url = service.downloadURL {
-            report(url.lastPathComponent == VitruvianAtriumReleases.diskImageName(version: version),
-                   "it would download \(url.absoluteString)")
-            offered = (version, url)
-        } else {
-            report(false, "it found no disk image to download")
+    if checkBeta {
+        nonisolated(unsafe) var result: Result<VitruvianAtriumReleases.Found, VitruvianAtriumReleases.Failure>?
+        nonisolated(unsafe) var notes: String?
+        Task {
+            let found = await VitruvianAtriumReleases.findNewest(includeBetas: true, transport: transport)
+            if case let .success(release) = found {
+                notes = await VitruvianAtriumReleases.releaseNotes(for: release, transport: transport)
+            }
+            result = found
         }
-        let notes = service.availableNotes ?? ""
-        report(!notes.isEmpty,
-               "it has the release notes: \(notes.split(separator: "\n").first.map(String.init) ?? "none")")
-    default:
-        report(false, "the check ended as \(service.state)")
+        wait(until: { result != nil }, seconds: 45)
+        print(String(format: "  the check took %.1f s", Date().timeIntervalSince(started)))
+        for entry in log.entries { print("  \(entry.line)") }
+        report(!log.entries.isEmpty && !log.entries.contains { $0.host == "api.github.com" },
+               "the check made no request to api.github.com")
+        report(log.entries.first?.host == "github.com"
+               && log.entries.first?.line.hasPrefix("POST \(VitruvianAtriumReleases.tagListURL.absoluteString)") == true,
+               "its first request lists the tags from git")
+        switch result {
+        case let .success(found):
+            report(found.tag == VitruvianAtriumReleases.betaTag,
+                   "rolling beta tag is \(found.tag) (version \(found.version))")
+            report(found.commit != nil && !(found.commit?.isEmpty ?? true),
+                   "rolling beta resolves commit \(found.commit ?? "none")")
+            if let url = found.diskImageURL, let bundleVersion = found.bundleVersion {
+                report(url == VitruvianAtriumReleases.betaDiskImageURL,
+                       "it would download \(url.absoluteString)")
+                offered = (bundleVersion, url, found.commit, "beta")
+            } else {
+                report(false, "it found no rolling beta disk image or bundle version")
+            }
+            let text = notes ?? ""
+            report(!text.isEmpty,
+                   "it has the release notes: \(text.split(separator: "\n").first.map(String.init) ?? "none")")
+        case let .failure(failure):
+            report(false, "the beta check failed with \(failure)")
+        case nil:
+            report(false, "the beta check timed out")
+        }
+    } else {
+        let service = UpdateService(transport: transport)
+        service.check(manual: true)
+        wait(until: { service.state != .checking }, seconds: 45)
+        print(String(format: "  the check took %.1f s", Date().timeIntervalSince(started)))
+        for entry in log.entries { print("  \(entry.line)") }
+        report(!log.entries.isEmpty && !log.entries.contains { $0.host == "api.github.com" },
+               "the check made no request to api.github.com")
+        report(log.entries.first?.host == "github.com"
+               && log.entries.first?.line.hasPrefix("POST \(VitruvianAtriumReleases.tagListURL.absoluteString)") == true,
+               "its first request lists the tags from git")
+        switch service.state {
+        case let .available(version):
+            report(!UpdateServiceSupport.isNewer(oldestAcceptable, than: version),
+                   "newest stable release is \(version) (\(oldestAcceptable) or newer expected)")
+            if let url = service.downloadURL {
+                report(url.lastPathComponent == VitruvianAtriumReleases.diskImageName(version: version),
+                       "it would download \(url.absoluteString)")
+                offered = (version, url, nil, nil)
+            } else {
+                report(false, "it found no disk image to download")
+            }
+            let notes = service.availableNotes ?? ""
+            report(!notes.isEmpty,
+                   "it has the release notes: \(notes.split(separator: "\n").first.map(String.init) ?? "none")")
+        default:
+            report(false, "the check ended as \(service.state)")
+        }
     }
 
     print("\nSettings > About links")
@@ -196,6 +239,16 @@ MainActor.assumeIsolated {
     let bundleVersion = plist?["CFBundleShortVersionString"] as? String
     report(bundleVersion == offered.version,
            "the app inside is version \(bundleVersion ?? "none") (installer step fail-version)")
+    if let expectedCommit = offered.expectedCommit {
+        let bundleCommit = plist?["VitruvianAtriumReleaseCommit"] as? String
+        report(bundleCommit == expectedCommit,
+               "the app inside stamps commit \(bundleCommit ?? "none") (expected \(expectedCommit))")
+    }
+    if let expectedChannel = offered.expectedChannel {
+        let bundleChannel = plist?["VitruvianAtriumReleaseChannel"] as? String
+        report(bundleChannel == expectedChannel,
+               "the app inside stamps channel \(bundleChannel ?? "none") (expected \(expectedChannel))")
+    }
     let appCheck = run("/usr/bin/codesign",
                        ["-v", "--deep", "--strict", "-R=\(UpdateInstallerSupport.appRequirement)", app.path])
     report(appCheck.status == 0,

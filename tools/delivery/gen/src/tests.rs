@@ -1032,3 +1032,35 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
     assert!(!fallback.contains("filter: blob:none"));
     assert!(!fallback.contains("build-ci-tool"));
 }
+
+#[test]
+fn vitruvian_atrium_beta_and_production_both_notarize() {
+    let atrium: Vec<Unit> = fixtures()
+        .into_iter()
+        .filter(|u| u.name == "vitruvian-atrium")
+        .collect();
+    assert_eq!(atrium.len(), 1);
+    let rendered = must_render(&atrium, 2);
+    let (_, after_beta) = rendered
+        .split_once("\n  vitruvian-atrium-beta:\n")
+        .expect("vitruvian-atrium-beta job");
+    let (beta_job, prod_job) = after_beta
+        .split_once("\n  vitruvian-atrium-production:\n")
+        .expect("vitruvian-atrium-production job");
+
+    for (name, job) in [("beta", beta_job), ("production", prod_job)] {
+        for want in [
+            "NOTARY_API_KEY_P8: ${{ secrets.VITRUVIAN_NOTARY_API_KEY_P8 }}",
+            "NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}",
+            "NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}",
+            "REQUIRE_NOTARIZATION: \"1\"",
+        ] {
+            assert!(
+                job.contains(want),
+                "vitruvian-atrium-{name} job must include {want:?}:\n{job}"
+            );
+        }
+    }
+    assert!(!beta_job.contains("HOMEBREW_TAP_TOKEN"));
+    assert!(prod_job.contains("HOMEBREW_TAP_TOKEN"));
+}

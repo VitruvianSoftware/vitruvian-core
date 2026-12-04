@@ -548,11 +548,10 @@ fn render_vitruvian_publish_steps(b: &mut String, _u: &Unit, env: &str, opts: &O
     if env == "production" {
         b.push_str("          HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}\n");
     }
-    if env == "production" {
-        b.push_str("          NOTARY_API_KEY_P8: ${{ secrets.VITRUVIAN_NOTARY_API_KEY_P8 }}\n");
-        b.push_str("          NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}\n");
-        b.push_str("          NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}\n");
-    }
+    b.push_str("          NOTARY_API_KEY_P8: ${{ secrets.VITRUVIAN_NOTARY_API_KEY_P8 }}\n");
+    b.push_str("          NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}\n");
+    b.push_str("          NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}\n");
+    b.push_str("          REQUIRE_NOTARIZATION: \"1\"\n");
     b.push_str("        run: bazel run //apps/desktop/vitruvian-atrium:publish\n");
     Ok(())
 }
