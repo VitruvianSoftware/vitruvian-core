@@ -1137,9 +1137,13 @@ const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_",
 /// `text` with every GitHub token hidden by its prefix, wherever it sits:
 /// after `;`, `=`, `(`, a quote or at the start of a word, not only where a
 /// name like `token=` or a URL's userinfo announces it. A token runs while
-/// its characters are letters, digits or `_`, so what follows it (`!`, `)`,
-/// `]`, `,`, `.`, a quote) is kept. A prefix right after a letter
-/// (`xghp_…`) or with nothing after it is not a token.
+/// its characters are letters, digits, `_`, `-` or `.`: since 2026-10-02 an
+/// App installation token is `ghs_<app id>_<JWT>`, and a JWT is three
+/// base64url parts joined by `.`, so stopping at the first `.` or `-` would
+/// show most of it. A `.` or `-` at the very end is not part of it, so what
+/// follows a token (`!`, `)`, `]`, `,`, a sentence's `.`, a quote) is kept.
+/// A prefix right after a letter (`xghp_…`) or with nothing after it is not
+/// a token.
 pub fn redact_github_tokens(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -1154,11 +1158,14 @@ pub fn redact_github_tokens(text: &str) -> String {
             .find(|p| bytes[i..].starts_with(p.as_bytes()));
         if let (true, Some(p)) = (at_word_start, prefix) {
             let body = i + p.len();
-            let end = body
+            let mut end = body
                 + bytes[body..]
                     .iter()
-                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                    .take_while(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
                     .count();
+            while end > body && b".-".contains(&bytes[end - 1]) {
+                end -= 1;
+            }
             if end > body {
                 // Both ends sit next to ASCII bytes, so on char boundaries.
                 out.push_str(&text[copied..i]);
@@ -2999,6 +3006,50 @@ mod tests {
             r.stderr.contains(
                 "`curl -d payload=<redacted> https://h/` failed (exit 1)\necho: {\"note\":\"<redacted>\"}\nid: <redacted>\n"
             ),
+            "{:?}",
+            r.stderr
+        );
+    }
+
+    /// A stateless App installation token (`ghs_<app id>_<JWT>`, issued
+    /// since 2026-10-02) is hidden whole, not only up to its first `.` or
+    /// `-`. Assembled here so no token-shaped literal is committed.
+    #[test]
+    fn a_stateless_installation_token_is_hidden_whole() {
+        let sig = "Ab-9_x".repeat(15);
+        let payload = "eyJpc3MiOiIxMjM0NTY3In0-x_Y".repeat(9);
+        let token = format!(
+            "{}_1234567_eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.{payload}.{sig}",
+            ["gh", "s"].concat()
+        );
+        assert_eq!(
+            token.len(),
+            383,
+            "the length of a token minted on 2026-12-04"
+        );
+        for (arg, want) in [
+            (format!("--token={token}"), "--token=<redacted>".to_string()),
+            (format!("x=1&t={token}."), "x=1&t=<redacted>.".to_string()),
+            (format!("({token})"), "(<redacted>)".to_string()),
+            (
+                format!("https://x-access-token:{token}@github.com/o/r.git"),
+                "https://x-access-token:<redacted>@github.com/o/r.git".to_string(),
+            ),
+        ] {
+            assert_eq!(
+                red("tool", &[arg.as_str()]),
+                format!("tool {want}"),
+                "{want}"
+            );
+        }
+        let line = format!("fatal: auth with {token}. denied\n");
+        let mut r = FakeRunner::new(move |_| Out::fail(1, &line));
+        let _ = capture(&mut r, &Cmd::new("git").args(["push"]));
+        for part in [&payload[..20], &sig[..12], "eyJhbGci"] {
+            assert!(!r.stderr.contains(part), "{part} shown: {:?}", r.stderr);
+        }
+        assert!(
+            r.stderr.contains("fatal: auth with <redacted>. denied\n"),
             "{:?}",
             r.stderr
         );
