@@ -159,6 +159,20 @@ public enum AntigravityHook {
         return hasSubagentMarker(conversationID: convID, brainDirectory: brainDir)
     }
 
+    /// The conversation's workspace folder from the hook payload, when sent;
+    /// never the hook process's own working directory (which Antigravity sets
+    /// to the plugin's folder).
+    static func workspacePath(from payload: [String: Any]) -> String? {
+        if let paths = (payload["workspacePaths"] ?? payload["workspace_paths"]) as? [String],
+           let first = paths.first(where: { !$0.isEmpty }) {
+            return first
+        }
+        if let cwd = payload["cwd"] as? String, !cwd.isEmpty {
+            return cwd
+        }
+        return nil
+    }
+
     /// Entry point for `VitruvianSpeaker --antigravity-hook`.
     @discardableResult
     public static func run(
@@ -200,7 +214,7 @@ public enum AntigravityHook {
             let skipped = entries[wake...].last(where: { $0.role == "assistant" })?.text ?? ""
             return .silent("woken by a background task that is still running (fullyIdle false)", text: skipped)
         }
-        let session = SessionOrigin.antigravity(transcriptPath: path, cwd: FileManager.default.currentDirectoryPath)
+        let session = SessionOrigin.antigravity(transcriptPath: path, cwd: workspacePath(from: payload))
         return await ClaudeStopHook.speakTurn(
             entries, agent: .antigravity, session: session, config: makeConfig, history: history,
             lockDirectory: lockDirectory, speechLockURL: speechLockURL,

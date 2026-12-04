@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import SQLite3
 
 /// Whether an agent's announcement starts by saying where it came from:
 /// "Claude: …", or "Claude, Courier: …" when another session of the same
@@ -65,21 +66,34 @@ public struct SessionOrigin: Equatable, Sendable {
     }
 
     /// An Antigravity conversation, by the id in its transcript's path
-    /// (`<brain>/<conversation>/.system_generated/logs/transcript.jsonl`),
-    /// named by the folder it works in.
+    /// (`<appDataDir>/brain/<conversation>/.system_generated/logs/transcript.jsonl`),
+    /// named by its title in `<appDataDir>/conversation_summaries.db`, else
+    /// its workspace folder (`cwd`, then the database's `workspace_uris`).
     public static func antigravity(transcriptPath: String, cwd: String?) -> SessionOrigin? {
         let logs = URL(fileURLWithPath: transcriptPath).deletingLastPathComponent()
         guard logs.lastPathComponent == "logs" else { return nil }
-        let id = logs.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+        let conversationDir = logs.deletingLastPathComponent().deletingLastPathComponent()
+        let id = conversationDir.lastPathComponent
         guard !id.isEmpty else { return nil }
-        return SessionOrigin(id: id, name: SourceLabel.folderName(cwd))
+        let brainDir = conversationDir.deletingLastPathComponent()
+        let dbURL = brainDir.lastPathComponent == "brain"
+            ? brainDir.deletingLastPathComponent().appendingPathComponent("conversation_summaries.db")
+            : nil
+        let summary = dbURL.flatMap { SourceLabel.antigravitySummary(conversationID: id, database: $0) }
+        return SessionOrigin(id: id, name: SourceLabel.firstShortName(
+            [summary?.title, SourceLabel.folderName(cwd), SourceLabel.folderName(summary?.workspacePath)]
+        ))
     }
 
     /// The session a `--say` runs in, from the variables each agent sets
     /// for its commands; nil for a person's own `--say`.
     public static func fromEnvironment(
         _ environment: [String: String], agent: CodingAgent?,
-        claudeProjects: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects")
+        claudeProjects: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects"),
+        antigravityDataDirs: [URL] = [
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity"),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity-cli"),
+        ]
     ) -> SessionOrigin? {
         let cwd = environment["PWD"]
         switch agent {
@@ -88,7 +102,12 @@ public struct SessionOrigin: Equatable, Sendable {
             return claudeCode(sessionID: id, transcriptPath: SourceLabel.claudeTranscript(id, in: claudeProjects)?.path, cwd: cwd)
         case .antigravity:
             guard let id = environment["ANTIGRAVITY_CONVERSATION_ID"], !id.isEmpty else { return nil }
-            return SessionOrigin(id: id, name: SourceLabel.folderName(cwd))
+            let summary = antigravityDataDirs.lazy
+                .compactMap { SourceLabel.antigravitySummary(conversationID: id, database: $0.appendingPathComponent("conversation_summaries.db")) }
+                .first
+            return SessionOrigin(id: id, name: SourceLabel.firstShortName(
+                [summary?.title, SourceLabel.folderName(cwd), SourceLabel.folderName(summary?.workspacePath)]
+            ))
         case .codex:
             // Codex puts the thread id in the environment of every command it runs.
             guard let id = environment[CodexHook.threadEnvironmentVariable], !id.isEmpty else { return nil }
@@ -200,5 +219,51 @@ public enum SourceLabel {
             if let value, !value.trimmingCharacters(in: .whitespaces).isEmpty { title = value }
         }
         return title
+    }
+
+    /// The first candidate whose `shortName` is non-nil (returning the raw
+    /// candidate so `SessionOrigin.init` shortens it once).
+    static func firstShortName(_ candidates: [String?]) -> String? {
+        candidates.first { $0.flatMap(shortName) != nil } ?? nil
+    }
+
+    /// Reads the conversation's title and first workspace path from Antigravity's
+    /// `conversation_summaries.db`, read-only. Returns nil if missing or unreadable.
+    static func antigravitySummary(conversationID: String, database: URL) -> (title: String?, workspacePath: String?)? {
+        guard !conversationID.isEmpty, FileManager.default.fileExists(atPath: database.path) else { return nil }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else {
+            if let db { sqlite3_close_v2(db) }
+            return nil
+        }
+        defer { sqlite3_close_v2(db) }
+        sqlite3_busy_timeout(db, 100)
+        var stmt: OpaquePointer?
+        let sql = "SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard sqlite3_bind_text(stmt, 1, conversationID, -1, transient) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        let rawTitle = sqlite3_column_text(stmt, 0).map { String(cString: $0) }?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.flatMap { $0.isEmpty ? nil : $0 }
+        let rawURIs = sqlite3_column_text(stmt, 1).map { String(cString: $0) }
+        let workspacePath = rawURIs.flatMap(firstWorkspacePath(fromURIsJSON:))
+        return (title, workspacePath)
+    }
+
+    /// Extracts the first local filesystem path from `workspace_uris` JSON
+    /// (e.g. `["file:///Users/someone/Workspace/repo"]`).
+    static func firstWorkspacePath(fromURIsJSON json: String) -> String? {
+        guard let data = json.data(using: .utf8),
+              let uris = try? JSONSerialization.jsonObject(with: data) as? [String],
+              let first = uris.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            return nil
+        }
+        if let url = URL(string: first), url.isFileURL {
+            return url.path
+        }
+        return first.hasPrefix("/") ? first : nil
     }
 }

@@ -19,8 +19,38 @@
 // SOFTWARE.
 
 import Foundation
+import SQLite3
 import Testing
 @testable import VitruvianSpeakerCore
+
+private func writeAntigravitySummariesDB(at databaseURL: URL, rows: [(id: String, title: String, workspaceURIs: [String])]) throws {
+    try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    var db: OpaquePointer?
+    guard sqlite3_open(databaseURL.path, &db) == SQLITE_OK, let db else {
+        if let db { sqlite3_close(db) }
+        throw NSError(domain: "SourceLabelTests", code: 1)
+    }
+    defer { sqlite3_close(db) }
+    let createSQL = "CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL DEFAULT '[]');"
+    guard sqlite3_exec(db, createSQL, nil, nil, nil) == SQLITE_OK else {
+        throw NSError(domain: "SourceLabelTests", code: 2)
+    }
+    for row in rows {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO conversation_summaries (conversation_id, title, workspace_uris) VALUES (?, ?, ?)", -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw NSError(domain: "SourceLabelTests", code: 3)
+        }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        let urisJSON = String(decoding: try JSONSerialization.data(withJSONObject: row.workspaceURIs), as: UTF8.self)
+        sqlite3_bind_text(stmt, 1, row.id, -1, transient)
+        sqlite3_bind_text(stmt, 2, row.title, -1, transient)
+        sqlite3_bind_text(stmt, 3, urisJSON, -1, transient)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw NSError(domain: "SourceLabelTests", code: 4)
+        }
+    }
+}
 
 // Guards for "Say who it's from": an agent's announcement can start with
 // its app ("Claude:"), and with its session too ("Claude, Courier:") only
@@ -113,12 +143,48 @@ private let courier = SessionOrigin(id: "c-1", name: "vitruvian-core: Courier")
             .write(to: folder.appendingPathComponent("s-9.jsonl"), atomically: true, encoding: .utf8)
         let env = ["CLAUDE_CODE_SESSION_ID": "s-9", "PWD": "/Users/someone/repo"]
         #expect(SessionOrigin.fromEnvironment(env, agent: .claudeCode, claudeProjects: projects) == SessionOrigin(id: "s-9", name: "Dedupe"))
+        let agyDir = FileManager.default.temporaryDirectory.appendingPathComponent("hs-agy-\(UUID().uuidString)")
+        try writeAntigravitySummariesDB(at: agyDir.appendingPathComponent("conversation_summaries.db"), rows: [
+            (id: "conv-titled", title: "Vanta - Status", workspaceURIs: ["file:///Users/someone/Workspace/abrial"]),
+        ])
         let agy = ["ANTIGRAVITY_CONVERSATION_ID": "conv-1", "PWD": "/Users/someone/courier"]
-        #expect(SessionOrigin.fromEnvironment(agy, agent: .antigravity) == SessionOrigin(id: "conv-1", name: "courier"))
+        #expect(SessionOrigin.fromEnvironment(agy, agent: .antigravity, antigravityDataDirs: [agyDir]) == SessionOrigin(id: "conv-1", name: "courier"))
+        let agyTitled = ["ANTIGRAVITY_CONVERSATION_ID": "conv-titled", "PWD": "/Users/someone/vitruvian-speaker"]
+        #expect(SessionOrigin.fromEnvironment(agyTitled, agent: .antigravity, antigravityDataDirs: [agyDir]) == SessionOrigin(id: "conv-titled", name: "Status"))
         #expect(SessionOrigin.fromEnvironment(env, agent: nil) == nil, "a person's own --say has no session")
     }
 
-    @Test func anAntigravityConversationIsItsTranscriptFolder() {
+    @Test func anAntigravityConversationIsItsTitleOrWorkspaceFolder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hs-agy-conv-\(UUID().uuidString)")
+        try writeAntigravitySummariesDB(at: dir.appendingPathComponent("conversation_summaries.db"), rows: [
+            (id: "conv-vanta", title: "Vanta - Status", workspaceURIs: ["file:///Users/someone/Workspace/abrial"]),
+            (id: "conv-fsd", title: "Checking Tesla FSD Version", workspaceURIs: ["file:///Users/someone/Workspace/vitruvian-core"]),
+            (id: "conv-site", title: "vitruviansoftware-dev: Website", workspaceURIs: ["file:///Users/someone/Workspace/vitruvian-core"]),
+            (id: "conv-empty-title", title: "", workspaceURIs: ["file:///Users/someone/Workspace/abrial"]),
+            (id: "conv-punct-title", title: "(...)", workspaceURIs: ["file:///Users/someone/Workspace/abrial"]),
+            (id: "conv-no-ws", title: "", workspaceURIs: []),
+        ])
+        func transcript(_ id: String) -> String {
+            dir.appendingPathComponent("brain/\(id)/.system_generated/logs/transcript.jsonl").path
+        }
+
+        // Title from DB wins over cwd.
+        #expect(SessionOrigin.antigravity(transcriptPath: transcript("conv-vanta"), cwd: "/Users/someone/vitruvian-speaker")
+                == SessionOrigin(id: "conv-vanta", name: "Status"))
+        #expect(SessionOrigin.antigravity(transcriptPath: transcript("conv-fsd"), cwd: "/Users/someone/vitruvian-speaker")
+                == SessionOrigin(id: "conv-fsd", name: "Checking Tesla FSD"))
+        #expect(SessionOrigin.antigravity(transcriptPath: transcript("conv-site"), cwd: "/Users/someone/vitruvian-speaker")
+                == SessionOrigin(id: "conv-site", name: "Website"))
+
+        // Empty or punctuation-only title falls back to cwd, then DB workspace_uris.
+        #expect(SessionOrigin.antigravity(transcriptPath: transcript("conv-empty-title"), cwd: "/Users/someone/Workspace/wand")
+                == SessionOrigin(id: "conv-empty-title", name: "wand"))
+        #expect(SessionOrigin.antigravity(transcriptPath: transcript("conv-punct-title"), cwd: nil)
+                == SessionOrigin(id: "conv-punct-title", name: "abrial"))
+        #expect(SessionOrigin.antigravity(transcriptPath: transcript("conv-no-ws"), cwd: nil)
+                == SessionOrigin(id: "conv-no-ws", name: nil))
+
+        // Without a DB, falls back to cwd when provided and nil when omitted.
         let path = "/Users/someone/.gemini/antigravity/brain/conv-7/.system_generated/logs/transcript.jsonl"
         #expect(SessionOrigin.antigravity(transcriptPath: path, cwd: "/Users/someone/Workspace/wand")
                 == SessionOrigin(id: "conv-7", name: "wand"))
@@ -245,5 +311,71 @@ private let courier = SessionOrigin(id: "c-1", name: "vitruvian-core: Courier")
         await Self.run(try Self.turn(dir, session: "a", title: "repo: Courier", reply: "Courier is built."), dir, manager, heard: heard, launched: launched)
         await Self.run(try Self.turn(dir, session: "b", title: "repo: Dedupe", reply: "Dedupe is done."), dir, manager, heard: heard, launched: launched)
         #expect(heard.all == ["Courier is built.", "Dedupe is done."])
+    }
+
+    private static func antigravityTurn(
+        _ appDataDir: URL, session: String, reply: String, workspacePaths: [String]? = nil
+    ) throws -> Data {
+        let logs = appDataDir.appendingPathComponent("brain/\(session)/.system_generated/logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let transcript = logs.appendingPathComponent("transcript.jsonl")
+        try [
+            #"{"type":"USER_INPUT","content":"is it done?"}"#,
+            #"{"type":"PLANNER_RESPONSE","content":"\#(reply)"}"#,
+        ].joined(separator: "\n").write(to: transcript, atomically: true, encoding: .utf8)
+        var payload: [String: Any] = [
+            "transcriptPath": transcript.path,
+            "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true,
+        ]
+        if let workspacePaths {
+            payload["workspacePaths"] = workspacePaths
+        }
+        return try JSONSerialization.data(withJSONObject: payload)
+    }
+
+    private static func runAntigravity(_ input: Data, _ dir: URL, _ manager: ConfigManager, heard: Heard, launched: Heard) async {
+        _ = await AntigravityHook.run(
+            input: input, config: { manager }, history: BroadcastHistory(fileURL: dir.appendingPathComponent("hist.json")),
+            lockDirectory: dir, launchDetached: { launched.add($0) },
+            broadcaster: { text, _, _, _ in heard.add(text); return true })
+    }
+
+    @Test func antigravitySessionsUseTitleOrWorkspaceNeverHookCwd() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hs-agy-hook-\(UUID().uuidString)")
+        let appData = dir.appendingPathComponent("antigravity")
+        try writeAntigravitySummariesDB(at: appData.appendingPathComponent("conversation_summaries.db"), rows: [
+            (id: "s-vanta", title: "Vanta - Status", workspaceURIs: []),
+            (id: "s-fsd", title: "Checking Tesla FSD Version", workspaceURIs: []),
+        ])
+        let manager = await Self.manager(dir, .appAndSession)
+        let heard = Heard(), launched = Heard()
+
+        await Self.runAntigravity(try Self.antigravityTurn(appData, session: "s-vanta", reply: "Vanta is ready."), dir, manager, heard: heard, launched: launched)
+        await Self.runAntigravity(try Self.antigravityTurn(appData, session: "s-fsd", reply: "FSD check finished."), dir, manager, heard: heard, launched: launched)
+        await Self.runAntigravity(try Self.antigravityTurn(appData, session: "s-vanta", reply: "Vanta updated."), dir, manager, heard: heard, launched: launched)
+        await Self.runAntigravity(
+            try Self.antigravityTurn(appData, session: "s-ws", reply: "Abrial is clean.", workspacePaths: ["/Users/someone/Workspace/abrial"]),
+            dir, manager, heard: heard, launched: launched)
+
+        #expect(heard.all == [
+            "Antigravity: Vanta is ready.",
+            "Antigravity, Checking Tesla FSD: FSD check finished.",
+            "Antigravity, Status: Vanta updated.",
+            "Antigravity, abrial: Abrial is clean.",
+        ])
+        #expect(launched.all.isEmpty)
+
+        // Untitled sessions with no DB and no workspacePaths stay unnamed (never leak the hook process cwd).
+        let untitledDir = FileManager.default.temporaryDirectory.appendingPathComponent("hs-agy-untitled-\(UUID().uuidString)")
+        let untitledAppData = untitledDir.appendingPathComponent("antigravity")
+        let untitledManager = await Self.manager(untitledDir, .appAndSession)
+        let untitledHeard = Heard(), untitledLaunched = Heard()
+        await Self.runAntigravity(try Self.antigravityTurn(untitledAppData, session: "u-1", reply: "First reply."), untitledDir, untitledManager, heard: untitledHeard, launched: untitledLaunched)
+        await Self.runAntigravity(try Self.antigravityTurn(untitledAppData, session: "u-2", reply: "Second reply."), untitledDir, untitledManager, heard: untitledHeard, launched: untitledLaunched)
+        #expect(untitledHeard.all == [
+            "Antigravity: First reply.",
+            "Antigravity: Second reply.",
+        ])
     }
 }
