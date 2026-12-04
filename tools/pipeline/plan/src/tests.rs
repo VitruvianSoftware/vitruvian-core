@@ -21,6 +21,7 @@
 //! The cases of plan_test.go, rdepsmap_test.go and units_test.go.
 
 use super::*;
+use crate::query::{go_deps_reach, go_deps_repo_names, has_local_replace, main_repo_refs};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -664,6 +665,7 @@ fn load_rdeps_map_checks() {
         packages: Some(v(&["app"])),
         tests: None,
         unit_packages: None,
+        go_deps_reach: None,
     };
     fs::write(&p, unitfile::gocompat::json::marshal(&good)).unwrap();
     assert!(load_rdeps_map(ps, "abc").unwrap().is_some());
@@ -983,6 +985,309 @@ fn a_root_config_toolchain_that_uses_a_changed_lockfile_keeps_the_older_map_out(
     assert_eq!(
         widening_for(&v(&["go.mod"]), &[plain]),
         Widening::BuildFiles(v(&["apps/tc/BUILD", "go.mod", "tools/gotool/BUILD"]))
+    );
+}
+
+#[test]
+fn the_map_records_what_go_dependencies_reach_in_this_repository() {
+    let module = "module(name = \"vitruvian_core\")\n\
+        go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")\n\
+        go_deps.from_file(go_work = \"//:go.work\")\n\
+        use_repo(go_deps, \"fi_x\", sig = \"fi_signal\")\n\
+        npm = use_extension(\"@aspect_rules_js//npm:extensions.bzl\", \"npm\")\n\
+        use_repo(npm, \"npm\")\n";
+    let names = go_deps_repo_names(module).unwrap();
+    assert_eq!(
+        names,
+        ["fi_x", "sig"].iter().map(|s| s.to_string()).collect()
+    );
+    let edges = parse_graph_edges(
+        r#"digraph mygraph {
+  "@fi_x//p:lib" -> "@@gazelle++go_deps+fi_y//q:q"
+  "@@gazelle++go_deps+fi_y//q:q"
+  "@sig//pkg/libsignalgo:libsignalgo" -> "//apps/ffi:ffi"
+  "//apps/ffi:ffi" -> "//apps/ffi:util"
+  "//apps/ffi:ffi" -> "@@rules_rs++crate+crates//:ring"
+  "@@rules_rs++crate+crates//:ring" -> "@@//packages/ring:ring"
+  "@@gazelle++go_deps+other//x:x" -> "//tools/lint:nogo"
+  "@npm//:react" -> "//apps/web:web"
+  "//apps/a:a_test" -> "//apps/a:a"
+  "//apps/ffi:util"
+  "@@//packages/ring:ring"
+  "//tools/lint:nogo"
+  "//apps/web:web"
+  "//apps/a:a"
+}"#,
+    )
+    .unwrap();
+    // Through a patch's back edge, another hub and rules_go's nogo; not
+    // what only npm or the main repository reaches.
+    assert_eq!(
+        go_deps_reach(&edges, &names),
+        v(&[
+            "//apps/ffi:ffi",
+            "//apps/ffi:util",
+            "//packages/ring:ring",
+            "//tools/lint:nogo"
+        ])
+    );
+    // A go_deps repository MODULE.bazel names is printed by that name, so
+    // without the names it would be missed: never guess them.
+    assert_eq!(
+        go_deps_repo_names("go_deps = use_extension(\"@gazelle//:extensions.bzl\", GO)\n"),
+        None
+    );
+    assert_eq!(
+        go_deps_repo_names("use_repo(go_deps, NAMES)\nuse_repo()\n"),
+        None
+    );
+    // The field survives a write and a read; an older map has none.
+    let mut m = compute_rdeps_map("c", &[], &edges, &v(&["apps/a"]));
+    m.go_deps_reach = Some(v(&["//apps/ffi:ffi"]));
+    let d = tmp("go-reach-map");
+    let p = d.join("m.json");
+    fs::write(&p, unitfile::gocompat::json::marshal(&m)).unwrap();
+    let got = load_rdeps_map(p.to_str().unwrap(), "c").unwrap().unwrap();
+    assert_eq!(got.go_deps_reach, Some(v(&["//apps/ffi:ffi"])));
+    fs::write(&p, r#"{"schema":1,"commit":"c","packages":["apps/a"]}"#).unwrap();
+    let got = load_rdeps_map(p.to_str().unwrap(), "c").unwrap().unwrap();
+    assert_eq!(got.go_deps_reach, None);
+}
+
+const GO_NARROW_MODULE: &str = "module(name = \"vitruvian_core\")\n\
+    go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")\n\
+    go_deps.from_file(go_mod = \"//:go.mod\")\n\
+    go_deps.module_override(path = \"m\", patches = [\"//tools/go_deps:m.patch\"])\n\
+    use_repo(go_deps, \"in_gopkg_yaml_v3\")\n\
+    npm = use_extension(\"@aspect_rules_js//npm:extensions.bzl\", \"npm\")\n\
+    npm.npm_translate_lock(name = \"npm\", pnpm_lock = \"//:pnpm-lock.yaml\")\n\
+    use_repo(npm, \"npm\")\n";
+
+fn go_narrow_tree() -> Vec<(String, String)> {
+    tree(&[
+        ("MODULE.bazel", GO_NARROW_MODULE),
+        (
+            "BUILD",
+            "load(\"@npm//:defs.bzl\", \"npm_link_all_packages\")\n",
+        ),
+        (
+            "tools/go_deps/m.patch",
+            "+go_library(\n+    cdeps = [\"@@//apps/ffi:ffi\"],\n+)\n",
+        ),
+        ("tools/go_deps/BUILD", ""),
+        (
+            "tools/gotool/BUILD",
+            "go_library(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+        (
+            "apps/cli/BUILD",
+            "go_library(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+        ("apps/ffi/BUILD", "cc_library(name = \"ffi\")\n"),
+        ("apps/courier/BUILD", ""),
+    ])
+}
+
+#[test]
+fn go_lockfile_users_are_left_out_when_no_go_dependency_reaches_the_plan() {
+    let trees = vec![go_narrow_tree()];
+    let own = v(&["apps/courier/Inbox.swift"]);
+    let reach = v(&["//apps/ffi:ffi", "//apps/ffi:util"]);
+    let go = |reach: &[String], own: &[String]| {
+        widening_for_go(&v(&["go.mod"]), &trees, Some(GoReach { reach, own }))
+    };
+    let users = Widening::BuildFiles(v(&["apps/cli/BUILD", "go.mod", "tools/gotool/BUILD"]));
+    // Nothing planned is in what Go dependencies reach: only go.mod.
+    assert_eq!(
+        go(&reach, &own),
+        (Widening::BuildFiles(v(&["go.mod"])), true)
+    );
+    // The change itself is: a test may newly reach it through Go.
+    assert_eq!(go(&reach, &v(&["apps/ffi/ffi.c"])), (users.clone(), false));
+    // A patch's back edge the map never saw (the patched module was in no
+    // test's graph): unknown reach, so the broad way.
+    assert_eq!(go(&v(&["//apps/ffi:util"]), &own), (users.clone(), false));
+    // An older map says nothing.
+    assert_eq!(
+        widening_for_go(&v(&["go.mod"]), &trees, None),
+        (users.clone(), false)
+    );
+    // A BUILD file changed in between that Go dependencies reach: the broad
+    // way. One they do not reach is planned, and the users left out.
+    assert_eq!(
+        widening_for_go(
+            &v(&["go.mod", "apps/ffi/BUILD"]),
+            &trees,
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        ),
+        (
+            Widening::BuildFiles(v(&[
+                "apps/cli/BUILD",
+                "apps/ffi/BUILD",
+                "go.mod",
+                "tools/gotool/BUILD"
+            ])),
+            false
+        )
+    );
+    assert_eq!(
+        widening_for_go(
+            &v(&["go.mod", "apps/courier/BUILD"]),
+            &trees,
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        ),
+        (
+            Widening::BuildFiles(v(&["apps/courier/BUILD", "go.mod"])),
+            true
+        )
+    );
+    // Another lockfile changed too: the broad way.
+    assert_eq!(
+        widening_for_go(
+            &v(&["go.mod", "pnpm-lock.yaml"]),
+            &trees,
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        ),
+        (
+            Widening::BuildFiles(v(&[
+                "BUILD",
+                "apps/cli/BUILD",
+                "go.mod",
+                "pnpm-lock.yaml",
+                "tools/gotool/BUILD"
+            ])),
+            false
+        )
+    );
+    // A patch that cannot be read: the broad way.
+    let mut no_patch = go_narrow_tree();
+    no_patch.retain(|(p, _)| p != "tools/go_deps/m.patch");
+    assert_eq!(
+        widening_for_go(
+            &v(&["go.mod"]),
+            &[no_patch],
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        ),
+        (users.clone(), false)
+    );
+    // A root config toolchain that uses Go is still refused.
+    let mut tc = go_narrow_tree();
+    tc.push((
+        "tools/gotc/BUILD".into(),
+        "go_toolchain(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n".into(),
+    ));
+    tc.sort();
+    assert!(matches!(
+        widening_for_go(
+            &v(&["go.mod"]),
+            &[tc],
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        )
+        .0,
+        Widening::RootRewritten(_)
+    ));
+}
+
+#[test]
+fn a_local_replace_is_spotted_in_every_form() {
+    for f in [
+        "replace x => ../apps/y\n",
+        "replace x v1.0.0 => ./y\n",
+        "replace (\n\tx => /abs/y\n)\n",
+        "replace x => .\n",
+        "replace x => \"../apps/y\"\n",
+        "replace x => `./y`\n",
+    ] {
+        assert!(has_local_replace(f), "{f}");
+    }
+    for f in [
+        "module t\n\nrequire x v1.0.0\n",
+        "replace x => y.example.com/x v1.2.0\n",
+        "// replace x => ../y\n",
+    ] {
+        assert!(!has_local_replace(f), "{f}");
+    }
+}
+
+#[test]
+fn a_changed_macro_a_go_user_loads_is_planned_with_go_users_left_out() {
+    // Mixed: a Go lockfile and a macro a Go user loads changed in between.
+    // The loader is planned (its rules were rewritten); the other Go users
+    // are left out when Go dependencies reach neither it nor the change.
+    let mut t = go_narrow_tree();
+    t.retain(|(p, _)| p != "apps/cli/BUILD");
+    t.push((
+        "apps/cli/BUILD".into(),
+        "load(\":defs.bzl\", \"m\")\ngo_library(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n".into(),
+    ));
+    t.push(("apps/cli/defs.bzl".into(), "M = 1\n".into()));
+    t.sort();
+    let trees = vec![t];
+    let own = v(&["apps/courier/Inbox.swift"]);
+    let between = v(&["go.mod", "apps/cli/defs.bzl"]);
+    let reach = v(&["//apps/ffi:ffi"]);
+    assert_eq!(
+        widening_for_go(
+            &between,
+            &trees,
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        ),
+        (
+            Widening::BuildFiles(v(&["apps/cli/BUILD", "apps/cli/defs.bzl", "go.mod"])),
+            true
+        )
+    );
+    // Go dependencies reach the rewritten package: the broad way.
+    let reach = v(&["//apps/ffi:ffi", "//apps/cli:lib"]);
+    assert_eq!(
+        widening_for_go(
+            &between,
+            &trees,
+            Some(GoReach {
+                reach: &reach,
+                own: &own
+            })
+        ),
+        (
+            Widening::BuildFiles(v(&[
+                "apps/cli/BUILD",
+                "apps/cli/defs.bzl",
+                "go.mod",
+                "tools/gotool/BUILD"
+            ])),
+            false
+        )
+    );
+}
+
+#[test]
+fn main_repo_labels_are_read_in_every_spelling() {
+    let text = "cdeps = [\"@@//apps/a:x\", \"@//apps/b\"]\n\
+        env = {\"CC\": \"$(execpath @@//apps/c:cc)\"}\n\
+        d = \"@vitruvian_core//apps/d:d\", e = \"@other//apps/e:e\", f = \"//apps/f:f\"\n";
+    let mut got = main_repo_refs(text, "vitruvian_core");
+    got.sort();
+    assert_eq!(
+        got,
+        v(&["//apps/a:x", "//apps/b:b", "//apps/c:cc", "//apps/d:d"])
     );
 }
 
@@ -1994,6 +2299,7 @@ fn suite_map(with_unit_packages: bool) -> RdepsMap {
         ])),
         tests: Some(tests),
         unit_packages: if with_unit_packages { Some(up) } else { None },
+        go_deps_reach: None,
     }
 }
 
@@ -2399,6 +2705,7 @@ fn kotlin_toolchain_change_stays_on_the_dependency_map() {
         ])),
         tests: Some(tests),
         unit_packages: Some(up),
+        go_deps_reach: None,
     });
     let p = e
         .compute_plan(v(&["tools/toolchains/kotlin/BUILD"]), "main", "HEAD")
@@ -2534,6 +2841,7 @@ fn old_map(packages: &[&str]) -> RdepsMap {
         packages: Some(v(packages)),
         tests: Some(tests),
         unit_packages: None,
+        go_deps_reach: None,
     }
 }
 
@@ -2704,7 +3012,8 @@ fn plan_queue_entry(
     at_map: &[(&str, &str)],
     between: &[(&str, &str)],
 ) -> (Vec<String>, String, Vec<String>, String, String) {
-    let (files, rev, units, why, map_commit, _) = plan_queue_entry_with(tag, at_map, between, &[]);
+    let (files, rev, units, why, map_commit, _) =
+        plan_queue_entry_with(tag, at_map, between, &[], None);
     (files, rev, units, why, map_commit)
 }
 
@@ -2715,13 +3024,26 @@ fn plan_queue_entry_with(
     at_map: &[(&str, &str)],
     between: &[(&str, &str)],
     map_extra: &[(&str, &[&str])],
+    go_deps_reach: Option<&[&str]>,
 ) -> (Vec<String>, String, Vec<String>, String, String, Plan) {
     let (d, map_commit, base, head) = queue_git_repo(tag, at_map, between);
     let root = d.to_str().unwrap().to_string();
     let map_path = d.join("rdeps-map.json");
     fs::write(
         &map_path,
-        format!(r#"{{"schema":1,"commit":"{map_commit}"}}"#),
+        match go_deps_reach {
+            None => format!(r#"{{"schema":1,"commit":"{map_commit}"}}"#),
+            // A map this planner cannot read.
+            Some(["<unreadable>"]) => {
+                format!(
+                    r#"{{"schema":1,"commit":"{map_commit}","packages":[""],"go_deps_reach":5}}"#
+                )
+            }
+            Some(r) => format!(
+                r#"{{"schema":1,"commit":"{map_commit}","packages":[""],"go_deps_reach":{}}}"#,
+                unitfile::gocompat::json::marshal(&v(r))
+            ),
+        },
     )
     .unwrap();
     let ctx = Ctx::background();
@@ -2956,6 +3278,7 @@ fn a_pnpm_lock_changed_ahead_plans_the_root_package_without_a_sweep() {
         &[("pnpm-lock.yaml", "lockfileVersion: '9.1'\n")],
         // Wand's tests reach the root package's node_modules.
         &[("", &["//apps/wand:wand_test"])],
+        None,
     );
     assert_eq!(
         files,
@@ -3004,6 +3327,7 @@ fn a_go_mod_changed_ahead_plans_root_and_tools_users_without_a_sweep() {
             ("", &["//apps/wand:wand_test"]),
             ("tools/gotool", &["//tools/gotool:gotool_test"]),
         ],
+        None,
     );
     assert_eq!(
         files,
@@ -3116,6 +3440,92 @@ fn a_map_miss_with_an_unchanged_root_build_widened_in_plans_the_own_files_live()
     assert!(!p.is_global_impact, "{}", p.sweep_reason);
     assert_eq!(p.plan_source, PLAN_SOURCE_LIVE);
     assert_eq!(names(&p), vec!["courier-macos"], "{}", p.plan_source_note);
+}
+
+#[test]
+fn a_go_mod_changed_ahead_leaves_out_go_users_when_go_reaches_nothing_planned() {
+    let at_map: &[(&str, &str)] = &[
+        ("MODULE.bazel", GO_HUB_MODULE),
+        (
+            "BUILD",
+            "alias(name = \"yaml\", actual = \"@in_gopkg_yaml_v3//:yaml_v3\")\n",
+        ),
+        (
+            "tools/gotool/BUILD",
+            "go_library(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+        ("go.mod", "module t\n\ngo 1.25\n"),
+    ];
+    let between: &[(&str, &str)] = &[("go.mod", "module t\n\ngo 1.26\n")];
+    let extra: &[(&str, &[&str])] = &[
+        ("", &["//apps/wand:wand_test"]),
+        ("tools/gotool", &["//tools/gotool:gotool_test"]),
+    ];
+    // Go dependencies reach only rules_go's nogo: the Courier entry is out
+    // of their reach, so the root and tools/ users are left out.
+    let (files, _, units, why, _, p) = plan_queue_entry_with(
+        "fresh-go-narrow",
+        at_map,
+        between,
+        extra,
+        Some(&["//tools/lint:nogo"]),
+    );
+    assert_eq!(files, v(&["apps/courier/Inbox.swift", "go.mod"]), "{why}");
+    assert!(
+        why.contains("leaving out the packages that use a changed Go lockfile's dependencies"),
+        "{why}"
+    );
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert_eq!(units, vec!["courier-macos"], "{why}");
+    // They reach Courier: the users are planned, as before.
+    let (files, _, units, why, _, _) = plan_queue_entry_with(
+        "fresh-go-reached",
+        at_map,
+        between,
+        extra,
+        Some(&["//apps/courier:courier_lib"]),
+    );
+    assert_eq!(
+        files,
+        v(&[
+            "BUILD",
+            "apps/courier/Inbox.swift",
+            "go.mod",
+            "tools/gotool/BUILD"
+        ]),
+        "{why}"
+    );
+    assert!(!why.contains("leaving out"), "{why}");
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+    let users = v(&[
+        "BUILD",
+        "apps/courier/Inbox.swift",
+        "go.mod",
+        "tools/gotool/BUILD",
+    ]);
+    // A go.mod in between that replaces a module with a directory here: the
+    // broad way, whatever the map says.
+    let replaced: &[(&str, &str)] = &[(
+        "go.mod",
+        "module t\n\ngo 1.26\n\nreplace x => ./apps/courier\n",
+    )];
+    let (files, _, _, why, _, _) = plan_queue_entry_with(
+        "fresh-go-replace",
+        at_map,
+        replaced,
+        extra,
+        Some(&["//tools/lint:nogo"]),
+    );
+    assert_eq!(files, users, "{why}");
+    // A map that cannot be read: the broad way.
+    let (files, _, _, why, _, _) = plan_queue_entry_with(
+        "fresh-go-badmap",
+        at_map,
+        between,
+        extra,
+        Some(&["<unreadable>"]),
+    );
+    assert_eq!(files, users, "{why}");
 }
 
 #[test]
