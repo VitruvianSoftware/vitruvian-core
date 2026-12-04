@@ -794,7 +794,10 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         ) { exited.add("exit") }
         await until { exited.has("exit") }
         #expect(exited.events == ["exit"])
-        #expect(looks.events.first == "look", "it looks once at the start, in case the child already ended")
+        // Both happen, in either order: the exit event comes on a queue of
+        // its own and can arrive before the look at the start (seen once in
+        // 60 copies at once).
+        #expect(looks.events.contains("look"), "it looks once at the start, in case the child already ended")
         #expect(looks.events.contains("wait"), "and the exit event waits for the child")
         #expect(kill(pid, 0) == -1 && errno == ESRCH, "reaped: no zombie is left")
     }
