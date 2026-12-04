@@ -738,6 +738,31 @@ pub fn installed_node(home: &Path) -> Option<PathBuf> {
     (node.is_absolute() && node.is_file()).then_some(node)
 }
 
+/// The options for this Mac: GitHub, this build's version, the installed node.
+pub fn system_options(cfg: &crate::config::Config) -> Options {
+    Options {
+        current: Version::current(),
+        state_dir: cfg.dir.clone(),
+        log_dir: cfg.log_dir.clone(),
+        tmp_root: std::env::temp_dir(),
+        source: Source::github(),
+        node: installed_node(&cfg.home),
+        env_switch: std::env::var(ENV_SWITCH).ok(),
+    }
+}
+
+/// `vrelay update --check`: what to say about the newest release, or why
+/// that could not be found out. Installs nothing, writes nothing, and is not
+/// logged (a look is a question, not an attempt).
+pub fn check_text(cfg: &crate::config::Config, host: &dyn Host) -> Result<String> {
+    let result = run(&system_options(cfg), host, Mode::Check);
+    let line = describe(&result);
+    match result {
+        Ok(_) => Ok(line),
+        Err(_) => Err(line),
+    }
+}
+
 /// The real thing: GitHub over HTTPS, `codesign`, `tar` and the installer.
 pub struct SystemHost {
     agent: ureq::Agent,

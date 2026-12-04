@@ -74,6 +74,11 @@ apps/**/vitruvian-tool.json                            rules-lint-ignored=true
 apps/antigravity/plugins/*/plugin.json                 rules-lint-ignored=true
 apps/claude-code/plugins/*/.claude-plugin/plugin.json  rules-lint-ignored=true
 apps/mcp/*/server.json                                 rules-lint-ignored=true
+apps/suites/vitruvian-relay/connector/plugin/plugin.json                  rules-lint-ignored=true
+apps/suites/vitruvian-relay/connector/plugin/gemini-extension.json        rules-lint-ignored=true
+apps/suites/vitruvian-relay/connector/plugin/.claude-plugin/plugin.json   rules-lint-ignored=true
+apps/suites/vitruvian-relay/connector/plugin/.codex-plugin/plugin.json    rules-lint-ignored=true
+apps/suites/vitruvian-relay/connector/plugin/claude-desktop/manifest.json rules-lint-ignored=true
 # Written by //tools/sync-site-tools:sync and held by //tools/sync-site-tools:in_sync_test.
 .claude-plugin/marketplace.json                                 rules-lint-ignored=true
 apps/web/vitruviansoftware-dev/.claude-plugin/marketplace.json  rules-lint-ignored=true

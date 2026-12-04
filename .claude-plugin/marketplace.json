@@ -229,6 +229,25 @@
         "home-automation",
         "mcp"
       ]
+    },
+    {
+      "name": "vitruvian-relay",
+      "source": "./apps/suites/vitruvian-relay/connector/plugin",
+      "description": "Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+      "author": {
+        "name": "VitruvianSoftware",
+        "url": "https://github.com/VitruvianSoftware"
+      },
+      "homepage": "https://vitruviansoftware.dev/ai/",
+      "repository": "",
+      "license": "MIT",
+      "keywords": [
+        "relay",
+        "mcp",
+        "remote",
+        "mac",
+        "claude"
+      ]
     }
   ]
 }

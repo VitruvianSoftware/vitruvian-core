@@ -757,6 +757,56 @@
       ]
     },
     {
+      "id": "vitruvian-relay",
+      "name": "vitruvian-relay",
+      "kind": "plugin",
+      "category": "Remote Access & MCP",
+      "status": "in-development",
+      "summary": "Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+      "repo": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector",
+      "mirrorRepo": "",
+      "source": "apps/suites/vitruvian-relay/connector",
+      "ecosystems": [
+        "claude-code",
+        "antigravity",
+        "codex-opencode",
+        "mcp"
+      ],
+      "capabilities": [
+        "MCP Server",
+        "2 Skills",
+        "Single Rust Binary"
+      ],
+      "skills": [
+        "vrelay-control",
+        "vrelay-setup"
+      ],
+      "hooks": [],
+      "rules": [],
+      "needs": "vrelay installed on this Mac (download a release; see the connector README), signed in with `vrelay login`",
+      "note": "",
+      "installs": [
+        {
+          "tool": "Claude Code",
+          "ecosystem": "claude-code",
+          "label": "Claude Code, step 1: add the marketplace",
+          "command": "claude plugin marketplace add VitruvianSoftware/vitruvian-core"
+        },
+        {
+          "tool": "Claude Code",
+          "ecosystem": "claude-code",
+          "label": "Claude Code, step 2: install",
+          "command": "claude plugin install vitruvian-relay"
+        },
+        {
+          "tool": "Antigravity",
+          "ecosystem": "antigravity",
+          "label": "Antigravity, Gemini CLI, Codex, OpenCode and Claude Desktop",
+          "command": "~/.local/share/vrelay/vrelay agents install"
+        }
+      ]
+    },
+    {
       "id": "vitruvian-code",
       "name": "Vitruvian Code",
       "kind": "plugin",

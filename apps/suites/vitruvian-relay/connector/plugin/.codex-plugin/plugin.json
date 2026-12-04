@@ -1,0 +1,31 @@
+{
+  "name": "vitruvian-relay",
+  "version": "0.1.0",
+  "description": "Check on and control the Vitruvian Relay connector (vrelay) on this Mac: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "homepage": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector",
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-core",
+  "license": "MIT",
+  "keywords": [
+    "relay",
+    "mcp",
+    "remote",
+    "mac",
+    "claude"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Vitruvian Relay",
+    "shortDescription": "Check on and control the vrelay connector on this Mac.",
+    "developerName": "VitruvianSoftware",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}

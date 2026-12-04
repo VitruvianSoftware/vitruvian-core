@@ -22,12 +22,16 @@
 //! token refresh, `status`, the rules, the bridge to desktop-commander and
 //! the WebSocket link to the relay (`run`). The installer is `scripts/`.
 
+pub mod agents;
 pub mod auth;
 pub mod awake;
 pub mod bridge;
 pub mod config;
+pub mod control;
+pub mod jsonc;
 pub mod keys;
 pub mod link;
+pub mod mcp;
 pub mod proc;
 pub mod prompt;
 pub mod rules;
@@ -37,6 +41,12 @@ pub mod status;
 pub mod update;
 pub mod version;
 
+#[cfg(test)]
+mod agents_tests;
+#[cfg(test)]
+mod jsonc_tests;
+#[cfg(test)]
+mod mcp_tests;
 #[cfg(test)]
 mod update_tests;
 

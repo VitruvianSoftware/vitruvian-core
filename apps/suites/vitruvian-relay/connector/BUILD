@@ -55,14 +55,21 @@ _MACOS_CRATES = select({
 rust_library(
     name = "vitruvian_relay_connector",
     srcs = [
+        "src/agents.rs",
+        "src/agents_tests.rs",
         "src/auth.rs",
         "src/awake.rs",
         "src/bridge.rs",
         "src/config.rs",
+        "src/control.rs",
+        "src/jsonc.rs",
+        "src/jsonc_tests.rs",
         "src/keys.rs",
         "src/lib.rs",
         "src/link.rs",
         "src/link_tests.rs",
+        "src/mcp.rs",
+        "src/mcp_tests.rs",
         "src/proc.rs",
         "src/prompt.rs",
         "src/rules.rs",
@@ -73,6 +80,9 @@ rust_library(
         "src/update_tests.rs",
         "src/version.rs",
     ],
+    # The plugin folder is built into vrelay (agents.rs `EMBEDDED`), so
+    # `vrelay agents install` writes what ships here.
+    compile_data = [":plugin_files"],
     crate_name = "vitruvian_relay_connector",
     crate_root = "src/lib.rs",
     edition = "2021",
@@ -94,17 +104,27 @@ rust_binary(
     ],
 )
 
-# connector/plugin/, the agent plugins (when it exists): the release tarball
-# holds the folder as it is (scripts:package).
+# connector/plugin/, the agent plugins: built into vrelay (`vrelay agents
+# install`), and the release tarball holds the folder as it is
+# (scripts:package), where it is hashed into the signed installer.
 filegroup(
     name = "plugin_files",
-    srcs = glob(
-        ["plugin/**"],
-        allow_empty = True,
-    ),
+    srcs = glob(["plugin/**"]),
 )
 
 exports_files(["src/version.rs"])
+
+# Stand-ins for `claude`, `gemini`, `opencode` and `launchctl` (the agents
+# tests link it under each name in a scratch folder; it acts as the name it is
+# run by). Nothing real is ever reached by those tests.
+rust_binary(
+    name = "fake_agent",
+    testonly = True,
+    srcs = ["testdata/fake_agent.rs"],
+    crate_root = "testdata/fake_agent.rs",
+    edition = "2021",
+    deps = ["@vitruvian_relay_crates//:serde_json"],
+)
 
 # A tiny stand-in MCP server for the bridge tests.
 sh_binary(
@@ -120,8 +140,11 @@ rust_test(
     size = "medium",
     crate = ":vitruvian_relay_connector",
     data = [
+        "release-please-config.json",
         "testdata/dc-0.3.4-tools.json",
+        ":fake_agent",
         ":fake_mcp",
+        ":plugin_files",
         "//apps/suites/vitruvian-relay/connector/dc:package.json",
         "//apps/suites/vitruvian-relay/connector/dc:pnpm-lock.yaml",
         "//apps/suites/vitruvian-relay/relay:deploy/chart/values.yaml",
@@ -161,6 +184,7 @@ rust_clippy(
     name = "vrelay_clippy",
     testonly = True,
     deps = [
+        ":fake_agent",
         ":vitruvian_relay_connector",
         ":vitruvian_relay_connector_test",
         ":vrelay",

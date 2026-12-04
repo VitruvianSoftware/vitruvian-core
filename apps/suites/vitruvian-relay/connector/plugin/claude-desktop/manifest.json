@@ -1,0 +1,71 @@
+{
+  "manifest_version": "0.3",
+  "name": "vitruvian-relay",
+  "display_name": "Vitruvian Relay",
+  "version": "0.1.0",
+  "description": "Check on and control the Vitruvian Relay connector (vrelay) on this Mac: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+  "long_description": "Lets Claude Desktop check on and control vrelay, the Vitruvian Relay connector installed on this Mac: status, pause and resume, reload rules, recent calls and updates. It runs the vrelay installed at ~/.local/share/vrelay/vrelay, so install that first (see the homepage). It cannot sign in or out and cannot edit the rules.",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core.git"
+  },
+  "homepage": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector",
+  "support": "https://github.com/VitruvianSoftware/vitruvian-core/issues",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/launch.sh",
+    "mcp_config": {
+      "command": "/bin/sh",
+      "args": [
+        "${__dirname}/server/launch.sh"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "status",
+      "description": "Sign-in, link to the relay, MCP URL and rules in use."
+    },
+    {
+      "name": "pause",
+      "description": "Stop remote access at once."
+    },
+    {
+      "name": "resume",
+      "description": "Turn remote access back on."
+    },
+    {
+      "name": "reload_rules",
+      "description": "Have the running vrelay read rules.toml again."
+    },
+    {
+      "name": "list_tools",
+      "description": "What the rules do with each desktop-commander tool."
+    },
+    {
+      "name": "recent_calls",
+      "description": "The newest remote calls, without their arguments."
+    },
+    {
+      "name": "check_for_update",
+      "description": "Whether a newer vrelay release exists."
+    }
+  ],
+  "tools_generated": false,
+  "keywords": [
+    "relay",
+    "mcp",
+    "remote",
+    "mac"
+  ],
+  "license": "MIT",
+  "compatibility": {
+    "platforms": [
+      "darwin"
+    ]
+  }
+}
