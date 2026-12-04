@@ -43,7 +43,9 @@
 //! - **A result is lost to a dropped link.** Most drops are resets that
 //!   recover in about a second. A dialog stays open, and a call waiting for
 //!   `start` keeps waiting, for `reconnect_grace` after a drop (the relay
-//!   holds the call that long too); a command already running keeps running.
+//!   holds the call that long too); a command already running keeps running,
+//!   and one cleared to run (allowed, or `start`ed) that had not started
+//!   when the drop was read waits, unstarted, like an Allow clicked after it.
 //!   A finished result is kept until the relay acknowledges it
 //!   (`result_ack`), and is sent again after every `welcome` until then, as
 //!   long as the call's deadline has not passed.
@@ -270,7 +272,8 @@ pub fn connect_url(relay: &str) -> std::result::Result<String, String> {
 }
 
 /// Asked at the last moment before a call is sent to the tool: is it still
-/// wanted? (Not cancelled, the link not dropped, the deadline not passed.)
+/// wanted, now? (Not cancelled, not waiting for a dropped link to come back
+/// and confirm it, the deadline not passed.)
 pub type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The tool side: `desktop-commander` through the bridge (fakes in tests).
@@ -428,6 +431,9 @@ pub(crate) struct Hooks {
     pub before_run: Option<Gate>,
     /// After a call's id is on disk, before its dialog opens.
     pub before_ask: Option<Gate>,
+    /// A call cleared to run (allowed, or needing no dialog), before its
+    /// `running` line is written.
+    pub cleared: Option<Gate>,
     /// While set, the calls-log writer waits before each line.
     pub hold_log: Option<Arc<AtomicBool>>,
     /// The link loop, about to send the pong for a ping numbered below the
@@ -663,7 +669,8 @@ enum Phase {
     /// In `desktop-commander` (or about to be). A cancel or a pause before
     /// it starts stops it; after, a cancel only drops the result and a pause
     /// lets it finish (P1 does not stop the command). `started` turns true
-    /// at the last check before the tool is sent the call.
+    /// at the last check before the tool is sent the call. Until then a
+    /// dropped link holds it back: see [`MayStart::Wait`].
     Running { cancelled: bool, started: bool },
     /// The result, kept to answer a repeat of the id, and, until the relay
     /// says it has it (`acked`), to send again after a reconnect.
@@ -671,6 +678,24 @@ enum Phase {
     /// Done, but its result was dropped to save memory. A repeat gets
     /// [`EVICTED`].
     Evicted,
+}
+
+/// What [`Shared::may_start`] says about a call cleared to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MayStart {
+    /// Start it.
+    Go,
+    /// Not yet: there is no link, or the link welcomed since the call's own
+    /// dropped has not confirmed it (`start`). The relay holds the call
+    /// across the drop and waits for its result, so it is not dropped here
+    /// either: it starts once confirmed, and ends if it is not (no link
+    /// within `reconnect_grace`, or no `start` within it after a `welcome`;
+    /// see [`Shared::link_lost`] and [`Shared::await_confirmation`]) or at
+    /// its deadline.
+    Wait,
+    /// Never: it has been finished here (cancelled, paused, past its
+    /// deadline), or is no longer waiting to start.
+    No,
 }
 
 impl Phase {
@@ -1570,6 +1595,11 @@ impl<T: Tools, A: Asker> Shared<T, A> {
     /// under the lock a cancel takes, and the rules are read under it too,
     /// so a pause applied after this says yes finds the call `started`.
     /// `last`: the check just before the tool is sent the call.
+    ///
+    /// A call whose link dropped before it started waits
+    /// ([`MayStart::Wait`]) until a new link confirms it. The link is read
+    /// under the calls lock, as an Allow reads it: a welcome marks the
+    /// carried-over calls before the link counts as up.
     fn may_start(
         &self,
         call_id: &str,
@@ -1577,20 +1607,27 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         args: &Value,
         deadline: Deadline,
         last: bool,
-    ) -> bool {
+    ) -> MayStart {
         let mut calls = self.calls.lock().unwrap();
         let paused = self.rules.lock().unwrap().paused;
-        let stop = match calls.live.get_mut(call_id).map(|e| &mut e.phase) {
-            Some(Phase::Running {
+        let Some(e) = calls.live.get_mut(call_id) else {
+            return MayStart::No;
+        };
+        let held = e.unconfirmed.is_some() || self.current.lock().unwrap().is_none();
+        let stop = match &mut e.phase {
+            Phase::Running {
                 cancelled: true, ..
-            }) => ("cancelled before running", CANCELLED_EARLY, false),
-            Some(Phase::Running { .. }) if paused => ("paused before running", PAUSED, true),
-            Some(Phase::Running { started, .. }) if !deadline.passed((self.clock)()) => {
-                *started |= last;
-                return true;
+            } => ("cancelled before running", CANCELLED_EARLY, false),
+            Phase::Running { .. } if paused => ("paused before running", PAUSED, true),
+            Phase::Running { .. } if deadline.passed((self.clock)()) => {
+                ("timed out", TIMED_OUT, false)
             }
-            Some(Phase::Running { .. }) => ("timed out", TIMED_OUT, false),
-            _ => return false,
+            Phase::Running { started: false, .. } if held => return MayStart::Wait,
+            Phase::Running { started, .. } => {
+                *started |= last;
+                return MayStart::Go;
+            }
+            _ => return MayStart::No,
         };
         let r = error_result(call_id, stop.1);
         calls.finish(call_id, r.clone(), self.timing.results_cap_bytes, stop.2);
@@ -1599,7 +1636,25 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         if stop.2 {
             self.deliver(r);
         }
-        false
+        MayStart::No
+    }
+
+    /// [`Shared::may_start`], waiting while it says [`MayStart::Wait`].
+    /// `true` once the call may start.
+    async fn until_may_start(
+        &self,
+        call_id: &str,
+        tool: &str,
+        args: &Value,
+        deadline: Deadline,
+    ) -> bool {
+        loop {
+            match self.may_start(call_id, tool, args, deadline, false) {
+                MayStart::Go => return true,
+                MayStart::No => return false,
+                MayStart::Wait => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
     }
 
     /// The rules just became paused: close every open dialog (those calls
@@ -1643,8 +1698,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         approval: &'static str,
     ) {
         let cap = self.timing.results_cap_bytes;
-        if !self.may_start(&call_id, &tool, &args, deadline, false) {
+        if !self.until_may_start(&call_id, &tool, &args, deadline).await {
             return;
+        }
+        #[cfg(test)]
+        if let Some(g) = self.hooks.cleared.clone() {
+            g.reached.notify_one();
+            g.go.notified().await;
         }
         // On disk before it starts, so a command cut off by a crash, a
         // SIGKILL or a power cut still has a line.
@@ -1681,15 +1741,26 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             self.deliver(r);
             return;
         }
-        // A cancel or the deadline may have come while the line was synced,
-        // or may yet come while desktop-commander restarts: the bridge asks
-        // again just before it sends the call.
-        let me = self.clone();
-        let (id, t, a) = (call_id.clone(), tool.clone(), args.clone());
-        let wanted: StillWanted = Arc::new(move || me.may_start(&id, &t, &a, deadline, true));
+        // A cancel, a drop or the deadline may have come while the line was
+        // synced, or may yet come while desktop-commander restarts: the
+        // bridge asks again just before it sends the call. Not sent because
+        // the link dropped, it waits to be confirmed and is tried again.
         let started = Instant::now();
-        let Some(output) = self.tools.call(&tool, args, deadline.at, wanted).await else {
-            return;
+        let output = loop {
+            let me = self.clone();
+            let (id, t, a) = (call_id.clone(), tool.clone(), args.clone());
+            let wanted: StillWanted =
+                Arc::new(move || me.may_start(&id, &t, &a, deadline, true) == MayStart::Go);
+            if let Some(output) = self
+                .tools
+                .call(&tool, args.clone(), deadline.at, wanted)
+                .await
+            {
+                break output;
+            }
+            if !self.until_may_start(&call_id, &tool, &args, deadline).await {
+                return;
+            }
         };
         let r = CallResult {
             call_id: call_id.clone(),
@@ -1773,40 +1844,33 @@ impl<T: Tools, A: Asker> Shared<T, A> {
     /// Closes every open dialog and marks those calls, and the ones still
     /// waiting for `start`, stopped, so a later Allow cannot run them.
     /// `Shutdown` also drops the result of a running call (it has nowhere to
-    /// go); after a dropped link a running call keeps its result.
+    /// go); after a dropped link a running call keeps its result, and one
+    /// cleared but held back by the drop ([`MayStart::Wait`]) never starts.
     fn stop_prompts(&self, why: Stop) {
         let mut calls = self.calls.lock().unwrap();
         for e in calls.live.values_mut() {
             match &mut e.phase {
                 Phase::Running { cancelled, .. } if why == Stop::Shutdown => *cancelled = true,
+                Phase::Running {
+                    cancelled,
+                    started: false,
+                } if why == Stop::LinkDropped => *cancelled = true,
                 phase => phase.stop(why),
             }
         }
     }
 
-    /// A link that carried calls has dropped. A call cleared to run that has
-    /// not started yet (it is between its dialog or `start` and the tool)
-    /// never will: the relay's wait for it is not worth a command that may
-    /// have nobody to report to. Everything else waits for the link to come
-    /// back: see [`Shared::link_lost`].
-    fn on_link_down(&self, conn: u64) {
-        let mut calls = self.calls.lock().unwrap();
-        for e in calls.live.values_mut().filter(|e| e.conn == conn) {
-            if let Phase::Running {
-                cancelled,
-                started: false,
-            } = &mut e.phase
-            {
-                *cancelled = true;
-            }
-        }
-    }
-
-    /// The link dropped: dialogs and calls waiting for `start` stay for
-    /// `reconnect_grace`. If no link has been welcomed by then they end
-    /// (the relay has given up on them too).
-    fn link_lost(self: &Arc<Self>, conn: u64) {
-        self.on_link_down(conn);
+    /// The link dropped: dialogs, calls waiting for `start`, and calls
+    /// cleared to run that had not started (they wait, [`MayStart::Wait`])
+    /// stay for `reconnect_grace`. If no link has been welcomed by then they
+    /// end (the relay has given up on them too). A new link must confirm
+    /// each of them: see [`Shared::await_confirmation`].
+    ///
+    /// A cleared call is held, not dropped: the relay holds it across the
+    /// drop and waits for its result until the deadline, so dropping it left
+    /// the AI app waiting for nothing, and the person's Allow lost, when the
+    /// drop was read a moment after the Allow.
+    fn link_lost(self: &Arc<Self>) {
         let epoch = self.link_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         let me = self.clone();
         tokio::spawn(async move {
@@ -2771,7 +2835,7 @@ async fn session<T: Tools, A: Asker>(
     // newer link had replaced; and nothing once vrelay is stopping (the run
     // loop closes everything then).
     if was_current && !shut {
-        shared.link_lost(conn);
+        shared.link_lost();
     }
     log(&format!("link down: {why}"));
     let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;

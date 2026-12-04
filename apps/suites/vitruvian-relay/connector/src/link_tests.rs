@@ -2315,27 +2315,48 @@ async fn a_log_timeout_leaves_a_refused_line_after_the_running_one() {
     assert_eq!(tools.count(), 0);
 }
 
+/// The relay closes a connection whose cancel it could not queue; a call
+/// that was cleared to run but has not started must then not start unless
+/// the relay, once the link is back, confirms it still holds it (`start`).
+/// With no link back within `reconnect_grace` it never starts; confirmed, it
+/// runs once (before, it was dropped, and the relay waited on it until its
+/// deadline).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_drop_before_a_cleared_call_starts_stops_it() {
-    // The relay closes a connection whose cancel it could not queue; a call
-    // that was cleared to run but has not started must then not start.
-    let mut relay = FakeRelay::start().await;
-    let dir = registered("l-drop-before-run");
-    let mut p = parts();
-    let g = gate();
-    p.hooks.before_run = Some(g.clone());
-    let tools = p.tools.clone();
-    let _run = start(&dir, &relay.url(), p);
-    let (c, _) = relay.welcome().await;
-    c.call("c1", "read_file", json!({"path": "/a"}));
-    tokio::time::timeout(WAIT, g.reached.notified())
-        .await
-        .unwrap();
-    drop(c);
-    let _next = relay.next_conn().await; // the drop has been seen
-    g.go.notify_one();
-    until_logged(&dir, "cancelled before running").await;
-    assert_eq!(tools.count(), 0);
+async fn a_drop_before_a_cleared_call_starts_holds_it_for_confirmation() {
+    for comes_back in [false, true] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(if comes_back {
+            "l-drop-before-run-back"
+        } else {
+            "l-drop-before-run"
+        });
+        let mut p = parts();
+        p.timing.reconnect_grace = Duration::from_millis(600);
+        let g = gate();
+        p.hooks.before_run = Some(g.clone());
+        let tools = p.tools.clone();
+        let _run = start(&dir, &relay.url(), p);
+        let (c, _) = relay.welcome().await;
+        c.call("c1", "read_file", json!({"path": "/a"}));
+        tokio::time::timeout(WAIT, g.reached.notified())
+            .await
+            .unwrap();
+        drop(c);
+        let mut next = relay.next_conn().await; // the drop has been seen
+        g.go.notify_one();
+        if comes_back {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(tools.count(), 0, "it ran with no link");
+            next.welcome().await;
+            next.start("c1");
+            let r = next.result().await;
+            assert_eq!(r.call_id, "c1");
+            assert!(!r.is_error, "{}", text(&r));
+        } else {
+            until_logged(&dir, "cancelled before running").await;
+        }
+        assert_eq!(tools.count(), usize::from(comes_back));
+    }
 }
 
 // --------------------------------------------------------- final fix wave
@@ -2445,7 +2466,8 @@ async fn a_cancel_during_a_restart_stops_the_call() {
         } else {
             "l-restart-cancel"
         });
-        let p = parts();
+        let mut p = parts();
+        p.timing.reconnect_grace = Duration::from_millis(400);
         let g = gate();
         *p.tools.restart.lock().unwrap() = Some(g.clone());
         let tools = p.tools.clone();
@@ -3522,13 +3544,17 @@ async fn allow_while_the_link_is_down_waits_for_confirmation() {
     c.call("c1", "start_process", json!({"command": "one"}));
     until("the dialog", || asker.opened.load(Ordering::SeqCst) == 1).await;
     // The link goes down and the person clicks Allow: the connector dials
-    // again, but the relay does not welcome it yet.
+    // again, but the relay does not welcome it yet. Allow is clicked only
+    // once vrelay has seen the drop (it has dialled again): an Allow that
+    // lands before the drop is read is a different case, covered by
+    // `an_allow_as_the_link_drops_waits_for_confirmation`.
     drop(c);
+    let mut c = relay.next_conn().await;
     asker.set(Waited::Allow);
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(tools.count(), 0, "it ran with no link");
     // Welcomed, and the relay says it holds the call: now it runs, once.
-    let (mut c, _) = relay.welcome().await;
+    c.welcome().await;
     c.start("c1");
     let r = c.result().await;
     assert_eq!(r.call_id, "c1");
@@ -3546,11 +3572,66 @@ async fn allow_while_the_link_is_down_waits_for_confirmation() {
     })
     .await;
     drop(c);
+    let mut c = relay.next_conn().await;
     asker.set(Waited::Allow);
-    let (_c, _) = relay.welcome().await;
+    c.welcome().await;
     until_logged(&dir, "cancelled at prompt").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(tools.count(), 1, "an unconfirmed call ran");
+}
+
+/// The person clicks Allow just as the link drops, before vrelay has read
+/// the drop: the call is already cleared to run when the drop arrives. The
+/// relay holds the call across the drop and waits for its result until the
+/// deadline, so it must not be dropped here: like an Allow clicked after
+/// the drop, it waits for the relay to confirm it after the reconnect, then
+/// runs once. A call the relay does not confirm never runs. (The race behind
+/// the CI flake of `allow_while_the_link_is_down_waits_for_confirmation`,
+/// held open here with a gate.)
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allow_as_the_link_drops_waits_for_confirmation() {
+    for confirmed in [true, false] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(if confirmed {
+            "l-allow-at-drop"
+        } else {
+            "l-allow-at-drop-unconfirmed"
+        });
+        let mut p = parts();
+        p.asker = FakeAsker::answering(None);
+        p.timing.reconnect_grace = Duration::from_millis(1500);
+        let g = gate();
+        p.hooks.cleared = Some(g.clone());
+        let tools = p.tools.clone();
+        let asker = p.asker.clone();
+        let _run = start(&dir, &relay.url(), p);
+        let (c, _) = relay.welcome().await;
+        c.call("c1", "start_process", json!({"command": "one"}));
+        until("the dialog", || asker.opened.load(Ordering::SeqCst) == 1).await;
+        // Allow, with the link still up as far as vrelay knows: cleared.
+        asker.set(Waited::Allow);
+        tokio::time::timeout(WAIT, g.reached.notified())
+            .await
+            .expect("the call was cleared to run");
+        // The drop is read before the command starts.
+        drop(c);
+        let mut c = relay.next_conn().await; // the drop has been seen
+        g.go.notify_one();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(tools.count(), 0, "it ran with no link");
+        c.welcome().await;
+        if confirmed {
+            c.start("c1");
+            let r = c.result().await;
+            assert_eq!(r.call_id, "c1");
+            assert!(!r.is_error, "{}", text(&r));
+            assert_eq!(tools.count(), 1);
+        } else {
+            until_logged(&dir, "cancelled before running").await;
+            c.quiet_for(Duration::from_millis(300)).await;
+            assert_eq!(tools.count(), 0, "an unconfirmed call ran");
+        }
+    }
 }
 
 /// Relay P2: `keep_awake` in the rules holds the Mac awake, `status.json` says
