@@ -1,0 +1,508 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! Black-box tests for //tools/ci:queue_requeue, which puts a PR back in the
+//! merge queue when the queue dropped it only because GitHub never started one
+//! of its jobs. Runs the REAL binary with a fake `gh` (hermetic: no network,
+//! no token). The job shapes are the ones #5811's three drops on 2026-12-04
+//! actually had.
+
+use ci_testkit::{assert_has, assert_lacks, bin, read, write, write_exe, Output, Run, TempDir};
+
+const SHA: &str = "45da753de3d8e3f2917156ce9fe76ab2c1b20f95";
+const TRIAL: &str = "0c584cdc28650c6e1c9161fc9fb28ce331268dbc";
+const NOT_ACQUIRED: &str =
+    "The job was not acquired by Runner of type hosted even after multiple attempts";
+
+/// Answers from fixture files in $FX (already in the shape `--jq` would give)
+/// and logs each call's `$*` to $FAKE_GH_LOG. `runs` may be a sequence:
+/// runs.1, runs.2, ... are answered in turn, the last one repeating.
+/// A `<name>.rc` fixture makes that call fail.
+const FAKE_GH: &str = r#"#!/usr/bin/env bash
+echo "$*" >> "${FAKE_GH_LOG}"
+answer() {
+  if [ -f "${FX}/$1.rc" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
+  [ -f "${FX}/$1" ] && cat "${FX}/$1"
+  exit 0
+}
+case "$1" in
+  pr)
+    case "$2" in
+      merge) answer merge ;;
+      comment) printf '%s' "$7" > "${FX}/posted"; answer comment ;;
+    esac
+    ;;
+  api)
+    if [ "$2" = graphql ]; then answer pr; fi
+    path="$2"; [ "$2" = --paginate ] && path="$3"
+    case "$path" in
+      *actions/runs\?head_sha=*)
+        if [ -f "${FX}/runs.1" ]; then
+          n=$(( $(cat "${FX}/runs.n" 2>/dev/null || echo 0) + 1 ))
+          echo "$n" > "${FX}/runs.n"
+          while [ ! -f "${FX}/runs.$n" ]; do n=$((n - 1)); done
+          answer "runs.$n"
+        fi
+        answer runs ;;
+      */actions/runs/*/jobs*) id="${path#*/actions/runs/}"; answer "jobs.${id%%/*}" ;;
+      */check-runs/*/annotations) id="${path#*/check-runs/}"; answer "ann.${id%%/*}" ;;
+      */issues/*/comments*) answer comments ;;
+    esac
+    echo "unexpected fake gh api path: $path" >&2; exit 99
+    ;;
+esac
+echo "unexpected fake gh invocation: $*" >&2; exit 99
+"#;
+
+struct Rq {
+    dir: TempDir,
+    branch: String,
+}
+
+struct Ran {
+    o: Output,
+    log: String,
+    posted: String,
+}
+
+impl Ran {
+    fn show(&self) -> String {
+        format!(
+            "exit {}\n--- stdout\n{}--- stderr\n{}--- gh log\n{}",
+            self.o.code, self.o.stdout, self.o.stderr, self.log
+        )
+    }
+    fn requeued(&self) -> bool {
+        self.log
+            .lines()
+            .any(|l| l == "pr merge 5811 -R owner/repo --squash --auto")
+    }
+    fn commented(&self) -> bool {
+        self.log
+            .lines()
+            .any(|l| l.starts_with("pr comment 5811 -R owner/repo --body"))
+    }
+    fn yes(&self, cond: bool, what: &str) {
+        assert!(cond, "{what}\n{}", self.show());
+    }
+    fn left_alone(&self, why: &str) {
+        self.yes(self.o.code == 0, "always exits 0");
+        self.yes(!self.requeued(), "must not re-queue");
+        self.yes(!self.commented(), "must not comment");
+        assert_has(&self.o.stdout, why, "the reason it was left alone");
+    }
+}
+
+impl Rq {
+    /// #5811's third drop: Presubmit failed because GitHub never started the
+    /// courier engine Mac job; the gate failed for it; CI passed.
+    fn presubmit_drop() -> Rq {
+        let dir = TempDir::new();
+        write_exe(dir.join("bin/gh"), FAKE_GH);
+        let r = Rq {
+            dir,
+            branch: format!("gh-readonly-queue/main/pr-5811-{SHA}"),
+        };
+        r.fx(
+            "runs",
+            "100\tcompleted\tfailure\tPresubmit\n101\tcompleted\tsuccess\tCI\n",
+        )
+        .fx(
+            "jobs.100",
+            "7\tcancelled\t\tvitruvian-courier-engine-macos\n\
+                 8\tfailure\tGitHub Actions 1000499555\tgate/all-required-passed\n\
+                 9\tsuccess\tGitHub Actions 1000499000\tvitruvian-sdk\n\
+                 6\tskipped\t\tvitruvian-tabs-web\n",
+        )
+        .fx("ann.7", NOT_ACQUIRED)
+        .fx("pr", &format!("OPEN\t{SHA}\tfalse\tfalse\tfalse\tci\n"))
+        .fx("comments", "");
+        r
+    }
+
+    fn fx(&self, name: &str, contents: &str) -> &Rq {
+        write(self.dir.join("fx").join(name), contents);
+        self
+    }
+
+    fn rm(&self, name: &str) -> &Rq {
+        let _ = std::fs::remove_file(self.dir.join("fx").join(name));
+        self
+    }
+
+    fn go(&self) -> Ran {
+        self.go_with(&[])
+    }
+
+    fn go_with(&self, extra: &[(&str, &str)]) -> Ran {
+        let log = self.dir.join("gh.log");
+        write(&log, "");
+        let mut run = Run::new(&bin("BIN"))
+            .path_first(&self.dir.join("bin"))
+            .env("FX", self.dir.join("fx"))
+            .env("FAKE_GH_LOG", &log)
+            .env("REPO", "owner/repo")
+            .env("HEAD_BRANCH", &self.branch)
+            .env("HEAD_SHA", TRIAL)
+            .env("POLL_SECONDS", "0");
+        for (k, v) in extra {
+            run = run.env(k, v);
+        }
+        let o = run.go();
+        let posted_path = self.dir.join("fx/posted");
+        let posted = if posted_path.exists() {
+            read(&posted_path)
+        } else {
+            String::new()
+        };
+        Ran {
+            o,
+            log: read(&log),
+            posted,
+        }
+    }
+}
+
+#[test]
+fn requeues_a_pr_github_never_started_a_job_for() {
+    let r = Rq::presubmit_drop().go();
+    r.yes(r.o.code == 0, "exits 0");
+    r.yes(
+        r.requeued(),
+        "puts the PR back with gh pr merge --squash --auto",
+    );
+    r.yes(r.commented(), "says so on the PR");
+    assert_has(
+        &r.posted,
+        "Presubmit / vitruvian-courier-engine-macos",
+        "names the job",
+    );
+    assert_has(&r.posted, "re-queue 1 of 2", "counts the attempt");
+    assert_has(
+        &r.posted,
+        &format!("<!-- queue-requeue:{SHA} -->"),
+        "carries the counter marker",
+    );
+    assert_has(
+        &r.log,
+        &format!("head_sha={TRIAL}&event=merge_group"),
+        "looks up every run on the trial commit",
+    );
+    // Only failed runs are opened; CI passed.
+    assert_lacks(&r.log, "runs/101/jobs", "a passing run is not opened");
+    // Only the unstarted job's annotations are read.
+    assert_lacks(
+        &r.log,
+        "check-runs/8/",
+        "the gate's annotations are not needed",
+    );
+}
+
+/// #5811's first drop: CI's macos-build never started, build-macos failed for
+/// it, and the queue cancelled Presubmit (jobs with and without a runner).
+#[test]
+fn requeues_when_the_queue_cancelled_the_sibling_run() {
+    let r = Rq::presubmit_drop();
+    r.fx("runs", "100\tcompleted\tfailure\tCI\n101\tcompleted\tcancelled\tPresubmit\n")
+        .fx(
+            "jobs.100",
+            "7\tcancelled\t\tmacos-build\n8\tfailure\tGitHub Actions 1\tbuild-macos\n",
+        )
+        .fx(
+            "jobs.101",
+            "20\tcancelled\tvitruvian-queue-abc\tvitruvian-sdk\n21\tcancelled\t\tgate/all-required-passed\n",
+        );
+    let ran = r.go();
+    ran.yes(
+        ran.requeued(),
+        "a queue-cancelled sibling is not a real failure",
+    );
+    ran.yes(
+        ran.log.contains("check-runs/21/annotations"),
+        "a runner-less cancel is checked",
+    );
+}
+
+#[test]
+fn a_real_test_failure_keeps_it_out() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "jobs.100",
+        "7\tcancelled\t\tvitruvian-courier-engine-macos\n\
+         8\tfailure\tGitHub Actions 1\tgate/all-required-passed\n\
+         9\tfailure\tGitHub Actions 2\tvitruvian-sdk\n",
+    );
+    r.go().left_alone("vitruvian-sdk ended failure");
+}
+
+#[test]
+fn a_real_failure_in_another_workflow_keeps_it_out() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "runs",
+        "100\tcompleted\tfailure\tPresubmit\n101\tcompleted\tfailure\tCI\n",
+    )
+    .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tlicense-check\n");
+    r.go().left_alone("CI / license-check ended failure");
+}
+
+#[test]
+fn a_timed_out_job_keeps_it_out() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "jobs.100",
+        "7\tcancelled\t\tx-macos\n9\ttimed_out\tGitHub Actions 2\tvitruvian-sdk\n",
+    );
+    r.go().left_alone("ended timed_out");
+}
+
+#[test]
+fn a_cancel_without_githubs_note_is_not_a_runner_drop() {
+    let r = Rq::presubmit_drop();
+    r.fx("ann.7", "The operation was canceled.");
+    r.go().left_alone("not a runner drop");
+}
+
+#[test]
+fn stops_at_the_limit_for_the_same_head() {
+    let r = Rq::presubmit_drop();
+    r.fx("comments", "111\n222\n");
+    r.go().left_alone("re-queued 2 time(s)");
+    // A higher limit lets a third through.
+    let ran = r.go_with(&[("MAX_REQUEUES", "3")]);
+    ran.yes(ran.requeued(), "MAX_REQUEUES raises the cap");
+    assert_has(
+        &ran.posted,
+        "re-queue 3 of 3",
+        "counts from the earlier comments",
+    );
+    assert_has(
+        &ran.log,
+        &format!("<!-- queue-requeue:{SHA} -->"),
+        "counts only comments for this head",
+    );
+}
+
+#[test]
+fn leaves_a_pr_with_new_commits_alone() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "pr",
+        "OPEN\t1111111111111111111111111111111111111111\tfalse\tfalse\tfalse\t\n",
+    );
+    r.go().left_alone("has new commits");
+}
+
+#[test]
+fn leaves_held_draft_closed_and_queued_prs_alone() {
+    for (row, why) in [
+        (
+            format!("OPEN\t{SHA}\tfalse\tfalse\tfalse\tci,do-not-automerge\n"),
+            "is held (do-not-automerge)",
+        ),
+        (
+            format!("OPEN\t{SHA}\tfalse\tfalse\tfalse\tdev-deploy-red\n"),
+            "is held (dev-deploy-red)",
+        ),
+        (format!("OPEN\t{SHA}\ttrue\tfalse\tfalse\t\n"), "is a draft"),
+        (
+            format!("CLOSED\t{SHA}\tfalse\tfalse\tfalse\t\n"),
+            "is closed",
+        ),
+        (
+            format!("MERGED\t{SHA}\tfalse\tfalse\tfalse\t\n"),
+            "is merged",
+        ),
+        (
+            format!("OPEN\t{SHA}\tfalse\ttrue\tfalse\t\n"),
+            "already in the merge queue",
+        ),
+        (
+            format!("OPEN\t{SHA}\tfalse\tfalse\ttrue\t\n"),
+            "auto-merge armed",
+        ),
+    ] {
+        let r = Rq::presubmit_drop();
+        r.fx("pr", &row);
+        r.go().left_alone(why);
+    }
+}
+
+#[test]
+fn waits_for_sibling_runs_to_finish() {
+    let r = Rq::presubmit_drop();
+    r.rm("runs")
+        .fx(
+            "runs.1",
+            "100\tcompleted\tfailure\tPresubmit\n101\tin_progress\t\tCI\n",
+        )
+        .fx(
+            "runs.2",
+            "100\tcompleted\tfailure\tPresubmit\n101\tcompleted\tfailure\tCI\n",
+        )
+        .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tlicense-check\n");
+    let ran = r.go();
+    ran.left_alone("CI / license-check ended failure");
+    assert_eq!(
+        ran.log.matches("head_sha=").count(),
+        2,
+        "polled until CI finished\n{}",
+        ran.show()
+    );
+}
+
+#[test]
+fn gives_up_waiting_with_a_warning() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "runs",
+        "100\tcompleted\tfailure\tPresubmit\n101\tqueued\t\tCI\n",
+    );
+    let ran = r.go_with(&[("WAIT_SECONDS", "0")]);
+    ran.left_alone("still running after 0s");
+    assert_has(
+        &ran.o.stdout,
+        "::warning title=PR not put back in the merge queue::",
+        "warns",
+    );
+}
+
+#[test]
+fn a_failed_requeue_warns_and_posts_nothing() {
+    let r = Rq::presubmit_drop();
+    r.fx("merge.rc", "");
+    let ran = r.go();
+    ran.yes(ran.o.code == 0, "exits 0");
+    ran.yes(!ran.commented(), "no comment when the re-queue failed");
+    assert_has(
+        &ran.o.stdout,
+        "could not put it back in the queue",
+        "says why",
+    );
+}
+
+#[test]
+fn api_errors_warn_and_change_nothing() {
+    for broken in ["runs", "jobs.100", "ann.7", "pr", "comments"] {
+        let r = Rq::presubmit_drop();
+        r.fx(&format!("{broken}.rc"), "");
+        let ran = r.go();
+        ran.yes(ran.o.code == 0, &format!("{broken}: exits 0"));
+        ran.yes(
+            !ran.requeued(),
+            &format!("{broken}: no re-queue on an API error"),
+        );
+        assert_has(
+            &ran.o.stdout,
+            "::warning title=PR not put back in the merge queue::",
+            broken,
+        );
+    }
+}
+
+#[test]
+fn ignores_branches_that_are_not_queue_branches() {
+    let mut r = Rq::presubmit_drop();
+    r.branch = "main".into();
+    let ran = r.go();
+    ran.yes(ran.o.code == 0, "exits 0");
+    ran.yes(ran.log.is_empty(), "makes no gh call");
+}
+
+#[test]
+fn requires_its_environment() {
+    let r = Rq::presubmit_drop();
+    let o = Run::new(&bin("BIN"))
+        .path_first(&r.dir.join("bin"))
+        .env_remove("REPO")
+        .env_remove("HEAD_BRANCH")
+        .env_remove("HEAD_SHA")
+        .go();
+    assert_eq!(o.code, 1, "{}", o.all());
+    assert_has(&o.stderr, "must be set", "names what is missing");
+}
+
+// --- the workflow -------------------------------------------------------------
+
+fn workflows_dir() -> std::path::PathBuf {
+    let root = std::env::var("TEST_SRCDIR").expect("TEST_SRCDIR (run under bazel test)");
+    let ws = std::env::var("TEST_WORKSPACE").unwrap_or_else(|_| "_main".into());
+    std::path::Path::new(&root)
+        .join(ws)
+        .join(".github/workflows")
+}
+
+/// The workflow watches every workflow the merge queue runs: a new one that is
+/// left out would be dropped for a runner GitHub never gave it, and stay out.
+#[test]
+fn the_workflow_watches_every_merge_queue_workflow() {
+    let dir = workflows_dir();
+    let own = std::fs::read_to_string(dir.join("queue-requeue.yaml"))
+        .expect("queue-requeue.yaml (needs data = [\"//:workflow_files\"])");
+    let line = own
+        .lines()
+        .find(|l| l.trim_start().starts_with("workflows:"))
+        .expect("a workflows: list");
+    let watched: Vec<String> = line
+        .split_once('[')
+        .and_then(|(_, r)| r.split_once(']'))
+        .map(|(l, _)| l)
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut missing = Vec::new();
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        let n = p.file_name().unwrap().to_string_lossy().to_string();
+        if !(n.ends_with(".yaml") || n.ends_with(".yml")) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap();
+        if !text
+            .lines()
+            .any(|l| l == "  merge_group:" || l.starts_with("  merge_group: "))
+        {
+            continue;
+        }
+        let name = text
+            .lines()
+            .find_map(|l| l.strip_prefix("name: "))
+            .map(|s| s.trim().trim_matches('"').to_string())
+            .unwrap_or_else(|| panic!("{n}: no top-level name"));
+        if !watched.contains(&name) {
+            missing.push(format!("{name} ({n})"));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "queue-requeue.yaml does not watch these merge-queue workflows: {missing:?}"
+    );
+    for want in [
+        "github.event.workflow_run.event == 'merge_group'",
+        "github.event.workflow_run.conclusion == 'failure'",
+        "HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}",
+        "HEAD_SHA: ${{ github.event.workflow_run.head_sha }}",
+        "tool: queue_requeue",
+    ] {
+        assert_has(&own, want, "queue-requeue.yaml wiring");
+    }
+}

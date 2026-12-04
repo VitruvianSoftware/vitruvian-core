@@ -57,6 +57,21 @@ out and builds code from the pushed branch, so its token stays narrowed to
 into the merge queue (which never exercises a ruleset bypass — protected-path
 PRs still wait for James's approval).
 
+### `queue-requeue.yaml` — re-queue PRs dropped for a runner GitHub never gave
+
+**What it does:** after a merge-queue run fails, puts the PR back in the queue
+when the only reason was a job GitHub never started (`cancelled`, no runner,
+annotated "The job was not acquired by Runner of type hosted even after
+multiple attempts"). It waits for every queue run on the trial commit to
+finish, and leaves the PR out if any job failed for another reason, the PR
+moved, is held or a draft, or was already re-queued twice for that head. Each
+re-queue comments on the PR. Logic: `//tools/ci:queue_requeue`.
+
+**Why:** five such drops in two days (#5751, #5827, #5811 three times), all Mac
+jobs, each re-queued by hand. Re-queuing skips no check; the queue tests the PR
+again. `workflows:` must list every workflow with a `merge_group` trigger, and
+`//tools/ci:queue_requeue_test` fails when one is missing.
+
 ### `image-update-pr-automerge.yaml` — auto-merge image digest bump PRs
 
 **What it does:** on every bot-authored PR from an `image-updates/*` branch
