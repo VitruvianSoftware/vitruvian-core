@@ -78,6 +78,8 @@ jobs:
               --path packages/mcp-auth/src \
               --shared-path apps/suites/vitruvian-relay/Cargo.toml \
               --shared-path apps/suites/vitruvian-relay/Cargo.lock \
+              --shared-path apps/suites/vitruvian-relay/connector/Cargo.toml \
+              --shared-path apps/suites/vitruvian-relay/connector/scripts/Cargo.toml \
               --shared-path .github/workflows/vitruvian-relay-image.yaml \
               2>"$err_file")" || rc=$?
             if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
