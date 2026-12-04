@@ -199,7 +199,7 @@ fn main() {
         return;
     }
 
-    let mut listen = format!("127.0.0.1:{}", DEFAULT_PORT);
+    let mut listen = vitruvian_remote_macagent::server::default_listen();
     let mut tailscale = true;
     let mut interval = Duration::from_secs(2);
     let mut config_dir = String::new();

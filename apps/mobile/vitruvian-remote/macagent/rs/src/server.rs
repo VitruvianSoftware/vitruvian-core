@@ -60,6 +60,12 @@ use crate::tv::{handle_tv_get, handle_tv_post, TVController};
 
 pub const VERSION: &str = "0.1.57"; // x-release-please-version
 pub const DEFAULT_PORT: &str = "7411";
+
+/// Where the agent listens unless `--listen` says otherwise. The permission
+/// hook posts here, so the two must never drift apart.
+pub fn default_listen() -> String {
+    format!("127.0.0.1:{DEFAULT_PORT}")
+}
 pub const SCREEN_CACHE_TTL: Duration = Duration::from_secs(2);
 
 pub type ScreenCaptureFn = Arc<dyn Fn(i32, ScreenRegion) -> Result<Vec<u8>, String> + Send + Sync>;
