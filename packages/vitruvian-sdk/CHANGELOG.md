@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.9.3...vitruvian-sdk-v1.9.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-sdk:** drain autorelease pool on every Tool loop turn ([#5856](https://github.com/VitruvianSoftware/vitruvian-core/issues/5856)) ([7c9557e](https://github.com/VitruvianSoftware/vitruvian-core/commit/7c9557e2a377df62e37fd44e089575d3b9b59932))
+
 ## [1.9.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.9.2...vitruvian-sdk-v1.9.3) (2026-11-17)
 
 
