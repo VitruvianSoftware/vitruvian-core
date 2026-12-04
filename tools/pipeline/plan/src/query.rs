@@ -545,6 +545,11 @@ pub enum Widening {
     /// listed), so plan everything changed since the map. The string says
     /// what, for the log.
     Full(String),
+    /// A changed .bzl rewrote the rules of a root config file without the
+    /// file itself changing (the root BUILD, or a non-inert tools/ package,
+    /// loads it). That is a root config change in between, so, as for one,
+    /// the older map is not used. The string says what, for the log.
+    RootRewritten(String),
 }
 
 /// Files, by name, whose change can rewrite rules anywhere without a BUILD
@@ -603,10 +608,12 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
     let mut build: BTreeSet<String> = BTreeSet::new();
     let mut bzl: Vec<String> = Vec::new();
     let mut locks: Vec<String> = Vec::new();
+    let mut graph_wide: Option<String> = None;
     for f in between {
         let name = base_name(f);
         if GRAPH_WIDE_FILES.contains(&name) {
-            return Widening::Full(format!("{f} changed since then"));
+            graph_wide.get_or_insert_with(|| format!("{f} changed since then"));
+            continue;
         }
         if is_lock_name(name) {
             locks.push(f.clone());
@@ -626,8 +633,30 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
             "{f} changed since then and who uses it was not read"
         ));
     }
-    for tree in trees {
-        let g = LoadGraph::new(tree);
+    let graphs: Vec<LoadGraph> = trees.iter().map(|t| LoadGraph::new(t)).collect();
+    // A root config file (the root BUILD, a non-inert tools/ package) that
+    // loads a changed .bzl had its rules rewritten: a root config change, so
+    // the older map is not used. This comes before every Full, which plans
+    // only the files that changed and so never the rewritten one. (Lockfile
+    // users that did not change are exempt from the global gate; a loader of
+    // a changed macro is not.)
+    // Each .bzl on its own, so the message names the one, and every loader,
+    // even of a .bzl MODULE.bazel reads (loaders() refuses those).
+    for g in &graphs {
+        for b in &bzl {
+            let users = g.all_loaders(std::slice::from_ref(b));
+            if let Some(f) = users
+                .iter()
+                .find(|f| check_global_impact(&[f.to_string()]).0)
+            {
+                return Widening::RootRewritten(format!("{f} loads {b}, which changed since then"));
+            }
+        }
+    }
+    if let Some(why) = graph_wide {
+        return Widening::Full(why);
+    }
+    for (tree, g) in trees.iter().zip(&graphs) {
         if let Some(why) = module_unreadable(&g.module, &g.module_name) {
             return Widening::Full(why);
         }
@@ -648,7 +677,23 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
         }
         for lock in &locks {
             match g.lock_users(tree, lock) {
-                Ok(b) => build.extend(b),
+                Ok(b) => {
+                    // An unchanged lockfile user skips the global gate, since
+                    // its package is planned through the map. Before, a root
+                    // config one (root BUILD, non-inert tools/) swept
+                    // everything; one that declares a toolchain keeps that
+                    // protection, as toolchain resolution is in no map. A
+                    // toolchain elsewhere was never covered, on any plan, a
+                    // fresh map's included: that gap is not this rule's.
+                    if let Some(f) = b.iter().find(|f| {
+                        check_global_impact(&[f.to_string()]).0 && declares_toolchain(g, tree, f)
+                    }) {
+                        return Widening::RootRewritten(format!(
+                            "{f} declares a toolchain and uses {lock}, which changed since then"
+                        ));
+                    }
+                    build.extend(b)
+                }
                 Err(why) => return Widening::Full(format!("{lock} changed since then and {why}")),
             }
         }
@@ -664,6 +709,29 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
     } else {
         Widening::BuildFiles(build.into_iter().collect())
     }
+}
+
+/// Whether `file` declares a toolchain: its content, or that of a
+/// main-repository .bzl it loads (directly or through other .bzl files), has
+/// a call whose name ends in `toolchain(` (`toolchain(`, `go_toolchain(`,
+/// ...), so a toolchain a macro declares counts too. Matched as text, so a
+/// mention in a comment counts as well: a wrong match refuses the map, which
+/// runs more, never less. A macro from another repository is not read.
+fn declares_toolchain(g: &LoadGraph, tree: &[(String, String)], file: &str) -> bool {
+    let mut reach: BTreeSet<&str> = BTreeSet::from([file]);
+    loop {
+        let before = reach.len();
+        for (loaded, by) in &g.loaded_by {
+            if by.iter().any(|b| reach.contains(b.as_str())) {
+                reach.insert(loaded.as_str());
+            }
+        }
+        if reach.len() == before {
+            break;
+        }
+    }
+    tree.iter()
+        .any(|(p, c)| reach.contains(p.as_str()) && c.contains("toolchain("))
 }
 
 /// The log's account of a widening, after "note: dependency map is from N
@@ -685,6 +753,9 @@ pub fn widening_note(w: &Widening) -> String {
         }
         Widening::Full(why) => {
             format!("{why}, so everything changed since that commit counts as changed")
+        }
+        Widening::RootRewritten(why) => {
+            format!("{why}: a root config change, so the map is not used")
         }
     }
 }
@@ -810,11 +881,26 @@ impl LoadGraph {
     /// The BUILD files that load any of `bzl`, directly or through other .bzl
     /// files; Err names a file MODULE.bazel reads that loads one of them.
     fn loaders(&self, bzl: &[String]) -> Result<BTreeSet<String>, String> {
+        self.loaders_where(bzl, true)
+    }
+
+    /// Every BUILD file that loads one of `bzl`, directly or through other
+    /// .bzl files, even where MODULE.bazel reads one of them: for asking
+    /// whether a root config file loads it, which is so either way.
+    fn all_loaders(&self, bzl: &[String]) -> BTreeSet<String> {
+        self.loaders_where(bzl, false).unwrap_or_default()
+    }
+
+    fn loaders_where(
+        &self,
+        bzl: &[String],
+        refuse_module_reads: bool,
+    ) -> Result<BTreeSet<String>, String> {
         let mut out = BTreeSet::new();
         let mut seen: BTreeSet<String> = bzl.iter().cloned().collect();
         let mut todo: Vec<String> = bzl.to_vec();
         while let Some(f) = todo.pop() {
-            if self.module_reads.contains(&f) {
+            if refuse_module_reads && self.module_reads.contains(&f) {
                 return Err(f);
             }
             for by in self.loaded_by.get(&f).into_iter().flatten() {

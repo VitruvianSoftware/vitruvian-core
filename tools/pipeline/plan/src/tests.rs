@@ -848,6 +848,145 @@ fn tree(files: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 #[test]
+fn a_changed_macro_a_root_config_file_loads_keeps_the_older_map_out() {
+    // QA on the #5743 fix: lockfile users that did not change skip the
+    // global gate, but a root BUILD (or non-inert tools/ package) that loads
+    // a changed macro had its rules rewritten. That is a root config change.
+    let t = tree(&[
+        (
+            "MODULE.bazel",
+            "module(name = \"vitruvian_core\")\next = use_extension(\"//apps/ext:ext.bzl\", \"ext\")\n",
+        ),
+        ("apps/ext/ext.bzl", ""),
+        ("BUILD", "load(\"//apps/m:defs.bzl\", \"m\")\n"),
+        ("apps/m/defs.bzl", ""),
+        ("tools/gen/BUILD", "load(\"//apps/g:gen.bzl\", \"g\")\n"),
+        ("apps/g/gen.bzl", ""),
+        ("tools/doctor/BUILD", "load(\"//apps/d:d.bzl\", \"d\")\n"),
+        ("apps/d/d.bzl", ""),
+        (
+            "tools/toolchains/kotlin/BUILD",
+            "load(\"//apps/k:k.bzl\", \"k\")\n",
+        ),
+        ("apps/k/k.bzl", ""),
+    ]);
+    let trees = vec![t];
+    assert_eq!(
+        widening_for(&v(&["apps/m/defs.bzl"]), &trees),
+        Widening::RootRewritten("BUILD loads apps/m/defs.bzl, which changed since then".into())
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/g/gen.bzl"]), &trees),
+        Widening::RootRewritten(
+            "tools/gen/BUILD loads apps/g/gen.bzl, which changed since then".into()
+        )
+    );
+    // It wins over a Full widening, which plans only the files that changed
+    // and so would never plan the rewritten root BUILD: a .bzl MODULE.bazel
+    // reads, or a graph-wide file, changed alongside.
+    for other in ["apps/ext/ext.bzl", "WORKSPACE", "apps/a/REPO.bazel"] {
+        assert_eq!(
+            widening_for(&v(&[other, "apps/m/defs.bzl"]), &trees),
+            Widening::RootRewritten("BUILD loads apps/m/defs.bzl, which changed since then".into()),
+            "{other}"
+        );
+        assert!(
+            matches!(widening_for(&v(&[other]), &trees), Widening::Full(_)),
+            "{other} alone still widens to everything since the map"
+        );
+    }
+    // A .bzl MODULE.bazel reads that the root BUILD also loads.
+    let mut t2 = tree(&[
+        (
+            "MODULE.bazel",
+            "module(name = \"vitruvian_core\")\next = use_extension(\"//apps/ext:ext.bzl\", \"ext\")\n",
+        ),
+        ("apps/ext/ext.bzl", ""),
+        ("BUILD", "load(\"//apps/ext:ext.bzl\", \"m\")\n"),
+    ]);
+    t2.sort();
+    assert_eq!(
+        widening_for(&v(&["apps/ext/ext.bzl"]), &[t2]),
+        Widening::RootRewritten("BUILD loads apps/ext/ext.bzl, which changed since then".into())
+    );
+    // An inert tools/ package, or a scoped toolchain (whose users step 3b
+    // finds), is planned like any other loader.
+    assert_eq!(
+        widening_for(&v(&["apps/d/d.bzl"]), &trees),
+        Widening::BuildFiles(v(&["apps/d/d.bzl", "tools/doctor/BUILD"]))
+    );
+    assert_eq!(
+        widening_for(&v(&["apps/k/k.bzl"]), &trees),
+        Widening::BuildFiles(v(&["apps/k/k.bzl", "tools/toolchains/kotlin/BUILD"]))
+    );
+    assert!(
+        widening_note(&Widening::RootRewritten("BUILD loads x.bzl".into()))
+            .contains("a root config change, so the map is not used")
+    );
+}
+
+#[test]
+fn a_root_config_toolchain_that_uses_a_changed_lockfile_keeps_the_older_map_out() {
+    // QA on the #5743 fix: an unchanged lockfile user skips the global gate,
+    // but a toolchain is reached by toolchain resolution, which the map does
+    // not record. A non-inert tools/ package that declares one is refused.
+    let module = "module(name = \"vitruvian_core\")\n\
+        go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")\n\
+        go_deps.from_file(go_mod = \"//:go.mod\")\n\
+        use_repo(go_deps, \"in_gopkg_yaml_v3\")\n";
+    let tc = tree(&[
+        ("MODULE.bazel", module),
+        (
+            "tools/gotc/BUILD",
+            "go_toolchain(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["go.mod"]), &[tc]),
+        Widening::RootRewritten(
+            "tools/gotc/BUILD declares a toolchain and uses go.mod, which changed since then"
+                .into()
+        )
+    );
+    // A toolchain a main-repository macro declares, loaded through another
+    // .bzl, counts too.
+    let via_macro = tree(&[
+        ("MODULE.bazel", module),
+        (
+            "tools/gotc/BUILD",
+            "load(\"//tools/gotc:defs.bzl\", \"my_tc\")\nmy_tc(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+        ("tools/gotc/defs.bzl", "load(\":impl.bzl\", \"impl\")\nmy_tc = impl\n"),
+        ("tools/gotc/impl.bzl", "def impl(**kw):\n    native.toolchain(**kw)\n"),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["go.mod"]), &[via_macro]),
+        Widening::RootRewritten(
+            "tools/gotc/BUILD declares a toolchain and uses go.mod, which changed since then"
+                .into()
+        )
+    );
+    // A plain tools/ user is planned. So is a toolchain outside root config:
+    // no plan covers toolchain resolution there, a fresh map's included, and
+    // before #5743 nothing swept for it either.
+    let plain = tree(&[
+        ("MODULE.bazel", module),
+        (
+            "tools/gotool/BUILD",
+            "go_library(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+        (
+            "apps/tc/BUILD",
+            "go_toolchain(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+        ),
+    ]);
+    assert_eq!(
+        widening_for(&v(&["go.mod"]), &[plain]),
+        Widening::BuildFiles(v(&["apps/tc/BUILD", "go.mod", "tools/gotool/BUILD"]))
+    );
+}
+
+#[test]
 fn widening_for_files_that_shape_the_build_graph() {
     let t = tree(&[
         ("MODULE.bazel", "module(name = \"vitruvian_core\")\n"),
@@ -1997,6 +2136,18 @@ fn root_npm_files_resolve_to_the_packages_that_hold_npm_stores() {
 }
 
 #[test]
+fn the_root_build_file_resolves_to_the_root_package() {
+    // A changed root BUILD file is global and never resolved; an unchanged
+    // one a widening pulled in (it names a lockfile's hub) must name the
+    // root package, or the tests that reach it through the map are lost.
+    let d = npm_repo("root-build-resolve");
+    let root = d.to_str().unwrap();
+    for f in ["BUILD", "BUILD.bazel", "./BUILD"] {
+        assert_eq!(resolve_packages(root, &v(&[f])), v(&["//:all"]), "{f}");
+    }
+}
+
+#[test]
 fn root_npm_files_run_the_npm_units_and_only_those() {
     let d = npm_repo("npm-plan");
     let root = d.to_str().unwrap();
@@ -2553,6 +2704,18 @@ fn plan_queue_entry(
     at_map: &[(&str, &str)],
     between: &[(&str, &str)],
 ) -> (Vec<String>, String, Vec<String>, String, String) {
+    let (files, rev, units, why, map_commit, _) = plan_queue_entry_with(tag, at_map, between, &[]);
+    (files, rev, units, why, map_commit)
+}
+
+/// plan_queue_entry with more packages in the map (each with the tests that
+/// reach it), returning the plan too.
+fn plan_queue_entry_with(
+    tag: &str,
+    at_map: &[(&str, &str)],
+    between: &[(&str, &str)],
+    map_extra: &[(&str, &[&str])],
+) -> (Vec<String>, String, Vec<String>, String, String, Plan) {
     let (d, map_commit, base, head) = queue_git_repo(tag, at_map, between);
     let root = d.to_str().unwrap().to_string();
     let map_path = d.join("rdeps-map.json");
@@ -2585,14 +2748,21 @@ fn plan_queue_entry(
     assert_eq!(own_change, Some((own, own_base)), "{why}");
     let failing = Mock::failing();
     let mut e = Engine::new(&root, &failing);
-    let mut m = old_map(&["", "apps/courier", "apps/wand", "apps/newpkg"]);
+    let mut known = vec!["", "apps/courier", "apps/wand", "apps/newpkg"];
+    known.extend(map_extra.iter().map(|(pkg, _)| *pkg));
+    let mut m = old_map(&known);
     m.commit = map_commit.clone();
+    for (pkg, tests) in map_extra {
+        m.tests
+            .get_or_insert_with(BTreeMap::new)
+            .insert(pkg.to_string(), v(tests));
+    }
     e.rdeps_map = Some(m);
     e.own_change = own_change;
     let p = e.compute_plan(files.clone(), &rev, &head).unwrap();
     assert_eq!(p.plan_source, PLAN_SOURCE_MAP, "{}", p.plan_source_note);
     let units = names(&p).into_iter().map(String::from).collect();
-    (files, rev, units, why, map_commit)
+    (files, rev, units, why, map_commit, p)
 }
 
 #[test]
@@ -2759,6 +2929,193 @@ fn a_lockfile_whose_hub_nobody_uses_adds_only_itself() {
         "{why}"
     );
     assert!(units.contains(&"courier-macos".to_string()), "{why}");
+}
+
+// #5743 regression: a lockfile whose hub the root BUILD (pnpm) or a tools/
+// package (Go) names pulled that unchanged BUILD file into the plan, and the
+// global gate read it as a root config change: every unit ran (50 instead of
+// 9 to 19). The gate must judge only what changed; the unchanged BUILD file is
+// planned through its package's dependents like any other.
+const PNPM_HUB_MODULE: &str = "module(name = \"t\")\n\
+    npm = use_extension(\"@aspect_rules_js//npm:extensions.bzl\", \"npm\")\n\
+    npm.npm_translate_lock(name = \"npm\", pnpm_lock = \"//:pnpm-lock.yaml\")\n\
+    use_repo(npm, \"npm\")\n";
+
+#[test]
+fn a_pnpm_lock_changed_ahead_plans_the_root_package_without_a_sweep() {
+    let (files, rev, units, why, map_commit, p) = plan_queue_entry_with(
+        "fresh-pnpm-root",
+        &[
+            ("MODULE.bazel", PNPM_HUB_MODULE),
+            (
+                "BUILD",
+                "load(\"@npm//:defs.bzl\", \"npm_link_all_packages\")\nnpm_link_all_packages()\n",
+            ),
+            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+        ],
+        &[("pnpm-lock.yaml", "lockfileVersion: '9.1'\n")],
+        // Wand's tests reach the root package's node_modules.
+        &[("", &["//apps/wand:wand_test"])],
+    );
+    assert_eq!(
+        files,
+        v(&["BUILD", "apps/courier/Inbox.swift", "pnpm-lock.yaml"]),
+        "{why}"
+    );
+    assert_eq!(rev, map_commit, "the map is loaded for its own commit");
+    assert!(
+        !p.is_global_impact,
+        "an unchanged root BUILD is no root config change: {}",
+        p.sweep_reason
+    );
+    assert_eq!(
+        p.affected_packages,
+        Some(v(&["//:all", "//apps/courier:all"])),
+        "{why}"
+    );
+    // pnpm-lock.yaml names the root package too, so this unit list does not
+    // tell the root BUILD's resolution apart; the Go test below does.
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+}
+
+const GO_HUB_MODULE: &str = "module(name = \"t\")\n\
+    go_deps = use_extension(\"@gazelle//:extensions.bzl\", \"go_deps\")\n\
+    go_deps.from_file(go_mod = \"//:go.mod\")\n\
+    use_repo(go_deps, \"in_gopkg_yaml_v3\")\n";
+
+#[test]
+fn a_go_mod_changed_ahead_plans_root_and_tools_users_without_a_sweep() {
+    let (files, _, units, why, _, p) = plan_queue_entry_with(
+        "fresh-go-tools",
+        &[
+            ("MODULE.bazel", GO_HUB_MODULE),
+            (
+                "BUILD",
+                "alias(name = \"yaml\", actual = \"@in_gopkg_yaml_v3//:yaml_v3\")\n",
+            ),
+            (
+                "tools/gotool/BUILD",
+                "go_library(deps = [\"@in_gopkg_yaml_v3//:yaml_v3\"])\n",
+            ),
+            ("go.mod", "module t\n\ngo 1.25\n"),
+        ],
+        &[("go.mod", "module t\n\ngo 1.26\n")],
+        &[
+            ("", &["//apps/wand:wand_test"]),
+            ("tools/gotool", &["//tools/gotool:gotool_test"]),
+        ],
+    );
+    assert_eq!(
+        files,
+        v(&[
+            "BUILD",
+            "apps/courier/Inbox.swift",
+            "go.mod",
+            "tools/gotool/BUILD"
+        ]),
+        "{why}"
+    );
+    assert!(
+        !p.is_global_impact,
+        "unchanged BUILD files at the root and under tools/ are no global change: {}",
+        p.sweep_reason
+    );
+    // Every unit would be ["courier-macos", "wand-macos"] either way in this
+    // tiny repo, so check what was planned: the root package's dependents
+    // (Wand's test) and the tools/ package's, through the map.
+    assert_eq!(
+        p.targets,
+        Some(v(&[
+            "//apps/courier:courier_test",
+            "//apps/wand:wand_test",
+            "//tools/gotool:gotool_test"
+        ])),
+        "{why}"
+    );
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+}
+
+#[test]
+fn the_entrys_own_root_build_change_is_still_global_when_widened() {
+    // The gate reads the change's own files when the files were widened, so
+    // an entry that changes the root BUILD still runs everything.
+    let d = queue_repo("own-root-build");
+    write(&d, "BUILD", "# root\n");
+    let mock = queue_mock();
+    let mut e = Engine::new(d.to_str().unwrap(), &mock);
+    e.rdeps_map = Some(old_map(&["", "apps/courier", "apps/wand"]));
+    e.own_change = Some((v(&["BUILD", "apps/courier/Inbox.swift"]), "base".into()));
+    let p = e
+        .compute_plan(v(&["BUILD", "apps/courier/Inbox.swift"]), "old", "HEAD")
+        .unwrap();
+    assert!(p.is_global_impact);
+    assert_eq!(p.sweep_reason, "root build/toolchain config changed: BUILD");
+    // And without a widening, as before.
+    let mut e = Engine::new(d.to_str().unwrap(), &mock);
+    e.rdeps_map = Some(old_map(&["", "apps/courier", "apps/wand"]));
+    let p = e
+        .compute_plan(v(&["tools/gotool/BUILD"]), "old", "HEAD")
+        .unwrap();
+    assert!(p.is_global_impact, "{}", p.sweep_reason);
+}
+
+#[test]
+fn a_macro_the_root_build_loads_changed_ahead_keeps_the_older_map_out() {
+    let (d, map_commit, base, head) = queue_git_repo(
+        "fresh-root-loader",
+        &[
+            ("BUILD", "load(\"//apps/newpkg:defs.bzl\", \"m\")\n"),
+            ("apps/newpkg/defs.bzl", "M = 1\n"),
+        ],
+        &[("apps/newpkg/defs.bzl", "M = 2\n")],
+    );
+    let root = d.to_str().unwrap().to_string();
+    let map_path = d.join("map.json");
+    fs::write(
+        &map_path,
+        format!(r#"{{"schema":1,"commit":"{map_commit}"}}"#),
+    )
+    .unwrap();
+    let ctx = Ctx::background();
+    let diff = DiffOptions {
+        repo_root: root,
+        base: base.clone(),
+        head,
+        event: "merge_group".to_string(),
+        ..Default::default()
+    };
+    let own = v(&["apps/courier/Inbox.swift"]);
+    let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
+        &ctx,
+        &diff,
+        map_path.to_str().unwrap(),
+        9,
+        own.clone(),
+        base.clone(),
+    );
+    assert_eq!((files, rev, own_change), (own, base, None), "{why}");
+    assert!(why.contains("dependency map not used (since"), "{why}");
+    assert!(
+        why.contains("BUILD loads apps/newpkg/defs.bzl, which changed since then"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_map_miss_with_an_unchanged_root_build_widened_in_plans_the_own_files_live() {
+    // The map cannot answer for the widened files (apps/newpkg is new), so
+    // the live query plans the change's own files: no sweep, though the
+    // widened files include an unchanged root BUILD.
+    let d = queue_repo("miss-root-build");
+    let mock = queue_mock();
+    let mut e = Engine::new(d.to_str().unwrap(), &mock);
+    e.rdeps_map = Some(old_map(&["", "apps/courier", "apps/wand"]));
+    e.own_change = Some((v(&["apps/courier/Inbox.swift"]), "base".into()));
+    let widened = v(&["BUILD", "apps/courier/Inbox.swift", "apps/newpkg/go.sum"]);
+    let p = e.compute_plan(widened, "old", "HEAD").unwrap();
+    assert!(!p.is_global_impact, "{}", p.sweep_reason);
+    assert_eq!(p.plan_source, PLAN_SOURCE_LIVE);
+    assert_eq!(names(&p), vec!["courier-macos"], "{}", p.plan_source_note);
 }
 
 #[test]

@@ -448,6 +448,13 @@ pub fn plan_against_older_map(
     };
     let why = format!("{note}; {}", widening_note(&widening));
     let (planned, rev) = match widening {
+        Widening::RootRewritten(what) => {
+            // As earlier_map_base does for a root config file that changed
+            // in between: the live query plans this change at the head.
+            let short = &map_commit[..map_commit.len().min(12)];
+            let why = format!("dependency map not used (since {short}, {what})");
+            return unchanged(changed_files, base_rev, why);
+        }
         Widening::None => (changed_files.clone(), map_commit),
         Widening::BuildFiles(build) => {
             let mut files = changed_files.clone();
