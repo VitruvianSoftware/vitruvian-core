@@ -46,6 +46,13 @@ private func sleeper(_ executable: String = "/bin/sleep", _ arguments: [String] 
     return process
 }
 
+/// Whether `process` has ended, asked of the kernel (an ended process is
+/// a zombie, never a running one) rather than of Foundation, whose own
+/// notice of the exit can lag minutes behind on a starved machine.
+private func hasEnded(_ process: Process, as identity: ProcessIdentity?) -> Bool {
+    identity.map { !$0.isRunning } ?? !process.isRunning
+}
+
 /// A shell with `arguments` on its command line that waits on its input,
 /// with no child of its own (`read` is the shell's own): ended by a signal,
 /// it leaves nothing behind, as `sleep` under a shell did for an hour.
@@ -165,9 +172,10 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
     @Test func anExitOnTheTimeLimitPathStopsTheServer() async throws {
         let child = try sleeper()
         defer { child.terminate() }
+        let identity = ProcessIdentity.of(child.processIdentifier)
         AIVoiceSupervisor.rememberChild(child.processIdentifier)
         AIVoiceSupervisor.exitCleanup()
-        await until { !child.isRunning }
+        await until { hasEnded(child, as: identity) }
     }
 
     /// The server ended and its id went to another program: the exit
@@ -181,9 +189,10 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         // The control: the same call with the right identity stops it.
         let probe = try sleeper()
         defer { probe.terminate() }
+        let probeIdentity = ProcessIdentity.of(probe.processIdentifier)
         AIVoiceSupervisor.rememberChild(probe.processIdentifier)
         AIVoiceSupervisor.exitCleanup()
-        await until { !probe.isRunning }
+        await until { hasEnded(probe, as: probeIdentity) }
         #expect(other.isRunning, "the program now at the old id was signalled")
     }
 }
@@ -285,8 +294,9 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         // A signal sent would already be pending: a probe signal of our own
         // to a second stand-in, sent after, has arrived by the time we look.
         let probe = try sleeper()
+        let probeIdentity = ProcessIdentity.of(probe.processIdentifier)
         kill(probe.processIdentifier, SIGTERM)
-        await until { !probe.isRunning }
+        await until { hasEnded(probe, as: probeIdentity) }
         #expect(server.isRunning, "a process whose start does not match the record was signalled")
     }
 }
@@ -319,8 +329,7 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
         try Data(String(stranger.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
         runtime.stop()
 
-        // `; :` keeps the shell from replacing itself with sleep, so its
-        // command line stays the supervisor's.
+        // A stand-in with the supervisor's command line.
         let args = AIVoiceRuntime.serveArguments(folder: root, model: .stock, idle: 600, owner: nil)
         let (supervisor, input) = try standIn(args)
         defer {
@@ -328,9 +337,10 @@ private func standIn(_ arguments: [String]) throws -> (Process, Pipe) {
             try? input.fileHandleForWriting.close()
         }
         await until { AIVoiceRuntime.isOurSupervisor(arguments: AIVoiceSupervisor.processArguments(supervisor.processIdentifier), layout: layout) }
+        let identity = ProcessIdentity.of(supervisor.processIdentifier)
         try Data(String(supervisor.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
         runtime.stop()
-        await until { !supervisor.isRunning }
+        await until { hasEnded(supervisor, as: identity) }
         #expect(stranger.isRunning, "a process that only has the old id was signalled")
     }
 }
