@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.2...vitruvian-speaker-v1.48.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** resume only the media process that was paused, never a program that took its id ([#5823](https://github.com/VitruvianSoftware/vitruvian-core/issues/5823)) ([60e9fa2](https://github.com/VitruvianSoftware/vitruvian-core/commit/60e9fa2d95febb7881ee8bbbb0fb8af279f784fa))
+
 ## [1.48.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.1...vitruvian-speaker-v1.48.2) (2026-12-04)
 
 
