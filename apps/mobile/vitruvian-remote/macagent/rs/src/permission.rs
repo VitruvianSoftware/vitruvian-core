@@ -384,6 +384,30 @@ pub fn handle_permission_ask(
             message: String::new(),
         });
     }
+    ask_reply(park_permission(
+        req,
+        &parsed,
+        perms,
+        permission_wait,
+        notifier,
+    ))
+}
+
+/// Parks one permission question for the phone and waits for the answer, the
+/// deadline, or the hook hanging up. Shared by the old permission endpoint and
+/// `POST /v1/claude/questions/ask`.
+pub fn park_permission(
+    req: &HttpRequest,
+    parsed: &JsonValue,
+    perms: &PermissionBroker,
+    permission_wait: Duration,
+    notifier: Option<&Notifier>,
+) -> PermissionAnswer {
+    let ask = || PermissionAnswer {
+        decision: DECISION_ASK.to_string(),
+        message: String::new(),
+    };
+    let tool_name = parsed.get_str("tool_name").trim().to_string();
     let session_id = parsed.get_str("session_id").to_string();
     let cwd = parsed.get_str("cwd").to_string();
     let tool_input_raw = parsed
@@ -420,12 +444,7 @@ pub fn handle_permission_ask(
         expires_instant: expires_inst,
     }) {
         Some(v) => v,
-        None => {
-            return ask_reply(PermissionAnswer {
-                decision: DECISION_ASK.to_string(),
-                message: String::new(),
-            })
-        }
+        None => return ask(),
     };
 
     if let Some(n) = notifier {
@@ -451,39 +470,27 @@ pub fn handle_permission_ask(
     loop {
         if req.cancel.is_cancelled() {
             perms.drop_req(&parked.id);
-            return ask_reply(PermissionAnswer {
-                decision: DECISION_ASK.to_string(),
-                message: String::new(),
-            });
+            return ask();
         }
         let now = Instant::now();
         if now >= expires_inst {
             if perms.drop_req(&parked.id) {
-                return ask_reply(PermissionAnswer {
-                    decision: DECISION_ASK.to_string(),
-                    message: String::new(),
-                });
+                return ask();
             }
             if let Ok(a) = rx.recv_timeout(Duration::from_millis(50)) {
-                return ask_reply(a);
+                return a;
             }
-            return ask_reply(PermissionAnswer {
-                decision: DECISION_ASK.to_string(),
-                message: String::new(),
-            });
+            return ask();
         }
         let rem = expires_inst
             .duration_since(now)
             .min(Duration::from_millis(10));
         match rx.recv_timeout(rem) {
-            Ok(a) => return ask_reply(a),
+            Ok(a) => return a,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 perms.drop_req(&parked.id);
-                return ask_reply(PermissionAnswer {
-                    decision: DECISION_ASK.to_string(),
-                    message: String::new(),
-                });
+                return ask();
             }
         }
     }
@@ -626,6 +633,9 @@ pub mod tests {
         pub hook_command: String,
         pub act_tok: String,
         pub hook_tok: String,
+        pub questions: crate::questions::QuestionBroker,
+        /// Whether a phone that draws A2UI is linked (the capability gate).
+        pub a2ui: Arc<std::sync::atomic::AtomicBool>,
         pub server: TestServer,
     }
 
@@ -643,9 +653,36 @@ pub mod tests {
             let s_perms = perms.clone();
             let s_settings = settings.clone();
             let s_cmd = hook_command.clone();
+            let questions = crate::questions::QuestionBroker::new();
+            let a2ui = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let s_questions = questions.clone();
+            let s_a2ui = Arc::clone(&a2ui);
 
             let server = TestServer::start(move |req: &HttpRequest| {
-                Self::route(req, &s_store, &s_perms, wait, &s_settings, &s_cmd)
+                if req.path == "/v1/claude/questions/ask" {
+                    let flag = Arc::clone(&s_a2ui);
+                    let gate = move || flag.load(std::sync::atomic::Ordering::SeqCst);
+                    return crate::questions::handle_question_ask(
+                        req,
+                        &crate::questions::AskDeps {
+                            store: &s_store,
+                            perms: &s_perms,
+                            questions: &s_questions,
+                            wait,
+                            notifier: None,
+                            a2ui_phone: &gate,
+                        },
+                    );
+                }
+                Self::route(
+                    req,
+                    &s_store,
+                    &s_perms,
+                    &s_questions,
+                    wait,
+                    &s_settings,
+                    &s_cmd,
+                )
             });
 
             Self {
@@ -656,6 +693,8 @@ pub mod tests {
                 hook_command,
                 act_tok,
                 hook_tok,
+                questions,
+                a2ui,
                 server,
             }
         }
@@ -664,6 +703,7 @@ pub mod tests {
             req: &HttpRequest,
             store: &Store,
             perms: &PermissionBroker,
+            questions: &crate::questions::QuestionBroker,
             wait: Duration,
             settings: &Path,
             hook_command: &str,
@@ -690,13 +730,29 @@ pub mod tests {
                     handle_permission_enabled(req, settings, hook_command)
                 }
                 "/v1/claude/permissions/decide" => handle_permission_decide(req, perms),
+                "/v1/claude/questions" => crate::questions::handle_question_list(
+                    req,
+                    perms,
+                    questions,
+                    wait,
+                    settings,
+                    hook_command,
+                ),
+                "/v1/claude/questions/answer" => {
+                    crate::questions::handle_question_answer(req, perms, questions)
+                }
                 _ => HttpResponse::error(404, "not found"),
             }
         }
 
         pub fn ask(&self, body: &str) -> Receiver<(u16, JsonValue)> {
+            self.ask_at("/v1/claude/permission/ask", body)
+        }
+
+        /// Posts `body` as the hook would, to `path`, on a thread.
+        pub fn ask_at(&self, path: &str, body: &str) -> Receiver<(u16, JsonValue)> {
             let (tx, rx) = mpsc::sync_channel(1);
-            let url = format!("{}/v1/claude/permission/ask", self.server.url());
+            let url = format!("{}{}", self.server.url(), path);
             let tok = self.hook_tok.clone();
             let b = body.as_bytes().to_vec();
             std::thread::spawn(move || {
@@ -1027,6 +1083,7 @@ pub mod tests {
                 &req,
                 &a.store,
                 &a.perms,
+                &a.questions,
                 a.permission_wait,
                 &a.settings,
                 &a.hook_command,

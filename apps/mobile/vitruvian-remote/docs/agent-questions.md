@@ -69,10 +69,12 @@ Code 2.1.336 (the latest on 2026-12-04). See [Phase 0 results](#phase-0-results)
 
 **The toggle installs two hook entries now**, `PermissionRequest` (as today) and `Elicitation`,
 both pointing at the same `vitruvian-remote-agent permission-hook` command. The one-switch rule
-stands: the feature is on exactly when our entries are in `~/.claude/settings.json`. The editing
-rules (only our entries, idempotent, `.bak` first, never overwrite an unreadable file) apply to
-both. "On" in the API means both entries are present; one present and one missing reads as off,
-and turning it on repairs it.
+stands: the feature is on exactly when our `PermissionRequest` entry is in
+`~/.claude/settings.json`. The editing rules (only our entries, idempotent, `.bak` first, never
+overwrite an unreadable file) apply to both. Turning the feature on adds or repairs both entries;
+the API's `forms` field says whether the `Elicitation` one is there. (Built this way rather than
+"both or off" because the Mac menu app reads only the `PermissionRequest` entry, and an existing
+install would otherwise flip to "off" on update.)
 
 ### The A2UI screens
 
@@ -123,8 +125,10 @@ New, next to the existing permission endpoints, same auth rules:
 Kept for older phones: `/v1/claude/permission/ask`, `/v1/claude/permissions`,
 `/v1/claude/permissions/decide`. They see permission questions only.
 
-**Older phones must not leave Claude waiting.** The phone link already reports what the phone
-supports; a phone that can draw A2UI adds `a2ui` to that list. If the linked phone has not said
+**Older phones must not leave Claude waiting.** A phone that can draw A2UI says so when it links:
+`"capabilities":["a2ui"]` in the `POST /v1/phone/link` body (new in Phase 1; the link did not
+carry a capability list before). Calling `GET /v1/claude/questions` counts too, since only such a
+phone calls it. If the linked phone has not said
 `a2ui`, the helper answers "ask" at once for every kind except permission, so the Mac dialog
 shows straight away instead of after a two-minute wait for a screen nobody can see.
 
@@ -167,8 +171,9 @@ Each phase ships on its own and leaves things working.
 
 0. **Measure the unknowns.** Done 2026-12-04: all four kinds can be answered from a hook. See
    [Phase 0 results](#phase-0-results).
-1. **Mac helper:** first, stop forwarding `AskUserQuestion` and `ExitPlanMode` as plain
-   permission questions (see Phase 0, finding 2). Done: the helper answers "ask" for them at once. Then the question queue, the translator, the answer check, the new endpoints, the
+1. **Mac helper.** Done 2026-12-04; see [Phase 1 results](#phase-1-results). First, stop
+   forwarding `AskUserQuestion` and `ExitPlanMode` as plain permission questions (see Phase 0,
+   finding 2). Then the question queue, the translator, the answer check, the new endpoints, the
    second hook entry, the `a2ui` capability gate. Golden-file tests: one hook input per kind in,
    the exact A2UI messages out; answer-check tests for every rejection above; a test that a
    phone without `a2ui` gets "ask" at once.
@@ -223,6 +228,39 @@ Two findings that change the design's emphasis:
 
 Not measured: `mode: url` elicitations, decline and cancel replies, and `setMode` values other
 than `acceptEdits`. Phase 1's tests cover them.
+
+## Phase 1 results
+
+Built 2026-12-04 in the Mac helper: `a2ui.rs` (the screens, the only code that names A2UI),
+`questions.rs` (the queue, the parsing of each hook input, the answer check, the endpoints), the
+`Elicitation` hook entry, and the `a2ui` capability. The API is in
+[the Mac Agent API, v1.13](../macagent/API.md).
+
+**Checked end to end** on Claude Code 2.1.336 (Sonnet 5.5): a second copy of the helper on another
+port, Claude Code's hooks pointed at it with `--agent-url`, and a script standing in for the
+phone (`GET /v1/claude/questions`, then `POST …/answer`).
+
+| Test | Phone sent | What Claude did |
+|---|---|---|
+| Two questions, one multi-select | first a reply missing question 2 (refused, `400`), then `Red` and `Tea`, `Water` | Received "Red / Tea, Water"; the transcript says "Allowed by PermissionRequest hook" |
+| Plan, approve in auto mode | `approve`, `mode: auto` | Switched to auto mode and wrote the file without asking. **`setMode: auto` works** (Phase 0 had only measured `acceptEdits`) |
+| Plan, keep planning, then approve with manual edits | `deny` with a note, then `approve`, `mode: default` | Revised the plan to include the note; after approval asked before each edit. Those edit prompts also reached the phone as permission questions and were approved from it |
+| MCP form | first without the required name (refused), then name, colour, checkbox | The MCP server received exactly `{"name":"Ada","color":"blue","ok":true}` |
+| MCP form, decline | `decline` | The MCP server received `{"action":"decline"}` (not measured in Phase 0) |
+| No A2UI phone | (nothing) | The Mac dialog showed within about 2 s and no hook process was left waiting |
+
+What we learned:
+
+- **The Mac dialog stays open while the phone has the question.** Claude Code shows its own dialog
+  as soon as the hook starts and closes it when the hook answers, so the Mac and the phone race and
+  either can answer. Nothing to build; the phone screen should not say "answer here only".
+- **Two older bugs had switched the existing permission feature off entirely** since the Rust port
+  of the helper (#3964, 2026-10-26): the hook posted to port 9949 while the helper listens on
+  7411, and the helper answered `/permission/decide` while the phone calls `/permissions/decide`.
+  Fixed separately (#5874).
+
+Left for later phases, as planned: the phone's renderer (Phase 2), and URL elicitations' "Open
+link" (Phase 3; today they get the Mac dialog). Golden files: `macagent/testdata/questions/`.
 
 ## Not in scope
 

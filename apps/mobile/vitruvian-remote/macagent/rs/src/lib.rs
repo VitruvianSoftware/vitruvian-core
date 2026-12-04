@@ -20,6 +20,7 @@
 
 //! Vitruvian Remote Mac Agent library — HTTP daemon, background sampler, and device bridges.
 
+pub mod a2ui;
 pub mod antigravity;
 pub mod exec;
 pub mod hook;
@@ -30,6 +31,7 @@ pub mod pair;
 pub mod pairpage;
 pub mod permission;
 pub mod phone;
+pub mod questions;
 pub mod sampler;
 pub mod server;
 pub mod speaker;

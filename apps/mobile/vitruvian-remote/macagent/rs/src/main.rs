@@ -103,10 +103,14 @@ POST /v1/claude/permission/ask is where Claude Code's permission hook parks a
 prompt for the phone. Loopback only, with ~/.config/vitruvian-remote-agent/
 hook-token. The phone's toggle installs or removes the hook.
 
+POST /v1/claude/questions/ask takes every kind of Claude question (permission,
+multiple choice, plan approval, MCP form) and the phone answers it from an A2UI
+screen (GET /v1/claude/questions, POST /v1/claude/questions/answer).
+
 Commands:
   pair <code>      open a five-minute window for the phone showing <code>
   token [--rotate] print the token, or issue a new one and un-pair everything
-  permission-hook  Claude Code's PermissionRequest hook (stdin -> stdout);
+  permission-hook  Claude Code's PermissionRequest and Elicitation hook (stdin -> stdout);
                    prints a decision or nothing, always exits 0
   install-claude-hook [--remove] [--settings PATH]
                    add or remove that hook in ~/.claude/settings.json

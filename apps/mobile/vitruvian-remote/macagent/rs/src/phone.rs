@@ -215,6 +215,8 @@ pub struct PhoneStatus {
     pub since: Option<Timestamp>,
     pub trust_until: Option<TrustUntil>,
     pub tools: Vec<String>,
+    /// What the last linked phone said it can do, e.g. `a2ui`.
+    pub capabilities: Vec<String>,
 }
 
 impl PhoneStatus {
@@ -241,6 +243,15 @@ impl PhoneStatus {
                     .collect(),
             ),
         );
+        m.insert(
+            "capabilities",
+            JsonValue::Array(
+                self.capabilities
+                    .iter()
+                    .map(|c| JsonValue::from_str_val(c))
+                    .collect(),
+            ),
+        );
         JsonValue::Object(m)
     }
 }
@@ -261,6 +272,10 @@ struct BridgeInner {
     trust_until: Option<TrustUntil>,
     seq: u64,
     inflight: HashMap<String, Sender<PhoneResult>>,
+    /// What the most recently linked phone said it can do (`a2ui`, …).
+    /// Kept after the link drops: the phone app is the same one when it
+    /// polls again, and a newer link replaces it.
+    capabilities: Vec<String>,
 }
 
 pub struct PhoneBridge {
@@ -284,6 +299,31 @@ impl PhoneBridge {
         if let Ok(mut g) = self.inner.lock() {
             g.tools = tools;
         }
+    }
+
+    /// Records what the linked phone can do. Each entry is a short lowercase
+    /// word; anything else is dropped.
+    pub fn set_capabilities(&self, caps: Vec<String>) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.capabilities = caps;
+        }
+    }
+
+    /// Notes one capability without replacing the rest: a phone that polls an
+    /// endpoint only an A2UI phone knows has shown it can draw A2UI.
+    pub fn note_capability(&self, cap: &str) {
+        if let Ok(mut g) = self.inner.lock() {
+            if !g.capabilities.iter().any(|c| c == cap) {
+                g.capabilities.push(cap.to_string());
+            }
+        }
+    }
+
+    pub fn supports(&self, cap: &str) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.capabilities.iter().any(|c| c == cap))
+            .unwrap_or(false)
     }
 
     pub fn connected(&self) -> bool {
@@ -310,6 +350,7 @@ impl PhoneBridge {
                 since: None,
                 trust_until: None,
                 tools: Vec::new(),
+                capabilities: g.capabilities.clone(),
             };
         };
         let names = g.tools.iter().map(|t| t.name.clone()).collect();
@@ -319,6 +360,7 @@ impl PhoneBridge {
             since: Some(link.since),
             trust_until: g.trust_until,
             tools: names,
+            capabilities: g.capabilities.clone(),
         }
     }
 
@@ -626,6 +668,27 @@ fn tool_error_result(msg: &str) -> PhoneResult {
     }
 }
 
+/// The link body's `capabilities`: at most 16 short lowercase words.
+pub fn parse_capabilities(body: &JsonValue) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in body
+        .get("capabilities")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|v| v.as_str())
+    {
+        let ok = !c.is_empty()
+            && c.len() <= 32
+            && c.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if ok && !out.iter().any(|x| x == c) && out.len() < 16 {
+            out.push(c.to_string());
+        }
+    }
+    out
+}
+
 pub fn valid_tool_name(s: &str) -> bool {
     if s.is_empty() || s.len() > 64 {
         return false;
@@ -697,6 +760,8 @@ pub fn handle_phone_link(bridge: Arc<PhoneBridge>, req: &HttpRequest) -> HttpRes
         }
     }
 
+    bridge.set_capabilities(parse_capabilities(&body));
+
     HttpResponse::sse(move |sink: &mut dyn SseSink, cancel: CancelToken| {
         run_link(&bridge, device, tools, sink, cancel, PHONE_PING_INTERVAL);
     })
@@ -748,6 +813,32 @@ impl PhoneBridge {
 mod tests {
     use super::*;
     use crate::http_util::LogCapture;
+
+    #[test]
+    fn test_capabilities_from_the_link_body() {
+        let body =
+            JsonValue::parse(r#"{"capabilities":["a2ui","a2ui","Bad Word","","future_thing",7]}"#)
+                .unwrap();
+        assert_eq!(parse_capabilities(&body), vec!["a2ui", "future_thing"]);
+        assert!(parse_capabilities(&JsonValue::parse("{}").unwrap()).is_empty());
+
+        let b = PhoneBridge::new();
+        assert!(!b.supports("a2ui"));
+        b.set_capabilities(parse_capabilities(&body));
+        assert!(b.supports("a2ui"));
+        let status = b.status().to_json_value().to_json_string();
+        assert!(
+            status.contains(r#""capabilities":["a2ui","future_thing"]"#),
+            "{status}"
+        );
+        // An older phone linking replaces the list.
+        b.set_capabilities(Vec::new());
+        assert!(!b.supports("a2ui"));
+        b.note_capability("a2ui");
+        b.note_capability("a2ui");
+        assert!(b.supports("a2ui"));
+        assert_eq!(b.status().capabilities, vec!["a2ui"]);
+    }
 
     /// An SSE sink that fails the first write of `fail_on`.
     struct FailingSink {

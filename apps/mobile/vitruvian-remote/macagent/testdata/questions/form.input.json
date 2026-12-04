@@ -1,0 +1,36 @@
+{
+  "session_id": "s-1",
+  "cwd": "/Users/alice/src/acme",
+  "transcript_path": "/t.jsonl",
+  "prompt_id": "pr-1",
+  "hook_event_name": "Elicitation",
+  "mcp_server_name": "deploy",
+  "message": "Where should this go?",
+  "mode": "form",
+  "requested_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "title": "Name",
+        "description": "who is deploying",
+        "maxLength": 40
+      },
+      "env": {
+        "type": "string",
+        "title": "Environment",
+        "enum": ["dev", "prod"],
+        "enumNames": ["Development", "Production"],
+        "default": "dev"
+      },
+      "replicas": {
+        "type": "integer",
+        "title": "Replicas",
+        "minimum": 1,
+        "maximum": 10
+      },
+      "confirm": { "type": "boolean", "title": "I have checked the change" }
+    },
+    "required": ["name", "env"]
+  }
+}

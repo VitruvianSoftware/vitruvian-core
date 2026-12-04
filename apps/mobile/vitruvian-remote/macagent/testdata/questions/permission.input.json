@@ -1,0 +1,9 @@
+{
+  "session_id": "s-1",
+  "cwd": "/Users/alice/src/acme",
+  "tool_name": "Bash",
+  "tool_input": { "command": "rm -rf build && make" },
+  "permission_mode": "default",
+  "transcript_path": "/t.jsonl",
+  "hook_event_name": "PermissionRequest"
+}

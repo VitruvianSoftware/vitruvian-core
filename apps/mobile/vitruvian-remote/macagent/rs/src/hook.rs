@@ -54,22 +54,16 @@ pub fn permission_hook_output(
     if input.len() > MAX_REQUEST_BODY || JsonValue::parse_bytes(&input).is_err() {
         return None;
     }
-    let url = format!(
-        "{}/v1/claude/permission/ask",
-        base_url.trim_end_matches('/')
-    );
-    let auth = format!("Bearer {token}");
-    let (status, _, mut body) = http_request(
-        "POST",
-        &url,
-        &[
-            ("Content-Type", "application/json"),
-            ("Authorization", &auth),
-        ],
-        Some(&input),
-        HOOK_TOTAL_TIMEOUT,
-    )
-    .ok()?;
+    // The questions endpoint answers every kind of Claude question. A helper
+    // that predates it (still running after an update) answers 404; the old
+    // permission endpoint then handles permission questions as before.
+    let base = base_url.trim_end_matches('/');
+    let first = post_hook(&format!("{base}/v1/claude/questions/ask"), token, &input)?;
+    let (status, mut body) = if first.0 == 404 {
+        post_hook(&format!("{base}/v1/claude/permission/ask"), token, &input)?
+    } else {
+        first
+    };
     if body.len() > MAX_REQUEST_BODY {
         body.truncate(MAX_REQUEST_BODY);
     }
@@ -77,6 +71,14 @@ pub fn permission_hook_output(
         return None;
     }
     let reply = JsonValue::parse_bytes(&body).ok()?;
+    if let Some(out) = reply.get("output") {
+        // Built by the helper from its stored copy of the question; printed
+        // as-is. Only an object is a hook output.
+        out.as_object()?;
+        let mut line = out.to_json_string();
+        line.push('\n');
+        return Some(line.into_bytes());
+    }
     let decision = reply.get_opt_str("decision")?;
     let mut dec_map = JsonMap::new();
     match decision.as_str() {
@@ -120,8 +122,31 @@ pub fn permission_hook_output(
     Some(out.into_bytes())
 }
 
+pub fn is_loopback_url(url: &str) -> bool {
+    ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
+        .iter()
+        .any(|p| url.starts_with(p))
+}
+
+fn post_hook(url: &str, token: &str, input: &[u8]) -> Option<(u16, Vec<u8>)> {
+    let auth = format!("Bearer {token}");
+    let (status, _, body) = http_request(
+        "POST",
+        url,
+        &[
+            ("Content-Type", "application/json"),
+            ("Authorization", &auth),
+        ],
+        Some(input),
+        HOOK_TOTAL_TIMEOUT,
+    )
+    .ok()?;
+    Some((status, body))
+}
+
 pub fn run_permission_hook(args: &[String], stdin: impl Read, mut stdout: impl Write) {
     let mut config_dir = PathBuf::new();
+    let mut agent_url = String::new();
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--config-dir" && i + 1 < args.len() {
@@ -130,16 +155,29 @@ pub fn run_permission_hook(args: &[String], stdin: impl Read, mut stdout: impl W
         } else if let Some(val) = args[i].strip_prefix("--config-dir=") {
             config_dir = PathBuf::from(val);
             i += 1;
+        } else if args[i] == "--agent-url" && i + 1 < args.len() {
+            agent_url = args[i + 1].clone();
+            i += 2;
         } else {
             i += 1;
         }
+    }
+    // --agent-url points the hook at a second agent on another port (testing
+    // beside a running one). Loopback only: the hook token goes with it.
+    if !agent_url.is_empty() && !is_loopback_url(&agent_url) {
+        return;
     }
     let tok_path = Store::new(config_dir).hook_token_path();
     let tok = match std::fs::read_to_string(tok_path) {
         Ok(s) => s.trim().to_string(),
         Err(_) => return,
     };
-    if let Some(out) = permission_hook_output(stdin, "http://127.0.0.1:9949", &tok) {
+    let base = if agent_url.is_empty() {
+        "http://127.0.0.1:9949".to_string()
+    } else {
+        agent_url
+    };
+    if let Some(out) = permission_hook_output(stdin, &base, &tok) {
         let _ = stdout.write_all(&out);
     }
 }
@@ -266,8 +304,14 @@ struct ClaudeSettingsFile {
     perm: u32,
     settings: JsonMap,
     hooks: JsonMap,
-    groups: Vec<JsonValue>,
 }
+
+/// The hook events our entry is installed for. `PermissionRequest` is the
+/// switch: the feature is on when that entry is present. `Elicitation` (MCP
+/// forms) is added and repaired whenever the feature is turned on.
+pub const HOOK_EVENTS: &[&str] = &["PermissionRequest", "Elicitation"];
+pub const SWITCH_EVENT: &str = "PermissionRequest";
+pub const FORMS_EVENT: &str = "Elicitation";
 
 fn read_claude_settings(path: &Path) -> Result<ClaudeSettingsFile, String> {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -278,7 +322,6 @@ fn read_claude_settings(path: &Path) -> Result<ClaudeSettingsFile, String> {
         perm: 0o600,
         settings: JsonMap::new(),
         hooks: JsonMap::new(),
-        groups: Vec::new(),
     };
 
     match std::fs::read(&resolved) {
@@ -331,54 +374,84 @@ fn read_claude_settings(path: &Path) -> Result<ClaudeSettingsFile, String> {
         }
     }
 
-    if let Some(v) = f.hooks.get("PermissionRequest") {
-        match v {
-            JsonValue::Array(arr) => f.groups = arr.clone(),
-            _ => {
-                return Err(format!(
-                    r#"{}: "hooks.PermissionRequest" is not an array; left it untouched"#,
-                    resolved.display()
-                ))
-            }
-        }
+    for event in HOOK_EVENTS {
+        f.groups(event)?;
     }
 
     Ok(f)
 }
 
+/// Whether the feature is on: our `PermissionRequest` entry is present.
 pub fn claude_hook_installed(path: &Path, ours: &str) -> Result<bool, String> {
+    hook_present(path, ours, SWITCH_EVENT)
+}
+
+/// Whether our `Elicitation` entry is present too, so MCP forms reach the
+/// phone. Missing on installs made before it existed; turning the feature on
+/// again adds it.
+pub fn claude_forms_hook_installed(path: &Path, ours: &str) -> Result<bool, String> {
+    hook_present(path, ours, FORMS_EVENT)
+}
+
+fn hook_present(path: &Path, ours: &str, event: &str) -> Result<bool, String> {
     let f = read_claude_settings(path)?;
-    let (_, n, _) = without_our_hook(&f.groups, ours);
+    let (_, n, _) = without_our_hook(&f.groups(event)?, ours);
     Ok(n > 0)
 }
 
 pub fn install_claude_hook(path: &Path, remove: bool, ours: &str) -> Result<String, String> {
     let mut f = read_claude_settings(path)?;
-    let (mut kept, removed, exact) = without_our_hook(&f.groups, ours);
+    let mut removed_any = 0;
+    let mut all_exact = true;
+    let mut kept_by_event = Vec::with_capacity(HOOK_EVENTS.len());
+    for event in HOOK_EVENTS {
+        let (kept, removed, exact) = without_our_hook(&f.groups(event)?, ours);
+        removed_any += removed;
+        all_exact = all_exact && removed == 1 && exact;
+        kept_by_event.push((*event, kept));
+    }
 
     if remove {
-        if removed == 0 {
+        if removed_any == 0 {
             return Ok(format!(
-                "the Vitruvian Remote permission hook is not in {}; nothing to remove",
+                "the Vitruvian Remote Claude hooks are not in {}; nothing to remove",
                 f.path.display()
             ));
         }
-        f.set_groups(kept);
+        for (event, kept) in kept_by_event {
+            f.set_groups(event, kept);
+        }
         f.write()?;
         return Ok(format!(
-            "removed the Vitruvian Remote permission hook from {}{}",
+            "removed the Vitruvian Remote Claude hooks from {}{}",
             f.path.display(),
             f.backup_note()
         ));
     }
 
-    if removed == 1 && exact {
+    if all_exact {
         return Ok(format!(
-            "the Vitruvian Remote permission hook is already in {}; nothing to do",
+            "the Vitruvian Remote Claude hooks are already in {}; nothing to do",
             f.path.display()
         ));
     }
 
+    for (event, mut kept) in kept_by_event {
+        kept.push(our_group(ours));
+        f.set_groups(event, kept);
+    }
+    f.write()?;
+
+    let verb = if removed_any > 0 { "updated" } else { "added" };
+    Ok(format!(
+        "{verb} the Vitruvian Remote Claude hooks ({}) in {} ({ours}){}",
+        HOOK_EVENTS.join(", "),
+        f.path.display(),
+        f.backup_note()
+    ))
+}
+
+fn our_group(ours: &str) -> JsonValue {
     let mut hook_entry = JsonMap::new();
     hook_entry.insert("type".to_string(), JsonValue::String("command".to_string()));
     hook_entry.insert("command".to_string(), JsonValue::String(ours.to_string()));
@@ -386,33 +459,34 @@ pub fn install_claude_hook(path: &Path, remove: bool, ours: &str) -> Result<Stri
         "timeout".to_string(),
         JsonValue::from_i64(HOOK_TIMEOUT_SECONDS),
     );
-
     let mut group_entry = JsonMap::new();
     group_entry.insert("matcher".to_string(), JsonValue::String(String::new()));
     group_entry.insert(
         "hooks".to_string(),
         JsonValue::Array(vec![JsonValue::Object(hook_entry)]),
     );
-    kept.push(JsonValue::Object(group_entry));
-
-    f.set_groups(kept);
-    f.write()?;
-
-    let verb = if removed > 0 { "updated" } else { "added" };
-    Ok(format!(
-        "{verb} the Vitruvian Remote permission hook in {} ({ours}){}",
-        f.path.display(),
-        f.backup_note()
-    ))
+    JsonValue::Object(group_entry)
 }
 
 impl ClaudeSettingsFile {
-    fn set_groups(&mut self, groups: Vec<JsonValue>) {
+    /// The hook groups for one event; an error when they are not an array.
+    fn groups(&self, event: &str) -> Result<Vec<JsonValue>, String> {
+        match self.hooks.get(event) {
+            None => Ok(Vec::new()),
+            Some(JsonValue::Array(arr)) => Ok(arr.clone()),
+            Some(_) => Err(format!(
+                r#"{}: "hooks.{event}" is not an array; left it untouched"#,
+                self.path.display()
+            )),
+        }
+    }
+
+    fn set_groups(&mut self, event: &str, groups: Vec<JsonValue>) {
         if groups.is_empty() {
-            self.hooks.remove("PermissionRequest");
+            self.hooks.remove(event);
         } else {
             self.hooks
-                .insert("PermissionRequest".to_string(), JsonValue::Array(groups));
+                .insert(event.to_string(), JsonValue::Array(groups));
         }
         if self.hooks.is_empty() {
             self.settings.remove("hooks");
@@ -525,6 +599,7 @@ mod tests {
     use std::io::Cursor;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
 
     static NEXT_HOOK_DIR: AtomicUsize = AtomicUsize::new(0);
 
@@ -570,7 +645,7 @@ mod tests {
             let rep = reply.to_string();
 
             let srv = TestServer::start(move |req: &crate::http_util::HttpRequest| {
-                assert_eq!(req.path, "/v1/claude/permission/ask");
+                assert_eq!(req.path, "/v1/claude/questions/ask");
                 assert_eq!(req.method, "POST");
                 *ga.lock().unwrap() = req.header("Authorization").to_string();
                 *gb.lock().unwrap() = String::from_utf8_lossy(&req.body).to_string();
@@ -643,6 +718,131 @@ mod tests {
         let s = String::from_utf8(out).unwrap();
         assert!(JsonValue::parse_bytes(s.as_bytes()).is_ok());
         assert!(s.contains(r#""behavior":"allow""#));
+    }
+
+    #[test]
+    fn test_permission_hook_prints_the_helpers_output_as_is() {
+        let out_json =
+            r#"{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"decline"}}"#;
+        let reply = format!(r#"{{"output":{out_json}}}"#);
+        let srv = TestServer::start(move |_req: &crate::http_util::HttpRequest| {
+            HttpResponse::new(200, reply.as_bytes().to_vec())
+                .with_header("Content-Type", "application/json")
+        });
+        let out = permission_hook_output(Cursor::new(BASH_ASK), &srv.url(), "tok").unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), format!("{out_json}\n"));
+
+        // An output that is not an object prints nothing.
+        let srv = TestServer::start(|_req: &crate::http_util::HttpRequest| {
+            HttpResponse::new(200, br#"{"output":"allow"}"#.to_vec())
+        });
+        assert!(permission_hook_output(Cursor::new(BASH_ASK), &srv.url(), "tok").is_none());
+    }
+
+    #[test]
+    fn test_permission_hook_falls_back_to_an_older_helper() {
+        // A helper from before the questions endpoint answers 404 there.
+        let paths = Arc::new(Mutex::new(Vec::new()));
+        let p = Arc::clone(&paths);
+        let srv = TestServer::start(move |req: &crate::http_util::HttpRequest| {
+            p.lock().unwrap().push(req.path.clone());
+            if req.path == "/v1/claude/permission/ask" {
+                HttpResponse::new(200, br#"{"decision":"allow"}"#.to_vec())
+            } else {
+                HttpResponse::error(404, "not found")
+            }
+        });
+        let out = permission_hook_output(Cursor::new(BASH_ASK), &srv.url(), "tok").unwrap();
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains(r#""behavior":"allow""#));
+        assert_eq!(
+            *paths.lock().unwrap(),
+            vec!["/v1/claude/questions/ask", "/v1/claude/permission/ask"]
+        );
+    }
+
+    #[test]
+    fn test_plan_approved_from_the_phone_end_to_end() {
+        // Hook input -> helper -> phone answer -> the hook output Claude reads.
+        let plan = r#"{"session_id":"s-1","cwd":"/Users/alice/src/acme","tool_name":"ExitPlanMode","tool_input":{"plan":"1. do it"},"permission_mode":"plan","hook_event_name":"PermissionRequest"}"#;
+        let a = PermAgent::new(Duration::from_secs(5));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let url = a.server.url().to_string();
+        let tok = a.hook_tok.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(permission_hook_output(Cursor::new(plan), &url, &tok));
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while a.questions.is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (status, _) = a.do_act(
+            "POST",
+            "/v1/claude/questions/answer",
+            r#"{"id":"q-1","action":{"name":"approve","context":{"mode":"auto"}}}"#,
+        );
+        assert_eq!(status, 200);
+        let out = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"allow\",\"updatedInput\":{\"plan\":\"1. do it\"},\"updatedPermissions\":[{\"type\":\"setMode\",\"mode\":\"auto\",\"destination\":\"session\"}]}}}\n"
+        );
+    }
+
+    #[test]
+    fn test_install_adds_the_forms_hook_and_repairs_an_old_install() {
+        let dir = temp_dir();
+        let path = dir.join("settings.json");
+        // An install from before the Elicitation entry existed.
+        let old = format!(
+            r#"{{"hooks":{{"PermissionRequest":[{{"matcher":"","hooks":[{{"type":"command","command":"{TEST_HOOK_COMMAND}","timeout":150}}]}}]}}}}"#
+        );
+        std::fs::write(&path, &old).unwrap();
+        assert!(claude_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+        assert!(!claude_forms_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+
+        let msg = install_claude_hook(&path, false, TEST_HOOK_COMMAND).unwrap();
+        assert!(msg.starts_with("updated"), "{msg}");
+        assert!(claude_forms_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+        let parsed = JsonValue::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let hooks = parsed.get("hooks").unwrap();
+        for event in HOOK_EVENTS {
+            let groups = hooks.get_array(event).unwrap();
+            assert_eq!(groups.len(), 1, "{event}");
+            let h = &groups[0].get_array("hooks").unwrap()[0];
+            assert_eq!(h.get_str("command"), TEST_HOOK_COMMAND);
+            assert_eq!(h.get_i64("timeout"), HOOK_TIMEOUT_SECONDS);
+        }
+        let msg = install_claude_hook(&path, false, TEST_HOOK_COMMAND).unwrap();
+        assert!(msg.contains("already"), "{msg}");
+
+        install_claude_hook(&path, true, TEST_HOOK_COMMAND).unwrap();
+        assert!(!claude_forms_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+        assert_same_json(&path, "{}");
+    }
+
+    #[test]
+    fn test_install_refuses_a_bad_elicitation_entry() {
+        let dir = temp_dir();
+        let path = dir.join("settings.json");
+        let bad = r#"{"hooks":{"Elicitation":"not an array"}}"#;
+        std::fs::write(&path, bad).unwrap();
+        let err = install_claude_hook(&path, false, TEST_HOOK_COMMAND).unwrap_err();
+        assert!(err.contains("hooks.Elicitation"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+    }
+
+    #[test]
+    fn test_agent_url_is_loopback_only() {
+        assert!(is_loopback_url("http://127.0.0.1:7499"));
+        assert!(is_loopback_url("http://localhost:7499"));
+        assert!(is_loopback_url("http://[::1]:7499"));
+        assert!(!is_loopback_url("http://100.64.0.1:7411"));
+        assert!(!is_loopback_url("http://127.0.0.1.evil.test:80"));
+        assert!(!is_loopback_url("https://example.com"));
     }
 
     #[test]
@@ -722,7 +922,8 @@ mod tests {
         let msg = install_claude_hook(&path, false, TEST_HOOK_COMMAND).unwrap();
         assert!(msg.starts_with("updated"), "{msg}");
         let b = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(b.matches("permission-hook").count(), 1);
+        // One entry per event: PermissionRequest and Elicitation.
+        assert_eq!(b.matches("permission-hook").count(), 2);
         assert!(b.contains(TEST_HOOK_COMMAND));
         assert!(b.contains("my-own-audit-hook"));
         #[cfg(unix)]
@@ -822,14 +1023,14 @@ mod tests {
         let msg = install_claude_hook(&path, false, &ext_cmd).unwrap();
         assert!(msg.starts_with("updated"));
         let b = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(b.matches("permission-hook").count(), 1);
+        assert_eq!(b.matches("permission-hook").count(), 2);
         assert!(b.contains(&ext_cmd));
 
         let msg = install_claude_hook(&path, false, &format!("{standalone_exe} permission-hook"))
             .unwrap();
         assert!(msg.starts_with("updated"));
         let b2 = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(b2.matches("permission-hook").count(), 1);
+        assert_eq!(b2.matches("permission-hook").count(), 2);
         assert!(!b2.contains("--config-dir"));
     }
 }

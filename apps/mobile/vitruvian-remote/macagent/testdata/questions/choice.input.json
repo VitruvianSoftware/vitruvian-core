@@ -1,0 +1,31 @@
+{
+  "session_id": "s-1",
+  "cwd": "/Users/alice/src/acme",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "Which drinks should the menu offer?",
+        "header": "Drinks",
+        "options": [
+          { "label": "Tea", "description": "hot" },
+          { "label": "Juice", "description": "" },
+          { "label": "Water", "description": "still" }
+        ],
+        "multiSelect": true
+      },
+      {
+        "question": "Which colour do you prefer?",
+        "header": "Colour",
+        "options": [
+          { "label": "Blue", "description": "calm" },
+          { "label": "Red", "description": "loud" }
+        ],
+        "multiSelect": false
+      }
+    ]
+  },
+  "permission_mode": "default",
+  "transcript_path": "/t.jsonl",
+  "hook_event_name": "PermissionRequest"
+}

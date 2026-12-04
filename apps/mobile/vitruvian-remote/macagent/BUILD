@@ -97,6 +97,7 @@ exports_files(
 rust_library(
     name = "macagent_lib",
     srcs = [
+        "rs/src/a2ui.rs",
         "rs/src/antigravity.rs",
         "rs/src/exec.rs",
         "rs/src/hook.rs",
@@ -108,6 +109,7 @@ rust_library(
         "rs/src/pairpage.rs",
         "rs/src/permission.rs",
         "rs/src/phone.rs",
+        "rs/src/questions.rs",
         "rs/src/sampler.rs",
         "rs/src/server.rs",
         "rs/src/speaker.rs",
@@ -138,6 +140,16 @@ rust_binary(
 rust_test(
     name = "macagent_test",
     size = "small",
+    compile_data = [
+        "testdata/questions/choice.a2ui.json",
+        "testdata/questions/choice.input.json",
+        "testdata/questions/form.a2ui.json",
+        "testdata/questions/form.input.json",
+        "testdata/questions/permission.a2ui.json",
+        "testdata/questions/permission.input.json",
+        "testdata/questions/plan.a2ui.json",
+        "testdata/questions/plan.input.json",
+    ],
     crate = ":macagent_lib",
     data = [
         "//apps/desktop/vitruvian-speaker:testdata/controls.json",

@@ -49,6 +49,10 @@ use crate::permission::{
     handle_permission_enabled, handle_permission_list, PermissionBroker,
 };
 use crate::phone::PhoneBridge;
+use crate::questions::{
+    handle_question_answer, handle_question_ask, handle_question_list, AskDeps, QuestionBroker,
+    A2UI_CAPABILITY,
+};
 use crate::sampler::{
     argo_sync_argv, parse_screen_region, pr_action_argv, resume_argv, run_tool_within,
     screenshot_jpeg, Sampler, ScreenRegion, DEFAULT_SCREEN_WIDTH, ERR_SCREEN_RECORDING_DENIED,
@@ -92,6 +96,7 @@ pub struct Server {
     pub tv: Arc<TVController>,
     pub phone: Arc<PhoneBridge>,
     pub perms: Arc<PermissionBroker>,
+    pub questions: Arc<QuestionBroker>,
     pub permission_wait: Duration,
     pub claude_settings: PathBuf,
     pub hook_command: String,
@@ -142,6 +147,7 @@ impl Server {
             tv: Arc::new(TVController::default_controller()),
             phone: Arc::new(PhoneBridge::new()),
             perms: Arc::new(PermissionBroker::new()),
+            questions: Arc::new(QuestionBroker::new()),
             permission_wait: get_permission_wait(),
             claude_settings: default_claude_settings(),
             hook_command,
@@ -306,6 +312,42 @@ impl Server {
             "/v1/claude/permission/enabled" => self.post_only(req, |r| {
                 self.act(r, |r2| {
                     handle_permission_enabled(r2, &self.claude_settings, &self.hook_command)
+                })
+            }),
+
+            // --- v1.13: every Claude question, as A2UI screens (docs/agent-questions.md) ---
+            "/v1/claude/questions/ask" => {
+                let phone = Arc::clone(&self.phone);
+                let gate = move || phone.supports(A2UI_CAPABILITY);
+                handle_question_ask(
+                    req,
+                    &AskDeps {
+                        store: &self.store,
+                        perms: &self.perms,
+                        questions: &self.questions,
+                        wait: self.permission_wait,
+                        notifier: Some(self.sampler.notifier()),
+                        a2ui_phone: &gate,
+                    },
+                )
+            }
+            "/v1/claude/questions" => self.get_only(req, |r| {
+                self.act(r, |r2| {
+                    // Only a phone that draws A2UI asks for this list.
+                    self.phone.note_capability(A2UI_CAPABILITY);
+                    handle_question_list(
+                        r2,
+                        &self.perms,
+                        &self.questions,
+                        self.permission_wait,
+                        &self.claude_settings,
+                        &self.hook_command,
+                    )
+                })
+            }),
+            "/v1/claude/questions/answer" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    handle_question_answer(r2, &self.perms, &self.questions)
                 })
             }),
 
@@ -1163,6 +1205,45 @@ mod tests {
             "text",
         ];
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn test_question_routes_and_the_a2ui_gate() {
+        let (_, store, srv, dir) = new_test_agent("claude-questions");
+        let tok = paired_token(&store);
+        // The phone-facing endpoints are act tier.
+        for (method, path) in [
+            ("GET", "/v1/claude/questions"),
+            ("POST", "/v1/claude/questions/answer"),
+        ] {
+            let resp = srv.handle(&HttpRequest::new_test(method, path, "{}"));
+            assert_eq!(resp.status, 401, "{path}");
+        }
+        assert!(!srv.phone.supports(A2UI_CAPABILITY));
+
+        // A phone link that says a2ui opens the gate; one that does not shuts it.
+        let link = |caps: &str| {
+            let body =
+                format!(r#"{{"device":{{"model":"Pixel"}},"tools":[],"capabilities":{caps}}}"#);
+            let req = HttpRequest::new_test("POST", "/v1/phone/link", body)
+                .with_header("Authorization", &format!("Bearer {tok}"));
+            let _ = srv.handle(&req);
+        };
+        link(r#"["a2ui"]"#);
+        assert!(srv.phone.supports(A2UI_CAPABILITY));
+        link("[]");
+        assert!(!srv.phone.supports(A2UI_CAPABILITY));
+
+        // Polling the questions list is itself proof the phone draws A2UI.
+        let req = HttpRequest::new_test("GET", "/v1/claude/questions", "")
+            .with_header("Authorization", &format!("Bearer {tok}"));
+        let resp = srv.handle(&req);
+        assert_eq!(resp.status, 200);
+        let body = JsonValue::parse(&resp.body_string()).unwrap();
+        assert!(body.get("pending").unwrap().as_array().unwrap().is_empty());
+        assert!(body.get("forms").is_some());
+        assert!(srv.phone.supports(A2UI_CAPABILITY));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
