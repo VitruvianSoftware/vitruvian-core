@@ -115,7 +115,7 @@ spec:
                               values: [fedora, nuc9i9]
                 containers:
                   - name: runner
-                    image: ghcr.io/vitruviansoftware/vitruvian-ci-runner@sha256:0bb1b40b9e1f62eec01bd6e615ce6588befb36b41f3fa5a51226297e25e474b4
+                    image: ghcr.io/vitruviansoftware/vitruvian-ci-runner@sha256:21204b68f1a2f7b646d1b72e7beb14ee3847421e96b2c334c99735815a98e347
                     command: ["/home/runner/run.sh"]
                     # Only content-addressed, lock-free caches live on the
                     # shared RWX NFS mount (go/pkg/mod uses fcntl *.lock files
