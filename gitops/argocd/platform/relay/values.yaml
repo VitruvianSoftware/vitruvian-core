@@ -31,13 +31,11 @@ image:
   # behind ghcr.io/vitruviansoftware/vitruvian-relay:main
   # (argocd-image-updater/resources/imageupdater-relay.yaml). It opens a PR that
   # merges itself on green CI; Argo CD rolls the new image out on merge.
-  digest: "main@sha256:e47bd8db3896c31d6c7d42327fd94f5f18dde0e2bffd9bf78b5d6e9d75c43313"
+  digest: "main@sha256:71bbcebd99edfc547b4d21896719beb2227596e05aad655946aa580ffcd2cf37"
   # Must match the ImageUpdater's imageName: the updater watching any other
   # name never sees a new build.
   repository: ghcr.io/vitruviansoftware/vitruvian-relay
-
 hostname: relay.vitruviansoftware.dev
-
 # From the zitadel-apps-relay stack's outputs (zitadel-apps-relay-apply run).
 oidc:
   projectId: "398912441632687930"
@@ -50,16 +48,13 @@ oidc:
   # appsClientId: the sign-in for apps that register themselves (Gemini)
   appsClientId: "400830462458659920"
   requiredRole: "relay-user"
-
 # What the dashboard calls each AI app.
 mcpClientLabels:
   Claude: "400571151425734985"
   Gemini: "400830462458659920"
-
 # Apps that register themselves connect at /mcp/app/<device> with only the URL.
 appSignin:
   enabled: true
-
 # Keep the relay off laptop nodes. In spike C (2026-11-12) both outages came
 # while the laptop node james-mbp16 went NotReady, and the pod was there again
 # on 2026-11-15. "Wired" alone isn't enough: james-mbp and james-mbp32 are wired
@@ -72,14 +67,13 @@ affinity:
   nodeAffinity:
     requiredDuringSchedulingIgnoredDuringExecution:
       nodeSelectorTerms:
-        - matchExpressions:
-            - key: node.ipv1337.dev/link
-              operator: In
-              values: [wired]
-            - key: pool
-              operator: In
-              values: [linux, nuc-worker-1, nuc-worker-2]
-
+      - matchExpressions:
+        - key: node.ipv1337.dev/link
+          operator: In
+          values: [wired]
+        - key: pool
+          operator: In
+          values: [linux, nuc-worker-1, nuc-worker-2]
 # /metrics on its own port for the RelayConnectorLinkFlapping alert (#5613):
 # the image above serves it. Also limits who may reach the pod: everything on
 # the public port as before, only Prometheus on the metrics port.
