@@ -390,7 +390,6 @@ fn m_token(t: &[char], i: usize) -> Option<(usize, String)> {
     if !word_boundary(t, i) {
         return None;
     }
-    let alnum = |c: char| c.is_ascii_alphanumeric();
     let alnum_u = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let alnum_d = |c: char| c.is_ascii_alphanumeric() || c == '-';
     let alnum_ud = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
@@ -403,11 +402,21 @@ fn m_token(t: &[char], i: usize) -> Option<(usize, String)> {
         }
     };
     let hit = |end: usize| Some((end, "[REDACTED]".to_string()));
+    // GitHub tokens. Since 2026-10-02 an App installation token is
+    // `ghs_<app id>_<JWT>`: about 380-520 characters, where a JWT is three
+    // base64url parts (letters, digits, `_`, `-`) joined by `.`. So the body
+    // runs through `_`, `-` and `.` up to V, not 255 letters and digits: those
+    // stopped at the `_` after the app id and redacted nothing. A `.` or `-`
+    // at the very end is left outside it (a sentence's full stop).
     if starts_at(t, i, "gh")
         && t.get(i + 2).map_or(false, |c| "pousr".contains(*c))
         && t.get(i + 3) == Some(&'_')
     {
-        if let Some(e) = body(i + 4, 20, 255, &alnum) {
+        let mut e = run(t, i + 4, V, |c| alnum_ud(c) || c == '.');
+        while e > i + 4 && (t[e - 1] == '.' || t[e - 1] == '-') {
+            e -= 1;
+        }
+        if e - (i + 4) >= 20 {
             return hit(e);
         }
     }

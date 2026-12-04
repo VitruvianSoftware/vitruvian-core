@@ -106,6 +106,43 @@ fn redacts() {
     }
 }
 
+/// A GitHub App installation token in the stateless format GitHub has issued
+/// since 2026-10-02 (`ghs_<app id>_<JWT>`) is redacted whole. Assembled at run
+/// time, so no token-shaped literal is committed.
+#[test]
+fn redacts_a_stateless_installation_token_whole() {
+    let _l = shared();
+    let payload = "eyJpc3MiOiIxMjM0NTY3In0-x_Y".repeat(9);
+    let sig = "Ab-9_x".repeat(15);
+    let token = format!(
+        "{}_1234567_eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.{payload}.{sig}",
+        ["gh", "s"].concat()
+    );
+    assert_eq!(
+        token.len(),
+        383,
+        "the length of a token minted on 2026-12-04"
+    );
+    for (cmd, want) in [
+        (format!("echo {token}"), "echo [REDACTED]".to_string()),
+        (format!("echo {token}."), "echo [REDACTED].".to_string()),
+        (
+            format!("tool \"{token}\" x"),
+            "tool \"[REDACTED]\" x".to_string(),
+        ),
+        (
+            format!("curl -s https://api.github.com/x?t={token}&y=1"),
+            "curl -s https://api.github.com/x?t=[REDACTED]&y=1".to_string(),
+        ),
+    ] {
+        let out = redact(&cmd);
+        assert_eq!(out, want);
+        for part in [&payload[..20], &sig[..12], "eyJhbGci", "1234567"] {
+            assert!(!out.contains(part), "{part} kept: {out}");
+        }
+    }
+}
+
 #[test]
 fn leaves_ordinary_commands_alone() {
     let _l = shared();
