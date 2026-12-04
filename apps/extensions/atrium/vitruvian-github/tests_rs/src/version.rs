@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 const KIT_WITH_STATUS_WORDS: (u32, u32, u32) = (1, 4, 0);
+const KIT_WITH_AUTORELEASEPOOL: (u32, u32, u32) = (1, 9, 4);
 
 pub fn semver(text: &str) -> Option<(u32, u32, u32)> {
     let parts: Vec<&str> = text.split('.').collect();
@@ -217,6 +218,14 @@ pub fn check_version(base: &Path) -> Vec<String> {
                      before App.status took words ({}.{}.{})",
                     KIT_WITH_STATUS_WORDS.0, KIT_WITH_STATUS_WORDS.1, KIT_WITH_STATUS_WORDS.2
                 ));
+            } else if kit_ver < KIT_WITH_AUTORELEASEPOOL {
+                problems.push(format!(
+                    "Package.swift builds against kit {kit_ver_str}, \
+                     before Tool.serve drained autorelease pools ({}.{}.{})",
+                    KIT_WITH_AUTORELEASEPOOL.0,
+                    KIT_WITH_AUTORELEASEPOOL.1,
+                    KIT_WITH_AUTORELEASEPOOL.2
+                ));
             }
         }
     }
@@ -295,9 +304,10 @@ mod tests {
 
     #[test]
     fn kit_at_threshold() {
-        let text = r#".package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.4.0"),"#;
+        let text = r#".package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),"#;
         let ver = extract_kit_version(text).unwrap();
         let parsed = semver(&ver).unwrap();
         assert!(parsed >= KIT_WITH_STATUS_WORDS);
+        assert!(parsed >= KIT_WITH_AUTORELEASEPOOL);
     }
 }
