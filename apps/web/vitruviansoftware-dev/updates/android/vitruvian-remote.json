@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.56",
-  "versionCode": 156,
+  "version": "0.1.57",
+  "versionCode": 157,
   "minSdk": 26,
-  "published": "2026-11-20",
+  "published": "2026-12-03",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.56/VitruvianRemote-0.1.56.apk",
-    "size": 12819152,
-    "sha256": "b0bca41d97bfd4d10d4043745e0fdd673335fa863fa2ed5583b5f3e847924188"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.57/VitruvianRemote-0.1.57.apk",
+    "size": 16244509,
+    "sha256": "cb2c669db9a1e07d8a84f2844799dcda47facdeaad8af5b7c4c0287d887750d7"
   },
-  "notes": ["reconnect to Google's speech engine after it restarts"]
+  "notes": ["read Codex replies aloud"]
 }
