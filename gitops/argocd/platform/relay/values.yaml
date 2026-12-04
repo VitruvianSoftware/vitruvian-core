@@ -19,16 +19,22 @@
 # SOFTWARE.
 
 # Live values for the Vitruvian Relay chart (apps/suites/vitruvian-relay/relay/deploy/chart).
-# The digest is pinned by hand (no image updater): take a new one from the
-# vitruvian-relay-image run's summary. The connector's compiled-in defaults
-# must match this file (test defaults_match_relay_stack).
+# The connector's compiled-in defaults must match this file (test
+# defaults_match_relay_stack).
 #
 # The new relay: relay.vitruviansoftware.dev, devices and calls in Postgres
 # (relay-db), no volume, access by the relay-user role, and the dashboard. One
 # replica (the chart's own, with Recreate): the relay holds each computer's
 # connection and each sign-in session in memory.
 image:
+  # Updated automatically by argocd-image-updater when a new digest lands
+  # behind ghcr.io/vitruviansoftware/vitruvian-relay:main
+  # (argocd-image-updater/resources/imageupdater-relay.yaml). It opens a PR that
+  # merges itself on green CI; Argo CD rolls the new image out on merge.
   digest: "b75918f1bfca1cbf894f7eef2d935ba45bd2102a@sha256:e47bd8db3896c31d6c7d42327fd94f5f18dde0e2bffd9bf78b5d6e9d75c43313"
+  # Must match the ImageUpdater's imageName: the updater watching any other
+  # name never sees a new build.
+  repository: ghcr.io/vitruviansoftware/vitruvian-relay
 
 hostname: relay.vitruviansoftware.dev
 
