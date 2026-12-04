@@ -391,13 +391,13 @@ fn m_url_userinfo(t: &[char], i: usize) -> Option<(usize, String)> {
 /// Two shapes. The classic one is 20+ letters and digits. Since 2026-10-02 an
 /// App installation token is `ghs_<app id>_<JWT>` instead: about 380-520
 /// characters, where the JWT is three base64url parts (letters, digits, `_`,
-/// `-`) joined by `.`, and its header always starts `eyJ` (`{"`). The classic
-/// rule stopped at the `_` after the app id and redacted nothing. The new
-/// shape is matched only by its `<digits>_eyJ` start, so an identifier like
-/// `ghu_user_profile` or a file name like `ghp_<20 chars>.md` keeps what it
-/// kept before. It runs to the end of the token, with no length cap, and only
-/// a trailing `.` is left outside it (a sentence's full stop): `-` is a
-/// base64url character, so a signature can end with one.
+/// `-`) joined by `.`. The classic rule stopped at the `_` after the app id
+/// and redacted nothing. The new shape is matched by `<digits>_` and then
+/// three non-empty parts joined by `.` (no assumption about what the header
+/// says), so an identifier like `ghu_user_profile` or a file name like
+/// `ghs_1234567_notes.txt` keeps what it kept before. Neither shape has a
+/// length cap. Only a trailing `.` is left outside a token (a sentence's full
+/// stop): `-` is a base64url character, so a signature can end with one.
 fn gh_token_end(t: &[char], i: usize) -> Option<usize> {
     if !(starts_at(t, i, "gh")
         && t.get(i + 2).map_or(false, |c| "pousr".contains(*c))
@@ -406,20 +406,21 @@ fn gh_token_end(t: &[char], i: usize) -> Option<usize> {
         return None;
     }
     let b = i + 4;
-    let digits = run(t, b, 21, |c| c.is_ascii_digit());
-    if (1..=20).contains(&(digits - b))
-        && t.get(digits) == Some(&'_')
-        && starts_at(t, digits + 1, "eyJ")
-    {
-        let mut e = run(t, digits + 1, usize::MAX, |c| {
+    let digits = run(t, b, usize::MAX, |c| c.is_ascii_digit());
+    if digits > b && t.get(digits) == Some(&'_') {
+        let jwt = digits + 1;
+        let mut e = run(t, jwt, usize::MAX, |c| {
             c.is_ascii_alphanumeric() || "_-.".contains(c)
         });
-        while t[e - 1] == '.' {
+        while e > jwt && t[e - 1] == '.' {
             e -= 1;
         }
-        return Some(e);
+        let parts: Vec<&[char]> = t[jwt..e].split(|&c| c == '.').collect();
+        if parts.len() >= 3 && parts.iter().all(|p| !p.is_empty()) {
+            return Some(e);
+        }
     }
-    let e = run(t, b, 255, |c| c.is_ascii_alphanumeric());
+    let e = run(t, b, usize::MAX, |c| c.is_ascii_alphanumeric());
     (e - b >= 20).then_some(e)
 }
 
