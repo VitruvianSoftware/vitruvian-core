@@ -554,12 +554,24 @@ import Testing
         #expect(BoundedStandardInput.read(fd: pipe.fileHandleForReading.fileDescriptor) == Data("{\"a\":1}".utf8))
     }
 
-    @Test func givesUpOnAPipeNobodyCloses() {
+    /// It gives up after its own limit instead of waiting for an end that
+    /// never comes. Read on a thread of its own and waited for, so a reader
+    /// that never gives up fails at the wait instead of a busy machine's
+    /// slowness failing a fixed 3 s check.
+    @Test func givesUpOnAPipeNobodyCloses() async {
         let pipe = Pipe()
-        let start = Date()
-        let data = BoundedStandardInput.read(fd: pipe.fileHandleForReading.fileDescriptor, timeout: 0.3)
-        #expect(data.isEmpty)
-        #expect(Date().timeIntervalSince(start) < 3)
+        final class Box: @unchecked Sendable {
+            let lock = NSLock()
+            var data: Data?
+        }
+        let box = Box()
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        Thread.detachNewThread {
+            let data = BoundedStandardInput.read(fd: fd, timeout: 0.3)
+            box.lock.withLock { box.data = data }
+        }
+        await until { box.lock.withLock { box.data != nil } }
+        #expect(box.lock.withLock { box.data } == Data())
         try? pipe.fileHandleForWriting.close()
     }
 
@@ -611,10 +623,21 @@ import Testing
         #expect(data.isEmpty)
     }
 
-    @Test func aClosedDescriptorEndsTheInputAtOnce() {
-        let started = Date()
-        let data = BoundedStandardInput.read(fd: 999, timeout: 30)
-        #expect(data.isEmpty)
-        #expect(Date().timeIntervalSince(started) < 5, "POLLNVAL is the end, not something to wait out")
+    /// POLLNVAL is the end, not something to wait out: with an hour to wait,
+    /// the read still comes back. Read on a thread of its own and waited
+    /// for, so a reader that waits out its limit fails at the wait instead
+    /// of a busy machine failing a fixed 5 s check.
+    @Test func aClosedDescriptorEndsTheInputAtOnce() async {
+        final class Box: @unchecked Sendable {
+            let lock = NSLock()
+            var data: Data?
+        }
+        let box = Box()
+        Thread.detachNewThread {
+            let data = BoundedStandardInput.read(fd: 999, timeout: 3600)
+            box.lock.withLock { box.data = data }
+        }
+        await until { box.lock.withLock { box.data != nil } }
+        #expect(box.lock.withLock { box.data } == Data())
     }
 }

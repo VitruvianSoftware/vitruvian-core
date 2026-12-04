@@ -1116,6 +1116,27 @@ private let unreadableSettings = "{ not json"
 
 // MARK: - A hook whose stdin never closes
 
+/// The time limit's timer for `boundedRun`, held: the test fires it itself
+/// instead of waiting for a clock that a busy machine can delay.
+final class HeldTimer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var item: DispatchWorkItem?
+    private var limit: TimeInterval?
+
+    var seconds: TimeInterval? { lock.withLock { limit } }
+    var isCancelled: Bool { lock.withLock { item?.isCancelled ?? false } }
+
+    func schedule(_ seconds: TimeInterval, _ timer: DispatchWorkItem) {
+        lock.withLock {
+            limit = seconds
+            item = timer
+        }
+    }
+
+    /// The limit passes now.
+    func fire() { lock.withLock { item }?.perform() }
+}
+
 /// A flag one task sets and another reads.
 private final class Finished: @unchecked Sendable {
     private let lock = NSLock()
@@ -1148,14 +1169,17 @@ private final class Finished: @unchecked Sendable {
             }
             finished.set()
         }
-        var waited = 0
-        while !finished.isSet, waited < 90 {
-            try await Task.sleep(for: .milliseconds(100))
-            waited += 1
-        }
+        // The hook gives up on its input after its own 4 s limit; however
+        // long a busy machine takes to get there, the answer comes.
+        let started = ContinuousClock.now
+        await until { finished.isSet }
+        let waited = ContinuousClock.now - started
         let answered = finished.isSet
         // Let a reader that waits for the end of input finish, so a build
         // that still has the bug fails here instead of hanging the run.
+        // The hook's own reader thread may still be inside read(2) on the
+        // pipe when standard input is put back below: a read in progress
+        // keeps the pipe it started on, and this close ends it there.
         close(ends[1])
         var more = 0
         while !finished.isSet, more < 30 {
@@ -1165,23 +1189,44 @@ private final class Finished: @unchecked Sendable {
         dup2(saved, 0)
         close(saved)
         close(ends[0])
-        #expect(answered, "the hook was still waiting for its input after \(Double(waited) / 10) s")
+        #expect(answered, "the hook was still waiting for its input after \(waited)")
         let log = (try? String(contentsOf: HookDecisionLog.url(beside: settingsURL), encoding: .utf8)) ?? ""
         #expect(log.contains("claude-code silent the agent did not finish sending the hook's input"), "\(log)")
     }
 
+    /// The limit passes while the work is still running (the test fires
+    /// the limit's timer from inside the work, so no clock decides it): the
+    /// run is logged as late and still waited for. A quick run calls the
+    /// timer off and logs nothing.
     @Test func aHookThatTakesLongerThanItsLimitSaysSoAndIsStillWaitedFor() async throws {
         let late = Finished()
-        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2, late: { late.set() }) {
-            try? await Task.sleep(for: .seconds(2))
+        let timer = HeldTimer()
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.2, late: { late.set() }, schedule: timer.schedule) {
+            timer.fire()
             return CLIOutput(stdout: ["late"])
         }
+        #expect(timer.seconds == 0.2, "the timer is the limit given")
         #expect(late.isSet, "a run past its limit is logged")
         #expect(output == CLIOutput(stdout: ["late"]), "and not abandoned: a broadcast may still be sending")
         let notLate = Finished()
-        let quick = await VitruvianSpeakerCommandLine.boundedRun(within: 1, late: { notLate.set() }) { CLIOutput(stdout: ["{}"]) }
+        let quickTimer = HeldTimer()
+        let quick = await VitruvianSpeakerCommandLine.boundedRun(
+            within: 1, late: { notLate.set() }, schedule: quickTimer.schedule) { CLIOutput(stdout: ["{}"]) }
         #expect(quick == CLIOutput(stdout: ["{}"]))
-        try await Task.sleep(for: .seconds(1.5))
-        #expect(!notLate.isSet, "a quick run logs nothing")
+        #expect(quickTimer.isCancelled, "the limit's timer is called off once the work is done")
+        quickTimer.fire()
+        #expect(!notLate.isSet, "a quick run logs nothing, even when its timer goes off after")
+    }
+
+    /// The real timer, as the hook uses it: the work runs until the limit
+    /// has passed and been logged, however long a busy machine takes.
+    @Test func theRealTimerLogsALateRun() async {
+        let late = Finished()
+        let output = await VitruvianSpeakerCommandLine.boundedRun(within: 0.05, late: { late.set() }) {
+            await until { late.isSet }
+            return CLIOutput(stdout: ["late"])
+        }
+        #expect(late.isSet)
+        #expect(output == CLIOutput(stdout: ["late"]))
     }
 }

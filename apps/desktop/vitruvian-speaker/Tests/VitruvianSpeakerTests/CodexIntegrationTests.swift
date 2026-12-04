@@ -438,9 +438,10 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
     }
 
     /// Runs `operation` on another thread while this one holds the file
-    /// lock for `url`, and checks the file is still `expected` after half a
-    /// second: a writer that did not wait for the lock would have changed it
-    /// by then. Then lets go and checks the operation finishes and changed it.
+    /// lock for `url`, and checks the file is still `expected` once the
+    /// writer is waiting on that lock (`FileLock.waiters`): a writer that did
+    /// not wait would never be counted there, and fails at that wait. Then
+    /// lets go and checks the operation finishes and changed it.
     private func expectWaitsForTheFileLock(
         url: URL, expected: String, _ operation: @escaping @Sendable () throws -> Void
     ) throws {
@@ -448,18 +449,26 @@ private func stopHandlers(_ url: URL) throws -> [[String: Any]] {
         let box = Box()
         let started = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
-        try FileLock.withExclusiveLock(at: CodexHooksFile.lockURL(for: url)) {
+        let lockURL = CodexHooksFile.lockURL(for: url)
+        let deadline = Date().addingTimeInterval(waitLeftSeconds())
+        try FileLock.withExclusiveLock(at: lockURL) {
             Thread.detachNewThread {
                 started.signal()
                 box.outcome = Result { try operation() }
                 finished.signal()
             }
             started.wait()
-            Thread.sleep(forTimeInterval: 0.5)
+            while FileLock.waiters(at: lockURL) == 0 {
+                guard Date() < deadline else {
+                    Issue.record("the writer never waited for the lock")
+                    break
+                }
+                usleep(1000)
+            }
             let held = try String(contentsOf: url, encoding: .utf8)
             #expect(held == expected, "the writer did not wait for the lock")
         }
-        #expect(finished.wait(timeout: .now() + 30) == .success)
+        #expect(finished.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .success)
         try box.outcome?.get()
         #expect(try String(contentsOf: url, encoding: .utf8) != expected, "the writer did its work once the lock was free")
     }

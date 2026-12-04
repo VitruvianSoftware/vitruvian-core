@@ -752,7 +752,7 @@ final class SlowTabs: ScriptRunner, @unchecked Sendable {
         return "not killed"
         """
         let runner = OSAScriptRunner(deadline: 1, expire: {
-            while !FileManager.default.fileExists(atPath: marker.path), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            await until { FileManager.default.fileExists(atPath: marker.path) }
         })
         let result = await runner.run(script)
         #expect(result == .success("1:2:www.youtube.com,"), "the deadline must stop the hang, and the paused tab still comes back")

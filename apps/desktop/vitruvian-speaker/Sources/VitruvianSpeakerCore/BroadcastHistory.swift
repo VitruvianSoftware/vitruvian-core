@@ -44,6 +44,14 @@ public final class BroadcastHistory: Sendable {
     public static let limit = 30
 
     public let fileURL: URL
+    /// How the list is written to `fileURL`.
+    typealias Write = @Sendable (_ data: Data, _ to: URL) throws -> Void
+    /// Atomic and synced to disk: what the app always uses.
+    static let atomicWrite: Write = { try $0.write(to: $1, options: .atomic) }
+    /// The same file, written in place without the atomic swap and sync:
+    /// for a test that writes hundreds of entries and checks none of them.
+    static let plainWrite: Write = { try $0.write(to: $1) }
+    private let write: Write
     /// The file the lock is taken on, next to the history.
     public var lockURL: URL { fileURL.appendingPathExtension("lock") }
 
@@ -53,6 +61,13 @@ public final class BroadcastHistory: Sendable {
 
     public init(fileURL: URL = BroadcastHistory.defaultURL()) {
         self.fileURL = fileURL
+        write = Self.atomicWrite
+    }
+
+    /// A history written with `write`: a test's, never the app's.
+    init(fileURL: URL, write: @escaping Write) {
+        self.fileURL = fileURL
+        self.write = write
     }
 
     /// The list on disk, newest first; empty when there is none or it does
@@ -70,7 +85,7 @@ public final class BroadcastHistory: Sendable {
         try FileLock.withExclusiveLock(at: lockURL) {
             let items = Array(([item] + load()).prefix(Self.limit))
             let data = try JSONEncoder().encode(items)
-            try data.write(to: fileURL, options: .atomic)
+            try write(data, fileURL)
             return items
         }
     }
