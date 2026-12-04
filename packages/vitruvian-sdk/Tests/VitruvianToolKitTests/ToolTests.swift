@@ -327,6 +327,36 @@ final class ToolTests: XCTestCase {
             .notice(method: "log", params: .object(["message": .string("started")])),
         ], "after the answer to initialize, never before it")
     }
+
+    #if canImport(ObjectiveC)
+    func testServeDrainsAutoreleasePoolBetweenTurns() throws {
+        let bench = Bench().hello().run("first", id: 2).run("second", id: 3).goodbye()
+        weak var weakProbe: NSObject?
+        var releasedBeforeNextTurn: Bool?
+        let tool = try bench.tool { tool in
+            tool.command("first") { _ in
+                let probe = NSObject()
+                weakProbe = probe
+                _ = Unmanaged.passRetained(probe).autorelease()
+            }
+            tool.command("second") { _ in
+                releasedBeforeNextTurn = (weakProbe == nil)
+            }
+        }
+        // Run on a dedicated Thread without an outer XCTest autoreleasepool
+        // so only `Tool.serve()`'s own pool can drain `probe` before `second`.
+        let done = DispatchSemaphore(value: 0)
+        var exitCode: Int32 = -1
+        let thread = Thread {
+            exitCode = tool.serve()
+            done.signal()
+        }
+        thread.start()
+        XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(exitCode, 0)
+        XCTAssertEqual(releasedBeforeNextTurn, true)
+    }
+    #endif
 }
 
 extension RPCMessage {
