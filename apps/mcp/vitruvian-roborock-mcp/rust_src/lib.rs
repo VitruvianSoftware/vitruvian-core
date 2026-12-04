@@ -2470,6 +2470,7 @@ mod tests {
             ".claude-plugin/marketplace.json",
             include_str!("../.claude-plugin/marketplace.json"),
         ),
+        ("server.json", include_str!("../server.json")),
     ];
 
     const MCP_CONFIGS: &[(&str, &str)] = &[

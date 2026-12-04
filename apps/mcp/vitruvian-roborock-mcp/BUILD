@@ -73,6 +73,7 @@ rust_test(
         "Cargo.toml",
         "assets/dashboard.html",
         "gemini-extension.json",
+        "server.json",
         ":plugin",
     ],
     crate = ":vitruvian_roborock_mcp_lib",

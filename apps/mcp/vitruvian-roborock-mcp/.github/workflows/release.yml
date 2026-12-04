@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.detect.outputs.version }}
+      current_version: ${{ steps.detect.outputs.current_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +69,7 @@ jobs:
             echo "::error::could not read an X.Y.Z version from Cargo.toml's [package] (got '${V}')"
             exit 1
           fi
+          echo "current_version=${V}" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v${V}" >/dev/null; then
             echo "v${V} is already released -- nothing to do."
             exit 0
@@ -159,3 +161,126 @@ jobs:
             --title "v${V}" \
             --notes "rrctl ${V}: the Roborock daemon, CLI and MCP server. Download the archive for your platform, check it against its .sha256, and put rrctl on your PATH. Or build it: cargo install --locked --git https://github.com/${REPO} --tag v${V}" \
             dist/*
+
+  publish-mcp-registry:
+    name: Publish MCPB bundle and Official MCP Registry metadata
+    needs: [detect, release]
+    if: always() && needs.detect.result == 'success' && needs.detect.outputs.current_version != '' && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      V: ${{ needs.detect.outputs.current_version }}
+      MCP_PUBLISHER_VERSION: v1.8.21
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: registry-check
+        name: Check if Official MCP Registry already has this version
+        run: |
+          set -euo pipefail
+          server_name="io.github.VitruvianSoftware/vitruvian-roborock-mcp"
+          existing="$(curl -fsSL "https://registry.modelcontextprotocol.io/v0/servers?search=${server_name}" \
+            | jq -r --arg n "$server_name" --arg v "$V" \
+              '.servers[]? | select(.server.name == $n and .server.version == $v) | .server.version' \
+            | head -n 1)"
+          if [ "$existing" = "$V" ]; then
+            echo "${server_name}@${V} is already published in the Official MCP Registry; skipping."
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package MCPB bundle and publish to Official MCP Registry
+        if: steps.registry-check.outputs.already_published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rrctl" "$RUNNER_TEMP/bundle/server"
+          gh release download "v${V}" \
+            --repo "$REPO" \
+            --pattern "rrctl-${V}-macos-universal.tar.gz*" \
+            --pattern "rrctl-${V}-linux-x86_64.tar.gz*" \
+            --dir "$RUNNER_TEMP/rrctl"
+          (cd "$RUNNER_TEMP/rrctl" && shasum -a 256 -c ./*.sha256)
+
+          tar -xzf "$RUNNER_TEMP/rrctl/rrctl-${V}-macos-universal.tar.gz" -C "$RUNNER_TEMP/bundle/server" rrctl
+          mv "$RUNNER_TEMP/bundle/server/rrctl" "$RUNNER_TEMP/bundle/server/rrctl-darwin"
+          tar -xzf "$RUNNER_TEMP/rrctl/rrctl-${V}-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/bundle/server" rrctl
+          mv "$RUNNER_TEMP/bundle/server/rrctl" "$RUNNER_TEMP/bundle/server/rrctl-linux"
+          chmod +x "$RUNNER_TEMP/bundle/server/rrctl-darwin" "$RUNNER_TEMP/bundle/server/rrctl-linux"
+
+          jq -n --arg v "$V" '{
+            manifest_version: "0.3",
+            name: "vitruvian-roborock-mcp",
+            version: $v,
+            description: "Roborock vacuum control MCP server and local daemon (rrctl).",
+            author: { name: "VitruvianSoftware" },
+            server: {
+              type: "binary",
+              entry_point: "server/rrctl-darwin",
+              mcp_config: {
+                command: "${__dirname}/server/rrctl-darwin",
+                args: ["mcp"]
+              },
+              platform_overrides: {
+                darwin: {
+                  command: "${__dirname}/server/rrctl-darwin",
+                  args: ["mcp"]
+                },
+                linux: {
+                  command: "${__dirname}/server/rrctl-linux",
+                  args: ["mcp"]
+                }
+              }
+            }
+          }' > "$RUNNER_TEMP/bundle/manifest.json"
+
+          bundle="vitruvian-roborock-mcp-${V}.mcpb"
+          (cd "$RUNNER_TEMP/bundle" && zip -r "$RUNNER_TEMP/${bundle}" .)
+          sha256="$(sha256sum "$RUNNER_TEMP/${bundle}" | awk '{print $1}')"
+          printf '%s  %s\n' "$sha256" "$bundle" > "$RUNNER_TEMP/${bundle}.sha256"
+
+          gh release upload "v${V}" \
+            --repo "$REPO" \
+            --clobber \
+            "$RUNNER_TEMP/${bundle}" \
+            "$RUNNER_TEMP/${bundle}.sha256"
+
+          bundle_url="https://github.com/${REPO}/releases/download/v${V}/${bundle}"
+          ok=0
+          for _ in 1 2 3 4 5 6; do
+            code="$(curl -sSL -o /dev/null -w '%{http_code}' "$bundle_url")"
+            if [ "$code" = "200" ]; then
+              ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::Uploaded MCPB asset not reachable at ${bundle_url} (last HTTP ${code})"
+            exit 1
+          fi
+
+          pub_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --output "$RUNNER_TEMP/mcp-publisher.tar.gz" "$pub_url"
+          echo "${MCP_PUBLISHER_SHA256}  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher"
+
+          jq --arg v "$V" --arg url "$bundle_url" --arg sha "$sha256" \
+            '.version = $v | .packages[0].identifier = $url | .packages[0].fileSha256 = $sha' \
+            server.json > "$RUNNER_TEMP/server.json"
+          mv "$RUNNER_TEMP/server.json" server.json
+
+          "$RUNNER_TEMP/mcp-publisher" validate server.json
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish server.json
+          echo "Published io.github.VitruvianSoftware/vitruvian-roborock-mcp@${V} to registry.modelcontextprotocol.io."
