@@ -573,11 +573,14 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     /// this runtime's launcher and socket folder, and it started when the
     /// record says (a record from before releases wrote the start goes by
     /// the command line alone). A reused id is left alone.
-    func stopStaleServer() {
+    ///
+    /// `readingArguments` reads a process's command line; a test gives a
+    /// stand-in for a process that has the server's.
+    func stopStaleServer(readingArguments: (Int32) -> [String]? = AIVoiceSupervisor.processArguments) {
         guard let record = runtime.serverRecord() else { return }
         if Self.isAlive(record.pythonPID),
            record.pythonStarted.map({ ProcessIdentity.of(record.pythonPID)?.started == $0 }) ?? true,
-           Self.isOurServer(arguments: Self.processArguments(record.pythonPID), layout: layout) {
+           Self.isOurServer(arguments: readingArguments(record.pythonPID), layout: layout) {
             kill(record.pythonPID, SIGTERM)
         }
         try? FileManager.default.removeItem(at: layout.serverFile)

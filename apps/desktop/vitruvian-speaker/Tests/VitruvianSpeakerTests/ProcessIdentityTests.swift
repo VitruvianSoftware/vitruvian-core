@@ -65,37 +65,15 @@ private func hasEnded(_ process: Process, as identity: ProcessIdentity?) -> Bool
     identity.map { !$0.isRunning } ?? !process.isRunning
 }
 
-/// A process with `arguments` on its command line that runs for an hour
-/// and ends at SIGTERM: perl, which puts SIGTERM back to its default first
-/// (an ignored signal is inherited, and `/bin/sh` may be any of several
-/// shells), with no child of its own to leave behind and nothing on its
-/// standard input (another suite swaps this process's own standard input
-/// while it runs).
-private func standIn(_ arguments: [String]) throws -> Process {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-    process.arguments = ["-e", #"$SIG{TERM} = "DEFAULT"; sleep 3600;"#] + arguments
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try process.run()
-    return process
-}
-
-/// Waits until `process`'s command line is one `matches` accepts; says
-/// why when it never is.
-private func waitForCommandLine(
-    of process: Process, _ matches: ([String]?) -> Bool,
-    sourceLocation: SourceLocation = #_sourceLocation
-) async {
-    await until({ matches(AIVoiceSupervisor.processArguments(process.processIdentifier)) }, sourceLocation: sourceLocation)
-    if !matches(AIVoiceSupervisor.processArguments(process.processIdentifier)) {
-        Issue.record("""
-            the stand-in's command line never matched: running \(process.isRunning), \
-            exit \(process.isRunning ? "-" : "\(process.terminationStatus)"), \
-            command line \(AIVoiceSupervisor.processArguments(process.processIdentifier) ?? ["unreadable"])
-            """, sourceLocation: sourceLocation)
-    }
+/// A command-line reader that gives `process` the command line `arguments`
+/// and reads every other process for real. The code under test is handed
+/// it, so the stand-in can be plain `/bin/sleep`: a stand-in that really
+/// had such a command line had to be `/bin/sh` or `/usr/bin/perl`, macOS
+/// launchers that, with the whole suite running at once, sometimes failed
+/// to start (perl exited 25 before running a line; 1 copy in 60).
+private func reading(_ process: Process, as arguments: [String]) -> (Int32) -> [String]? {
+    let pid = process.processIdentifier
+    return { $0 == pid ? ["/stand-in"] + arguments : AIVoiceSupervisor.processArguments($0) }
 }
 
 @Suite struct ProcessIdentityTests {
@@ -284,9 +262,9 @@ private func waitForCommandLine(
         let supervisor = AIVoiceSupervisor(
             options: .init(folder: root, model: .stock), doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
             watchesSignals: false, log: { _ in })
-        let server = try standIn([layout.launcherFile.path, layout.socketFolder.path])
+        let server = try sleeper()
         defer { server.terminate() }
-        await waitForCommandLine(of: server) { AIVoiceSupervisor.isOurServer(arguments: $0, layout: layout) }
+        let arguments = reading(server, as: [layout.launcherFile.path, layout.socketFolder.path])
         let started = try #require(ProcessIdentity.of(server.processIdentifier)?.started)
         func record(started: Double) throws {
             let record = AIVoiceServerRecord(supervisorPID: 1, pythonPID: server.processIdentifier, started: Date(), pythonStarted: started)
@@ -294,10 +272,10 @@ private func waitForCommandLine(
         }
 
         try record(started: started - 60)
-        supervisor.stopStaleServer()
+        supervisor.stopStaleServer(readingArguments: arguments)
         let identity = ProcessIdentity.of(server.processIdentifier)
         try record(started: started)
-        supervisor.stopStaleServer()
+        supervisor.stopStaleServer(readingArguments: arguments)
         await until { hasEnded(server, as: identity) }
         // How it ended, which only Foundation reports, once it has noticed.
         server.waitUntilExit()
@@ -310,13 +288,13 @@ private func waitForCommandLine(
         let supervisor = AIVoiceSupervisor(
             options: .init(folder: root, model: .stock), doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
             watchesSignals: false, log: { _ in })
-        let server = try standIn([layout.launcherFile.path, layout.socketFolder.path])
+        let server = try sleeper()
         defer { server.terminate() }
-        await waitForCommandLine(of: server) { AIVoiceSupervisor.isOurServer(arguments: $0, layout: layout) }
+        let arguments = reading(server, as: [layout.launcherFile.path, layout.socketFolder.path])
         let started = try #require(ProcessIdentity.of(server.processIdentifier)?.started)
         let record = AIVoiceServerRecord(supervisorPID: 1, pythonPID: server.processIdentifier, started: Date(), pythonStarted: started - 60)
         try AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile)
-        supervisor.stopStaleServer()
+        supervisor.stopStaleServer(readingArguments: arguments)
         // A signal sent would already be pending: a probe signal of our own
         // to a second stand-in, sent after, has arrived by the time we look.
         let probe = try sleeper()
@@ -353,22 +331,21 @@ private func waitForCommandLine(
         let stranger = try sleeper()
         defer { stranger.terminate() }
         try Data(String(stranger.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
-        runtime.stop()
+        runtime.stop(readingArguments: { _ in ["/bin/sleep", "3600"] })
 
-        // A stand-in with the supervisor's command line.
+        // A stand-in that, read through `arguments`, has the supervisor's
+        // command line.
         let args = AIVoiceRuntime.serveArguments(folder: root, model: .stock, idle: 600, owner: nil)
-        let supervisor = try standIn(args)
+        let supervisor = try sleeper()
         defer { supervisor.terminate() }
-        await waitForCommandLine(of: supervisor) { AIVoiceRuntime.isOurSupervisor(arguments: $0, layout: layout) }
+        let arguments = reading(supervisor, as: args)
         let identity = ProcessIdentity.of(supervisor.processIdentifier)
         try Data(String(supervisor.processIdentifier).utf8).write(to: layout.supervisorPIDFile)
-        runtime.stop()
+        runtime.stop(readingArguments: arguments)
         await until { hasEnded(supervisor, as: identity) }
         if !hasEnded(supervisor, as: identity) {
-            let args = AIVoiceSupervisor.processArguments(supervisor.processIdentifier) ?? []
             Issue.record("""
                 the stand-in outlived stop(): this process's SIGTERM is \(sigtermDisposition()); \
-                its command line is ours: \(AIVoiceRuntime.isOurSupervisor(arguments: args, layout: layout)); \
                 the lock is held: \(runtime.supervisorAlive)
                 """)
         }
