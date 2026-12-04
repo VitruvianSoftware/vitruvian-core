@@ -480,7 +480,13 @@ fn the_skills_are_there_and_say_what_they_should() {
     // The agent is told to leave sign-in and rules to the person.
     assert!(setup.contains("Never ask for a password"));
     assert!(control.contains("Do not edit `rules.toml`"));
-    assert!(control.contains("only when they asked for exactly that"));
+    // Resuming is the person's, in a terminal: the skill says so and says why.
+    assert!(control.contains("`vrelay resume` in a terminal"));
+    assert!(control.contains("kill switch"));
+    assert!(
+        !control.contains("`resume`"),
+        "the control skill names a resume tool"
+    );
 }
 
 #[test]

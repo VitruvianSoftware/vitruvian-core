@@ -31,10 +31,11 @@ person, at a terminal.
 - `pause` stops remote access at once: no tools are visible and every call is
   refused. A command that is already running is not stopped. Pause whenever the
   person asks, and whenever something looks wrong. It is safe to repeat.
-- `resume` turns remote access back on. It undoes the person's own safety
-  switch, so call it only when they asked for exactly that in this
-  conversation, never as a side effect of another request or because a call
-  failed while paused.
+- There is no tool to turn remote access back on, on purpose: pausing is the
+  person's kill switch, and an agent (one that has read hostile text, say) must
+  not be able to undo it. Resuming is `vrelay resume` in a terminal, run by the
+  person. If they ask you to resume, give them that command; do not look for
+  another way (editing `rules.toml` included).
 - `reload_rules` makes the running vrelay read `rules.toml` again after the
   person edited it. It waits for the running vrelay to confirm. If the file does
   not load, vrelay keeps the rules it had and the tool says why.

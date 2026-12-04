@@ -65,8 +65,8 @@ impl Backend for Fake {
         }
         self.note("status").unwrap_or_else(|e| e)
     }
-    fn set_paused(&self, paused: bool) -> Result<String> {
-        self.note(if paused { "pause" } else { "resume" })
+    fn pause(&self) -> Result<String> {
+        self.note("pause")
     }
     fn reload_rules(&self) -> Result<String> {
         self.note("reload_rules")
@@ -275,7 +275,6 @@ fn the_tools_are_exactly_these_and_none_can_sign_in_or_out_or_write_rules() {
         [
             "status",
             "pause",
-            "resume",
             "reload_rules",
             "list_tools",
             "recent_calls",
@@ -313,6 +312,10 @@ fn the_tools_are_exactly_these_and_none_can_sign_in_or_out_or_write_rules() {
 fn a_call_to_any_other_name_is_refused_and_reaches_nothing() {
     let b = Fake::default();
     for name in [
+        "resume",
+        "unpause",
+        "continue",
+        "enable",
         "login",
         "logout",
         "vrelay_login",
@@ -367,15 +370,13 @@ fn every_tool_is_annotated_and_the_hints_say_what_it_does() {
             "{read_only}"
         );
     }
-    for changes in ["pause", "resume", "reload_rules"] {
+    for changes in ["pause", "reload_rules"] {
         assert_eq!(
             by[changes]["annotations"]["readOnlyHint"], false,
             "{changes}"
         );
     }
-    // Resume undoes the person's own safety switch: clients that honour the
-    // hint ask before it. Pausing only makes the Mac safer.
-    assert_eq!(by["resume"]["annotations"]["destructiveHint"], true);
+    // Pausing only makes the Mac safer.
     assert_eq!(by["pause"]["annotations"]["destructiveHint"], false);
     assert_eq!(by["reload_rules"]["annotations"]["destructiveHint"], false);
     // Only the update check leaves the machine.
@@ -394,7 +395,6 @@ fn each_tool_runs_its_own_action_once() {
     for (name, args, want) in [
         ("status", json!({}), "status"),
         ("pause", json!({}), "pause"),
-        ("resume", json!({}), "resume"),
         ("reload_rules", json!({}), "reload_rules"),
         ("list_tools", json!({}), "list_tools"),
         ("check_for_update", json!({}), "check_for_update"),
@@ -426,7 +426,6 @@ fn a_tool_that_fails_says_so_as_a_tool_error_not_a_protocol_one() {
     };
     for name in [
         "pause",
-        "resume",
         "reload_rules",
         "list_tools",
         "recent_calls",
@@ -603,7 +602,9 @@ fn no_tool_touches_the_sign_in_the_key_or_the_rules_except_the_paused_line() {
         "recent_calls",
         "check_for_update",
         "pause",
-        "resume",
+        "status",
+        "reload_rules",
+        "recent_calls",
     ] {
         let r = call(&sys, name, json!({}));
         assert!(r.get("error").is_none(), "{name}: {r}");
@@ -628,14 +629,17 @@ fn no_tool_touches_the_sign_in_the_key_or_the_rules_except_the_paused_line() {
         }
         assert_eq!(&after[k], v, "{k} changed");
     }
-    // Pause then resume put the one switch back: the file is what it was,
-    // comments and all.
+    // Pause set the one switch and nothing else in the file moved, comments
+    // and all; and no tool, run again after it, turned it back off.
     let rules_key = before.keys().find(|k| k.ends_with("rules.toml")).unwrap();
-    assert_eq!(after[rules_key], before[rules_key]);
+    let want = String::from_utf8(before[rules_key].clone())
+        .unwrap()
+        .replace("paused = false", "paused = true");
+    assert_eq!(String::from_utf8(after[rules_key].clone()).unwrap(), want);
 }
 
 #[test]
-fn pause_changes_the_paused_line_and_nothing_else_and_resume_undoes_it() {
+fn pause_changes_the_paused_line_and_nothing_else_and_only_the_terminal_undoes_it() {
     let mac = signed_in_mac("mcp-pause");
     let path = rules::rules_path(&mac.cfg.dir);
     std::fs::write(&path, RULES).unwrap();
@@ -650,9 +654,14 @@ fn pause_changes_the_paused_line_and_nothing_else_and_resume_undoes_it() {
     let text = text_of(&r);
     assert!(text.starts_with("Paused:"), "{text}");
     assert!(text.contains("vrelay run is not running"), "{text}");
+    // There is no tool for it...
     let r = call(&sys, "resume", json!({}));
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), paused);
+    // ...and the terminal command (`vrelay resume`) is what undoes it.
+    let said = crate::control::set_paused(&mac.cfg, false).unwrap();
+    assert!(said.starts_with("Resumed:"), "{said}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), RULES);
-    assert!(text_of(&r).starts_with("Resumed:"));
 }
 
 #[test]
@@ -915,4 +924,78 @@ fn utc_formats_unix_times() {
     assert_eq!(control::utc(951_782_400), "2000-02-29T00:00:00Z");
     assert_eq!(control::utc(1_700_000_000), "2023-11-14T22:13:20Z");
     assert_eq!(control::utc(4_102_444_799), "2099-12-31T23:59:59Z");
+}
+
+/// Pause is the person's kill switch, and the agent that could undo it may be
+/// one that has read hostile text: nothing in this server may turn remote
+/// access back on, sign in or out, or write rules. Names, descriptions and
+/// the `paused` file itself are all checked.
+#[test]
+fn no_tool_resumes_logs_in_or_out_or_writes_rules() {
+    for t in tools() {
+        let name = t["name"].as_str().unwrap().to_lowercase();
+        for bad in [
+            "resume", "unpause", "continue", "enable", "restart", "start", "login", "logout",
+            "sign", "write", "edit", "set_", "rules_", "delete", "remove", "grant", "allow",
+        ] {
+            assert!(!name.contains(bad), "tool {name} looks like {bad}");
+        }
+        let desc = t["description"].as_str().unwrap().to_lowercase();
+        for bad in [
+            "turns remote access back on",
+            "turn remote access back on",
+            "unpause",
+        ] {
+            assert!(
+                !desc.contains(bad),
+                "{name}: its description offers {bad:?}"
+            );
+        }
+    }
+    assert!(!TOOL_NAMES.contains(&"resume"));
+    // `resume` the name reaches nothing, and is not listed.
+    let b = Fake::default();
+    let r = call(&b, "resume", json!({}));
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+    assert!(b.seen().is_empty());
+    let all = rpc(&b, request("tools/list", Value::Null));
+    assert!(all["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["name"] != "resume"));
+}
+
+#[test]
+fn once_paused_no_tool_turns_it_back_off() {
+    let mac = signed_in_mac("mcp-stays-paused");
+    let path = rules::rules_path(&mac.cfg.dir);
+    std::fs::write(&path, RULES).unwrap();
+    let sys = System {
+        cfg: mac.cfg.clone(),
+        host: Box::new(Github(&["0.1.0", "9.9.9"])),
+    };
+    call(&sys, "pause", json!({}));
+    // Every tool that can run here, more than once, and every name that
+    // sounds like an undo, in every order.
+    for _ in 0..2 {
+        for name in [
+            "status",
+            "reload_rules",
+            "recent_calls",
+            "check_for_update",
+            "pause",
+            "resume",
+            "unpause",
+            "login",
+            "logout",
+        ] {
+            let _ = call(&sys, name, json!({}));
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                text.contains("paused = true"),
+                "{name} left rules.toml: {text}"
+            );
+        }
+    }
 }

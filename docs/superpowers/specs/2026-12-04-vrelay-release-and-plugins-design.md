@@ -131,11 +131,13 @@ full path, as the Tesla plugin calls `teslactl`.
   (Antigravity), `gemini-extension.json` (Gemini CLI), `plugin.json`, and
   `skills/vrelay-setup/` and `skills/vrelay-control/`. Each server entry runs
   `vrelay mcp` and fails with an install link when vrelay is missing.
-- `vrelay mcp`: a stdio MCP server with `status`, `pause`, `resume`,
+- `vrelay mcp`: a stdio MCP server with `status`, `pause`,
   `reload_rules`, `list_tools` (what the rules do with each), `recent_calls`
   (from `calls.log`, newest first, capped), and `check_for_update`. It never
   signs in or out and never edits rules: those stay with the person, at a
-  terminal.
+  terminal. It has no `resume` either, on purpose: pause is the person's kill
+  switch, an agent (possibly prompt-injected) must not be able to undo it, so
+  `vrelay resume` is terminal-only.
 - `vrelay agents install|uninstall [--agents ...]` registers the plugin with
   Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI and OpenCode,
   pointing each at the installed binary by full path. Codex uses its own plugin

@@ -24,9 +24,13 @@
 //! as long as the agent that started it, and answers only that agent.
 //!
 //! It never signs in or out, and never edits the rules: those stay with the
-//! person, at a terminal. The one switch it flips is `paused` (what `vrelay
-//! pause` and `resume` set). There are exactly the tools in [`tools`]; a call
-//! to any other name is refused, and `mcp_tests` holds both facts.
+//! person, at a terminal. The one switch it flips is `paused`, and only to
+//! true (what `vrelay pause` sets). Pausing is the person's kill switch, so
+//! undoing it, `vrelay resume`, is a terminal command and there is no tool
+//! for it: an agent here may be one that was fed hostile text, and it must not
+//! be able to turn remote access back on. There are exactly the tools in
+//! [`tools`]; a call to any other name is refused, and `mcp_tests` holds both
+//! facts.
 //!
 //! The protocol is the stdio transport: one JSON-RPC message per line on
 //! stdin, one per line on stdout. Nothing else may be written to stdout, so
@@ -48,7 +52,7 @@ pub const SERVER_NAME: &str = "vitruvian-relay";
 pub const INSTRUCTIONS: &str = "Checks on and controls the vrelay connector on this Mac, \
 which lets Claude use this Mac from elsewhere.
 Start with status. If it says signed out, or the link is not connected, walk the person through the vrelay-setup skill: they sign in themselves with `vrelay login` in a terminal.
-pause stops all remote access at once and is safe whenever the person asks, or something looks wrong. resume turns remote access back on: call it only when the person asked for exactly that in this conversation, never as a side effect of another request.
+pause stops all remote access at once and is safe whenever the person asks, or something looks wrong. There is no tool to turn remote access back on: that is `vrelay resume`, which the person runs in a terminal.
 These tools cannot sign in or out and cannot edit the rules (rules.toml); do not try to do either another way. The person does that at a terminal.
 recent_calls does not show arguments (paths, commands, contents); they stay in the person's own log.";
 
@@ -63,8 +67,9 @@ const MAX_LINE: usize = 1 << 20;
 pub trait Backend {
     /// What `vrelay status` prints.
     fn status(&self) -> String;
-    /// Sets `paused` and reloads, as `vrelay pause` / `vrelay resume`.
-    fn set_paused(&self, paused: bool) -> Result<String>;
+    /// Sets `paused` and reloads, as `vrelay pause`. (Never the other way:
+    /// `vrelay resume` is terminal-only.)
+    fn pause(&self) -> Result<String>;
     /// `vrelay reload`.
     fn reload_rules(&self) -> Result<String>;
     /// `vrelay tools`, without writing the rules file.
@@ -95,8 +100,8 @@ impl Backend for System {
     fn status(&self) -> String {
         status::render(&self.cfg.dir, now_unix())
     }
-    fn set_paused(&self, paused: bool) -> Result<String> {
-        control::set_paused(&self.cfg, paused)
+    fn pause(&self) -> Result<String> {
+        control::set_paused(&self.cfg, true)
     }
     fn reload_rules(&self) -> Result<String> {
         control::reload_agent(&self.cfg, "Reloaded rules.toml.")
@@ -267,7 +272,6 @@ fn initialize(params: &Value) -> Value {
 pub const TOOL_NAMES: &[&str] = &[
     "status",
     "pause",
-    "resume",
     "reload_rules",
     "list_tools",
     "recent_calls",
@@ -298,15 +302,9 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "pause",
-            "description": "Stops remote access at once: no tools are visible and every call is refused. A command that is already running is not stopped. Sets the `paused` switch in rules.toml and has the running vrelay reload it. Safe to repeat.",
+            "description": "Stops remote access at once: no tools are visible and every call is refused. A command that is already running is not stopped. Sets the `paused` switch in rules.toml and has the running vrelay reload it. Safe to repeat. There is no tool to undo it: the person runs `vrelay resume` in a terminal.",
             "inputSchema": none,
             "annotations": hints("Pause remote access", false, false, true, false),
-        }),
-        json!({
-            "name": "resume",
-            "description": "Turns remote access back on after a pause: the relay sees the tools the rules allow again. This undoes the person's safety switch, so call it only when they asked for exactly that in this conversation.",
-            "inputSchema": none,
-            "annotations": hints("Resume remote access", false, true, true, false),
         }),
         json!({
             "name": "reload_rules",
@@ -362,8 +360,7 @@ fn call(params: &Value, backend: &dyn Backend) -> std::result::Result<Value, Fau
     let run = || -> std::result::Result<Result<String>, Fault> {
         Ok(match name {
             "status" => Ok(backend.status()),
-            "pause" => backend.set_paused(true),
-            "resume" => backend.set_paused(false),
+            "pause" => backend.pause(),
             "reload_rules" => backend.reload_rules(),
             "list_tools" => backend.list_tools(),
             "check_for_update" => backend.check_for_update(),

@@ -115,7 +115,7 @@ check.
 
 vrelay ships as a plugin for Claude Code, Claude Desktop, Codex, Antigravity,
 Gemini CLI and OpenCode: two skills (`vrelay-setup`: install, sign in, add the
-URL in Claude, the rules; `vrelay-control`: status, pause and resume, reload,
+URL in Claude, the rules; `vrelay-control`: status, pause, reload,
 recent calls, updates) and an MCP server, `vrelay mcp`, that the agent uses to
 check on and control the connector. The plugin lives in `plugin/` and is built
 into the binary, so what `vrelay agents install` writes is what ships here.
@@ -144,15 +144,17 @@ overwritten that is not this plugin's.
 | Gemini CLI | Writes the extension to `.../vrelay/agents/gemini` and installs it with `gemini extensions install --consent` (Gemini copies it; an update uninstalls vrelay's own and installs again). An extension of that name that vrelay did not install is left alone |
 | OpenCode | `opencode mcp add --global` plus the skills in `~/.config/opencode/skills`; uninstall removes the entry from `opencode.jsonc` and keeps every other byte, comments included |
 
-`vrelay mcp` has seven tools: `status`, `pause`, `resume`, `reload_rules`,
-`list_tools`, `recent_calls` (newest first, at most 100, from `calls.log`) and
+`vrelay mcp` has six tools: `status`, `pause`, `reload_rules`, `list_tools`,
+`recent_calls` (newest first, at most 100, from `calls.log`) and
 `check_for_update` (what `vrelay update --check` says). They are annotated
-(`readOnlyHint` and the rest), and `resume` is marked destructive, so a client
-that honours the hint asks first: it undoes your own safety switch.
-**It cannot sign in or out and cannot edit the rules**: there is no such tool,
-and a test holds that the sign-in, the device key and `rules.toml` (apart from
-the `paused` line `pause` and `resume` set) are untouched after every tool has
-run. `recent_calls` shows when, which tool and what happened, and only the
+(`readOnlyHint` and the rest).
+**It cannot sign in or out, cannot edit the rules, and cannot resume**: there
+is no such tool, and tests hold that, and that the sign-in, the device key and
+`rules.toml` (apart from the `paused` line, which `pause` can only set to
+true) are untouched after every tool has run. `pause` is your kill switch, and
+an agent on this Mac, one that has read hostile text for instance, must not be
+able to undo it, so turning remote access back on is `vrelay resume`, in a
+terminal, by you. `recent_calls` shows when, which tool and what happened, and only the
 *names* of the arguments, never their values (paths, commands and contents stay
 in your own `calls.log`).
 
@@ -190,13 +192,13 @@ installed vrelay.
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
 | `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, and which rules are in use |
 | `vrelay pause` | No tools visible, every call refused, at once |
-| `vrelay resume` | Undoes `pause` |
+| `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
 | `vrelay logout` | Removes the sign-in and the device key; the running agent drops its link |
 | `vrelay tools` | Lists desktop-commander's tools and what the rules do with each (`--raw` for its own list) |
 | `vrelay version` | Prints the version |
 | `vrelay update [--check\|--disable\|--enable]` | Installs the newest release if there is one (see Releases and updates); `--check` only says whether there is; `--disable` / `--enable` turn automatic updates off / on |
-| `vrelay mcp` | A stdio MCP server for an agent on this Mac: `status`, `pause`, `resume`, `reload_rules`, `list_tools`, `recent_calls`, `check_for_update` (see Agent plugins) |
+| `vrelay mcp` | A stdio MCP server for an agent on this Mac: `status`, `pause`, `reload_rules`, `list_tools`, `recent_calls`, `check_for_update` (see Agent plugins; no resume: that stays here, in a terminal) |
 | `vrelay agents install\|uninstall [--agents <list>] [--command <path>]` | Sets the plugin up in, or takes it out of, Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI and OpenCode |
 | `vrelay run` | The agent itself (launchd runs it) |
 

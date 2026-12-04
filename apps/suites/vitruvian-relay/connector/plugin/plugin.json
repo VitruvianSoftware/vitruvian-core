@@ -1,7 +1,7 @@
 {
   "name": "vitruvian-relay",
   "version": "0.1.0",
-  "description": "Check on and control the Vitruvian Relay connector (vrelay) on this Mac: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+  "description": "Check on and control the Vitruvian Relay connector (vrelay) on this Mac: status, pause, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
   "author": {
     "name": "VitruvianSoftware",
     "url": "https://github.com/VitruvianSoftware"

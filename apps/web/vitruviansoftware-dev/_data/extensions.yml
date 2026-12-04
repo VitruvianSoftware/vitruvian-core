@@ -471,7 +471,7 @@ extensions:
     kind: "plugin"
     category: "Remote Access & MCP"
     status: "in-development"
-    summary: "Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules."
+    summary: "Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause, reload rules, recent calls and updates. Skills walk through install, sign-in and rules."
     repo: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector"
     mirror_repo: ""
     source: "apps/suites/vitruvian-relay/connector"

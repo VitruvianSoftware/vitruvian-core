@@ -753,7 +753,7 @@ fn additional() -> Vec<Ext> {
             kind: s("plugin"),
             category: s("Remote Access & MCP"),
             status: s("in-development"),
-            summary: s("Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause and resume, reload rules, recent calls and updates. Skills walk through install, sign-in and rules."),
+            summary: s("Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause, reload rules, recent calls and updates. Skills walk through install, sign-in and rules."),
             repo: s("https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector"),
             mirror_repo: s(""),
             source: s("apps/suites/vitruvian-relay/connector"),
