@@ -197,6 +197,16 @@ fn requeues_a_pr_github_never_started_a_job_for() {
     assert_has(&r.posted, "re-queue 1 of 2", "counts the attempt");
     assert_has(
         &r.posted,
+        "Trying to put this back",
+        "does not claim success before it happens",
+    );
+    assert_has(
+        &r.posted,
+        "queue it again by hand",
+        "says what to do if it failed",
+    );
+    assert_has(
+        &r.posted,
         &format!("<!-- queue-requeue:{SHA} -->"),
         "carries the counter marker",
     );
@@ -312,9 +322,10 @@ fn stops_at_the_limit_for_the_same_head() {
 }
 
 /// A drop leaves auto-merge armed (no auto_merge_disabled in #5811's or
-/// #5827's timeline), so an armed PR is exactly the case to re-queue.
+/// #5827's timeline), so whether it is armed must play no part: the tool does
+/// not ask, and re-queues all the same.
 #[test]
-fn requeues_a_pr_that_still_has_auto_merge_armed() {
+fn ignores_whether_auto_merge_is_armed() {
     let r = Rq::presubmit_drop();
     let ran = r.go();
     ran.yes(ran.requeued(), "armed is not a reason to stop");

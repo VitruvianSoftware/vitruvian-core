@@ -414,7 +414,8 @@ pub fn run() -> i32 {
     let attempt = done + 1;
     let mark = format!("{MARKER}{pr_head} -->");
     let body = format!(
-        "Putting this back in the merge queue automatically (re-queue {attempt} of {max} for {}).\n\n\
+        "Trying to put this back in the merge queue automatically (re-queue {attempt} of {max} for {}). \
+         If it is not in the queue in a few minutes, the attempt failed: queue it again by hand.\n\n\
          The queue dropped this PR because GitHub never started {}: the job got no machine \
          (\"{NOT_ACQUIRED} of type hosted\"). No test failed. The queue tests the PR again from scratch.\n\n{mark}",
         short(&pr_head),
