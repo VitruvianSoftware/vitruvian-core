@@ -1443,6 +1443,14 @@ bazel_dep(name = "protobuf", version = "35.1")
 bazel_dep(name = "protovalidate", version = "1.2.2")
 bazel_dep(name = "rules_foreign_cc", version = "0.15.1")
 bazel_dep(name = "grpc-java", version = "1.78.0")
+
+# cel-spec is the Bazel module for the Go module cel.dev/expr. grpc-java and
+# xds pull in 0.15.0, while the go.work graph needs cel.dev/expr v0.25.1
+# (through grpc-go/xds). go_deps builds Go code against the bazel_dep version,
+# so without this floor every build warns "Mismatch between versions requested
+# for Go module cel.dev/expr" and Go compiles against the older one. Keep it
+# equal to the cel.dev/expr version go_deps resolves.
+bazel_dep(name = "cel-spec", version = "0.25.1")
 bazel_dep(name = "bazel_jar_jar", version = "0.1.12")
 bazel_dep(name = "rules_scala", version = "7.2.6")
 
