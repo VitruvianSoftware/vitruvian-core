@@ -3016,12 +3016,89 @@ public struct VitruvianCodeSlashCommand: Identifiable, Equatable, Sendable {
         return result
     }
 
-    /// Commands whose name starts with what follows the `/` in `draft`;
-    /// empty unless the draft is a lone `/word` with no space yet.
+    /// The commands that match what follows the `/` in `draft`, best first;
+    /// empty unless the draft is a lone `/word` with no space yet. A bare `/`
+    /// lists them all in their usual order.
+    ///
+    /// Ranked as T3 Code's composer ranks them (`searchSlashCommandItems`,
+    /// pingdotgg/t3code@d6e5f2e0): the name matching exactly, then from its
+    /// start, then at the start of a word in it, then anywhere in it, then
+    /// with letters in between (`/cpt` finds `/compact`); after those, the
+    /// description, so `/rewind` finds `/checkpoints`. Shorter names and
+    /// earlier matches rank higher, and built-ins come before the agent's
+    /// own commands when two rank the same.
     public static func matching(_ draft: String, in commands: [VitruvianCodeSlashCommand]) -> [VitruvianCodeSlashCommand] {
         guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
-        let query = draft.dropFirst().lowercased()
-        return commands.filter { query.isEmpty || $0.name.lowercased().hasPrefix(query) }
+        let query = String(draft.drop(while: { $0 == "/" })).lowercased()
+        guard !query.isEmpty else { return commands }
+        let ranked = commands.compactMap { command -> (command: VitruvianCodeSlashCommand, score: Int)? in
+            score(command, query: query).map { (command, $0) }
+        }
+        return ranked.sorted { left, right in
+            if left.score != right.score { return left.score < right.score }
+            if left.command.isBuiltIn != right.command.isBuiltIn { return left.command.isBuiltIn }
+            return left.command.name < right.command.name
+        }.map(\.command)
+    }
+
+    /// Lower is better; nil when neither the name nor the description matches.
+    static func score(_ command: VitruvianCodeSlashCommand, query: String) -> Int? {
+        let name = SearchRank.score(value: command.name.lowercased(), query: query,
+                                    exact: 0, prefix: 2, boundary: 4, includes: 6, fuzzy: 100,
+                                    boundaryMarkers: ["-", "_", "/"])
+        let description = SearchRank.score(value: command.description.lowercased(), query: query,
+                                           exact: 20, prefix: 22, boundary: 24, includes: 26)
+        return [name, description].compactMap { $0 }.min()
+    }
+
+    /// T3 Code's `scoreQueryMatch` and `scoreSubsequenceMatch`
+    /// (`packages/shared/src/searchRanking.ts`): each kind of match has a
+    /// base, plus penalties for how far in it starts and how much longer
+    /// the value is than the query. Both strings come lowercased.
+    enum SearchRank {
+        static func score(value: String, query: String, exact: Int, prefix: Int, boundary: Int, includes: Int,
+                          fuzzy: Int? = nil, boundaryMarkers: [String] = [" ", "-", "_", "/"]) -> Int? {
+            let value = Array(value), query = Array(query)
+            guard !value.isEmpty, !query.isEmpty else { return nil }
+            if value == query { return exact }
+            let lengthPenalty = min(64, max(0, value.count - query.count))
+            if value.starts(with: query) { return prefix + lengthPenalty }
+            let starts = boundaryMarkers.compactMap { marker -> Int? in
+                index(of: Array(marker) + query, in: value).map { $0 + marker.count }
+            }
+            if let start = starts.min() { return boundary + start * 2 + lengthPenalty }
+            if let start = index(of: query, in: value) { return includes + start * 2 + lengthPenalty }
+            if let fuzzy, let gaps = subsequence(query, in: value) { return fuzzy + gaps }
+            return nil
+        }
+
+        /// Where `needle` first occurs in `haystack`, in characters.
+        static func index(of needle: [Character], in haystack: [Character]) -> Int? {
+            guard needle.count <= haystack.count else { return nil }
+            for start in 0...(haystack.count - needle.count)
+            where haystack[start..<(start + needle.count)].elementsEqual(needle) {
+                return start
+            }
+            return nil
+        }
+
+        /// `query`'s letters in order somewhere in `value`, scored by where
+        /// they start, the gaps between them and how much longer `value` is.
+        static func subsequence(_ query: [Character], in value: [Character]) -> Int? {
+            var next = 0, first = -1, previous = -1, gapPenalty = 0
+            for (index, character) in value.enumerated() where character == query[next] {
+                if first == -1 { first = index }
+                if previous != -1 { gapPenalty += index - previous - 1 }
+                previous = index
+                next += 1
+                if next == query.count {
+                    let spanPenalty = index - first + 1 - query.count
+                    let lengthPenalty = min(64, value.count - query.count)
+                    return first * 2 + gapPenalty * 3 + spanPenalty + lengthPenalty
+                }
+            }
+            return nil
+        }
     }
 }
 

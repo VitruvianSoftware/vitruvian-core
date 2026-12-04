@@ -308,4 +308,53 @@ final class SlashCommandTests: XCTestCase {
                        ComposerSuggestionList.maxRowsHeight)
         XCTAssertEqual(ComposerSuggestionList.rowsHeight(for: 1), ComposerSuggestionList.rowHeight + 6)
     }
+
+    // MARK: Finding a command in the `/` list (ranked as T3 Code ranks it)
+
+    private func names(_ draft: String,
+                       in commands: [VitruvianCodeSlashCommand] = VitruvianCodeSlashCommand.builtIns) -> [String] {
+        VitruvianCodeSlashCommand.matching(draft, in: commands).map(\.name)
+    }
+
+    func testAnyPartOfTheNameFindsTheCommand() {
+        XCTAssertEqual(names("/pact").first, "compact", "the middle of a name")
+        XCTAssertEqual(names("/points").first, "checkpoints", "the end of a name")
+    }
+
+    func testLettersInOrderFindTheCommand() {
+        XCTAssertEqual(names("/cpt").first, "compact")
+        XCTAssertEqual(names("/wktr").first, "worktree")
+    }
+
+    func testTheDescriptionFindsTheCommand() {
+        XCTAssertEqual(names("/rewind"), ["checkpoints"], "only its description says rewind")
+        XCTAssertEqual(names("/cron"), ["automations"])
+    }
+
+    func testTheClosestMatchComesFirstSoTabTakesIt() throws {
+        XCTAssertEqual(names("/plan").first, "plan", "an exact name first")
+        let c = names("/c")
+        XCTAssertEqual(Array(c.prefix(4)), ["cost", "clear", "compact", "checkpoints"],
+                       "names starting with c, shortest first")
+        let race = try XCTUnwrap(c.firstIndex(of: "race"), "a c inside the name matches too")
+        XCTAssertLessThan(try XCTUnwrap(c.firstIndex(of: "checkpoints")), race,
+                          "a name starting with c beats one with a c inside")
+    }
+
+    func testABuiltInComesBeforeAnAgentCommandThatMatchesAsWell() {
+        let commands = [VitruvianCodeSlashCommand(name: "abcd", description: ""),
+                        VitruvianCodeSlashCommand(name: "abce", description: "", isBuiltIn: true)]
+        XCTAssertEqual(names("/abc", in: commands), ["abce", "abcd"])
+    }
+
+    func testABareSlashListsEveryCommandInItsUsualOrder() {
+        XCTAssertEqual(names("/"), VitruvianCodeSlashCommand.builtIns.map(\.name))
+    }
+
+    func testAPathOrASentenceOpensNoList() {
+        XCTAssertEqual(names("/Users/james/notes.md"), [])
+        XCTAssertEqual(names("/compact now"), [], "a space ends the command")
+        XCTAssertEqual(names("/zzqx"), [], "nothing matches")
+        XCTAssertEqual(names("compact"), [], "no slash")
+    }
 }
