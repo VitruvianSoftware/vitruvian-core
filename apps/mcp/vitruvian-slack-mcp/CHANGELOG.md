@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-slack-mcp-v1.26.1...vitruvian-slack-mcp-v1.27.0) (2026-12-04)
+
+
+### Features
+
+* **mcp:** add Official MCP Registry, Glama, Gemini CLI manifests and list vitruvian-tesla-mcp on site ([#5836](https://github.com/VitruvianSoftware/vitruvian-core/issues/5836)) ([ccd6fd9](https://github.com/VitruvianSoftware/vitruvian-core/commit/ccd6fd9acd735b25354bbda111b268786b8a2cbf))
+
 ## [1.26.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-slack-mcp-v1.26.0...vitruvian-slack-mcp-v1.26.1) (2026-11-22)
 
 
