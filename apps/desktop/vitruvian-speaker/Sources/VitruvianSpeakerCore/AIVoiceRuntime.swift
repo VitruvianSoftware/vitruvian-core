@@ -36,10 +36,10 @@ import os
 // side, any process -- the long-lived app or extension, a short `--say` --
 // starts the supervisor when it is not running and then talks to its
 // server. Preparing (installing, then the first model download of about
-// 3.5 GB) happens there, in the background, so no announcement ever waits
+// 2.3 GB) happens there, in the background, so no announcement ever waits
 // for it: until the voice is ready, announcements use the Mac voice. At
 // most one model is loaded at a time. The supervisor stops the server after
-// 20 minutes without use, when the app that started it quits, and when
+// 5 minutes without use, when the app that started it quits, and when
 // asked.
 
 // MARK: - Where the files are
@@ -156,9 +156,9 @@ public struct AIVoiceServerRecord: Codable, Equatable, Sendable {
 
 // MARK: - When to stop
 
-/// Stop the server after `idle` seconds without use (default 20 minutes).
+/// Stop the server after `idle` seconds without use (default 5 minutes).
 public struct AIVoiceIdlePolicy: Sendable, Equatable {
-    public static let defaultIdleSeconds: TimeInterval = 20 * 60
+    public static let defaultIdleSeconds: TimeInterval = 5 * 60
 
     public var idle: TimeInterval
 

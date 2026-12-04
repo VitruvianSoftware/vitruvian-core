@@ -219,7 +219,7 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
 @Suite struct AIVoiceRequestTests {
     @Test func aStockVoiceStreamsPCMWithItsSpeaker() throws {
         let body = AIVoiceRequest.stock("Hello.", speaker: "Aiden")
-        #expect(body["model"] as? String == "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16")
+        #expect(body["model"] as? String == "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit")
         #expect(body["input"] as? String == "Hello.")
         #expect(body["voice"] as? String == "Aiden")
         #expect(body["response_format"] as? String == "pcm")
@@ -233,7 +233,7 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     @Test func aCloneSendsItsClipAndTranscriptAndNoVoice() {
         let body = AIVoiceRequest.clone("Hi.", referenceAudio: URL(fileURLWithPath: "/data/ai-voices/n-1/reference.wav"),
                                         referenceText: "Good evening.")
-        #expect(body["model"] as? String == "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16")
+        #expect(body["model"] as? String == "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit")
         #expect(body["ref_audio"] as? String == "/data/ai-voices/n-1/reference.wav")
         #expect(body["ref_text"] as? String == "Good evening.")
         #expect(body["voice"] == nil, "the Base model refuses a voice alongside a reference clip")
@@ -242,7 +242,7 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
 
     @Test func aDesignAsksForOneWAVInTheDescribedVoice() {
         let body = AIVoiceRequest.design(AIVoiceCommand.referenceSentence, description: "A deep warm voice.")
-        #expect(body["model"] as? String == "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16")
+        #expect(body["model"] as? String == "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-4bit")
         #expect(body["instruct"] as? String == "A deep warm voice.")
         #expect(body["input"] as? String == AIVoiceCommand.referenceSentence)
         #expect(body["response_format"] as? String == "wav")
@@ -282,8 +282,8 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
     }
 
     @Test func theLoadedModelsAreReadFromTheServersList() {
-        let data = Data(#"{"object":"list","data":[{"id":"mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16","object":"model"}]}"#.utf8)
-        #expect(AIVoiceRuntime.loadedModels(data) == ["mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"])
+        let data = Data(#"{"object":"list","data":[{"id":"mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit","object":"model"}]}"#.utf8)
+        #expect(AIVoiceRuntime.loadedModels(data) == ["mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit"])
         #expect(AIVoiceRuntime.loadedModels(Data("nope".utf8)) == nil)
     }
 }
@@ -610,17 +610,17 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
 // MARK: - The runtime
 
 @Suite struct AIVoiceRuntimeTests {
-    @Test func itStopsAfterTwentyIdleMinutes() {
+    @Test func itStopsAfterFiveIdleMinutes() {
         let policy = AIVoiceIdlePolicy()
-        #expect(policy.idle == 20 * 60)
+        #expect(policy.idle == 5 * 60)
         let start = Date(timeIntervalSince1970: 1_000_000)
         #expect(policy.lastActivity(used: nil, started: start) == start)
         #expect(policy.lastActivity(used: start.addingTimeInterval(-50), started: start) == start)
         let used = start.addingTimeInterval(300)
         #expect(policy.lastActivity(used: used, started: start) == used)
-        #expect(!policy.shouldStop(lastActivity: used, now: used.addingTimeInterval(19 * 60 + 59)))
-        #expect(policy.shouldStop(lastActivity: used, now: used.addingTimeInterval(20 * 60)))
-        #expect(policy.remaining(lastActivity: used, now: used.addingTimeInterval(60)) == 19 * 60)
+        #expect(!policy.shouldStop(lastActivity: used, now: used.addingTimeInterval(4 * 60 + 59)))
+        #expect(policy.shouldStop(lastActivity: used, now: used.addingTimeInterval(5 * 60)))
+        #expect(policy.remaining(lastActivity: used, now: used.addingTimeInterval(60)) == 4 * 60)
         #expect(AIVoiceIdlePolicy(idle: 5).idle == 60, "never under a minute")
     }
 
@@ -669,7 +669,7 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         let runtime = AIVoiceRuntime(layout: AIVoiceLayout(root: home), http: NoServer(), launcher: RecordingLauncher(),
                                      home: home, environment: [:])
         #expect(!runtime.modelDownloaded(.stock))
-        let snapshots = home.appendingPathComponent(".cache/huggingface/hub/models--mlx-community--Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16/snapshots")
+        let snapshots = home.appendingPathComponent(".cache/huggingface/hub/models--mlx-community--Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit/snapshots")
         // Another revision than the pinned one does not count.
         let other = snapshots.appendingPathComponent("0000000000000000000000000000000000000000")
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
