@@ -253,7 +253,16 @@ What we learned:
 
 - **The Mac dialog stays open while the phone has the question.** Claude Code shows its own dialog
   as soon as the hook starts and closes it when the hook answers, so the Mac and the phone race and
-  either can answer. Nothing to build; the phone screen should not say "answer here only".
+  either can answer. Checked directly: with a question parked on the helper and the hook still
+  waiting, the dialog was on screen. So a parked question never delays the Mac, and the `a2ui`
+  capability is remembered after the phone's link drops on purpose: a phone that is away with
+  the app closed still gets the notification and can answer.
+- **Gap: an answer given on the Mac does not reach the helper.** After choosing on the Mac, Claude
+  carried on, but the hook process kept waiting and the question stayed in
+  `GET /v1/claude/questions` until the deadline. The phone would show a question that is already
+  answered (and an answer from it then does nothing). Today's permission prompts behave the same.
+  Proposed fix, before Phase 2 ships: a `PostToolUse` hook entry (and `Stop` / `UserPromptSubmit`)
+  that tells the helper the session moved on, so it drops that session's parked questions.
 - **Two older bugs had switched the existing permission feature off entirely** since the Rust port
   of the helper (#3964, 2026-10-26): the hook posted to port 9949 while the helper listens on
   7411, and the helper answered `/permission/decide` while the phone calls `/permissions/decide`.

@@ -374,10 +374,8 @@ fn read_claude_settings(path: &Path) -> Result<ClaudeSettingsFile, String> {
         }
     }
 
-    for event in HOOK_EVENTS {
-        f.groups(event)?;
-    }
-
+    // Each event's groups are checked where they are used (`groups`), so a
+    // malformed Elicitation entry cannot hide a working PermissionRequest one.
     Ok(f)
 }
 
@@ -405,7 +403,14 @@ pub fn install_claude_hook(path: &Path, remove: bool, ours: &str) -> Result<Stri
     let mut all_exact = true;
     let mut kept_by_event = Vec::with_capacity(HOOK_EVENTS.len());
     for event in HOOK_EVENTS {
-        let (kept, removed, exact) = without_our_hook(&f.groups(event)?, ours);
+        let groups = match f.groups(event) {
+            Ok(g) => g,
+            // Turning off still removes our entries from the events we can
+            // read; one we cannot read is left exactly as it is.
+            Err(_) if remove => continue,
+            Err(e) => return Err(e),
+        };
+        let (kept, removed, exact) = without_our_hook(&groups, ours);
         removed_any += removed;
         all_exact = all_exact && removed == 1 && exact;
         kept_by_event.push((*event, kept));
@@ -822,6 +827,24 @@ mod tests {
         install_claude_hook(&path, true, TEST_HOOK_COMMAND).unwrap();
         assert!(!claude_forms_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
         assert_same_json(&path, "{}");
+    }
+
+    #[test]
+    fn test_a_bad_elicitation_entry_does_not_hide_or_trap_the_switch() {
+        let dir = temp_dir();
+        let path = dir.join("settings.json");
+        let start = format!(
+            r#"{{"hooks":{{"Elicitation":"not an array","PermissionRequest":[{{"matcher":"","hooks":[{{"type":"command","command":"{TEST_HOOK_COMMAND}","timeout":150}}]}}]}}}}"#
+        );
+        std::fs::write(&path, &start).unwrap();
+        // The switch still reads as on; forms reports the problem.
+        assert!(claude_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+        assert!(claude_forms_hook_installed(&path, TEST_HOOK_COMMAND).is_err());
+        // Turning off works and leaves the bad entry untouched.
+        let msg = install_claude_hook(&path, true, TEST_HOOK_COMMAND).unwrap();
+        assert!(msg.starts_with("removed"), "{msg}");
+        assert!(!claude_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+        assert_same_json(&path, r#"{"hooks":{"Elicitation":"not an array"}}"#);
     }
 
     #[test]

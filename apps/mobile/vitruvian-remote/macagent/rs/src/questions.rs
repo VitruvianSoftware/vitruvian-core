@@ -94,6 +94,9 @@ pub struct ChoiceOption {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChoiceQuestion {
+    /// The question text exactly as Claude sent it: `answers` are keyed by it.
+    pub key: String,
+    /// The same text, trimmed, for display.
     pub question: String,
     pub header: String,
     pub options: Vec<ChoiceOption>,
@@ -250,11 +253,12 @@ pub fn parse_choice(tool_input: &JsonValue) -> Result<Spec, String> {
     }
     let mut out = Vec::with_capacity(qs.len());
     for q in qs {
-        let question = q.get_str("question").trim().to_string();
+        let key = q.get_str("question").to_string();
+        let question = key.trim().to_string();
         if question.is_empty() {
             return Err("a question without text".to_string());
         }
-        if out.iter().any(|o: &ChoiceQuestion| o.question == question) {
+        if out.iter().any(|o: &ChoiceQuestion| o.key == key) {
             // Answers are keyed by question text, so two equal texts collide.
             return Err("two questions with the same text".to_string());
         }
@@ -274,6 +278,7 @@ pub fn parse_choice(tool_input: &JsonValue) -> Result<Spec, String> {
             });
         }
         out.push(ChoiceQuestion {
+            key,
             question,
             header: q.get_str("header").trim().to_string(),
             options,
@@ -590,7 +595,7 @@ fn check_choice(
                 }
             }
         };
-        answers.insert(q.question.clone(), value);
+        answers.insert(q.key.clone(), value);
     }
     let mut updated = match input {
         JsonValue::Object(m) => m.clone(),
@@ -638,6 +643,23 @@ fn check_plan(input: &JsonValue, name: &str, context: &JsonValue) -> Result<Json
     }
 }
 
+/// Largest integer a JSON reader on the other side can hold exactly.
+pub const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+
+fn integer_value(t: &str, shown: &str) -> Result<i64, String> {
+    match t.parse::<i64>() {
+        Ok(n) if n.abs() <= MAX_SAFE_INTEGER => Ok(n),
+        Ok(_) => Err(format!("{shown} is out of range")),
+        Err(_) => match t.parse::<f64>() {
+            Ok(x) if x.is_finite() && x.fract() != 0.0 => {
+                Err(format!("{shown} must be a whole number"))
+            }
+            Ok(x) if x.is_finite() => Err(format!("{shown} is out of range")),
+            _ => Err(format!("{shown} must be a number")),
+        },
+    }
+}
+
 fn check_form(fields: &[FormField], context: &JsonValue) -> Result<JsonMap, String> {
     let mut content = JsonMap::new();
     for (i, f) in fields.iter().enumerate() {
@@ -663,6 +685,31 @@ fn check_form(fields: &[FormField], context: &JsonValue) -> Result<JsonMap, Stri
                 }
                 Some(_) => return Err(format!("{shown} must be text")),
             },
+            FieldType::Number {
+                integer: true,
+                min,
+                max,
+            } => {
+                // Parsed as an integer, never through f64: a large value must
+                // be refused, not rounded or clamped.
+                let n: Option<i64> = match raw {
+                    None | Some(JsonValue::Null) => None,
+                    Some(JsonValue::String(t)) if t.trim().is_empty() => None,
+                    Some(JsonValue::String(t)) => Some(integer_value(t.trim(), shown)?),
+                    Some(JsonValue::Number(t)) => Some(integer_value(t, shown)?),
+                    Some(_) => return Err(format!("{shown} must be a number")),
+                };
+                match n {
+                    None => None,
+                    Some(x) => {
+                        let xf = x as f64;
+                        if min.is_some_and(|m| xf < m) || max.is_some_and(|m| xf > m) {
+                            return Err(format!("{shown} is out of range"));
+                        }
+                        Some(JsonValue::from_i64(x))
+                    }
+                }
+            }
             FieldType::Number { integer, min, max } => {
                 let num = match raw {
                     None | Some(JsonValue::Null) => None,
@@ -1421,6 +1468,27 @@ mod tests {
     }
 
     #[test]
+    fn test_answers_are_keyed_by_the_question_text_as_sent() {
+        let spec = spec_of(
+            r#"{"hook_event_name":"PermissionRequest","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Pick one ","options":[{"label":"A"}]}]}}"#,
+        );
+        let out = check_answer(&spec, ACTION_ANSWER, &ctx(r#"{"q0_picked":["A"]}"#)).unwrap();
+        let answers = decision(&out)
+            .get("updatedInput")
+            .unwrap()
+            .get("answers")
+            .unwrap();
+        assert_eq!(answers.get_str("Pick one "), "A");
+        // The screen shows the trimmed text.
+        let header = ScreenHeader {
+            surface_id: "q-1",
+            project: "",
+        };
+        let screen = JsonValue::Array(a2ui::question_screen(&header, &spec)).to_json_string();
+        assert!(screen.contains(r#""text":"Pick one""#), "{screen}");
+    }
+
+    #[test]
     fn test_plan_answers() {
         let spec = spec_of(PLAN_IN);
         let original = parse(PLAN_IN).get("tool_input").unwrap().clone();
@@ -1531,6 +1599,31 @@ mod tests {
         for (c, want) in rejects {
             let err = check_answer(&spec, ACTION_SUBMIT, &ctx(&c)).unwrap_err();
             assert!(err.contains(want), "{c}: {err}");
+        }
+
+        // Integers are exact: large values are refused, never clamped.
+        let unbounded = spec_of(
+            r#"{"hook_event_name":"Elicitation","requested_schema":{"properties":{"n":{"type":"integer"}}}}"#,
+        );
+        for (v, want) in [
+            (r#""99999999999999999999""#, Err("out of range")),
+            ("1e30", Err("out of range")),
+            (r#""9007199254740993""#, Err("out of range")),
+            (r#""2.5""#, Err("whole number")),
+            (r#""-42""#, Ok("-42")),
+            ("7", Ok("7")),
+            (r#""9007199254740991""#, Ok("9007199254740991")),
+        ] {
+            let got = check_answer(&unbounded, ACTION_SUBMIT, &ctx(&format!(r#"{{"f0":{v}}}"#)));
+            match (got, want) {
+                (Ok(out), Ok(n)) => assert_eq!(
+                    content_of(&out).to_json_string(),
+                    format!(r#"{{"n":{n}}}"#),
+                    "{v}"
+                ),
+                (Err(e), Err(w)) => assert!(e.contains(w), "{v}: {e}"),
+                (got, want) => panic!("{v}: got {got:?}, want {want:?}"),
+            }
         }
 
         let out = check_answer(&spec, ACTION_DECLINE, &ctx("{}")).unwrap();
