@@ -1,20 +1,42 @@
 # Site Pr Automerge
 
 ## Overview
-Component package providing implementation for `tools/ci/src/site_pr_automerge`.
+`//tools/ci:site_pr_automerge` handles auto-merge on the website pull requests
+that workflows open from a fixed branch and force-push on every run:
+catalog-publish (`auto/catalog-publish`), site-sync-downloads and
+vitruvian-remote-release's update feed.
+
+- `disarm --branch <b>` runs **before** the push. It turns auto-merge off on the
+  open PR from `<b>`, so an arming made for an older commit cannot carry the new
+  one. If that PR is **in the merge queue**, it takes it out first. GitHub
+  refuses any push to a branch whose PR is queued (GH006), and turning auto-merge
+  off does not dequeue it. A queued PR also reports auto-merge as off, so before
+  this check the step saw nothing to do, and the push failed. That left the
+  website a release behind on 2026-12-03 (catalog-publish run 47247019648). The
+  queued commit signs an older `main` than the one being pushed, so the push
+  replaces it.
+- `arm --branch <b> --sha <sha>` runs **after** the push. It arms squash
+  auto-merge at exactly `<sha>`. It does nothing if the PR is held
+  (`do-not-automerge`, `needs-human`) or is a draft, and it does not arm if
+  someone pushed after this run.
 
 ## Interface
-- `[lib.rs:run]`
+- `[lib.rs:run]`: `disarm` / `arm`, exit 0 on success, 1 on a GitHub failure,
+  2 on bad arguments.
 
 ## Invariants
-- [tests.rs:121]: `assert!(c.armed_at("sha1"), "log: {}", c.log);`
-- [tests.rs:122]: `assert!(`
-- [tests.rs:133]: `assert!(!c.any_arm() && !c.disabled(), "log: {}", c.log);`
+- A PR outside the merge queue is never dequeued.
+- After dequeuing, `disarm` re-reads the PR until GitHub reports it out of the
+  queue (ten tries, one second apart). If it is still queued, or the dequeue
+  fails (for example because it is merging right now), `disarm` exits 1 instead
+  of letting the push fail. Re-run the workflow once the PR has merged.
+- `arm` never arms a commit this run did not push, and never arms a held PR.
 
 ## Side Effects
-- [tests.rs:35]: `[ "${FAKE_LIST_RC:-0}" = "0" ] || { echo "gh: HTTP 502" >&2; exit 1; }`
-- [tests.rs:39]: `[ "${FAKE_VIEW_RC:-0}" = "0" ] || { echo "gh: HTTP 500" >&2; exit 1; }`
-- [tests.rs:47]: `*--disable-auto*) [ "${FAKE_DISABLE_RC:-0}" = "0" ] || { echo "gh: HTTP 422" ...`
+- `gh pr list`, `gh api graphql` (the PR's queue state; the
+  `dequeuePullRequest` mutation), `gh pr merge --disable-auto`,
+  `gh pr merge --squash --auto --match-head-commit`.
+- Appends a line for each change to `$GITHUB_STEP_SUMMARY`.
 
 ## Verification
-- Run: `bazel test //tools/ci/src/site_pr_automerge/...`
+- Run: `bazel test //tools/ci:site_pr_automerge_test` (a fake `gh`, no network).

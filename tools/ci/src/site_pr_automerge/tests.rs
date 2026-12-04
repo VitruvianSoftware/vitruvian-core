@@ -48,6 +48,21 @@ case "$1 $2" in
       *) [ "${FAKE_MERGE_RC:-0}" = "0" ] || { echo "gh: HTTP 422" >&2; exit 1; } ;;
     esac
     ;;
+  "api graphql")
+    case "$*" in
+      *dequeuePullRequest*)
+        [ "${FAKE_DEQUEUE_RC:-0}" = "0" ] || { echo "gh: Pull request is being merged" >&2; exit 1; }
+        : >"$FAKE_GH_LOG.dequeued"
+        ;;
+      *isInMergeQueue*)
+        [ "${FAKE_VIEW_RC:-0}" = "0" ] || { echo "gh: HTTP 500" >&2; exit 1; }
+        q="${FAKE_QUEUED:-false}"
+        if [ -f "$FAKE_GH_LOG.dequeued" ] && [ "${FAKE_STAYS_QUEUED:-}" != 1 ]; then q=false; fi
+        printf '%s %s PR_node42\n' "${FAKE_ARMED:-false}" "$q"
+        ;;
+      *) echo "unexpected graphql: $*" >&2; exit 99 ;;
+    esac
+    ;;
   *)
     echo "unexpected gh call: $*" >&2
     exit 99
@@ -78,6 +93,22 @@ impl Case {
         self.log
             .lines()
             .any(|l| l.starts_with("pr edit") || l.contains("-label") || l.starts_with("label"))
+    }
+    fn dequeued(&self) -> bool {
+        self.log.lines().any(|l| {
+            l.starts_with("api graphql -f id=PR_node42 -f query=mutation")
+                && l.contains("dequeuePullRequest")
+        })
+    }
+    /// Reads of the PR's queue state (owner and name split from REPO=o/r).
+    fn views(&self) -> usize {
+        self.log
+            .lines()
+            .filter(|l| {
+                l.starts_with("api graphql -f owner=o -f name=r -F number=42 ")
+                    && l.contains("isInMergeQueue")
+            })
+            .count()
     }
     fn merged_any(&self) -> bool {
         self.log.lines().any(|l| l.starts_with("pr merge"))
@@ -260,6 +291,76 @@ fn disarm_turns_an_armed_pr_off() {
     let c = run(DISARM, &[("FAKE_ARMED", "true")]);
     assert_eq!(c.out.code, 0);
     assert!(c.disabled() && !c.any_arm(), "log: {}", c.log);
+    assert!(
+        !c.dequeued(),
+        "a PR outside the queue is not dequeued: {}",
+        c.log
+    );
+}
+
+// A queued PR refuses the push (GH006) whether or not auto-merge is on: the
+// catalog-publish run for Vitruvian Code 1.56.0 failed that way.
+#[test]
+fn disarm_takes_a_queued_pr_out_of_the_merge_queue_before_the_push() {
+    let c = run(DISARM, &[("FAKE_QUEUED", "true")]);
+    assert_eq!(c.out.code, 0, "{:?}", c.out);
+    assert!(c.dequeued(), "log: {}", c.log);
+    assert_eq!(c.views(), 2, "re-read after the dequeue: {}", c.log);
+    assert!(!c.merged_any(), "log: {}", c.log);
+    assert!(
+        c.summary.contains("Took #42 out of the merge queue"),
+        "{}",
+        c.summary
+    );
+}
+
+#[test]
+fn a_dequeued_pr_still_armed_is_turned_off_after_it_leaves_the_queue() {
+    let c = run(DISARM, &[("FAKE_QUEUED", "true"), ("FAKE_ARMED", "true")]);
+    assert_eq!(c.out.code, 0, "{:?}", c.out);
+    let dq = c.log.lines().position(|l| l.contains("dequeuePullRequest"));
+    let off = c.log.lines().position(|l| l.contains("--disable-auto"));
+    assert!(dq.is_some() && off.is_some() && dq < off, "log: {}", c.log);
+}
+
+#[test]
+fn disarm_fails_when_the_queue_will_not_let_go() {
+    let c = run(DISARM, &[("FAKE_QUEUED", "true"), ("FAKE_DEQUEUE_RC", "1")]);
+    assert_eq!(c.out.code, 1);
+    assert!(
+        c.out
+            .stdout
+            .contains("::error title=still in the merge queue::could not take #42 out"),
+        "{}",
+        c.out.stdout
+    );
+    assert!(c.out.stdout.contains("being merged"), "{}", c.out.stdout);
+}
+
+#[test]
+fn disarm_fails_when_the_pr_stays_queued_after_the_dequeue() {
+    let c = run(
+        DISARM,
+        &[
+            ("FAKE_QUEUED", "true"),
+            ("FAKE_STAYS_QUEUED", "1"),
+            ("SITE_PR_AUTOMERGE_POLL_MS", "1"),
+        ],
+    );
+    assert_eq!(c.out.code, 1);
+    assert_eq!(c.views(), 11, "one read, then ten waits: {}", c.log);
+    assert!(
+        c.out.stdout.contains("is still in the merge queue"),
+        "{}",
+        c.out.stdout
+    );
+}
+
+#[test]
+fn disarm_fails_on_an_unreadable_pr() {
+    let c = run(DISARM, &[("FAKE_VIEW_RC", "1")]);
+    assert_eq!(c.out.code, 1);
+    assert!(!c.dequeued() && !c.merged_any(), "log: {}", c.log);
 }
 
 #[test]
@@ -273,11 +374,8 @@ fn disarm_with_auto_merge_already_off_does_nothing() {
 fn disarm_with_no_pr_yet_does_nothing() {
     let c = run(DISARM, &[("FAKE_LIST_OUT", "")]);
     assert_eq!(c.out.code, 0);
-    assert!(
-        !c.log.lines().any(|l| l.starts_with("pr view")),
-        "log: {}",
-        c.log
-    );
+    assert_eq!(c.views(), 0, "log: {}", c.log);
+    assert!(!c.dequeued() && !c.merged_any(), "log: {}", c.log);
 }
 
 #[test]
