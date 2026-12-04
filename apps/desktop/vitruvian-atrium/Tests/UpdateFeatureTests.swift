@@ -1067,6 +1067,28 @@ enum UpdateFeatureTests {
                 && UpdateServiceSupport.selectUpdate(from: [betaCand], currentVersion: "3.105.0", currentCommit: nil, includeBetas: false) == nil,
                "selectUpdate offers a rolling beta only when betas are on, commit differs, and bundle version is not older than installed")
 
+        let priorInstallFailure = UserDefaults.standard.object(forKey: DefaultsKey.updateLastInstallFailure)
+        let failureService = MainActor.assumeIsolated { UpdateService() }
+        let recordedFailure = MainActor.assumeIsolated {
+            let code = failureService.recordInstallMarker("fail-verify\n", notify: false)
+            return code == "fail-verify" && failureService.lastInstallFailure == "fail-verify"
+        }
+        suite.expect(recordedFailure
+                && UserDefaults.standard.string(forKey: DefaultsKey.updateLastInstallFailure) == "fail-verify",
+               "recording a failed installer marker surfaces lastInstallFailure and persists the failure code")
+        let clearedFailure = MainActor.assumeIsolated {
+            let code = failureService.recordInstallMarker("ok\n", notify: false)
+            return code == nil && failureService.lastInstallFailure == nil
+        }
+        suite.expect(clearedFailure
+                && UserDefaults.standard.string(forKey: DefaultsKey.updateLastInstallFailure) == nil,
+               "recording an ok installer marker clears lastInstallFailure and persisted failure code")
+        if let priorInstallFailure {
+            UserDefaults.standard.set(priorInstallFailure, forKey: DefaultsKey.updateLastInstallFailure)
+        } else {
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.updateLastInstallFailure)
+        }
+
         // The fallback branch has to be chosen on whether perl is there, never
         // on an exit code: perl execs the payload, so the status the shell sees
         // is the payload's own. Every `exit 1` inside the installer script would

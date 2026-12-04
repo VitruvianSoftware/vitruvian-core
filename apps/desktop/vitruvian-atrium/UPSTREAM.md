@@ -139,6 +139,10 @@ byte identical to upstream except `.gitignore` (listed below). Left out:
 GPL-3.0 §5(a) requires a notice that the work was modified, with a date. This log
 is that notice. Add an entry for every change to upstream files.
 
+- **2026-12-04**: Surfaced post-quit update installer failures in `Settings > About` so `fail-verify` or swap errors are visible alongside the retry offer instead of silently looping. Upstream files changed:
+  - `Sources/VitruvianAtrium/Services/Update/UpdateService.swift`: published `lastInstallFailure`, extracted `recordInstallMarker(_:notify:)`, and cleared the in-memory failure when starting a new download.
+  - `Sources/VitruvianAtrium/UI/Settings/SettingsView.swift`: displayed `updates.lastInstallFailure` with the localized `updateInstallFailedBody` message in `UpdatesView`.
+  - `Tests/UpdateFeatureTests.swift`: added assertions covering `recordInstallMarker` failure persistence and clearing.
 - **2026-12-03**: Enabled the `"Receive beta updates"` channel to detect, verify, and install the rolling `vitruvian-atrium-beta-latest` release over git `ls-refs` (zero `api.github.com` calls) by stamping the commit SHA and channel into packaged bundles before signing. Upstream files changed:
   - `Sources/VitruvianAtrium/Core/AppInfo.swift`: added `releaseCommit` and `releaseChannel` from `Info.plist`, and treated `releaseChannel == "beta"` as `isBeta`.
   - `Sources/VitruvianAtrium/Core/Update/UpdateServiceSupport.swift`: added `bundleVersion` and `commit` to `ReleaseCandidate` and updated `selectUpdate` to compare rolling beta commits without downgrading newer stable builds.

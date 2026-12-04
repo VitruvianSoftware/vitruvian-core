@@ -663,6 +663,17 @@ package struct UpdatesView: View {
 
             statusRow
 
+            if let failureCode = updates.lastInstallFailure {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("\(l10n.s.updateInstallFailedBody) (\(failureCode))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             HStack {
                 Button(l10n.s.checkNowButton) {
                     updates.check(manual: true)

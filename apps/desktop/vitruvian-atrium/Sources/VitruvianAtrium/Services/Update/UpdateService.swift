@@ -65,6 +65,10 @@ package final class UpdateService: ObservableObject {
 
     @Published package private(set) var state: State = .idle
     @Published package private(set) var lastChecked: Date?
+    /// Last post-quit installer failure code (`fail-verify`, `fail-copy`, etc.)
+    /// read from the marker file on launch, cleared when a new download starts
+    /// or an install succeeds (`ok`).
+    @Published package private(set) var lastInstallFailure: String?
     /// Markdown release notes for the available update, shown in the pre-install
     /// preview. Set alongside `.available`; cleared otherwise.
     @Published package private(set) var availableNotes: String?
@@ -302,6 +306,7 @@ package final class UpdateService: ObservableObject {
         // blocks checkIfStale for 15 min.
         let offered: String?
         if case let .available(version) = state { offered = version } else { offered = nil }
+        lastInstallFailure = nil
         state = .downloading(progress: nil)
 
         let expectedBytes = downloadExpectedBytes
@@ -543,25 +548,36 @@ package final class UpdateService: ObservableObject {
         try? FileManager.default.removeItem(at: url.appendingPathExtension("progress"))
         guard let marker = try? String(contentsOf: url, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(at: url)
+        if recordInstallMarker(marker) != nil, !AppInfo.isDeveloperBuild {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                self?.check(manual: false)
+            }
+        }
+    }
+
+    /// Applies the marker left by the detached installer (`ok` or `fail-*`) and
+    /// returns the failure code, if any.
+    @discardableResult
+    package func recordInstallMarker(_ marker: String, notify: Bool = true) -> String? {
         guard let code = UpdateInstallerSupport.installFailureCode(fromMarker: marker) else {
             // The swap finished: this launch IS the new version, so any
             // remembered failure no longer applies.
             UserDefaults.standard.removeObject(forKey: DefaultsKey.updateLastInstallFailure)
-            return
+            lastInstallFailure = nil
+            return nil
         }
         // Remember the failing step so the next attempt can route around it
         // (copy/swap failures retry through the admin prompt), and check
         // again soon so the update offer comes right back instead of
         // looking silently dropped.
         UserDefaults.standard.set(code, forKey: DefaultsKey.updateLastInstallFailure)
-        let s = L10n.shared.s
-        Notifier.post(title: s.updateNotifyTitle,
-                      body: "\(s.updateInstallFailedBody) (\(code))")
-        if !AppInfo.isDeveloperBuild {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                self?.check(manual: false)
-            }
+        lastInstallFailure = code
+        if notify {
+            let s = L10n.shared.s
+            Notifier.post(title: s.updateNotifyTitle,
+                          body: "\(s.updateInstallFailedBody) (\(code))")
         }
+        return code
     }
 
     // MARK: - Version compare
