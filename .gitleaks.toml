@@ -48,10 +48,12 @@ useDefault = true
 # every GitHub prefix in the same `<id>_<JWT>` shape anyway: the shape is
 # specific enough not to fire on anything else, and it means a token type that
 # moves next is caught on the day it does, not after someone notices.
+# Nor does it assume what the JWT header says (today it is JSON, so `eyJ`):
+# `<digits>_` and three base64url parts joined by `.` is the whole test.
 [[rules]]
 id = "github-app-token-stateless"
 description = "GitHub token in the stateless gh?_<app id>_<JWT> format"
-regex = '''gh[pousr]_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'''
+regex = '''gh[pousr]_[0-9]{1,20}_[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'''
 keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
 
 # SealedSecrets are asymmetrically encrypted: the ciphertext in `encryptedData`

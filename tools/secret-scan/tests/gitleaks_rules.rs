@@ -148,6 +148,16 @@ fn a_legacy_installation_token_is_still_caught() {
 }
 
 #[test]
+fn a_stateless_token_is_caught_whatever_its_jwt_header_says() {
+    let token = stateless_token().replacen("_eyJhbGci", "_QUJDREVG", 1);
+    let hits = rules_hit(&format!("t={token}\n"));
+    assert!(
+        hits.iter().any(|r| r == "github-app-token-stateless"),
+        "{hits:?}"
+    );
+}
+
+#[test]
 fn every_github_prefix_in_the_stateless_shape_is_caught() {
     for kind in ["p", "o", "u", "s", "r"] {
         let hits = rules_hit(&format!("t={}\n", stateless_with_prefix(kind)));
