@@ -42,6 +42,7 @@ rust_library(
     rustc_flags = ["-Copt-level=3"],
     visibility = ["//tools:__subpackages__"],
     deps = [
+        "//tools/pipeline/plan:pipeline_plan_lib",
         "//tools/shell-compat:shell_compat",
         "@crates//:serde_json",
     ],

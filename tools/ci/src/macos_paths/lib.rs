@@ -209,12 +209,104 @@ where
         .collect()
 }
 
-/// Runs `bazel query 'deps(set(<targets>))' --output package` and returns stdout lines.
+/// The quantifier the detect-macos step must use for `!` entries to work: a
+/// file matches when some entry matches it and no `!` entry does. Under the
+/// default (`some`) a `!` entry matches every file it does not name.
+pub const EXCLUDE_QUANTIFIER: &str = "predicate-quantifier: 'some-with-excludes'";
+
+/// The tools/ paths that may be carved out of `tools/**`: each of the
+/// presubmit planner's inert tools, and each scoped toolchain with the
+/// repository its rules load from. Paths have no trailing slash; `is_dir`
+/// tells `tools/agent-app` (a folder) from `tools/repin` (a file).
+struct Candidate {
+    path: String,
+    is_dir: bool,
+    repo: Option<&'static str>,
+}
+
+fn exclude_candidates() -> Vec<Candidate> {
+    let mut out: Vec<Candidate> = plan::inert_tool_paths()
+        .into_iter()
+        .map(|p| match p.strip_suffix('/') {
+            Some(dir) => Candidate {
+                path: dir.to_string(),
+                is_dir: true,
+                repo: None,
+            },
+            None => Candidate {
+                path: p,
+                is_dir: false,
+                repo: None,
+            },
+        })
+        .collect();
+    for (dir, repo) in plan::scoped_toolchain_dirs() {
+        out.push(Candidate {
+            path: dir.trim_end_matches('/').to_string(),
+            is_dir: true,
+            repo: Some(repo),
+        });
+    }
+    out
+}
+
+/// The `!` entries that carve paths out of `tools/**`: each candidate (an
+/// inert tool, or the Kotlin toolchain) that the macos-build targets do not
+/// reach. `tools/**` itself stays whole, so a new tools/ directory starts Mac
+/// builds until the planner calls it inert.
+///
+/// A candidate is reached when a queried package (a target's dependency, or
+/// the package of a .bzl file one loads) sits in it; a scoped toolchain also
+/// when a package of its rules' repository (`@rules_kotlin//...`) is in the
+/// graph. A path the Mac build reads at run time with no Bazel edge must be
+/// declared as `data` on the target that reads it (tools/desktop-package
+/// declares tools/sync-downloads' sources that way), or this cannot see it.
+/// Sorted.
+pub fn build_excludes<I, S>(packages: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let pkgs: Vec<String> = packages
+        .into_iter()
+        .map(|p| {
+            let t = p.as_ref().trim();
+            t.strip_prefix("//").unwrap_or(t).to_string()
+        })
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut out = BTreeSet::new();
+    for c in exclude_candidates() {
+        let in_graph = pkgs
+            .iter()
+            .any(|p| p == &c.path || p.starts_with(&format!("{}/", c.path)));
+        let repo_in_graph = c.repo.is_some_and(|r| pkgs.iter().any(|p| p.contains(r)));
+        if in_graph || repo_in_graph {
+            continue;
+        }
+        out.insert(if c.is_dir {
+            format!("!{}/**", c.path)
+        } else {
+            format!("!{}", c.path)
+        });
+    }
+    out.into_iter().collect()
+}
+
+/// The query whose packages the filter is built from: the targets'
+/// dependencies, and the files those packages' BUILD files load (.bzl
+/// macros), which `deps()` does not list.
+pub fn query_expression(targets: &[String]) -> String {
+    let set = format!("set({})", targets.join(" "));
+    format!("deps({set}) + buildfiles(deps({set}))")
+}
+
+/// Runs `bazel query` on `query_expression` with `--output package` and returns stdout lines.
 pub fn query_packages(bazel: &str, targets: &[String]) -> Result<Vec<String>, String> {
     if targets.is_empty() {
         return Err("cannot query an empty target list".to_string());
     }
-    let expr = format!("deps(set({}))", targets.join(" "));
+    let expr = query_expression(targets);
     let output = Command::new(bazel)
         .args(["query", "--noshow_progress", "--output=package", &expr])
         .output()
@@ -398,17 +490,20 @@ where
         }
     };
 
-    let globs = build_globs(packages);
+    let globs = build_globs(&packages);
+    let excludes = build_excludes(&packages);
+    let mut entries = globs.clone();
+    entries.extend(excludes.iter().cloned());
 
     match mode {
         Mode::Print => {
-            for g in &globs {
+            for g in &entries {
                 let _ = writeln!(out, "- '{g}'");
             }
             0
         }
         Mode::Write => {
-            let updated = match rewrite_marker_block(&content, &globs) {
+            let updated = match rewrite_marker_block(&content, &entries) {
                 Ok(u) => u,
                 Err(e) => {
                     let _ = writeln!(err, "macos_paths: {e}");
@@ -422,23 +517,54 @@ where
             let _ = writeln!(
                 out,
                 "macos_paths: updated `{workflow}` ({} entries)",
-                globs.len()
+                entries.len()
             );
             0
         }
         Mode::Check => {
-            let expected = match rewrite_marker_block(&content, &globs) {
+            // The included paths must be exactly the generated ones. The `!`
+            // entries may be fewer than generated (that only skips less, so a
+            // planner change that marks a new tool inert does not force a
+            // workflow edit), but never one the planner calls global.
+            let actual = match extract_marker_entries(&content) {
+                Ok(a) => a,
+                Err(e) => {
+                    let _ = writeln!(err, "macos_paths: {e}");
+                    return 1;
+                }
+            };
+            let allowed: BTreeSet<&str> = excludes.iter().map(String::as_str).collect();
+            let kept: Vec<String> = actual
+                .iter()
+                .filter(|e| e.starts_with('!'))
+                .filter(|e| allowed.contains(e.as_str()))
+                .cloned()
+                .collect();
+            let unsafe_excludes: Vec<&String> = actual
+                .iter()
+                .filter(|e| e.starts_with('!') && !allowed.contains(e.as_str()))
+                .collect();
+            let mut want = globs.clone();
+            want.extend(excludes.iter().filter(|e| kept.contains(e)).cloned());
+            let expected = match rewrite_marker_block(&content, &want) {
                 Ok(u) => u,
                 Err(e) => {
                     let _ = writeln!(err, "macos_paths: {e}");
                     return 1;
                 }
             };
-            if content == expected {
+            let quantifier_missing = !kept.is_empty() && !content.contains(EXCLUDE_QUANTIFIER);
+            if content == expected && unsafe_excludes.is_empty() && !quantifier_missing {
+                let skipped = excludes.len() - kept.len();
                 let _ = writeln!(
                     out,
-                    "macos_paths: `{workflow}` is up to date ({} entries)",
-                    globs.len()
+                    "macos_paths: `{workflow}` is up to date ({} entries{})",
+                    actual.len(),
+                    if skipped > 0 {
+                        format!("; {skipped} more tools/ path(s) could be excluded with --write")
+                    } else {
+                        String::new()
+                    }
                 );
                 return 0;
             }
@@ -447,15 +573,29 @@ where
                 err,
                 "macos_paths: `{workflow}` detect-macos filter drifted from the Bazel graph."
             );
-            if let Ok(actual) = extract_marker_entries(&content) {
-                let actual_set: BTreeSet<&str> = actual.iter().map(String::as_str).collect();
-                let expected_set: BTreeSet<&str> = globs.iter().map(String::as_str).collect();
-                for missing in expected_set.difference(&actual_set) {
-                    let _ = writeln!(err, "  missing: {missing}");
-                }
-                for extra in actual_set.difference(&expected_set) {
-                    let _ = writeln!(err, "  extra:   {extra}");
-                }
+            for e in &unsafe_excludes {
+                let _ = writeln!(
+                    err,
+                    "  unsafe exclude: {e} (not an inert tool or an unused scoped toolchain)"
+                );
+            }
+            if quantifier_missing {
+                let _ = writeln!(
+                    err,
+                    "  the detect-macos step needs `{EXCLUDE_QUANTIFIER}` for its `!` entries to work"
+                );
+            }
+            let actual_set: BTreeSet<&str> = actual
+                .iter()
+                .filter(|e| !e.starts_with('!'))
+                .map(String::as_str)
+                .collect();
+            let expected_set: BTreeSet<&str> = globs.iter().map(String::as_str).collect();
+            for missing in expected_set.difference(&actual_set) {
+                let _ = writeln!(err, "  missing: {missing}");
+            }
+            for extra in actual_set.difference(&expected_set) {
+                let _ = writeln!(err, "  extra:   {extra}");
             }
             let _ = writeln!(err, "Fix by running:\n  {FIX_COMMAND}");
             1
@@ -518,6 +658,7 @@ jobs:
     steps:
       - uses: dorny/paths-filter@abc
         with:
+          predicate-quantifier: 'some-with-excludes'
           filters: |
             macos:
               # Explanatory comment kept outside markers.
@@ -769,5 +910,130 @@ jobs:
             "{err_s}"
         );
         assert!(err_s.contains(FIX_COMMAND), "missing fix command: {err_s}");
+    }
+
+    fn excludes_for(pkgs: &[&str]) -> Vec<String> {
+        build_excludes(pkgs.iter().copied())
+    }
+
+    #[test]
+    fn inert_tools_and_an_unused_toolchain_are_excluded() {
+        let ex = excludes_for(&["apps/desktop/vitruvian-code/macos", "tools/apple"]);
+        for want in [
+            "!tools/agent-app/**",
+            "!tools/watch-pr/**",
+            "!tools/repin",
+            "!tools/toolchains/kotlin/**",
+        ] {
+            assert!(ex.iter().any(|e| e == want), "missing {want}: {ex:?}");
+        }
+        // Never a tools/ path the planner treats as reaching everything.
+        for never in ["!tools/apple/**", "!tools/toolchains/**", "!tools/**"] {
+            assert!(!ex.iter().any(|e| e == never), "{never}: {ex:?}");
+        }
+        // Every exclude names a path the planner calls not global.
+        for e in &ex {
+            let p = e.strip_prefix('!').unwrap();
+            let sample = match p.strip_suffix("**") {
+                Some(dir) => format!("{dir}file"),
+                None => p.to_string(),
+            };
+            assert!(!plan::check_global_impact(&[sample.clone()]).0, "{sample}");
+        }
+    }
+
+    #[test]
+    fn a_tools_path_the_mac_targets_reach_is_never_excluded() {
+        let ex = excludes_for(&["tools/ci/src/macos_paths", "@@rules_kotlin+//kotlin"]);
+        assert!(!ex.iter().any(|e| e == "!tools/ci/**"), "{ex:?}");
+        assert!(
+            !ex.iter().any(|e| e == "!tools/toolchains/kotlin/**"),
+            "{ex:?}"
+        );
+        let ex = excludes_for(&["tools/toolchains/kotlin"]);
+        assert!(
+            !ex.iter().any(|e| e == "!tools/toolchains/kotlin/**"),
+            "{ex:?}"
+        );
+    }
+
+    #[test]
+    fn written_block_keeps_tools_whole_and_lists_the_excludes_after_it() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run_with_query(
+            &["--write".into(), "--workflow".into(), wf],
+            &mut out,
+            &mut err,
+            |_, _| Ok(vec!["tools/apple".to_string()]),
+        );
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        let entries = extract_marker_entries(&fs::read_to_string(&tf.path).unwrap()).unwrap();
+        let tools = entries.iter().position(|e| e == "tools/**").unwrap();
+        let first_exclude = entries.iter().position(|e| e.starts_with('!')).unwrap();
+        assert!(tools < first_exclude, "{entries:?}");
+        assert!(entries[first_exclude..].iter().all(|e| e.starts_with('!')));
+        assert!(entries.iter().any(|e| e == "!tools/agent-app/**"));
+    }
+
+    #[test]
+    fn check_allows_fewer_excludes_but_never_an_unsafe_one() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+        let pkgs = || Ok(vec!["tools/apple".to_string()]);
+        let run = |mode: &str| {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run_with_query(
+                &[mode.into(), "--workflow".into(), wf.clone()],
+                &mut out,
+                &mut err,
+                |_, _| pkgs(),
+            );
+            (code, String::from_utf8_lossy(&err).into_owned())
+        };
+        assert_eq!(run("--write").0, 0);
+        let written = fs::read_to_string(&tf.path).unwrap();
+
+        // Dropping an exclude only skips less: still valid, so a planner
+        // change that marks a new tool inert does not force a workflow edit.
+        let fewer = written.replace("              - '!tools/agent-app/**'\n", "");
+        assert_ne!(fewer, written);
+        fs::write(&tf.path, &fewer).unwrap();
+        let (code, err) = run("--check");
+        assert_eq!(code, 0, "{err}");
+
+        // Excluding a path the planner calls global is refused.
+        let unsafe_ex = written.replace(
+            "              - '!tools/agent-app/**'\n",
+            "              - '!tools/agent-app/**'\n              - '!tools/apple/**'\n",
+        );
+        fs::write(&tf.path, &unsafe_ex).unwrap();
+        let (code, err) = run("--check");
+        assert_eq!(code, 1);
+        assert!(err.contains("unsafe exclude: !tools/apple/**"), "{err}");
+
+        // Excludes without the quantifier that honours them are refused:
+        // under the default quantifier a '!' entry matches every other file.
+        let no_q = written.replace("          predicate-quantifier: 'some-with-excludes'\n", "");
+        assert_ne!(no_q, written);
+        fs::write(&tf.path, &no_q).unwrap();
+        let (code, err) = run("--check");
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("predicate-quantifier: 'some-with-excludes'"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_query_counts_the_macro_files_the_targets_load() {
+        // deps() lists no .bzl loads; a macro in an excluded folder (the
+        // Mac targets load //tools/pipeline:defs.bzl) must keep it in.
+        let expr = query_expression(&["//a:b".to_string(), "//c:d".to_string()]);
+        assert_eq!(
+            expr,
+            "deps(set(//a:b //c:d)) + buildfiles(deps(set(//a:b //c:d)))"
+        );
     }
 }

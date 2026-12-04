@@ -32,8 +32,8 @@ pub mod git;
 pub mod query;
 
 pub use gates::{
-    check_global_impact, classify_persona_and_operation, is_docs_only, resolve_packages,
-    scoped_toolchain_packages, INERT_TOOLS,
+    check_global_impact, classify_persona_and_operation, inert_tool_paths, is_docs_only,
+    resolve_packages, scoped_toolchain_dirs, scoped_toolchain_packages, INERT_TOOLS,
 };
 pub use query::{
     build_test_rdeps_query, compute_rdeps_map, compute_unit_packages, earlier_map_base,

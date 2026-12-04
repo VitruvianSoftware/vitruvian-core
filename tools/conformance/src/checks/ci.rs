@@ -2861,59 +2861,122 @@ pub fn check_goproxy_fallback(ctx: &Context) {
 // CHECK: CI gate list consistency
 // ---------------------------------------------------------------------------
 
+/// The `tools/` paths a gate's `^tools/(a/|b/|c$)` allowlist skips, as
+/// `tools/a/` and `tools/c`. None when the file has no such pattern.
+pub fn gate_tools_allowlist(content: &str) -> Option<Vec<String>> {
+    let start = content.find("^tools/(")? + "^tools/(".len();
+    let rest = &content[start..];
+    let end = rest.find(')')?;
+    Some(
+        rest[..end]
+            .split('|')
+            .map(|alt| format!("tools/{}", alt.trim_end_matches('$')))
+            .collect(),
+    )
+}
+
 pub fn check_ci_gate_lists_match(ctx: &Context) {
-    let deploy_affected = format!("{}/tools/ci/src/deploy_affected/lib.rs", ctx.root);
-    let affected_targets = format!("{}/tools/ci/src/affected_targets/lib.rs", ctx.root);
-
-    let extract_pattern = |path: &str| -> Option<String> {
-        let content = fs::read_to_string(path).ok()?;
-        for line in content.lines() {
-            if let Some(start) = line.find("^tools/(") {
-                let rest = &line[start..];
-                if let Some(end) = rest.find('\'').or_else(|| rest.find('"')) {
-                    return Some(rest[..end].to_string());
-                }
-                let end = rest.find(')').map(|p| p + 1).unwrap_or(rest.len());
-                return Some(rest[..end].to_string());
-            }
-        }
-        None
-    };
-
-    let a = extract_pattern(&deploy_affected);
-    let b = extract_pattern(&affected_targets);
-
-    match (a, b) {
-        (Some(ref a_val), Some(ref b_val)) => {
-            if a_val == b_val {
-                ctx.emit_ok_uncounted(
-                    "gate",
-                    "tools/ci gate allowlists",
-                    "identical",
-                    "identical",
-                    "the deploy gate and the test gate agree on global-impact paths",
-                );
-            } else {
-                ctx.emit_fail(
-                    "gate",
-                    "tools/ci gate allowlists",
-                    "diverged",
-                    "identical",
-                    "the deploy gate (tools/ci/src/deploy_affected/lib.rs) and the test gate (tools/ci/src/affected_targets/lib.rs) disagree on the global-impact allowlist, so CI and deploy disagree about what a change can affect",
-                    "make the '^tools/(...)' patterns identical in both files",
-                );
-            }
-        }
-        _ => {
-            ctx.emit_fail(
+    // The test gate decides "this change reaches everything" with the
+    // presubmit planner's own rule (`plan::check_global_impact`), so the two
+    // cannot drift; it used to keep a hand-written, shorter copy. The deploy
+    // gate is built with plain rustc by the delivery workflows and keeps its
+    // own `^tools/(...)` allowlist, which may skip less than the planner but
+    // never more: every tools/ path it skips must be one the planner treats as
+    // inert, or a change could deploy nothing that the planner says reaches
+    // everything.
+    let test_rel = "tools/ci/src/affected_targets/lib.rs";
+    match fs::read_to_string(format!("{}/{test_rel}", ctx.root)) {
+        Ok(c) if c.contains("plan::check_global_impact(") && !c.contains("^tools/(") => {
+            ctx.emit_ok_uncounted(
                 "gate",
-                "tools/ci gate allowlists",
-                "pattern not found",
-                "one per file",
-                "could not locate the global-impact allowlist in one of the gate scripts - the guard cannot verify them",
-                "check the '^tools/(...)' pattern still exists in both tools/ci/src/deploy_affected/lib.rs and tools/ci/src/affected_targets/lib.rs",
+                test_rel,
+                "plan::check_global_impact",
+                "the planner's global-impact rule",
+                "the test gate uses the presubmit planner's global-impact rule",
             );
         }
+        Ok(c) => ctx.emit_fail(
+            "gate",
+            test_rel,
+            if c.contains("^tools/(") {
+                "its own ^tools/(...) list"
+            } else {
+                "no shared rule"
+            },
+            "plan::check_global_impact",
+            "the test gate must decide global impact with the presubmit planner's rule, or the planner and CI disagree about what a change can affect",
+            "call plan::check_global_impact (//tools/pipeline/plan:pipeline_plan_lib) and drop any hand-written tools/ list",
+        ),
+        Err(_) => ctx.emit_fail(
+            "gate",
+            test_rel,
+            "unreadable",
+            "readable",
+            "could not read the test gate - the guard cannot verify it",
+            "restore the file",
+        ),
+    }
+
+    let deploy_rel = "tools/ci/src/deploy_affected/lib.rs";
+    let allow = fs::read_to_string(format!("{}/{deploy_rel}", ctx.root))
+        .ok()
+        .and_then(|c| gate_tools_allowlist(&c));
+    let Some(allow) = allow else {
+        ctx.emit_fail(
+            "gate",
+            deploy_rel,
+            "pattern not found",
+            "a ^tools/(...) allowlist",
+            "could not locate the deploy gate's global-impact allowlist - the guard cannot verify it",
+            "check the '^tools/(...)' pattern still exists in tools/ci/src/deploy_affected/lib.rs",
+        );
+        return;
+    };
+    let inert = plan::inert_tool_paths();
+    let not_inert: Vec<&String> = allow.iter().filter(|p| !inert.contains(p)).collect();
+    if not_inert.is_empty() {
+        ctx.emit_ok_uncounted(
+            "gate",
+            deploy_rel,
+            &format!("{} tools/ path(s) skipped", allow.len()),
+            "each one inert to the planner",
+            "the deploy gate skips no tools/ path the presubmit planner treats as reaching everything",
+        );
+    } else {
+        let names: Vec<&str> = not_inert.iter().map(|s| s.as_str()).collect();
+        ctx.emit_fail(
+            "gate",
+            deploy_rel,
+            &names.join(", "),
+            "only paths in the planner's inert list",
+            "the deploy gate skips a tools/ path the presubmit planner treats as reaching everything",
+            "drop it from the deploy gate's ^tools/(...) allowlist, or add it to INERT_TOOLS in tools/pipeline/plan/src/gates.rs if it really reaches no build",
+        );
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::gate_tools_allowlist;
+
+    #[test]
+    fn reads_the_deploy_gate_allowlist() {
+        let src = r#"grep_ere_invert(&t, b"^tools/(ci/|deploy/|repin$)");"#;
+        assert_eq!(
+            gate_tools_allowlist(src).unwrap(),
+            vec!["tools/ci/", "tools/deploy/", "tools/repin"]
+        );
+        assert!(gate_tools_allowlist("no pattern").is_none());
+    }
+
+    #[test]
+    fn an_allowlisted_path_must_be_inert_to_the_planner() {
+        // The check's rule on a sample: an inert tool may be skipped, a
+        // tools/ path the planner treats as global may not.
+        let inert = plan::inert_tool_paths();
+        let allow = gate_tools_allowlist(r#"b"^tools/(ci/|apple/|repin$)""#).unwrap();
+        let bad: Vec<&String> = allow.iter().filter(|p| !inert.contains(p)).collect();
+        assert_eq!(bad, vec!["tools/apple/"]);
     }
 }
 

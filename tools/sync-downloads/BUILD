@@ -58,9 +58,13 @@ test_suite(
 )
 
 # The sources, for //packages/pycompat/vitruvian-pycompat:rustc_build_test, which
-# builds this tool with plain rustc the way its scheduled workflow does.
+# builds this tool with plain rustc the way its scheduled workflow does, and for
+# //tools/desktop-package, whose driver does the same at run time.
 filegroup(
     name = "rust_sources",
     srcs = glob(["src/**/*.rs"]),
-    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+    visibility = [
+        "//packages/pycompat/vitruvian-pycompat:__pkg__",
+        "//tools/desktop-package:__pkg__",
+    ],
 )
