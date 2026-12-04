@@ -1134,12 +1134,42 @@ fn redact_secret_header(arg: &str) -> Option<(usize, String)> {
 /// installation token) and refresh.
 const GITHUB_TOKEN_PREFIXES: [&str; 6] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
 
+/// Where a stateless App installation token's body (`<app id>_<JWT>`,
+/// starting at `body`) ends, or None if it is not that shape: 1+ digits,
+/// `_`, then three non-empty parts joined by `.`. Nothing is assumed about
+/// what the JWT header says.
+fn stateless_token_end(bytes: &[u8], body: usize) -> Option<usize> {
+    let rest = &bytes[body..];
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 || rest.get(digits) != Some(&b'_') {
+        return None;
+    }
+    let jwt = body + digits + 1;
+    let mut end = jwt
+        + bytes[jwt..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"_-.".contains(b))
+            .count();
+    while end > jwt && bytes[end - 1] == b'.' {
+        end -= 1;
+    }
+    let parts: Vec<&[u8]> = bytes[jwt..end].split(|&b| b == b'.').collect();
+    (parts.len() >= 3 && parts.iter().all(|p| !p.is_empty())).then_some(end)
+}
+
 /// `text` with every GitHub token hidden by its prefix, wherever it sits:
 /// after `;`, `=`, `(`, a quote or at the start of a word, not only where a
 /// name like `token=` or a URL's userinfo announces it. A token runs while
 /// its characters are letters, digits or `_`, so what follows it (`!`, `)`,
 /// `]`, `,`, `.`, a quote) is kept. A prefix right after a letter
 /// (`xghp_…`) or with nothing after it is not a token.
+///
+/// Since 2026-10-02 an App installation token is `ghs_<app id>_<JWT>`, and a
+/// JWT is three base64url parts (which use `-` too) joined by `.`. Stopping at
+/// the first `.` or `-` would show most of it, so a token of that shape (see
+/// [`stateless_token_end`]) runs through `-` and `.` as well, to its end; only
+/// a trailing `.` (a sentence's full stop) is kept outside it, since a
+/// signature can end in `-`.
 pub fn redact_github_tokens(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -1154,11 +1184,12 @@ pub fn redact_github_tokens(text: &str) -> String {
             .find(|p| bytes[i..].starts_with(p.as_bytes()));
         if let (true, Some(p)) = (at_word_start, prefix) {
             let body = i + p.len();
-            let end = body
-                + bytes[body..]
+            let end = stateless_token_end(bytes, body).unwrap_or_else(|| {
+                body + bytes[body..]
                     .iter()
                     .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
-                    .count();
+                    .count()
+            });
             if end > body {
                 // Both ends sit next to ASCII bytes, so on char boundaries.
                 out.push_str(&text[copied..i]);
@@ -3002,6 +3033,103 @@ mod tests {
             "{:?}",
             r.stderr
         );
+    }
+
+    /// A stateless App installation token, built at run time so no
+    /// token-shaped literal is committed, its signature ending in `sig_end`.
+    fn stateless(payload_reps: usize, sig_end: &str) -> String {
+        format!(
+            "{}_1234567_eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.{}.{}{sig_end}",
+            ["gh", "s"].concat(),
+            "eyJpc3MiOiIxMjM0NTY3In0-x_Y".repeat(payload_reps),
+            "Ab-9_x".repeat(15),
+        )
+    }
+
+    /// A stateless App installation token (`ghs_<app id>_<JWT>`, issued
+    /// since 2026-10-02) is hidden whole, not only up to its first `.` or
+    /// `-`, including a last `-` and however long it is.
+    #[test]
+    fn a_stateless_installation_token_is_hidden_whole() {
+        let token = stateless(9, "");
+        assert_eq!(
+            token.len(),
+            383,
+            "the length of a token minted on 2026-12-04"
+        );
+        for (arg, want) in [
+            (format!("--token={token}"), "--token=<redacted>".to_string()),
+            (format!("x=1&t={token}."), "x=1&t=<redacted>.".to_string()),
+            (format!("({token})"), "(<redacted>)".to_string()),
+            (
+                format!("https://x-access-token:{token}@github.com/o/r.git"),
+                "https://x-access-token:<redacted>@github.com/o/r.git".to_string(),
+            ),
+            (
+                format!("t={}", stateless(9, "-")),
+                "t=<redacted>".to_string(),
+            ),
+            (
+                format!("t={}.", stateless(9, "--")),
+                "t=<redacted>.".to_string(),
+            ),
+            (
+                format!("t={}", stateless(60, "Q")),
+                "t=<redacted>".to_string(),
+            ),
+            // An app id longer than any GitHub issues.
+            (
+                format!(
+                    "t={}",
+                    stateless(9, "").replacen("1234567", &"9".repeat(25), 1)
+                ),
+                "t=<redacted>".to_string(),
+            ),
+            // A header that is not the usual `eyJ…` JSON start.
+            (
+                format!(
+                    "t={}",
+                    stateless(9, "").replacen("_eyJhbGci", "_QUJDREVG", 1)
+                ),
+                "t=<redacted>".to_string(),
+            ),
+        ] {
+            assert_eq!(
+                red("tool", &[arg.as_str()]),
+                format!("tool {want}"),
+                "{want}"
+            );
+        }
+        let line = format!("fatal: auth with {token}. denied\n");
+        let mut r = FakeRunner::new(move |_| Out::fail(1, &line));
+        let _ = capture(&mut r, &Cmd::new("git").args(["push"]));
+        for part in ["eyJpc3MiOiIxMjM0NTY3", "Ab-9_xAb-9_x", "eyJhbGci"] {
+            assert!(!r.stderr.contains(part), "{part} shown: {:?}", r.stderr);
+        }
+        assert!(
+            r.stderr.contains("fatal: auth with <redacted>. denied\n"),
+            "{:?}",
+            r.stderr
+        );
+    }
+
+    /// Only the stateless shape reaches past letters, digits and `_`, so
+    /// text joined to a classic token by `-` or `.` is kept as before.
+    #[test]
+    fn text_after_a_classic_token_is_kept() {
+        let classic = format!("{}_{}", ["gh", "p"].concat(), "A1b2C3d4".repeat(4) + "zzzz");
+        for (arg, want) in [
+            (format!("{classic}-tail"), "<redacted>-tail"),
+            (format!("{classic}.md"), "<redacted>.md"),
+            ("ghs_1234567_notajwt.txt".to_string(), "<redacted>.txt"),
+            ("ghs_1234567_a..b.txt".to_string(), "<redacted>..b.txt"),
+        ] {
+            assert_eq!(
+                red("tool", &[arg.as_str()]),
+                format!("tool {want}"),
+                "{arg}"
+            );
+        }
     }
 
     #[test]
