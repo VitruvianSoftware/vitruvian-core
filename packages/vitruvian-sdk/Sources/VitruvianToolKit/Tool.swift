@@ -21,6 +21,15 @@
 import Foundation
 import VitruvianToolProtocol
 
+@inline(__always)
+private func draining<T>(_ body: () throws -> T) rethrows -> T {
+    #if canImport(ObjectiveC)
+    return try autoreleasepool(invoking: body)
+    #else
+    return try body()
+    #endif
+}
+
 /// A command that will not run, and a few English words for the log saying
 /// why. Throw it from a command's handler; the app is answered with -32010.
 public struct CommandRefused: Error, Equatable, Sendable {
@@ -143,21 +152,23 @@ public final class Tool {
         // A link that has gone is seen as a failed write, not as a signal.
         signal(SIGPIPE, SIG_IGN)
         while !stopping {
-            if !kept.isEmpty {
-                handle(kept.removeFirst())
-                continue
-            }
-            runHanded()
-            if stopping { break }
-            // Handed work that called the app may have kept what came while
-            // it waited: that is answered now, not at the next message.
-            if !kept.isEmpty { continue }
-            switch wire.next(before: nextTimer) {
-            case .message(let message): handle(message)
-            case .late: runTimers()
-            // What was handed over is run at the top of the loop.
-            case .woken: break
-            case .ended: stopping = true
+            draining {
+                if !kept.isEmpty {
+                    handle(kept.removeFirst())
+                    return
+                }
+                runHanded()
+                if stopping { return }
+                // Handed work that called the app may have kept what came while
+                // it waited: that is answered now, not at the next message.
+                if !kept.isEmpty { return }
+                switch wire.next(before: nextTimer) {
+                case .message(let message): handle(message)
+                case .late: runTimers()
+                // What was handed over is run at the top of the loop.
+                case .woken: break
+                case .ended: stopping = true
+                }
             }
         }
         return 0
@@ -169,10 +180,12 @@ public final class Tool {
     private func runHanded() {
         guard greeted else { return }
         for work in waker.take() {
-            do {
-                try work(App(tool: self))
-            } catch {
-                App(tool: self).log("work handed to the tool failed: \(error)")
+            draining {
+                do {
+                    try work(App(tool: self))
+                } catch {
+                    App(tool: self).log("work handed to the tool failed: \(error)")
+                }
             }
             if stopping { return }
         }
@@ -189,10 +202,12 @@ public final class Tool {
         for index in timers.indices {
             guard let due = timers[index].nextAt, due <= Wire.now else { continue }
             timers[index].nextAt = Wire.now + timers[index].seconds
-            do {
-                try timers[index].handler(App(tool: self))
-            } catch {
-                App(tool: self).log("a timer's handler failed: \(error)")
+            draining {
+                do {
+                    try timers[index].handler(App(tool: self))
+                } catch {
+                    App(tool: self).log("a timer's handler failed: \(error)")
+                }
             }
             if stopping { return }
         }
@@ -305,7 +320,8 @@ public final class Tool {
         }
         let deadline = Wire.now + answerSeconds
         while true {
-            switch wire.next(before: deadline) {
+            let next = draining { wire.next(before: deadline) }
+            switch next {
             case .ended:
                 stopping = true
                 throw AppUnreachable.linkClosed
