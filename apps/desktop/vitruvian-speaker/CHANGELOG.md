@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.3...vitruvian-speaker-v1.48.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** name Antigravity sessions from conversation title and workspace ([#5844](https://github.com/VitruvianSoftware/vitruvian-core/issues/5844)) ([c52009e](https://github.com/VitruvianSoftware/vitruvian-core/commit/c52009ec90b05bbd9ff59554894abf24c9f0c5c6))
+
 ## [1.48.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.2...vitruvian-speaker-v1.48.3) (2026-12-04)
 
 
