@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.48.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.0...vitruvian-speaker-v1.48.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** ask the thread's own broadcast record before reading a Codex reply aloud ([#5779](https://github.com/VitruvianSoftware/vitruvian-core/issues/5779)) ([a93501f](https://github.com/VitruvianSoftware/vitruvian-core/commit/a93501f0edd146d17b451b51012351133e8e4b6a))
+* **vitruvian-speaker:** see every AI voice supervisor exit, and make the slow and clock-bound tests fast and exact ([#5791](https://github.com/VitruvianSoftware/vitruvian-core/issues/5791)) ([58dd0a8](https://github.com/VitruvianSoftware/vitruvian-core/commit/58dd0a80e4e3a2a9fa80240b47cc3e9b65f5b67a))
+
 ## [1.48.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.47.4...vitruvian-speaker-v1.48.0) (2026-12-03)
 
 
