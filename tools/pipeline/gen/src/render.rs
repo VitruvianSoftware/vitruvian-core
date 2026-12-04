@@ -620,7 +620,27 @@ pub fn render_presubmit_workflow(
         // test cannot find adb or the device.
         if u.needs_emulator {
             b.push_str("      - name: Boot an Android emulator\n");
-            b.push_str("        uses: ./.github/actions/android-emulator\n\n");
+            b.push_str("        uses: ./.github/actions/android-emulator\n");
+            // A unit that is not a phone app (Wear OS) names its own image;
+            // the action needs the matching API level for the platform
+            // package, so it is derived from the coordinate rather than
+            // declared twice. The parser has already validated the shape.
+            if !u.emulator_system_image.is_empty() {
+                let api = crate::unit::emulator_api_level(&u.emulator_system_image)
+                    .ok_or_else(|| {
+                        RenderError::Panic(format!(
+                            "unit {}: emulator_system_image {:?} is not system-images;android-<api>;<tag>;<abi>",
+                            u.name, u.emulator_system_image
+                        ))
+                    })?;
+                b.push_str("        with:\n");
+                b.push_str(&format!("          api-level: {}\n", quote(api)));
+                b.push_str(&format!(
+                    "          system-image: {}\n",
+                    quote(&u.emulator_system_image)
+                ));
+            }
+            b.push('\n');
         }
 
         b.push_str(&format!("      - name: Build & Test Unit {}\n", u.name));

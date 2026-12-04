@@ -18,6 +18,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+//! Installs an Android APK on an attached device or emulator, launches one
+//! activity, and fails when the app does not start: no first frame, a crash,
+//! a linkage error from the app's own process, or the process gone after the
+//! settle period. A compile-only check cannot catch any of these; #2197 (a
+//! class-resolution failure that killed Vitruvian Remote before its first
+//! frame) compiled cleanly and shipped with every check green.
+//!
+//! Configured entirely through the environment, which the
+//! `android_launch_test` macro in `//packages/android-launch-test:defs.bzl`
+//! sets: `APK` (an rlocation path), `APP_PACKAGE`, `APP_ACTIVITY`, and the
+//! optional `LAUNCH_TIMEOUT_S` and `SETTLE_S`.
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -163,6 +175,99 @@ pub fn crash_buffer_has_pkg(crash_text: &str, pkg: &str) -> bool {
     crash_text.contains(&pattern)
 }
 
+/// The activity's fully qualified class name: WindowManager titles a window
+/// `<package>/<class>` with the class spelled out, while the manifest and
+/// `am start` accept the relative `.MainActivity`.
+pub fn qualified_activity(pkg: &str, activity: &str) -> String {
+    if activity.starts_with('.') {
+        format!("{}{}", pkg, activity)
+    } else {
+        activity.to_string()
+    }
+}
+
+/// True when `dumpsys window windows` shows the activity's own window drawn
+/// (`mDrawState=HAS_DRAWN`) and on screen.
+///
+/// The first-frame log line is not enough on its own: when an activity opens
+/// another one as it starts, typically the system permission dialog,
+/// ActivityTaskManager reports "Displayed" for the dialog and never for the
+/// app's activity underneath, although that activity drew. Vitruvian Wand
+/// does exactly this on a fresh install.
+pub fn window_has_drawn(dump: &str, pkg: &str, activity: &str) -> bool {
+    let title = format!(" {}/{}}}", pkg, qualified_activity(pkg, activity));
+    let mut in_block = false;
+    let mut drawn = false;
+    let mut shown = false;
+    for line in dump.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("Window #") {
+            if in_block && drawn && shown {
+                return true;
+            }
+            in_block = trimmed.contains(&title);
+            drawn = false;
+            shown = false;
+            continue;
+        }
+        if in_block {
+            if line.contains("mDrawState=HAS_DRAWN") {
+                drawn = true;
+            }
+            if line.contains("shown=true") {
+                shown = true;
+            }
+        }
+    }
+    in_block && drawn && shown
+}
+
+/// True when the main log holds an AndroidRuntime `FATAL EXCEPTION` for
+/// `pkg`. The crash buffer normally carries the same report, but a device
+/// that drops or rotates that buffer would otherwise hide the crash, so the
+/// main log is read as a second source. The `Process:` line follows the
+/// `FATAL EXCEPTION` line within a few lines.
+pub fn logcat_has_fatal_for_pkg(logcat: &str, pkg: &str) -> bool {
+    fatal_excerpt(logcat, pkg).is_some()
+}
+
+/// The crash report itself: the `FATAL EXCEPTION` line for `pkg` and the
+/// stack trace after it (up to 40 lines), which is what a failure should
+/// show rather than whatever system chatter happens to end the log.
+pub fn fatal_excerpt(logcat: &str, pkg: &str) -> Option<String> {
+    let process = format!("Process: {}", pkg);
+    let lines: Vec<&str> = logcat.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        if line.contains("FATAL EXCEPTION") {
+            let end = (i + 6).min(lines.len());
+            if lines[i..end].iter().any(|l| l.contains(&process)) {
+                let stop = (i + 40).min(lines.len());
+                return Some(lines[i..stop].join("\n"));
+            }
+        }
+    }
+    None
+}
+
+/// Lines from the app's own process that report a linkage error: a class or
+/// method the code was compiled against but the APK does not contain. This
+/// is the failure a dependency upgrade causes (one library calling into a
+/// version of another that no longer has the method), and an app or library
+/// that catches the error keeps running with a broken feature, so a frame
+/// and a live process do not rule it out.
+///
+/// ART's "Rejecting re-init on previously-failed class" lines are skipped:
+/// the verifier prints them when it probes an optional class that a library
+/// deliberately does without, and they do not mean a call failed.
+pub fn linkage_errors(app_logcat: &str) -> Vec<String> {
+    app_logcat
+        .lines()
+        .filter(|l| l.contains("NoClassDefFoundError") || l.contains("NoSuchMethodError"))
+        .filter(|l| !l.contains("Rejecting re-init on previously-failed class"))
+        .map(|l| l.to_string())
+        .collect()
+}
+
 fn adb_cmd(adb: &Path, serial: &str) -> Command {
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial]);
@@ -184,14 +289,14 @@ fn capture_evidence(adb: &Path, serial: &str, outdir: &Path) {
     }
 
     let _ = adb_cmd(adb, serial)
-        .args(["shell", "screencap", "-p", "/sdcard/boot_smoke.png"])
+        .args(["shell", "screencap", "-p", "/sdcard/launch_test.png"])
         .output();
     let _ = adb_cmd(adb, serial)
-        .args(["pull", "/sdcard/boot_smoke.png"])
+        .args(["pull", "/sdcard/launch_test.png"])
         .arg(outdir.join("screen.png"))
         .output();
     let _ = adb_cmd(adb, serial)
-        .args(["shell", "rm", "-f", "/sdcard/boot_smoke.png"])
+        .args(["shell", "rm", "-f", "/sdcard/launch_test.png"])
         .output();
 }
 
@@ -207,6 +312,17 @@ fn is_file_executable(p: &Path) -> bool {
     #[cfg(not(unix))]
     {
         p.is_file()
+    }
+}
+
+fn print_tail(file: &Path, n: usize) {
+    eprintln!("Last {} logcat lines:", n);
+    if let Ok(content) = fs::read_to_string(file) {
+        let lines: Vec<&str> = content.lines().collect();
+        let start = lines.len().saturating_sub(n);
+        for line in &lines[start..] {
+            eprintln!("{}", line);
+        }
     }
 }
 
@@ -266,10 +382,11 @@ pub fn run(_args: &[String]) -> i32 {
                  runner's own device is. The target carries \"no-remote\" for that reason.\n\n\
                  Locally, Bazel scrubs PATH for tests, so pass the environment through\n\
                  explicitly:\n\n\
-                   bazel test //mobile/android/remote:boot_smoke \\\n\
+                   bazel test {} \\\n\
                      --test_env=ANDROID_HOME --test_env=PATH --test_output=all\n\n\
                  In CI the android-emulator composite action puts adb on the default PATH\n\
-                 and boots a device before this runs."
+                 and boots a device before this runs.",
+                env::var("TEST_TARGET").unwrap_or_else(|_| "<this target>".to_string())
             );
             return 1;
         }
@@ -380,9 +497,31 @@ pub fn run(_args: &[String]) -> i32 {
         if let Ok(output) = adb_cmd(&adb, &serial).args(["logcat", "-d"]).output() {
             let logcat = String::from_utf8_lossy(&output.stdout);
             let _ = fs::write(&logcat_file, &output.stdout);
+            if let Some(excerpt) = fatal_excerpt(&logcat, &pkg) {
+                eprintln!("ERROR: {} crashed before drawing its first frame:", pkg);
+                eprintln!("{}", excerpt);
+                return 1;
+            }
             if let Some(line) = logcat_contains_displayed(&logcat, &pkg, &activity) {
                 displayed = line;
                 break;
+            }
+            // Something displayed, but not our activity: maybe a dialog the
+            // app opened on top of itself. Ask WindowManager whether the
+            // activity's own window drew.
+            if logcat.contains("ActivityTaskManager: Displayed ") {
+                if let Ok(out) = adb_cmd(&adb, &serial)
+                    .args(["shell", "dumpsys", "window", "windows"])
+                    .output()
+                {
+                    if window_has_drawn(&String::from_utf8_lossy(&out.stdout), &pkg, &activity) {
+                        displayed = format!(
+                            "{}/{} window drawn (another activity, such as a permission dialog, is on top of it)",
+                            pkg, activity
+                        );
+                        break;
+                    }
+                }
             }
         }
 
@@ -412,14 +551,7 @@ pub fn run(_args: &[String]) -> i32 {
             "ERROR: {}/{} never drew a frame within {}s.",
             pkg, activity, launch_timeout_s
         );
-        eprintln!("Last 60 logcat lines:");
-        if let Ok(content) = fs::read_to_string(&logcat_file) {
-            let lines: Vec<&str> = content.lines().collect();
-            let start = lines.len().saturating_sub(60);
-            for line in &lines[start..] {
-                eprintln!("{}", line);
-            }
-        }
+        print_tail(&logcat_file, 60);
         return 1;
     }
 
@@ -453,6 +585,15 @@ pub fn run(_args: &[String]) -> i32 {
         }
     }
 
+    if let Ok(output) = adb_cmd(&adb, &serial).args(["logcat", "-d"]).output() {
+        let _ = fs::write(&logcat_file, &output.stdout);
+        if let Some(excerpt) = fatal_excerpt(&String::from_utf8_lossy(&output.stdout), &pkg) {
+            eprintln!("ERROR: {} crashed during startup:", pkg);
+            eprintln!("{}", excerpt);
+            return 1;
+        }
+    }
+
     let pid_output = adb_cmd(&adb, &serial)
         .args(["shell", "pidof", &pkg])
         .output();
@@ -466,15 +607,34 @@ pub fn run(_args: &[String]) -> i32 {
             "ERROR: {} is no longer running {}s after launch,",
             pkg, settle_s
         );
-        eprintln!("       and left nothing in the crash buffer. Last 60 logcat lines:");
-        if let Ok(content) = fs::read_to_string(&logcat_file) {
-            let lines: Vec<&str> = content.lines().collect();
-            let start = lines.len().saturating_sub(60);
-            for line in &lines[start..] {
+        eprintln!("       and left nothing in the crash buffer.");
+        print_tail(&logcat_file, 60);
+        return 1;
+    }
+
+    // `pidof` can list several pids (a secondary process); the first is the
+    // one `am start` brought up.
+    let main_pid = pid.split_whitespace().next().unwrap_or("").to_string();
+    if let Ok(output) = adb_cmd(&adb, &serial)
+        .args(["logcat", "-d", &format!("--pid={}", main_pid)])
+        .output()
+    {
+        let app_log = String::from_utf8_lossy(&output.stdout);
+        let _ = fs::write(outdir.join("app_logcat.txt"), &output.stdout);
+        let errors = linkage_errors(&app_log);
+        if !errors.is_empty() {
+            eprintln!(
+                "ERROR: {} is running, but its process logged {} linkage error(s): a class or\n\
+                 method it was built against is missing at run time. The app swallowed it,\n\
+                 so a feature is broken even though nothing crashed:",
+                pkg,
+                errors.len()
+            );
+            for line in errors.iter().take(20) {
                 eprintln!("{}", line);
             }
+            return 1;
         }
-        return 1;
     }
 
     println!(
@@ -500,7 +660,7 @@ mod tests {
     #[test]
     fn rlocation_via_runfiles_dir() {
         let _g = lock_env();
-        let dir = env::temp_dir().join("boot_smoke_test_rlocation");
+        let dir = env::temp_dir().join("launch_test_rlocation");
         let _ = fs::create_dir_all(&dir);
         let target = dir.join("my_runfile.txt");
         fs::write(&target, "content").unwrap();
@@ -516,7 +676,7 @@ mod tests {
     #[test]
     fn rlocation_via_manifest() {
         let _g = lock_env();
-        let dir = env::temp_dir().join("boot_smoke_test_manifest");
+        let dir = env::temp_dir().join("launch_test_manifest");
         let _ = fs::create_dir_all(&dir);
         let real_file = dir.join("real.apk");
         fs::write(&real_file, "apk data").unwrap();
@@ -680,6 +840,130 @@ mod tests {
     #[test]
     fn crash_buffer_empty() {
         assert!(!crash_buffer_has_pkg("", "com.example"));
+    }
+
+    const WINDOWS: &str = "WINDOW MANAGER WINDOWS (dumpsys window windows)
+  Window #8 Window{f35deae u0 com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity}:
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+      Surface: shown=true      mDrawState=HAS_DRAWN       mLastHidden=false
+  Window #9 Window{77de838 u0 com.example/com.example.MainActivity}:
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+      Surface: shown=true      mDrawState=HAS_DRAWN       mLastHidden=false
+    isOnScreen=true
+  Window #10 Window{1 u0 com.other/com.other.Main}:
+      Surface: shown=false      mDrawState=DRAW_PENDING       mLastHidden=true
+";
+
+    #[test]
+    fn qualified_activity_expands_only_relative_names() {
+        assert_eq!(
+            qualified_activity("com.example", ".MainActivity"),
+            "com.example.MainActivity"
+        );
+        assert_eq!(
+            qualified_activity("com.example", "org.x.Main"),
+            "org.x.Main"
+        );
+    }
+
+    #[test]
+    fn drawn_window_under_a_dialog_counts() {
+        assert!(window_has_drawn(WINDOWS, "com.example", ".MainActivity"));
+        assert!(window_has_drawn(
+            WINDOWS,
+            "com.example",
+            "com.example.MainActivity"
+        ));
+    }
+
+    #[test]
+    fn undrawn_or_absent_window_does_not_count() {
+        assert!(!window_has_drawn(WINDOWS, "com.other", ".Main"));
+        assert!(!window_has_drawn(WINDOWS, "com.example", ".OtherActivity"));
+        assert!(!window_has_drawn("", "com.example", ".MainActivity"));
+    }
+
+    #[test]
+    fn drawn_state_of_the_next_window_is_not_borrowed() {
+        // Our window pending, the next one drawn: must not read as ours.
+        let dump = "  Window #1 Window{a u0 com.example/com.example.MainActivity}:
+      Surface: shown=false      mDrawState=DRAW_PENDING
+  Window #2 Window{b u0 com.other/com.other.Main}:
+      Surface: shown=true      mDrawState=HAS_DRAWN
+";
+        assert!(!window_has_drawn(dump, "com.example", ".MainActivity"));
+    }
+
+    #[test]
+    fn a_package_prefix_does_not_match_a_longer_package() {
+        let dump = "  Window #1 Window{a u0 com.example.sub/com.example.sub.MainActivity}:
+      Surface: shown=true      mDrawState=HAS_DRAWN
+";
+        assert!(!window_has_drawn(
+            dump,
+            "com.example",
+            "com.example.sub.MainActivity"
+        ));
+    }
+
+    #[test]
+    fn fatal_in_main_log_is_found_for_the_package() {
+        let log = "12-03 10:00:00.000  4321  4321 E AndroidRuntime: FATAL EXCEPTION: main\n\
+                   12-03 10:00:00.000  4321  4321 E AndroidRuntime: Process: com.example, PID: 4321\n\
+                   12-03 10:00:00.000  4321  4321 E AndroidRuntime: java.lang.RuntimeException: boom\n";
+        assert!(logcat_has_fatal_for_pkg(log, "com.example"));
+        let excerpt = fatal_excerpt(log, "com.example").unwrap();
+        assert!(excerpt
+            .starts_with("12-03 10:00:00.000  4321  4321 E AndroidRuntime: FATAL EXCEPTION: main"));
+        assert!(excerpt.contains("java.lang.RuntimeException: boom"));
+    }
+
+    #[test]
+    fn fatal_for_another_package_is_ignored() {
+        let log = "E AndroidRuntime: FATAL EXCEPTION: main\n\
+                   E AndroidRuntime: Process: com.other, PID: 1\n";
+        assert!(!logcat_has_fatal_for_pkg(log, "com.example"));
+    }
+
+    #[test]
+    fn process_line_without_a_fatal_header_is_not_a_crash() {
+        // ActivityManager prints "Process: pkg" in ordinary start lines too.
+        let log = "I ActivityManager: Start proc 1:com.example/u0a1 for top-activity\n\
+                   I Something: Process: com.example started\n";
+        assert!(!logcat_has_fatal_for_pkg(log, "com.example"));
+    }
+
+    #[test]
+    fn fatal_header_far_from_the_process_line_does_not_match() {
+        let mut log = String::from("E AndroidRuntime: FATAL EXCEPTION: main\n");
+        for _ in 0..10 {
+            log.push_str("I noise: unrelated\n");
+        }
+        log.push_str("I Something: Process: com.example started\n");
+        assert!(!logcat_has_fatal_for_pkg(&log, "com.example"));
+    }
+
+    #[test]
+    fn linkage_errors_are_reported() {
+        let log = "W System.err: java.lang.NoSuchMethodError: No virtual method foo()V\n\
+                   I App: fine\n\
+                   E App: java.lang.NoClassDefFoundError: Failed resolution of: Lx/Y;\n";
+        let got = linkage_errors(log);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].contains("NoSuchMethodError"));
+        assert!(got[1].contains("NoClassDefFoundError"));
+    }
+
+    #[test]
+    fn art_verifier_rejections_are_not_linkage_errors() {
+        let log = "I art: Rejecting re-init on previously-failed class java.lang.Class<x.Y>: \
+                   java.lang.NoClassDefFoundError: Failed resolution of: Lx/Z;\n";
+        assert!(linkage_errors(log).is_empty());
+    }
+
+    #[test]
+    fn a_clean_app_log_has_no_linkage_errors() {
+        assert!(linkage_errors("I App: started\nD App: drew\n").is_empty());
     }
 
     #[test]

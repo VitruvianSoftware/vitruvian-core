@@ -56,6 +56,7 @@ pub struct Unit {
     pub timeout_minutes: i64,
     pub depends_on: Vec<String>,
     pub needs_emulator: bool,
+    pub emulator_system_image: String,
     pub env: BTreeMap<String, String>,
     pub artifacts: BTreeMap<String, String>,
     pub build_flags: Vec<String>,
@@ -589,6 +590,22 @@ fn unit_from_call(c: &Call, pkg: &str) -> Result<Unit, Msg> {
         Some(Value::Bool(b)) => u.needs_emulator = *b,
         Some(_) => return Err(fail("needs_emulator must be True or False")),
     }
+    match c.args.get(b"emulator_system_image".as_slice()) {
+        None => {}
+        Some(Value::Str(s)) => u.emulator_system_image = lossy(s),
+        Some(_) => return Err(fail("emulator_system_image must be a quoted string")),
+    }
+    if !u.emulator_system_image.is_empty() {
+        if !u.needs_emulator {
+            return Err(fail("emulator_system_image needs needs_emulator = True"));
+        }
+        if crate::unit::emulator_api_level(&u.emulator_system_image).is_none() {
+            return Err(fail(&format!(
+                "emulator_system_image {:?} must be an sdkmanager coordinate, system-images;android-<api>;<tag>;<abi>, with <api> a number like 35 or 37.2",
+                u.emulator_system_image
+            )));
+        }
+    }
     for (attr, dst) in [
         ("test_targets", &mut u.test_targets),
         ("depends_on", &mut u.depends_on),
@@ -761,6 +778,7 @@ pipeline_unit(
     env = {"REF": "main#head"},
     build_flags = ["--fat_apk_cpu=arm64-v8a,x86_64"],
     go_module_cache = ["infra/**/go.sum"],
+    emulator_system_image = "system-images;android-37.2;android-wear-signed;x86_64",
     test_targets = [
         ":app",
         "//other:lib",
@@ -777,6 +795,10 @@ pipeline_unit(
         assert_eq!(u.env["REF"], "main#head");
         assert_eq!(u.build_flags, ["--fat_apk_cpu=arm64-v8a,x86_64"]);
         assert_eq!(u.go_module_cache, ["infra/**/go.sum"]);
+        assert_eq!(
+            u.emulator_system_image,
+            "system-images;android-37.2;android-wear-signed;x86_64"
+        );
         assert_eq!((u.timeout_minutes, u.needs_emulator), (30, true));
         assert_eq!(
             (u.runner.as_str(), u.persona.as_str()),
@@ -829,6 +851,18 @@ pipeline_unit(
         assert_eq!(
             e("pipeline_unit(name = \"u\", test_targets = [\":t\"]]"),
             "line 1: pipeline_unit(name = \"u\"): line 1: \"]\" closes the \"(\" opened on line 1"
+        );
+        assert_eq!(
+            e("pipeline_unit(name = \"u\", test_targets = [\":t\"], emulator_system_image = \"system-images;android-36;android-wear-signed;x86_64\")"),
+            "line 1: pipeline_unit(name = \"u\"): emulator_system_image needs needs_emulator = True"
+        );
+        assert_eq!(
+            e("pipeline_unit(name = \"u\", needs_emulator = True, test_targets = [\":t\"], emulator_system_image = \"android-wear\")"),
+            "line 1: pipeline_unit(name = \"u\"): emulator_system_image \"android-wear\" must be an sdkmanager coordinate, system-images;android-<api>;<tag>;<abi>, with <api> a number like 35 or 37.2"
+        );
+        assert_eq!(
+            e("pipeline_unit(name = \"u\", needs_emulator = True, test_targets = [\":t\"], emulator_system_image = 36)"),
+            "line 1: pipeline_unit(name = \"u\"): emulator_system_image must be a quoted string"
         );
         assert_eq!(
             e("pipeline_unit(name = \"u\", test_targets = [\":t\"], go_module_cache = [\"go.mod\"])"),

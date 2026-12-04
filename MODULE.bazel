@@ -566,6 +566,7 @@ _RUST_1_98_1_SHA256S = {
     "rust-std-1.98.1-aarch64-unknown-linux-gnu.tar.xz": "9bf796a6ec5b004813ebd0b650775a7c6a4f3aae97ad362ae294798dca4f3b23",
     "rust-std-1.98.1-armv7-linux-androideabi.tar.xz": "334eafa31f3f4e5746306e20761566305e5e2c3a0caf04e54db4e733d303be62",
     "rust-std-1.98.1-x86_64-apple-darwin.tar.xz": "48b9835058a8baa4ff5e4387f3772c572a017a2b13393c46e151615c54e322e9",
+    "rust-std-1.98.1-x86_64-linux-android.tar.xz": "fe51f7fd73553b197b5c4be776df681958a23ff65bc8c95dd2e176d14443a506",
     "rust-std-1.98.1-x86_64-unknown-linux-gnu.tar.xz": "fa3ff450172a16c026944030230c5069947af93c728d9179971d44e5e0cfb561",
     "rustc-1.98.1-aarch64-apple-darwin.tar.xz": "738e3f60114b20550fcf4f8a57c9cea0544239f214709f45594ff3fde327f577",
     "rustc-1.98.1-aarch64-unknown-linux-gnu.tar.xz": "89fb83041993b48816514815606f53a5264729b8b449671a6b291e6f0ae74f40",
@@ -771,6 +772,15 @@ _RUST_1_98_1_TARGETS = [
             "@platforms//os:android",
         ],
     ),
+    # Only for Vitruvian Wand's launch test APK: the CI Android emulator is
+    # x86_64 and cannot run ARM native code.
+    (
+        "x86_64-linux-android",
+        [
+            "@platforms//cpu:x86_64",
+            "@platforms//os:android",
+        ],
+    ),
 ]
 
 [
@@ -814,24 +824,28 @@ register_toolchains(
     "@rust_toolchains//:rust_libsignal_darwin_aarch64__aarch64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_libsignal_darwin_aarch64__aarch64-linux-android__stable",
     "@rust_toolchains//:rust_libsignal_darwin_aarch64__armv7-linux-androideabi__stable",
+    "@rust_toolchains//:rust_libsignal_darwin_aarch64__x86_64-linux-android__stable",
     "@rust_toolchains//:rust_1_98_1_darwin_x86_64__aarch64-apple-darwin__stable",
     "@rust_toolchains//:rust_1_98_1_darwin_x86_64__x86_64-apple-darwin__stable",
     "@rust_toolchains//:rust_1_98_1_darwin_x86_64__x86_64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_1_98_1_darwin_x86_64__aarch64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_1_98_1_darwin_x86_64__aarch64-linux-android__stable",
     "@rust_toolchains//:rust_1_98_1_darwin_x86_64__armv7-linux-androideabi__stable",
+    "@rust_toolchains//:rust_1_98_1_darwin_x86_64__x86_64-linux-android__stable",
     "@rust_toolchains//:rust_1_98_1_linux_x86_64__aarch64-apple-darwin__stable",
     "@rust_toolchains//:rust_1_98_1_linux_x86_64__x86_64-apple-darwin__stable",
     "@rust_toolchains//:rust_1_98_1_linux_x86_64__x86_64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_1_98_1_linux_x86_64__aarch64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_1_98_1_linux_x86_64__aarch64-linux-android__stable",
     "@rust_toolchains//:rust_1_98_1_linux_x86_64__armv7-linux-androideabi__stable",
+    "@rust_toolchains//:rust_1_98_1_linux_x86_64__x86_64-linux-android__stable",
     "@rust_toolchains//:rust_1_98_1_linux_aarch64__aarch64-apple-darwin__stable",
     "@rust_toolchains//:rust_1_98_1_linux_aarch64__x86_64-apple-darwin__stable",
     "@rust_toolchains//:rust_1_98_1_linux_aarch64__x86_64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_1_98_1_linux_aarch64__aarch64-unknown-linux-gnu__stable",
     "@rust_toolchains//:rust_1_98_1_linux_aarch64__aarch64-linux-android__stable",
     "@rust_toolchains//:rust_1_98_1_linux_aarch64__armv7-linux-androideabi__stable",
+    "@rust_toolchains//:rust_1_98_1_linux_aarch64__x86_64-linux-android__stable",
 )
 
 # libsignal's crate graph. apps/desktop/vitruvian-courier/libsignal/Cargo.toml is a one-package
@@ -994,6 +1008,7 @@ crate.from_cargo(
         "aarch64-unknown-linux-gnu",
         "aarch64-linux-android",
         "armv7-linux-androideabi",
+        "x86_64-linux-android",
     ],
 )
 

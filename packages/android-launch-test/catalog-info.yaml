@@ -1,0 +1,16 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: android-launch-test
+  description: Bazel test macro and Rust runner that install an Android APK on a device or emulator, launch an activity, and fail on a crash, a linkage error, or no first frame.
+  tags:
+    - rust
+    - android
+    - testing
+  annotations:
+    github.com/project-slug: VitruvianSoftware/vitruvian-core
+    vitruvian.dev/bazel-target: //packages/android-launch-test:defs
+spec:
+  type: library
+  lifecycle: production
+  owner: platform-team

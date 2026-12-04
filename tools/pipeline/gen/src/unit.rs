@@ -49,6 +49,11 @@ pub struct Unit {
     pub depends_on: Vec<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub needs_emulator: bool,
+    /// sdkmanager system image the emulator boots, when not the
+    /// android-emulator action's phone default (`emulator_system_image` in
+    /// pipeline_unit()). Empty means the default.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub emulator_system_image: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub artifacts: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -63,6 +68,41 @@ pub struct Unit {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+/// The API level in an sdkmanager system-image coordinate
+/// (`system-images;android-<api>;<tag>;<abi>`), which the android-emulator
+/// action also needs for the matching `platforms;android-<api>` package.
+/// `None` when the coordinate is not in that shape, or the API level is not
+/// `<major>` or `<major>.<minor>` (what the action accepts).
+pub fn emulator_api_level(image: &str) -> Option<&str> {
+    let parts: Vec<&str> = image.split(';').collect();
+    let [prefix, platform, tag, abi] = parts.as_slice() else {
+        return None;
+    };
+    if *prefix != "system-images" {
+        return None;
+    }
+    let token = |t: &str| {
+        !t.is_empty()
+            && t.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-')
+    };
+    if !token(tag) || !token(abi) {
+        return None;
+    }
+    let api = platform.strip_prefix("android-")?;
+    let mut nums = api.split('.');
+    let major = nums.next()?;
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    if !digits(major) {
+        return None;
+    }
+    match (nums.next(), nums.next()) {
+        (None, _) => Some(api),
+        (Some(minor), None) if digits(minor) => Some(api),
+        _ => None,
+    }
 }
 
 impl Unit {
@@ -84,6 +124,7 @@ const FIELDS: &[&str] = &[
     "env",
     "depends_on",
     "needs_emulator",
+    "emulator_system_image",
     "artifacts",
     "build_flags",
     "go_module_cache",
@@ -114,6 +155,7 @@ fn unmarshal_unit(b: &[u8]) -> Result<Unit, String> {
         "env" => d.string_map(val, &mut env),
         "depends_on" => d.strings(val, &mut depends),
         "needs_emulator" => d.bool(val, &mut u.needs_emulator),
+        "emulator_system_image" => d.string(val, &mut u.emulator_system_image),
         "artifacts" => d.string_map(val, &mut artifacts),
         "build_flags" => d.strings(val, &mut flags),
         "go_module_cache" => d.strings(val, &mut go_cache),
