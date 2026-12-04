@@ -1,0 +1,101 @@
+Let MODULE.bazel pin the Android SDK platform and build-tools safely.
+
+Two changes to android_sdk_repository, both needed to pin the SDK from the
+root module's `configure` tag:
+
+1. `api_level` becomes a string. From Android 36 a platform can have a minor
+   version, and sdkmanager installs those as platforms/android-37.0,
+   android-37.1, android-37.2. Upstream reads those directories as string
+   levels ("37.2") but declares the attribute as an int, so a minor platform
+   cannot be named at all, and `api_level = 37` matches nothing because no
+   "android-37" directory exists. The generated `@androidsdk//:api_level` flag
+   is already a string for this reason; the attribute was not updated.
+
+2. A pinned platform or build-tools version that is missing no longer fails
+   the repository fetch. This repository's toolchains are registered for every
+   build, so a failed fetch failed every build on that machine, Android or not
+   (measured: //tools/landed, a Rust binary, failed analysis on the missing
+   level). It now prints which package is missing and how to install it, and
+   falls back to the same empty repository upstream uses when ANDROID_HOME is
+   unset, so only Android targets fail.
+
+Upstream main (checked 2026-12-03) still declares api_level as attr.int.
+Offered upstream rather than carried indefinitely; rebase when bumping the
+module version.
+
+--- a/rules/android_sdk_repository/rule.bzl	2026-12-03 19:14:07
++++ b/rules/android_sdk_repository/rule.bzl	2026-12-03 19:14:34
+@@ -106,6 +106,20 @@
+ 
+     return system_images
+ 
++def _sdk_unusable(repo_ctx, repo_metadata, message):
++    """Leaves an SDK-less repository behind instead of failing the fetch.
++
++    A failed fetch of this repository fails every build in the workspace,
++    Android or not, because its toolchains are registered for all of them.
++    Falling back to the empty template keeps non-Android builds working; only
++    Android targets fail, as they do when ANDROID_HOME is unset.
++    """
++
++    # buildifier: disable=print
++    print("WARNING: %s Android targets will not build until it is; everything else is unaffected." % message)
++    repo_ctx.template("BUILD.bazel", _EMPTY_SDK_REPO_TEMPLATE)
++    return repo_metadata
++
+ def _android_sdk_repository_impl(repo_ctx):
+     repo_metadata = None
+     if hasattr(repo_ctx, "repo_metadata"):
+@@ -143,10 +157,10 @@
+     if repo_ctx.attr.api_level:
+         default_api_level = str(repo_ctx.attr.api_level)
+     if default_api_level not in api_levels:
+-        fail("Android SDK api level %s was requested but it is not installed in the Android SDK at %s. The api levels found were %s. Please choose an available api level or install api level %s from the Android SDK Manager." % (
++        return _sdk_unusable(repo_ctx, repo_metadata, "Android SDK platform android-%s is pinned but not installed in the Android SDK at %s (installed: %s). Install it with: sdkmanager \"platforms;android-%s\"." % (
+             default_api_level,
+             android_sdk_path,
+-            api_levels,
++            ", ".join(sorted(api_levels)),
+             default_api_level,
+         ))
+ 
+@@ -154,6 +168,12 @@
+     build_tools = None
+     if repo_ctx.attr.build_tools_version:
+         build_tools = parse_android_revision(repo_ctx.attr.build_tools_version)
++        if not repo_ctx.path("%s/%s/%s" % (android_sdk_path, _BUILD_TOOLS_DIR, build_tools.dir)).exists:
++            return _sdk_unusable(repo_ctx, repo_metadata, "Android SDK build-tools %s is pinned but not installed in the Android SDK at %s. Install it with: sdkmanager \"build-tools;%s\"." % (
++                build_tools.dir,
++                android_sdk_path,
++                build_tools.dir,
++            ))
+     else:
+         build_tools = _newest_build_tools(repo_ctx, android_sdk_path)
+ 
+@@ -191,7 +211,7 @@
+ _android_sdk_repository = repository_rule(
+     implementation = _android_sdk_repository_impl,
+     attrs = {
+-        "api_level": attr.int(default = 0),
++        "api_level": attr.string(),
+         "build_tools_version": attr.string(),
+         "path": attr.string(),
+     },
+@@ -202,7 +222,7 @@
+ def android_sdk_repository(
+         name,
+         path = "",
+-        api_level = 0,
++        api_level = "",
+         build_tools_version = ""):
+     """Create a repository with Android SDK toolchains.
+ 
+@@ -258,7 +278,7 @@
+     tag_classes = {
+         "configure": tag_class(attrs = {
+             "path": attr.string(),
+-            "api_level": attr.int(),
++            "api_level": attr.string(),
+             "build_tools_version": attr.string(),
+         }),
+     },

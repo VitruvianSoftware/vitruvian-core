@@ -1266,6 +1266,16 @@ bazel_dep(name = "rules_kotlin", version = "2.4.21")
 # Force a transitive resolution of rules_android to pick up Bazel 9 fixes and upstream maven pins
 bazel_dep(name = "rules_android", version = "0.8.1")
 
+# Patched so the SDK pin below can name a minor platform (android-37.2) and so
+# a machine missing the pinned platform fails only its Android targets, not
+# every build. Rebase the patch when bumping the version above.
+single_version_override(
+    module_name = "rules_android",
+    patch_strip = 1,
+    patches = ["//tools/android_sdk:string_api_level.patch"],
+    version = "0.8.1",
+)
+
 # Android NDK, so an APK can be built for the ABIs a DEVICE uses rather than
 # the ABI of whichever machine happened to build it.
 #
@@ -1311,9 +1321,20 @@ register_toolchains("@androidndk//:all")
 # allows vendoring it, so a machine building the Android targets needs the
 # SDK installed and the variable set. Every other target is unaffected -
 # without ANDROID_HOME only the two Android packages fail, and they say so.
+#
+# The platform and build-tools are pinned rather than "newest installed", so
+# every machine compiles against the same android.jar. 37.2 is the newest
+# stable platform; the androidx libraries need at least 37 (minCompileSdk in
+# their AAR metadata). Install both with
+#   sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+# Bump together with tools/ci-runner (the merge-queue runner image).
 android_sdk_repository_extension = use_extension(
     "@rules_android//rules/android_sdk_repository:rule.bzl",
     "android_sdk_repository_extension",
+)
+android_sdk_repository_extension.configure(
+    api_level = "37.2",
+    build_tools_version = "37.0.0",
 )
 use_repo(android_sdk_repository_extension, "androidsdk")
 
