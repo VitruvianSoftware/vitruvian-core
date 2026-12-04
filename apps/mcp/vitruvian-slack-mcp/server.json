@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/vitruviansoftware/vitruvian-slack-mcp:1.26.1",
+      "identifier": "ghcr.io/vitruviansoftware/vitruvian-slack-mcp:1.27.0",
       "version": "1.27.0",
       "runtimeHint": "docker",
       "transport": {
