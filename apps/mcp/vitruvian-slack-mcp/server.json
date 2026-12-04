@@ -1,0 +1,50 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.VitruvianSoftware/vitruvian-slack-mcp",
+  "title": "Vitruvian Slack MCP",
+  "description": "Dual-token Slack MCP server with 40+ tools for channels, search, files, and Canvases.",
+  "version": "1.26.1",
+  "websiteUrl": "https://vitruviansoftware.dev/ai/",
+  "repository": {
+    "url": "https://github.com/VitruvianSoftware/vitruvian-slack-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/vitruviansoftware/vitruvian-slack-mcp:1.26.1",
+      "version": "1.26.1",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SLACK_BOT_TOKEN",
+          "description": "Slack Bot User OAuth Token (xoxb-...) for read operations",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "SLACK_USER_TOKEN",
+          "description": "Slack User OAuth Token (xoxp-...) for acting as the authenticated user",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "SLACK_TEAM_ID",
+          "description": "Slack workspace Team ID (T...)",
+          "isRequired": true,
+          "isSecret": false
+        },
+        {
+          "name": "MCP_TRANSPORT",
+          "description": "Transport mode ('stdio' for local MCP clients)",
+          "default": "stdio",
+          "isRequired": true,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

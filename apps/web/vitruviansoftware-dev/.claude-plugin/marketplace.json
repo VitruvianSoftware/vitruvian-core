@@ -210,6 +210,25 @@
         "home-automation",
         "mcp"
       ]
+    },
+    {
+      "name": "vitruvian-tesla-mcp",
+      "source": "./apps/mcp/vitruvian-tesla-mcp/plugin",
+      "description": "Check on and control a Tesla through Tesla's signed Fleet API from one Go binary (teslactl): status, locks, climate, charging, trunks, sentry mode, and navigation.",
+      "author": {
+        "name": "VitruvianSoftware",
+        "url": "https://github.com/VitruvianSoftware"
+      },
+      "homepage": "https://vitruviansoftware.dev/ai/",
+      "repository": "",
+      "license": "MIT",
+      "keywords": [
+        "tesla",
+        "ev",
+        "car",
+        "home-automation",
+        "mcp"
+      ]
     }
   ]
 }
