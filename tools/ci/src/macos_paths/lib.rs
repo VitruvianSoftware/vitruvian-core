@@ -214,13 +214,54 @@ where
 /// default (`some`) a `!` entry matches every file it does not name.
 pub const EXCLUDE_QUANTIFIER: &str = "predicate-quantifier: 'some-with-excludes'";
 
-/// The `!` entries that carve paths out of `tools/**`: each of the presubmit
-/// planner's inert tools, and each scoped toolchain (the Kotlin one), unless
-/// the macos-build targets reach it. `tools/**` itself stays whole, so a new
-/// tools/ directory starts Mac builds until the planner calls it inert.
-/// A tools/ path counts as reached when a queried package sits under it, and
-/// a scoped toolchain also when a package of its rules' repository
-/// (`@rules_kotlin//...`) is in the graph. Sorted.
+/// The tools/ paths that may be carved out of `tools/**`: each of the
+/// presubmit planner's inert tools, and each scoped toolchain with the
+/// repository its rules load from. Paths have no trailing slash; `is_dir`
+/// tells `tools/agent-app` (a folder) from `tools/repin` (a file).
+struct Candidate {
+    path: String,
+    is_dir: bool,
+    repo: Option<&'static str>,
+}
+
+fn exclude_candidates() -> Vec<Candidate> {
+    let mut out: Vec<Candidate> = plan::inert_tool_paths()
+        .into_iter()
+        .map(|p| match p.strip_suffix('/') {
+            Some(dir) => Candidate {
+                path: dir.to_string(),
+                is_dir: true,
+                repo: None,
+            },
+            None => Candidate {
+                path: p,
+                is_dir: false,
+                repo: None,
+            },
+        })
+        .collect();
+    for (dir, repo) in plan::scoped_toolchain_dirs() {
+        out.push(Candidate {
+            path: dir.trim_end_matches('/').to_string(),
+            is_dir: true,
+            repo: Some(repo),
+        });
+    }
+    out
+}
+
+/// The `!` entries that carve paths out of `tools/**`: each candidate (an
+/// inert tool, or the Kotlin toolchain) that the macos-build targets do not
+/// reach. `tools/**` itself stays whole, so a new tools/ directory starts Mac
+/// builds until the planner calls it inert.
+///
+/// A candidate is reached when a queried package (a target's dependency, or
+/// the package of a .bzl file one loads) sits in it; a scoped toolchain also
+/// when a package of its rules' repository (`@rules_kotlin//...`) is in the
+/// graph. A path the Mac build reads at run time with no Bazel edge must be
+/// declared as `data` on the target that reads it (tools/desktop-package
+/// declares tools/sync-downloads' sources that way), or this cannot see it.
+/// Sorted.
 pub fn build_excludes<I, S>(packages: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
@@ -234,36 +275,38 @@ where
         })
         .filter(|p| !p.is_empty())
         .collect();
-    let reaches = |path: &str| {
-        let dir = path.trim_end_matches('/');
-        pkgs.iter()
-            .any(|p| p == dir || p.starts_with(&format!("{dir}/")))
-    };
     let mut out = BTreeSet::new();
-    for path in plan::inert_tool_paths() {
-        if reaches(&path) {
+    for c in exclude_candidates() {
+        let in_graph = pkgs
+            .iter()
+            .any(|p| p == &c.path || p.starts_with(&format!("{}/", c.path)));
+        let repo_in_graph = c.repo.is_some_and(|r| pkgs.iter().any(|p| p.contains(r)));
+        if in_graph || repo_in_graph {
             continue;
         }
-        out.insert(match path.strip_suffix('/') {
-            Some(dir) => format!("!{dir}/**"),
-            None => format!("!{path}"),
+        out.insert(if c.is_dir {
+            format!("!{}/**", c.path)
+        } else {
+            format!("!{}", c.path)
         });
-    }
-    for (dir, repo) in plan::scoped_toolchain_dirs() {
-        if reaches(dir) || pkgs.iter().any(|p| p.contains(repo)) {
-            continue;
-        }
-        out.insert(format!("!{}/**", dir.trim_end_matches('/')));
     }
     out.into_iter().collect()
 }
 
-/// Runs `bazel query 'deps(set(<targets>))' --output package` and returns stdout lines.
+/// The query whose packages the filter is built from: the targets'
+/// dependencies, and the files those packages' BUILD files load (.bzl
+/// macros), which `deps()` does not list.
+pub fn query_expression(targets: &[String]) -> String {
+    let set = format!("set({})", targets.join(" "));
+    format!("deps({set}) + buildfiles(deps({set}))")
+}
+
+/// Runs `bazel query` on `query_expression` with `--output package` and returns stdout lines.
 pub fn query_packages(bazel: &str, targets: &[String]) -> Result<Vec<String>, String> {
     if targets.is_empty() {
         return Err("cannot query an empty target list".to_string());
     }
-    let expr = format!("deps(set({}))", targets.join(" "));
+    let expr = query_expression(targets);
     let output = Command::new(bazel)
         .args(["query", "--noshow_progress", "--output=package", &expr])
         .output()
@@ -980,6 +1023,17 @@ jobs:
         assert!(
             err.contains("predicate-quantifier: 'some-with-excludes'"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn the_query_counts_the_macro_files_the_targets_load() {
+        // deps() lists no .bzl loads; a macro in an excluded folder (the
+        // Mac targets load //tools/pipeline:defs.bzl) must keep it in.
+        let expr = query_expression(&["//a:b".to_string(), "//c:d".to_string()]);
+        assert_eq!(
+            expr,
+            "deps(set(//a:b //c:d)) + buildfiles(deps(set(//a:b //c:d)))"
         );
     }
 }

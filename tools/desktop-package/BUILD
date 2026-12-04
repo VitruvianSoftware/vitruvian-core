@@ -37,6 +37,11 @@ rust_library(
     ),
     crate_name = "package_desktop",
     crate_root = "src/lib.rs",
+    # driver.rs builds tools/sync-downloads from these sources with plain
+    # rustc when no binary is handed over (as `publish --dry-run` in ci.yaml's
+    # macos-build job does). Declared so the dependency graph shows the read:
+    # //tools/ci:macos_paths keeps tools/sync-downloads in the Mac filter.
+    data = ["//tools/sync-downloads:rust_sources"],
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
 )
