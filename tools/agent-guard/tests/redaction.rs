@@ -171,6 +171,10 @@ fn redacts_a_stateless_token_ending_in_a_dash_or_longer_than_any_bound() {
         (stateless(9, "-"), " x"),
         (stateless(9, "--"), "."),
         (stateless(60, "Q"), ""),
+        // An app id longer than any GitHub issues.
+        (stateless(9, "").replacen("1234567", &"9".repeat(25), 1), ""),
+        // A header that is not the usual `eyJ…` JSON start.
+        (stateless(9, "").replacen("_eyJhbGci", "_QUJDREVG", 1), ""),
     ] {
         let out = redact(&format!("echo {token}{after}"));
         assert_eq!(
@@ -182,9 +186,17 @@ fn redacts_a_stateless_token_ending_in_a_dash_or_longer_than_any_bound() {
     }
 }
 
-/// Only the stateless shape's `<digits>_eyJ` start reaches past letters and
-/// digits, so names that merely start with a GitHub prefix keep what they
-/// kept before.
+/// A classic-shaped run is redacted to its end, however long.
+#[test]
+fn redacts_a_long_classic_run_whole() {
+    let _l = shared();
+    let run = format!("{}_{}", ["gh", "s"].concat(), "Ab9".repeat(500));
+    assert_eq!(redact(&format!("echo {run} x")), "echo [REDACTED] x");
+}
+
+/// Only the stateless shape (`<digits>_` and three `.` parts) reaches past
+/// letters and digits, so names that merely start with a GitHub prefix keep
+/// what they kept before.
 #[test]
 fn github_prefixed_names_keep_what_they_kept() {
     let _l = shared();
@@ -194,6 +206,7 @@ fn github_prefixed_names_keep_what_they_kept() {
             "grep ghu_user_profile_settings_name_here x",
         ),
         ("cat ghs_1234567_notajwt.txt", "cat ghs_1234567_notajwt.txt"),
+        ("cat ghs_1234567_a..b.txt", "cat ghs_1234567_a..b.txt"),
         (
             "echo xghp_notatoken_but_long_enough_here",
             "echo xghp_notatoken_but_long_enough_here",
