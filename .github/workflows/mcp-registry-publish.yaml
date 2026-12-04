@@ -1,0 +1,147 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Validates apps/mcp/*/server.json on pull requests and publishes updated MCP
+# server metadata to the Official MCP Registry (registry.modelcontextprotocol.io)
+# via GitHub Actions OIDC after vitruvian-slack-mcp-image pushes a versioned
+# multi-arch image on main.
+name: mcp-registry-publish
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mcp/*/server.json'
+      - 'apps/mcp/*/version.txt'
+      - '.github/workflows/mcp-registry-publish.yaml'
+  workflow_run:
+    workflows:
+      - 'vitruvian-slack-mcp-image'
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MCP_PUBLISHER_VERSION: v1.8.21
+  MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+
+jobs:
+  validate:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --output "$RUNNER_TEMP/mcp-publisher.tar.gz" "$url"
+          echo "${MCP_PUBLISHER_SHA256}  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher"
+
+      - name: Validate MCP server.json manifests
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          manifests=(apps/mcp/*/server.json)
+          if [ ${#manifests[@]} -eq 0 ]; then
+            echo "No apps/mcp/*/server.json manifests found."
+            exit 0
+          fi
+          for manifest in "${manifests[@]}"; do
+            echo "Validating ${manifest}..."
+            "$RUNNER_TEMP/mcp-publisher" validate "$manifest"
+          done
+          slack_version="$(tr -d '[:space:]' < apps/mcp/vitruvian-slack-mcp/version.txt)"
+          manifest_version="$(jq -r '.version' apps/mcp/vitruvian-slack-mcp/server.json)"
+          pkg_version="$(jq -r '.packages[0].version' apps/mcp/vitruvian-slack-mcp/server.json)"
+          pkg_id="$(jq -r '.packages[0].identifier' apps/mcp/vitruvian-slack-mcp/server.json)"
+          want_id="ghcr.io/vitruviansoftware/vitruvian-slack-mcp:${slack_version}"
+          if [ "$manifest_version" != "$slack_version" ] || [ "$pkg_version" != "$slack_version" ] || [ "$pkg_id" != "$want_id" ]; then
+            echo "::error::vitruvian-slack-mcp/server.json (${manifest_version}, ${pkg_version}, ${pkg_id}) is out of sync with version.txt (${slack_version})"
+            exit 1
+          fi
+
+  publish:
+    needs: validate
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --output "$RUNNER_TEMP/mcp-publisher.tar.gz" "$url"
+          echo "${MCP_PUBLISHER_SHA256}  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher"
+
+      - name: Publish vitruvian-slack-mcp to Official MCP Registry
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < apps/mcp/vitruvian-slack-mcp/version.txt)"
+          server_name="io.github.VitruvianSoftware/vitruvian-slack-mcp"
+          pkg_id="ghcr.io/vitruviansoftware/vitruvian-slack-mcp:${version}"
+          manifest="apps/mcp/vitruvian-slack-mcp/server.json"
+
+          jq --arg v "$version" --arg id "$pkg_id" \
+            '.version = $v | .packages[0].version = $v | .packages[0].identifier = $id' \
+            "$manifest" > "$RUNNER_TEMP/server.json"
+          mv "$RUNNER_TEMP/server.json" "$manifest"
+
+          "$RUNNER_TEMP/mcp-publisher" validate "$manifest"
+
+          existing="$(curl -fsSL "https://registry.modelcontextprotocol.io/v0/servers?search=${server_name}" \
+            | jq -r --arg n "$server_name" --arg v "$version" \
+              '.servers[]? | select(.server.name == $n and .server.version == $v) | .server.version' \
+            | head -n 1)"
+          if [ "$existing" = "$version" ]; then
+            echo "${server_name}@${version} is already published in the Official MCP Registry; skipping."
+            exit 0
+          fi
+
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish "$manifest"
+          echo "Published ${server_name}@${version} to registry.modelcontextprotocol.io."
