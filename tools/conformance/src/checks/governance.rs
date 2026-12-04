@@ -22,9 +22,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::io;
 use std::process::{Command, Output};
 use std::thread;
 use std::time::Duration;
@@ -1376,7 +1376,7 @@ pub(crate) fn check_packages_index_with_bin(ctx: &Context, bin: Option<&str>) {
 /// busy, is returned as before.
 fn output_retrying_busy(cmd: &mut Command) -> io::Result<Output> {
     let mut delay = Duration::from_millis(5);
-    for _ in 0..0 {
+    for _ in 0..6 {
         match cmd.output() {
             Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
                 thread::sleep(delay);
