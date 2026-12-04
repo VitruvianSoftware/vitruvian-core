@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.1...vitruvian-speaker-v1.48.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** never signal or trust a process id another program may have taken ([#5806](https://github.com/VitruvianSoftware/vitruvian-core/issues/5806)) ([91b6452](https://github.com/VitruvianSoftware/vitruvian-core/commit/91b64525347bc0fcc092342ed822b32f45e3b0e5)), closes [#5788](https://github.com/VitruvianSoftware/vitruvian-core/issues/5788)
+
 ## [1.48.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.0...vitruvian-speaker-v1.48.1) (2026-12-04)
 
 
