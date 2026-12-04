@@ -149,12 +149,17 @@ fn a_legacy_installation_token_is_still_caught() {
 
 #[test]
 fn a_stateless_token_is_caught_whatever_its_jwt_header_says() {
-    let token = stateless_token().replacen("_eyJhbGci", "_QUJDREVG", 1);
-    let hits = rules_hit(&format!("t={token}\n"));
-    assert!(
-        hits.iter().any(|r| r == "github-app-token-stateless"),
-        "{hits:?}"
-    );
+    for token in [
+        stateless_token().replacen("_eyJhbGci", "_QUJDREVG", 1),
+        // An app id longer than any GitHub issues.
+        stateless_token().replacen("1234567", &"9".repeat(25), 1),
+    ] {
+        let hits = rules_hit(&format!("t={token}\n"));
+        assert!(
+            hits.iter().any(|r| r == "github-app-token-stateless"),
+            "{hits:?}"
+        );
+    }
 }
 
 #[test]
