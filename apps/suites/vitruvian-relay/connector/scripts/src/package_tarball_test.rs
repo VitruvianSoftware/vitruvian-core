@@ -103,7 +103,11 @@ fn the_package_target_makes_the_release_tarball() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     files.sort();
-    assert_eq!(files, [name.clone(), format!("{name}.sha256")]);
+    let mcpb = format!("vrelay-{version}.mcpb");
+    assert_eq!(
+        files,
+        [name.clone(), format!("{name}.sha256"), mcpb.clone()]
+    );
 
     let folder = format!("vrelay-{version}");
     let names = tar_list(&tarball);
@@ -125,6 +129,34 @@ fn the_package_target_makes_the_release_tarball() {
         assert!(
             names.iter().any(|n| n == &full),
             "{full} not in the tarball"
+        );
+    }
+    // The Claude Desktop extension is zipped from the very files the sealed
+    // plugin folder holds: its manifest and launcher are byte for byte the
+    // tarball's.
+    let zip = std::fs::read(out.join(&mcpb)).unwrap();
+    assert!(zip.starts_with(b"PK\x03\x04"), "the .mcpb is not a zip");
+    for f in ["manifest.json", "server/launch.sh"] {
+        let in_tar = format!("{folder}/plugin/claude-desktop/{f}");
+        assert!(
+            names.iter().any(|n| n == &in_tar),
+            "{in_tar} not in the tarball"
+        );
+        let bytes = Command::new("tar")
+            .arg("-xzOf")
+            .arg(&tarball)
+            .arg(&in_tar)
+            .output()
+            .unwrap()
+            .stdout;
+        assert!(!bytes.is_empty(), "{in_tar} is empty");
+        assert!(
+            zip.windows(bytes.len()).any(|w| w == bytes.as_slice()),
+            "{f} in the .mcpb is not the tarball's"
+        );
+        assert!(
+            zip.windows(f.len()).any(|w| w == f.as_bytes()),
+            "{f} is not named in the .mcpb"
         );
     }
     assert!(

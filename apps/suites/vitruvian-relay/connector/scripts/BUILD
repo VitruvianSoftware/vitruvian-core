@@ -45,6 +45,8 @@ rust_library(
     srcs = [
         "src/layout.rs",
         "src/lib.rs",
+        "src/mcpb.rs",
+        "src/mcpb_tests.rs",
         "src/package.rs",
         "src/package_tests.rs",
         "src/payload.rs",
@@ -124,6 +126,8 @@ rust_test(
     name = "vrelay_install_test",
     size = "small",
     crate = ":vrelay_install",
+    # mcpb_tests checks the real Claude Desktop extension's files.
+    data = ["//apps/suites/vitruvian-relay/connector:plugin_files"],
 )
 
 # Clippy over the code and its tests; a lint error fails the unit.

@@ -19,20 +19,23 @@
 // SOFTWARE.
 
 //! `bazel run //apps/suites/vitruvian-relay/connector/scripts:publish -- --tag <tag> --dir <dir>`:
-//! attaches what `package` wrote (the tarball and its `.sha256`) to the GitHub
-//! release `<tag>`, then asks GitHub what the release holds and fails unless
-//! both files are there at the size they were uploaded. The release workflow
+//! attaches what `package` wrote (the tarball, its `.sha256` and the Claude
+//! Desktop extension `vrelay-<v>.mcpb`) to the GitHub release `<tag>`, then
+//! asks GitHub what the release holds and fails unless all three are there at
+//! the size they were uploaded. The release workflow
 //! runs it after the binaries are notarised. (Vitruvian Speaker 1.12.0 and
 //! 1.13.0 were published with no files and a green job: the answer that counts
 //! is GitHub's, not the upload command's.)
 //!
 //! Nothing is uploaded unless the tag is this build's own
-//! (`vitruvian-relay-connector-v<version>`), both files exist and are not
-//! empty, and the checksum file matches the tarball.
+//! (`vitruvian-relay-connector-v<version>`), all three files exist and are not
+//! empty, the checksum file matches the tarball, and the `.mcpb` is a zip whose
+//! manifest is this release's.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::mcpb::{check_file, mcpb_name};
 use vitruvian_relay_connector::update::{checksum_name, parse_checksum, sha256_file, tarball_name};
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
@@ -65,11 +68,15 @@ impl Gh for SystemGh {
     }
 }
 
-/// The files to attach, checked: `(path, size)` for the tarball and then the
-/// checksum.
+/// The files to attach, checked: `(path, size)` for the tarball, the checksum
+/// and the extension.
 pub fn check_files(dir: &Path, version: &Version) -> Result<Vec<(PathBuf, u64)>> {
     let mut files = Vec::new();
-    for name in [tarball_name(version), checksum_name(version)] {
+    for name in [
+        tarball_name(version),
+        checksum_name(version),
+        mcpb_name(version),
+    ] {
         let path = dir.join(&name);
         let size = std::fs::metadata(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?
@@ -85,6 +92,7 @@ pub fn check_files(dir: &Path, version: &Version) -> Result<Vec<(PathBuf, u64)>>
         &tarball_name(version),
     )?;
     let have = sha256_file(&files[0].0)?;
+    check_file(&files[2].0, version)?;
     if want != have {
         return Err(format!(
             "{} does not match {} (the tarball changed after it was written?)",

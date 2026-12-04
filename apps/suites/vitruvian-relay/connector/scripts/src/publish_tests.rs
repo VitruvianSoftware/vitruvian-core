@@ -22,6 +22,7 @@
 //! files are right, and the job fails when GitHub's answer lacks a file.
 
 use crate::layout::test_dir;
+use crate::mcpb::{mcpb_name, zip, Entry};
 use crate::publish::*;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -42,7 +43,31 @@ fn out_dir(name: &str) -> (PathBuf, Vec<u8>) {
         format!("{}  {}\n", sha256_hex(&body), tarball_name(&v())),
     )
     .unwrap();
+    std::fs::write(t.join(mcpb_name(&v())), extension(&v().to_string())).unwrap();
     (t, body)
+}
+
+/// A `.mcpb` whose manifest says `version`.
+fn extension(version: &str) -> Vec<u8> {
+    let manifest = serde_json::json!({
+        "manifest_version": "0.3", "name": "vitruvian-relay", "version": version,
+        "description": "d", "author": {"name": "a"},
+        "server": {"type": "binary", "entry_point": "server/launch.sh",
+                   "mcp_config": {"command": "/bin/sh", "args": ["${__dirname}/server/launch.sh"]}},
+    });
+    zip(&[
+        Entry {
+            path: "manifest.json".into(),
+            mode: 0o644,
+            data: manifest.to_string().into_bytes(),
+        },
+        Entry {
+            path: "server/launch.sh".into(),
+            mode: 0o644,
+            data: b"exec true\n".to_vec(),
+        },
+    ])
+    .unwrap()
 }
 
 /// Records every call; `view` is what `release view` answers.
@@ -70,7 +95,7 @@ fn gh(view: Result<String>) -> FakeGh {
 
 fn listing(dir: &Path, drop: Option<&str>, tar_size: Option<u64>) -> String {
     let mut s = String::new();
-    for name in [tarball_name(&v()), checksum_name(&v())] {
+    for name in [tarball_name(&v()), checksum_name(&v()), mcpb_name(&v())] {
         if drop == Some(name.as_str()) {
             continue;
         }
@@ -86,7 +111,7 @@ fn listing(dir: &Path, drop: Option<&str>, tar_size: Option<u64>) -> String {
 }
 
 #[test]
-fn uploads_both_files_then_asks_github_what_it_holds() {
+fn uploads_all_three_files_then_asks_github_what_it_holds() {
     let (dir, _) = out_dir("publish-ok");
     let g = gh(Ok(listing(&dir, None, None)));
     let got = publish(&g, "o/r", &v().tag(), &dir, &v()).unwrap();
@@ -96,13 +121,14 @@ fn uploads_both_files_then_asks_github_what_it_holds() {
     let up = &calls[0];
     assert_eq!(&up[..3], ["release", "upload", &v().tag()]);
     assert!(up[3].ends_with(&tarball_name(&v())) && up[4].ends_with(&checksum_name(&v())));
+    assert!(up[5].ends_with(&mcpb_name(&v())), "{up:?}");
     assert!(up.ends_with(&["--repo".into(), "o/r".into(), "--clobber".into()]));
     assert_eq!(&calls[1][..3], ["release", "view", &v().tag()]);
 }
 
 #[test]
 fn a_file_github_does_not_list_fails_the_job_naming_it() {
-    for gone in [tarball_name(&v()), checksum_name(&v())] {
+    for gone in [tarball_name(&v()), checksum_name(&v()), mcpb_name(&v())] {
         let (dir, _) = out_dir("publish-missing");
         let g = gh(Ok(listing(&dir, Some(&gone), None)));
         let err = publish(&g, "o/r", &v().tag(), &dir, &v()).unwrap_err();
@@ -151,6 +177,37 @@ fn a_missing_or_empty_file_uploads_nothing() {
     let err = publish(&g, "o/r", &v().tag(), &dir, &v()).unwrap_err();
     assert!(err.contains("empty"), "{err}");
     assert!(g.calls.borrow().is_empty());
+}
+
+#[test]
+fn a_missing_or_wrong_extension_uploads_nothing() {
+    let g = gh(Ok(String::new()));
+    // Not there.
+    let (dir, _) = out_dir("publish-no-mcpb");
+    std::fs::remove_file(dir.join(mcpb_name(&v()))).unwrap();
+    assert!(publish(&g, "o/r", &v().tag(), &dir, &v()).is_err());
+    // Empty.
+    let (dir, _) = out_dir("publish-empty-mcpb");
+    std::fs::write(dir.join(mcpb_name(&v())), "").unwrap();
+    assert!(publish(&g, "o/r", &v().tag(), &dir, &v())
+        .unwrap_err()
+        .contains("empty"));
+    // Not a zip.
+    let (dir, _) = out_dir("publish-junk-mcpb");
+    std::fs::write(dir.join(mcpb_name(&v())), "not a zip").unwrap();
+    assert!(publish(&g, "o/r", &v().tag(), &dir, &v())
+        .unwrap_err()
+        .contains("not a zip"));
+    // A manifest for another version: release-please did not move it.
+    let (dir, _) = out_dir("publish-old-mcpb");
+    std::fs::write(dir.join(mcpb_name(&v())), extension("0.0.1")).unwrap();
+    let err = publish(&g, "o/r", &v().tag(), &dir, &v()).unwrap_err();
+    assert!(err.contains("not ") && err.contains("0.0.1"), "{err}");
+    assert!(
+        g.calls.borrow().is_empty(),
+        "uploaded: {:?}",
+        g.calls.borrow()
+    );
 }
 
 #[test]

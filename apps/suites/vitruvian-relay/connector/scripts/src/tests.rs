@@ -179,7 +179,22 @@ exit {probe_exit}"#
     let runfiles = t.join("runfiles");
     let vrelay = runfiles.join(RUNFILES_VRELAY);
     std::fs::create_dir_all(vrelay.parent().unwrap()).unwrap();
-    script(&vrelay, "echo vrelay");
+    // `vrelay agents install|uninstall`, as the install runs it: it logs how
+    // it was run (and as whom), prints one line, and fails or hangs on cue.
+    script(
+        &vrelay,
+        &format!(
+            r#"case "$1" in
+  agents)
+    echo "vrelay $* HOME=$HOME" >> {log}
+    [ -e {t}/agents-hang ] && exec sleep 30
+    [ -e {t}/agents-fail ] && {{ echo "claude exploded" >&2; exit 1; }}
+    echo "  Claude Code  installed  stub line" ;;
+  *) echo vrelay ;;
+esac"#,
+            t = t.display()
+        ),
+    );
     fake_package(
         &runfiles.join(RUNFILES_NODE_MODULES),
         &rg_platform().unwrap(),
@@ -208,6 +223,7 @@ exit {probe_exit}"#
         timing: Timing {
             bootout_wait: Duration::from_millis(400),
             sign_backoff: Duration::from_millis(10),
+            agents_wait: Duration::from_secs(30),
         },
     };
     World { t, home, install }
@@ -1420,4 +1436,149 @@ fn the_bazel_install_needs_no_payload_hash() {
     assert!(w.install.payload.is_none() && !w.install.from_release);
     w.run().0.unwrap();
     assert!(Paths::for_home(&w.home).bin.is_file());
+}
+
+// ------------------------------------------------------------ the plugins
+
+/// What `vrelay agents ...` was run as, from the fake vrelay's log.
+fn agent_runs(w: &World) -> Vec<String> {
+    w.calls()
+        .lines()
+        .filter(|l| l.starts_with("vrelay agents "))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn install_sets_up_the_agent_plugins_with_the_binary_it_just_installed() {
+    let w = ok_world("agents-install");
+    let (r, out) = w.run();
+    r.unwrap();
+    let bin = Paths::for_home(&w.home).bin;
+    // Once, with that binary named by its full path, as the person whose
+    // home this is (the fake launchctl is the real one's stand-in; this Mac's
+    // own agents are never reached).
+    assert_eq!(
+        agent_runs(&w),
+        [format!(
+            "vrelay agents install --command {} HOME={}",
+            bin.display(),
+            w.home.display()
+        )]
+    );
+    assert!(
+        out.contains("Agents:\n  Claude Code  installed  stub line"),
+        "{out}"
+    );
+    // After the connector is loaded, not before.
+    let calls = w.calls();
+    assert!(
+        calls.find("launchctl bootstrap").unwrap() < calls.find("vrelay agents").unwrap(),
+        "{calls}"
+    );
+}
+
+#[test]
+fn a_failing_agents_install_never_fails_the_install() {
+    let w = ok_world("agents-fail");
+    std::fs::write(w.t.join("agents-fail"), "").unwrap();
+    let (r, out) = w.run();
+    r.unwrap();
+    assert!(out.contains("Installed vrelay as the LaunchAgent"), "{out}");
+    assert!(
+        out.contains("warning: vrelay is installed, but its plugin could not be set up"),
+        "{out}"
+    );
+    assert!(out.contains("claude exploded"), "{out}");
+    assert!(out.contains("agents install` to try again"), "{out}");
+    // The connector is loaded and the rest of the install ran.
+    assert!(w.t.join("loaded").exists());
+    assert!(out.contains("It waits for a sign-in"), "{out}");
+}
+
+#[test]
+fn a_hanging_agents_install_is_cut_off_and_the_install_still_succeeds() {
+    let mut w = ok_world("agents-hang");
+    w.install.timing.agents_wait = Duration::from_millis(500);
+    std::fs::write(w.t.join("agents-hang"), "").unwrap();
+    let start = std::time::Instant::now();
+    let (r, out) = w.run();
+    r.unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(out.contains("did not finish within"), "{out}");
+    assert!(w.t.join("loaded").exists());
+}
+
+#[test]
+fn an_install_that_fails_sets_up_no_plugins() {
+    // Stopped before anything was touched.
+    let w = world("agents-no-identity", NO_IDENTITY, "v22.12.0", 0);
+    assert!(w.run().0.is_err());
+    assert!(agent_runs(&w).is_empty(), "{}", w.calls());
+    // Rolled back after the new agent would not load.
+    let w = ok_world("agents-rolled-back");
+    w.run().0.unwrap();
+    let before = agent_runs(&w).len();
+    std::fs::write(w.t.join("fail-bootstrap"), "").unwrap();
+    assert!(w.run().0.is_err());
+    assert_eq!(agent_runs(&w).len(), before, "{}", w.calls());
+}
+
+#[test]
+fn uninstall_takes_the_plugins_out_before_it_removes_the_binary() {
+    let w = ok_world("agents-uninstall");
+    w.run().0.unwrap();
+    let bin = Paths::for_home(&w.home).bin;
+    let mut out = Vec::new();
+    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    let runs = agent_runs(&w);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(
+        runs[1],
+        format!("vrelay agents uninstall HOME={}", w.home.display())
+    );
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.contains("Agents:\n  Claude Code  installed  stub line"),
+        "{out}"
+    );
+    // It ran while the binary was still there, and before the agent was stopped.
+    let calls = w.calls();
+    let at = calls.rfind("vrelay agents uninstall").unwrap();
+    assert!(at < calls.rfind("launchctl bootout").unwrap(), "{calls}");
+    assert!(!bin.exists());
+}
+
+#[test]
+fn a_failing_agents_uninstall_never_fails_the_uninstall() {
+    let w = ok_world("agents-uninstall-fail");
+    w.run().0.unwrap();
+    std::fs::write(w.t.join("agents-fail"), "").unwrap();
+    let mut out = Vec::new();
+    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.contains("warning: the vrelay plugin could not be removed from your agents"),
+        "{out}"
+    );
+    assert!(out.contains("Removed the LaunchAgents"), "{out}");
+    assert!(!Paths::for_home(&w.home).share.exists());
+}
+
+#[test]
+fn uninstall_with_no_binary_runs_nothing_and_still_finishes() {
+    let w = ok_world("agents-uninstall-nothing");
+    let mut out = Vec::new();
+    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    assert!(agent_runs(&w).is_empty());
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.contains("so its plugin was not removed from your agents"),
+        "{out}"
+    );
+    assert!(out.contains("Removed the LaunchAgents"), "{out}");
 }

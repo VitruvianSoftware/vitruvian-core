@@ -28,7 +28,8 @@
 #    //apps/suites/vitruvian-relay/connector/scripts:package (vrelay, its
 #    installer and desktop-commander), signs vrelay and install with the
 #    Developer ID, has Apple notarise them, and attaches
-#    vrelay-<version>-darwin-arm64.tar.gz and its .sha256 to the release.
+#    vrelay-<version>-darwin-arm64.tar.gz, its .sha256 and the Claude Desktop
+#    extension vrelay-<version>.mcpb to the release.
 #    A Mac with vrelay installed reads that release and installs it by
 #    itself (`vrelay update`, every 6 hours), so a merged fix reaches Macs
 #    with nobody running an installer. Design:
@@ -251,11 +252,14 @@ jobs:
           codesign -dvv "$folder/vrelay" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier='
           [ "$("$folder/vrelay" version)" = "vrelay $VERSION" ]
 
-      # `publish` (a Bazel target, as the other Mac apps' are) attaches both
-      # files to the release, after checking the tag is this build's and the
-      # checksum still matches the tarball, then asks GitHub what the release
-      # holds and fails unless both are there at the size uploaded.
-      - name: Attach the tarball and its checksum to the release
+      # `publish` (a Bazel target, as the other Mac apps' are) attaches the
+      # three files to the release (the Desktop extension is a zip of the
+      # sealed plugin folder's own claude-desktop/, built by `package` with
+      # nothing to sign), after checking the tag is this build's, the checksum
+      # still matches the tarball and the extension's manifest is this
+      # version's, then asks GitHub what the release holds and fails unless all
+      # three are there at the size uploaded.
+      - name: Attach the tarball, its checksum and the Desktop extension to the release
         env:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -266,7 +270,8 @@ jobs:
 
       # The job's last word, and not the publisher's: ask GitHub what the release
       # holds (Vitruvian Speaker 1.12.0 and 1.13.0 were published with no files
-      # and a green job). Both files must be there and not empty, or the job
+      # and a green job). All three files (the tarball, its checksum and the Claude
+      # Desktop extension) must be there and not empty, or the job
       # fails naming them: a Mac's updater treats a release without them as
       # "not published yet" and would wait for it forever.
       - name: Check the release has every file
@@ -277,11 +282,12 @@ jobs:
         run: |
           set -euo pipefail
           name="vrelay-$VERSION-darwin-arm64.tar.gz"
+          mcpb="vrelay-$VERSION.mcpb"
           listing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | "\(.name)\t\(.size)"')"
           printf '%s\n' "$listing"
           missing=0
-          for want in "$name" "$name.sha256"; do
+          for want in "$name" "$name.sha256" "$mcpb"; do
             size="$(printf '%s\n' "$listing" | awk -F '\t' -v n="$want" '$1 == n { print $2 }')"
             if [ -z "$size" ] || [ "$size" -le 0 ]; then
               echo "::error::the release $TAG has no (or an empty) $want"

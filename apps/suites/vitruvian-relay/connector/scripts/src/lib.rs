@@ -52,6 +52,7 @@
 //! the whole install against fakes in a temporary home.
 
 pub mod layout;
+pub mod mcpb;
 pub mod package;
 pub mod payload;
 pub mod publish;
@@ -475,6 +476,9 @@ pub struct Timing {
     pub bootout_wait: Duration,
     /// Between signing attempts: this, then twice this (atrium's backoff).
     pub sign_backoff: Duration,
+    /// How long `vrelay agents install` / `uninstall` may take. Past it the
+    /// install carries on without it.
+    pub agents_wait: Duration,
 }
 
 impl Default for Timing {
@@ -482,6 +486,7 @@ impl Default for Timing {
         Timing {
             bootout_wait: Duration::from_secs(10),
             sign_backoff: Duration::from_secs(1),
+            agents_wait: Duration::from_secs(240),
         }
     }
 }
@@ -603,6 +608,9 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
             ),
         ),
     }
+    // Last, so a Mac whose agents cannot be set up still has a working
+    // connector, and the agents run the vrelay that was just installed.
+    agents(i, &p, "install", out);
     say(
         out,
         &format!(
@@ -1122,6 +1130,83 @@ fn remove_path(p: &Path) -> Result<()> {
     r.map_err(|e| format!("remove {}: {e}", p.display()))
 }
 
+/// Runs `vrelay agents install` (or `uninstall`) with the installed binary,
+/// as the person whose home this is, and says what it printed. Best effort:
+/// whatever happens, the install goes on and succeeds. `vrelay agents`
+/// writes its own line to `agents.log`.
+fn agents(i: &Install, p: &Paths, what: &str, out: &mut dyn Write) {
+    let mut cmd = Command::new(&p.bin);
+    cmd.args(["agents", what]).env("HOME", &i.home);
+    if what == "install" {
+        // The binary just installed, whatever `current_exe` would say.
+        cmd.arg("--command").arg(&p.bin);
+    }
+    match run_agents(&mut cmd, i.timing.agents_wait) {
+        Ok(text) => {
+            say(out, "Agents:");
+            for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                say(out, &format!("  {}", line.trim_start()));
+            }
+        }
+        Err(e) => say(
+            out,
+            &format!(
+                "warning: vrelay is installed, but its plugin could not be set up in your \
+                 agents: {e}. Run `{} agents {what}` to try again.",
+                p.bin.display()
+            ),
+        ),
+    }
+}
+
+fn agents_uninstall(home: &Path, p: &Paths, wait: Duration, out: &mut dyn Write) {
+    if !p.bin.is_file() {
+        say(
+            out,
+            &format!(
+                "vrelay is not at {}, so its plugin was not removed from your agents.",
+                p.bin.display()
+            ),
+        );
+        return;
+    }
+    let mut cmd = Command::new(&p.bin);
+    cmd.args(["agents", "uninstall"]).env("HOME", home);
+    match run_agents(&mut cmd, wait) {
+        Ok(text) => {
+            say(out, "Agents:");
+            for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                say(out, &format!("  {}", line.trim_start()));
+            }
+        }
+        Err(e) => say(
+            out,
+            &format!(
+                "warning: the vrelay plugin could not be removed from your agents: {e}. \
+                 Run `{} agents uninstall` before removing vrelay, or remove it by hand.",
+                p.bin.display()
+            ),
+        ),
+    }
+}
+
+/// What `vrelay agents ...` printed, or why it failed.
+fn run_agents(cmd: &mut Command, wait: Duration) -> Result<String> {
+    let o = output_within(cmd, wait, 1 << 16)
+        .map_err(|e| format!("could not run it: {e}"))?
+        .ok_or_else(|| format!("it did not finish within {wait:?}"))?;
+    let stdout = String::from_utf8_lossy(&o.stdout).to_string();
+    if o.status.success() {
+        return Ok(stdout);
+    }
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    let said = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or("");
+    Err(format!("it {}: {}", o.status, said.replace('\n', " | ")))
+}
+
 fn say(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}");
 }
@@ -1137,8 +1222,22 @@ fn run(cmd: &mut Command) -> Result<Output> {
 /// Stops and unloads both agents and removes `~/.local/share/vrelay` and the
 /// plists. Keeps the sign-in, the device key, the rules and the logs.
 pub fn uninstall(home: &Path, uid: u32, tools: &Tools, out: &mut dyn Write) -> Result<()> {
+    uninstall_with(home, uid, tools, &Timing::default(), out)
+}
+
+/// [`uninstall`] with its waits given.
+pub fn uninstall_with(
+    home: &Path,
+    uid: u32,
+    tools: &Tools,
+    timing: &Timing,
+    out: &mut dyn Write,
+) -> Result<()> {
     let p = Paths::for_home(home);
-    let wait = Timing::default().bootout_wait;
+    let wait = timing.bootout_wait;
+    // The agents' plugins first: they are removed by the vrelay that put
+    // them there, which is about to go.
+    agents_uninstall(home, &p, timing.agents_wait, out);
     // The update agent first: it must not start an update while this runs.
     bootout_label(tools, uid, UPDATE_LABEL, wait)?;
     bootout(tools, uid, wait)?;
@@ -1164,6 +1263,8 @@ pub fn uninstall(home: &Path, uid: u32, tools: &Tools, out: &mut dyn Write) -> R
     Ok(())
 }
 
+#[cfg(test)]
+mod mcpb_tests;
 #[cfg(test)]
 mod package_tests;
 #[cfg(test)]

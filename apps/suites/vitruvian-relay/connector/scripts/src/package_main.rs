@@ -19,7 +19,8 @@
 // SOFTWARE.
 
 //! `bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir> [--sign]`
-//! writes `vrelay-<version>-darwin-arm64.tar.gz` and its `.sha256` to `<dir>`.
+//! writes `vrelay-<version>-darwin-arm64.tar.gz`, its `.sha256` and the Claude
+//! Desktop extension `vrelay-<version>.mcpb` to `<dir>`.
 //! What it holds, and what `--sign` does, is in `vrelay_install::package`.
 //!
 //! `--expect-version <v>` fails unless this build is that version (the
@@ -34,6 +35,7 @@ use std::time::Duration;
 
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
+use vrelay_install::mcpb;
 use vrelay_install::package::{assemble, pack, resign_ad_hoc, sign_folder, PackageInputs};
 use vrelay_install::payload::seal;
 use vrelay_install::Tools;
@@ -152,17 +154,24 @@ fn run(args: &[String]) -> Result<()> {
                 String::from_utf8_lossy(&said.stderr).trim()
             ));
         }
-        pack(
+        // The Claude Desktop extension, zipped from the sealed folder's own
+        // plugin/claude-desktop/ (see `vrelay_install::mcpb`).
+        let mcpb = mcpb::write(&folder, &version, &a.out)?;
+        let packaged = pack(
             &folder,
             &version,
             &a.out,
             std::path::Path::new("/usr/bin/tar"),
-        )
+        )?;
+        Ok((packaged, mcpb))
     })();
     let _ = std::fs::remove_dir_all(&stage);
-    let packaged = done?;
+    let (packaged, mcpb) = done?;
     println!("{}", packaged.tarball.display());
     println!("{}", packaged.checksum.display());
+    if let Some(m) = mcpb {
+        println!("{}", m.display());
+    }
     Ok(())
 }
 
