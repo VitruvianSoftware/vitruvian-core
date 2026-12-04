@@ -88,9 +88,29 @@ rust_test(
     rustc_flags = ["-Copt-level=3"],
 )
 
+# The repo's .gitleaks.toml, run through the pinned gitleaks, catches GitHub
+# App installation tokens in the old and the stateless (2026-10) shapes.
+rust_test(
+    name = "gitleaks_rules_test",
+    size = "small",
+    srcs = ["tests/gitleaks_rules.rs"],
+    data = [
+        "//:.gitleaks.toml",
+        "@multitool//tools/gitleaks",
+    ],
+    edition = "2021",
+    deps = [
+        ":secret_scan_lib",
+        "@crates//:serde_json",
+    ],
+)
+
 test_suite(
     name = "secret-scan_test",
-    tests = [":secret_scan_lib_test"],
+    tests = [
+        ":gitleaks_rules_test",
+        ":secret_scan_lib_test",
+    ],
 )
 
 # agent-guard reads this file to check its refusal advice names a real target

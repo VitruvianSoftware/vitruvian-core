@@ -34,6 +34,21 @@
 [extend]
 useDefault = true
 
+# GitHub App installation tokens changed shape on 2026-10-02: they are now
+# `ghs_<app id>_<JWT>`, about 380-520 characters of letters, digits, `_`, `-`
+# and two `.`, where they used to be `ghs_` plus 36 letters and digits.
+# gitleaks' default `github-app-token` rule still expects the old shape
+# (`ghs_[0-9a-zA-Z]{36}`), and the `_` after the app id breaks that match, so
+# without this rule a new token commits clean. The default rule stays on for
+# the old shape. //tools/secret-scan:gitleaks_rules_test proves both shapes are
+# caught, with the pinned gitleaks and this file.
+# https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/
+[[rules]]
+id = "github-app-token-stateless"
+description = "GitHub App installation token in the stateless ghs_<app id>_<JWT> format"
+regex = '''ghs_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}'''
+keywords = ["ghs_"]
+
 # SealedSecrets are asymmetrically encrypted: the ciphertext in `encryptedData`
 # can only be decrypted by the sealed-secrets controller's private key, which
 # lives in the cluster and is never committed. Committing them is the entire
