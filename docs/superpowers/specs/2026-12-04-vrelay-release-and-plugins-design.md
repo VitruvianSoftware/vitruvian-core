@@ -147,14 +147,25 @@ full path, as the Tesla plugin calls `teslactl`.
   overwrite a folder that is not this plugin's, refuse a binary in a build or
   temp folder, safe to repeat. The installer runs it after a successful
   install, and the update re-runs it so the plugin files track the version.
-- The release also holds `vrelay-<v>.mcpb`, a Claude Desktop extension (a zip
+- The release also holds `vitruvian-desktop-relay-mcp-<v>.mcpb`, a Claude Desktop extension (a zip
   of `plugin/claude-desktop/`: an MCPB 0.3 manifest of type `binary` and a
   launcher that runs the installed `vrelay mcp`). `package` builds it from the
   sealed release folder, `publish` uploads and checks it. It holds no binary and
   is not read by `install --from` or `vrelay update`, so it needs no place in
   the payload hash.
+- Naming: the plugin's id, in every agent, the `.mcpb` manifest and the registry,
+  is `vitruvian-desktop-relay-mcp` (title "Vitruvian Desktop Relay MCP"), the repository's
+  `vitruvian-<product>-mcp` convention for the product's current name; one
+  description everywhere. The Mac program keeps `vrelay`, the tarball name, the
+  `vitruvian-relay-connector` tag, the LaunchAgent labels, the Keychain service
+  and the paths. `agents install` and `uninstall` also remove what an earlier
+  version wrote as `vitruvian-relay`.
+- Each release is listed in the Official MCP Registry
+  (`io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp`) by the last job of the release workflow,
+  from `server.json` (an `mcpb` package of the release's `.mcpb`).
 - The plugin is listed in the root `.claude-plugin/marketplace.json` and the
-  site's marketplace.
+  site's marketplace, and the site lists the product, the connector download and
+  the plugin.
 
 ## What's left to the builder
 

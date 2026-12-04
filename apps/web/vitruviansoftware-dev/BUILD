@@ -42,6 +42,7 @@ exports_files(
     [
         ".claude-plugin/marketplace.json",
         "_data/extensions.yml",
+        "_data/projects.yml",
         "_data/tools.yml",
         "ai/catalog.json",
     ],

@@ -76,7 +76,7 @@ When that PR merges, the release workflow
 (`.github/workflows/vitruvian-relay-connector-release.yaml`) builds
 `scripts:package`, signs and notarizes it, and attaches
 `vrelay-<version>-darwin-arm64.tar.gz`, its `.sha256` and the Claude Desktop
-extension `vrelay-<version>.mcpb` to the GitHub release
+extension `vitruvian-desktop-relay-mcp-<version>.mcpb` to the GitHub release
 `vitruvian-relay-connector-v<version>`; the job fails unless all three are on it. The version lives in `src/version.rs`
 (release-please edits it), not in `Cargo.toml`.
 
@@ -113,6 +113,19 @@ check.
 
 ## Agent plugins
 
+**Names.** The plugin follows the repository's convention for an MCP listing
+(`vitruvian-tesla-mcp`, `vitruvian-slack-mcp`): id `vitruvian-desktop-relay-mcp`, title "Vitruvian
+Desktop Relay MCP", and one description everywhere (the manifests, the Claude
+Code marketplace, the site, the registry): "Check on and control Vitruvian
+Desktop Relay on this Mac. Needs the vrelay connector installed." The Mac
+program keeps its own names: the `vrelay` command, `vrelay-<v>-darwin-arm64.tar.gz`,
+the `vitruvian-relay-connector` tags, the LaunchAgent labels, the Keychain
+service and the file paths. (An earlier version used the id `vitruvian-relay`:
+`vrelay agents install` and `uninstall` remove what it wrote under that name,
+recognised by where it put it, its marker files and the shape of the entry, so
+nothing is listed twice and anything of that name that is not vrelay's is left
+alone.)
+
 vrelay ships as a plugin for Claude Code, Claude Desktop, Codex, Antigravity,
 Gemini CLI and OpenCode: two skills (`vrelay-setup`: install, sign in, add the
 URL in Claude, the rules; `vrelay-control`: status, pause, reload,
@@ -138,9 +151,9 @@ overwritten that is not this plugin's.
 | Agent | What `agents install` does |
 |---|---|
 | Claude Code | Writes a one-plugin marketplace to `~/Library/Application Support/vrelay/agents/claude-code` and installs it with `claude plugin` (user scope); an update asks Claude Code to take the new files. A `vitruvian-relay` marketplace registered from elsewhere (a checkout) is moved over, and put back if that fails |
-| Claude Desktop | Adds `mcpServers.vitruvian-relay` to `~/Library/Application Support/Claude/claude_desktop_config.json` (made if it is not there) running the installed vrelay with `mcp`. Only that entry is added or removed, in the file's own indentation and line endings, every other byte as it was; an entry of that name that vrelay did not write (anything but `command` = a `vrelay` and `args` = `["mcp"]`) is left alone and the install says so. Quit and reopen Claude Desktop afterwards |
+| Claude Desktop | Adds `mcpServers.vitruvian-desktop-relay-mcp` to `~/Library/Application Support/Claude/claude_desktop_config.json` (made if it is not there) running the installed vrelay with `mcp`. Only that entry is added or removed, in the file's own indentation and line endings, every other byte as it was; an entry of that name that vrelay did not write (anything but `command` = a `vrelay` and `args` = `["mcp"]`) is left alone and the install says so. Quit and reopen Claude Desktop afterwards |
 | Codex | Writes a one-plugin marketplace to `.../vrelay/agents/codex` and installs it with `codex plugin marketplace add` and `codex plugin add`: Codex's own plugin mechanism, which carries the skills and the MCP server together and is removed by `codex plugin remove`, with no hand edit of `~/.codex/config.toml` |
-| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-relay` (a link or another plugin's folder is refused) |
+| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-desktop-relay-mcp` (a link or another plugin's folder is refused) |
 | Gemini CLI | Writes the extension to `.../vrelay/agents/gemini` and installs it with `gemini extensions install --consent` (Gemini copies it; an update uninstalls vrelay's own and installs again). An extension of that name that vrelay did not install is left alone |
 | OpenCode | `opencode mcp add --global` plus the skills in `~/.config/opencode/skills`; uninstall removes the entry from `opencode.jsonc` and keeps every other byte, comments included |
 
@@ -158,7 +171,7 @@ terminal, by you. `recent_calls` shows when, which tool and what happened, and o
 *names* of the arguments, never their values (paths, commands and contents stay
 in your own `calls.log`).
 
-**Claude Desktop extension.** The release also holds `vrelay-<version>.mcpb`,
+**Claude Desktop extension.** The release also holds `vitruvian-desktop-relay-mcp-<version>.mcpb`,
 for people who would rather click an extension than have a config file edited
 (open it in Claude Desktop). It is a zip of `plugin/claude-desktop/`: a
 `manifest.json` ([MCPB spec](https://github.com/anthropics/mcpb/blob/main/MANIFEST.md)
@@ -167,7 +180,7 @@ for people who would rather click an extension than have a config file edited
 there. So it holds no binary of its own, has nothing to sign or notarize, and
 cannot fall behind the vrelay that runs. It is not itself signed (`mcpb sign`),
 so Claude Desktop shows it as unsigned. Use it or `agents install` for Claude
-Desktop, not both: both are called `vitruvian-relay`.
+Desktop, not both: both are called `vitruvian-desktop-relay-mcp`.
 
 *Why the `.mcpb` is not in the payload hash.* `install --from` and `vrelay
 update` never read it. A person installs it by hand, it runs only what is
@@ -177,12 +190,36 @@ sealed, so it is made of the very files the signed `install` pins; a test holds
 that its launcher is the command every other manifest runs. `publish` refuses
 to upload an extension whose manifest is not this release's version.
 
+**Official MCP Registry.** Each release lists the extension in the Official MCP
+Registry (registry.modelcontextprotocol.io) as
+`io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp`, from `server.json` here: an `mcpb`
+package whose `identifier` is the release's
+`vitruvian-desktop-relay-mcp-<version>.mcpb` download URL, with its `fileSha256` and `stdio`
+transport. The registry limits a description to 100 characters, so the
+install link is the entry's `websiteUrl` (this README's install section) and
+the description says plainly that the connector must be installed. The
+registry checks a GitHub release URL that contains "mcp" and does not look
+inside the `.mcpb`, so nothing is added to the manifest for it. The release
+workflow's last job, with `id-token: write` held by that job alone, downloads a
+pinned, hash-checked `mcp-publisher`, fills the version, URL and the uploaded
+file's SHA-256 into `server.json`, runs `mcp-publisher validate`, skips a
+version that is already listed, and publishes keylessly. The committed
+`server.json` carries a placeholder URL and hash (release-please moves only its
+`version`); a test holds its name, version, URL shape and description against
+the plugin manifests, `publish` and the plugin version.
+
+**The site.** vitruviansoftware.dev lists it three ways: the product (Projects),
+the connector download (Downloads: added by the daily `site-sync-downloads`
+run when the first release exists, then kept current by it), and the plugin
+(AI extensions, with the steps in order: install the connector, sign in, then
+the plugin for each agent).
+
 The plugin's version moves with the connector's: release-please bumps
 `plugin/*/plugin.json`, `plugin/gemini-extension.json` and
 `plugin/claude-desktop/manifest.json` with `src/version.rs`, and a test fails if
 they disagree. The plugin is also listed in the repository's Claude Code
 marketplace (`claude plugin marketplace add VitruvianSoftware/vitruvian-core`,
-then `claude plugin install vitruvian-relay`), whose launcher runs the same
+then `claude plugin install vitruvian-desktop-relay-mcp`), whose launcher runs the same
 installed vrelay.
 
 ## Commands

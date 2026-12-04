@@ -46,6 +46,18 @@
       "feed_url": "/ai/catalog.json"
     },
     {
+      "id": "claude-desktop",
+      "title": "Claude Desktop",
+      "badge": "Claude Desktop",
+      "blurb": "MCP servers for Claude Desktop, added to its config file or installed as a one-click .mcpb extension."
+    },
+    {
+      "id": "gemini-cli",
+      "title": "Gemini CLI",
+      "badge": "Gemini CLI",
+      "blurb": "Extensions for Gemini CLI: skills and MCP servers, installed with `gemini extensions`."
+    },
+    {
       "id": "mcp",
       "title": "MCP Servers",
       "badge": "MCP",
@@ -757,19 +769,21 @@
       ]
     },
     {
-      "id": "vitruvian-relay",
-      "name": "vitruvian-relay",
+      "id": "vitruvian-desktop-relay-mcp",
+      "name": "Vitruvian Desktop Relay MCP",
       "kind": "plugin",
       "category": "Remote Access & MCP",
       "status": "in-development",
-      "summary": "Check on and control vrelay, the Mac connector for Vitruvian Relay: status, pause, reload rules, recent calls and updates. Skills walk through install, sign-in and rules.",
+      "summary": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
       "repo": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector",
       "mirrorRepo": "",
       "source": "apps/suites/vitruvian-relay/connector",
       "ecosystems": [
         "claude-code",
-        "antigravity",
+        "claude-desktop",
         "codex-opencode",
+        "antigravity",
+        "gemini-cli",
         "mcp"
       ],
       "capabilities": [
@@ -783,25 +797,67 @@
       ],
       "hooks": [],
       "rules": [],
-      "needs": "vrelay installed on this Mac (download a release; see the connector README), signed in with `vrelay login`",
-      "note": "",
+      "needs": "the vrelay connector installed and signed in on this Mac: Apple silicon, from the Vitruvian Desktop Relay entry on the downloads page (https://vitruviansoftware.dev/downloads/#vitruvian-desktop-relay)",
+      "note": "Every step after the first uses the vrelay that step 1 installs. Installing or updating the connector also runs the agent plugin step by itself for every agent it finds.",
       "installs": [
+        {
+          "tool": "Vitruvian Desktop Relay connector",
+          "ecosystem": "all",
+          "label": "Step 1: install the connector (opens the downloads page)",
+          "command": "open https://vitruviansoftware.dev/downloads/#vitruvian-desktop-relay"
+        },
+        {
+          "tool": "Vitruvian Desktop Relay connector",
+          "ecosystem": "all",
+          "label": "Step 2: sign in (opens your browser)",
+          "command": "~/.local/share/vrelay/vrelay login"
+        },
         {
           "tool": "Claude Code",
           "ecosystem": "claude-code",
-          "label": "Claude Code, step 1: add the marketplace",
+          "label": "Claude Code, step 3a: add the marketplace",
           "command": "claude plugin marketplace add VitruvianSoftware/vitruvian-core"
         },
         {
           "tool": "Claude Code",
           "ecosystem": "claude-code",
-          "label": "Claude Code, step 2: install",
-          "command": "claude plugin install vitruvian-relay"
+          "label": "Claude Code, step 3b: install",
+          "command": "claude plugin install vitruvian-desktop-relay-mcp"
+        },
+        {
+          "tool": "Claude Desktop",
+          "ecosystem": "claude-desktop",
+          "label": "Claude Desktop, step 3: add it to Claude Desktop",
+          "command": "~/.local/share/vrelay/vrelay agents install --agents claude-desktop"
+        },
+        {
+          "tool": "Codex",
+          "ecosystem": "codex-opencode",
+          "label": "Codex, step 3: install",
+          "command": "~/.local/share/vrelay/vrelay agents install --agents codex"
+        },
+        {
+          "tool": "OpenCode",
+          "ecosystem": "codex-opencode",
+          "label": "OpenCode, step 3: install",
+          "command": "~/.local/share/vrelay/vrelay agents install --agents opencode"
         },
         {
           "tool": "Antigravity",
           "ecosystem": "antigravity",
-          "label": "Antigravity, Gemini CLI, Codex, OpenCode and Claude Desktop",
+          "label": "Antigravity, step 3: install",
+          "command": "~/.local/share/vrelay/vrelay agents install --agents antigravity"
+        },
+        {
+          "tool": "Gemini CLI",
+          "ecosystem": "gemini-cli",
+          "label": "Gemini CLI, step 3: install",
+          "command": "~/.local/share/vrelay/vrelay agents install --agents gemini"
+        },
+        {
+          "tool": "All six agents",
+          "ecosystem": "all",
+          "label": "Or every agent it finds, in one command",
           "command": "~/.local/share/vrelay/vrelay agents install"
         }
       ]
