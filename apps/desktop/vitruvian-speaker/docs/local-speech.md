@@ -80,7 +80,7 @@ available to apps.
     waits does not hold that model up, and speaks in the Mac voice if its turn does not come
     within the 20 s. Requests are ordered to the fraction of a second, and an exact tie goes to
     the model already loaded, so a speech in progress never loses its model to a request made
-    in the same second. The server stops after 20 minutes without use, counted from when its
+    in the same second. The server stops after 5 minutes without use, counted from when its
     model became ready; installing and downloading never count as idle time. A prepare or
     design that is waiting ends, with the reason, when the server stops on purpose (the other
     Vitruvian Speaker chosen, a quit, idle) instead of starting it again; a server that went

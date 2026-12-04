@@ -287,9 +287,9 @@ Apple's Mac voices can sound flat. The **AI voice** is a third choice under
 Qwen3-TTS, that runs entirely on this Mac through the Python package
 mlx-audio. Nothing you hear is sent anywhere.
 
-- **Needs a Mac with Apple silicon** (M1 or later) and about **8 GB of free
-  disk**: a private Python environment, plus the voice models at about 3.5 GB
-  each, which go in `~/.cache/huggingface`. On an Intel Mac the choice is not
+- **Needs a Mac with Apple silicon** (M1 or later) and about **6 GB of free
+  disk**: a private Python environment, plus the 4-bit voice models at about
+  2.3 GB each, which go in `~/.cache/huggingface`. On an Intel Mac the choice is not
   offered; a copied settings file that asks for it speaks in the Apple voice
   and says why.
 - **The first time takes a few minutes.** Vitruvian Speaker sets up the
@@ -300,8 +300,8 @@ mlx-audio. Nothing you hear is sent anywhere.
   `VitruvianSpeaker --ai-voice-prepare`) starts it early. Settings shows
   whether it is *Not installed*, *Preparing…*, *Ready*, or what went wrong.
 - **It frees its memory when idle.** The voice runs as a small local server
-  that keeps one model in memory at a time, about 4.5 GB (measured on an M4
-  Max). It stops after 20 minutes without an announcement (counted from
+  that keeps one 4-bit model in memory at a time, about 2.4 GB (and caps MLX's
+  Metal buffer cache). It stops after 5 minutes without an announcement (counted from
   when it became ready, so a long first download never cuts it off), when the app
   quits, and when you switch between the app and the extension. The next
   announcement starts it again within seconds.

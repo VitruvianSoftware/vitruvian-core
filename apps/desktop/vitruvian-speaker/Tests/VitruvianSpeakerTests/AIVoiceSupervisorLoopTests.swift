@@ -200,7 +200,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         _ = c.tick(.init(now: t0, wanted: .design, waiters: [design]))
         c.warmed(.design, at: t0)
         #expect(c.tick(.init(now: later, wanted: .design, waiters: [design])).isEmpty)
-        #expect(c.tick(.init(now: later, wanted: .design, waiters: [])) == [.stop(reason: "not used for 20 minutes", failed: false)])
+        #expect(c.tick(.init(now: later, wanted: .design, waiters: [])) == [.stop(reason: "not used for 5 minutes", failed: false)])
     }
 
     @Test func aWaitHoldsItsClaimOnlyWhileItWaits() async throws {
@@ -497,7 +497,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
     @Test(arguments: zip(
         [AIVoiceStatus.Phase.idle, .idle, .idle, .idle, .notInstalled],
         ["the other Vitruvian Speaker is the one in use", "asked to stop", "the app that started it quit",
-         "not used for 20 minutes", "asked to stop"]))
+         "not used for 5 minutes", "asked to stop"]))
     func aDeliberateStopEndsTheWaitWithItsReason(phase: AIVoiceStatus.Phase, reason: String) async throws {
         let root = try scratch()
         let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))

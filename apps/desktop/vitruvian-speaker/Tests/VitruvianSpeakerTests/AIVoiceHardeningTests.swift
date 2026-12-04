@@ -173,10 +173,10 @@ private func announcerConfig() -> SpeakerConfig {
 
     @Test func itStopsWhenIdleWhenItsAppQuitsOrItsServerDies() {
         var idle = core()
-        #expect(idle.tick(.init(now: start.addingTimeInterval(20 * 60), wanted: .stock))
-                == [.stop(reason: "not used for 20 minutes", failed: false)])
+        #expect(idle.tick(.init(now: start.addingTimeInterval(5 * 60), wanted: .stock))
+                == [.stop(reason: "not used for 5 minutes", failed: false)])
         var used = core()
-        #expect(used.tick(.init(now: start.addingTimeInterval(20 * 60), lastUsed: start.addingTimeInterval(60), wanted: .stock))
+        #expect(used.tick(.init(now: start.addingTimeInterval(5 * 60), lastUsed: start.addingTimeInterval(60), wanted: .stock))
                 == [.warm(.stock, unload: [])])
         var owner = core()
         #expect(owner.tick(.init(now: start, ownerAlive: false, wanted: .stock))
@@ -199,10 +199,10 @@ private func announcerConfig() -> SpeakerConfig {
         #expect(c.tick(.init(now: downloaded, lastUsed: start, wanted: .stock)).isEmpty, "not stopped while it loads")
         c.warmed(.stock, at: downloaded)
         #expect(c.readySince == downloaded)
-        #expect(c.tick(.init(now: downloaded.addingTimeInterval(19 * 60), lastUsed: start, wanted: .stock)).isEmpty,
+        #expect(c.tick(.init(now: downloaded.addingTimeInterval(4 * 60), lastUsed: start, wanted: .stock)).isEmpty,
                 "the install and download did not count as idle")
-        #expect(c.tick(.init(now: downloaded.addingTimeInterval(20 * 60), lastUsed: start, wanted: .stock))
-                == [.stop(reason: "not used for 20 minutes", failed: false)])
+        #expect(c.tick(.init(now: downloaded.addingTimeInterval(5 * 60), lastUsed: start, wanted: .stock))
+                == [.stop(reason: "not used for 5 minutes", failed: false)])
     }
 
     @Test func itStopsWhenTheOtherSideIsChosen() {
@@ -715,6 +715,9 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(script.contains(#"uvicorn.run(server.app, uds="server.sock""#))
         #expect(!script.contains("port="), "no TCP listener")
         #expect(script.contains("CORSMiddleware"), "the CORS layer is removed")
+        #expect(script.contains("mx.set_cache_limit"), "caps the MLX Metal buffer pool")
+        #expect(script.contains("mx.clear_cache()"), "clears MLX Metal cache after requests and unloads")
+        #expect(script.contains("ClearCacheMiddleware"), "uses a pure ASGI middleware so streaming audio is not buffered")
         #expect(script.hasPrefix("# Vitruvian Speaker's AI voice server."), "the raw string keeps no stray indent")
 
         let root = try scratch()
@@ -730,9 +733,9 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
 
     @Test func onlyThePinnedModelRevisionsAreLoaded() {
         let args = AIVoiceLauncher.arguments(socketFolder: URL(fileURLWithPath: "/s"), parent: 1)
-        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16=52f4770fd9726457eae3d3b6aa92047a25a10776"))
-        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16=a6eb4f68e4b056f1215157bb696209bc82a6db48"))
-        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16=7d3824abff87e49756bb0f83fb5411de75d160c4"))
+        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit=f35faf19b0cc2160865af64ecf0f22f83d335135"))
+        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit=37e955a1deb861c088ae5f3a67043185f3d1a60c"))
+        #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-4bit=5c390979e4b93af5f2932f90742ca99c7dd04687"))
         #expect(AIVoiceLauncher.script.contains("get_model_path(name, revision=revision)"))
         #expect(AIVoiceLauncher.script.contains("is not a model Vitruvian Speaker uses"))
     }

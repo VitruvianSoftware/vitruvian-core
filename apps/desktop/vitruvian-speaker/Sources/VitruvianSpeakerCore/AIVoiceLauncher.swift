@@ -34,6 +34,7 @@ public enum AIVoiceLauncher {
     # each start; edits are overwritten.
     #
     # usage: python -I launcher.py <socket folder> <supervisor pid> <repo>=<revision>...
+    import gc
     import os
     import sys
     import threading
@@ -56,8 +57,13 @@ public enum AIVoiceLauncher {
             os._exit(0)
 
         from fastapi.middleware.cors import CORSMiddleware
+        import mlx.core as mx
         from mlx_audio import server
         from mlx_audio.utils import get_model_path
+
+        # Cap MLX's idle Metal buffer cache and drain it after each HTTP request
+        # so speech synthesis scratch buffers return to macOS promptly.
+        mx.set_cache_limit(256 * 1024 * 1024)
 
         load_unpinned = server.load_model
 
@@ -68,8 +74,30 @@ public enum AIVoiceLauncher {
             return load_unpinned(str(get_model_path(name, revision=revision)))
 
         server.load_model = load_pinned
+        remove_unwrapped = server.model_provider.remove_model
+
+        async def remove_and_clear(name):
+            removed = await remove_unwrapped(name)
+            gc.collect()
+            mx.clear_cache()
+            return removed
+
+        server.model_provider.remove_model = remove_and_clear
         # The socket is the only way in; no browser should be told it may call.
         server.app.user_middleware = [m for m in server.app.user_middleware if m.cls is not CORSMiddleware]
+
+        class ClearCacheMiddleware:
+            def __init__(self, app):
+                self.app = app
+
+            async def __call__(self, scope, receive, send):
+                try:
+                    await self.app(scope, receive, send)
+                finally:
+                    if scope["type"] == "http":
+                        mx.clear_cache()
+
+        server.app.add_middleware(ClearCacheMiddleware)
 
         import uvicorn
 
