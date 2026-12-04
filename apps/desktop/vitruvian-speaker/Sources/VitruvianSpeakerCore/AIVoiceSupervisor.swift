@@ -169,6 +169,10 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         /// The long-lived app or extension that started it: when that
         /// process is gone, the server stops too.
         public var owner: Int32?
+        /// When `owner` started, as the app that launched this read it
+        /// (`--owner-started`): an owner that quit before this supervisor
+        /// looked, its id taken by another program, is still told apart.
+        public var ownerStarted: Double?
         /// Which side's runtime this is.
         public var door: VitruvianSpeakerProfile.Door
 
@@ -187,7 +191,8 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             var values: [String: String] = [:]
             var i = 0
             while i < args.count {
-                guard ["--folder", "--model", "--idle", "--owner", "--door"].contains(args[i]), values[args[i]] == nil else { return nil }
+                guard ["--folder", "--model", "--idle", "--owner", "--owner-started", "--door"].contains(args[i]),
+                      values[args[i]] == nil else { return nil }
                 values[args[i]] = args[i + 1]
                 i += 2
             }
@@ -201,6 +206,10 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             if let owner = values["--owner"] {
                 guard let pid = Int32(owner), pid > 0 else { return nil }
                 options.owner = pid
+            }
+            if let started = values["--owner-started"] {
+                guard options.owner != nil, let seconds = Double(started), seconds > 0 else { return nil }
+                options.ownerStarted = seconds
             }
             if let door = values["--door"] {
                 guard let side = VitruvianSpeakerProfile.Door(rawValue: door) else { return nil }
@@ -228,6 +237,10 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     let links: AIVoiceSocketLinks
     let watchesSignals: Bool
     let log: @Sendable (String) -> Void
+
+    /// The app that started it (`--owner`), as it was when this
+    /// supervisor started: a later process given the same id is not it.
+    private let owner: ProcessIdentity?
 
     private let lock = NSLock()
     private var stopReason: String?
@@ -258,6 +271,16 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         self.watchesSignals = watchesSignals
         self.log = log
         self.core = AIVoiceSupervisorCore(policy: AIVoiceIdlePolicy(idle: options.idle), door: options.door, started: clock.now())
+        self.owner = options.owner.flatMap { pid in
+            options.ownerStarted.map { ProcessIdentity(pid: pid, started: $0) } ?? ProcessIdentity.of(pid)
+        }
+    }
+
+    /// Whether the app that started it is still running; nil when no app
+    /// did. Gone already at the start is gone.
+    var ownerAlive: Bool? {
+        guard options.owner != nil else { return nil }
+        return owner?.isRunning ?? false
     }
 
     /// Asks it to stop, saying why.
@@ -298,7 +321,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             }
             // A quit, or the app that asked going away, stops the install too.
             while !finished.done {
-                if let owner = options.owner, !Self.isAlive(owner) { requestStop("the app that started it quit") }
+                if ownerAlive == false { requestStop("the app that started it quit") }
                 if stopping != nil { install.cancel() }
                 try? await clock.sleep(0.25)
             }
@@ -332,7 +355,8 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         } catch {
             return fail("the speech server did not start: \(error.localizedDescription)")
         }
-        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: python.pid, started: clock.now())
+        let record = AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: python.pid, started: clock.now(),
+                                         pythonStarted: ProcessIdentity.of(python.pid)?.started)
         try? AIVoiceRuntime.encoder.encode(record).write(to: layout.serverFile, options: .atomic)
         log("AI voice: speech server starting on \(layout.socketFolder.path) (pid \(python.pid)).")
 
@@ -382,7 +406,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                 .flatMap { AIVoiceModel(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? options.model
             let inputs = AIVoiceSupervisorCore.Inputs(
                 now: clock.now(), lastUsed: used, pythonRunning: python.isRunning,
-                ownerAlive: options.owner.map(Self.isAlive), chosen: doorFile.read()?.chosen,
+                ownerAlive: ownerAlive, chosen: doorFile.read()?.chosen,
                 wanted: wanted, waiters: AIVoiceTicket.live(in: layout), stopRequested: stopping)
             let actions = lock.withLock { core.tick(inputs) }
             for action in actions {
@@ -546,10 +570,13 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
 
     /// A server left by a supervisor that was killed, stopped -- but only
     /// when the process at that id is still ours: its command line names
-    /// this runtime's launcher and socket folder. A reused id is left alone.
-    private func stopStaleServer() {
+    /// this runtime's launcher and socket folder, and it started when the
+    /// record says (a record from before releases wrote the start goes by
+    /// the command line alone). A reused id is left alone.
+    func stopStaleServer() {
         guard let record = runtime.serverRecord() else { return }
         if Self.isAlive(record.pythonPID),
+           record.pythonStarted.map({ ProcessIdentity.of(record.pythonPID)?.started == $0 }) ?? true,
            Self.isOurServer(arguments: Self.processArguments(record.pythonPID), layout: layout) {
             kill(record.pythonPID, SIGTERM)
         }
@@ -595,36 +622,52 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
 
     // MARK: The child, even at exit
 
-    /// The server's process id, for the exit handler: an `exit()` that is
-    /// not this class's own (the command line's time limit) still stops it.
-    nonisolated(unsafe) private static var childPID: Int32 = 0
+    /// The server, for the exit handler: an `exit()` that is not this
+    /// class's own (the command line's time limit) still stops it. Kept
+    /// with its start, so a server that already ended (and was reaped, its
+    /// id free for another program) is not "stopped" by signalling
+    /// whatever has its id now.
+    nonisolated(unsafe) private static var child: ProcessIdentity?
     nonisolated(unsafe) private static var exitHookInstalled = false
 
     static func rememberChild(_ pid: Int32) {
-        childPID = pid
-        if pid != 0, !exitHookInstalled {
+        rememberChild(ProcessIdentity.of(pid))
+    }
+
+    /// `rememberChild(_:)` by identity: a test's, to name a process as it
+    /// was at some earlier start.
+    static func rememberChild(_ identity: ProcessIdentity?) {
+        child = identity
+        if identity != nil, !exitHookInstalled {
             exitHookInstalled = true
             atexit { AIVoiceSupervisor.exitCleanup() }
         }
     }
 
-    /// Stops the remembered server: run at `exit()`.
+    /// Stops the remembered server, if it is still that server: run at
+    /// `exit()`.
     static func exitCleanup() {
-        let pid = childPID
-        if pid > 0 { kill(pid, SIGTERM) }
-        childPID = 0
+        if let child, child.isRunning { kill(child.pid, SIGTERM) }
+        child = nil
     }
 
     static func terminate(_ process: Process) {
         guard process.isRunning else { return }
+        let identity = ProcessIdentity.of(process.processIdentifier)
         process.terminate()
         let deadline = Date().addingTimeInterval(5)
         while process.isRunning, Date() < deadline { usleep(100_000) }
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        // Still that same server: it may have ended and been reaped just now,
+        // its id free for another program.
+        if process.isRunning, let identity, identity.isRunning { kill(identity.pid, SIGKILL) }
     }
 
+    /// Whether a process of ours has `pid` and is running: one this user may
+    /// signal, and not a zombie (ended, only waiting to be reaped). EPERM
+    /// ("not yours") is someone else's process, so not the one we mean,
+    /// though it may hold an id one of ours once had.
     public static func isAlive(_ pid: Int32) -> Bool {
-        kill(pid, 0) == 0 || errno == EPERM
+        kill(pid, 0) == 0 && ProcessIdentity.of(pid) != nil
     }
 }
 

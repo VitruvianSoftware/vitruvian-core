@@ -124,6 +124,87 @@ fn disarm_pr(repo: &[u8], summary: &[u8], number: &[u8], why: &[u8]) -> i32 {
     }
 }
 
+/// What `disarm` needs to know about the open PR before the push.
+struct PrState {
+    armed: bool,
+    queued: bool,
+    id: Vec<u8>,
+}
+
+/// Reads "<armed> <in merge queue> <node id>" over GraphQL (`gh pr view` has
+/// no merge-queue field); None when gh fails or prints something else. A
+/// queued PR reports auto-merge off, so `armed` alone never saw it.
+fn pr_state(repo: &[u8], number: &[u8]) -> Option<PrState> {
+    let slash = repo.iter().position(|&c| c == b'/')?;
+    let (owner, name) = (&repo[..slash], &repo[slash + 1..]);
+    let r = capture(
+        136,
+        Command::new("gh")
+            .arg("api")
+            .arg("graphql")
+            .arg("-f")
+            .arg(shell_compat::os(&cat(&[b"owner=", owner])))
+            .arg("-f")
+            .arg(shell_compat::os(&cat(&[b"name=", name])))
+            .arg("-F")
+            .arg(shell_compat::os(&cat(&[b"number=", number])))
+            .arg("-f")
+            .arg("query=query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id isInMergeQueue autoMergeRequest{enabledAt}}}}")
+            .arg("--jq")
+            .arg(".data.repository.pullRequest | [(.autoMergeRequest != null), .isInMergeQueue, .id] | map(tostring) | join(\" \")"),
+    );
+    if !r.ok() {
+        return None;
+    }
+    let line = subst(r.stdout);
+    let f: Vec<&[u8]> = line.split(|&c| c == b' ').collect();
+    match f.as_slice() {
+        [armed, queued, id] if !id.is_empty() => Some(PrState {
+            armed: *armed == b"true",
+            queued: *queued == b"true",
+            id: id.to_vec(),
+        }),
+        _ => None,
+    }
+}
+
+/// Takes the PR out of the merge queue; Err carries gh's output.
+fn dequeue(id: &[u8]) -> Result<(), Vec<u8>> {
+    let r = shell_compat::capture(
+        150,
+        Command::new("gh")
+            .arg("api")
+            .arg("graphql")
+            .arg("-f")
+            .arg(shell_compat::os(&cat(&[b"id=", id])))
+            .arg("-f")
+            .arg("query=mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}"),
+    );
+    if r.ok() {
+        Ok(())
+    } else {
+        Err(subst(cat(&[&r.stdout, &r.stderr])))
+    }
+}
+
+/// Re-reads the PR until GitHub reports it out of the queue, so the push that
+/// follows is not refused. SITE_PR_AUTOMERGE_POLL_MS shortens the wait in tests.
+fn wait_out_of_queue(repo: &[u8], number: &[u8]) -> Option<PrState> {
+    let pause = env("SITE_PR_AUTOMERGE_POLL_MS")
+        .and_then(|v| std::str::from_utf8(&v).ok()?.parse::<u64>().ok())
+        .unwrap_or(1000);
+    for attempt in 0..10 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+        }
+        match pr_state(repo, number) {
+            Some(s) if !s.queued => return Some(s),
+            _ => {}
+        }
+    }
+    None
+}
+
 const USAGE: &[u8] =
     b"usage: site-pr-automerge disarm --branch <branch> | arm --branch <branch> --sha <sha>\n";
 
@@ -190,25 +271,53 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
             out(&cat(&[b"No open pull request from ", &branch, b" yet.\n"]));
             return 0;
         }
-        let r = capture(
-            136,
-            Command::new("gh")
-                .arg("pr")
-                .arg("view")
-                .arg(shell_compat::os(&number))
-                .arg("--repo")
-                .arg(shell_compat::os(&repo))
-                .arg("--json")
-                .arg("autoMergeRequest")
-                .arg("--jq")
-                .arg(".autoMergeRequest != null"),
-        );
-        if !r.ok() {
-            out(&cat(&[b"::error::could not read #", &number, b"\n"]));
-            return 1;
-        }
-        let armed = subst(r.stdout);
-        if armed == b"true" {
+        // A PR in the merge queue cannot be pushed to (GH006), and turning
+        // auto-merge off does not take it out of the queue. That refusal
+        // stranded the website a release behind when catalog-publish ran while
+        // its previous PR was queued (run 47247019648). The queued commit
+        // signs an older main than the one this run is about to push, so it is
+        // taken out of the queue first; the push then supersedes it.
+        let state = match pr_state(&repo, &number) {
+            Some(s) => s,
+            None => {
+                out(&cat(&[b"::error::could not read #", &number, b"\n"]));
+                return 1;
+            }
+        };
+        let armed = if state.queued {
+            if let Err(e) = dequeue(&state.id) {
+                out(&cat(&[
+                    b"::error title=still in the merge queue::could not take #",
+                    &number,
+                    b" out of the merge queue, so the push would be refused: ",
+                    &e,
+                    b". If it is merging now, re-run this workflow once it has merged.\n",
+                ]));
+                return 1;
+            }
+            say(
+                &summary,
+                &cat(&[
+                    b"Took #",
+                    &number,
+                    b" out of the merge queue: this run is about to push a newer commit, which is armed again at that commit only.",
+                ]),
+            );
+            match wait_out_of_queue(&repo, &number) {
+                Some(s) => s.armed,
+                None => {
+                    out(&cat(&[
+                        b"::error title=still in the merge queue::#",
+                        &number,
+                        b" is still in the merge queue after it was taken out, so the push would be refused.\n",
+                    ]));
+                    return 1;
+                }
+            }
+        } else {
+            state.armed
+        };
+        if armed {
             let rc = disarm_pr(
                 &repo,
                 &summary,

@@ -137,6 +137,17 @@ public struct AIVoiceServerRecord: Codable, Equatable, Sendable {
     public var supervisorPID: Int32
     public var pythonPID: Int32
     public var started: Date
+    /// When the server process started (`ProcessIdentity.started`), so a
+    /// later program given its id is never taken for it. Absent in a record
+    /// an older release wrote.
+    public var pythonStarted: Double?
+
+    public init(supervisorPID: Int32, pythonPID: Int32, started: Date, pythonStarted: Double? = nil) {
+        self.supervisorPID = supervisorPID
+        self.pythonPID = pythonPID
+        self.started = started
+        self.pythonStarted = pythonStarted
+    }
 
     /// Requests go over the socket; the host in the URL is never used.
     public static let baseURL = URL(string: "http://localhost/")!
@@ -187,12 +198,17 @@ public struct AIVoiceWaiter: Codable, Equatable, Sendable {
     /// could have its model swapped out under it. Absent in a claim an
     /// older release wrote; `since` stands in.
     public var sinceExact: Double?
+    /// When the waiting process started (`ProcessIdentity.started`), so a
+    /// later process given the same id does not keep the claim alive.
+    /// Absent in a claim an older release wrote; the id alone stands in.
+    public var started: Double?
 
     public init(model: AIVoiceModel, pid: Int32, since: Date) {
         self.model = model
         self.pid = pid
         self.since = since
         self.sinceExact = since.timeIntervalSince1970
+        self.started = ProcessIdentity.of(pid)?.started
     }
 
     /// The moment it is served by: `sinceExact`, else `since`.
@@ -301,8 +317,11 @@ public final class AIVoiceTicket: @unchecked Sendable {
     func heartbeatStopped() async { await heartbeat?.value }
 
     /// The live claims in `layout`'s `requests/`; stale ones are removed.
+    /// A claim is live while its process is: the same process, when the
+    /// claim says when it started (`startTime` reads that now).
     public static func live(in layout: AIVoiceLayout, now: Date = Date(),
-                            isAlive: (Int32) -> Bool = AIVoiceSupervisor.isAlive) -> [AIVoiceWaiter] {
+                            isAlive: (Int32) -> Bool = AIVoiceSupervisor.isAlive,
+                            startTime: (Int32) -> Double? = { ProcessIdentity.of($0)?.started }) -> [AIVoiceWaiter] {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: layout.requestsFolder.path) else { return [] }
         var found: [AIVoiceWaiter] = []
@@ -311,7 +330,8 @@ public final class AIVoiceTicket: @unchecked Sendable {
             let touched = (try? fm.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
             guard let data = try? Data(contentsOf: file),
                   let waiter = try? AIVoiceRuntime.decoder.decode(AIVoiceWaiter.self, from: data),
-                  let touched, now.timeIntervalSince(touched) < lifetime, isAlive(waiter.pid) else {
+                  let touched, now.timeIntervalSince(touched) < lifetime, isAlive(waiter.pid),
+                  waiter.started.map({ startTime(waiter.pid) == $0 }) ?? true else {
                 try? fm.removeItem(at: file)
                 continue
             }
@@ -762,7 +782,10 @@ public struct AIVoiceRuntime: Sendable {
     public static func serveArguments(folder: URL, model: AIVoiceModel, idle: TimeInterval, owner: Int32?,
                                       door: VitruvianSpeakerProfile.Door = .app) -> [String] {
         var args = [serveFlag, "--folder", folder.path, "--model", model.id, "--idle", String(Int(idle)), "--door", door.rawValue]
-        if let owner { args += ["--owner", String(owner)] }
+        if let owner {
+            args += ["--owner", String(owner)]
+            if let started = ProcessIdentity.of(owner)?.started { args += ["--owner-started", String(started)] }
+        }
         return args
     }
 
@@ -861,8 +884,18 @@ public struct AIVoiceRuntime: Sendable {
         guard supervisorAlive else { return }
         let recorded = (try? String(contentsOf: layout.supervisorPIDFile, encoding: .utf8))
             .flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard let pid = recorded ?? serverRecord()?.supervisorPID, pid > 1 else { return }
+        guard let pid = recorded ?? serverRecord()?.supervisorPID, pid > 1,
+              Self.isOurSupervisor(arguments: AIVoiceSupervisor.processArguments(pid), layout: layout) else { return }
         kill(pid, SIGTERM)
+    }
+
+    /// Whether `arguments` (a process's command line) are this folder's
+    /// supervisor: the serve flag, with this folder after `--folder`. The
+    /// id in `supervisor.pid` may belong to another program by now.
+    public static func isOurSupervisor(arguments: [String]?, layout: AIVoiceLayout) -> Bool {
+        guard let arguments, arguments.contains(serveFlag),
+              let at = arguments.firstIndex(of: "--folder"), at + 1 < arguments.count else { return false }
+        return arguments[at + 1] == layout.root.path
     }
 
     /// The model ids in `GET /v1/models`' answer.

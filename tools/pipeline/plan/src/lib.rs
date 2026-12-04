@@ -293,8 +293,21 @@ impl<'a> Engine<'a> {
             .discover_units()
             .map_err(|e| format!("discover pipeline units: {e}"))?;
 
-        // 3. Global impact.
-        let (global, reason) = check_global_impact(&files);
+        // 3. Global impact, judged on the files that really changed. When the
+        // files were widened back to an older map, the extra ones are:
+        // - files that changed between the map and the base (earlier_map_base
+        //   refuses the map if any of those is global);
+        // - BUILD files that load a changed .bzl (widening_for refuses the
+        //   map if any of those is global: its rules were rewritten);
+        // - unchanged BUILD files that name a changed lockfile's hub, pulled
+        //   in only so the map can name their packages' dependents (the root
+        //   BUILD for pnpm, a tools/ package for Go). Nothing in those
+        //   changed, so they are no root config change.
+        let gated = match &self.own_change {
+            Some((own_files, _)) => own_files,
+            None => &files,
+        };
+        let (global, reason) = check_global_impact(gated);
         if global {
             plan.is_global_impact = true;
             plan.sweep_reason = reason;
