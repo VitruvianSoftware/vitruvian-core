@@ -43,6 +43,28 @@ fn git_cmd(dir: &str, args: &[&str]) -> Cmd {
     c
 }
 
+/// A file's content at `rev`: None when the file is not there, Err when it
+/// cannot be read.
+pub fn file_at(ctx: &Ctx, root: &str, rev: &str, path: &str) -> Result<Option<String>, String> {
+    let mut c = git_cmd(root, &["cat-file", "blob", &format!("{rev}:{path}")]);
+    c.stdout = Io::Capture;
+    c.stderr = Io::Capture;
+    let (r, out) = exec::run(&c, ctx);
+    if r.is_ok() {
+        return Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()));
+    }
+    let mut ls = git_cmd(root, &["ls-tree", "--name-only", rev, "--", path]);
+    ls.stdout = Io::Capture;
+    ls.stderr = Io::Capture;
+    match exec::run(&ls, ctx) {
+        (Ok(_), o) if o.stdout.is_empty() => Ok(None),
+        _ => Err(format!(
+            "cannot read {path} at {rev}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
 /// `git merge-base <reference> HEAD`, trimmed, or None.
 fn merge_base(ctx: &Ctx, dir: &str, reference: &str) -> Option<String> {
     let mut c = git_cmd(dir, &["merge-base", reference, "HEAD"]);

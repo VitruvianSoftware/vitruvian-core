@@ -58,6 +58,14 @@ pub struct RdepsMap {
     /// that is absent is matched the old, broader way. Optional, so a planner
     /// that predates it ignores it and the schema stays 1.
     pub unit_packages: Option<BTreeMap<String, Vec<String>>>,
+    /// Every main-repo target ("//a/b:c") a Go dependency reaches: walking
+    /// from each node in a repository go_deps makes, through any edge (a
+    /// patch's `@@//` label, rules_go's nogo, another hub). A Go lockfile
+    /// change rewrites only those repositories, so a new path it opens into
+    /// this repository ends in one of these. None when it was not computed
+    /// (an older map, or MODULE.bazel could not be read): Go lockfile users
+    /// are then planned the broad way. Optional, so the schema stays 1.
+    pub go_deps_reach: Option<Vec<String>>,
 }
 
 /// `lines[...]` of a string, each trimmed, empty ones dropped.
@@ -332,6 +340,11 @@ pub fn build_rdeps_map(ctx: &Ctx, repo_root: &str, commit: &str) -> Result<Rdeps
         &edges,
         &map_packages(repo_root, &pkgs),
     );
+    // Optional: without it, Go lockfile users are planned the broad way.
+    m.go_deps_reach = unitfile::read_file(&format!("{repo_root}/MODULE.bazel"))
+        .ok()
+        .and_then(|b| go_deps_repo_names(&String::from_utf8_lossy(&b)))
+        .map(|names| go_deps_reach(&edges, &names));
     // Optional: if it cannot be computed, Mac units are matched the old way.
     // Never let it cost the whole map, which every plan's speed rests on.
     m.unit_packages = match build_unit_packages(ctx, repo_root) {
@@ -377,6 +390,91 @@ pub fn parse_graph_edges(dot: &str) -> Result<HashMap<String, Vec<String>>, Stri
         edges.entry(node.to_string()).or_default();
     }
     Ok(edges)
+}
+
+/// The names a main-repo label is printed under in `bazel query` without
+/// --consistent_labels for the repositories go_deps makes that MODULE.bazel
+/// brings into view (`use_repo(go_deps, ...)`, aliases included). The rest
+/// print canonically, `@@<module>++go_deps+<name>`. None when MODULE.bazel
+/// cannot be read, so a node is never wrongly taken to be no Go dependency.
+pub fn go_deps_repo_names(module: &str) -> Option<BTreeSet<String>> {
+    let calls = module_calls(module);
+    let mut vars: BTreeSet<String> = BTreeSet::new();
+    for c in calls.iter().filter(|c| c.callee == "use_extension") {
+        let ext = c
+            .args
+            .get(1)
+            .and_then(|(k, v)| if k.is_none() { string_value(v) } else { None });
+        match (c.target.as_deref(), ext) {
+            (Some(var), Some(e)) if e == "go_deps" => {
+                vars.insert(var.to_string());
+            }
+            (_, Some(_)) => {}
+            _ => return None,
+        }
+    }
+    let mut names = BTreeSet::new();
+    for c in calls.iter().filter(|c| c.callee == "use_repo") {
+        let mut args = c.args.iter();
+        let Some((None, var)) = args.next() else {
+            return None;
+        };
+        if !vars.contains(var.trim()) {
+            continue;
+        }
+        for (key, raw) in args {
+            names.insert(key.clone().or_else(|| string_value(raw))?);
+        }
+    }
+    Some(names)
+}
+
+/// Whether a graph node is in a repository go_deps makes, by its canonical
+/// name or by a name MODULE.bazel gives it (see go_deps_repo_names).
+fn is_go_deps_node(label: &str, names: &BTreeSet<String>) -> bool {
+    if let Some(r) = label.strip_prefix("@@") {
+        return r
+            .split_once("//")
+            .is_some_and(|(repo, _)| repo.contains("+go_deps+"));
+    }
+    label
+        .strip_prefix('@')
+        .and_then(|r| r.split_once("//"))
+        .is_some_and(|(repo, _)| names.contains(repo))
+}
+
+/// A main-repo label as `//a/b:c`, or None.
+fn main_repo_label(label: &str) -> Option<String> {
+    let rest = ["@@//", "@//", "//"]
+        .iter()
+        .find_map(|p| label.strip_prefix(p))?;
+    rest.contains(':').then(|| format!("//{rest}"))
+}
+
+/// Every main-repo target reachable from a node in a go_deps repository, in
+/// the dependency graph (see RdepsMap::go_deps_reach).
+pub fn go_deps_reach(
+    edges: &HashMap<String, Vec<String>>,
+    names: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut stack: Vec<&str> = edges
+        .keys()
+        .map(|k| k.as_str())
+        .filter(|k| is_go_deps_node(k, names))
+        .collect();
+    let mut seen: HashSet<&str> = stack.iter().copied().collect();
+    let mut out = BTreeSet::new();
+    while let Some(n) = stack.pop() {
+        if let Some(l) = main_repo_label(n) {
+            out.insert(l);
+        }
+        for d in edges.get(n).into_iter().flatten() {
+            if seen.insert(d.as_str()) {
+                stack.push(d.as_str());
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// The package of a main-repo label ("//a/b:c" -> "a/b"), or None.
@@ -429,6 +527,7 @@ pub fn compute_rdeps_map(
         packages: if pk.is_empty() { None } else { Some(pk) },
         tests: Some(tests_map),
         unit_packages: None,
+        go_deps_reach: None,
     }
 }
 
@@ -460,12 +559,20 @@ fn decode_map(data: &[u8]) -> Result<RdepsMap, String> {
         &v,
         "RdepsMap",
         "main.RdepsMap",
-        &["schema", "commit", "packages", "tests", "unit_packages"],
+        &[
+            "schema",
+            "commit",
+            "packages",
+            "tests",
+            "unit_packages",
+            "go_deps_reach",
+        ],
         |d, name, x| match name {
             "schema" => d.int(x, &mut m.schema),
             "commit" => d.string(x, &mut m.commit),
             "packages" => d.strings(x, &mut m.packages),
             "unit_packages" => d.strings_map(x, &mut m.unit_packages),
+            "go_deps_reach" => d.strings(x, &mut m.go_deps_reach),
             _ => d.strings_map(x, &mut m.tests),
         },
     );
@@ -605,7 +712,48 @@ fn is_build_file(p: &str) -> bool {
 /// package that loads a changed macro, or uses a changed hub, at either end
 /// can have had its rules rewritten by it.
 pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Widening {
+    widening_for_go(between, trees, None).0
+}
+
+/// What the dependency map says Go dependencies reach, and the change's own
+/// files, for leaving Go lockfile users out of a widening (see
+/// go_users_unneeded).
+pub struct GoReach<'a> {
+    /// RdepsMap::go_deps_reach: main-repo targets, `//a/b:c`.
+    pub reach: &'a [String],
+    /// The change's own files.
+    pub own: &'a [String],
+}
+
+fn is_go_lock(path: &str) -> bool {
+    matches!(
+        base_name(path),
+        "go.mod" | "go.sum" | "go.work" | "go.work.sum"
+    )
+}
+
+/// widening_for, and whether it left out the BUILD files that use a changed
+/// Go lockfile's repositories because no new path through them can reach
+/// what is planned (see go_users_unneeded). `go` is None when the map does
+/// not say what Go dependencies reach.
+pub fn widening_for_go(
+    between: &[String],
+    trees: &[Vec<(String, String)>],
+    go: Option<GoReach>,
+) -> (Widening, bool) {
+    let mut skipped = false;
+    let w = widening(between, trees, go, &mut skipped);
+    (w, skipped)
+}
+
+fn widening(
+    between: &[String],
+    trees: &[Vec<(String, String)>],
+    go: Option<GoReach>,
+    skipped: &mut bool,
+) -> Widening {
     let mut build: BTreeSet<String> = BTreeSet::new();
+    let mut go_users: BTreeSet<String> = BTreeSet::new();
     let mut bzl: Vec<String> = Vec::new();
     let mut locks: Vec<String> = Vec::new();
     let mut graph_wide: Option<String> = None;
@@ -692,7 +840,11 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
                             "{f} declares a toolchain and uses {lock}, which changed since then"
                         ));
                     }
-                    build.extend(b)
+                    if is_go_lock(lock) {
+                        go_users.extend(b)
+                    } else {
+                        build.extend(b)
+                    }
                 }
                 Err(why) => return Widening::Full(format!("{lock} changed since then and {why}")),
             }
@@ -703,7 +855,13 @@ pub fn widening_for(between: &[String], trees: &[Vec<(String, String)>]) -> Wide
     // loading it, and its package is planned as it would be were the change
     // this entry's own.
     build.extend(bzl);
-    build.extend(locks);
+    build.extend(locks.iter().cloned());
+    *skipped = !go_users.is_empty()
+        && locks.iter().all(|l| is_go_lock(l))
+        && go.is_some_and(|go| go_users_unneeded(&go, &graphs, trees, &build));
+    if !*skipped {
+        build.extend(go_users);
+    }
     if build.is_empty() {
         Widening::None
     } else {
@@ -732,6 +890,136 @@ fn declares_toolchain(g: &LoadGraph, tree: &[(String, String)], file: &str) -> b
     }
     tree.iter()
         .any(|(p, c)| reach.contains(p.as_str()) && c.contains("toolchain("))
+}
+
+/// Whether a go.mod or go.work replaces a module with a directory (`=> ./x`,
+/// `=> ../x`, `=> /x`): go_deps then makes a repository of files in this
+/// one, which a Go lockfile change can add without any patch or MODULE.bazel
+/// change. Go users are then planned the broad way.
+pub fn has_local_replace(go_file: &str) -> bool {
+    go_file.lines().any(|line| {
+        let line = line.split("//").next().unwrap_or("");
+        line.split_once("=>").is_some_and(|(_, to)| {
+            // Go accepts a path quoted, `"../x"` or `` `../x` ``.
+            let to = to.trim_start().trim_start_matches(['"', '`']);
+            let to = to.trim_end().trim_end_matches(['"', '`']);
+            to.starts_with("./")
+                || to.starts_with("../")
+                || to.starts_with('/')
+                || to == "."
+                || to == ".."
+        })
+    })
+}
+
+/// Whether the BUILD files that use a changed Go lockfile's repositories can
+/// be left out of a widening. The lockfile rewrites only the repositories
+/// go_deps makes, so a path it newly opens from a test into this repository
+/// leaves them by an edge the map's graph already has: a new edge out of them
+/// would need a changed patch or MODULE.bazel, which keep the map out anyway,
+/// and a Go module cannot import one of this repository's own modules, since
+/// go_deps maps no repository to them. So everything such a path reaches is
+/// in what the map says Go dependencies reach. When nothing planned (the
+/// change's own files and `planned`, the rest of the widening) is in a
+/// package of that, no test newly reaches it through Go, and the users need
+/// not be planned. Also required: every main-repo label a go_deps tag in
+/// MODULE.bazel names, directly or in a patch it applies, is in that reach,
+/// so a patched module no test reached when the map was built cannot bring
+/// in an edge the map never saw. Checked at the base and at the head.
+fn go_users_unneeded(
+    go: &GoReach,
+    graphs: &[LoadGraph],
+    trees: &[Vec<(String, String)>],
+    planned: &BTreeSet<String>,
+) -> bool {
+    let reach: BTreeSet<&str> = go.reach.iter().map(|s| s.as_str()).collect();
+    let reach_packages: BTreeSet<&str> = go
+        .reach
+        .iter()
+        .filter_map(|l| l.strip_prefix("//").and_then(|r| r.split_once(':')))
+        .map(|(pkg, _)| pkg)
+        .collect();
+    for (g, tree) in graphs.iter().zip(trees) {
+        let Some(named) = go_deps_main_labels(g, tree) else {
+            return false;
+        };
+        if named.iter().any(|l| !reach.contains(l.as_str())) {
+            return false;
+        }
+        if go
+            .own
+            .iter()
+            .chain(planned)
+            .any(|f| reach_packages.contains(package_of(f, &g.packages)))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Every main-repo label (`//a/b:c`) the go_deps tags in MODULE.bazel name
+/// as `@@//`, `@//` or `@<module name>//`, in their arguments or in a patch
+/// they apply. None when a patch cannot be read.
+fn go_deps_main_labels(g: &LoadGraph, tree: &[(String, String)]) -> Option<BTreeSet<String>> {
+    let calls = module_calls(&g.module);
+    let vars: BTreeSet<&str> = calls
+        .iter()
+        .filter(|c| c.callee == "use_extension")
+        .filter(|c| {
+            c.args
+                .get(1)
+                .and_then(|(k, v)| if k.is_none() { string_value(v) } else { None })
+                .is_some_and(|e| e == "go_deps")
+        })
+        .filter_map(|c| c.target.as_deref())
+        .collect();
+    let mut out = BTreeSet::new();
+    for c in &calls {
+        let Some((var, _)) = c.callee.split_once('.') else {
+            continue;
+        };
+        if !vars.contains(var) {
+            continue;
+        }
+        for (_, raw) in &c.args {
+            out.extend(main_repo_refs(raw, &g.module_name));
+            for lit in string_literals(raw) {
+                if lit.ends_with(".patch") || lit.ends_with(".diff") {
+                    let path = resolve_label(&lit, "MODULE.bazel", &g.packages, &g.module_name)?;
+                    let (_, content) = tree.iter().find(|(p, _)| *p == path)?;
+                    out.extend(main_repo_refs(content, &g.module_name));
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The main-repo labels written in `text` as `@@//x:y`, `@//x:y` or
+/// `@<module name>//x:y`, as `//x:y` (`//x` is `//x:x`).
+pub(crate) fn main_repo_refs(text: &str, module_name: &str) -> Vec<String> {
+    let mut starts: Vec<usize> = text.match_indices("@//").map(|(i, _)| i + 1).collect();
+    if !module_name.is_empty() {
+        let named = format!("@{module_name}//");
+        starts.extend(text.match_indices(&named).map(|(i, _)| i + named.len() - 2));
+    }
+    starts
+        .into_iter()
+        .filter_map(|s| {
+            let after = &text[s..];
+            let end = after
+                .find(|c: char| {
+                    matches!(c, '"' | '\'' | ')' | ']' | ',' | '}' | '(' | '[') || c.is_whitespace()
+                })
+                .unwrap_or(after.len());
+            let abs = after[..end].strip_prefix("//")?;
+            Some(match abs.split_once(':') {
+                Some((p, n)) => format!("//{p}:{n}"),
+                None => format!("//{abs}:{}", base_name(abs)),
+            })
+        })
+        .collect()
 }
 
 /// The log's account of a widening, after "note: dependency map is from N

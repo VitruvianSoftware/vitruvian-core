@@ -35,7 +35,7 @@ use crate::git::{self, DiffOptions, GitRevGraph};
 use crate::query::{self, BazelQueryRunner};
 use crate::{
     check_global_impact, earlier_map_base, is_docs_only, load_rdeps_map, peek_rdeps_map_commit,
-    widening_for, widening_note, Engine, MatrixEntry, Widening,
+    widening_for_go, widening_note, Engine, GoReach, MatrixEntry, Widening,
 };
 
 fn flags() -> Vec<Flag> {
@@ -442,11 +442,53 @@ pub fn plan_against_older_map(
         .iter()
         .map(|rev| git::build_files_at(ctx, &diff.repo_root, rev))
         .collect();
-    let widening = match trees {
-        Ok(trees) => widening_for(&between, &trees),
-        Err(e) => Widening::Full(format!("the build files could not be read ({e})")),
+    // What the map says Go dependencies reach, to leave out the users of a
+    // changed Go lockfile when no new path through Go reaches the plan.
+    // (The map is small, 0.2 MB, so reading it again here costs little.) A
+    // Go lockfile in between that replaces a module with a directory of this
+    // repository makes a repository the map never saw: the broad way then.
+    let go_reach = match load_rdeps_map(rdeps_map_path, &map_commit) {
+        Ok(m) => m.and_then(|m| m.go_deps_reach),
+        Err(e) => {
+            eprint(&format!(
+                "note: Go lockfile users planned the broad way (dependency map not read: {e})\n"
+            ));
+            None
+        }
     };
-    let why = format!("{note}; {}", widening_note(&widening));
+    let local_replace = || {
+        between
+            .iter()
+            .filter(|f| matches!(f.rsplit('/').next(), Some("go.mod" | "go.work")))
+            .any(|f| {
+                [base_commit.as_str(), head].iter().any(|rev| {
+                    match git::file_at(ctx, &diff.repo_root, rev, f) {
+                        Ok(Some(c)) => query::has_local_replace(&c),
+                        Ok(None) => false,
+                        Err(_) => true,
+                    }
+                })
+            })
+    };
+    let go_reach = go_reach.filter(|_| !local_replace());
+    let (widening, go_skipped) = match trees {
+        Ok(trees) => widening_for_go(
+            &between,
+            &trees,
+            go_reach.as_deref().map(|reach| GoReach {
+                reach,
+                own: &changed_files,
+            }),
+        ),
+        Err(e) => (
+            Widening::Full(format!("the build files could not be read ({e})")),
+            false,
+        ),
+    };
+    let mut why = format!("{note}; {}", widening_note(&widening));
+    if go_skipped {
+        why.push_str(", leaving out the packages that use a changed Go lockfile's dependencies, since no Go dependency reaches what is planned");
+    }
     let (planned, rev) = match widening {
         Widening::RootRewritten(what) => {
             // As earlier_map_base does for a root config file that changed
