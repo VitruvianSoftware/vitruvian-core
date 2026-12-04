@@ -123,6 +123,9 @@ type syncedProject struct {
 	// Description is the repository description used when CreateRepo is true.
 	Description string
 
+	// Topics lists the GitHub repository topics to declare when CreateRepo is true.
+	Topics []string
+
 	// HomebrewTapKey gives the standalone repo a key that writes the Homebrew
 	// tap and nothing else (see the package comment), for a release workflow
 	// that writes a formula. A one-way mirror only: its workflows reach it
@@ -224,7 +227,7 @@ var syncedProjects = []syncedProject{
 			WebCommitSignoffRequired: false,
 			SquashMergeCommitTitle:   "COMMIT_OR_PR_TITLE",
 			SquashMergeCommitMessage: "COMMIT_MESSAGES",
-			Topics:                   []string{"ai-agent", "mcp", "model-context-protocol", "slack", "typescript"},
+			Topics:                   []string{"ai-agent", "claude-code", "docker", "mcp", "model-context-protocol", "rust", "slack"},
 		},
 	},
 	{
@@ -290,7 +293,7 @@ var syncedProjects = []syncedProject{
 			WebCommitSignoffRequired: false,
 			SquashMergeCommitTitle:   "PR_TITLE",
 			SquashMergeCommitMessage: "BLANK",
-			Topics:                   []string{},
+			Topics:                   []string{"argocd", "cli", "homelab", "k3s", "kubernetes", "lima"},
 		},
 	},
 	{
@@ -381,6 +384,7 @@ var syncedProjects = []syncedProject{
 		OneWay:         true,
 		CreateRepo:     true,
 		Description:    "Roborock vacuum integration, local daemon, FastMCP server, and plugins for Claude Code and Antigravity",
+		Topics:         []string{"antigravity-plugin", "claude-code-plugin", "gemini-cli-extension", "mcp", "model-context-protocol", "roborock", "rust"},
 	},
 	{
 		// Standalone mirror for the gh-watch Antigravity plugin
@@ -393,6 +397,7 @@ var syncedProjects = []syncedProject{
 		OneWay:         true,
 		CreateRepo:     true,
 		Description:    "Antigravity plugin that watches your GitHub pull requests and wakes the agent when CI fails, conflicts appear or the change lands",
+		Topics:         []string{"antigravity-plugin", "claude-code-plugin", "developer-tools", "github-actions", "pull-requests"},
 	},
 	{
 		// Export-only mirror of the vitruvian-orchestrator Antigravity plugin
@@ -405,6 +410,7 @@ var syncedProjects = []syncedProject{
 		OneWay:         true,
 		CreateRepo:     true,
 		Description:    "Antigravity plugin: a lead agent plans the work, specialist agents do it, and a live panel shows the plan, the board and the spend",
+		Topics:         []string{"ai-agents", "antigravity-plugin", "multi-agent", "orchestration"},
 	},
 	{
 		// Export-only mirror of the vitruvian-orchestrator OpenCode plugin
@@ -418,6 +424,7 @@ var syncedProjects = []syncedProject{
 		OneWay:         true,
 		CreateRepo:     true,
 		Description:    "OpenCode plugin: a lead agent plans the work, specialist agents do it, and a live sidebar shows the plan, the board and the spend",
+		Topics:         []string{"ai-agents", "multi-agent", "opencode-plugin", "orchestration", "typescript"},
 	},
 	{
 		// Export-only mirror for the vitruviansoftware.dev website
@@ -492,6 +499,7 @@ var syncedProjects = []syncedProject{
 		OneWay:         true,
 		CreateRepo:     true,
 		Description:    "Vitruvian Courier: every chat app in one inbox, as a native macOS app",
+		Topics:         []string{"beeper", "go", "macos", "matrix", "messaging", "swift"},
 	},
 	{
 		// Vitruvian Speaker (apps/desktop/vitruvian-speaker), formerly HomeSpeaker, MIT. Export-only.
@@ -505,6 +513,7 @@ var syncedProjects = []syncedProject{
 		OneWay:         true,
 		CreateRepo:     true,
 		Description:    "Vitruvian Speaker: a macOS menu bar app that reads agent replies and messages aloud on Google Home speakers, this Mac or your phone",
+		Topics:         []string{"apple-silicon", "local-ai", "macos", "mlx", "qwen3-tts", "swift"},
 	},
 	{
 		// Vitruvian Remote (apps/mobile/vitruvian-remote), MIT: the Android app
@@ -626,7 +635,7 @@ func ManageSyncAuth(ctx *pulumi.Context) error {
 			if project.LegacyRepo != "" {
 				repoOpts = append(repoOpts, pulumi.Protect(true))
 			}
-			repo, repoErr = github.NewRepository(ctx, repoResourceName(project), &github.RepositoryArgs{
+			repoArgs := &github.RepositoryArgs{
 				Name:                pulumi.String(project.StandaloneRepo),
 				Description:         pulumi.String(project.Description),
 				Visibility:          pulumi.String("public"),
@@ -642,7 +651,11 @@ func ManageSyncAuth(ctx *pulumi.Context) error {
 						Status: pulumi.String("enabled"),
 					},
 				},
-			}, repoOpts...)
+			}
+			if len(project.Topics) > 0 {
+				repoArgs.Topics = pulumi.ToStringArray(project.Topics)
+			}
+			repo, repoErr = github.NewRepository(ctx, repoResourceName(project), repoArgs, repoOpts...)
 			if repoErr != nil {
 				return repoErr
 			}

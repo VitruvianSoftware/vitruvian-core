@@ -681,3 +681,46 @@ func TestVitruvianCodeReleaseEnvironment(t *testing.T) {
 		t.Errorf("deploy refs = %q, want %q", gotRefs, wantRefs)
 	}
 }
+
+func TestCreateRepoMirrorsDeclareDiscoveryTopics(t *testing.T) {
+	got := run(t)
+
+	for _, p := range syncedProjects {
+		if !p.CreateRepo || len(p.Topics) == 0 {
+			continue
+		}
+		r, ok := got[repoResourceName(p)]
+		if !ok {
+			t.Fatalf("%s repository resource not declared", p.Name)
+		}
+		topicsVal, hasTopics := r.inputs["topics"]
+		if !hasTopics || !topicsVal.IsArray() {
+			t.Fatalf("%s.topics = %v, want array", p.Name, topicsVal)
+		}
+		var topics []string
+		for _, elem := range topicsVal.ArrayValue() {
+			topics = append(topics, elem.StringValue())
+		}
+		if !slices.Equal(topics, p.Topics) {
+			t.Errorf("%s.topics = %v, want %v", p.Name, topics, p.Topics)
+		}
+	}
+
+	roborockTopics := got["mcp-roborock"].inputs["topics"].ArrayValue()
+	var gotRoborock []string
+	for _, elem := range roborockTopics {
+		gotRoborock = append(gotRoborock, elem.StringValue())
+	}
+	if !slices.Contains(gotRoborock, "gemini-cli-extension") {
+		t.Errorf("mcp-roborock.topics = %v, must include gemini-cli-extension for Gemini CLI crawler", gotRoborock)
+	}
+
+	slackTopics := got["mcp-slack"].inputs["topics"].ArrayValue()
+	var gotSlack []string
+	for _, elem := range slackTopics {
+		gotSlack = append(gotSlack, elem.StringValue())
+	}
+	if !slices.Contains(gotSlack, "rust") || slices.Contains(gotSlack, "typescript") {
+		t.Errorf("mcp-slack.topics = %v, must include rust and drop typescript", gotSlack)
+	}
+}
