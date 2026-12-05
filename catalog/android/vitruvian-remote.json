@@ -2,14 +2,16 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.60",
-  "versionCode": 160,
+  "version": "0.1.61",
+  "versionCode": 161,
   "minSdk": 26,
   "published": "2026-12-05",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.60/VitruvianRemote-0.1.60.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.61/VitruvianRemote-0.1.61.apk",
     "size": 16244509,
-    "sha256": "ec2f69ae8c2fcff53a6f6f52c0686d0c48242f7d9d72bc317210348d1cadfe37"
+    "sha256": "be4c068ec055928af55f3311500289738b4b3449a7f08e66b3f5348fd21b7fbc"
   },
-  "notes": ["let the phone answer every Claude question as an A2UI screen"]
+  "notes": [
+    "clear a Claude question from the phone once it is answered on the Mac"
+  ]
 }
