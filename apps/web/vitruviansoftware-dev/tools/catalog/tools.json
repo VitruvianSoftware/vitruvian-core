@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-04T21:42:50Z",
+  "generated": "2026-12-05T00:58:50Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -83,14 +83,14 @@
         "zh-TW": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。",
         "zh-HK": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。"
       },
-      "version": "1.7.0",
+      "version": "1.7.1",
       "protocol": "2",
       "minimumAppVersion": "3.46.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-github",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-github/releases/download/v1.7.0/github-tool-1.7.0.zip",
-        "sha256": "ebf3559c1054ade154f747ae5670d07a813c92a8b5e14cf47aa64c18683b755e",
-        "size": 1411615
+        "url": "https://github.com/VitruvianSoftware/vitruvian-github/releases/download/v1.7.1/github-tool-1.7.1.zip",
+        "sha256": "0d0082321f4352a0e2c795c5648a96fee50709692e16874dfc687b45ade1bf4b",
+        "size": 1414612
       },
       "uses": ["clipboard.write", "notify", "open", "storage"],
       "commands": [
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.48.4",
+      "version": "1.48.5",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.4/VitruvianSpeaker-1.48.4-tool.zip",
-        "sha256": "4da21833a8f9ad7c854e041384ab00cd54a8019f60f61921f5c5d09540df7ced",
-        "size": 6121892
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.5/VitruvianSpeaker-1.48.5-tool.zip",
+        "sha256": "d8e9e17122dea74e674849c91594fddd4aa4626f6656f22d0d4af34ed456a828",
+        "size": 6152238
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [

@@ -2,14 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.57",
-  "versionCode": 157,
+  "version": "0.1.58",
+  "versionCode": 158,
   "minSdk": 26,
-  "published": "2026-12-03",
+  "published": "2026-12-04",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.57/VitruvianRemote-0.1.57.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.58/VitruvianRemote-0.1.58.apk",
     "size": 16244509,
-    "sha256": "cb2c669db9a1e07d8a84f2844799dcda47facdeaad8af5b7c4c0287d887750d7"
+    "sha256": "e2ff3732dc49ec85c6f71645a59c2e15e37cccc7ed986085a718b1c66ab06cd2"
   },
-  "notes": ["read Codex replies aloud"]
+  "notes": [
+    "rebuild Mac extension with VitruvianToolKit autoreleasepool fix",
+    "send Claude's questions and plans straight to the Mac dialog"
+  ]
 }
