@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.49.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.1...vitruvian-speaker-v1.49.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** skip speech instead of overlapping when lock wait expires ([#5923](https://github.com/VitruvianSoftware/vitruvian-core/issues/5923)) ([44458ba](https://github.com/VitruvianSoftware/vitruvian-core/commit/44458ba61aab6c0ee497b300cb03414592b3896d))
+
 ## [1.49.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.0...vitruvian-speaker-v1.49.1) (2026-12-05)
 
 
