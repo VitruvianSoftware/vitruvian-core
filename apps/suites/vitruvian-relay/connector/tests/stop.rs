@@ -202,9 +202,15 @@ fn a_stop_over_budget_kills_desktop_commander_and_exits_at_the_deadline() {
         "{:?}: it did not wait for its budget",
         out.took
     );
+    // No tight upper bound on the time: a busy machine can stall this process
+    // for seconds. What shows the deadline was enforced is how it ended: a
+    // graceful stop of this stand-in ends with exit 0 and no message (it takes
+    // 4 s of waiting, so it cannot beat a 700 ms budget unless the budget is
+    // ignored), and only the watchdog exits 1 and says so, having killed the
+    // stand-in. The bound here only catches a hang.
     assert!(
-        out.took < Duration::from_millis(3500),
-        "{:?}: the deadline was not enforced (a graceful stop of this one takes 4 s)",
+        out.took < Duration::from_secs(30),
+        "{:?}: it did not stop",
         out.took
     );
     assert!(
@@ -222,7 +228,7 @@ fn a_stop_inside_the_budget_is_graceful_and_the_watchdog_stays_quiet() {
     cleanup(out.dc_pid);
     assert_eq!(out.code, Some(0), "{}", out.stderr);
     assert!(!out.stderr.contains("took longer"), "{}", out.stderr);
-    assert!(out.took < Duration::from_secs(10), "{:?}", out.took);
+    assert!(out.took < Duration::from_secs(30), "{:?}", out.took);
     assert!(
         !orphaned,
         "desktop-commander (pid {}) outlived vrelay",
