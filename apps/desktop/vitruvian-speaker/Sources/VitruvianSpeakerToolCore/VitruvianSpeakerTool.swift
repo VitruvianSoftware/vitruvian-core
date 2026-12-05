@@ -445,7 +445,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             guard let clips = parts.spokenClipsURL else { throw CommandRefused("this Speaker keeps no AI-voice clips") }
             let result: SpokenClipStore.FlagResult
             do {
-                result = try SpokenClipStore(root: clips).flagNewest(now: parts.now())
+                result = try SpokenClipStore(root: clips, historyURL: parts.historyURL).flagNewest(now: parts.now())
             } catch {
                 throw CommandRefused("could not flag the last announcement: \(error.localizedDescription)")
             }

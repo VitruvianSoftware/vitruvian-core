@@ -407,7 +407,7 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
         record(store, clock: ManualClock(start))
         let out = AIVoiceCommands.soundedWrong(clips: store)
         #expect(out.exitCode == 0)
-        #expect(out.stdout.joined().contains("Flagged the last AI-voice announcement"))
+        #expect(out.stdout.joined().hasPrefix("Flagged the announcement from "))
         #expect(store.flagged().count == 1)
         #expect(AIVoiceCommand.usageLines.contains("--sounded-wrong"))
     }
@@ -701,5 +701,80 @@ private func age(_ url: URL, by seconds: TimeInterval = 2 * SpokenClipStore.stal
                                     historyPath: data.appendingPathComponent("h.json"), secrets: secrets)
         let plain = ChatMonitorService(configManager: manager, secrets: secrets)
         #expect((plain.announcer.ai as? AIVoiceSpeaker)?.clips == nil)
+    }
+}
+
+@Suite struct SpokenClipWrongClipTests {
+    let start = Date(timeIntervalSince1970: 1_796_453_000)
+
+    @Test func whenNothingCanBeWrittenThisProcessStillWillNotFlagTheClipBefore() throws {
+        let root = try scratch()
+        let clock = ManualClock(start)
+        let ok = SpokenClipStore(root: root, log: { _ in })
+        record(ok, clock: clock, text: "the clip before")
+        // A full disk: every write fails, the marker included.
+        let full = SpokenClipStore(root: root, log: { _ in }, beforeWrite: { _ in throw POSIXError(.ENOSPC) })
+        let lost = full.begin(text: "Lost.", voiceID: "aiden", source: nil, clock: clock.clock)
+        lost.received(tone(240))
+        lost.finish(.finished)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(".last-unkept").path))
+        // Space is freed; a flag in this process still refuses.
+        #expect(try ok.flagNewest(now: clock.now) == .unkept)
+        #expect(ok.flagged().isEmpty, "the clip before is not flagged")
+        // Another folder is not affected.
+        let other = SpokenClipStore(root: try scratch(), log: { _ in })
+        record(other, clock: clock)
+        guard case .flagged = try other.flagNewest(now: clock.now) else { Issue.record("other folder refused"); return }
+        // The next one kept here can be flagged.
+        record(ok, clock: clock, text: "kept again")
+        guard case .flagged(let flagged, _) = try ok.flagNewest(now: clock.now) else { Issue.record("not flagged"); return }
+        #expect(flagged.text == "kept again")
+    }
+
+    @Test func anAnnouncementHeardHereAfterTheNewestClipIsNeverFlaggedAsIt() throws {
+        let then = Date().addingTimeInterval(-600)
+        func store(_ name: String) throws -> (SpokenClipStore, BroadcastHistory) {
+            let dir = try scratch()
+            let history = BroadcastHistory(fileURL: dir.appendingPathComponent("history.json"))
+            let clips = SpokenClipStore(root: dir.appendingPathComponent("spoken-clips"),
+                                        historyURL: dir.appendingPathComponent("history.json"), log: { _ in })
+            record(clips, clock: ManualClock(then), text: name)
+            return (clips, history)
+        }
+        // Its own history entry (written as it ended) and a Home-only one later: flagged.
+        let (fine, fineHistory) = try store("the newest clip")
+        _ = try fineHistory.append(BroadcastLogItem(timestamp: then.addingTimeInterval(5), text: "the newest clip",
+                                                    targetName: "This Mac", source: "Test"))
+        _ = try fineHistory.append(BroadcastLogItem(timestamp: Date(), text: "only on the speaker",
+                                                    targetName: "Kitchen", source: "Test"))
+        guard case .flagged = try fine.flagNewest() else { Issue.record("refused its own announcement"); return }
+        // Heard on this Mac ten minutes after the newest clip ended, and not kept: nothing is flagged.
+        let (stale, staleHistory) = try store("the clip before")
+        _ = try staleHistory.append(BroadcastLogItem(timestamp: Date(), text: "not kept anywhere",
+                                                     targetName: "Kitchen + This Mac", source: "Claude Code"))
+        let result = try stale.flagNewest()
+        #expect(result == .unkept)
+        #expect(SpokenClipStore.message(for: result) == "The last announcement couldn't be kept, so nothing was flagged.")
+        #expect(stale.flagged().isEmpty)
+    }
+
+    @Test func everyFlagSaysWhichAnnouncementItFlagged() throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let time = start.formatted(date: .omitted, time: .shortened)
+        record(store, clock: clock, text: "Five registry surfaces are already live and automated.")
+        let flagged = try store.flagNewest(now: clock.now)
+        #expect(SpokenClipStore.message(for: flagged)
+            == "Flagged the announcement from \(time): \"Five registry surfaces are already…\".")
+        #expect(SpokenClipStore.message(for: try store.flagNewest(now: clock.now))
+            == "Already flagged: the announcement from \(time): \"Five registry surfaces are already…\".")
+        let playingAt = clock.now.formatted(date: .omitted, time: .shortened)
+        _ = store.begin(text: "Short one.", voiceID: "aiden", source: nil, clock: clock.clock)
+        let pending = SpokenClipStore.message(for: try store.flagNewest(now: clock.now))
+        #expect(pending.hasPrefix("Flagged the announcement from \(playingAt): \"Short one.\", still playing."))
+        #expect(pending.contains("kept when it finishes saving"))
+        #expect(pending.contains("marked abandoned within an hour"))
+        #expect(!pending.contains("It is kept when it finishes."))
     }
 }

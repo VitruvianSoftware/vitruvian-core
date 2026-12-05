@@ -244,10 +244,11 @@ final class VitruvianSpeakerToolTests: XCTestCase {
         XCTAssertEqual(button.title.text(for: "en"), "That one sounded wrong")
         _ = tool.islandEvent(PanelEvent(block: Pages.Block.soundedWrong, kind: .tap))
         XCTAssertEqual(store.flagged().map(\.text), ["newest"])
-        XCTAssertTrue(link.messages.last?.hasPrefix("Flagged the last AI-voice announcement") == true)
+        XCTAssertTrue(link.messages.last?.hasPrefix("Flagged the announcement from ") == true)
+        XCTAssertTrue(link.messages.last?.contains("\"newest\"") == true, "it says which one")
         try tool.run(command: VitruvianSpeakerTool.Command.soundedWrong)
         XCTAssertEqual(store.flagged().map(\.text), ["newest"], "pressed again, it does not flag the one before")
-        XCTAssertTrue(link.messages.last?.contains("already flagged") == true)
+        XCTAssertTrue(link.messages.last?.hasPrefix("Already flagged: the announcement from ") == true)
         // A tool given no clips folder offers none and flags nothing.
         XCTAssertThrowsError(try self.tool().run(command: VitruvianSpeakerTool.Command.soundedWrong))
     }

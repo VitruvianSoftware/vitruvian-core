@@ -150,6 +150,9 @@ public struct SpokenClipStore: Sendable {
     static let fileMode = 0o600
 
     public let root: URL
+    /// The broadcast history, read when flagging: an announcement heard on
+    /// this Mac after the newest clip ended was not kept (`flagNewest`).
+    public let historyURL: URL?
     public let keep: Int
     public let keepFlagged: Int
     public let maxBytes: Int
@@ -158,11 +161,13 @@ public struct SpokenClipStore: Sendable {
     /// write fail part-way with it.
     let beforeWrite: (@Sendable (String) throws -> Void)?
 
-    public init(root: URL, keep: Int = SpokenClipStore.keep, keepFlagged: Int = SpokenClipStore.keepFlagged,
+    public init(root: URL, historyURL: URL? = nil, keep: Int = SpokenClipStore.keep,
+                keepFlagged: Int = SpokenClipStore.keepFlagged,
                 maxBytes: Int = SpokenClipStore.maxBytes,
                 log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") },
                 beforeWrite: (@Sendable (String) throws -> Void)? = nil) {
         self.root = root
+        self.historyURL = historyURL
         self.keep = keep
         self.keepFlagged = keepFlagged
         self.maxBytes = maxBytes
@@ -170,9 +175,10 @@ public struct SpokenClipStore: Sendable {
         self.beforeWrite = beforeWrite
     }
 
-    /// `profile`'s, in its data folder.
+    /// `profile`'s, in its data folder, checked against its history.
     public init(profile: VitruvianSpeakerProfile) {
-        self.init(root: profile.dataFolderURL.appendingPathComponent(Self.folderName, isDirectory: true))
+        self.init(root: profile.dataFolderURL.appendingPathComponent(Self.folderName, isDirectory: true),
+                  historyURL: profile.historyURL)
     }
 
     public var flaggedRoot: URL { root.appendingPathComponent(Self.flaggedFolderName, isDirectory: true) }
@@ -291,8 +297,21 @@ public struct SpokenClipStore: Sendable {
         return max(stored, (Self.sequences(in: root) + Self.sequences(in: flaggedRoot)).max() ?? 0)
     }
 
-    /// Records that an attempt could not be kept: best effort.
+    private static let memoryLock = NSLock()
+    nonisolated(unsafe) private static var unkeptInMemory: [String: Int] = [:]
+    private var memoryKey: String { root.standardizedFileURL.path }
+
+    /// What this process remembers of an attempt it could not keep here:
+    /// the marker cannot be written when nothing can (a full disk).
+    private func unkeptRemembered() -> Int? { Self.memoryLock.withLock { Self.unkeptInMemory[memoryKey] } }
+
+    /// Records that an attempt could not be kept: in this process's memory
+    /// always, and in `.last-unkept` when it can be written.
     private func noteUnkept() {
+        let highWater = highestSequence()
+        Self.memoryLock.withLock {
+            Self.unkeptInMemory[memoryKey] = max(Self.unkeptInMemory[memoryKey] ?? 0, highWater)
+        }
         let write = {
             let line = "\(highestSequence())\n\(ISO8601DateFormatter().string(from: Date()))\n"
             try writeFile(Data(line.utf8), to: root.appendingPathComponent(Self.unkeptFileName))
@@ -464,7 +483,9 @@ public struct SpokenClipStore: Sendable {
                 return .alreadyFlagged(record)
             }
             let highest = (Self.sequences(in: root) + Self.sequences(in: flaggedRoot)).max() ?? 0
-            if let unkept = unkeptHighWater(), unkept >= highest { return .unkept }
+            let unkept = [unkeptHighWater(), unkeptRemembered()].compactMap { $0 }.max()
+            if let unkept, unkept >= highest { return .unkept }
+            if heardAfterNewestClip(highest) { return .unkept }
             guard let sequence = newest else { return .nothing }
             let folder = root.appendingPathComponent(Self.folderName(for: sequence))
             guard var record = Self.read(at: folder) else { return .nothing }
@@ -486,15 +507,42 @@ public struct SpokenClipStore: Sendable {
         }
     }
 
+    /// How long after a clip ends its announcement may reach the history:
+    /// the history is written once every output is done and the media is
+    /// back, so a Home speaker or a media pause can take a little longer.
+    public static let historySlack: TimeInterval = 20
+
+    /// Whether the history has an announcement heard on this Mac after the
+    /// clip `sequence` ended (allowing for the Home speaker taking as long
+    /// again, and `historySlack`): one that was spoken but not kept.
+    private func heardAfterNewestClip(_ sequence: Int) -> Bool {
+        guard let historyURL, sequence > 0 else { return false }
+        let name = Self.folderName(for: sequence)
+        guard let clip = Self.read(at: root.appendingPathComponent(name))
+            ?? Self.read(at: flaggedRoot.appendingPathComponent(name)) else { return false }
+        let ended = clip.started.addingTimeInterval(clip.doneAfterSeconds ?? 0)
+        let allowed = ended.addingTimeInterval(Self.historySlack + clip.receivedSeconds)
+        return BroadcastHistory(fileURL: historyURL).load()
+            .contains { $0.targetName.contains("This Mac") && $0.timestamp > allowed }
+    }
+
+    /// "the announcement from 12:03 AM: "Five registry surfaces are…"":
+    /// which one, so a person can tell if it is the one they meant.
+    public static func describe(_ record: SpokenClipRecord) -> String {
+        let words = record.text.split(whereSeparator: \.isWhitespace)
+        let head = words.prefix(5).joined(separator: " ") + (words.count > 5 ? "…" : "")
+        return "the announcement from \(record.started.formatted(date: .omitted, time: .shortened)): \"\(head)\""
+    }
+
     /// The person-facing line for `result`.
     public static func message(for result: FlagResult) -> String {
         switch result {
-        case .flagged(let record, let folder):
-            return "Flagged the last AI-voice announcement (\(record.source ?? "unknown source"), \(record.started.formatted(date: .omitted, time: .shortened))). Saved in \(folder.path)."
-        case .willFlag:
-            return "Flagged the announcement playing now. It is kept when it finishes."
-        case .alreadyFlagged:
-            return "The last AI-voice announcement is already flagged."
+        case .flagged(let record, _):
+            return "Flagged \(describe(record))."
+        case .willFlag(let record):
+            return "Flagged \(describe(record)), still playing. It will be kept when it finishes saving; if it can't be saved, it is marked abandoned within an hour."
+        case .alreadyFlagged(let record):
+            return "Already flagged: \(describe(record))."
         case .nothing:
             return "No AI-voice announcement has been kept yet."
         case .unkept:
