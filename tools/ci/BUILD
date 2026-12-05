@@ -71,6 +71,7 @@ _BUILD_CI_TOOLS = [
     "migration_safety",
     "notify_ci_issues",
     "pnpm_lock_gate",
+    "prune_agent_branches",
     "prune_pr_caches",
     "pulumi_summary",
     "queue_fast_pass",
@@ -757,6 +758,47 @@ rust_test(
     data = [":resolve_unit_bases"],
     edition = "2021",
     env = {"BIN": "$(rootpath :resolve_unit_bases)"},
+    rustc_flags = ["-Copt-level=3"],
+    deps = [":ci_testkit"],
+)
+
+# prune-agent-branches: deletes claude/** and agent/** branches whose work is
+# on main (.github/workflows/prune-agent-branches.yaml), since cloud sessions
+# cannot delete branches themselves.
+rust_library(
+    name = "prune_agent_branches_lib",
+    srcs = ["src/prune_agent_branches/lib.rs"],
+    crate_name = "prune_agent_branches",
+    crate_root = "src/prune_agent_branches/lib.rs",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+)
+
+rust_binary(
+    name = "prune_agent_branches",
+    srcs = ["src/prune_agent_branches/main.rs"],
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    visibility = ["//visibility:public"],
+    deps = [":prune_agent_branches_lib"],
+)
+
+rust_test(
+    name = "prune_agent_branches_lib_test",
+    size = "small",
+    crate = ":prune_agent_branches_lib",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+)
+
+# Black-box: the REAL binary against a real bare origin, fake gh and landed.
+rust_test(
+    name = "prune_agent_branches_test",
+    size = "small",
+    srcs = ["src/prune_agent_branches/tests.rs"],
+    data = [":prune_agent_branches"],
+    edition = "2021",
+    env = {"BIN": "$(rootpath :prune_agent_branches)"},
     rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
