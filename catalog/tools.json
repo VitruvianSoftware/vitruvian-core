@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-05T10:46:43Z",
+  "generated": "2026-12-05T11:10:41Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.48.5",
+      "version": "1.49.0",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.5/VitruvianSpeaker-1.48.5-tool.zip",
-        "sha256": "d8e9e17122dea74e674849c91594fddd4aa4626f6656f22d0d4af34ed456a828",
-        "size": 6152238
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.0/VitruvianSpeaker-1.49.0-tool.zip",
+        "sha256": "89f4d96bd71522ec36593935927fcbd87e41971c726cf73fb9dba77da7e1c4cc",
+        "size": 6332683
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [
@@ -186,6 +186,12 @@
           "id": "toggleQuietHours",
           "title": {
             "en": "Turn quiet hours on or off"
+          }
+        },
+        {
+          "id": "soundedWrong",
+          "title": {
+            "en": "That announcement sounded wrong"
           }
         }
       ],
