@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.62](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.61...vitruvian-remote-v0.1.62) (2026-12-05)
+
+
+### Features
+
+* **vitruvian-speaker:** keep the last 20 spoken AI-voice clips and let you flag one that sounded wrong ([#5901](https://github.com/VitruvianSoftware/vitruvian-core/issues/5901)) ([97aceed](https://github.com/VitruvianSoftware/vitruvian-core/commit/97aceedfdb994488ed1860163a47d2e6ff7f5f61))
+
 ## [0.1.61](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.60...vitruvian-remote-v0.1.61) (2026-12-05)
 
 
