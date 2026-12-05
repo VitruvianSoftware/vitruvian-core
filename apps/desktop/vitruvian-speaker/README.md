@@ -345,7 +345,11 @@ with no audio. Only the newest 20 are kept. If one sounded wrong, press
 wrong?* in the menu bar app, the Atrium command *That announcement sounded
 wrong*, or `VitruvianSpeaker --sounded-wrong`). That moves the latest one,
 even one still playing (it moves when it ends), to `spoken-clips/flagged/`,
-which keeps the newest 100 flagged clips. The words tell whether the text
+which keeps the newest 100 flagged clips. One left "playing" for over an
+hour (the program stopped, or its last save failed) is marked abandoned,
+keeping what audio it has, and is flagged or trimmed like any other. If the
+last announcement could not be kept at all (a full disk, say), flagging says
+so and flags nothing, rather than the one before. The words tell whether the text
 going in was bad, `received.wav` whether the voice garbled it, and the
 timeline whether playback stretched or stalled it.
 

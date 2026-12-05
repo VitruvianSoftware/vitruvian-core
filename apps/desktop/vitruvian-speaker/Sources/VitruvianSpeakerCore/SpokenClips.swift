@@ -66,6 +66,9 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
     public enum Status: String, Codable, Sendable {
         case playing
         case done
+        /// Still "playing" past `SpokenClipStore.staleAfter`: the program
+        /// stopped, or its last save failed. Trimmed and flagged like a done one.
+        case abandoned
     }
 
     public enum Outcome: String, Codable, Sendable {
@@ -138,6 +141,11 @@ public struct SpokenClipStore: Sendable {
     public static let staleAfter: TimeInterval = 60 * 60
     static let tempPrefix = ".tmp-"
     static let sequenceFileName = ".sequence"
+    /// Written when an attempt's record could not be started: the highest
+    /// sequence number then, so a flag after it flags nothing rather than
+    /// the clip before.
+    static let unkeptFileName = ".last-unkept"
+    static let abandonedMessage = "abandoned: it never finished (the program stopped, or its last save failed)"
     static let folderMode = 0o700
     static let fileMode = 0o600
 
@@ -258,15 +266,44 @@ public struct SpokenClipStore: Sendable {
     }
 
     /// Writes the attempt's first record and returns it with its number.
+    /// On a failure it leaves `.last-unkept`, so a flag does not fall on
+    /// the clip before this one.
     func start(_ record: SpokenClipRecord) throws -> SpokenClipRecord {
-        try locked {
-            var record = record
-            record.sequence = try nextSequence()
-            record.id = Self.folderName(for: record.sequence)
-            try install([(Self.recordFileName, Self.encode(record))], at: root.appendingPathComponent(record.id))
-            try tidyLocked()
-            return record
+        do {
+            return try locked {
+                var record = record
+                record.sequence = try nextSequence()
+                record.id = Self.folderName(for: record.sequence)
+                try install([(Self.recordFileName, Self.encode(record))], at: root.appendingPathComponent(record.id))
+                try tidyLocked()
+                return record
+            }
+        } catch {
+            noteUnkept()
+            throw error
         }
+    }
+
+    /// The highest sequence number stored or in use.
+    private func highestSequence() -> Int {
+        let stored = (try? String(contentsOf: root.appendingPathComponent(Self.sequenceFileName), encoding: .utf8))
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        return max(stored, (Self.sequences(in: root) + Self.sequences(in: flaggedRoot)).max() ?? 0)
+    }
+
+    /// Records that an attempt could not be kept: best effort.
+    private func noteUnkept() {
+        let write = {
+            let line = "\(highestSequence())\n\(ISO8601DateFormatter().string(from: Date()))\n"
+            try writeFile(Data(line.utf8), to: root.appendingPathComponent(Self.unkeptFileName))
+        }
+        do { try locked(write) } catch { try? write() }
+    }
+
+    /// The sequence number `.last-unkept` holds; nil when there is none.
+    private func unkeptHighWater() -> Int? {
+        (try? String(contentsOf: root.appendingPathComponent(Self.unkeptFileName), encoding: .utf8))?
+            .split(separator: "\n").first.flatMap { Int($0) }
     }
 
     /// Writes the finished record (and the audio, if any came). A flag set
@@ -303,6 +340,7 @@ public struct SpokenClipStore: Sendable {
     /// Keeps the newest `keep` (and `keepFlagged` flagged), and sweeps
     /// half-written folders older than `staleAfter`.
     private func tidyLocked() throws {
+        try abandonStaleLocked()
         for (folder, limit) in [(root, keep), (flaggedRoot, keepFlagged)] {
             let clips = Self.complete(in: folder)
             for sequence in clips.dropLast(limit) {
@@ -316,14 +354,57 @@ public struct SpokenClipStore: Sendable {
         let fm = FileManager.default
         let complete = Set(Self.complete(in: folder).map(Self.folderName(for:)))
         let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-        let cutoff = Date().addingTimeInterval(-Self.staleAfter)
-        for name in names where name.hasPrefix(Self.tempPrefix)
+        for name in names where name.hasPrefix(Self.tempPrefix) || Self.isTempFile(name)
             || (name.count == 10 && name.allSatisfy(\.isASCIIDigit) && !complete.contains(name)) {
-            let url = folder.appendingPathComponent(name)
-            guard let changed = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
-                  changed < cutoff else { continue }
-            try? fm.removeItem(at: url)
+            removeIfStale(folder.appendingPathComponent(name))
         }
+        // A file write's leftover inside a clip's folder.
+        for clip in complete {
+            let inside = folder.appendingPathComponent(clip)
+            for name in (try? fm.contentsOfDirectory(atPath: inside.path)) ?? [] where Self.isTempFile(name) {
+                removeIfStale(inside.appendingPathComponent(name))
+            }
+        }
+    }
+
+    /// `writeFile`'s temporary name: `.<name>.<UUID>`.
+    static func isTempFile(_ name: String) -> Bool {
+        guard name.hasPrefix("."), name.count > 38 else { return false }
+        let uuid = String(name.suffix(36))
+        return name.dropLast(36).hasSuffix(".") && UUID(uuidString: uuid) != nil
+    }
+
+    private func isStale(_ url: URL) -> Bool {
+        guard let changed = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        else { return false }
+        return changed < Date().addingTimeInterval(-Self.staleAfter)
+    }
+
+    private func removeIfStale(_ url: URL) {
+        if isStale(url) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// A clip "playing" for longer than `staleAfter` never finished: it is
+    /// marked abandoned (with what audio it has) so it is trimmed like any
+    /// other, and a flag waiting on it is applied.
+    private func abandonStaleLocked() throws {
+        for sequence in Self.complete(in: root) {
+            let folder = root.appendingPathComponent(Self.folderName(for: sequence))
+            guard var record = Self.read(at: folder), record.status == .playing,
+                  isStale(folder.appendingPathComponent(Self.recordFileName)) else { continue }
+            Self.abandon(&record)
+            if let pending = record.flagPendingAt {
+                record.flagPendingAt = nil
+                record.flaggedAt = pending
+            }
+            try writeFile(Self.encode(record), to: folder.appendingPathComponent(Self.recordFileName))
+            if record.flaggedAt != nil { try moveToFlaggedLocked(folder) }
+        }
+    }
+
+    private static func abandon(_ record: inout SpokenClipRecord) {
+        record.status = .abandoned
+        record.message = record.message ?? abandonedMessage
     }
 
     // MARK: Reading
@@ -360,6 +441,16 @@ public struct SpokenClipStore: Sendable {
         case alreadyFlagged(SpokenClipRecord)
         /// No clip has been kept yet.
         case nothing
+        /// The last announcement could not be kept: nothing was flagged.
+        case unkept
+
+        /// Whether the latest announcement is (or will be) in `flagged/`.
+        public var flagsSomething: Bool {
+            switch self {
+            case .flagged, .willFlag, .alreadyFlagged: return true
+            case .nothing, .unkept: return false
+            }
+        }
     }
 
     /// "That one sounded wrong": the newest clip, marked with `now` and
@@ -372,9 +463,15 @@ public struct SpokenClipStore: Sendable {
                let record = Self.read(at: flaggedRoot.appendingPathComponent(Self.folderName(for: done))) {
                 return .alreadyFlagged(record)
             }
+            let highest = (Self.sequences(in: root) + Self.sequences(in: flaggedRoot)).max() ?? 0
+            if let unkept = unkeptHighWater(), unkept >= highest { return .unkept }
             guard let sequence = newest else { return .nothing }
             let folder = root.appendingPathComponent(Self.folderName(for: sequence))
             guard var record = Self.read(at: folder) else { return .nothing }
+            if record.status == .playing, isStale(folder.appendingPathComponent(Self.recordFileName)) {
+                Self.abandon(&record)
+                record.flagPendingAt = nil
+            }
             if record.status == .playing {
                 if record.flagPendingAt != nil { return .alreadyFlagged(record) }
                 record.flagPendingAt = now
@@ -400,6 +497,8 @@ public struct SpokenClipStore: Sendable {
             return "The last AI-voice announcement is already flagged."
         case .nothing:
             return "No AI-voice announcement has been kept yet."
+        case .unkept:
+            return "The last announcement couldn't be kept, so nothing was flagged."
         }
     }
 

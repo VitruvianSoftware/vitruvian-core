@@ -145,7 +145,7 @@ public enum AIVoiceCommands {
         do {
             let result = try clips.flagNewest(now: now)
             let line = SpokenClipStore.message(for: result)
-            return result == .nothing ? .failure(line) : CLIOutput(stdout: [line])
+            return result.flagsSomething ? CLIOutput(stdout: [line]) : .failure(line)
         } catch {
             return .failure("could not flag the last announcement: \(error.localizedDescription)")
         }

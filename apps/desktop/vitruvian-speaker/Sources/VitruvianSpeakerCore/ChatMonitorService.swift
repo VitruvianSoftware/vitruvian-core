@@ -483,7 +483,15 @@ public enum ChatMonitorReconciliation: Equatable, Sendable {
 public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
     /// The app's monitor, which tells other processes what it is doing
     /// through `~/.gemini/speaker_monitor_status.json`.
-    public static let shared = ChatMonitorService(statusFile: ChatMonitorStatusFile(url: ChatMonitorStatusFile.defaultURL()))
+    public static let shared = ChatMonitorService(
+        statusFile: ChatMonitorStatusFile(url: ChatMonitorStatusFile.defaultURL()), aiVoice: appAIVoice())
+
+    /// The app's AI voice for its chat monitor: it keeps spoken clips in the
+    /// app's data folder, as the app's own announcements do, so a flag after
+    /// a chat announcement flags that one.
+    public static func appAIVoice(profile: VitruvianSpeakerProfile = .app()) -> AIVoiceSpeaker {
+        AIVoiceSpeaker(profile: profile, keepsClips: true)
+    }
 
     @Published public var isRunning: Bool = false
     @Published public var lastPollTime: Date?
@@ -512,7 +520,7 @@ public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
 
     private let configManager: ConfigManager
     private let secrets: SecretStore
-    private let announcer: Announcer
+    let announcer: Announcer
     /// The Google sign-in Chat is read with, and the session its Chat
     /// requests go through. The engine's own, for an engine that is not the
     /// app's: the monitor reads Chat as whoever that engine is signed in as.
@@ -562,14 +570,17 @@ public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
         statusFile: ChatMonitorStatusFile? = nil,
         auth: GoogleAuth = .shared, chatSession: URLSession = .shared,
         slackSession: URLSession = .shared, beeperSession: URLSession? = nil, beeperBaseURL: URL? = nil,
-        courierSession: URLSession? = nil, courierBaseURL: URL? = nil
+        courierSession: URLSession? = nil, courierBaseURL: URL? = nil,
+        aiVoice: AIVoiceSpeaking? = nil
     ) {
         self.configManager = configManager ?? .shared
         self.secrets = secrets
         // The app's monitor (the extension passes its engine's announcer):
         // a phone outage is recorded beside its status file.
+        // Its AI voice keeps clips only when given one that does (`shared`
+        // passes `appAIVoice()`); a test's monitor writes nowhere.
         self.announcer = announcer ?? Announcer(
-            home: home, geminiKey: { secrets.load().geminiApiKey },
+            home: home, ai: aiVoice ?? AIVoiceSpeaker(profile: .app()), geminiKey: { secrets.load().geminiApiKey },
             phoneLink: statusFile.map { PhoneLinkStatusFile(url: PhoneLinkStatusFile.url(beside: $0.url, door: .app)) })
         self.statusFile = statusFile
         self.auth = auth

@@ -449,7 +449,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             } catch {
                 throw CommandRefused("could not flag the last announcement: \(error.localizedDescription)")
             }
-            guard result != .nothing else { throw CommandRefused(SpokenClipStore.message(for: result)) }
+            guard result.flagsSomething else { throw CommandRefused(SpokenClipStore.message(for: result)) }
             parts.link.showMessage(SpokenClipStore.message(for: result), icon: "flag")
         default: throw CommandRefused("no such command")
         }

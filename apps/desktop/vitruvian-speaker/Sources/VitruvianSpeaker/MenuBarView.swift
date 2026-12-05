@@ -778,7 +778,7 @@ public struct MenuBarView: View {
     private func flagLastClip() {
         do {
             let result = try SpokenClipStore(profile: .app()).flagNewest()
-            viewModel.setFeedback(SpokenClipStore.message(for: result), isError: result == .nothing)
+            viewModel.setFeedback(SpokenClipStore.message(for: result), isError: !result.flagsSomething)
         } catch {
             viewModel.setFeedback("Could not flag it: \(error.localizedDescription)", isError: true)
         }

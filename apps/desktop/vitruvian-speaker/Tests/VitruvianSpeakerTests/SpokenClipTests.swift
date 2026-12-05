@@ -561,3 +561,145 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
         #expect(out[6] == 9, "nothing past the frames asked for")
     }
 }
+
+private func age(_ url: URL, by seconds: TimeInterval = 2 * SpokenClipStore.staleAfter) throws {
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-seconds)], ofItemAtPath: url.path)
+}
+
+@Suite struct SpokenClipHousekeepingTests {
+    let start = Date(timeIntervalSince1970: 1_796_453_000)
+
+    @Test func aClipLeftPlayingIsAbandonedAndThenTrimmedLikeAnyOther() throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, keep: 2, log: { _ in })
+        let clock = ManualClock(start)
+        let stuck = store.begin(text: "The program stopped here.", voiceID: "aiden", source: nil, clock: clock.clock)
+        stuck.received(tone(240))   // never finished: nothing more is written
+        try age(root.appendingPathComponent(stuck.id).appendingPathComponent("clip.json"))
+        record(store, clock: clock, text: "next")
+        let abandoned = try #require(store.list().first { $0.id == stuck.id })
+        #expect(abandoned.status == .abandoned)
+        #expect(abandoned.message == SpokenClipStore.abandonedMessage)
+        record(store, clock: clock, text: "and another")
+        #expect(store.list().map(\.text) == ["next", "and another"], "trimmed once it is old enough to go")
+    }
+
+    @Test func aFlagWaitingOnAnAbandonedClipIsApplied() throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let stuck = store.begin(text: "Flagged, then lost.", voiceID: "aiden", source: nil, clock: clock.clock)
+        guard case .willFlag = try store.flagNewest(now: clock.now) else { Issue.record("not pending"); return }
+        try age(root.appendingPathComponent(stuck.id).appendingPathComponent("clip.json"))
+        record(store, clock: clock, text: "next")
+        let flagged = try #require(store.flagged().first)
+        #expect(flagged.id == stuck.id)
+        #expect(flagged.status == .abandoned)
+        #expect(flagged.flaggedAt != nil)
+        #expect(flagged.flagPendingAt == nil)
+    }
+
+    @Test func flaggingAClipStuckPlayingFlagsItAtOnce() throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let stuck = store.begin(text: "Stuck.", voiceID: "aiden", source: nil, clock: clock.clock)
+        try age(root.appendingPathComponent(stuck.id).appendingPathComponent("clip.json"))
+        let result = try store.flagNewest(now: clock.now)
+        guard case .flagged(let flagged, _) = result else { Issue.record("left pending: \(result)"); return }
+        #expect(flagged.status == .abandoned)
+        #expect(!SpokenClipStore.message(for: result).contains("when it finishes"))
+        #expect(store.flagged().map(\.id) == [stuck.id])
+    }
+
+    @Test func aFlagAfterAnAttemptThatCouldNotBeKeptFlagsNothing() throws {
+        let root = try scratch()
+        let clock = ManualClock(start)
+        let ok = SpokenClipStore(root: root, log: { _ in })
+        record(ok, clock: clock, text: "the clip before")
+        let failing = SpokenClipStore(root: root, log: { _ in }, beforeWrite: { name in
+            if name == "clip.json" { throw POSIXError(.ENOSPC) }
+        })
+        let lost = failing.begin(text: "Not kept.", voiceID: "aiden", source: nil, clock: clock.clock)
+        lost.finish(.finished)
+        let result = try ok.flagNewest(now: clock.now)
+        #expect(result == .unkept)
+        #expect(!result.flagsSomething)
+        #expect(SpokenClipStore.message(for: result) == "The last announcement couldn't be kept, so nothing was flagged.")
+        #expect(ok.flagged().isEmpty, "the clip before is not flagged")
+        #expect(AIVoiceCommands.soundedWrong(clips: ok).exitCode != 0)
+        // The next one that is kept can be flagged.
+        record(ok, clock: clock, text: "kept again")
+        guard case .flagged(let flagged, _) = try ok.flagNewest(now: clock.now) else { Issue.record("not flagged"); return }
+        #expect(flagged.text == "kept again")
+    }
+
+    @Test func leftoverFileWritesAreSweptOnceAnHourOld() throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let id = record(store, clock: clock)
+        let inClip = root.appendingPathComponent(id).appendingPathComponent(".clip.json.\(UUID().uuidString)")
+        let beside = root.appendingPathComponent(".sequence.\(UUID().uuidString)")
+        let fresh = root.appendingPathComponent(".last-unkept.\(UUID().uuidString)")
+        for url in [inClip, beside, fresh] { try Data("x".utf8).write(to: url) }
+        try age(inClip)
+        try age(beside)
+        record(store, clock: clock)
+        #expect(!FileManager.default.fileExists(atPath: inClip.path))
+        #expect(!FileManager.default.fileExists(atPath: beside.path))
+        #expect(FileManager.default.fileExists(atPath: fresh.path), "a fresh one may still be in use")
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(".sequence").path))
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(id).appendingPathComponent("clip.json").path))
+        #expect(SpokenClipStore.isTempFile(".clip.json.\(UUID().uuidString)"))
+        #expect(!SpokenClipStore.isTempFile(".sequence"))
+        #expect(!SpokenClipStore.isTempFile(".lock"))
+    }
+}
+
+@Suite @MainActor struct SpokenClipChatMonitorTests {
+    let start = Date(timeIntervalSince1970: 1_796_453_000)
+
+    @Test func theAppsChatMonitorKeepsAClipOfItsAIVoiceAnnouncements() async throws {
+        let dir = try scratch()
+        let (runtime, held) = try liveRuntime(dir)
+        defer { held.release() }
+        let clips = SpokenClipStore(root: dir.appendingPathComponent("spoken-clips"), log: { _ in })
+        let clock = ManualClock(start)
+        let ai = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: dir.appendingPathComponent("ai-voices")),
+            streamer: Streamer(pieces: [tone(12_000)]), makePlayer: { ObservedPlayer(clock: clock, secondsPerPiece: 0.1) },
+            log: { _ in }, clips: clips)
+        let secrets = SecretStore(fileURL: dir.appendingPathComponent("s.json"))
+        let manager = ConfigManager(configPath: dir.appendingPathComponent("c.json"),
+                                    historyPath: dir.appendingPathComponent("h.json"), secrets: secrets)
+        let monitor = ChatMonitorService(configManager: manager, secrets: secrets,
+                                         statusFile: ChatMonitorStatusFile(url: dir.appendingPathComponent("status.json")),
+                                         aiVoice: ai)
+        var config = SpeakerConfig()
+        config.speakHome = false
+        config.speakLocal = true
+        config.pauseMedia = false
+        config.localEngine = .ai
+        let outcome = await monitor.announcer.announce("Slack message from Kent: hi", config: config, force: false,
+                                                       source: "Slack")
+        #expect(outcome.anySpoke)
+        let saved = try #require(clips.list().first)
+        #expect(saved.source == "Slack")
+        #expect(saved.outcome == .finished)
+        #expect(saved.text.contains("hi"))
+    }
+
+    @Test func theAppsChatMonitorVoiceKeepsClipsInTheAppsFolder() throws {
+        let data = try scratch()
+        let profile = VitruvianSpeakerProfile.extension(dataFolder: data, toolFolder: nil)
+        #expect(ChatMonitorService.appAIVoice(profile: profile).clips?.root
+            == data.appendingPathComponent("spoken-clips", isDirectory: true))
+        // A monitor given no voice keeps nothing anywhere.
+        let secrets = SecretStore(fileURL: data.appendingPathComponent("s.json"))
+        let manager = ConfigManager(configPath: data.appendingPathComponent("c.json"),
+                                    historyPath: data.appendingPathComponent("h.json"), secrets: secrets)
+        let plain = ChatMonitorService(configManager: manager, secrets: secrets)
+        #expect((plain.announcer.ai as? AIVoiceSpeaker)?.clips == nil)
+    }
+}
