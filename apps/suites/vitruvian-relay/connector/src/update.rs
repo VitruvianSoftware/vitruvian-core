@@ -988,6 +988,9 @@ pub struct SystemHost {
     codesign: PathBuf,
     /// `gzip`, the only program that touches the tarball (tests give a stand-in).
     gzip: PathBuf,
+    /// What [`Host::platform`] says: the real one unless a test gives another,
+    /// so a test of a real run is the same on every machine.
+    platform: (String, String),
 }
 
 impl SystemHost {
@@ -1005,7 +1008,18 @@ impl SystemHost {
             agent,
             codesign: PathBuf::from(CODESIGN),
             gzip: PathBuf::from(crate::tarcheck::GZIP),
+            platform: (
+                std::env::consts::OS.to_string(),
+                std::env::consts::ARCH.to_string(),
+            ),
         }
+    }
+
+    /// The same, saying it runs on `os` and `arch` (as `std::env::consts`
+    /// spells them). The default is the real one.
+    pub fn with_platform(mut self, os: &str, arch: &str) -> SystemHost {
+        self.platform = (os.to_string(), arch.to_string());
+        self
     }
 
     /// The same, running `gzip` from `path`.
@@ -1067,10 +1081,7 @@ const CODESIGN: &str = "/usr/bin/codesign";
 
 impl Host for SystemHost {
     fn platform(&self) -> (String, String) {
-        (
-            std::env::consts::OS.to_string(),
-            std::env::consts::ARCH.to_string(),
-        )
+        self.platform.clone()
     }
 
     fn get(&self, url: &str) -> std::result::Result<String, NetError> {

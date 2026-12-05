@@ -1390,7 +1390,7 @@ mod real {
                 api: base.clone(),
                 download: base,
             };
-            let r = run(&o, &SystemHost::new(), Mode::Update);
+            let r = run(&o, &apple_silicon_host(), Mode::Update);
             match &r {
                 Ok(Outcome::TryLater(why)) => assert!(
                     why.contains(&code.to_string()) && why.contains("API rate limit exceeded"),
@@ -1413,9 +1413,52 @@ mod real {
             download: base,
         };
         assert!(matches!(
-            run(&o, &SystemHost::new(), Mode::Update),
+            run(&o, &apple_silicon_host(), Mode::Update),
             Err(Failure::Failed(_))
         ));
+    }
+
+    /// A real host that says it is an Apple silicon Mac, wherever the test
+    /// runs: the platform check comes before the network, so a test of what
+    /// the network does would otherwise see it refused on a Linux runner.
+    fn apple_silicon_host() -> SystemHost {
+        SystemHost::new().with_platform("macos", "aarch64")
+    }
+
+    #[test]
+    fn a_real_host_that_is_not_an_apple_silicon_mac_is_refused_before_the_network() {
+        // The address answers nothing: if the network were touched this would
+        // be a failure to connect, not a refusal.
+        for (os, arch) in [
+            ("macos", "x86_64"),
+            ("linux", "aarch64"),
+            ("linux", "x86_64"),
+        ] {
+            let (mut o, _t) = opts("real-platform");
+            o.source = Source {
+                api: "http://127.0.0.1:1".into(),
+                download: "http://127.0.0.1:1".into(),
+            };
+            let host = SystemHost::new().with_platform(os, arch);
+            for mode in [Mode::Update, Mode::Check] {
+                let r = run(&o, &host, mode);
+                match r {
+                    Err(Failure::Refused(why)) => assert!(
+                        why.contains("Apple silicon") && why.contains(&format!("{os}/{arch}")),
+                        "{why}"
+                    ),
+                    other => panic!("{os}/{arch} {mode:?}: {other:?}"),
+                }
+            }
+        }
+        // The default is the machine the test runs on.
+        assert_eq!(
+            SystemHost::new().platform(),
+            (
+                std::env::consts::OS.to_string(),
+                std::env::consts::ARCH.to_string()
+            )
+        );
     }
 
     #[test]
