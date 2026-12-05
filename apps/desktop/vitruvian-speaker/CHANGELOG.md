@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.49.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.5...vitruvian-speaker-v1.49.0) (2026-12-05)
+
+
+### Features
+
+* **vitruvian-speaker:** keep the last 20 spoken AI-voice clips and let you flag one that sounded wrong ([#5901](https://github.com/VitruvianSoftware/vitruvian-core/issues/5901)) ([97aceed](https://github.com/VitruvianSoftware/vitruvian-core/commit/97aceedfdb994488ed1860163a47d2e6ff7f5f61))
+
 ## [1.48.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.4...vitruvian-speaker-v1.48.5) (2026-12-05)
 
 
