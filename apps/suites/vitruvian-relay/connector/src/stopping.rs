@@ -48,6 +48,13 @@ pub const RUNTIME_SHUTDOWN_SECS: u64 = 2;
 /// ([`crate::bridge::Bridge::stop`] blocks for up to about this long).
 pub const BRIDGE_STOP_SECS: u64 = 6;
 
+// The steps of a stop fit the budget, and the budget fits launchd's limit with
+// room to spare. Checked when this is compiled: change one number without the
+// others and vrelay does not build.
+const _: () =
+    assert!(DRAIN_SECS + FLUSH_SECS + RUNTIME_SHUTDOWN_SECS + BRIDGE_STOP_SECS <= STOP_SECS);
+const _: () = assert!(STOP_SECS + 5 <= EXIT_TIMEOUT_SECS);
+
 /// The steps of a stop, in the order they run, added up.
 pub fn steps_total() -> Duration {
     Duration::from_secs(DRAIN_SECS + FLUSH_SECS + RUNTIME_SHUTDOWN_SECS + BRIDGE_STOP_SECS)
@@ -82,19 +89,6 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Instant;
-
-    #[test]
-    fn the_steps_of_a_stop_fit_the_budget_and_the_budget_fits_launchd() {
-        assert!(
-            steps_total() <= Duration::from_secs(STOP_SECS),
-            "{:?} of steps against a budget of {STOP_SECS} s",
-            steps_total()
-        );
-        assert!(
-            STOP_SECS + 5 <= EXIT_TIMEOUT_SECS,
-            "a budget of {STOP_SECS} s leaves no room before launchd's {EXIT_TIMEOUT_SECS} s"
-        );
-    }
 
     #[test]
     fn begin_stop_tells_the_link_to_stop_and_starts_the_budget() {
