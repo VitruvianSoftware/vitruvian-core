@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.60](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.59...vitruvian-remote-v0.1.60) (2026-12-05)
+
+
+### Features
+
+* **vitruvian-remote:** let the phone answer every Claude question as an A2UI screen ([#5880](https://github.com/VitruvianSoftware/vitruvian-core/issues/5880)) ([5a5d136](https://github.com/VitruvianSoftware/vitruvian-core/commit/5a5d136cbb0a6843ed7bdf76e9fa62f57d667d8b))
+
 ## [0.1.59](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.58...vitruvian-remote-v0.1.59) (2026-12-05)
 
 
