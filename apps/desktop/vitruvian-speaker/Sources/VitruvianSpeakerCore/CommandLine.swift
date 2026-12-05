@@ -636,13 +636,6 @@ public enum VitruvianSpeakerCommandLine {
         exit(output.exitCode)
     }
 
-    /// Runs `body` off the main actor while the main thread services the
-    /// main queue, then exits. A program's `@main` `main()`, or its
-    /// top-level code, is MainActor-isolated, so a plain `Task {}` there
-    /// would inherit that and deadlock against a blocking wait; the settings
-    /// are MainActor-bound too, so the main thread must keep running its
-    /// run loop (`MainThreadLoop`) rather than block on a semaphore, or
-    /// leave the main queue to a worker thread as `dispatchMain()` does.
     /// Total wall-clock allowance for a headless CLI invocation, extending by
     /// the process's speech-lock queue wait (up to `SpeechLock.maxQueueWaitSeconds`)
     /// when `extendsForSpeechQueue` is true.
@@ -654,6 +647,13 @@ public enum VitruvianSpeakerCommandLine {
         timeout + (extendsForSpeechQueue ? SpeechLock.queueWaitSeconds(now: now) : 0)
     }
 
+    /// Runs `body` off the main actor while the main thread services the
+    /// main queue, then exits. A program's `@main` `main()`, or its
+    /// top-level code, is MainActor-isolated, so a plain `Task {}` there
+    /// would inherit that and deadlock against a blocking wait; the settings
+    /// are MainActor-bound too, so the main thread must keep running its
+    /// run loop (`MainThreadLoop`) rather than block on a semaphore, or
+    /// leave the main queue to a worker thread as `dispatchMain()` does.
     static func runHeadless(
         timeout: TimeInterval,
         extendsForSpeechQueue: Bool = false,

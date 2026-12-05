@@ -356,7 +356,11 @@ public struct Announcer: Sendable {
         await SpokenClipContext.$keep.withValue(config.effectiveKeepSpokenClips) {
         await SpokenClipContext.$clip.withValue(clip) {
         let locked: SpeechLock.Outcome<(outcome: AnnounceOutcome, spoken: String?)> =
-            await SpeechLock.withLockReportingCooldown(at: speechLockURL, maxWait: speechLockMaxWait) {
+            await SpeechLock.withLockReportingCooldown(
+                at: speechLockURL, maxWait: speechLockMaxWait,
+                // This announcer logs these outcomes itself, with the source.
+                log: { _ in }
+            ) {
             let geminiKeyTrimmed = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hasGeminiKey = !geminiKeyTrimmed.isEmpty
             let localGeminiReady = config.effectiveLocalEngine == .gemini && hasGeminiKey
