@@ -48,6 +48,9 @@ public enum SpeakableNames {
 
     /// One word, without its brackets and punctuation.
     static func say(_ word: String) -> String {
+        // No name is this long; a long run of symbols is left alone, and no
+        // pattern below is ever tried on it.
+        guard word.count <= 200 else { return word }
         if matches(word, email) { return word }
         // "@vitruviansoftware/opencode-vitruvian-orchestrator" is the package
         // "opencode-…". Only a package-shaped name: "@platform/infra" may be a
@@ -64,21 +67,27 @@ public enum SpeakableNames {
         // "gemma4:e4b-it-q4_K_M" and "postgres:16": a model or image tag.
         // The name is lowercase and has a digit, or the tag is a number, so
         // "Ports:8080", "Note:see" and times are left alone.
-        if let parts = captures(word, "^([a-z][a-z0-9.-]*\\d[a-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$")
-            ?? captures(word, "^([a-z][a-z0-9.-]*):(\\d+)$") {
+        if let parts = captures(word, "^([a-z][a-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
+           parts[0].contains(where: \.isNumber) || parts[1].allSatisfy(\.isNumber) {
             return parts[0] + " " + split(parts[1])
         }
         // A file path is said by its last part. It must surely be a path:
-        // it starts at the root, home or a dot folder, or ends in a file name
-        // with a lowercase extension ("docs/setup.md", "lib/a.test.ts"). One
-        // slash between words ("yes/no", "Node.js/TypeScript", "20%/year",
-        // "owner/repo") is writing and stays.
+        // it starts at the root, home or a dot folder; or every folder is a
+        // lowercase name (the first may be a web address when there are two
+        // or more slashes) and it ends in a file name with a lowercase
+        // extension ("docs/setup.md", "lib/a.test.ts"). Slashes in writing
+        // ("yes/no", "TypeScript/Node.js", "a.m./p.m.", "claude.ai/openai.com",
+        // "20%/year", "owner/repo") stay.
         if word.contains("/"), matches(word, "^[A-Za-z0-9._~@+:/-]+$") {
-            let parts = word.split(separator: "/").map(String.init)
+            let parts = word.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
             let rooted = matches(word, "^(?:/|~/|\\./|\\.\\./|\\.[A-Za-z])")
-            if let last = parts.last, !word.hasSuffix("/"),
-               rooted || matches(last, fileName),
-               last.contains(where: \.isLetter) {
+            let folders = parts.dropLast()
+            let plainFolders = folders.enumerated().allSatisfy { index, folder in
+                matches(folder, "^\\.?[a-z0-9_-]+$")
+                    || (index == 0 && folders.count >= 2 && matches(folder, "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$"))
+            }
+            if let last = parts.last, !last.isEmpty, last.contains(where: \.isLetter),
+               rooted || (plainFolders && matches(last, fileName)) {
                 let named = String(last.drop(while: { $0 == "." }))
                 if !named.isEmpty { return say(named) }
             }
@@ -89,11 +98,16 @@ public enum SpeakableNames {
 
     /// "vitruvian-slack-mcp" and "web_search" as separate words, and a
     /// lowercase "mcp" spelled out. Only lowercase code-shaped names: an
-    /// underscore, or three or more dashed parts. "well-known", "Mon-Fri-Sat",
+    /// underscore (\"web_search\", \"q4_K_M\"), or three or more dashed
+    /// parts. "well-known", "Mon-Fri-Sat",
     /// "Q1-Q2-Q3", "COVID-19" and dates stay as written.
     static func words(_ word: String) -> String {
-        if matches(word, "^(?=.*[a-z])[a-z0-9]+(?:_[a-z0-9]+)+$") || matches(word, "^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+){2,}$") {
+        if matches(word, "^(?=.*[a-z])[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$") || matches(word, "^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+){2,}$") {
             return word.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { acronym(String($0)) }.joined(separator: " ")
+        }
+        // Two dashed parts stay joined, but "mcp-server" still says "MCP".
+        if matches(word, "^[a-z0-9]+-[a-z0-9]+$") {
+            return word.split(separator: "-").map { acronym(String($0)) }.joined(separator: "-")
         }
         return acronym(word)
     }

@@ -56,6 +56,7 @@ import Testing
                 == "models: gemma4 e4b it q4 K M and gemma4 26b")
         #expect(said("image postgres:16 and nginx:latest") == "image postgres 16 and nginx:latest")
         #expect(said("the web_search tool") == "the web search tool")
+        #expect(said("the web_search tool and q4_K_M.") == "the web search tool and q4 K M.")
     }
 
     @Test func anAmpersandIsSaidAsAnd() {
@@ -69,6 +70,7 @@ import Testing
     @Test func lowercaseAcronymsAreSpelled() {
         #expect(said("the mcp server and cli") == "the MCP server and CLI")
         #expect(said("mcpserver stays") == "mcpserver stays")
+        #expect(said("the mcp-server and agents-sdk") == "the MCP-server and agents-SDK")
     }
 
     @Test func ordinaryWritingIsLeftAlone() {
@@ -107,6 +109,10 @@ import Testing
             "Protocol tls-v1.3",
             "mail first_last@example.com",
             "Time 9:00-17:00 and Ports:8080.",
+            // Found in the fourth review.
+            "Available in the U.S./U.K. at 9 a.m./p.m.",
+            "TypeScript/Node.js is our stack.",
+            "Compare claude.ai/openai.com today.",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
@@ -130,8 +136,10 @@ import Testing
     @Test func aVeryLongTokenIsRewrittenQuickly() {
         // Found in review: patterns that tried every start inside a long
         // token took seconds on 20,000 characters.
-        for unit in ["a.", "a-", "1.", "a:", "a_", "a/"] {
-            let text = String(repeating: unit, count: 10_000)
+        let long = ["a.", "a-", "1.", "a:", "a_", "a/"].map { String(repeating: $0, count: 10_000) }
+            + ["v" + String(repeating: "1.", count: 10_000) + "x", "a" + String(repeating: "1", count: 19_997) + ":!"]
+        for text in long {
+            let unit = String(text.prefix(3))
             let began = Date()
             _ = said(text)
             #expect(Date().timeIntervalSince(began) < 0.5, "slow on \(unit)")
