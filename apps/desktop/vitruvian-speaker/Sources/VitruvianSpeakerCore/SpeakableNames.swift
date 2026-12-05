@@ -59,35 +59,42 @@ public enum SpeakableNames {
             return say(name)
         }
         // "name@1.27.0": a version.
-        if let parts = captures(word, "^([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)*)$") {
+        // A user at an IP address ("root@10.0.0.1") is not a version.
+        if let parts = captures(word, "^([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)*)$"),
+           !matches(parts[1], "^\\d+\\.\\d+\\.\\d+\\.\\d+$") {
             return words(parts[0]) + " version " + parts[1]
         }
         // "v1.48.5" on its own: a version.
         if let number = captures(word, "^v(\\d+(?:\\.\\d+)+)$")?.first { return "version " + number }
         // "gemma4:e4b-it-q4_K_M" and "postgres:16": a model or image tag.
-        // The name is lowercase and has a digit, or the tag is a number, so
-        // "Ports:8080", "Note:see" and times are left alone.
-        if let parts = captures(word, "^([a-z][a-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
-           parts[0].contains(where: \.isNumber) || parts[1].allSatisfy(\.isNumber) {
+        // The name is lowercase and has a digit, or the tag is a number
+        // ("Ports:8080" is "Ports 8080"); "Note:see" and times are left alone.
+        if let parts = captures(word, "^([A-Za-z][A-Za-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
+           (parts[0] == parts[0].lowercased() && parts[0].contains(where: \.isNumber)) || parts[1].allSatisfy(\.isNumber) {
             return parts[0] + " " + split(parts[1])
         }
         // A file path is said by its last part. It must surely be a path:
-        // it starts at the root, home or a dot folder; or every folder is a
-        // lowercase name (the first may be a web address when there are two
-        // or more slashes) and it ends in a file name with a lowercase
-        // extension ("docs/setup.md", "lib/a.test.ts"). Slashes in writing
-        // ("yes/no", "TypeScript/Node.js", "a.m./p.m.", "claude.ai/openai.com",
-        // "20%/year", "owner/repo") stay.
+        // two or more folders deep from the root ("/usr/bin/true", not the
+        // command "/plan"), from home or "./", or from a dot folder
+        // (".claude/kube-setup.sh"); or, with no root, two or more slashes,
+        // lowercase folders (the first may be a web address) and a file name
+        // at the end. One slash with no root is writing ("yes/no",
+        // "deno/node.js", "docs/setup.md" reads fine as it is), and so are
+        // pairs of extensions (".jpg/.png").
         if word.contains("/"), matches(word, "^[A-Za-z0-9._~@+:/-]+$") {
             let parts = word.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            let rooted = matches(word, "^(?:/|~/|\\./|\\.\\./|\\.[A-Za-z])")
+            let segments = parts.filter { !$0.isEmpty }
+            let last = parts.last ?? ""
+            let fromRoot = word.hasPrefix("/") && segments.count >= 2
+            let fromHome = matches(word, "^(?:~/|\\./|\\.\\./)")
+            let fromDotFolder = matches(word, "^\\.[A-Za-z][A-Za-z0-9_-]*/") && !last.hasPrefix(".")
             let folders = parts.dropLast()
-            let plainFolders = folders.enumerated().allSatisfy { index, folder in
+            let plainFolders = folders.count >= 2 && folders.enumerated().allSatisfy { index, folder in
                 matches(folder, "^\\.?[a-z0-9_-]+$")
-                    || (index == 0 && folders.count >= 2 && matches(folder, "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$"))
+                    || (index == 0 && matches(folder, "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$"))
             }
-            if let last = parts.last, !last.isEmpty, last.contains(where: \.isLetter),
-               rooted || (plainFolders && matches(last, fileName)) {
+            if !last.isEmpty, last.contains(where: \.isLetter),
+               fromRoot || fromHome || fromDotFolder || (plainFolders && matches(last, fileName)) {
                 let named = String(last.drop(while: { $0 == "." }))
                 if !named.isEmpty { return say(named) }
             }

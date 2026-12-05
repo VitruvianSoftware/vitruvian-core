@@ -47,14 +47,14 @@ import Testing
         #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
         #expect(said("change .claude/kube-setup.sh") == "change kube-setup.sh")
         #expect(said("ran /usr/bin/true") == "ran true")
-        #expect(said("see docs/setup.md and lib/a.ts.") == "see setup.md and a.ts.")
-        #expect(said("Edit lib/a.test.ts") == "Edit a.test.ts")
+        #expect(said("Edit src/lib/a.test.ts") == "Edit a.test.ts")
     }
 
     @Test func aModelTagIsSaidInWords() {
         #expect(said("models: gemma4:e4b-it-q4_K_M and gemma4:26b")
                 == "models: gemma4 e4b it q4 K M and gemma4 26b")
         #expect(said("image postgres:16 and nginx:latest") == "image postgres 16 and nginx:latest")
+        #expect(said("Ports:8080 and ports:8080.") == "Ports 8080 and ports 8080.")
         #expect(said("the web_search tool") == "the web search tool")
         #expect(said("the web_search tool and q4_K_M.") == "the web search tool and q4 K M.")
     }
@@ -108,11 +108,20 @@ import Testing
             "Save 20%/year on Pro.",
             "Protocol tls-v1.3",
             "mail first_last@example.com",
-            "Time 9:00-17:00 and Ports:8080.",
+            "Time 9:00-17:00.",
             // Found in the fourth review.
             "Available in the U.S./U.K. at 9 a.m./p.m.",
             "TypeScript/Node.js is our stack.",
             "Compare claude.ai/openai.com today.",
+            // Found in the fifth review.
+            "Stack is deno/node.js and react/vue.js.",
+            "Compare chatgpt/claude.ai and vercel/fly.io.",
+            "Price is 10/fl.oz. or 50/sq.ft. today.",
+            "Supports .jpg/.png and .ts/.tsx files.",
+            "Edit .yml/.yaml or .cjs/.mjs configs.",
+            "SSH to james@192.168.1.50 or root@10.0.0.1.",
+            "Use /plan or /swarm to start.",
+            "see docs/setup.md and lib/a.ts.",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
