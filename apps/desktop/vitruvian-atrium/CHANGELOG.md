@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.105.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.3...vitruvian-atrium-v3.105.4) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** remove numericText content transitions that leak CGFontCache ([#5907](https://github.com/VitruvianSoftware/vitruvian-core/issues/5907)) ([01f8b0a](https://github.com/VitruvianSoftware/vitruvian-core/commit/01f8b0a419672f8aed8cb7ccbaca4081866c8edc))
+
 ## [3.105.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.2...vitruvian-atrium-v3.105.3) (2026-12-04)
 
 
