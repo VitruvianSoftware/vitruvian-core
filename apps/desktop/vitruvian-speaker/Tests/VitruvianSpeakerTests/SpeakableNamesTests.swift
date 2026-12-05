@@ -45,9 +45,7 @@ import Testing
         #expect(said("your marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).")
                 == "your marketplace (marketplace.json).")
         #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
-        #expect(said("change .claude/kube-setup.sh") == "change kube-setup.sh")
-        #expect(said("ran /usr/bin/true") == "ran true")
-        #expect(said("Edit src/lib/a.test.ts") == "Edit a.test.ts")
+        #expect(said("Edit src/my-lib/a.test.ts") == "Edit a.test.ts")
     }
 
     @Test func aModelTagIsSaidInWords() {
@@ -61,6 +59,22 @@ import Testing
 
     @Test func anAmpersandIsSaidAsAnd() {
         #expect(said("Already live & set up") == "Already live and set up")
+    }
+
+    @Test func aScopedPackageWithAVersionIsSaidByItsName() {
+        #expect(said("pin @types/node@22.1.0 now") == "pin node version 22.1.0 now")
+    }
+
+    @Test func rewritingTwiceChangesNothingMore() {
+        // The Stop hook cleans text twice; a second pass must not change it.
+        for text in [
+            "models: gemma4:e4b-it-q4_K_M and gemma4:api-v2",
+            "vitruvian-slack-mcp@1.27.0 and @vitruviansoftware/opencode-vitruvian-orchestrator",
+            "the mcp-server, web_search and q4_K_M",
+            "edit apps/desktop/vitruvian-speaker/README.md",
+        ] {
+            #expect(said(said(text)) == said(text), "second pass changed: \(text)")
+        }
     }
 
     @Test func aSpacedSlashIsAPauseNotDivide() {
@@ -122,6 +136,17 @@ import Testing
             "SSH to james@192.168.1.50 or root@10.0.0.1.",
             "Use /plan or /swarm to start.",
             "see docs/setup.md and lib/a.ts.",
+            // Found in the sixth review, and the shapes this round stopped rewriting.
+            "Stack is bun/deno/node.js today.",
+            "Units in/ft/sq.ft. and am/noon/p.m.",
+            "Check GET /v1/speaker and /api/health.",
+            "Offset UTC-08:00 and GMT-05:00.",
+            "Ticket p1:urgent and s3:GetObject.",
+            "lunch@12 or coffee@3?",
+            "Deployed v2:tada:",
+            "change .claude/kube-setup.sh",
+            "ran /usr/bin/true",
+            "Edit src/lib/a.test.ts",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
@@ -157,6 +182,6 @@ import Testing
 
     @Test func inlineCodeIsSaidInWordsToo() {
         #expect(GoogleHomeClient.cleanForSpeech("Run `bazel run //tools/git:push` first.", length: .full)
-                == "Run bazel run git:push first.")
+                == "Run bazel run //tools/git:push first.")
     }
 }

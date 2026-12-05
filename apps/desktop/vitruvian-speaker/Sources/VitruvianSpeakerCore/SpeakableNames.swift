@@ -55,49 +55,47 @@ public enum SpeakableNames {
         // "@vitruviansoftware/opencode-vitruvian-orchestrator" is the package
         // "opencode-…". Only a package-shaped name: "@platform/infra" may be a
         // team handle and "@types/node" is left as written.
-        if let name = captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9]+(?:[-.][a-z0-9]+)+(?:@v?\\d+(?:\\.\\d+)*)?)$")?.first {
+        if let name = captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9]+(?:[-.][a-z0-9]+)+(?:@v?\\d+(?:\\.\\d+)+)?)$")?.first
+            ?? captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9][a-z0-9._-]*@v?\\d+(?:\\.\\d+)+)$")?.first {
             return say(name)
         }
         // "name@1.27.0": a version.
-        // A user at an IP address ("root@10.0.0.1") is not a version.
-        if let parts = captures(word, "^([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)*)$"),
+        // "lunch@12" is a time and "root@10.0.0.1" an IP address, not versions:
+        // a version has a dot and at most three parts.
+        if let parts = captures(word, "^([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)+)$"),
            !matches(parts[1], "^\\d+\\.\\d+\\.\\d+\\.\\d+$") {
             return words(parts[0]) + " version " + parts[1]
         }
         // "v1.48.5" on its own: a version.
         if let number = captures(word, "^v(\\d+(?:\\.\\d+)+)$")?.first { return "version " + number }
         // "gemma4:e4b-it-q4_K_M" and "postgres:16": a model or image tag.
-        // The name is lowercase and has a digit, or the tag is a number
-        // ("Ports:8080" is "Ports 8080"); "Note:see" and times are left alone.
+        // A lowercase name with a digit and a tag with a digit ("gemma4:26b"),
+        // or a name without digits and a number ("postgres:16", "Ports:8080").
+        // "Note:see", "p1:urgent", "s3:GetObject", ":tada:" and times
+        // ("UTC-08:00") are left alone.
         if let parts = captures(word, "^([A-Za-z][A-Za-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
-           (parts[0] == parts[0].lowercased() && parts[0].contains(where: \.isNumber)) || parts[1].allSatisfy(\.isNumber) {
+           (parts[0] == parts[0].lowercased() && parts[0].contains(where: \.isNumber) && parts[1].contains(where: \.isNumber))
+            || (parts[1].allSatisfy(\.isNumber) && !parts[0].contains(where: \.isNumber)) {
             return parts[0] + " " + split(parts[1])
         }
-        // A file path is said by its last part. It must surely be a path:
-        // two or more folders deep from the root ("/usr/bin/true", not the
-        // command "/plan"), from home or "./", or from a dot folder
-        // (".claude/kube-setup.sh"); or, with no root, two or more slashes,
-        // lowercase folders (the first may be a web address) and a file name
-        // at the end. One slash with no root is writing ("yes/no",
-        // "deno/node.js", "docs/setup.md" reads fine as it is), and so are
-        // pairs of extensions (".jpg/.png").
+        // A file path is said by its last part, only when it is unmistakably
+        // one: two or more slashes, lowercase folders (the first may be a web
+        // address), one of them dashed, underscored or a dot folder, and a
+        // file name with a lowercase extension at the end
+        // ("…/.claude-plugin/marketplace.json", "apps/desktop/vitruvian-speaker/README.md").
+        // Everything else with a slash is left as written: "/plan", routes
+        // ("/v1/speaker"), lists ("bun/deno/node.js", "in/ft/sq.ft."), pairs
+        // (".jpg/.png") and short paths ("docs/setup.md") read well enough.
         if word.contains("/"), matches(word, "^[A-Za-z0-9._~@+:/-]+$") {
             let parts = word.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            let segments = parts.filter { !$0.isEmpty }
+            let folders = Array(parts.dropLast())
             let last = parts.last ?? ""
-            let fromRoot = word.hasPrefix("/") && segments.count >= 2
-            let fromHome = matches(word, "^(?:~/|\\./|\\.\\./)")
-            let fromDotFolder = matches(word, "^\\.[A-Za-z][A-Za-z0-9_-]*/") && !last.hasPrefix(".")
-            let folders = parts.dropLast()
-            let plainFolders = folders.count >= 2 && folders.enumerated().allSatisfy { index, folder in
+            let plain = folders.count >= 2 && folders.enumerated().allSatisfy { index, folder in
                 matches(folder, "^\\.?[a-z0-9_-]+$")
                     || (index == 0 && matches(folder, "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$"))
             }
-            if !last.isEmpty, last.contains(where: \.isLetter),
-               fromRoot || fromHome || fromDotFolder || (plainFolders && matches(last, fileName)) {
-                let named = String(last.drop(while: { $0 == "." }))
-                if !named.isEmpty { return say(named) }
-            }
+            let marked = folders.contains { $0.hasPrefix(".") || $0.contains("-") || $0.contains("_") }
+            if plain, marked, matches(last, fileName) { return say(last) }
             return word
         }
         return words(word)
@@ -121,7 +119,7 @@ public enum SpeakableNames {
 
     /// A model tag's parts as words: "e4b-it-q4_K_M" is "e4b it q4 K M".
     private static func split(_ tag: String) -> String {
-        tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init).joined(separator: " ")
+        tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { acronym(String($0)) }.joined(separator: " ")
     }
 
     /// Lowercase acronyms are read as words ("mcp" as "MixP"); capitals are
