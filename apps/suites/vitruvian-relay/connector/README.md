@@ -137,7 +137,7 @@ send their results for up to 10 seconds (then sends what is left, 2 more at most
 share a lock; a second one waits up to two minutes, then says so and changes
 nothing). The installer waits for the running agent to stop as long as launchd
 allows it (the `ExitTimeOut` in its plist, set to 30 s, plus 5 s), and loads the
-update agent last, after the plugins.
+update agent last, after the plugins. The environment variable `VRELAY_STOP_BUDGET_MS` can only shorten the 22 second stop budget, never lengthen it (it exists for the stop test; a short value drops unsent results and kills desktop-commander at that deadline).
 
 Each attempt is one line in `update.log`. If GitHub is rate limiting this Mac
 (HTTP 403 or 429; an unauthenticated caller gets 60 requests an hour per
