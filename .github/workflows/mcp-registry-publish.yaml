@@ -91,10 +91,13 @@ jobs:
           done
           slack_version="$(tr -d '[:space:]' < apps/mcp/vitruvian-slack-mcp/version.txt)"
           manifest_version="$(jq -r '.version' apps/mcp/vitruvian-slack-mcp/server.json)"
-          pkg_version="$(jq -r '.packages[0].version' apps/mcp/vitruvian-slack-mcp/server.json)"
           pkg_id="$(jq -r '.packages[0].identifier' apps/mcp/vitruvian-slack-mcp/server.json)"
-          if [ "$manifest_version" != "$slack_version" ] || [ "$pkg_version" != "$slack_version" ] || ! [[ "$pkg_id" =~ ^ghcr\.io/vitruviansoftware/vitruvian-slack-mcp(:[0-9]+\.[0-9]+\.[0-9]+)?$ ]]; then
-            echo "::error::vitruvian-slack-mcp/server.json (${manifest_version}, ${pkg_version}, ${pkg_id}) is out of sync with version.txt (${slack_version})"
+          if [ "$manifest_version" != "$slack_version" ] || ! [[ "$pkg_id" =~ ^ghcr\.io/vitruviansoftware/vitruvian-slack-mcp(:[0-9]+\.[0-9]+\.[0-9]+)?$ ]]; then
+            echo "::error::vitruvian-slack-mcp/server.json (${manifest_version}, ${pkg_id}) is out of sync with version.txt (${slack_version})"
+            exit 1
+          fi
+          if jq -e '.packages[0] | has("version")' apps/mcp/vitruvian-slack-mcp/server.json >/dev/null; then
+            echo "::error::vitruvian-slack-mcp/server.json OCI package must not set packages[0].version (Official MCP Registry rejects it)"
             exit 1
           fi
 
@@ -132,8 +135,9 @@ jobs:
           pkg_id="ghcr.io/vitruviansoftware/vitruvian-slack-mcp:${version}"
           manifest="apps/mcp/vitruvian-slack-mcp/server.json"
 
+          # OCI packages must encode the version solely in identifier (:tag); setting packages[0].version fails publish with HTTP 400.
           jq --arg v "$version" --arg id "$pkg_id" \
-            '.version = $v | .packages[0].version = $v | .packages[0].identifier = $id' \
+            '.version = $v | del(.packages[0].version) | .packages[0].identifier = $id' \
             "$manifest" > "$RUNNER_TEMP/server.json"
           mv "$RUNNER_TEMP/server.json" "$manifest"
 
