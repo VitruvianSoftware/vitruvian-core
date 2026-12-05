@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.59](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.58...vitruvian-remote-v0.1.59) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** make answering Claude permission prompts from the phone work again ([#5874](https://github.com/VitruvianSoftware/vitruvian-core/issues/5874)) ([cb17f51](https://github.com/VitruvianSoftware/vitruvian-core/commit/cb17f5177f8c7a0982f1f96e9a876bdca2a901d7))
+
 ## [0.1.58](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.57...vitruvian-remote-v0.1.58) (2026-12-04)
 
 
