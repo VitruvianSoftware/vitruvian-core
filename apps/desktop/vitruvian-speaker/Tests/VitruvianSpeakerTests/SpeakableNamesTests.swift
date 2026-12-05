@@ -58,6 +58,7 @@ import Testing
         #expect(said("image postgres:16 and nginx:latest") == "image postgres 16 and nginx:latest")
         #expect(said("Ports:8080 and ports:8080.") == "Ports 8080 and ports 8080.")
         #expect(said("Listening on api:8080 and mcp:3000.") == "Listening on API 8080 and MCP 3000.")
+        #expect(said("Models: gemma4:26b: fast, postgres:16: ready.") == "Models: gemma4 26b: fast, postgres 16: ready.")
         #expect(said("Model llama-3-8b:q4_0 and gemma4:v1.2.") == "Model llama 3 8b q4 0 and gemma4 version 1.2.")
         #expect(said("the web_search tool") == "the web search tool")
         #expect(said("the web_search tool and q4_K_M.") == "the web search tool and q4 K M.")
@@ -94,6 +95,7 @@ import Testing
             "Already live &\nset up.",
             "GHCR /\nGitHub Releases.",
             "See https://example.com / GitHub now.",
+            "Updated __init_subclass__, my_helper, and __class_getitem__.",
             "Released version\nv1.48.5 today.",
             "vitruvian-slack-mcp@\n1.27.0 and gemma4:api-v2",
         ] {
@@ -112,6 +114,7 @@ import Testing
         #expect(said("the mcp server and cli") == "the MCP server and CLI")
         #expect(said("mcpserver stays") == "mcpserver stays")
         #expect(said("the mcp-server and agents-sdk") == "the MCP-server and agents-SDK")
+        #expect(said("Use built-in-mcp and add-to-cli.") == "Use built-in-MCP and add-to-CLI.")
     }
 
     @Test func ordinaryWritingIsLeftAlone() {
@@ -182,7 +185,14 @@ import Testing
             "Edit src/my-lib/a.test.ts",
             // Found in the eighth review.
             "Hours noon-2:30PM and midnight-6:00AM.",
-            "Deployed ok:100: and :tada: now.",
+            "Deployed :tada: and :100: now.",
+            // Found in the ninth review.
+            "Join stand-up@9.30 or check-in@12.30.",
+            "Meet for kick-off@10.30 or sync-up@2.30 or t-shirt@19.99.",
+            "Supports .jpg/.png/.webp files and .ts/.tsx/.js modules and .yml/.yaml/.json configs.",
+            "Hours noon-2:30p.m. and midnight-6:00a.m. and mon-9:00a.m.",
+            "Hours mon-9:00-5pm and noon-2:30-4pm.",
+            "Email version v1.2@example.com and compare version v1.2/v1.3.",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
@@ -207,7 +217,8 @@ import Testing
         // Found in review: patterns that tried every start inside a long
         // token took seconds on 20,000 characters.
         let long = ["a.", "a-", "1.", "a:", "a_", "a/"].map { String(repeating: $0, count: 10_000) }
-            + ["v" + String(repeating: "1.", count: 10_000) + "x", "a" + String(repeating: "1", count: 19_997) + ":!"]
+            + ["v" + String(repeating: "1.", count: 10_000) + "x", "a" + String(repeating: "1", count: 19_997) + ":!",
+               "a" + String(repeating: ".", count: 19_999)]
         for text in long {
             let unit = String(text.prefix(3))
             let began = Date()

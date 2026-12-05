@@ -48,15 +48,20 @@ public enum SpeakableNames {
     private static func once(_ text: String) -> String {
         var s = text
         // "version v1.48.5" must not say "version version".
-        s = s.replacingOccurrences(of: "(?i)\\b(version)(\\s+\\(?)v(\\d+(?:\\.\\d+)+)\\b", with: "$1$2$3", options: .regularExpression)
+        // Not inside an address or a list ("v1.2@example.com", "v1.2/v1.3").
+        s = s.replacingOccurrences(of: "(?i)\\b(version)(\\s+\\(?)v(\\d+(?:\\.\\d+)+)(?![\\w@/]|\\.\\w)", with: "$1$2$3", options: .regularExpression)
         // "live & set up": the voice drops a bare ampersand.
         s = s.replacingOccurrences(of: " & ", with: " and ")
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
         s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
         return map(s, "\\S+") { word in
-            // An emoji code (":tada:", "ok:100:") is left as written.
-            if matches(word, ":[A-Za-z0-9_+-]+:") { return word }
+            // No name is this long; a long run of symbols is left alone
+            // before any work is done on it.
+            guard word.utf8.count <= 400 else { return word }
+            // An emoji code (":tada:") is left as written. A colon after a tag
+            // ends a phrase ("gemma4:26b: fast"), so the code must start the word.
+            if matches(word, "^[(\\[{\"']*:[A-Za-z0-9_+-]+:") { return word }
             let (lead, core, trail) = peel(word)
             guard !core.isEmpty else { return word }
             return lead + say(core) + trail
@@ -83,12 +88,10 @@ public enum SpeakableNames {
         // "name@1.27.0": a version.
         // "lunch@12" is a time and "root@10.0.0.1" an IP address, not versions:
         // a version has a dot and at most three parts.
-        // A package name starts with a letter ("3@1.50" is a price), and a
-        // two-part number after a plain name may be a price or a time
-        // ("lunch@12.30"), so it needs a dashed name or three parts.
-        if let parts = captures(word, "^([a-z][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)+)$"),
-           !matches(parts[1], "^\\d+\\.\\d+\\.\\d+\\.\\d+$"),
-           parts[0].contains("-") || matches(parts[1], "^\\d+\\.\\d+\\.\\d+$") {
+        // A package name starts with a letter ("3@1.50" is a price), and the
+        // version has exactly three parts: two may be a price or a time
+        // ("lunch@12.30", "stand-up@9.30"), four an IP address.
+        if let parts = captures(word, "^([a-z][a-z0-9._-]*)@v?(\\d+\\.\\d+\\.\\d+)$") {
             return words(parts[0]) + " version " + parts[1]
         }
         // "v1.48.5" on its own: a version.
@@ -97,8 +100,8 @@ public enum SpeakableNames {
         // A lowercase name with a digit and a tag with a digit ("gemma4:26b"),
         // or a name without digits and a number ("postgres:16", "Ports:8080").
         // "Note:see", "p1:urgent", "s3:GetObject", ":tada:" and times
-        // ("UTC-08:00", "noon-2:30pm") are left alone.
-        if !matches(word, "\\d:\\d{2}(?:[AaPp][Mm])?$"),
+        // ("UTC-08:00", "noon-2:30pm", "2:30p.m.", "9:00-5pm") are left alone.
+        if !matches(word, "\\d:\\d{2}(?:[AaPp]\\.?[Mm]\\.?)?(?![0-9A-Za-z])"),
            let parts = captures(word, "^([A-Za-z][A-Za-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
            (parts[0] == parts[0].lowercased() && parts[0].contains(where: \.isNumber) && parts[1].contains(where: \.isNumber))
             || (parts[1].allSatisfy(\.isNumber) && !parts[0].contains(where: \.isNumber)) {
@@ -120,9 +123,11 @@ public enum SpeakableNames {
                 matches(folder, "^\\.?[a-z0-9_-]+$")
                     || (index == 0 && matches(folder, "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$"))
             }
-            // A dot folder, or three or more folders with a dashed one: two
-            // dashed words and a name ("react-router/remix/next.js") is a list.
-            let marked = folders.contains { $0.hasPrefix(".") }
+            // A dot folder beside a plain one (a list of extensions,
+            // ".jpg/.png/.webp", has only dot parts), or three or more folders
+            // with a dashed one: two dashed words and a name
+            // ("react-router/remix/next.js") is a list.
+            let marked = (folders.contains { $0.hasPrefix(".") } && folders.contains { !$0.hasPrefix(".") })
                 || (folders.count >= 3 && folders.contains { $0.contains("-") || $0.contains("_") })
             if plain, marked, matches(last, fileName) || matches(last, dotFile) { return say(last) }
             return word
@@ -143,8 +148,9 @@ public enum SpeakableNames {
             || (matches(word, "^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+){2,}$") && !word.split(separator: "-").contains(where: english.contains)) {
             return word.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { acronym(String($0)) }.joined(separator: " ")
         }
-        // Two dashed parts stay joined, but "mcp-server" still says "MCP".
-        if matches(word, "^[a-z0-9]+-[a-z0-9]+$") {
+        // Dashed words that stay joined still spell their acronyms
+        // ("mcp-server", "built-in-mcp").
+        if matches(word, "^[a-z0-9]+(?:-[a-z0-9]+)+$") {
             return word.split(separator: "-").map { acronym(String($0)) }.joined(separator: "-")
         }
         return acronym(word)
@@ -172,7 +178,9 @@ public enum SpeakableNames {
         var core = Substring(word)
         var lead = "", trail = ""
         while let c = core.first, opening.contains(c) { lead.append(c); core = core.dropFirst() }
-        while let c = core.last, closing.contains(c) { trail.insert(c, at: trail.startIndex); core = core.dropLast() }
+        var trailing: [Character] = []
+        while let c = core.last, closing.contains(c) { trailing.append(c); core = core.dropLast() }
+        trail = String(trailing.reversed())
         return (lead, String(core), trail)
     }
 

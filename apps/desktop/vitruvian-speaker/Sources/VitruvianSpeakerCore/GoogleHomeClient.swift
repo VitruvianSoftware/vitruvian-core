@@ -91,7 +91,9 @@ public actor GoogleHomeClient {
         // Remove bold, italics, strikethrough, headers
         s = s.replacingOccurrences(of: "\\*\\*([^*]+)\\*\\*", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\*([^*]+)\\*", with: "$1", options: .regularExpression)
-        s = s.replacingOccurrences(of: "__([^_]+)__", with: "$1", options: .regularExpression)
+        // Only a whole "__bold__" word: not the gap between two dunder names
+        // ("__a__, my helper, __b__").
+        s = s.replacingOccurrences(of: "(?<!\\w)__([^_\\s][^_]*?)__(?!\\w)", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "~~([^~]+)~~", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?m)^\\s*#+\\s*", with: "", options: .regularExpression)
         // Remove bullets, numbered lists, blockquotes
