@@ -72,6 +72,9 @@ pub const MAX_CHECKSUM_BYTES: u64 = 4096;
 const MAX_API_BYTES: u64 = 4 * 1024 * 1024;
 /// `update.log` moves to `update.log.1` once past this.
 pub const LOG_MAX_BYTES: u64 = 256 * 1024;
+/// How long an update waits for the Mac to be free of calls before it goes
+/// ahead anyway.
+pub const MAX_DEFER_SECS: u64 = 24 * 60 * 60;
 /// The environment variable that turns updates off when it is `0`.
 pub const ENV_SWITCH: &str = "VRELAY_AUTO_UPDATE";
 /// Set by `vrelay update` for the installer it runs, which must not stop the
@@ -191,12 +194,18 @@ pub trait Host {
         dest: &Path,
         max_bytes: u64,
     ) -> std::result::Result<Fetched, NetError>;
-    /// `codesign --verify --strict`.
-    fn verify_signature(&self, path: &Path) -> Result<()>;
+    /// `codesign --verify --strict -R=<requirement>`: valid, and satisfying
+    /// the code requirement (see [`developer_id_requirement`]).
+    fn verify_signature(&self, path: &Path, requirement: &str) -> Result<()>;
     /// `codesign -dvv`.
     fn signing_info(&self, path: &Path) -> Result<SigningInfo>;
-    /// Unpacks a `.tar.gz` into the existing folder `into`.
-    fn unpack(&self, tarball: &Path, into: &Path) -> Result<()>;
+    /// Reads a `.tar.gz` (see [`crate::tarcheck`]) and, only if it is safe,
+    /// unpacks it into the existing folder `into`. `top` is the one folder
+    /// it may hold.
+    fn unpack(&self, tarball: &Path, into: &Path, top: &str) -> Result<()>;
+    /// The CPU a binary is built for, as `arm64`, `x86_64`, `universal` or
+    /// `unknown` (from its Mach-O header; the file is not run).
+    fn binary_arch(&self, path: &Path) -> Result<String>;
     /// What the staged `vrelay version` prints.
     fn staged_version(&self, vrelay: &Path) -> Result<String>;
     /// Runs `install --from <from>` (with `--node <node>` when given).
@@ -220,6 +229,11 @@ pub struct Options {
     pub node: Option<PathBuf>,
     /// The value of `VRELAY_AUTO_UPDATE`.
     pub env_switch: Option<String>,
+    /// Now, as a Unix time (the deferral below is measured in it).
+    pub now: u64,
+    /// How many calls `vrelay run` says are in flight right now (from
+    /// `status.json`); 0 when it is not running or says nothing.
+    pub calls_in_flight: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +264,12 @@ pub enum Outcome {
     },
     /// Another `vrelay update` is running.
     Busy,
+    /// A call is running through this Mac; the update waits for a quiet moment
+    /// (at most [`MAX_DEFER_SECS`]) so it does not cut the call off.
+    Deferred {
+        calls: u64,
+        since: u64,
+    },
     /// GitHub is rate limiting this Mac (403 or 429). Nothing is wrong; the
     /// next run (6 hours on) asks again.
     TryLater(String),
@@ -310,6 +330,9 @@ pub fn off_reason(state_dir: &Path, env_switch: Option<&str>) -> Option<String> 
     })
 }
 
+/// Holds the time an update was first put off for a call in progress.
+pub const DEFER_MARKER: &str = ".update-deferred-since";
+
 pub fn off_marker(state_dir: &Path) -> PathBuf {
     state_dir.join("auto-update-off")
 }
@@ -355,6 +378,26 @@ pub fn update_lock(state_dir: &Path) -> Result<Option<UpdateLock>> {
             Some(libc::EWOULDBLOCK) => return Ok(None),
             _ => return Err(format!("lock {}: {e}", path.display())),
         }
+    }
+}
+
+/// [`update_lock`], waiting up to `wait` for whoever holds it (an update, an
+/// install or an uninstall) to finish.
+pub fn lock_waiting(state_dir: &Path, wait: Duration) -> Result<UpdateLock> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        if let Some(l) = update_lock(state_dir)? {
+            return Ok(l);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!(
+                "another vrelay update, install or uninstall is running (it holds {}) and did \
+                 not finish within {:.0} s",
+                state_dir.join(".update.lock").display(),
+                wait.as_secs_f32()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -435,6 +478,22 @@ pub fn parse_checksum(text: &str, asset: &str) -> Result<String> {
         }
     }
     Ok(hash.to_ascii_lowercase())
+}
+
+/// The CPU named by the first 8 bytes of a file: `arm64` or `x86_64` for a
+/// 64-bit Mach-O of that CPU, `universal` for a fat file, else `unknown`.
+pub fn macho_arch(head: &[u8; 8]) -> &'static str {
+    if head[..4] == [0xcf, 0xfa, 0xed, 0xfe] {
+        match u32::from_le_bytes([head[4], head[5], head[6], head[7]]) {
+            0x0100_000c => "arm64",
+            0x0100_0007 => "x86_64",
+            _ => "unknown",
+        }
+    } else if head[..4] == [0xca, 0xfe, 0xba, 0xbe] || head[..4] == [0xca, 0xfe, 0xba, 0xbf] {
+        "universal"
+    } else {
+        "unknown"
+    }
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -526,12 +585,41 @@ pub fn check_unpacked(dir: &Path, v: &Version) -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// The code requirement a release's binary must satisfy: Apple's own chain
+/// (`anchor apple generic`), a certificate for the team `team`, and that
+/// certificate is a *Developer ID Application* one (the Developer ID CA
+/// intermediate, and the Developer ID Application leaf extension). A binary
+/// signed by the same team with an Apple Development or a Mac App Store
+/// certificate does not satisfy it. `team` must be a 10-character Team ID.
+pub fn developer_id_requirement(team: &str) -> Result<String> {
+    if team.len() != 10
+        || !team
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return Err(format!("{team:?} is not a Team ID"));
+    }
+    Ok(format!(
+        "anchor apple generic and certificate leaf[subject.OU] = \"{team}\" \
+         and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+         and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    ))
+}
+
+/// The Team ID of the running vrelay, which must be signed with a Developer ID
+/// Application certificate: an update is judged against it.
 fn running_team(host: &dyn Host) -> std::result::Result<String, Failure> {
     let exe = host.running_exe().map_err(failed)?;
     let info = host.signing_info(&exe).map_err(failed)?;
-    match info.team_id {
-        Some(t) => Ok(t),
-        None => refused(format!(
+    match (info.developer_id(), info.team_id) {
+        (true, Some(t)) => Ok(t),
+        (false, Some(_)) => refused(format!(
+            "{} is signed, but not with a Developer ID Application certificate, so there is \
+             nothing to check an update against. Reinstall from a release (see the README) to \
+             get one that updates itself",
+            exe.display()
+        )),
+        _ => refused(format!(
             "{} is not signed with a Developer ID, so there is nothing to check an update \
              against. Reinstall from a release (see the README) to get one that updates itself",
             exe.display()
@@ -586,6 +674,27 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
     // judged against.
     let team = running_team(host)?;
 
+    // An update stops desktop-commander, which cuts off a call in progress.
+    // Wait for a quiet moment, but not for ever.
+    if o.calls_in_flight > 0 {
+        let marker = o.state_dir.join(DEFER_MARKER);
+        let since = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok())
+            .filter(|s| *s <= o.now)
+            .unwrap_or(o.now);
+        if since == o.now {
+            crate::state::write_private(&marker, o.now.to_string().as_bytes()).map_err(failed)?;
+        }
+        if o.now - since < MAX_DEFER_SECS {
+            return Ok(Outcome::Deferred {
+                calls: o.calls_in_flight,
+                since,
+            });
+        }
+    }
+    let _ = std::fs::remove_file(o.state_dir.join(DEFER_MARKER));
+
     let scratch = Scratch::new(&o.tmp_root).map_err(failed)?;
     let tar_name = tarball_name(&latest);
     let sum_name = checksum_name(&latest);
@@ -618,24 +727,45 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
             .create(&unpacked)
             .map_err(|e| failed(format!("create {}: {e}", unpacked.display())))?;
     }
-    host.unpack(&tar_path, &unpacked).map_err(failed)?;
+    // The archive is read, and refused if unsafe, before a byte of it is written.
+    host.unpack(&tar_path, &unpacked, &folder_name(&latest))
+        .map_err(|e| Failure::Refused(format!("the release tarball was not unpacked: {e}")))?;
     let folder = check_unpacked(&unpacked, &latest).map_err(Failure::Refused)?;
 
+    let requirement = developer_id_requirement(&team).map_err(Failure::Refused)?;
     for name in ["vrelay", "install"] {
         let bin = folder.join(name);
-        host.verify_signature(&bin).map_err(|e| {
-            Failure::Refused(format!("{name} in the release is not validly signed: {e}"))
+        host.verify_signature(&bin, &requirement).map_err(|e| {
+            Failure::Refused(format!(
+                "{name} in the release is not a validly signed Developer ID Application \
+                 binary of team {team}: {e}"
+            ))
         })?;
         let info = host.signing_info(&bin).map_err(failed)?;
-        match info.team_id {
-            Some(t) if t == team => {}
-            Some(t) => {
+        match (info.developer_id(), info.team_id) {
+            (true, Some(t)) if t == team => {}
+            (_, Some(t)) if t != team => {
                 return refused(format!(
                     "{name} in the release is signed by team {t}, not by team {team}, \
                      which signed this vrelay"
                 ))
             }
-            None => return refused(format!("{name} in the release has no Team ID")),
+            (false, Some(_)) => {
+                return refused(format!(
+                    "{name} in the release is not signed with a Developer ID Application \
+                     certificate"
+                ))
+            }
+            _ => return refused(format!("{name} in the release has no Team ID")),
+        }
+    }
+    // Before either is run: they are for this CPU.
+    for name in ["vrelay", "install"] {
+        let arch = host.binary_arch(&folder.join(name)).map_err(failed)?;
+        if arch != "arm64" {
+            return refused(format!(
+                "{name} in the release is built for {arch}, not arm64 (Apple silicon)"
+            ));
         }
     }
 
@@ -672,6 +802,11 @@ pub fn describe(r: &Done) -> String {
         }
         Ok(Outcome::Updated { from, to }) => format!("updated {from} -> {to}"),
         Ok(Outcome::Busy) => "skipped: another vrelay update is running".into(),
+        Ok(Outcome::Deferred { calls, since }) => format!(
+            "deferred: {calls} call(s) in progress; will update when the Mac is idle (waiting \
+             since {}, goes ahead anyway after 24 h)",
+            utc_stamp(*since)
+        ),
         Ok(Outcome::TryLater(why)) => format!(
             "skipped: GitHub is limiting requests from this Mac ({why}); will try again later"
         ),
@@ -748,6 +883,8 @@ pub fn system_options(cfg: &crate::config::Config) -> Options {
         source: Source::github(),
         node: installed_node(&cfg.home),
         env_switch: std::env::var(ENV_SWITCH).ok(),
+        now: crate::state::now_unix(),
+        calls_in_flight: crate::status::calls_in_flight(&cfg.dir, crate::state::now_unix()),
     }
 }
 
@@ -766,6 +903,8 @@ pub fn check_text(cfg: &crate::config::Config, host: &dyn Host) -> Result<String
 /// The real thing: GitHub over HTTPS, `codesign`, `tar` and the installer.
 pub struct SystemHost {
     agent: ureq::Agent,
+    /// `codesign` (tests give a stand-in to see how it is called).
+    codesign: PathBuf,
 }
 
 impl SystemHost {
@@ -779,7 +918,16 @@ impl SystemHost {
             .tls_config(crate::config::client_config())
             .user_agent(&format!("vrelay/{}", crate::version::VERSION))
             .build();
-        SystemHost { agent }
+        SystemHost {
+            agent,
+            codesign: PathBuf::from(CODESIGN),
+        }
+    }
+
+    /// The same, running `codesign` from `path`.
+    pub fn with_codesign(mut self, path: &Path) -> SystemHost {
+        self.codesign = path.to_path_buf();
+        self
     }
 
     // ureq's own error type is large; it is matched on at once by the callers.
@@ -876,13 +1024,15 @@ impl Host for SystemHost {
         Ok(Fetched::Saved)
     }
 
-    fn verify_signature(&self, path: &Path) -> Result<()> {
-        let out = Command::new(CODESIGN)
+    fn verify_signature(&self, path: &Path, requirement: &str) -> Result<()> {
+        let out = Command::new(&self.codesign)
             .args(["--verify", "--strict"])
+            // `=` marks the requirement as written out, not as a file's name.
+            .arg(format!("-R={requirement}"))
             .arg(path)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("cannot run {CODESIGN}: {e}"))?;
+            .map_err(|e| format!("cannot run {}: {e}", self.codesign.display()))?;
         if out.status.success() {
             Ok(())
         } else {
@@ -891,12 +1041,12 @@ impl Host for SystemHost {
     }
 
     fn signing_info(&self, path: &Path) -> Result<SigningInfo> {
-        let out = Command::new(CODESIGN)
+        let out = Command::new(&self.codesign)
             .arg("-dvv")
             .arg(path)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("cannot run {CODESIGN}: {e}"))?;
+            .map_err(|e| format!("cannot run {}: {e}", self.codesign.display()))?;
         if !out.status.success() {
             // Unsigned: nothing to read.
             return Ok(SigningInfo::default());
@@ -904,12 +1054,17 @@ impl Host for SystemHost {
         Ok(parse_signing_info(&String::from_utf8_lossy(&out.stderr)))
     }
 
-    fn unpack(&self, tarball: &Path, into: &Path) -> Result<()> {
+    fn unpack(&self, tarball: &Path, into: &Path, top: &str) -> Result<()> {
+        crate::tarcheck::inspect_file(tarball, &crate::tarcheck::LIMITS, top)?;
         let out = Command::new("/usr/bin/tar")
             .arg("-xzf")
             .arg(tarball)
             .arg("-C")
             .arg(into)
+            // Whatever the archive says, files are the person's and take the
+            // umask's modes; the paths were checked above and `tar` refuses
+            // unsafe ones on its own as well.
+            .args(["--no-same-owner", "--no-same-permissions"])
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("cannot run tar: {e}"))?;
@@ -921,6 +1076,14 @@ impl Host for SystemHost {
                 String::from_utf8_lossy(&out.stderr).trim()
             ))
         }
+    }
+
+    fn binary_arch(&self, path: &Path) -> Result<String> {
+        let mut head = [0u8; 8];
+        std::fs::File::open(path)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        Ok(macho_arch(&head).to_string())
     }
 
     fn staged_version(&self, vrelay: &Path) -> Result<String> {

@@ -561,14 +561,17 @@ impl Host for Github {
     fn download(&self, _: &str, _: &Path, _: u64) -> std::result::Result<Fetched, NetError> {
         panic!("a check never downloads");
     }
-    fn verify_signature(&self, _: &Path) -> Result<()> {
+    fn verify_signature(&self, _: &Path, _: &str) -> Result<()> {
         panic!("a check never verifies");
     }
     fn signing_info(&self, _: &Path) -> Result<SigningInfo> {
         panic!("a check never reads signatures");
     }
-    fn unpack(&self, _: &Path, _: &Path) -> Result<()> {
+    fn unpack(&self, _: &Path, _: &Path, _: &str) -> Result<()> {
         panic!("a check never unpacks");
+    }
+    fn binary_arch(&self, _: &Path) -> Result<String> {
+        panic!("a check never reads a staged binary");
     }
     fn staged_version(&self, _: &Path) -> Result<String> {
         panic!("a check never runs a staged vrelay");

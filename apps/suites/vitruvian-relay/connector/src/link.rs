@@ -2011,6 +2011,8 @@ struct Status {
     awake: Arc<Awake>,
     /// The reloader's nudge (`Shared::check_now`).
     check_now: Arc<tokio::sync::Notify>,
+    /// How many calls are running right now: `vrelay update` waits for none.
+    in_flight: Arc<dyn Fn() -> usize + Send + Sync>,
 }
 
 impl Status {
@@ -2040,6 +2042,7 @@ impl Status {
             "pid_start": own_start(),
             "rules": self.rules.lock().unwrap().clone(),
             "keep_awake": self.awake.is_on(),
+            "in_flight": (self.in_flight)(),
         });
         if let Some(o) = body.as_object_mut() {
             if let Some(r) = &self.reason {
@@ -2361,6 +2364,10 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules: shared.rules_state.clone(),
             awake: shared.awake.clone(),
             check_now: shared.check_now.clone(),
+            in_flight: {
+                let s = shared.clone();
+                Arc::new(move || s.calls.lock().unwrap().in_flight())
+            },
         };
         let mut attempt: u32 = 0;
         let mut conn: u64 = 0;

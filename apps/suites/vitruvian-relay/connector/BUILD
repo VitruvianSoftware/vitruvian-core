@@ -76,6 +76,8 @@ rust_library(
         "src/secrets.rs",
         "src/state.rs",
         "src/status.rs",
+        "src/tarcheck.rs",
+        "src/tarcheck_tests.rs",
         "src/update.rs",
         "src/update_tests.rs",
         "src/version.rs",

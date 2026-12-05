@@ -58,7 +58,18 @@ struct Fake {
     /// File names `codesign --verify` rejects.
     unverified: HashSet<&'static str>,
     banner: String,
+    /// Each file's signing authority (default: a Developer ID Application).
+    authorities: HashMap<&'static str, &'static str>,
+    /// What codesign's `-R` does: with this on, `verify_signature` refuses a
+    /// binary whose authority is not a Developer ID Application one.
+    enforce_requirement: bool,
+    /// Each file's CPU (default `arm64`).
+    arches: HashMap<&'static str, &'static str>,
     install_error: Option<String>,
+    unpack_error: Option<String>,
+    requirements: Mutex<Vec<(String, String)>>,
+    unpack_tops: Mutex<Vec<String>>,
+    ran_version: Mutex<u32>,
     /// What `get` and `download` fail with, when they do.
     get_error: Option<NetError>,
     download_error: Option<NetError>,
@@ -104,7 +115,14 @@ impl Fake {
             ]),
             unverified: HashSet::new(),
             banner: "vrelay 0.2.0\n".into(),
+            authorities: HashMap::new(),
+            enforce_requirement: false,
+            arches: HashMap::new(),
             install_error: None,
+            unpack_error: None,
+            requirements: Mutex::new(vec![]),
+            unpack_tops: Mutex::new(vec![]),
+            ran_version: Mutex::new(0),
             get_error: None,
             download_error: None,
             layout: good_layout,
@@ -117,6 +135,13 @@ impl Fake {
 
     fn urls(&self) -> Vec<String> {
         self.urls.lock().unwrap().clone()
+    }
+
+    fn authority(&self, path: &Path) -> String {
+        self.authorities
+            .get(name_of(path))
+            .map(|a| a.to_string())
+            .unwrap_or_else(|| "Developer ID Application: Some One (TEAM123456)".to_string())
     }
 
     fn installed(&self) -> usize {
@@ -164,25 +189,48 @@ impl Host for Fake {
             }
         }
     }
-    fn verify_signature(&self, path: &Path) -> Result<()> {
+    fn verify_signature(&self, path: &Path, requirement: &str) -> Result<()> {
+        self.requirements
+            .lock()
+            .unwrap()
+            .push((name_of(path).to_string(), requirement.to_string()));
         if self.unverified.contains(name_of(path)) {
             Err("a sealed resource is missing or invalid".into())
+        } else if self.enforce_requirement
+            && !self
+                .authority(path)
+                .starts_with("Developer ID Application:")
+        {
+            Err("code failed to satisfy specified code requirement(s)".into())
         } else {
             Ok(())
         }
     }
     fn signing_info(&self, path: &Path) -> Result<SigningInfo> {
         Ok(SigningInfo {
-            authority: Some("Developer ID Application: Some One (TEAM123456)".into()),
+            authority: Some(self.authority(path)),
             team_id: self.teams[name_of(path)].map(str::to_string),
         })
     }
-    fn unpack(&self, _tarball: &Path, into: &Path) -> Result<()> {
+    fn unpack(&self, _tarball: &Path, into: &Path, top: &str) -> Result<()> {
+        self.unpack_tops.lock().unwrap().push(top.to_string());
+        if let Some(e) = &self.unpack_error {
+            return Err(e.clone());
+        }
         let ver = v("0.2.0");
         (self.layout)(into, &ver);
         Ok(())
     }
+    fn binary_arch(&self, path: &Path) -> Result<String> {
+        Ok(self
+            .arches
+            .get(name_of(path))
+            .copied()
+            .unwrap_or("arm64")
+            .to_string())
+    }
     fn staged_version(&self, _vrelay: &Path) -> Result<String> {
+        *self.ran_version.lock().unwrap() += 1;
         Ok(self.banner.clone())
     }
     fn install(&self, install: &Path, from: &Path, node: Option<&Path>) -> Result<()> {
@@ -216,6 +264,8 @@ fn opts(name: &str) -> (Options, PathBuf) {
             },
             node: None,
             env_switch: None,
+            now: 1_800_000_000,
+            calls_in_flight: 0,
         },
         t,
     )
@@ -567,7 +617,7 @@ fn a_binary_that_fails_codesign_verify_is_refused() {
         h.unverified.insert(which);
         refused_with(
             run(&o, &h, Mode::Update),
-            &format!("{which} in the release is not validly signed"),
+            &format!("{which} in the release is not a validly signed"),
         );
         assert_eq!(h.installed(), 0, "{which}");
     }
@@ -843,6 +893,285 @@ fn the_installed_node_comes_from_bridge_json() {
     assert_eq!(installed_node(&t.join("nowhere")), None);
 }
 
+// ---- The signer must be a Developer ID Application of the same team ---------
+
+#[test]
+fn the_requirement_names_the_team_and_the_developer_id_application_certificate() {
+    let r = developer_id_requirement("TEAM123456").unwrap();
+    assert_eq!(
+        r,
+        "anchor apple generic and certificate leaf[subject.OU] = \"TEAM123456\" \
+         and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+         and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    );
+    // Only a Team ID goes in: nothing that could change the requirement.
+    for bad in [
+        "",
+        "team123456",
+        "TEAM12345",
+        "TEAM1234567",
+        "TEAM12345\"",
+        "AAAAAAAAAA or true",
+        "AAAAAAAAA\n",
+    ] {
+        assert!(developer_id_requirement(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn both_binaries_are_verified_against_the_developer_id_requirement_of_the_running_team() {
+    let (o, _t) = opts("requirement");
+    let h = Fake::new();
+    run(&o, &h, Mode::Update).unwrap();
+    let want = developer_id_requirement(RUNNING_TEAM).unwrap();
+    let got = h.requirements.lock().unwrap().clone();
+    assert_eq!(
+        got,
+        [
+            ("vrelay".to_string(), want.clone()),
+            ("install".to_string(), want)
+        ]
+    );
+}
+
+#[test]
+fn a_staged_binary_signed_with_an_apple_development_certificate_is_refused() {
+    // Same team, validly signed, but not a Developer ID: refused by what the
+    // host's codesign enforces (-R) and, if that were missing, by the
+    // authority read back.
+    for which in ["vrelay", "install"] {
+        for enforce in [true, false] {
+            let (o, _t) = opts("apple-development");
+            let mut h = Fake::new();
+            h.authorities
+                .insert(which, "Apple Development: Some One (TEAM123456)");
+            h.enforce_requirement = enforce;
+            let r = run(&o, &h, Mode::Update);
+            refused_with(
+                r,
+                if enforce {
+                    "not a validly signed Developer ID Application"
+                } else {
+                    "not signed with a Developer ID Application certificate"
+                },
+            );
+            assert_eq!(h.installed(), 0, "{which} {enforce}");
+            assert_eq!(
+                *h.ran_version.lock().unwrap(),
+                0,
+                "it was run: {which} {enforce}"
+            );
+        }
+    }
+    // Other certificate kinds of the same team too.
+    for authority in [
+        "Mac Developer: Some One (TEAM123456)",
+        "3rd Party Mac Developer Application: Some One (TEAM123456)",
+        "Apple Distribution: Some One (TEAM123456)",
+    ] {
+        let (o, _t) = opts("apple-other");
+        let mut h = Fake::new();
+        h.authorities.insert("vrelay", authority);
+        refused_with(run(&o, &h, Mode::Update), "Developer ID Application");
+        assert_eq!(h.installed(), 0, "{authority}");
+    }
+}
+
+#[test]
+fn a_running_vrelay_that_is_not_a_developer_id_updates_nothing() {
+    let (o, _t) = opts("running-apple-dev");
+    let mut h = Fake::new();
+    h.authorities
+        .insert("running", "Apple Development: Some One (TEAM123456)");
+    refused_with(
+        run(&o, &h, Mode::Update),
+        "not with a Developer ID Application certificate",
+    );
+    assert_eq!(h.urls().len(), 1, "nothing was downloaded");
+    assert_eq!(h.installed(), 0);
+}
+
+// ---- The staged binaries are built for this CPU -----------------------------
+
+#[test]
+fn a_binary_for_another_cpu_is_refused_before_it_is_run() {
+    for (which, arch) in [
+        ("vrelay", "x86_64"),
+        ("install", "x86_64"),
+        ("vrelay", "universal"),
+        ("install", "unknown"),
+    ] {
+        let (o, _t) = opts("arch-binary");
+        let mut h = Fake::new();
+        h.arches.insert(which, arch);
+        refused_with(
+            run(&o, &h, Mode::Update),
+            &format!("{which} in the release is built for {arch}"),
+        );
+        assert_eq!(*h.ran_version.lock().unwrap(), 0, "{which} {arch} was run");
+        assert_eq!(h.installed(), 0);
+    }
+}
+
+#[test]
+fn the_cpu_is_read_from_the_mach_o_header() {
+    let h = |bytes: [u8; 8]| macho_arch(&bytes);
+    assert_eq!(h([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]), "arm64");
+    assert_eq!(
+        h([0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01]),
+        "x86_64"
+    );
+    assert_eq!(
+        h([0xcf, 0xfa, 0xed, 0xfe, 0x12, 0x00, 0x00, 0x01]),
+        "unknown"
+    );
+    assert_eq!(h([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2]), "universal");
+    assert_eq!(h(*b"#!/bin/s"), "unknown");
+    assert_eq!(h([0x7f, b'E', b'L', b'F', 2, 1, 1, 0]), "unknown");
+    // On a real file, through the real host.
+    let t = test_dir("macho");
+    std::fs::create_dir_all(&t).unwrap();
+    std::fs::write(t.join("arm"), [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1, 9, 9]).unwrap();
+    std::fs::write(t.join("short"), [0xcf]).unwrap();
+    let host = SystemHost::new();
+    assert_eq!(host.binary_arch(&t.join("arm")).unwrap(), "arm64");
+    assert!(host.binary_arch(&t.join("short")).is_err());
+    assert!(host.binary_arch(&t.join("missing")).is_err());
+}
+
+// ---- The tarball is read before it is unpacked ---------------------------------
+
+#[test]
+fn the_tarball_is_unpacked_only_into_the_folder_the_release_is_named_for() {
+    let (o, _t) = opts("unpack-top");
+    let h = Fake::new();
+    run(&o, &h, Mode::Update).unwrap();
+    assert_eq!(*h.unpack_tops.lock().unwrap(), ["vrelay-0.2.0"]);
+}
+
+#[test]
+fn a_tarball_the_reader_refuses_is_a_refusal_and_nothing_is_installed() {
+    let (o, _t) = opts("unpack-refused");
+    let mut h = Fake::new();
+    h.unpack_error = Some("the tarball has an absolute path: /etc/x".into());
+    refused_with(
+        run(&o, &h, Mode::Update),
+        "was not unpacked: the tarball has an absolute path",
+    );
+    assert_eq!(h.installed(), 0);
+}
+
+// ---- A call in progress puts an update off -----------------------------------
+
+#[test]
+fn an_update_waits_for_a_call_to_end_and_goes_ahead_after_a_day() {
+    let (mut o, _t) = opts("defer");
+    o.calls_in_flight = 2;
+    let h = Fake::new();
+    let r = run(&o, &h, Mode::Update);
+    assert_eq!(
+        r,
+        Ok(Outcome::Deferred {
+            calls: 2,
+            since: o.now
+        })
+    );
+    assert_eq!(h.urls().len(), 1, "nothing was downloaded");
+    assert_eq!(h.installed(), 0);
+    let line = describe(&r);
+    assert!(
+        line.starts_with("deferred:") && line.contains("2 call(s)"),
+        "{line}"
+    );
+    // The next run, an hour on and still busy: still waiting, since the same time.
+    let first = o.now;
+    o.now += 3600;
+    let r = run(&o, &Fake::new(), Mode::Update);
+    assert_eq!(
+        r,
+        Ok(Outcome::Deferred {
+            calls: 2,
+            since: first
+        })
+    );
+    // Just short of a day: still waiting.
+    o.now = first + MAX_DEFER_SECS - 1;
+    assert!(matches!(
+        run(&o, &Fake::new(), Mode::Update),
+        Ok(Outcome::Deferred { .. })
+    ));
+    // A day: it goes ahead anyway, and forgets it was waiting.
+    o.now = first + MAX_DEFER_SECS;
+    let h = Fake::new();
+    assert!(matches!(
+        run(&o, &h, Mode::Update),
+        Ok(Outcome::Updated { .. })
+    ));
+    assert_eq!(h.installed(), 1);
+    assert!(!o.state_dir.join(DEFER_MARKER).exists());
+}
+
+#[test]
+fn a_quiet_moment_clears_the_wait_and_updates() {
+    let (mut o, _t) = opts("defer-quiet");
+    o.calls_in_flight = 1;
+    assert!(matches!(
+        run(&o, &Fake::new(), Mode::Update),
+        Ok(Outcome::Deferred { .. })
+    ));
+    assert!(o.state_dir.join(DEFER_MARKER).exists());
+    o.calls_in_flight = 0;
+    o.now += 60;
+    let h = Fake::new();
+    assert!(matches!(
+        run(&o, &h, Mode::Update),
+        Ok(Outcome::Updated { .. })
+    ));
+    assert!(!o.state_dir.join(DEFER_MARKER).exists());
+    // And the next busy spell starts a new wait, not the old one.
+    o.calls_in_flight = 1;
+    o.now += 10 * 3600;
+    assert_eq!(
+        run(&o, &Fake::new(), Mode::Update),
+        Ok(Outcome::Deferred {
+            calls: 1,
+            since: o.now
+        })
+    );
+}
+
+#[test]
+fn a_look_and_an_up_to_date_vrelay_are_not_put_off() {
+    let (mut o, _t) = opts("defer-check");
+    o.calls_in_flight = 3;
+    assert!(matches!(
+        run(&o, &Fake::new(), Mode::Check),
+        Ok(Outcome::Available { .. })
+    ));
+    assert!(!o.state_dir.join(DEFER_MARKER).exists());
+    let mut h = Fake::new();
+    h.refs = refs(&["0.1.0"]);
+    assert_eq!(run(&o, &h, Mode::Update), Ok(Outcome::UpToDate(v("0.1.0"))));
+}
+
+#[test]
+fn a_garbled_wait_marker_starts_a_new_wait() {
+    for body in ["", "tomorrow", "99999999999999"] {
+        let (mut o, _t) = opts("defer-garbled");
+        o.calls_in_flight = 1;
+        std::fs::create_dir_all(&o.state_dir).unwrap();
+        std::fs::write(o.state_dir.join(DEFER_MARKER), body).unwrap();
+        assert_eq!(
+            run(&o, &Fake::new(), Mode::Update),
+            Ok(Outcome::Deferred {
+                calls: 1,
+                since: o.now
+            }),
+            "{body:?}"
+        );
+    }
+}
+
 // ---- The real host, against a local server and real tools ----------------
 
 mod real {
@@ -975,6 +1304,77 @@ mod real {
     }
 
     #[test]
+    fn codesign_is_asked_to_verify_strictly_against_the_requirement() {
+        let t = test_dir("real-codesign-args");
+        std::fs::create_dir_all(&t).unwrap();
+        let stub = t.join("codesign");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > {}\n[ -e {}/fail ] && {{ echo 'code failed to satisfy specified code requirement(s)' >&2; exit 3; }}\nexit 0\n",
+                t.join("args").display(),
+                t.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let host = SystemHost::new().with_codesign(&stub);
+        let req = developer_id_requirement("TEAM123456").unwrap();
+        host.verify_signature(Path::new("/x/vrelay"), &req).unwrap();
+        // Strict, with the requirement written out after `-R=`, then the file.
+        assert_eq!(
+            std::fs::read_to_string(t.join("args")).unwrap(),
+            format!("--verify\n--strict\n-R={req}\n/x/vrelay\n")
+        );
+        // A binary that does not satisfy it is the error codesign says.
+        std::fs::write(t.join("fail"), "").unwrap();
+        let err = host
+            .verify_signature(Path::new("/x/vrelay"), &req)
+            .unwrap_err();
+        assert!(err.contains("failed to satisfy"), "{err}");
+        // And `-dvv` is read through the same program.
+        let err = SystemHost::new()
+            .with_codesign(&t.join("missing"))
+            .verify_signature(Path::new("/x"), &req)
+            .unwrap_err();
+        assert!(err.contains("cannot run"), "{err}");
+    }
+
+    /// The real `codesign`: a file signed ad hoc is valid, and still is not a
+    /// Developer ID Application binary of any team.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_real_codesign_refuses_an_ad_hoc_binary_against_the_requirement() {
+        let t = test_dir("real-codesign");
+        std::fs::create_dir_all(&t).unwrap();
+        let bin = t.join("tool");
+        std::fs::copy("/bin/echo", &bin).unwrap();
+        let sign = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&bin)
+            .output()
+            .unwrap();
+        assert!(
+            sign.status.success(),
+            "{}",
+            String::from_utf8_lossy(&sign.stderr)
+        );
+        let host = SystemHost::new();
+        let req = developer_id_requirement("ABCDE12345").unwrap();
+        // Plain verification passes: it is validly signed...
+        let plain = Command::new("/usr/bin/codesign")
+            .args(["--verify", "--strict"])
+            .arg(&bin)
+            .status()
+            .unwrap();
+        assert!(plain.success());
+        // ...and the requirement is what turns it down.
+        let err = host.verify_signature(&bin, &req).unwrap_err();
+        assert!(err.contains("requirement"), "{err}");
+        assert!(host.signing_info(&bin).unwrap().team_id.is_none());
+    }
+
+    #[test]
     fn unpack_staged_version_and_the_rest_with_real_tools() {
         let t = test_dir("real-unpack");
         let src = t.join("src/vrelay-0.2.0");
@@ -989,14 +1389,24 @@ mod real {
             .arg("-C")
             .arg(t.join("src"))
             .arg("vrelay-0.2.0")
+            .env("COPYFILE_DISABLE", "1")
             .status()
             .unwrap();
         assert!(made.success());
         let into = t.join("out");
         std::fs::create_dir_all(&into).unwrap();
         let host = SystemHost::new();
-        host.unpack(&tarball, &into).unwrap();
+        host.unpack(&tarball, &into, "vrelay-0.2.0").unwrap();
         assert!(into.join("vrelay-0.2.0/vrelay").is_file());
+        // The executable bit survives the unpack.
+        assert_eq!(
+            std::fs::metadata(into.join("vrelay-0.2.0/vrelay"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o111,
+            0o111
+        );
         let said = host
             .staged_version(&into.join("vrelay-0.2.0/vrelay"))
             .unwrap();
@@ -1005,8 +1415,88 @@ mod real {
         std::fs::write(t.join("bad.tar.gz"), "nope").unwrap();
         let into2 = t.join("out2");
         std::fs::create_dir_all(&into2).unwrap();
-        assert!(host.unpack(&t.join("bad.tar.gz"), &into2).is_err());
+        assert!(host
+            .unpack(&t.join("bad.tar.gz"), &into2, "vrelay-0.2.0")
+            .is_err());
         assert_eq!(host.platform().0, std::env::consts::OS);
+    }
+
+    #[test]
+    fn an_unsafe_tarball_is_refused_before_anything_is_extracted() {
+        let t = test_dir("real-unpack-unsafe");
+        let host = SystemHost::new();
+        let build = |name: &str, setup: &dyn Fn(&Path)| -> PathBuf {
+            let src = t.join(format!("src-{name}"));
+            std::fs::create_dir_all(src.join("vrelay-0.2.0")).unwrap();
+            std::fs::write(src.join("vrelay-0.2.0/vrelay"), "bin").unwrap();
+            setup(&src.join("vrelay-0.2.0"));
+            let out = t.join(format!("{name}.tar.gz"));
+            let made = Command::new("/usr/bin/tar")
+                .arg("-czf")
+                .arg(&out)
+                .arg("-C")
+                .arg(&src)
+                .arg("vrelay-0.2.0")
+                .env("COPYFILE_DISABLE", "1")
+                .status()
+                .unwrap();
+            assert!(made.success());
+            out
+        };
+        type Setup<'a> = &'a dyn Fn(&Path);
+        let cases: [(&str, Setup, &str); 3] = [
+            (
+                "abs-link",
+                &|d| std::os::unix::fs::symlink("/etc", d.join("etc")).unwrap(),
+                "absolute",
+            ),
+            (
+                "up-link",
+                &|d| std::os::unix::fs::symlink("../../outside", d.join("up")).unwrap(),
+                "leaves its folder",
+            ),
+            (
+                "two-folders",
+                &|d| {
+                    std::fs::create_dir_all(d.parent().unwrap().join("second")).unwrap();
+                    std::fs::write(d.parent().unwrap().join("second/x"), "x").unwrap();
+                },
+                "",
+            ),
+        ];
+        for (name, setup, needle) in cases {
+            let tarball = build(name, setup);
+            let into = t.join(format!("into-{name}"));
+            std::fs::create_dir_all(&into).unwrap();
+            if name == "two-folders" {
+                // The archive holds a second top folder: tar both.
+                let both = t.join("both.tar.gz");
+                assert!(Command::new("/usr/bin/tar")
+                    .arg("-czf")
+                    .arg(&both)
+                    .arg("-C")
+                    .arg(t.join(format!("src-{name}")))
+                    .args(["vrelay-0.2.0", "second"])
+                    .status()
+                    .unwrap()
+                    .success());
+                let err = host.unpack(&both, &into, "vrelay-0.2.0").unwrap_err();
+                assert!(err.contains("outside the one folder"), "{err}");
+            } else {
+                let err = host.unpack(&tarball, &into, "vrelay-0.2.0").unwrap_err();
+                assert!(err.contains(needle), "{name}: {err}");
+            }
+            assert!(
+                std::fs::read_dir(&into).unwrap().next().is_none(),
+                "{name}: something was extracted"
+            );
+        }
+        // The same archive without the unsafe link unpacks.
+        let ok = build("ok", &|_| {});
+        let into = t.join("into-ok");
+        std::fs::create_dir_all(&into).unwrap();
+        host.unpack(&ok, &into, "vrelay-0.2.0").unwrap();
+        assert!(into.join("vrelay-0.2.0/vrelay").is_file());
     }
 
     #[test]

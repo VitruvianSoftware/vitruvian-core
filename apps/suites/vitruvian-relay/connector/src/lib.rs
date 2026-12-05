@@ -38,6 +38,7 @@ pub mod rules;
 pub mod secrets;
 pub mod state;
 pub mod status;
+pub mod tarcheck;
 pub mod update;
 pub mod version;
 
@@ -47,6 +48,8 @@ mod agents_tests;
 mod jsonc_tests;
 #[cfg(test)]
 mod mcp_tests;
+#[cfg(test)]
+mod tarcheck_tests;
 #[cfg(test)]
 mod update_tests;
 

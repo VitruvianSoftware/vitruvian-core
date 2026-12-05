@@ -82,6 +82,15 @@ pub fn agent_pid(dir: &Path, now: u64) -> Option<i32> {
     (crate::proc::process_start(pid) == Some(written)).then_some(pid)
 }
 
+/// How many calls the running agent says are in flight right now, from a
+/// fresh `status.json` (0 when there is none, it is stale, or it says
+/// nothing: an older agent does not write the number).
+pub fn calls_in_flight(dir: &Path, now: u64) -> u64 {
+    fresh_status(dir, now)
+        .and_then(|v| v.get("in_flight").and_then(Value::as_u64))
+        .unwrap_or(0)
+}
+
 /// Sends `vrelay run` a `SIGHUP`: it re-reads the rules and checks that
 /// the sign-in is still there. False if no agent is running.
 pub fn nudge_agent(dir: &Path, now: u64) -> bool {
