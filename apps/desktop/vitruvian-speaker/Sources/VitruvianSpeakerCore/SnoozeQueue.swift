@@ -116,6 +116,7 @@ public final class SnoozeQueue: Sendable {
         case snoozed(until: Date)
         case quietHours(until: String)
         case noOutputs
+        case queueTooLong
     }
 
     public enum DrainDisposition: Equatable, Sendable {
@@ -290,6 +291,12 @@ public final class SnoozeQueue: Sendable {
 
             case .nothingToSay:
                 _ = try? remove(id: item.id)
+
+            case .queueTooLong:
+                if spokenCount > 0 || !expiredIDs.isEmpty || extraDropped > 0 {
+                    return .drained(spokenCount: spokenCount, droppedExpiredCount: expiredIDs.count + extraDropped)
+                }
+                return .held(reason: .queueTooLong)
 
             case .announced:
                 _ = try? remove(id: item.id)

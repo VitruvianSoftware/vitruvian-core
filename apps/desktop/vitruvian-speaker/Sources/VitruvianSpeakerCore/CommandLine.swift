@@ -636,6 +636,17 @@ public enum VitruvianSpeakerCommandLine {
         exit(output.exitCode)
     }
 
+    /// Total wall-clock allowance for a headless CLI invocation, extending by
+    /// the process's speech-lock queue wait (up to `SpeechLock.maxQueueWaitSeconds`)
+    /// when `extendsForSpeechQueue` is true.
+    static func headlessAllowance(
+        timeout: TimeInterval,
+        extendsForSpeechQueue: Bool,
+        now: Date = Date()
+    ) -> TimeInterval {
+        timeout + (extendsForSpeechQueue ? SpeechLock.queueWaitSeconds(now: now) : 0)
+    }
+
     /// Runs `body` off the main actor while the main thread services the
     /// main queue, then exits. A program's `@main` `main()`, or its
     /// top-level code, is MainActor-isolated, so a plain `Task {}` there
@@ -657,8 +668,7 @@ public enum VitruvianSpeakerCommandLine {
         @Sendable func scheduleTimeoutCheck(after delay: TimeInterval) {
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay)) {
                 let elapsed = Date().timeIntervalSince(started)
-                let extra = extendsForSpeechQueue ? SpeechLock.queueWaitSeconds() : 0
-                let allowed = timeout + extra
+                let allowed = headlessAllowance(timeout: timeout, extendsForSpeechQueue: extendsForSpeechQueue)
                 if elapsed + 0.01 < allowed {
                     scheduleTimeoutCheck(after: allowed - elapsed)
                 } else {
@@ -768,6 +778,8 @@ public enum VitruvianSpeakerCommandLine {
             out.stdout.append(AnnounceOutcome.noOutputsMessage)
         case .nothingToSay:
             out.stderr.append("nothing to say after cleaning up the text")
+        case .queueTooLong:
+            out.stderr.append(AnnounceOutcome.queueTooLongMessage)
         case .announced:
             // Heard here with the home speaker failed is one line that says
             // both, so the tool, which shows this output, says it.

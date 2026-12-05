@@ -822,6 +822,8 @@ public struct MenuBarView: View {
                 viewModel.setFeedback("All outputs are off. Turn one on in Settings.", isError: true)
             case .nothingToSay:
                 viewModel.setFeedback("Nothing to say after cleaning up the text.", isError: true)
+            case .queueTooLong:
+                viewModel.setFeedback(AnnounceOutcome.queueTooLongMessage, isError: true)
             case .announced:
                 if outcome.anySpoke {
                     if let source {

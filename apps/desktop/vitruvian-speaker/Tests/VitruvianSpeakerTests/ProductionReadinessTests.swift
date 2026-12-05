@@ -627,7 +627,8 @@ private final class SentinelClass {}
         monitor.googleChatEnabled = false
         manager.config.effectiveChatMonitor = monitor
         let service = ChatMonitorService(
-            configManager: manager, secrets: SecretStore(fileURL: dir.appendingPathComponent("s.json")))
+            configManager: manager, secrets: SecretStore(fileURL: dir.appendingPathComponent("s.json")),
+            speechLockURL: dir.appendingPathComponent("speech.lock"))
         service.start()
         defer { service.stop() }
         #expect(service.lastError?.contains("Slack") == true)

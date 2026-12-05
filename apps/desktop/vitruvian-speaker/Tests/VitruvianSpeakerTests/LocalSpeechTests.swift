@@ -830,4 +830,208 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         // At +95 s (past the 90 s cooldown), it is free again.
         #expect(!SpeechLock.isBusy(at: lockURL, now: now.addingTimeInterval(95)))
     }
+
+    @Test func speechLockSkipsBodyInsteadOfSpeakingWhenMaxWaitExpires() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speech-lock-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let outcome = await SpeechLock.withLock(at: lockURL, maxWait: 0.05) {
+            log.add("body")
+            return "spoke"
+        }
+        #expect(outcome == .skippedQueueTooLong)
+        #expect(log.events.isEmpty, "body must never run without holding the speech lock")
+    }
+
+    @Test func announcerSkipsWithoutSpeakingWhenSpeechLockTimesOut() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("announcer-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let messages = EventLog()
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: FakeLocal(log: log), phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockURL, speechLockMaxWait: 0.05,
+            log: { messages.add($0) })
+        let (outcome, spoken) = await announcer.announceReporting(
+            "hello", config: config(home: false, local: true), force: true, source: "Claude Code")
+        #expect(outcome == .queueTooLong)
+        #expect(spoken == nil)
+        #expect(log.events.isEmpty, "announcer must never speak when the speech lock wait expires")
+        #expect(!outcome.anySpoke)
+        #expect(messages.events.contains { $0.contains("Skipped announcement from Claude Code") })
+    }
+
+    @Test func speechLockSkipsWhenActiveCooldownExceedsMaxWait() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speech-lock-cooldown-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        lease.release(cooldownUntil: Date().addingTimeInterval(30))
+
+        let log = EventLog()
+        let outcome = await SpeechLock.withLock(at: lockURL, maxWait: 0.05) {
+            log.add("body")
+            return "spoke"
+        }
+        #expect(outcome == .skippedQueueTooLong)
+        #expect(log.events.isEmpty, "body must not run when remaining speaker cooldown exceeds maxWait")
+        #expect(SpeechLock.isBusy(at: lockURL), "active cooldown must remain intact after skipped wait")
+    }
+
+    @Test func speechLockMaxQueueWaitIsTenMinutes() {
+        #expect(SpeechLock.maxQueueWaitSeconds == 600)
+    }
+
+    @Test func headlessAllowanceTracksSpeechQueueWaitCeiling() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("headless-allowance-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        async let waiter = SpeechLock.withLock(at: lockURL, maxWait: 5) { "done" }
+        await until { SpeechLock.waiters(at: lockURL) == 1 }
+
+        let started = Date()
+        let baseTimeout: TimeInterval = 30
+        let nearCeiling = VitruvianSpeakerCommandLine.headlessAllowance(
+            timeout: baseTimeout, extendsForSpeechQueue: true, now: started.addingTimeInterval(595))
+        #expect(nearCeiling >= baseTimeout + SpeechLock.maxQueueWaitSeconds - 10)
+        #expect(nearCeiling <= baseTimeout + SpeechLock.maxQueueWaitSeconds)
+        #expect(nearCeiling > baseTimeout + 180)
+
+        let capped = VitruvianSpeakerCommandLine.headlessAllowance(
+            timeout: baseTimeout, extendsForSpeechQueue: true, now: started.addingTimeInterval(900))
+        #expect(capped == baseTimeout + SpeechLock.maxQueueWaitSeconds)
+
+        let unextended = VitruvianSpeakerCommandLine.headlessAllowance(
+            timeout: baseTimeout, extendsForSpeechQueue: false, now: started.addingTimeInterval(595))
+        #expect(unextended == baseTimeout)
+
+        lease.release()
+        _ = await waiter
+    }
+
+    @Test func commandLineAnnouncementSkipsWithoutRecordingHistoryWhenQueueTooLong() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cli-queue-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let spokeLog = EventLog()
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: FakeLocal(log: log), phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockURL, speechLockMaxWait: 0.05)
+        let history = BroadcastHistory(fileURL: dir.appendingPathComponent("history.json"))
+        let out = await VitruvianSpeakerCommandLine.announcement(
+            "hello", force: true, source: "Say", config: config(home: false, local: true),
+            announcer: announcer, history: history, at: Date(), spoke: { spokeLog.add("spoke") })
+        #expect(out.exitCode == 0)
+        #expect(out.stdout.isEmpty)
+        #expect(out.stderr == [AnnounceOutcome.queueTooLongMessage])
+        #expect(history.load().isEmpty)
+        #expect(spokeLog.events.isEmpty)
+        #expect(log.events.isEmpty)
+    }
+
+    @Test func snoozeQueueHoldsItemsWhenSpeechQueueTooLong() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("snooze-queue-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: FakeLocal(log: log), phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockURL, speechLockMaxWait: 0.05)
+        let queue = SnoozeQueue(fileURL: dir.appendingPathComponent("snooze_queue.json"))
+        let item = SnoozeQueueItem(text: "queued message", source: "Claude Code")
+        try queue.append(item)
+
+        let disposition = await queue.drainIfReady(
+            configProvider: { config(home: false, local: true) },
+            announcer: announcer)
+        #expect(disposition == .held(reason: .queueTooLong))
+        #expect(queue.load().map(\.id) == [item.id])
+        #expect(log.events.isEmpty)
+    }
+
+    @Test @MainActor func chatMonitorDefaultAnnouncerUsesAppSpeechLockURL() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("chat-monitor-lock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let secrets = SecretStore(fileURL: dir.appendingPathComponent("s.json"))
+        let manager = ConfigManager(
+            configPath: dir.appendingPathComponent("c.json"),
+            historyPath: dir.appendingPathComponent("h.json"),
+            secrets: secrets)
+        let monitor = ChatMonitorService(configManager: manager, secrets: secrets)
+        #expect(monitor.announcer.speechLockURL == VitruvianSpeakerProfile.app().speechLockURL)
+    }
+
+    @Test func speechLockSpeaksWithoutLockWhenLockPathCannotBeOpened() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speech-lock-eisdir-\(UUID().uuidString)")
+        let lockDirURL = dir.appendingPathComponent("speech.lock", isDirectory: true)
+        try FileManager.default.createDirectory(at: lockDirURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let log = EventLog()
+        let messages = EventLog()
+        let outcome = await SpeechLock.withLock(at: lockDirURL, maxWait: 0.05, log: { messages.add($0) }) {
+            log.add("body")
+            return "spoke"
+        }
+        #expect(outcome == .ranWithoutLock("spoke", errno: EISDIR))
+        #expect(log.events == ["body"], "body must still run when the lock path cannot be opened")
+        #expect(messages.events.contains { $0.localizedCaseInsensitiveContains("lock unavailable") })
+        #expect(!messages.events.contains {
+            $0.localizedCaseInsensitiveContains("queue too long") || $0.localizedCaseInsensitiveContains("timed out")
+        })
+    }
+
+    @Test func announcerSpeaksWithoutLockAndLogsWhenLockPathCannotBeOpened() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("announcer-eisdir-\(UUID().uuidString)")
+        let lockDirURL = dir.appendingPathComponent("speech.lock", isDirectory: true)
+        try FileManager.default.createDirectory(at: lockDirURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let log = EventLog()
+        let messages = EventLog()
+        let local = FakeLocal(log: log)
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: local, phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockDirURL, speechLockMaxWait: 0.05,
+            log: { messages.add($0) })
+        let (outcome, spoken) = await announcer.announceReporting(
+            "hello", config: config(home: false, local: true), force: true, source: "Claude Code")
+        #expect(outcome.anySpoke)
+        #expect(spoken == "hello")
+        #expect(log.events.contains("local:done"))
+        #expect(local.texts == ["hello"])
+        #expect(messages.events.contains { $0.localizedCaseInsensitiveContains("lock unavailable") })
+        #expect(!messages.events.contains {
+            $0.localizedCaseInsensitiveContains("queue too long") || $0.localizedCaseInsensitiveContains("timed out")
+        })
+    }
 }

@@ -216,7 +216,8 @@ private func creds(_ refresh: String, scopes: [String] = []) -> GoogleCredential
         let manager = ConfigManager(configPath: dir.appendingPathComponent("c.json"),
                                     historyPath: dir.appendingPathComponent("h.json"), secrets: secrets)
         manager.config.effectiveChatMonitor = config(chat: true, source: .api)
-        let service = ChatMonitorService(configManager: manager, secrets: secrets)
+        let service = ChatMonitorService(
+            configManager: manager, secrets: secrets, speechLockURL: dir.appendingPathComponent("speech.lock"))
         service.start()
         defer { service.stop() }
         #expect(!service.isRunning)

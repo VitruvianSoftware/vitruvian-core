@@ -146,7 +146,9 @@ private final class RecordingMonitor: ChatMonitorControlling {
         monitor.googleChatEnabled = false
         manager.config.effectiveChatMonitor = monitor
         let file = ChatMonitorStatusFile(url: dir.appendingPathComponent(ChatMonitorStatusFile.fileName))
-        return (ChatMonitorService(configManager: manager, secrets: secrets, statusFile: file), file)
+        return (ChatMonitorService(
+            configManager: manager, secrets: secrets, statusFile: file,
+            speechLockURL: dir.appendingPathComponent("speech.lock")), file)
     }
 
     @Test func aStartThatCannotRunWritesStopped() throws {
@@ -189,7 +191,8 @@ private final class RecordingMonitor: ChatMonitorControlling {
         let secrets = SecretStore(fileURL: dir.appendingPathComponent("s.json"))
         let manager = ConfigManager(configPath: dir.appendingPathComponent("c.json"),
                                     historyPath: dir.appendingPathComponent("h.json"), secrets: secrets)
-        let service = ChatMonitorService(configManager: manager, secrets: secrets)
+        let service = ChatMonitorService(
+            configManager: manager, secrets: secrets, speechLockURL: dir.appendingPathComponent("speech.lock"))
         service.start()
         service.stop()
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent(ChatMonitorStatusFile.fileName).path))

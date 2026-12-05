@@ -571,7 +571,8 @@ public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
         auth: GoogleAuth = .shared, chatSession: URLSession = .shared,
         slackSession: URLSession = .shared, beeperSession: URLSession? = nil, beeperBaseURL: URL? = nil,
         courierSession: URLSession? = nil, courierBaseURL: URL? = nil,
-        aiVoice: AIVoiceSpeaking? = nil
+        aiVoice: AIVoiceSpeaking? = nil,
+        speechLockURL: URL? = VitruvianSpeakerProfile.app().speechLockURL
     ) {
         self.configManager = configManager ?? .shared
         self.secrets = secrets
@@ -581,6 +582,7 @@ public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
         // passes `appAIVoice()`); a test's monitor writes nowhere.
         self.announcer = announcer ?? Announcer(
             home: home, ai: aiVoice ?? AIVoiceSpeaker(profile: .app()), geminiKey: { secrets.load().geminiApiKey },
+            speechLockURL: speechLockURL,
             phoneLink: statusFile.map { PhoneLinkStatusFile(url: PhoneLinkStatusFile.url(beside: $0.url, door: .app)) })
         self.statusFile = statusFile
         self.auth = auth
