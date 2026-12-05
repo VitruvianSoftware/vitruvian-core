@@ -322,6 +322,36 @@ fn run_merged(line: u32, mut cmd: Command) -> (i32, Vec<u8>) {
     (st, buf)
 }
 
+/// What the Claude Code cloud proxy answers for GitHub's App endpoints.
+const CLOUD_PROXY_REFUSAL: &[u8] = b"not permitted through this proxy";
+
+/// explain_mint_failure: say what refused a token mint, from the error body.
+///
+/// curl alone prints only "The requested URL returned error: 403", which
+/// reads as GitHub refusing the key. Behind a Claude Code cloud session's
+/// proxy it is the proxy instead: it refuses every /app/... path, so no App
+/// token can be minted from that session at all (2026-12-05).
+fn explain_mint_failure(body: &[u8]) {
+    let r = jq::run(&jq::Prog::Field("message"), body, true);
+    let msg = sh::subst(r.stdout);
+    if msg.is_empty() {
+        return;
+    }
+    err(&cat(&[
+        b"agent-app: the token request was refused: ",
+        &msg,
+        b"\n",
+    ]));
+    if sh::contains(&msg, CLOUD_PROXY_REFUSAL) {
+        err(
+            b"agent-app: this is a Claude Code cloud session: its proxy blocks GitHub's App \
+endpoints, so no agent token can be minted here. Reads fall back to GH_TOKEN; a write \
+must run where GitHub is reachable directly (a pull request: push a claude/** branch \
+and agent-pr-open.yaml opens it).\n",
+        );
+    }
+}
+
 /// `-H @<(printf 'Authorization: Bearer %s\n' "$token")`: the header goes to
 /// curl through a pipe at /dev/fd/63, as bash's process substitution hands
 /// it over, so the token is never in argv.
@@ -339,7 +369,10 @@ fn api_call(api: &[u8], method: &str, path: &[u8], token: &[u8]) -> (i32, Vec<u8
         }
     });
     let mut c = Command::new("curl");
-    c.arg("-sSf")
+    // --fail-with-body, not -f: still a non-zero exit on an HTTP error, but
+    // the error's body is kept, so explain_mint_failure can say what refused.
+    c.arg("-sS")
+        .arg("--fail-with-body")
         .arg("-X")
         .arg(method)
         .arg(sh::os(&cat(&[api, path])))
@@ -783,6 +816,10 @@ impl Tool {
         let jwt = app_jwt(app_id, key);
         let path = cat(&[b"/app/installations/", inst, b"/access_tokens"]);
         let (st, o) = api_call(&self.api, "POST", &path, &jwt);
+        if st != 0 {
+            explain_mint_failure(&o);
+            return (Vec::new(), st);
+        }
         let (j, jst) = jq(&jq::Prog::Field("token"), &o, true);
         (j, pipe_status(st, jst))
     }

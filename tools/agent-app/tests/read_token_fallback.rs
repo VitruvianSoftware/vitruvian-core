@@ -72,6 +72,18 @@ fn run(tag: &str, args: &[&str], gh_token: Option<&str>) -> (Output, String) {
 /// `with_key`: put a key for wren and atlas in the key folder. Minting still
 /// fails (GITHUB_API_URL points at a closed port), as behind the cloud proxy.
 fn run_keys(tag: &str, args: &[&str], gh_token: Option<&str>, with_key: bool) -> (Output, String) {
+    run_keys_curl(tag, args, gh_token, with_key, None)
+}
+
+/// `curl_body`: put a fake curl first on PATH that prints this body and exits
+/// 22, as curl --fail-with-body does for an HTTP error.
+fn run_keys_curl(
+    tag: &str,
+    args: &[&str],
+    gh_token: Option<&str>,
+    with_key: bool,
+    curl_body: Option<&str>,
+) -> (Output, String) {
     let keys = scratch(&format!("{tag}-keys"));
     if with_key {
         for a in ["wren", "atlas"] {
@@ -85,6 +97,18 @@ fn run_keys(tag: &str, args: &[&str], gh_token: Option<&str>, with_key: bool) ->
     let home = scratch(&format!("{tag}-home"));
     let bin = scratch(&format!("{tag}-bin"));
     let gh = fake_gh(&bin);
+    if let Some(body) = curl_body {
+        let curl = bin.join("curl");
+        std::fs::write(
+            &curl,
+            format!(
+                "#!/usr/bin/env bash\ncat <<'EOF'\n{body}\nEOF\n\
+                 echo 'curl: (22) The requested URL returned error: 403' >&2\nexit 22\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -224,4 +248,54 @@ fn a_write_with_a_key_that_fails_to_mint_never_falls_back() {
         assert!(!errs.contains("reads only"), "{tag}: fell back: {errs}");
         assert!(calls.is_empty(), "{tag}: gh ran: {calls}");
     }
+}
+
+/// 2026-12-05: behind the cloud proxy a write said only "curl: (22) ... 403"
+/// and "could not mint", which read as GitHub refusing the key. It now says
+/// what refused and that no agent token can be minted from this session.
+#[test]
+fn a_mint_the_cloud_proxy_refuses_says_so() {
+    let body = r#"{"message": "Access to this GitHub API path is not permitted through this proxy.", "documentation_url": "https://docs.anthropic.com/en/docs/claude-code/github-actions"}"#;
+    let (o, calls) = run_keys_curl(
+        "proxymint",
+        &["pr-comment", "1", "--body", "x"],
+        Some("tok-from-env"),
+        true,
+        Some(body),
+    );
+    let errs = text(&o.stderr);
+    assert_ne!(o.status.code(), Some(0), "a write ran: {errs}");
+    assert!(errs.contains("could not mint a token"), "{errs}");
+    assert!(
+        errs.contains(
+            "refused: Access to this GitHub API path is not permitted through this proxy."
+        ),
+        "the refusal's own message is shown: {errs}"
+    );
+    assert!(
+        errs.contains("Claude Code cloud session"),
+        "the cause is named: {errs}"
+    );
+    assert!(calls.is_empty(), "gh ran: {calls}");
+}
+
+#[test]
+fn a_mint_github_refuses_shows_githubs_message_only() {
+    let body = r#"{"message": "A JSON web token could not be decoded"}"#;
+    let (o, _) = run_keys_curl(
+        "ghmint",
+        &["pr-comment", "1", "--body", "x"],
+        Some("tok-from-env"),
+        true,
+        Some(body),
+    );
+    let errs = text(&o.stderr);
+    assert!(
+        errs.contains("refused: A JSON web token could not be decoded"),
+        "{errs}"
+    );
+    assert!(
+        !errs.contains("cloud session"),
+        "not blamed on the proxy: {errs}"
+    );
 }
