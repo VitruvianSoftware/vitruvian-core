@@ -338,16 +338,36 @@ struct Model {
     work: std::rc::Rc<Work>,
 }
 
-/// What the reader has done: counted, because a test that bounds work by the
-/// clock flakes on a busy machine and one that bounds a count does not.
+/// What the reader has done, counted for tests (a test that bounds work by the
+/// clock flakes on a busy machine; one that bounds a count does not). In a
+/// production build it has no fields and every method is empty: the unit tests
+/// that read it are in this crate and see `cfg(test)`.
 #[derive(Debug, Default)]
 pub(crate) struct Work {
-    /// Resolution steps: one for each path component walked and one for each
-    /// link followed.
+    /// Resolution steps: one for each path component walked, one for each
+    /// link followed, and one for each whole path copied (a copy is up to the
+    /// depth cap, 32, component allocations: a constant factor on a step, so
+    /// it is counted once, not by its length).
+    #[cfg(test)]
     pub(crate) steps: std::cell::Cell<u64>,
     /// Entry headers read (the two zero blocks that end an archive are not
     /// entries).
+    #[cfg(test)]
     pub(crate) headers: std::cell::Cell<u64>,
+}
+
+impl Work {
+    #[inline]
+    fn step(&self) {
+        #[cfg(test)]
+        self.steps.set(self.steps.get() + 1);
+    }
+
+    #[inline]
+    fn header(&self) {
+        #[cfg(test)]
+        self.headers.set(self.headers.get() + 1);
+    }
 }
 
 impl Model {
@@ -369,7 +389,7 @@ impl Model {
                 }
                 c => at.push(fold(c)),
             }
-            self.work.steps.set(self.work.steps.get() + 1);
+            self.work.step();
             if at.first() != Some(&self.top) {
                 return Err("leaves its folder".into());
             }
@@ -381,7 +401,11 @@ impl Model {
             };
             let known = self.done.borrow().get(&at).cloned();
             let (end, used) = match known {
-                Some(k) => k,
+                Some(k) => {
+                    // The copy of the remembered path.
+                    self.work.step();
+                    k
+                }
                 None => {
                     if nest >= MAX_LINK_HOPS {
                         return Err(too_many());
@@ -393,10 +417,14 @@ impl Model {
                     self.done
                         .borrow_mut()
                         .insert(at.clone(), (end.clone(), inner));
+                    // Three copies: the parent, the key and the remembered path.
+                    for _ in 0..3 {
+                        self.work.step();
+                    }
                     (end, inner)
                 }
             };
-            self.work.steps.set(self.work.steps.get() + 1);
+            self.work.step();
             *hops += 1 + used;
             if *hops > MAX_LINK_HOPS {
                 return Err(too_many());
@@ -477,7 +505,7 @@ fn read_archive_counting(
             }
             break;
         }
-        work.headers.set(work.headers.get() + 1);
+        work.header();
         // The checksum: the sum of the header with its own field as spaces.
         let want = octal(&block[148..156])
             .map_err(|_| "the file is not a tar archive (a header is not one)".to_string())?;

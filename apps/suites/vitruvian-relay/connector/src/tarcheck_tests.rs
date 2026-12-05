@@ -1297,9 +1297,9 @@ fn ladder(levels: usize, per_level: usize) -> Vec<Vec<u8>> {
 /// The most resolution steps (path components walked plus links followed) the
 /// worst ladder inside the caps may cost. Counted, not timed: a step count is
 /// the same on every machine and under any load. With each link walked once,
-/// the accepted ladder costs 372,196 steps and the refused one 366,120; walking
+/// the accepted ladder costs 391,435 steps and the refused one 385,045 (copies of a path counted); walking
 /// each link afresh through its whole chain, as the reader once did, cost
-/// 3,953,917 and 3,890,121, over five times the bound. The bound is about twice
+/// 3,953,917 and 3,890,121 (it copied nothing), over five times the bound. The bound is about twice
 /// what the reader costs, so that a change to how a step is counted does not
 /// trip it, and well under the old reader.
 const LADDER_STEP_BOUND: u64 = 750_000;
@@ -1392,4 +1392,162 @@ fn a_chain_of_links_is_followed_the_same_number_of_hops_with_or_without_memory()
         }
         refused(&archive(&a), "more than 40 symbolic links");
     }
+}
+
+// ---- A remembered link reached by other routes gives the same answer ----------
+
+fn verdict_and_steps(parts: &[Vec<u8>]) -> (Result<Summary, String>, u64) {
+    let (said, work) = inspect_counting(&archive(parts)[..], &LIMITS, TOP);
+    (said, work.steps.get())
+}
+
+/// The verdict of `parts` in the order given and with the entries reversed
+/// (which changes which links are resolved first, so which resolutions are
+/// remembered and which are cold): it must be the same, and is returned.
+fn verdict_either_order(parts: &[Vec<u8>]) -> Result<(), String> {
+    let forward = verdict_and_steps(parts).0.map(|_| ());
+    let mut reversed = parts.to_vec();
+    reversed.reverse();
+    let backward = verdict_and_steps(&reversed).0.map(|_| ());
+    assert_eq!(
+        forward.is_ok(),
+        backward.is_ok(),
+        "{forward:?} vs {backward:?}"
+    );
+    forward
+}
+
+/// `d` is a link to a folder, and `f` and `g` are links inside it (so `d/f`
+/// is `f` reached through a link that is a prefix of its path), both to the
+/// file `end` beside the folder. `via` are more links, written `name -> target`.
+fn through_a_link(via: &[(&str, &str)]) -> Vec<Vec<u8>> {
+    let mut a = vec![
+        entry("vrelay-1.0.0/", b'5', ""),
+        file("vrelay-1.0.0/a/end", b"x"),
+        entry("vrelay-1.0.0/d", b'2', "a/b"),
+        entry("vrelay-1.0.0/a/b/f", b'2', "../end"),
+        entry("vrelay-1.0.0/a/b/g", b'2', "../end"),
+    ];
+    for (name, to) in via {
+        a.push(entry(&format!("vrelay-1.0.0/{name}"), b'2', to));
+    }
+    a
+}
+
+#[test]
+fn a_remembered_link_reached_through_a_prefix_that_is_a_link_gives_the_cold_verdict() {
+    // `d/f` is `a/b/f`, which resolves to `a/end`, inside.
+    verdict_either_order(&through_a_link(&[
+        ("t1", "d/f"),
+        ("t2", "d/f"),
+        ("t3", "d/g"),
+    ]))
+    .unwrap();
+    // And what is then walked from where it ends is walked from `a/end`, not
+    // from the path it was reached by: two `..` get to the top, and `x` is
+    // inside; three leave.
+    verdict_either_order(&through_a_link(&[("t", "d/f/../../x")])).unwrap();
+    for escape in ["d/f/../../../x", "d/f/../../../../x"] {
+        let err =
+            verdict_either_order(&through_a_link(&[("t", escape), ("u", "d/f")])).unwrap_err();
+        assert!(err.contains("leaves its folder"), "{escape}: {err}");
+    }
+    // Reached again after being remembered, the same: a second link over the
+    // same route escapes, whichever is resolved first.
+    let err = verdict_either_order(&through_a_link(&[
+        ("ok", "d/f"),
+        ("bad", "d/f/../../../x"),
+        ("ok2", "d/f"),
+    ]))
+    .unwrap_err();
+    assert!(err.contains("leaves its folder"), "{err}");
+}
+
+/// A link `deep/er/d` that ends at `a`, which is two folders up from it, so
+/// that where it ends and where it stands are different depths: a walk that
+/// goes on from the end of a remembered link and one that goes on from the link
+/// itself disagree about `..`. `first` goes through it, and then `second`.
+fn a_link_that_ends_elsewhere(first: &str, second: &str) -> Vec<Vec<u8>> {
+    let mut a = through_a_link(&[]);
+    a.push(entry("vrelay-1.0.0/deep/er/d", b'2', "../../a"));
+    a.push(entry("vrelay-1.0.0/t1", b'2', first));
+    a.push(entry("vrelay-1.0.0/t2", b'2', second));
+    a
+}
+
+#[test]
+fn a_remembered_link_continues_from_where_it_ends_not_from_where_it_stands() {
+    // `deep/er/d` ends at `a`. From `a`, two `..` leave the folder (refused);
+    // from the link's own place they would not. The first walk remembers the
+    // link, the second is a hit; reversed, the second is cold.
+    for (first, second) in [
+        ("deep/er/d", "deep/er/d/../../x"),
+        ("DEEP/er/D", "Deep/ER/d/../../X"),
+    ] {
+        let err = verdict_either_order(&a_link_that_ends_elsewhere(first, second)).unwrap_err();
+        assert!(err.contains("leaves its folder"), "{second}: {err}");
+    }
+    // One `..` less is inside, in both orders.
+    verdict_either_order(&a_link_that_ends_elsewhere("deep/er/d", "deep/er/d/../x")).unwrap();
+}
+
+#[test]
+fn a_remembered_link_reached_in_another_spelling_gives_the_cold_verdict_at_the_same_cost() {
+    // The volume is case-blind, so `D/F` is `d/f`. The remembered resolution is
+    // the same one, found, not walked again: the work (steps) of the archive
+    // spelled in capitals equals that of the one spelled as written.
+    let plain = through_a_link(&[("t1", "d/f"), ("t2", "d/f"), ("t3", "d/g")]);
+    let caps = through_a_link(&[("t1", "D/F"), ("t2", "D/F"), ("t3", "D/G")]);
+    let (said, steps_plain) = verdict_and_steps(&plain);
+    said.unwrap();
+    let (said, steps_caps) = verdict_and_steps(&caps);
+    said.unwrap();
+    assert_eq!(
+        steps_plain, steps_caps,
+        "a spelling cost extra work: the memory is not folded"
+    );
+    verdict_either_order(&caps).unwrap();
+    // And the escape, in capitals, is refused as it is in lower case.
+    for escape in ["D/F/../../../x", "d/F/../../../X"] {
+        let err =
+            verdict_either_order(&through_a_link(&[("t", escape), ("u", "D/f")])).unwrap_err();
+        assert!(err.contains("leaves its folder"), "{escape}: {err}");
+    }
+}
+
+#[test]
+fn links_through_a_remembered_chain_cost_a_few_steps_each_not_the_chain_again() {
+    // `f` is the head of a chain 30 links long. Each further link that goes
+    // through `f` (by a prefix link, in another spelling) costs the walk of its
+    // own target and a copy or two, not 30 links over again.
+    let mut base = vec![
+        entry("vrelay-1.0.0/", b'5', ""),
+        file("vrelay-1.0.0/end", b"x"),
+    ];
+    for i in 0..30 {
+        let to = if i == 29 {
+            "end".to_string()
+        } else {
+            format!("c{}", i + 1)
+        };
+        base.push(entry(&format!("vrelay-1.0.0/c{i}"), b'2', &to));
+    }
+    base.push(entry("vrelay-1.0.0/p", b'2', "."));
+    let with = |n: usize| {
+        let mut a = base.clone();
+        for i in 0..n {
+            let target = if i % 2 == 0 { "p/c0" } else { "P/C0" };
+            a.push(entry(&format!("vrelay-1.0.0/r{i}"), b'2', target));
+        }
+        verdict_and_steps(&a)
+    };
+    let (said, one) = with(1);
+    said.unwrap();
+    let (said, eleven) = with(11);
+    said.unwrap();
+    let per_link = (eleven - one) / 10;
+    assert!(
+        per_link <= 12,
+        "{per_link} steps for each further link: the chain was walked again"
+    );
 }
