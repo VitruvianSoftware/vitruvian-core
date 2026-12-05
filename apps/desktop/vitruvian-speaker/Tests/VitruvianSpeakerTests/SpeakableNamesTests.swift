@@ -34,6 +34,7 @@ import Testing
         #expect(said("vitruvian-slack-mcp@1.27.0 is live") == "vitruvian slack MCP version 1.27.0 is live")
         #expect(said("pinned to ruff@v0.16.2.") == "pinned to ruff version 0.16.2.")
         #expect(said("Speaker v1.48.5 shipped") == "Speaker version 1.48.5 shipped")
+        #expect(said("Released version v1.48.5 today.") == "Released version 1.48.5 today.")
     }
 
     @Test func aScopedPackageIsSaidByItsName() {
@@ -45,7 +46,9 @@ import Testing
         #expect(said("your marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).")
                 == "your marketplace (marketplace.json).")
         #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
-        #expect(said("Edit src/my-lib/a.test.ts") == "Edit a.test.ts")
+        #expect(said("Edit src/my-lib/tests/a.test.ts") == "Edit a.test.ts")
+        #expect(said("Edit apps/desktop/vitruvian-speaker/app.entitlements and apps/desktop/vitruvian-speaker/.gitignore.")
+                == "Edit app.entitlements and .gitignore.")
     }
 
     @Test func aModelTagIsSaidInWords() {
@@ -53,6 +56,8 @@ import Testing
                 == "models: gemma4 e4b it q4 K M and gemma4 26b")
         #expect(said("image postgres:16 and nginx:latest") == "image postgres 16 and nginx:latest")
         #expect(said("Ports:8080 and ports:8080.") == "Ports 8080 and ports 8080.")
+        #expect(said("Listening on api:8080 and mcp:3000.") == "Listening on API 8080 and MCP 3000.")
+        #expect(said("Model llama-3-8b:q4_0 and gemma4:v1.2.") == "Model llama 3 8b q4 0 and gemma4 version 1.2.")
         #expect(said("the web_search tool") == "the web search tool")
         #expect(said("the web_search tool and q4_K_M.") == "the web search tool and q4 K M.")
     }
@@ -72,6 +77,9 @@ import Testing
             "vitruvian-slack-mcp@1.27.0 and @vitruviansoftware/opencode-vitruvian-orchestrator",
             "the mcp-server, web_search and q4_K_M",
             "edit apps/desktop/vitruvian-speaker/README.md",
+            // Found in the seventh review.
+            "Listening on api:8080 and mcp:3000.",
+            "Model llama-3-8b:q4_0 and gemma4:v1.2.",
         ] {
             #expect(said(said(text)) == said(text), "second pass changed: \(text)")
         }
@@ -147,6 +155,12 @@ import Testing
             "change .claude/kube-setup.sh",
             "ran /usr/bin/true",
             "Edit src/lib/a.test.ts",
+            // Found in the seventh review.
+            "Hours noon-2:30pm and midnight-6:00am and utc-08:00.",
+            "Compare react-router/remix/next.js and in-lb/ft-lb/sq.ft.",
+            "Bought 3@1.50 and lunch@12.30.",
+            "Keep docs up-to-date for end-to-end and state-of-the-art tests.",
+            "Edit src/my-lib/a.test.ts",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {

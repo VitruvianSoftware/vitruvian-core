@@ -58,7 +58,7 @@ available to apps.
    Cleaning also says code-style names in words, because every voice mangles them as written.
    Each word is rewritten only when the whole word has a strict code shape; email addresses and
    all other writing are left alone: `name@1.27.0` → "name version 1.27.0", `@scope/dashed-pkg` →
-   "dashed-pkg", an unmistakable file path (two or more lowercase folders, one dashed or a dot folder, ending in a file name) →
+   "dashed-pkg", an unmistakable file path (lowercase folders with a dot folder, or three or more with a dashed one, ending in a file name) →
    its last part, `gemma4:26b` / `postgres:16` → "gemma4 26b" / "postgres 16", lowercase names
    with an underscore or three or more dashed parts → words, lowercase `mcp`/`cli`/`sdk`/`api` →
    capitals, ` & ` → "and", ` / ` between words → a pause (`SpeakableNames.swift`).

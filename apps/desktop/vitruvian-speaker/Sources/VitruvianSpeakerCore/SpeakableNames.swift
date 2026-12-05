@@ -33,7 +33,22 @@ import Foundation
 /// touched.
 public enum SpeakableNames {
     public static func rewrite(_ text: String) -> String {
+        // Once rewritten, a word must stay as it is if rewritten again (the
+        // Stop hook cleans twice), so rewrite until nothing changes; a word
+        // only ever splits into simpler words, so this ends in a pass or two.
+        var current = text
+        for _ in 0..<4 {
+            let next = once(current)
+            if next == current { break }
+            current = next
+        }
+        return current
+    }
+
+    private static func once(_ text: String) -> String {
         var s = text
+        // "version v1.48.5" must not say "version version".
+        s = s.replacingOccurrences(of: "(?i)\\b(version) v(\\d+(?:\\.\\d+)+)\\b", with: "$1 $2", options: .regularExpression)
         // "live & set up": the voice drops a bare ampersand.
         s = s.replacingOccurrences(of: " & ", with: " and ")
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
@@ -62,8 +77,12 @@ public enum SpeakableNames {
         // "name@1.27.0": a version.
         // "lunch@12" is a time and "root@10.0.0.1" an IP address, not versions:
         // a version has a dot and at most three parts.
-        if let parts = captures(word, "^([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)+)$"),
-           !matches(parts[1], "^\\d+\\.\\d+\\.\\d+\\.\\d+$") {
+        // A package name starts with a letter ("3@1.50" is a price), and a
+        // two-part number after a plain name may be a price or a time
+        // ("lunch@12.30"), so it needs a dashed name or three parts.
+        if let parts = captures(word, "^([a-z][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)+)$"),
+           !matches(parts[1], "^\\d+\\.\\d+\\.\\d+\\.\\d+$"),
+           parts[0].contains("-") || matches(parts[1], "^\\d+\\.\\d+\\.\\d+$") {
             return words(parts[0]) + " version " + parts[1]
         }
         // "v1.48.5" on its own: a version.
@@ -72,16 +91,17 @@ public enum SpeakableNames {
         // A lowercase name with a digit and a tag with a digit ("gemma4:26b"),
         // or a name without digits and a number ("postgres:16", "Ports:8080").
         // "Note:see", "p1:urgent", "s3:GetObject", ":tada:" and times
-        // ("UTC-08:00") are left alone.
-        if let parts = captures(word, "^([A-Za-z][A-Za-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
+        // ("UTC-08:00", "noon-2:30pm") are left alone.
+        if !matches(word, "\\d:\\d{2}(?:[ap]m)?$"),
+           let parts = captures(word, "^([A-Za-z][A-Za-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
            (parts[0] == parts[0].lowercased() && parts[0].contains(where: \.isNumber) && parts[1].contains(where: \.isNumber))
             || (parts[1].allSatisfy(\.isNumber) && !parts[0].contains(where: \.isNumber)) {
-            return parts[0] + " " + split(parts[1])
+            return words(parts[0]) + " " + split(parts[1])
         }
         // A file path is said by its last part, only when it is unmistakably
-        // one: two or more slashes, lowercase folders (the first may be a web
-        // address), one of them dashed, underscored or a dot folder, and a
-        // file name with a lowercase extension at the end
+        // one: lowercase folders (the first may be a web address) with a dot
+        // folder among them or three or more with a dashed one, and a file
+        // name with a lowercase extension, or a dot file, at the end
         // ("…/.claude-plugin/marketplace.json", "apps/desktop/vitruvian-speaker/README.md").
         // Everything else with a slash is left as written: "/plan", routes
         // ("/v1/speaker"), lists ("bun/deno/node.js", "in/ft/sq.ft."), pairs
@@ -94,8 +114,11 @@ public enum SpeakableNames {
                 matches(folder, "^\\.?[a-z0-9_-]+$")
                     || (index == 0 && matches(folder, "^[a-z0-9-]+(?:\\.[a-z0-9-]+)+$"))
             }
-            let marked = folders.contains { $0.hasPrefix(".") || $0.contains("-") || $0.contains("_") }
-            if plain, marked, matches(last, fileName) { return say(last) }
+            // A dot folder, or three or more folders with a dashed one: two
+            // dashed words and a name ("react-router/remix/next.js") is a list.
+            let marked = folders.contains { $0.hasPrefix(".") }
+                || (folders.count >= 3 && folders.contains { $0.contains("-") || $0.contains("_") })
+            if plain, marked, matches(last, fileName) || matches(last, dotFile) { return say(last) }
             return word
         }
         return words(word)
@@ -103,11 +126,13 @@ public enum SpeakableNames {
 
     /// "vitruvian-slack-mcp" and "web_search" as separate words, and a
     /// lowercase "mcp" spelled out. Only lowercase code-shaped names: an
-    /// underscore (\"web_search\", \"q4_K_M\"), or three or more dashed
-    /// parts. "well-known", "Mon-Fri-Sat",
+    /// underscore ("web_search", "q4_K_M"), or three or more dashed
+    /// parts. Dashed English ("up-to-date", "state-of-the-art"), "well-known", "Mon-Fri-Sat",
     /// "Q1-Q2-Q3", "COVID-19" and dates stay as written.
     static func words(_ word: String) -> String {
-        if matches(word, "^(?=.*[a-z])[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$") || matches(word, "^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+){2,}$") {
+        let english: Set<Substring> = ["to", "of", "the", "and", "a", "in", "on", "by", "for", "or", "at"]
+        if matches(word, "^(?=.*[a-z])[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$")
+            || (matches(word, "^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+){2,}$") && !word.split(separator: "-").contains(where: english.contains)) {
             return word.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { acronym(String($0)) }.joined(separator: " ")
         }
         // Two dashed parts stay joined, but "mcp-server" still says "MCP".
@@ -119,7 +144,7 @@ public enum SpeakableNames {
 
     /// A model tag's parts as words: "e4b-it-q4_K_M" is "e4b it q4 K M".
     private static func split(_ tag: String) -> String {
-        tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { acronym(String($0)) }.joined(separator: " ")
+        tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { say(String($0)) }.joined(separator: " ")
     }
 
     /// Lowercase acronyms are read as words ("mcp" as "MixP"); capitals are
@@ -129,7 +154,8 @@ public enum SpeakableNames {
     }
 
     private static let email = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$"
-    private static let fileName = "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.[a-z][a-z0-9]{0,5}$"
+    private static let fileName = "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.[a-z][a-z0-9]{0,15}$"
+    private static let dotFile = "^\\.[a-z0-9][a-z0-9._-]*$"
 
     /// Splits off the brackets, quotes and punctuation around a word.
     private static func peel(_ word: String) -> (String, String, String) {
