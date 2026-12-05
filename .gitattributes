@@ -76,7 +76,6 @@ apps/claude-code/plugins/*/.claude-plugin/plugin.json  rules-lint-ignored=true
 apps/mcp/*/server.json                                 rules-lint-ignored=true
 apps/suites/vitruvian-relay/connector/server.json                          rules-lint-ignored=true
 apps/suites/vitruvian-relay/connector/plugin/plugin.json                  rules-lint-ignored=true
-apps/suites/vitruvian-relay/connector/plugin/gemini-extension.json        rules-lint-ignored=true
 apps/suites/vitruvian-relay/connector/plugin/.claude-plugin/plugin.json   rules-lint-ignored=true
 apps/suites/vitruvian-relay/connector/plugin/.codex-plugin/plugin.json    rules-lint-ignored=true
 apps/suites/vitruvian-relay/connector/plugin/claude-desktop/manifest.json rules-lint-ignored=true

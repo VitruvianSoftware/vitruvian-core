@@ -255,7 +255,6 @@ mod in_sync_tests {
             "plugin/plugin.json",
             "plugin/.claude-plugin/plugin.json",
             "plugin/.codex-plugin/plugin.json",
-            "plugin/gemini-extension.json",
             "plugin/claude-desktop/manifest.json",
         ] {
             let m = load(&format!("{DIR}/{f}"));
@@ -267,13 +266,15 @@ mod in_sync_tests {
         assert_eq!(text(&codex, &["interface", "shortDescription"]), DESC);
         let desktop = load(&format!("{DIR}/plugin/claude-desktop/manifest.json"));
         assert_eq!(text(&desktop, &["display_name"]), TITLE);
-        for f in [
-            "plugin/.mcp.json",
-            "plugin/mcp_config.json",
-            "plugin/gemini-extension.json",
+        // Claude Code's file keys the server by the plugin's name; Antigravity's
+        // by `vrelay` (its tool names are mcp_<plugin>_<server>_<tool>, capped at
+        // 64 characters; connector/src/agents.rs ANTIGRAVITY_SERVER).
+        for (f, key) in [
+            ("plugin/.mcp.json", ID),
+            ("plugin/mcp_config.json", "vrelay"),
         ] {
             let m = load(&format!("{DIR}/{f}"));
-            assert_eq!(keys(m.subscript("mcpServers").unwrap()), [ID], "{f}");
+            assert_eq!(keys(m.subscript("mcpServers").unwrap()), [key], "{f}");
         }
 
         // The registry entry.
@@ -333,7 +334,6 @@ mod in_sync_tests {
             "claude-desktop",
             "codex-opencode",
             "antigravity",
-            "gemini-cli",
             "mcp",
         ] {
             assert!(
@@ -341,6 +341,11 @@ mod in_sync_tests {
                 "no {want} in {ecosystems:?}"
             );
         }
+        // Gemini CLI is deprecated: it is no longer a target of the plugin.
+        assert!(
+            !ecosystems.iter().any(|e| e == "gemini-cli"),
+            "gemini-cli is back in {ecosystems:?}"
+        );
         let installs = ext[0].subscript("installs").unwrap().iterate().unwrap();
         // It leads with installing the connector, which links to its install
         // instructions (the README) until the downloads page has an entry.
@@ -384,7 +389,6 @@ mod in_sync_tests {
             "plugin/plugin.json",
             "plugin/.claude-plugin/plugin.json",
             "plugin/.codex-plugin/plugin.json",
-            "plugin/gemini-extension.json",
             "plugin/.mcp.json",
             "plugin/mcp_config.json",
             "plugin/claude-desktop/manifest.json",

@@ -167,6 +167,30 @@ full path, as the Tesla plugin calls `teslactl`.
   site's marketplace, and the site lists the product, the connector download and
   the plugin.
 
+### Changes after 0.1.1 (2026-12-05)
+
+Gemini CLI is no longer a target (Google deprecated it), so everything above
+that names it is superseded: there is no `gemini-extension.json`, `--agents
+gemini` is refused, and `agents install` and `uninstall` only remove a Gemini
+CLI extension that an earlier vrelay installed (one it did not install is left
+alone). Antigravity, the `agy` CLI, stays. The Gemini app that connects to the
+relay by URL is unrelated and unchanged.
+
+Antigravity names each plugin tool `mcp_<plugin>_<server>_<tool>` and drops any
+name over 64 characters. With the server keyed by the plugin's name that left
+four characters for the tool, so 0.1.1 loaded none of its six tools there
+(`agy plugin validate` says so). The plugin keeps its name; only the server key
+in Antigravity's `mcp_config.json` is shortened, to `vrelay`, and every other
+agent keeps the long key. `agents install` rewrites a folder written with the
+old key in place. A test holds every tool `vrelay mcp` lists to the limit.
+
+Codex can also install the plugin from GitHub without vrelay, from the root
+marketplace (`codex plugin marketplace add VitruvianSoftware/vitruvian-core
+--sparse .claude-plugin --sparse apps/suites/vitruvian-relay/connector/plugin`,
+then `codex plugin add vitruvian-desktop-relay-mcp@vitruvian-core`). The
+connector must still be installed and signed in first. `vrelay agents install
+--agents codex` stays the primary step.
+
 ## What's left to the builder
 
 Names of internal functions, the MCP tool schemas, how the GitHub API is

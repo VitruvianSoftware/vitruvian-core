@@ -19,7 +19,7 @@
 // SOFTWARE.
 
 //! A stand-in for `claude`, `codex`, `gemini`, `opencode` and `launchctl`, for the
-//! tests of `vrelay agents`. The tests link this one binary under each name
+//! tests of `vrelay agents` (`gemini` only removes: Gemini CLI is no longer a target). The tests link this one binary under each name
 //! into a scratch folder and run it by that name; it acts as the name it was
 //! run by. Its state lives in `.state/` beside the link, so nothing outside
 //! the scratch folder is read or written except `$HOME`, which the test sets
@@ -56,19 +56,6 @@ fn write_json(p: &Path, v: &[Value]) {
 fn die(msg: &str) -> ! {
     eprintln!("{msg}");
     std::process::exit(1);
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for e in fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_tree(&e.path(), &dst);
-        } else {
-            fs::copy(e.path(), dst).unwrap();
-        }
-    }
 }
 
 fn claude(args: &[String], state: &Path) {
@@ -298,46 +285,19 @@ fn opencode(args: &[String]) {
     fs::write(&file, new).unwrap();
 }
 
-/// `gemini extensions install|uninstall|list`, with its extensions in
-/// `$HOME/.gemini/extensions`.
+/// `gemini extensions uninstall`, with its extensions in
+/// `$HOME/.gemini/extensions`. Gemini CLI is no longer a target, so vrelay only
+/// ever removes an extension from it: the tests put one there themselves.
 fn gemini(args: &[String]) {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let root = PathBuf::from(std::env::var("HOME").unwrap()).join(".gemini/extensions");
     match a.as_slice() {
-        ["extensions", "install", source, flags @ ..] => {
-            if !flags.contains(&"--consent") {
-                die("gemini stub: install without --consent would prompt");
-            }
-            let manifest = fs::read_to_string(Path::new(source).join("gemini-extension.json"))
-                .unwrap_or_else(|e| die(&format!("no gemini-extension.json in {source}: {e}")));
-            let name = serde_json::from_str::<Value>(&manifest).unwrap()["name"]
-                .as_str()
-                .unwrap()
-                .to_string();
-            let dst = root.join(&name);
-            if dst.exists() {
-                die(&format!(
-                    "Extension \"{name}\" is already installed. Please uninstall it first."
-                ));
-            }
-            copy_tree(Path::new(source), &dst);
-            fs::write(
-                dst.join(".gemini-extension-install.json"),
-                serde_json::to_string_pretty(&json!({"source": source, "type": "local"})).unwrap(),
-            )
-            .unwrap();
-        }
         ["extensions", "uninstall", name] => {
             let dst = root.join(name);
             if !dst.exists() {
                 die(&format!("Extension \"{name}\" not found."));
             }
             fs::remove_dir_all(dst).unwrap();
-        }
-        ["extensions", "list"] => {
-            for e in fs::read_dir(&root).into_iter().flatten().flatten() {
-                println!("{}", e.file_name().to_string_lossy());
-            }
         }
         other => die(&format!("gemini stub: unsupported arguments {other:?}")),
     }

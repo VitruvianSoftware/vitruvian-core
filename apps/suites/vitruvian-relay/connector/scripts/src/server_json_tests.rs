@@ -171,7 +171,6 @@ fn the_name_is_the_namespace_slack_uses_and_the_plugins_server_name() {
         "plugin/.claude-plugin/plugin.json",
         "plugin/.codex-plugin/plugin.json",
         "plugin/plugin.json",
-        "plugin/gemini-extension.json",
         "plugin/claude-desktop/manifest.json",
     ] {
         assert_eq!(text(&json_file(f), &["name"]), NAME, "{f}");

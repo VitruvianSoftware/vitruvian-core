@@ -127,9 +127,10 @@ exports_files([
     "src/version.rs",
 ])
 
-# Stand-ins for `claude`, `gemini`, `opencode` and `launchctl` (the agents
-# tests link it under each name in a scratch folder; it acts as the name it is
-# run by). Nothing real is ever reached by those tests.
+# Stand-ins for `claude`, `codex`, `gemini` (only to remove an extension an
+# earlier vrelay installed), `opencode` and `launchctl` (the agents tests link
+# it under each name in a scratch folder; it acts as the name it is run by).
+# Nothing real is ever reached by those tests.
 rust_binary(
     name = "fake_agent",
     testonly = True,

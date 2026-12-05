@@ -167,8 +167,8 @@ recognised by where it put it, its marker files and the shape of the entry, so
 nothing is listed twice and anything of that name that is not vrelay's is left
 alone.)
 
-vrelay ships as a plugin for Claude Code, Claude Desktop, Codex, Antigravity,
-Gemini CLI and OpenCode: two skills (`vrelay-setup`: install, sign in, add the
+vrelay ships as a plugin for Claude Code, Claude Desktop, Codex, Antigravity
+and OpenCode: two skills (`vrelay-setup`: install, sign in, add the
 URL in Claude, the rules; `vrelay-control`: status, pause, reload,
 recent calls, updates) and an MCP server, `vrelay mcp`, that the agent uses to
 check on and control the connector. The plugin lives in `plugin/` and is built
@@ -194,8 +194,8 @@ overwritten that is not this plugin's.
 | Claude Code | Writes a one-plugin marketplace to `~/Library/Application Support/vrelay/agents/claude-code` and installs it with `claude plugin` (user scope); an update asks Claude Code to take the new files. A `vitruvian-relay` marketplace registered from elsewhere (a checkout) is moved over, and put back if that fails |
 | Claude Desktop | Adds `mcpServers.vitruvian-desktop-relay-mcp` to `~/Library/Application Support/Claude/claude_desktop_config.json` (made if it is not there) running the installed vrelay with `mcp`. Only that entry is added or removed, in the file's own indentation and line endings, every other byte as it was; an entry of that name that vrelay did not write (anything but `command` = a `vrelay` and `args` = `["mcp"]`) is left alone and the install says so. Quit and reopen Claude Desktop afterwards |
 | Codex | Writes a one-plugin marketplace to `.../vrelay/agents/codex` and installs it with `codex plugin marketplace add` and `codex plugin add`: Codex's own plugin mechanism, which carries the skills and the MCP server together and is removed by `codex plugin remove`, with no hand edit of `~/.codex/config.toml` |
-| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-desktop-relay-mcp` (a link or another plugin's folder is refused) |
-| Gemini CLI | Writes the extension to `.../vrelay/agents/gemini` and installs it with `gemini extensions install --consent` (Gemini copies it; an update uninstalls vrelay's own and installs again). An extension of that name that vrelay did not install is left alone |
+| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-desktop-relay-mcp` (a link or another plugin's folder is refused). Its MCP server is keyed `vrelay` there, not `vitruvian-desktop-relay-mcp` like everywhere else: Antigravity names each tool `mcp_<plugin>_<server>_<tool>` and drops any name over 64 characters, and the long key left room for four characters, so no tool loaded (a test holds every tool to the limit). A folder an earlier version wrote with the long key is rewritten in place |
+| Gemini CLI | Not supported any more (Google deprecated it): nothing is written, and `--agents gemini` is refused. With no `--agents` list, `agents install` and `agents uninstall` remove a Gemini CLI extension that an earlier vrelay installed (`gemini extensions uninstall`, or its folder deleted when `gemini` is not on `PATH`) and say so; an extension of that name that vrelay did not install is left alone and reported. Antigravity (the `agy` CLI) is the Gemini-family agent that is supported |
 | OpenCode | `opencode mcp add --global` plus the skills in `~/.config/opencode/skills`; uninstall removes the entry from `opencode.jsonc` and keeps every other byte, comments included |
 
 `vrelay mcp` has six tools: `status`, `pause`, `reload_rules`, `list_tools`,
@@ -256,12 +256,27 @@ run when the first release exists, then kept current by it), and the plugin
 the plugin for each agent).
 
 The plugin's version moves with the connector's: release-please bumps
-`plugin/*/plugin.json`, `plugin/gemini-extension.json` and
+`plugin/*/plugin.json`, `plugin/plugin.json` and
 `plugin/claude-desktop/manifest.json` with `src/version.rs`, and a test fails if
 they disagree. The plugin is also listed in the repository's Claude Code
 marketplace (`claude plugin marketplace add VitruvianSoftware/vitruvian-core`,
 then `claude plugin install vitruvian-desktop-relay-mcp`), whose launcher runs the same
 installed vrelay.
+
+Codex reads that same marketplace straight from GitHub, with no vrelay needed
+to set it up:
+
+```
+codex plugin marketplace add VitruvianSoftware/vitruvian-core --sparse .claude-plugin --sparse apps/suites/vitruvian-relay/connector/plugin
+codex plugin add vitruvian-desktop-relay-mcp@vitruvian-core
+```
+
+As with Claude Code, install the connector and sign in first: the plugin only
+starts the vrelay that is installed (and says how to install it if there is
+none). `vrelay agents install --agents codex` is the step to prefer, since it
+also keeps the plugin current when vrelay updates; use one or the other, not
+both, as each lists the plugin under its own marketplace. (Checked with
+codex-cli 0.174.0 in a scratch `CODEX_HOME`, installing 0.1.1.)
 
 ## Commands
 
@@ -277,7 +292,7 @@ installed vrelay.
 | `vrelay version` | Prints the version |
 | `vrelay update [--check\|--disable\|--enable]` | Installs the newest release if there is one (see Releases and updates); `--check` only says whether there is; `--disable` / `--enable` turn automatic updates off / on |
 | `vrelay mcp` | A stdio MCP server for an agent on this Mac: `status`, `pause`, `reload_rules`, `list_tools`, `recent_calls`, `check_for_update` (see Agent plugins; no resume: that stays here, in a terminal) |
-| `vrelay agents install\|uninstall [--agents <list>] [--command <path>]` | Sets the plugin up in, or takes it out of, Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI and OpenCode |
+| `vrelay agents install\|uninstall [--agents <list>] [--command <path>]` | Sets the plugin up in, or takes it out of, Claude Code, Claude Desktop, Codex, Antigravity and OpenCode (and removes what an earlier vrelay put in Gemini CLI) |
 | `vrelay run` | The agent itself (launchd runs it) |
 
 ## Files
@@ -290,7 +305,7 @@ installed vrelay.
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.update.plist` | The update agent (`vrelay update` at login and every 6 hours) |
 | `<state folder>/auto-update-off` | Present while `vrelay update --disable` is in force |
-| `<state folder>/agents/` | What `vrelay agents install` writes for Claude Code, Codex and Gemini CLI (a marketplace or extension folder each); removed by `agents uninstall` |
+| `<state folder>/agents/` | What `vrelay agents install` writes for Claude Code and Codex (a marketplace folder each; an earlier vrelay also kept Gemini CLI's extension source here, which `agents install` and `uninstall` remove); removed by `agents uninstall` |
 
 A remote call that names a path in these folders, or in
 `~/.claude-server-commander` (desktop-commander's own log), is refused,

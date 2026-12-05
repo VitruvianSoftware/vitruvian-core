@@ -20,13 +20,12 @@
 
 //! `vrelay agents install|uninstall`: sets the plugin (`plugin/`, built into
 //! the binary) up in the AI agents on this Mac (Claude Code, Claude Desktop,
-//! Codex, Antigravity, Gemini CLI, OpenCode) and takes it out again.
+//! Codex, Antigravity, OpenCode) and takes it out again.
 //!
 //! Every agent gets the same skills and the same MCP server, `vrelay mcp`,
 //! pointed at the absolute path of the vrelay doing the install, so no agent
 //! depends on `PATH`. Where an agent has its own installer (Claude Code's
-//! plugin commands, `codex plugin`, `gemini extensions`, `opencode mcp add`) it
-//! is used, so
+//! plugin commands, `codex plugin`, `opencode mcp add`) it is used, so
 //! those agents' settings change through their own tools; otherwise the plugin
 //! folder is written directly. Claude Desktop has no installer for this, so its
 //! `claude_desktop_config.json` gets one `mcpServers` entry added, every other
@@ -36,8 +35,10 @@
 //! inside a build or temporary folder is never written into an agent.
 //!
 //! Ported from the Tesla plugin's installer
-//! (`apps/mcp/vitruvian-tesla-mcp/internal/agents`), with Gemini CLI added.
-//! Nothing here touches launchd or the connector's own sign-in or rules.
+//! (`apps/mcp/vitruvian-tesla-mcp/internal/agents`). Gemini CLI (deprecated by
+//! Google) is no longer set up; an install clears the extension an earlier
+//! vrelay left in it (`gemini_cleanup`). Nothing here touches launchd or the
+//! connector's own sign-in or rules.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,15 @@ use crate::Result;
 /// and `vitruvian-slack-mcp`), for the product's current name, Vitruvian
 /// Desktop Relay.
 pub const NAME: &str = "vitruvian-desktop-relay-mcp";
+
+/// The MCP server's key in Antigravity's plugin folder (`mcp_config.json`,
+/// shipped and written by `agents install`). Antigravity names each tool
+/// `mcp_<plugin>_<server>_<tool>` and drops any name over 64 characters, so
+/// with the plugin called [`NAME`] a server key of the same name left four
+/// characters for the tool and every tool was dropped. Only this key is short:
+/// the plugin keeps [`NAME`], and every other agent keeps [`NAME`] as its
+/// server key too. A test holds the longest tool name to the limit.
+pub const ANTIGRAVITY_SERVER: &str = "vrelay";
 
 /// What it was called before: `vrelay agents install` removes what an earlier
 /// version wrote under this name, so nothing is listed twice.
@@ -75,10 +85,6 @@ pub const EMBEDDED: &[(&str, &str)] = &[
         include_str!("../plugin/.codex-plugin/plugin.json"),
     ),
     (".mcp.json", include_str!("../plugin/.mcp.json")),
-    (
-        "gemini-extension.json",
-        include_str!("../plugin/gemini-extension.json"),
-    ),
     ("mcp_config.json", include_str!("../plugin/mcp_config.json")),
     ("plugin.json", include_str!("../plugin/plugin.json")),
     (
@@ -160,17 +166,19 @@ impl Plugin {
 pub enum Agent {
     ClaudeCode,
     Antigravity,
-    Gemini,
     OpenCode,
     Codex,
     ClaudeDesktop,
+    /// Gemini CLI, which Google deprecated: not a target any more, and not in
+    /// [`ALL`]. It is only the label on what `agents install` and `uninstall`
+    /// report about the extension an earlier vrelay installed there.
+    Gemini,
 }
 
 /// Every supported agent, in the order results are reported.
-pub const ALL: [Agent; 6] = [
+pub const ALL: [Agent; 5] = [
     Agent::ClaudeCode,
     Agent::Antigravity,
-    Agent::Gemini,
     Agent::OpenCode,
     Agent::Codex,
     Agent::ClaudeDesktop,
@@ -213,9 +221,16 @@ pub fn parse_agents(list: &str) -> Result<Vec<Agent>> {
         if part.is_empty() {
             continue;
         }
+        if part == Agent::Gemini.id() || part == "gemini-cli" {
+            return Err(
+                "Gemini CLI is no longer supported (Google deprecated it): use antigravity for the agy CLI. \
+                 `vrelay agents install` removes a Gemini CLI extension that vrelay installed earlier"
+                    .into(),
+            );
+        }
         let Some(a) = ALL.iter().find(|a| a.id() == part) else {
             return Err(format!(
-                "unknown agent {part:?}: use claude-code, claude-desktop, codex, antigravity, gemini or opencode"
+                "unknown agent {part:?}: use claude-code, claude-desktop, codex, antigravity or opencode"
             ));
         };
         if !out.contains(a) {
@@ -338,13 +353,15 @@ pub struct Installer<'a> {
     pub home: PathBuf,
     /// `XDG_CONFIG_HOME`, if set (and absolute).
     pub config_home: Option<PathBuf>,
-    /// vrelay's state folder; Claude Code's marketplace and the Gemini
-    /// extension's source are kept in it, under `agents/`.
+    /// vrelay's state folder; the Claude Code and Codex marketplaces (and the
+    /// source of the Gemini CLI extension an earlier vrelay wrote) are kept in
+    /// it, under `agents/`.
     pub data_dir: PathBuf,
     /// The vrelay the agents run (install only).
     pub command: PathBuf,
     pub plugin: &'a Plugin,
-    /// Runs `claude`, `codex`, `gemini` and `opencode`.
+    /// Runs `claude`, `codex`, `opencode` and, to clear an earlier vrelay's
+    /// extension, `gemini`.
     pub run: &'a dyn Runner,
     /// Finds `claude`, `codex`, `agy`, `gemini` and `opencode`.
     pub look_path: &'a dyn Fn(&str) -> Option<PathBuf>,
@@ -360,7 +377,7 @@ impl Installer<'_> {
             match a {
                 Agent::ClaudeCode => self.install_claude(),
                 Agent::Antigravity => self.install_antigravity(),
-                Agent::Gemini => self.install_gemini(),
+                Agent::Gemini => Err(GEMINI_GONE.into()),
                 Agent::OpenCode => self.install_opencode(),
                 Agent::Codex => self.install_codex(),
                 Agent::ClaudeDesktop => self.install_claude_desktop(),
@@ -375,7 +392,7 @@ impl Installer<'_> {
             match a {
                 Agent::ClaudeCode => self.uninstall_claude(),
                 Agent::Antigravity => self.uninstall_antigravity(),
-                Agent::Gemini => self.uninstall_gemini(),
+                Agent::Gemini => Err(GEMINI_GONE.into()),
                 Agent::OpenCode => self.uninstall_opencode(),
                 Agent::Codex => self.uninstall_codex(),
                 Agent::ClaudeDesktop => self.uninstall_claude_desktop(),
@@ -444,10 +461,6 @@ impl Installer<'_> {
         Self::legacy_note(&self.uninstall_antigravity_as(LEGACY_NAME))
     }
 
-    fn migrate_gemini(&self) -> Option<String> {
-        Self::legacy_note(&self.uninstall_gemini_as(LEGACY_NAME))
-    }
-
     fn migrate_claude_desktop(&self) -> Option<String> {
         Self::legacy_note(&self.uninstall_claude_desktop_as(LEGACY_NAME))
     }
@@ -470,13 +483,6 @@ impl Installer<'_> {
         Self::with_legacy(
             self.uninstall_antigravity_as(LEGACY_NAME),
             self.uninstall_antigravity_as(NAME),
-        )
-    }
-
-    fn uninstall_gemini(&self) -> Result<(Outcome, String)> {
-        Self::with_legacy(
-            self.uninstall_gemini_as(LEGACY_NAME),
-            self.uninstall_gemini_as(NAME),
         )
     }
 
@@ -530,8 +536,13 @@ impl Installer<'_> {
         marshal(&json!({"mcpServers": {NAME: self.server()?}}))
     }
 
-    /// Where the Claude Code marketplace and the Gemini extension's source
-    /// are written.
+    /// Antigravity's: the same server under [`ANTIGRAVITY_SERVER`].
+    fn antigravity_mcp_config(&self) -> Result<Vec<u8>> {
+        marshal(&json!({"mcpServers": {ANTIGRAVITY_SERVER: self.server()?}}))
+    }
+
+    /// Where the Claude Code and Codex marketplaces are written (and where the
+    /// Gemini CLI extension's source was).
     fn agents_dir(&self) -> PathBuf {
         self.data_dir.join("agents")
     }
@@ -738,7 +749,10 @@ impl Installer<'_> {
         // Before anything is changed, the earlier name's cleanup included.
         check_antigravity_owned(&dir, NAME)?;
         let migrated = self.migrate_antigravity();
-        let mcp = self.mcp_config()?;
+        // An earlier version wrote the server under NAME, which Antigravity
+        // cannot use (see ANTIGRAVITY_SERVER): this takes the folder in place
+        // (ownership checked above), so the old key is not left beside the new.
+        let mcp = self.antigravity_mcp_config()?;
         replace_dir(&dir, |tmp| {
             write_file(
                 &tmp.join("plugin.json"),
@@ -765,10 +779,14 @@ impl Installer<'_> {
         Ok((Outcome::Removed, format!("deleted {}", dir.display())))
     }
 
-    // ---- Gemini CLI ---------------------------------------------------------
+    // ---- Gemini CLI (cleanup only) -------------------------------------------
+    //
+    // Google deprecated Gemini CLI, so it is no longer a target: nothing is
+    // installed into it. What an earlier vrelay installed there is removed
+    // (`gemini_cleanup`), and only that.
 
-    /// The extension as vrelay writes it, which `gemini extensions install`
-    /// copies from.
+    /// The extension as an earlier vrelay wrote it, which `gemini extensions
+    /// install` copied from.
     fn gemini_source(&self) -> PathBuf {
         self.agents_dir().join("gemini")
     }
@@ -778,44 +796,39 @@ impl Installer<'_> {
         self.home.join(".gemini/extensions").join(name)
     }
 
-    fn install_gemini(&self) -> Result<(Outcome, String)> {
-        let Some(gemini) = (self.look_path)("gemini") else {
-            return Ok((Outcome::Skipped, "gemini is not on PATH".into()));
+    /// Removes the Gemini CLI extension an earlier vrelay installed, under
+    /// both names, and says what it did: `None` when there was none. One that
+    /// vrelay did not install is left alone and reported (as skipped, never as
+    /// a failure: nothing here is a target any more).
+    pub fn gemini_cleanup(&self) -> Option<Report> {
+        if self.validate().is_err() {
+            return None;
+        }
+        let (mut removed, mut left) = (Vec::new(), Vec::new());
+        for name in [LEGACY_NAME, NAME] {
+            match self.uninstall_gemini_as(name) {
+                Ok((Outcome::Removed, d)) => removed.push(d),
+                Ok(_) => {}
+                Err(e) => left.push(e),
+            }
+        }
+        let (outcome, mut parts) = if removed.is_empty() {
+            (Outcome::Skipped, Vec::new())
+        } else {
+            (
+                Outcome::Removed,
+                vec![format!(
+                    "removed what an earlier vrelay installed ({}); Gemini CLI is no longer supported",
+                    removed.join(", ")
+                )],
+            )
         };
-        let source = self.gemini_source();
-        let installed = self.gemini_dir(NAME);
-        // Before anything is written or changed, the earlier name's cleanup
-        // included.
-        check_gemini_owned(&installed, &source, NAME)?;
-        let migrated = self.migrate_gemini();
-        let mut manifest = self.plugin.json("gemini-extension.json")?;
-        manifest["mcpServers"] = json!({NAME: self.server()?});
-        let manifest = marshal(&manifest)?;
-        replace_dir(&source, |tmp| {
-            write_file(&tmp.join("gemini-extension.json"), &manifest)?;
-            self.write_skills(&tmp.join("skills"))
-        })?;
-        let mut detail = format!("extension {NAME}, copied from {}", source.display());
-        if std::fs::symlink_metadata(&installed).is_ok() {
-            // Gemini CLI has no in-place update: this one is ours (checked
-            // above), so it goes and the new files come in.
-            self.run(&gemini, &["extensions", "uninstall", NAME])?;
-            detail.push_str(" (replaced the earlier copy)");
-        }
-        self.run(
-            &gemini,
-            &[
-                "extensions",
-                "install",
-                utf8(&source)?,
-                "--consent",
-                "--skip-settings",
-            ],
-        )?;
-        if let Some(n) = migrated {
-            detail.push_str(&format!("; {n}"));
-        }
-        Ok((Outcome::Installed, detail))
+        parts.extend(left);
+        (!parts.is_empty()).then(|| Report {
+            agent: Agent::Gemini,
+            outcome,
+            detail: parts.join("; "),
+        })
     }
 
     fn uninstall_gemini_as(&self, name: &str) -> Result<(Outcome, String)> {
@@ -1469,7 +1482,8 @@ fn opencode_entry_is_ours(v: &Value) -> bool {
 }
 
 /// Whether an Antigravity `mcp_config.json` is the one this installer writes:
-/// one server, `name`, running `[<an absolute path ending /vrelay>] mcp` and
+/// one server, keyed `name` (what an earlier version wrote) or
+/// [`ANTIGRAVITY_SERVER`] (what this one writes), running `[<an absolute path ending /vrelay>] mcp` and
 /// nothing else in it.
 fn antigravity_config_is_ours(text: &str, name: &str) -> bool {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
@@ -1483,14 +1497,17 @@ fn antigravity_config_is_ours(text: &str, name: &str) -> bool {
     };
     top.len() == 1
         && servers.len() == 1
-        && servers.get(name).is_some_and(|e| {
-            e.as_object().is_some_and(|o| o.len() == 2)
-                && e.get("args") == Some(&json!(["mcp"]))
-                && e.get("command").and_then(Value::as_str).is_some_and(|c| {
-                    let p = Path::new(c);
-                    p.is_absolute() && p.file_name().is_some_and(|n| n == "vrelay")
-                })
-        })
+        && servers
+            .get(ANTIGRAVITY_SERVER)
+            .or_else(|| servers.get(name))
+            .is_some_and(|e| {
+                e.as_object().is_some_and(|o| o.len() == 2)
+                    && e.get("args") == Some(&json!(["mcp"]))
+                    && e.get("command").and_then(Value::as_str).is_some_and(|c| {
+                        let p = Path::new(c);
+                        p.is_absolute() && p.file_name().is_some_and(|n| n == "vrelay")
+                    })
+            })
 }
 
 /// Refuses a plugin folder that vrelay did not write, and a link: install
@@ -1557,6 +1574,9 @@ fn check_gemini_owned(installed: &Path, source: &Path, name: &str) -> Result<()>
         installed.display()
     ))
 }
+
+/// What installing or uninstalling for Gemini CLI itself says.
+const GEMINI_GONE: &str = "Gemini CLI is no longer supported";
 
 /// Left in each skill folder install writes, so a later install or uninstall
 /// knows the folder is this plugin's.
@@ -1908,7 +1928,7 @@ pub struct Cli<'a> {
     pub now: u64,
 }
 
-const USAGE: &str = "usage: vrelay agents <install|uninstall> [--agents claude-code,claude-desktop,codex,antigravity,gemini,opencode] [--command <path to vrelay>]";
+const USAGE: &str = "usage: vrelay agents <install|uninstall> [--agents claude-code,claude-desktop,codex,antigravity,opencode] [--command <path to vrelay>]";
 
 impl Cli<'_> {
     /// `vrelay agents install|uninstall ...`. Prints one line per agent;
@@ -1935,6 +1955,9 @@ impl Cli<'_> {
             }
         }
         let list = parse_agents(&only)?;
+        // With no list (every agent), Gemini CLI's leftover extension from an
+        // earlier vrelay goes too; a named list touches only what it names.
+        let every_agent = matches!(only.trim(), "" | "all");
         let plugin = Plugin::embedded();
         let mut installer = Installer {
             home: self.home.clone(),
@@ -1946,7 +1969,7 @@ impl Cli<'_> {
             look_path: self.look_path,
         };
         installer.validate()?;
-        let reports = if remove {
+        let mut reports = if remove {
             installer.uninstall(&list)
         } else {
             installer.command =
@@ -1958,6 +1981,9 @@ impl Cli<'_> {
             );
             installer.install(&list)
         };
+        if every_agent {
+            reports.extend(installer.gemini_cleanup());
+        }
         let result = report(out, &reports, remove);
         self.log(if remove { "uninstall" } else { "install" }, &reports);
         result

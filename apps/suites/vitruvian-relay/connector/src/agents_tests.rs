@@ -72,7 +72,7 @@ impl Drop for Rig {
     }
 }
 
-/// `present` is which of `claude`, `gemini`, `opencode` and `agy` exist.
+/// `present` is which of `claude`, `codex`, `gemini`, `opencode` and `agy` exist.
 fn rig(name: &str, present: &[&str]) -> Rig {
     rig_with(name, present, None)
 }
@@ -225,10 +225,6 @@ impl Rig {
         self.data.join("agents/gemini")
     }
 
-    fn gemini_dir(&self) -> PathBuf {
-        self.home.join(".gemini/extensions").join(NAME)
-    }
-
     fn opencode_dir(&self) -> PathBuf {
         match &self.config_home {
             Some(c) => c.join("opencode"),
@@ -278,6 +274,20 @@ fn assert_server(v: &Value, cmd: &Path) {
     assert_eq!(v["mcpServers"].as_object().unwrap().len(), 1);
 }
 
+/// What `agents install` writes for Antigravity: the same server, under the
+/// short key (see `ANTIGRAVITY_SERVER`), and nothing under the long one.
+fn assert_agy_server(v: &Value, cmd: &Path) {
+    let s = &v["mcpServers"]["vrelay"];
+    assert_eq!(s["command"], cmd.to_str().unwrap());
+    assert_eq!(s["args"], json!(["mcp"]));
+    assert_eq!(
+        v["mcpServers"].as_object().unwrap().len(),
+        1,
+        "only the short key, never both: {v}"
+    );
+    assert!(v["mcpServers"].get(NAME).is_none(), "{v}");
+}
+
 // ---------------------------------------------------------- the plugin
 
 #[test]
@@ -318,7 +328,6 @@ fn the_manifests_parse_and_agree_on_name_version_and_description() {
         ".claude-plugin/plugin.json",
         ".codex-plugin/plugin.json",
         "plugin.json",
-        "gemini-extension.json",
     ];
     let parsed: Vec<Value> = files
         .iter()
@@ -355,12 +364,13 @@ fn the_manifests_parse_and_agree_on_name_version_and_description() {
 
 #[test]
 fn every_manifest_starts_the_same_server_running_vrelay_mcp() {
-    let entry = |f: &str| read_json_str(embedded(f))["mcpServers"][NAME].clone();
-    let want = entry(".mcp.json");
-    for f in ["mcp_config.json", "gemini-extension.json"] {
-        assert_eq!(entry(f), want, "{f}");
-    }
-    for f in [".mcp.json", "mcp_config.json", "gemini-extension.json"] {
+    // Claude Code's file names the server for the plugin; Antigravity's has
+    // the short key (its tool names are mcp_<plugin>_<server>_<tool>, capped
+    // at 64 characters), but starts the very same command.
+    let entry = |f: &str, key: &str| read_json_str(embedded(f))["mcpServers"][key].clone();
+    let want = entry(".mcp.json", NAME);
+    assert_eq!(entry("mcp_config.json", "vrelay"), want, "mcp_config.json");
+    for f in [".mcp.json", "mcp_config.json"] {
         assert_eq!(
             read_json_str(embedded(f))["mcpServers"]
                 .as_object()
@@ -370,6 +380,12 @@ fn every_manifest_starts_the_same_server_running_vrelay_mcp() {
             "{f}"
         );
     }
+    assert!(
+        read_json_str(embedded("mcp_config.json"))["mcpServers"]
+            .get(NAME)
+            .is_none(),
+        "the long server key is back in mcp_config.json"
+    );
     assert_eq!(want["command"], "sh");
     assert_eq!(want["args"][0], "-c");
     let script = want["args"][1].as_str().unwrap();
@@ -528,7 +544,6 @@ fn the_plugin_version_is_a_release_please_extra_file() {
             "plugin/.claude-plugin/plugin.json",
             "plugin/.codex-plugin/plugin.json",
             "plugin/claude-desktop/manifest.json",
-            "plugin/gemini-extension.json",
             "plugin/plugin.json",
         ]
     );
@@ -547,8 +562,8 @@ fn agent_lists_are_parsed() {
     assert_eq!(parse_agents("").unwrap(), ALL.to_vec());
     assert_eq!(parse_agents("all").unwrap(), ALL.to_vec());
     assert_eq!(
-        parse_agents(" Claude-Code , gemini,gemini ").unwrap(),
-        [Agent::ClaudeCode, Agent::Gemini]
+        parse_agents(" Claude-Code , codex,codex ").unwrap(),
+        [Agent::ClaudeCode, Agent::Codex]
     );
     assert_eq!(parse_agents("opencode").unwrap(), [Agent::OpenCode]);
     assert!(parse_agents("claude")
@@ -556,22 +571,20 @@ fn agent_lists_are_parsed() {
         .contains("unknown agent"));
     assert!(parse_agents(",").unwrap_err().contains("no agents"));
     assert_eq!(
-        ALL.map(|a| a.id()),
+        ALL.iter().map(|a| a.id()).collect::<Vec<_>>(),
         [
             "claude-code",
             "antigravity",
-            "gemini",
             "opencode",
             "codex",
             "claude-desktop"
         ]
     );
     assert_eq!(
-        ALL.map(|a| a.title()),
+        ALL.iter().map(|a| a.title()).collect::<Vec<_>>(),
         [
             "Claude Code",
             "Antigravity",
-            "Gemini CLI",
             "OpenCode",
             "Codex",
             "Claude Desktop"
@@ -585,7 +598,7 @@ fn agent_lists_are_parsed() {
 
 #[test]
 fn relative_folders_are_refused_before_anything_runs() {
-    let r = rig("relative", &["claude", "gemini", "opencode", "codex"]);
+    let r = rig("relative", &["claude", "opencode", "codex"]);
     for bad in 0..3 {
         let mut i = r.inst();
         match bad {
@@ -902,7 +915,7 @@ fn antigravity_gets_the_plugin_folder_without_the_claude_mcp_file() {
         ]
     );
     assert_eq!(files["plugin.json"], embedded("plugin.json").as_bytes());
-    assert_server(&read_json(&dir.join("mcp_config.json")), &r.cmd);
+    assert_agy_server(&read_json(&dir.join("mcp_config.json")), &r.cmd);
     // Written directly: no program was run.
     assert!(r.calls().is_empty());
     // Safe to repeat, and a later install writes the new files.
@@ -912,7 +925,7 @@ fn antigravity_gets_the_plugin_folder_without_the_claude_mcp_file() {
     i.command = r.root.join("elsewhere/vrelay");
     executable(&i.command, "#!/bin/sh\n");
     i.install(&[Agent::Antigravity]);
-    assert_server(
+    assert_agy_server(
         &read_json(&dir.join("mcp_config.json")),
         &r.root.join("elsewhere/vrelay"),
     );
@@ -989,193 +1002,464 @@ fn antigravity_uninstall_removes_only_its_own_folder() {
     assert!(sibling.exists());
 }
 
-// --------------------------------------------------------- Gemini CLI
+/// What Antigravity (agy 1.5.x) does with a plugin's tools: each is named
+/// `mcp_<plugin>_<server>_<tool>`, and a name over 64 characters is dropped
+/// (`agy plugin validate`: "tools with names longer than N characters won't
+/// load ... Shorten the plugin or server name"). With the server keyed by the
+/// plugin's own name that left four characters for the tool, so every tool of
+/// the plugin went missing.
+const ANTIGRAVITY_TOOL_NAME_MAX: usize = 64;
 
-fn extension_install_record(r: &Rig) -> Value {
-    read_json(&r.gemini_dir().join(".gemini-extension-install.json"))
+/// The tool names `vrelay mcp` lists, from the code that lists them.
+fn served_tool_names() -> Vec<String> {
+    let names: Vec<String> = crate::mcp::tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        names,
+        crate::mcp::TOOL_NAMES.to_vec(),
+        "tools() and TOOL_NAMES disagree"
+    );
+    assert!(!names.is_empty());
+    names
+}
+
+/// Every tool's Antigravity name for a plugin folder's two files, and the
+/// ones that are too long.
+fn too_long_for_antigravity(plugin_json: &str, mcp_config: &str) -> Vec<String> {
+    let plugin = read_json_str(plugin_json)["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let config = read_json_str(mcp_config);
+    let servers: Vec<&String> = config["mcpServers"].as_object().unwrap().keys().collect();
+    assert!(!servers.is_empty(), "no server in the mcp_config.json");
+    let mut bad = Vec::new();
+    for server in servers {
+        for tool in served_tool_names() {
+            let full = format!("mcp_{plugin}_{server}_{tool}");
+            if full.len() > ANTIGRAVITY_TOOL_NAME_MAX {
+                bad.push(format!("{full} ({} characters)", full.len()));
+            }
+        }
+    }
+    bad
 }
 
 #[test]
-fn gemini_install_writes_the_extension_and_has_gemini_install_it() {
-    let r = rig("gemini-install", &["gemini"]);
-    let rep = r.install(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
-    let source = r.gemini_source();
-    let manifest = read_json(&source.join("gemini-extension.json"));
-    assert_eq!(manifest["name"], NAME);
-    assert_eq!(manifest["version"], crate::version::VERSION);
-    assert_server(&manifest, &r.cmd);
-    for s in ["vrelay-setup", "vrelay-control"] {
-        assert!(source.join(format!("skills/{s}/SKILL.md")).is_file());
+fn every_tool_fits_antigravitys_64_character_name_in_the_shipped_plugin_and_in_what_install_writes()
+{
+    // The folder that ships (and the release tarball holds as it is).
+    let bad = too_long_for_antigravity(embedded("plugin.json"), embedded("mcp_config.json"));
+    assert!(
+        bad.is_empty(),
+        "Antigravity drops these tools of the shipped plugin: {bad:?}"
+    );
+    // What `vrelay agents install` writes into ~/.gemini/config/plugins.
+    let r = rig("agy-tool-names", &["agy"]);
+    assert_eq!(r.install(Agent::Antigravity).outcome, Outcome::Installed);
+    let dir = r.antigravity_dir();
+    let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+    let bad = too_long_for_antigravity(&read("plugin.json"), &read("mcp_config.json"));
+    assert!(
+        bad.is_empty(),
+        "Antigravity drops these tools of the installed plugin: {bad:?}"
+    );
+    // The longest one is what the budget has to hold: say how much room is left.
+    let longest = served_tool_names().iter().map(String::len).max().unwrap();
+    let plugin = read_json_str(&read("plugin.json"))["name"]
+        .as_str()
+        .unwrap()
+        .len();
+    assert!("mcp_".len() + plugin + 1 + "vrelay".len() + 1 + longest <= ANTIGRAVITY_TOOL_NAME_MAX);
+    // The check itself sees the old shape: the plugin's own name as the
+    // server key is 76 characters for `check_for_update`.
+    let old = json!({"mcpServers": {NAME: {"command": "x"}}}).to_string();
+    let bad = too_long_for_antigravity(embedded("plugin.json"), &old);
+    assert!(
+        bad.iter().any(|b| b.contains("check_for_update")),
+        "{bad:?}"
+    );
+}
+
+/// What vrelay 0.1.1 wrote for Antigravity: the server under the plugin's
+/// own name, and the marker.
+fn write_old_antigravity_folder(r: &Rig, marker: bool) -> PathBuf {
+    let dir = r.antigravity_dir();
+    std::fs::create_dir_all(dir.join("skills/vrelay-setup")).unwrap();
+    std::fs::write(dir.join("plugin.json"), embedded("plugin.json")).unwrap();
+    std::fs::write(
+        dir.join("mcp_config.json"),
+        json!({"mcpServers": {NAME: {"command": r.cmd, "args": ["mcp"]}}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("skills/vrelay-setup/SKILL.md"), "old skill text").unwrap();
+    if marker {
+        std::fs::write(dir.join(".vitruvian-desktop-relay-mcp"), "").unwrap();
     }
-    // `gemini extensions install` made the copy, from vrelay's own folder.
-    assert_eq!(
-        r.calls(),
-        [format!(
-            "gemini extensions install {} --consent --skip-settings",
-            source.display()
-        )]
-    );
-    assert_server(
-        &read_json(&r.gemini_dir().join("gemini-extension.json")),
-        &r.cmd,
-    );
-    let record = extension_install_record(&r);
-    assert_eq!(record["type"], "local");
-    assert_eq!(record["source"], source.to_str().unwrap());
+    dir
+}
+
+#[test]
+fn antigravity_install_rewrites_a_folder_with_the_old_long_server_key_in_place() {
+    for marker in [true, false] {
+        let r = rig(&format!("agy-upgrade-{marker}"), &["agy"]);
+        let dir = write_old_antigravity_folder(&r, marker);
+        let rep = r.install(Agent::Antigravity);
+        assert_eq!(rep.outcome, Outcome::Installed, "{marker}: {rep:?}");
+        // The short key only: not both, and nothing left of the old file.
+        assert_agy_server(&read_json(&dir.join("mcp_config.json")), &r.cmd);
+        // The folder is a fresh install's, file for file (each rig's vrelay
+        // has its own path, so only mcp_config.json differs).
+        let fresh = rig(&format!("agy-upgrade-fresh-{marker}"), &["agy"]);
+        fresh.install(Agent::Antigravity);
+        let (mut got, mut want) = (tree(&dir), tree(&fresh.antigravity_dir()));
+        got.remove("mcp_config.json");
+        want.remove("mcp_config.json");
+        assert_eq!(got, want, "{marker}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("skills/vrelay-setup/SKILL.md")).unwrap(),
+            embedded("skills/vrelay-setup/SKILL.md")
+        );
+    }
+}
+
+#[test]
+fn antigravity_uninstall_removes_a_folder_with_the_old_long_server_key() {
+    for marker in [true, false] {
+        let r = rig(&format!("agy-old-uninstall-{marker}"), &["agy"]);
+        let dir = write_old_antigravity_folder(&r, marker);
+        let rep = r.uninstall(Agent::Antigravity);
+        assert_eq!(rep.outcome, Outcome::Removed, "{marker}: {rep:?}");
+        assert!(!dir.exists(), "{marker}");
+    }
+}
+
+#[test]
+fn antigravity_takes_a_marker_less_folder_with_the_short_key_and_not_one_with_another_servers_entry(
+) {
+    let r = rig("agy-short-no-marker", &["agy"]);
+    let dir = r.antigravity_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("plugin.json"), embedded("plugin.json")).unwrap();
+    std::fs::write(
+        dir.join("mcp_config.json"),
+        json!({"mcpServers": {"vrelay": {"command": r.cmd, "args": ["mcp"]}}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(r.install(Agent::Antigravity).outcome, Outcome::Installed);
+    assert_eq!(r.uninstall(Agent::Antigravity).outcome, Outcome::Removed);
+    // A "vrelay" entry that runs something else is not ours.
+    let r = rig("agy-short-foreign", &["agy"]);
+    let dir = r.antigravity_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("plugin.json"), embedded("plugin.json")).unwrap();
+    std::fs::write(
+        dir.join("mcp_config.json"),
+        json!({"mcpServers": {"vrelay": {"command": "/home/me/other-tool", "args": ["serve"]}}})
+            .to_string(),
+    )
+    .unwrap();
+    let before = tree(&dir);
+    for rep in [
+        r.install(Agent::Antigravity),
+        r.uninstall(Agent::Antigravity),
+    ] {
+        assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+    }
+    assert_eq!(tree(&dir), before);
+}
+
+#[test]
+fn the_other_agents_keep_the_plugins_own_name_as_their_server_key() {
+    // Only Antigravity's tool names carry the server key, and Claude Code's
+    // were checked working with this one: nothing else changes.
+    let r = rig("server-keys", &["claude", "codex"]);
+    r.install(Agent::ClaudeCode);
+    r.install(Agent::Codex);
+    for dir in [r.claude_dir().join("plugin"), codex_plugin_dir(&r)] {
+        assert_server(&read_json(&dir.join(".mcp.json")), &r.cmd);
+    }
+    let r = rig("server-key-opencode", &["opencode"]);
+    r.install(Agent::OpenCode);
     assert!(r
-        .gemini_dir()
-        .join("skills/vrelay-setup/SKILL.md")
-        .is_file());
+        .calls()
+        .iter()
+        .any(|c| c.starts_with(&format!("opencode mcp add --global {NAME} -- "))));
+    let r = rig("server-key-desktop", &[]);
+    std::fs::create_dir_all(r.desktop_dir()).unwrap();
+    r.install(Agent::ClaudeDesktop);
+    assert!(read_json(&r.desktop_config())["mcpServers"]
+        .get(NAME)
+        .is_some());
+}
+
+// ------------------------------------------- Gemini CLI: cleanup only
+//
+// Google deprecated Gemini CLI, so it is not a target. What an earlier
+// vrelay installed there is removed; anything else is left alone.
+
+/// An extension as `gemini extensions install` left it from `source`.
+fn seed_gemini_extension(r: &Rig, name: &str, source: &Path) -> PathBuf {
+    let dir = r.home.join(".gemini/extensions").join(name);
+    std::fs::create_dir_all(dir.join("skills/vrelay-setup")).unwrap();
+    std::fs::write(
+        dir.join("gemini-extension.json"),
+        json!({"name": name, "version": "0.1.1"}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("skills/vrelay-setup/SKILL.md"), "skill").unwrap();
+    std::fs::write(
+        dir.join(".gemini-extension-install.json"),
+        json!({"source": source, "type": "local"}).to_string(),
+    )
+    .unwrap();
+    dir
+}
+
+/// What an earlier vrelay wrote and installed: the source folder, and the
+/// extension (under `name`) Gemini CLI copied from it.
+fn seed_ours_in_gemini(r: &Rig, names: &[&str]) -> Vec<PathBuf> {
+    std::fs::create_dir_all(r.gemini_source()).unwrap();
+    std::fs::write(r.gemini_source().join("gemini-extension.json"), "{}").unwrap();
+    names
+        .iter()
+        .map(|n| seed_gemini_extension(r, n, &r.gemini_source()))
+        .collect()
+}
+
+fn gemini_calls(r: &Rig) -> Vec<String> {
+    r.calls_to("gemini")
 }
 
 #[test]
-fn gemini_install_twice_replaces_its_own_extension() {
-    let r = rig("gemini-twice", &["gemini"]);
-    r.install(Agent::Gemini);
-    let first = tree(&r.gemini_dir());
-    for _ in 0..2 {
-        let rep = r.install(Agent::Gemini);
-        assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
-        assert!(rep.detail.contains("replaced the earlier copy"), "{rep:?}");
+fn gemini_cli_is_not_a_target_any_more_and_asking_for_it_says_so() {
+    assert!(ALL.iter().all(|a| a.id() != "gemini"));
+    assert!(parse_agents("all")
+        .unwrap()
+        .iter()
+        .all(|a| a.id() != "gemini"));
+    for list in ["gemini", "claude-code,gemini", " Gemini ", "gemini-cli"] {
+        let e = parse_agents(list).unwrap_err();
+        assert!(
+            e.contains("Gemini CLI is no longer supported"),
+            "{list}: {e}"
+        );
+        assert!(!e.contains("unknown agent"), "{list}: {e}");
     }
-    assert_eq!(tree(&r.gemini_dir()), first);
-    let calls = r.calls();
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|c| c.contains("extensions uninstall vitruvian-desktop-relay-mcp"))
-            .count(),
-        2,
-        "{calls:?}"
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|c| c.contains("extensions install"))
-            .count(),
-        3,
-        "{calls:?}"
-    );
-    // The new files come in: a moved vrelay is the one the extension runs.
-    let mut i = r.inst();
-    i.command = r.root.join("elsewhere/vrelay");
-    executable(&i.command, "#!/bin/sh\n");
-    assert_eq!(i.install(&[Agent::Gemini])[0].outcome, Outcome::Installed);
-    assert_server(
-        &read_json(&r.gemini_dir().join("gemini-extension.json")),
-        &r.root.join("elsewhere/vrelay"),
-    );
+    // The command says it too, before anything is touched, and the usage does
+    // not offer it.
+    let r = rig("gemini-asked-for", &["claude", "gemini"]);
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let cmd = r.cmd.to_str().unwrap();
+    for a in [
+        vec!["install", "--command", cmd, "--agents", "gemini"],
+        vec!["uninstall", "--agents=gemini"],
+    ] {
+        let (res, out) = run_cli(&c, &a);
+        let e = res.unwrap_err();
+        assert!(e.contains("no longer supported"), "{a:?}: {e}");
+        assert!(out.is_empty(), "{out}");
+    }
+    assert!(r.calls().is_empty() && !r.data.exists());
+    let e = run_cli(&c, &["frobnicate"]).0.unwrap_err();
+    assert!(!e.to_lowercase().contains("gemini"), "{e}");
+    // And installing for it through the installer is a failure with that
+    // message, not a quiet install.
+    let rep = r.install(Agent::Gemini);
+    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+    assert!(rep.detail.contains("no longer supported"), "{rep:?}");
+    assert!(r.calls().is_empty());
 }
 
 #[test]
-fn gemini_never_replaces_an_extension_of_the_same_name_it_did_not_install() {
-    // Each is an extension called vitruvian-desktop-relay-mcp that vrelay did not install.
-    let make: [(&str, Setup); 4] = [
-        ("no-record", |r| {
-            std::fs::create_dir_all(r.gemini_dir()).unwrap();
-            std::fs::write(r.gemini_dir().join("gemini-extension.json"), "{}").unwrap();
-        }),
+fn a_default_install_no_longer_installs_into_gemini_cli() {
+    let r = rig("gemini-no-install", &["gemini", "claude", "codex", "agy"]);
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    // Nothing for it: no call to gemini, no extension, no source folder, and
+    // no line about it in the output.
+    assert!(gemini_calls(&r).is_empty(), "{:?}", r.calls());
+    assert!(!r.home.join(".gemini/extensions").exists());
+    assert!(!r.gemini_source().exists());
+    assert!(!out.contains("Gemini"), "{out}");
+}
+
+#[test]
+fn install_removes_a_gemini_cli_extension_vrelay_installed_under_either_name_and_says_so() {
+    let r = rig("gemini-cleanup", &["gemini", "claude"]);
+    let dirs = seed_ours_in_gemini(&r, &[NAME, OLD]);
+    let other = r.home.join(".gemini/extensions/someone-elses");
+    std::fs::create_dir_all(&other).unwrap();
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    assert!(out.contains("Gemini CLI   removed"), "{out}");
+    assert!(out.contains("no longer supported"), "{out}");
+    for d in &dirs {
+        assert!(!d.exists(), "{}", d.display());
+    }
+    assert!(!r.gemini_source().exists());
+    assert!(
+        other.exists(),
+        "an extension that is not vrelay's was touched"
+    );
+    // Through Gemini's own command, once for each name, and no install.
+    let calls = gemini_calls(&r);
+    assert_eq!(
+        calls,
+        [
+            format!("gemini extensions uninstall {OLD}"),
+            format!("gemini extensions uninstall {NAME}")
+        ]
+    );
+    // Said again on the next run? No: it is gone, so the output is quiet.
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok() && !out.contains("Gemini"), "{res:?}\n{out}");
+    // The log records it.
+    let log = std::fs::read_to_string(r.root.join("logs/agents.log")).unwrap();
+    assert!(log.contains("gemini removed"), "{log}");
+}
+
+#[test]
+fn install_leaves_a_gemini_cli_extension_vrelay_did_not_install_and_reports_it_without_failing() {
+    let make: [(&str, Setup); 3] = [
         ("other-source", |r| {
-            std::fs::create_dir_all(r.gemini_dir()).unwrap();
-            std::fs::write(
-                r.gemini_dir().join(".gemini-extension-install.json"),
-                json!({"source": "/somewhere/else", "type": "local"}).to_string(),
-            )
-            .unwrap();
+            seed_gemini_extension(r, NAME, Path::new("/somewhere/else"));
+            seed_gemini_extension(r, OLD, Path::new("/somewhere/else"));
         }),
-        ("github-release", |r| {
-            std::fs::create_dir_all(r.gemini_dir()).unwrap();
-            std::fs::write(
-                r.gemini_dir().join(".gemini-extension-install.json"),
-                json!({"source": r.gemini_source(), "type": "github-release"}).to_string(),
-            )
-            .unwrap();
+        ("no-record", |r| {
+            for n in [NAME, OLD] {
+                let d = r.home.join(".gemini/extensions").join(n);
+                std::fs::create_dir_all(&d).unwrap();
+                std::fs::write(d.join("gemini-extension.json"), "{}").unwrap();
+            }
         }),
         ("link", |r| {
             let target = r.root.join("checkout/plugin");
             std::fs::create_dir_all(&target).unwrap();
-            std::fs::create_dir_all(r.gemini_dir().parent().unwrap()).unwrap();
-            symlink(&target, r.gemini_dir()).unwrap();
+            std::fs::create_dir_all(r.home.join(".gemini/extensions")).unwrap();
+            symlink(&target, r.home.join(".gemini/extensions").join(NAME)).unwrap();
         }),
     ];
     for (name, setup) in make {
-        let r = rig(&format!("gemini-foreign-{name}"), &["gemini"]);
+        let r = rig(&format!("gemini-foreign-{name}"), &["gemini", "claude"]);
         setup(&r);
-        let before = tree(&r.home);
-        for rep in [r.install(Agent::Gemini), r.uninstall(Agent::Gemini)] {
-            assert_eq!(rep.outcome, Outcome::Failed, "{name}: {rep:?}");
-            assert!(rep.detail.contains("left alone"), "{name}: {rep:?}");
-        }
-        assert_eq!(tree(&r.home), before, "{name}");
-        // Nothing was written for it, and gemini was never asked to remove it.
-        assert!(!r.gemini_source().exists(), "{name}");
-        assert!(r.calls().is_empty(), "{name}: {:?}", r.calls());
-        assert!(std::fs::symlink_metadata(r.gemini_dir()).is_ok(), "{name}");
+        // (Antigravity, with a ~/.gemini there, writes beside it.)
+        let extensions = r.home.join(".gemini/extensions");
+        let before = tree(&extensions);
+        let exe = || Ok(r.cmd.clone());
+        let c = cli(&r, &exe);
+        let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+        assert!(res.is_ok(), "{name}: {res:?}\n{out}");
+        let line = out
+            .lines()
+            .find(|l| l.contains("Gemini CLI"))
+            .unwrap_or_else(|| panic!("{name}: not reported\n{out}"));
+        assert!(line.contains("skipped"), "{name}: {line}");
+        assert!(line.contains("left alone"), "{name}: {line}");
+        assert_eq!(tree(&extensions), before, "{name}");
+        assert!(gemini_calls(&r).is_empty(), "{name}: {:?}", r.calls());
     }
+    // Ours and a foreign one together: ours goes, the other stays, both said.
+    let r = rig("gemini-mixed", &["gemini"]);
+    let ours = seed_ours_in_gemini(&r, &[OLD]);
+    let foreign = seed_gemini_extension(&r, NAME, Path::new("/somewhere/else"));
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    assert!(!ours[0].exists() && foreign.is_dir());
+    assert!(out.contains("Gemini CLI   removed"), "{out}");
+    assert!(out.contains("left alone"), "{out}");
 }
 
 #[test]
-fn gemini_uninstall_removes_the_extension_and_its_source() {
-    let r = rig("gemini-uninstall", &["gemini"]);
-    let rep = r.uninstall(Agent::Gemini);
+fn the_cleanup_works_without_gemini_on_path_and_says_it_left_gemini_alone() {
+    let r = rig("gemini-cleanup-no-binary", &["claude"]);
+    let dirs = seed_ours_in_gemini(&r, &[NAME]);
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    assert!(!dirs[0].exists() && !r.gemini_source().exists());
+    assert!(out.contains("Gemini CLI   removed"), "{out}");
+    assert!(out.contains("gemini is not on PATH"), "{out}");
+    // Nothing to clean and no gemini: no line, and nothing created.
+    let r = rig("gemini-nothing", &["claude"]);
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok() && !out.contains("Gemini"), "{res:?}\n{out}");
+    assert!(!r.home.join(".gemini").exists());
+}
+
+#[test]
+fn a_named_list_does_not_touch_gemini_cli_and_the_default_uninstall_still_removes_ours() {
+    let r = rig("gemini-named", &["gemini", "codex"]);
+    let dirs = seed_ours_in_gemini(&r, &[NAME]);
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    for a in [
+        vec![
+            "install",
+            "--command",
+            r.cmd.to_str().unwrap(),
+            "--agents",
+            "codex",
+        ],
+        vec!["uninstall", "--agents", "codex"],
+    ] {
+        let (res, out) = run_cli(&c, &a);
+        assert!(res.is_ok(), "{a:?}: {res:?}\n{out}");
+        assert!(!out.contains("Gemini"), "{a:?}: {out}");
+        assert!(dirs[0].is_dir(), "{a:?}");
+    }
+    assert!(gemini_calls(&r).is_empty());
+    // Uninstall with no list removes it, through Gemini's own command.
+    let (res, out) = run_cli(&c, &["uninstall"]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    assert!(out.contains("Gemini CLI   removed"), "{out}");
+    assert!(!dirs[0].exists() && !r.gemini_source().exists());
     assert_eq!(
-        (rep.outcome, rep.detail.as_str()),
-        (Outcome::Skipped, "not installed")
+        gemini_calls(&r),
+        [format!("gemini extensions uninstall {NAME}")]
     );
-    r.install(Agent::Gemini);
-    let rep = r.uninstall(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
-    assert!(!r.gemini_dir().exists());
-    assert!(!r.gemini_source().exists());
-    assert!(!r.data.join("agents").exists());
-    assert!(r
-        .calls()
-        .contains(&"gemini extensions uninstall vitruvian-desktop-relay-mcp".to_string()));
-    // Other extensions are not touched.
-    r.install(Agent::Gemini);
-    let other = r.home.join(".gemini/extensions/other");
-    std::fs::create_dir_all(&other).unwrap();
-    r.uninstall(Agent::Gemini);
-    assert!(other.exists());
+    // A foreign one stays on uninstall, and is reported.
+    let r = rig("gemini-uninstall-foreign", &["gemini"]);
+    let foreign = seed_gemini_extension(&r, NAME, Path::new("/somewhere/else"));
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["uninstall"]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    assert!(foreign.is_dir());
+    assert!(out.contains("left alone"), "{out}");
+    assert!(gemini_calls(&r).is_empty());
 }
 
 #[test]
-fn gemini_not_on_path_is_skipped_and_uninstall_deletes_what_it_wrote() {
-    let r = rig("gemini-absent", &[]);
-    let rep = r.install(Agent::Gemini);
-    assert_eq!(
-        (rep.outcome, rep.detail.as_str()),
-        (Outcome::Skipped, "gemini is not on PATH")
-    );
-    assert!(!r.data.exists());
-    // An install made while gemini was there, then gemini goes away.
-    let with = rig("gemini-absent-2", &["gemini"]);
-    with.install(Agent::Gemini);
-    std::fs::remove_file(with.bin.join("gemini")).unwrap();
-    let rep = with.uninstall(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
-    assert!(rep.detail.contains("gemini is not on PATH"), "{rep:?}");
-    assert!(!with.gemini_dir().exists() && !with.gemini_source().exists());
-}
-
-#[test]
-fn a_failed_gemini_install_is_a_failure_and_a_rerun_puts_it_right() {
-    let r = rig("gemini-fails", &["gemini"]);
-    r.install(Agent::Gemini);
-    r.fail_on("extensions install");
-    let rep = r.install(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
-    assert!(rep.detail.contains("forced failure"), "{rep:?}");
+fn a_gemini_command_that_fails_in_the_cleanup_is_said_and_does_not_stop_the_install() {
+    let r = rig("gemini-cleanup-fails", &["gemini", "claude"]);
+    let dirs = seed_ours_in_gemini(&r, &[NAME]);
+    r.fail_on("extensions uninstall");
+    let exe = || Ok(r.cmd.clone());
+    let c = cli(&r, &exe);
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok(), "{res:?}\n{out}");
+    assert!(out.contains("Claude Code  installed"), "{out}");
+    assert!(out.contains("forced failure"), "{out}");
+    assert!(dirs[0].is_dir());
+    // Run again once it works.
     r.stop_failing();
-    assert_eq!(r.install(Agent::Gemini).outcome, Outcome::Installed);
-    assert_server(
-        &read_json(&r.gemini_dir().join("gemini-extension.json")),
-        &r.cmd,
-    );
+    let (res, out) = run_cli(&c, &["install", "--command", r.cmd.to_str().unwrap()]);
+    assert!(res.is_ok() && out.contains("Gemini CLI   removed"), "{out}");
+    assert!(!dirs[0].exists());
 }
-
-// ------------------------------------------------------------ OpenCode
 
 const OPENCODE_CONFIG: &str = r#"{
   // My OpenCode settings.
@@ -1436,10 +1720,7 @@ fn opencode_not_on_path_is_skipped() {
 
 #[test]
 fn a_full_install_and_uninstall_never_reaches_launchd_and_runs_everything_as_the_scratch_home() {
-    let r = rig(
-        "everything",
-        &["claude", "gemini", "opencode", "agy", "codex"],
-    );
+    let r = rig("everything", &["claude", "opencode", "agy", "codex"]);
     std::fs::create_dir_all(r.desktop_dir()).unwrap();
     let reports = r.inst().install(&ALL);
     assert!(
@@ -1463,7 +1744,7 @@ fn a_full_install_and_uninstall_never_reaches_launchd_and_runs_everything_as_the
     }
     // And it all went away: no vrelay folder, no extension, no plugin.
     assert!(!r.data.join("agents").exists());
-    assert!(!r.gemini_dir().exists() && !r.antigravity_dir().exists());
+    assert!(!r.antigravity_dir().exists());
     assert!(r.json_state("plugins.json").is_empty() && r.json_state("markets.json").is_empty());
     assert!(r.json_state("cplugins.json").is_empty() && r.json_state("cmarkets.json").is_empty());
     assert!(!r.codex_dir().exists());
@@ -1471,10 +1752,7 @@ fn a_full_install_and_uninstall_never_reaches_launchd_and_runs_everything_as_the
 
 #[test]
 fn one_agent_failing_does_not_stop_the_others() {
-    let r = rig(
-        "one-fails",
-        &["claude", "gemini", "opencode", "agy", "codex"],
-    );
+    let r = rig("one-fails", &["claude", "opencode", "agy", "codex"]);
     std::fs::create_dir_all(r.desktop_dir()).unwrap();
     r.fail_on("plugin install");
     let reports = r.inst().install(&ALL);
@@ -1483,7 +1761,6 @@ fn one_agent_failing_does_not_stop_the_others() {
         outcomes,
         [
             Outcome::Failed,
-            Outcome::Installed,
             Outcome::Installed,
             Outcome::Installed,
             Outcome::Installed,
@@ -1664,7 +1941,7 @@ fn run_cli(c: &Cli, a: &[&str]) -> (crate::Result<()>, String) {
 
 #[test]
 fn the_command_installs_and_uninstalls_and_says_what_it_did() {
-    let r = rig("cli-basic", &["claude", "gemini"]);
+    let r = rig("cli-basic", &["claude", "agy"]);
     let exe = || Ok(r.cmd.clone());
     let c = cli(&r, &exe);
     let cmd = r.cmd.to_str().unwrap();
@@ -1675,7 +1952,7 @@ fn the_command_installs_and_uninstalls_and_says_what_it_did() {
             "--command",
             cmd,
             "--agents",
-            "claude-code,gemini",
+            "claude-code,antigravity",
         ],
     );
     assert!(res.is_ok(), "{res:?}\n{out}");
@@ -1684,19 +1961,16 @@ fn the_command_installs_and_uninstalls_and_says_what_it_did() {
         "{out}"
     );
     assert!(out.contains("Claude Code  installed"), "{out}");
-    assert!(out.contains("Gemini CLI   installed"), "{out}");
+    assert!(out.contains("Antigravity  installed"), "{out}");
     assert!(out.contains("Restart open agent sessions"), "{out}");
     assert!(out.contains("vrelay login"), "{out}");
-    // The other two were not asked for.
-    assert!(
-        !out.contains("OpenCode") && !out.contains("Antigravity"),
-        "{out}"
-    );
-    let (res, out) = run_cli(&c, &["uninstall", "--agents=claude-code,gemini"]);
+    // The others were not asked for.
+    assert!(!out.contains("OpenCode") && !out.contains("Codex"), "{out}");
+    let (res, out) = run_cli(&c, &["uninstall", "--agents=claude-code,antigravity"]);
     assert!(res.is_ok(), "{res:?}\n{out}");
     assert!(out.contains("Claude Code  removed"), "{out}");
     assert!(!out.contains("vrelay login"), "{out}");
-    assert!(!r.claude_dir().exists() && !r.gemini_dir().exists());
+    assert!(!r.claude_dir().exists() && !r.antigravity_dir().exists());
 }
 
 #[test]
@@ -1721,7 +1995,7 @@ fn the_command_without_a_flag_uses_the_running_vrelay() {
 
 #[test]
 fn the_command_refuses_a_temporary_vrelay_before_touching_any_agent() {
-    let r = rig("cli-temp", &["claude", "gemini", "opencode"]);
+    let r = rig("cli-temp", &["claude", "agy", "opencode"]);
     // r.cmd is under the scratch (temporary) root.
     let exe = || Ok(r.cmd.clone());
     let mut c = cli(&r, &exe);
@@ -1739,7 +2013,7 @@ fn the_command_refuses_a_temporary_vrelay_before_touching_any_agent() {
 
 #[test]
 fn the_command_exits_with_an_error_when_an_agent_fails_but_still_does_the_rest() {
-    let r = rig("cli-fail", &["claude", "gemini"]);
+    let r = rig("cli-fail", &["claude", "agy"]);
     r.fail_on("plugin install");
     let exe = || Ok(r.cmd.clone());
     let c = cli(&r, &exe);
@@ -1751,17 +2025,19 @@ fn the_command_exits_with_an_error_when_an_agent_fails_but_still_does_the_rest()
             "--command",
             cmd,
             "--agents",
-            "claude-code,gemini",
+            "claude-code,antigravity",
         ],
     );
     assert_eq!(res.unwrap_err(), "1 of 2 agents failed; see above");
     assert!(out.contains("Claude Code  failed"), "{out}");
-    assert!(out.contains("Gemini CLI   installed"), "{out}");
-    assert!(r.gemini_dir().exists());
+    assert!(out.contains("Antigravity  installed"), "{out}");
+    assert!(r.antigravity_dir().exists());
     // A line of the log says so, with the reason.
     let log = std::fs::read_to_string(r.root.join("logs/agents.log")).unwrap();
     assert!(
-        log.starts_with("2023-11-14T22:13:20Z install: claude-code failed, gemini installed ["),
+        log.starts_with(
+            "2023-11-14T22:13:20Z install: claude-code failed, antigravity installed ["
+        ),
         "{log}"
     );
     assert!(log.contains("claude-code: "), "{log}");
@@ -2635,57 +2911,6 @@ fn antigravity_install_removes_its_old_folder_and_not_somebody_elses() {
 }
 
 #[test]
-fn gemini_install_removes_its_old_extension_and_not_one_it_did_not_install() {
-    let record = |r: &Rig, source: &Path| {
-        let old = r.home.join(".gemini/extensions").join(OLD);
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(
-            old.join("gemini-extension.json"),
-            json!({"name": OLD}).to_string(),
-        )
-        .unwrap();
-        std::fs::write(
-            old.join(".gemini-extension-install.json"),
-            json!({"source": source, "type": "local"}).to_string(),
-        )
-        .unwrap();
-        old
-    };
-    let r = rig("migrate-gemini", &["gemini"]);
-    std::fs::create_dir_all(r.gemini_source()).unwrap();
-    let old = record(&r, &r.gemini_source());
-    let rep = r.install(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
-    assert!(
-        rep.detail.contains(&format!("removed the earlier {OLD}")),
-        "{rep:?}"
-    );
-    assert!(!old.exists());
-    assert!(r.gemini_dir().join("gemini-extension.json").is_file());
-    assert!(r
-        .calls()
-        .contains(&format!("gemini extensions uninstall {OLD}")));
-    // Installed from somewhere else: not vrelay's.
-    let r = rig("migrate-gemini-foreign", &["gemini"]);
-    let old = record(&r, Path::new("/somewhere/else"));
-    let rep = r.install(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
-    assert!(
-        rep.detail
-            .contains(&format!("could not remove the earlier {OLD}")),
-        "{rep:?}"
-    );
-    assert!(old.is_dir());
-    assert!(
-        r.calls()
-            .iter()
-            .all(|c| !c.contains(&format!("uninstall {OLD}"))),
-        "{:?}",
-        r.calls()
-    );
-}
-
-#[test]
 fn opencode_install_moves_its_old_entry_and_skills_and_keeps_every_comment() {
     let ours = "/Users/me/.local/share/vrelay/vrelay";
     let config = format!(
@@ -3033,33 +3258,6 @@ fn a_plugin_of_the_earlier_name_with_no_marketplace_of_vrelays_is_left_in_claude
     assert!(names(&r.json_state("cplugins.json"), "pluginId").contains(&format!("{OLD}@{OLD}")));
 }
 
-#[test]
-fn a_foreign_current_extension_stops_gemini_before_the_earlier_name_is_touched() {
-    let r = rig("gemini-foreign-then-legacy", &["gemini"]);
-    std::fs::create_dir_all(r.gemini_source()).unwrap();
-    let mark = |name: &str, source: &Path| {
-        let d = r.home.join(".gemini/extensions").join(name);
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(
-            d.join(".gemini-extension-install.json"),
-            json!({"source": source, "type": "local"}).to_string(),
-        )
-        .unwrap();
-        d
-    };
-    // The earlier one is vrelay's; the current name is someone else's.
-    let old = mark(OLD, &r.gemini_source());
-    let foreign = mark(NAME, Path::new("/somewhere/else"));
-    let rep = r.install(Agent::Gemini);
-    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
-    assert!(old.is_dir() && foreign.is_dir());
-    assert!(
-        r.calls().iter().all(|c| !c.contains("uninstall")),
-        "{:?}",
-        r.calls()
-    );
-}
-
 // ---- Writing a file: its mode from the start, never through a link ----------
 
 #[test]
@@ -3267,7 +3465,7 @@ fn an_opencode_config_that_cannot_be_read_skips_opencode_only_and_says_which_fil
 fn an_unreadable_opencode_config_does_not_fail_the_other_agents_or_the_command() {
     let r = rig(
         "opencode-unreadable-others",
-        &["opencode", "claude", "codex", "gemini"],
+        &["opencode", "claude", "codex", "agy"],
     );
     let config = foreign_opencode_config(&r, "{theme: 'dark'}");
     let reports = r.inst().install(&ALL);
@@ -3276,7 +3474,7 @@ fn an_unreadable_opencode_config_does_not_fail_the_other_agents_or_the_command()
     assert!(by(Agent::OpenCode)
         .detail
         .contains(&config.display().to_string()));
-    for a in [Agent::ClaudeCode, Agent::Codex, Agent::Gemini] {
+    for a in [Agent::ClaudeCode, Agent::Codex, Agent::Antigravity] {
         assert_ne!(by(a).outcome, Outcome::Failed, "{a:?}: {reports:?}");
     }
     assert!(
