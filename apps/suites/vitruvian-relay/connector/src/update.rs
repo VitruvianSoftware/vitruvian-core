@@ -436,7 +436,7 @@ pub fn sweep_stale_scratch(root: &Path, now: u64) -> usize {
 
 /// [`sweep_stale_scratch`] for folders owned by `owner` (tests name another
 /// user, who cannot be made to own a folder here).
-pub fn sweep_stale_scratch_owned_by(root: &Path, now: u64, owner: u32) -> usize {
+pub(crate) fn sweep_stale_scratch_owned_by(root: &Path, now: u64, owner: u32) -> usize {
     use std::os::unix::fs::MetadataExt;
     let me = owner;
     let Ok(entries) = std::fs::read_dir(root) else {
