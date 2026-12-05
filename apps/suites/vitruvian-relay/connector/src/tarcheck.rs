@@ -18,53 +18,56 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! A release tarball, read before anything is extracted.
+//! A release tarball: read once, validated, then written by the same code.
 //!
 //! The tarball's checksum comes from the same release as the tarball, so it
-//! proves nothing about who made it, and `tar` would otherwise run on whatever
-//! was uploaded every six hours. So the archive is first read here: `gzip -dc`
-//! feeds the tar stream to a small reader that looks at every header and
-//! refuses the archive, before a byte is written to disk.
+//! proves nothing about who made it. `vrelay update` therefore never hands it to
+//! `tar`: checking an archive with one parser and unpacking it with another
+//! only works while the two read every archive the same way, and three rounds of
+//! review found three ways (PAX headers, sparse files and hard links, a file
+//! named with a trailing `/`, case folding) in which they did not. This module
+//! is the only reader. The gzip stream (decompressed by `gzip -dc`, which has no
+//! path semantics) goes through it once; it builds the whole entry list and
+//! validates the whole model; and only then does it write, from the very entries
+//! it validated, into a fresh folder.
 //!
-//! **The format is narrowed to what leaves nothing to disagree about.** This
-//! is a second tar parser, and `/usr/bin/tar` is the first: they must read an
-//! archive the same way, or what the reader checked is not what `tar` writes.
-//! Every extension (PAX `size` and `GNU.sparse.*`, GNU long names, hard links)
-//! is a way for them to differ. So the release is built as plain `ustar` (the
-//! packager runs `tar --format ustar`, and refuses to build what does not fit),
-//! and this reader accepts **only** ustar headers whose type is a file (`0`), a
-//! folder (`5`) or a symlink (`2`), and refuses every other type by that type
-//! alone, before it looks at a size: PAX (`x`, `g`), GNU long names (`L`, `K`),
-//! sparse files (`S`), hard links (`1`), devices, fifos, contiguous files and
-//! anything unknown. With only those, the header's size field is the only
-//! thing that moves the cursor through the archive, and a folder or symlink
-//! has to say size 0, so the two parsers walk it the same way.
+//! **What it accepts.** Plain `ustar` headers (the packager runs `tar --format
+//! ustar`), and only three entry types: a file (`0`), a folder (`5`) and a
+//! symlink (`2`). Every other type (PAX `x` and `g`, GNU `L`, `K` and `S`, hard
+//! links, devices, fifos, contiguous files, anything unknown) is refused by its
+//! type alone, before a size is looked at. A folder or symlink must say size 0.
 //!
-//! Also refused, whatever else is right:
-//! - a path that is absolute, has a `..` or a NUL, is over [`MAX_PATH_BYTES`],
-//!   or is not under the one top folder (`vrelay-<version>`);
-//! - a symlink to an absolute path or an empty one, and a symlink that leaves
-//!   the top folder: the whole archive is modelled first (every symlink in
-//!   it), and each link's target is resolved through that model, following
-//!   chains of links up to [`MAX_LINK_HOPS`] (a longer chain, or a loop, is
-//!   refused);
-//! - an entry whose path passes through a symlink of the archive (writing
-//!   through a link), wherever in the archive that link is;
-//! - a setuid or setgid mode;
-//! - more than [`MAX_ENTRIES`] entries, a file over [`MAX_FILE_BYTES`], or an
-//!   expanded size (what `gzip -dc` produces) over [`MAX_EXPANDED_BYTES`] (a
-//!   compression bomb stops at the cap: the reader stops asking);
-//! - bytes after the end of the archive, a header whose checksum is wrong or
-//!   that is not `ustar`, and anything that is not a gzip file.
+//! **Names.** A path or link target must be printable ASCII (the release's names
+//! are; non-ASCII names are where Unicode normalisation makes two names one on
+//! some volumes). A path must be relative, with no empty, `.` or `..` component
+//! and no NUL; a file or symlink name must not end in `/`; everything is under
+//! the one top folder (`vrelay-<version>`). Duplicate paths, and links, are
+//! compared ASCII-case-folded, because the default macOS volume is
+//! case-insensitive: two entries whose folded paths are the same, a link to
+//! `B` that is really `b`, and so on, are decided as the volume will see them.
 //!
-//! The caps: the real release holds about 29,000 entries, its largest file is
-//! 18 MB and it expands to about 232 MB (pnpm's store of ~600 packages), so
-//! the caps are about three times that. Extraction then uses `tar` with
-//! `--no-same-owner --no-same-permissions`.
+//! **Symlinks.** Decided over the whole archive: every link is collected, each
+//! target is resolved through that model (chains followed, up to
+//! [`MAX_LINK_HOPS`]), and a link that leaves the top folder, an absolute or
+//! empty target, a loop, two links at one path, and any entry whose path passes
+//! through a link of the archive are refused.
+//!
+//! **Limits.** [`MAX_ENTRIES`] entries, [`MAX_FILE_BYTES`] a file,
+//! [`MAX_EXPANDED_BYTES`] expanded (a compression bomb stops at the cap),
+//! [`MAX_PATH_BYTES`] a path, no setuid or setgid mode, no data after the end.
+//! The real release has about 29,000 entries, 18 MB in its largest file and
+//! expands to about 200 MB.
+//!
+//! **Writing is safe by construction, not by the model alone.** Into a fresh
+//! folder: every folder first, then every file, then every symlink. While files
+//! are written no link exists in the tree, so no write can go through one, and
+//! each file is opened `O_CREAT|O_EXCL|O_NOFOLLOW` with its final mode and never
+//! overwrites anything; a symlink is made last and fails if anything is there.
 
-use std::collections::HashMap;
-use std::io::Read;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::Result;
@@ -73,7 +76,7 @@ use crate::Result;
 pub const MAX_ENTRIES: u64 = 100_000;
 /// Largest single file (the real one's largest is 18 MB).
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
-/// Largest the expanded archive may be (the real one is about 232 MB).
+/// Largest the expanded archive may be (the real one is about 200 MB).
 pub const MAX_EXPANDED_BYTES: u64 = 1024 * 1024 * 1024;
 /// Longest path or link target.
 pub const MAX_PATH_BYTES: usize = 1024;
@@ -100,13 +103,59 @@ pub struct Summary {
     pub expanded_bytes: u64,
 }
 
-struct Counted<R> {
+/// What an entry is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// `size` bytes at `offset` of the decompressed stream.
+    File {
+        size: u64,
+        offset: u64,
+        exec: bool,
+    },
+    Dir,
+    Link {
+        target: Vec<u8>,
+    },
+}
+
+/// One entry: its path (the components, the first the top folder) and kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub path: Vec<Vec<u8>>,
+    pub kind: Kind,
+}
+
+/// A validated archive.
+#[derive(Debug)]
+pub struct Archive {
+    pub entries: Vec<Entry>,
+    pub expanded_bytes: u64,
+}
+
+struct Counted<'a, R> {
     inner: R,
     read: u64,
     cap: u64,
+    /// Every byte read is also written here, so the data can be read again.
+    spool: Option<&'a mut std::fs::File>,
 }
 
-impl<R: Read> Counted<R> {
+impl<R: Read> Counted<'_, R> {
+    fn add(&mut self, bytes: &[u8]) -> Result<()> {
+        self.read += bytes.len() as u64;
+        if self.read > self.cap {
+            return Err(format!(
+                "the tarball expands to more than {} bytes",
+                self.cap
+            ));
+        }
+        if let Some(s) = self.spool.as_mut() {
+            s.write_all(bytes)
+                .map_err(|e| format!("writing the unpacking spool: {e}"))?;
+        }
+        Ok(())
+    }
+
     /// Exactly `buf.len()` bytes, or `Ok(false)` at a clean end of stream.
     fn block(&mut self, buf: &mut [u8]) -> Result<bool> {
         let mut got = 0;
@@ -122,19 +171,13 @@ impl<R: Read> Counted<R> {
                     Err("the tarball ends in the middle of an entry".into())
                 };
             }
+            self.add(&buf[got..got + n])?;
             got += n;
-            self.read += n as u64;
-            if self.read > self.cap {
-                return Err(format!(
-                    "the tarball expands to more than {} bytes",
-                    self.cap
-                ));
-            }
         }
         Ok(true)
     }
 
-    /// Reads and drops `n` bytes.
+    /// Reads (and, with a spool, keeps) `n` bytes of data.
     fn skip(&mut self, mut n: u64) -> Result<()> {
         let mut buf = [0u8; 8192];
         while n > 0 {
@@ -148,52 +191,95 @@ impl<R: Read> Counted<R> {
     }
 }
 
+/// A header number: octal digits (after any leading spaces), then NUL or space
+/// padding and nothing else. Anything other than that is refused, so this
+/// reads exactly what a strict reader reads and no more.
 fn octal(field: &[u8]) -> Result<u64> {
-    // A base-256 number (high bit set) is for sizes this never accepts.
-    if field.first().is_some_and(|b| b & 0x80 != 0) {
-        return Err("an entry's size is in a form this reader does not accept".into());
+    let bad = || "a tar header has a number that is not plain octal".to_string();
+    let mut i = 0;
+    while field.get(i) == Some(&b' ') {
+        i += 1;
     }
-    let s: String = field
-        .iter()
-        .take_while(|b| **b != 0)
-        .map(|b| *b as char)
-        .collect();
-    let s = s.trim();
-    if s.is_empty() {
-        return Ok(0);
+    let start = i;
+    while field.get(i).is_some_and(|b| (b'0'..=b'7').contains(b)) {
+        i += 1;
     }
-    u64::from_str_radix(s, 8).map_err(|_| format!("a tar header has a bad number: {s:?}"))
+    let digits = &field[start..i];
+    if digits.is_empty() || digits.len() > 20 {
+        return Err(bad());
+    }
+    if !field[i..].iter().all(|b| *b == 0 || *b == b' ') {
+        return Err(bad());
+    }
+    u64::from_str_radix(std::str::from_utf8(digits).expect("digits"), 8).map_err(|_| bad())
 }
 
 fn text(field: &[u8]) -> Vec<u8> {
     field.iter().take_while(|b| **b != 0).copied().collect()
 }
 
-/// The components of an archive path, refusing what must never be one.
-fn components<'a>(raw: &'a [u8], what: &str) -> Result<Vec<&'a [u8]>> {
-    let shown = String::from_utf8_lossy(raw).into_owned();
+fn fold(c: &[u8]) -> Vec<u8> {
+    c.to_ascii_lowercase()
+}
+
+fn shown(raw: &[u8]) -> String {
+    String::from_utf8_lossy(raw).into_owned()
+}
+
+/// Printable ASCII only: the one alphabet in which two spellings are never
+/// the same name on some volume.
+fn ascii(raw: &[u8], what: &str) -> Result<()> {
+    if raw.iter().any(|b| !(0x20..=0x7e).contains(b)) {
+        return Err(format!(
+            "the tarball has a {what} that is not plain ASCII: {:?}",
+            shown(raw)
+        ));
+    }
+    Ok(())
+}
+
+/// The components of an entry's path, refusing what must never be one.
+fn entry_path(raw: &[u8], dir: bool) -> Result<Vec<Vec<u8>>> {
     if raw.is_empty() {
-        return Err(format!("the tarball has an entry with an empty {what}"));
+        return Err("the tarball has an entry with an empty path".into());
     }
     if raw.len() > MAX_PATH_BYTES {
         return Err(format!(
-            "the tarball has a {what} over {MAX_PATH_BYTES} bytes"
+            "the tarball has a path over {MAX_PATH_BYTES} bytes"
         ));
     }
     if raw.contains(&0) {
         return Err(format!(
-            "the tarball has a {what} with a NUL in it: {shown:?}"
+            "the tarball has a path with a NUL in it: {:?}",
+            shown(raw)
         ));
     }
+    ascii(raw, "path")?;
     if raw[0] == b'/' {
-        return Err(format!("the tarball has an absolute {what}: {shown}"));
+        return Err(format!("the tarball has an absolute path: {}", shown(raw)));
     }
+    let body = match raw.strip_suffix(b"/") {
+        Some(b) if dir => b,
+        Some(_) => {
+            return Err(format!(
+                "the tarball has a file or symbolic link whose name ends in a slash: {}",
+                shown(raw)
+            ))
+        }
+        None => raw,
+    };
     let mut out = Vec::new();
-    for c in raw.split(|b| *b == b'/') {
+    for c in body.split(|b| *b == b'/') {
         match c {
-            b"" | b"." => {}
-            b".." => return Err(format!("the tarball has a {what} with `..`: {shown}")),
-            c => out.push(c),
+            b"" => {
+                return Err(format!(
+                    "the tarball has an empty path component: {}",
+                    shown(raw)
+                ))
+            }
+            b"." => return Err(format!("the tarball has a path with `.`: {}", shown(raw))),
+            b".." => return Err(format!("the tarball has a path with `..`: {}", shown(raw))),
+            c => out.push(c.to_vec()),
         }
     }
     Ok(out)
@@ -201,25 +287,27 @@ fn components<'a>(raw: &'a [u8], what: &str) -> Result<Vec<&'a [u8]>> {
 
 type Path8 = Vec<Vec<u8>>;
 
-fn shown(p: &[Vec<u8>]) -> String {
-    p.iter()
-        .map(|c| String::from_utf8_lossy(c).into_owned())
-        .collect::<Vec<_>>()
-        .join("/")
+fn show_path(p: &[Vec<u8>]) -> String {
+    p.iter().map(|c| shown(c)).collect::<Vec<_>>().join("/")
 }
 
-/// The archive's symlinks, as a model of the folder `tar` would make.
+fn fold_path(p: &[Vec<u8>]) -> Path8 {
+    p.iter().map(|c| fold(c)).collect()
+}
+
+/// The archive's symlinks, as a model of the folder the volume will hold. Every
+/// path in it is ASCII-case-folded.
 struct Model {
     top: Vec<u8>,
-    /// Each symlink's path and what it says.
+    /// Each symlink's folded path and what it says.
     links: HashMap<Path8, Vec<u8>>,
 }
 
 impl Model {
-    /// Where `path` (a list of components, the first being the top folder)
-    /// really is, once every symlink on the way is followed, the last
-    /// component's too: the folder it ends in must be inside the top folder at
-    /// every step. `hops` counts links followed, across the whole walk.
+    /// Where `rel`, taken from the folder `start` (folded, the first component
+    /// being the top folder), really is, once every symlink on the way is
+    /// followed, the last component's too. Every step must stay inside the top
+    /// folder. `hops` counts links followed across the whole walk.
     fn resolve(&self, start: Path8, rel: &[u8], hops: &mut u32) -> Result<Path8> {
         let mut at = start;
         for c in rel.split(|b| *b == b'/') {
@@ -228,7 +316,7 @@ impl Model {
                 b".." => {
                     at.pop();
                 }
-                c => at.push(c.to_vec()),
+                c => at.push(fold(c)),
             }
             if at.first() != Some(&self.top) {
                 return Err("leaves its folder".into());
@@ -251,27 +339,32 @@ impl Model {
     }
 }
 
-struct Entry {
-    path: Path8,
-}
-
-/// Reads a tar stream and refuses anything unsafe (see the module).
-/// `top` is the one folder everything must be inside.
-pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary> {
+/// Reads a tar stream into a validated [`Archive`], refusing anything unsafe
+/// (see the module). `top` is the one folder everything must be inside. With a
+/// `spool`, every byte read is also written to it, so [`unpack`] can read the
+/// file data from it afterwards.
+pub fn read_archive(
+    stream: impl Read,
+    limits: &Limits,
+    top: &str,
+    spool: Option<&mut std::fs::File>,
+) -> Result<Archive> {
     let mut r = Counted {
         inner: stream,
         read: 0,
         cap: limits.max_expanded_bytes,
+        spool,
     };
     let top = top.as_bytes();
     let mut entries: Vec<Entry> = Vec::new();
+    let mut seen: HashSet<Path8> = HashSet::new();
     let mut model = Model {
-        top: top.to_vec(),
+        top: fold(top),
         links: HashMap::new(),
     };
     let mut block = [0u8; 512];
-    // First pass: every header is read (and refused or kept); the symlinks
-    // are collected. Nothing is decided about a link until all are known.
+    // First pass: every header is read (and refused or kept); nothing is
+    // decided about a link until all are known.
     loop {
         if !r.block(&mut block)? {
             break;
@@ -361,103 +454,236 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
         if mode & 0o6000 != 0 {
             return Err(format!(
                 "the tarball has an entry with a setuid or setgid mode: {}",
-                String::from_utf8_lossy(&name)
+                shown(&name)
             ));
         }
-        let parts = components(&name, "path")?;
-        if parts.first().is_none_or(|t| *t != top) {
+        let path = entry_path(&name, kind == b'5')?;
+        if path.first().is_none_or(|t| t.as_slice() != top) {
             return Err(format!(
                 "the tarball has {:?} outside the one folder it may hold ({})",
-                String::from_utf8_lossy(&name),
-                String::from_utf8_lossy(top)
+                shown(&name),
+                shown(top)
             ));
         }
-        let path: Path8 = parts.iter().map(|c| c.to_vec()).collect();
-        match kind {
+        // The same path twice, as the volume will see it.
+        if !seen.insert(fold_path(&path)) {
+            return Err(format!(
+                "the tarball has two entries at the same path (compared without regard to \
+                 case): {}",
+                show_path(&path)
+            ));
+        }
+        let entry_kind = match kind {
             b'0' | 0 => {
                 if size > limits.max_file_bytes {
                     return Err(format!(
                         "the tarball has a file over {} bytes: {}",
                         limits.max_file_bytes,
-                        String::from_utf8_lossy(&name)
+                        shown(&name)
                     ));
                 }
                 let padded = size.div_ceil(512) * 512;
                 if r.read + padded > r.cap {
                     return Err(format!("the tarball expands to more than {} bytes", r.cap));
                 }
+                let offset = r.read;
                 r.skip(padded)?;
+                Kind::File {
+                    size,
+                    offset,
+                    exec: mode & 0o111 != 0,
+                }
             }
-            // A folder and a symlink have no data: a size here would make
-            // `tar` and this reader walk the archive differently.
+            // A folder and a symlink have no data: a size here would make two
+            // readers walk the archive differently.
             b'5' | b'2' => {
                 if size != 0 {
                     return Err(format!(
                         "the tarball has a folder or symbolic link with a size: {}",
-                        String::from_utf8_lossy(&name)
+                        shown(&name)
                     ));
                 }
-                if kind == b'2' {
+                if kind == b'5' {
+                    Kind::Dir
+                } else {
                     if link.is_empty() || link.len() > MAX_PATH_BYTES || link.contains(&0) {
                         return Err(format!(
                             "the tarball has a symbolic link with a bad target: {}",
-                            String::from_utf8_lossy(&name)
+                            shown(&name)
                         ));
                     }
+                    ascii(&link, "symbolic link target")?;
                     if link[0] == b'/' {
                         return Err(format!(
                             "the tarball has a symbolic link to an absolute path: {} -> {}",
-                            String::from_utf8_lossy(&name),
-                            String::from_utf8_lossy(&link)
+                            shown(&name),
+                            shown(&link)
                         ));
                     }
-                    if model.links.insert(path.clone(), link).is_some() {
-                        return Err(format!(
-                            "the tarball has two symbolic links at {}",
-                            String::from_utf8_lossy(&name)
-                        ));
-                    }
+                    model.links.insert(fold_path(&path), link.clone());
+                    Kind::Link { target: link }
                 }
             }
             _ => unreachable!("the types were narrowed above"),
-        }
-        entries.push(Entry { path });
+        };
+        entries.push(Entry {
+            path,
+            kind: entry_kind,
+        });
     }
 
-    // Second pass, over the whole model.
+    // Second pass, over the whole model (all of it folded).
     // 1. No entry is written through a symlink: no proper prefix of its path
     //    is a link of the archive, wherever the link came in the stream.
     for e in &entries {
-        for end in 1..e.path.len() {
-            if model.links.contains_key(&e.path[..end]) {
+        let folded = fold_path(&e.path);
+        for end in 1..folded.len() {
+            if model.links.contains_key(&folded[..end]) {
                 return Err(format!(
                     "the tarball writes {} through the symbolic link {}",
-                    shown(&e.path),
-                    shown(&e.path[..end])
+                    show_path(&e.path),
+                    show_path(&e.path[..end])
                 ));
             }
         }
     }
     // 2. Every link, chains included, ends inside the folder.
-    for (path, target) in &model.links {
+    for e in &entries {
+        let Kind::Link { target } = &e.kind else {
+            continue;
+        };
         let mut hops = 0;
-        let parent: Path8 = path[..path.len() - 1].to_vec();
+        let parent = fold_path(&e.path[..e.path.len() - 1]);
         model.resolve(parent, target, &mut hops).map_err(|why| {
             format!(
                 "the tarball has a symbolic link that {why}: {} -> {}",
-                shown(path),
-                String::from_utf8_lossy(target)
+                show_path(&e.path),
+                shown(target)
             )
         })?;
     }
-    Ok(Summary {
-        entries: entries.len() as u64,
+    Ok(Archive {
+        entries,
         expanded_bytes: r.read,
     })
 }
 
-/// [`inspect`] for a `.tar.gz` file, decompressed by the system's `gzip`.
-pub fn inspect_file(path: &Path, limits: &Limits, top: &str) -> Result<Summary> {
+/// [`read_archive`] without keeping anything: is this archive acceptable?
+pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary> {
+    let a = read_archive(stream, limits, top, None)?;
+    Ok(Summary {
+        entries: a.entries.len() as u64,
+        expanded_bytes: a.expanded_bytes,
+    })
+}
+
+/// Makes `path` (relative to `dest`, each component) a folder, creating the
+/// ones that are not there. Nothing is followed: during this phase there is no
+/// link in the tree, and anything that is not a folder is an error.
+fn ensure_dirs(dest: &Path, comps: &[Vec<u8>]) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut at = dest.to_path_buf();
+    for c in comps {
+        at.push(std::ffi::OsStr::from_bytes(c));
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(format!("{} is in the way of a folder", at.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::DirBuilder::new()
+                    .mode(0o755)
+                    .create(&at)
+                    .map_err(|e| format!("create {}: {e}", at.display()))?;
+            }
+            Err(e) => return Err(format!("read {}: {e}", at.display())),
+        }
+    }
+    Ok(())
+}
+
+/// Writes a validated archive into `dest`, which must be an empty folder, with
+/// the file data read from `spool` (what [`read_archive`] was given). Folders
+/// first, then files, then symlinks, so that no link exists while a file is
+/// written; every file is created `O_EXCL|O_NOFOLLOW` with its final mode, and
+/// nothing is ever overwritten.
+pub fn unpack(archive: &Archive, spool: &std::fs::File, dest: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    if std::fs::read_dir(dest)
+        .map_err(|e| format!("read {}: {e}", dest.display()))?
+        .next()
+        .is_some()
+    {
+        return Err(format!("{} is not empty", dest.display()));
+    }
+    let on_disk = |p: &[Vec<u8>]| -> PathBuf {
+        let mut at = dest.to_path_buf();
+        for c in p {
+            at.push(std::ffi::OsStr::from_bytes(c));
+        }
+        at
+    };
+    // 1. Folders, and the folders every entry sits in.
+    for e in &archive.entries {
+        match e.kind {
+            Kind::Dir => ensure_dirs(dest, &e.path)?,
+            _ => ensure_dirs(dest, &e.path[..e.path.len() - 1])?,
+        }
+    }
+    // 2. Files.
+    let mut buf = vec![0u8; 1 << 16];
+    for e in &archive.entries {
+        let Kind::File { size, offset, exec } = e.kind else {
+            continue;
+        };
+        let path = on_disk(&e.path);
+        let mode = if exec { 0o755 } else { 0o644 };
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            // O_CREAT | O_EXCL: nothing is overwritten and a link is not followed.
+            .create_new(true)
+            .mode(mode)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(|e| format!("create {}: {e}", path.display()))?;
+        f.set_permissions(std::fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+        let mut done = 0u64;
+        while done < size {
+            let n = (size - done).min(buf.len() as u64) as usize;
+            spool
+                .read_exact_at(&mut buf[..n], offset + done)
+                .map_err(|e| format!("reading the unpacking spool: {e}"))?;
+            f.write_all(&buf[..n])
+                .map_err(|e| format!("write {}: {e}", path.display()))?;
+            done += n as u64;
+        }
+    }
+    // 3. Symlinks, last.
+    for e in &archive.entries {
+        let Kind::Link { target } = &e.kind else {
+            continue;
+        };
+        let path = on_disk(&e.path);
+        std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(target), &path)
+            .map_err(|e| format!("link {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Removes the spool when dropped.
+struct Spool(PathBuf);
+
+impl Drop for Spool {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Runs `gzip -dc <path>` (program `gzip`) and hands its output to `with`.
+fn through_gzip<T>(
+    gzip: &Path,
+    path: &Path,
+    with: impl FnOnce(&mut dyn Read) -> Result<T>,
+) -> Result<T> {
     let mut magic = [0u8; 2];
     std::fs::File::open(path)
         .and_then(|mut f| f.read_exact(&mut magic))
@@ -465,7 +691,7 @@ pub fn inspect_file(path: &Path, limits: &Limits, top: &str) -> Result<Summary> 
     if magic != [0x1f, 0x8b] {
         return Err(format!("{} is not a gzip file", path.display()));
     }
-    let mut child = Command::new("/usr/bin/gzip")
+    let mut child = Command::new(gzip)
         .arg("-dc")
         .arg(path)
         .stdin(Stdio::null())
@@ -473,14 +699,15 @@ pub fn inspect_file(path: &Path, limits: &Limits, top: &str) -> Result<Summary> 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run gzip: {e}"))?;
-    let out = child.stdout.take().expect("piped");
-    let result = inspect(out, limits, top);
+    let mut out = child.stdout.take().expect("piped");
+    let result = with(&mut out);
     if result.is_err() {
         // Stop it producing more.
         let _ = child.kill();
     }
+    drop(out);
     let status = child.wait().map_err(|e| format!("wait for gzip: {e}"))?;
-    let summary = result?;
+    let value = result?;
     if !status.success() {
         let mut why = String::new();
         if let Some(mut e) = child.stderr.take() {
@@ -488,5 +715,52 @@ pub fn inspect_file(path: &Path, limits: &Limits, top: &str) -> Result<Summary> 
         }
         return Err(format!("gzip could not read the tarball: {}", why.trim()));
     }
-    Ok(summary)
+    Ok(value)
+}
+
+/// [`inspect`] for a `.tar.gz` file, decompressed by the system's `gzip`.
+pub fn inspect_file(path: &Path, limits: &Limits, top: &str) -> Result<Summary> {
+    through_gzip(Path::new(GZIP), path, |r| inspect(r, limits, top))
+}
+
+/// Where `gzip` is.
+pub const GZIP: &str = "/usr/bin/gzip";
+
+/// Unpacks a `.tar.gz` into `dest` (an empty folder): `gzip -dc` feeds the
+/// stream to [`read_archive`] once, which validates all of it, spooling what it
+/// reads to a private file beside `dest`; then [`unpack`] writes from that. No
+/// other program touches the archive.
+pub fn unpack_file(path: &Path, dest: &Path, limits: &Limits, top: &str) -> Result<Summary> {
+    unpack_file_with(Path::new(GZIP), path, dest, limits, top)
+}
+
+/// [`unpack_file`] with the `gzip` program given (tests give a stand-in).
+pub fn unpack_file_with(
+    gzip: &Path,
+    path: &Path,
+    dest: &Path,
+    limits: &Limits,
+    top: &str,
+) -> Result<Summary> {
+    let spool_path = dest
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!(".tar-spool-{}", std::process::id()));
+    let mut spool = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&spool_path)
+        .map_err(|e| format!("create {}: {e}", spool_path.display()))?;
+    let _spool = Spool(spool_path);
+    let archive = through_gzip(gzip, path, |r| {
+        read_archive(r, limits, top, Some(&mut spool))
+    })?;
+    unpack(&archive, &spool, dest)?;
+    Ok(Summary {
+        entries: archive.entries.len() as u64,
+        expanded_bytes: archive.expanded_bytes,
+    })
 }

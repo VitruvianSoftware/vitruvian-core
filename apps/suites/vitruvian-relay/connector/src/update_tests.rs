@@ -249,6 +249,23 @@ impl Host for Fake {
     }
 }
 
+/// [`crate::update::run`], but a lock that is only briefly held is waited out.
+///
+/// The update lock is a `flock` on a descriptor, and a descriptor is copied into
+/// any child another test forks in the same process until that child execs. For
+/// those microseconds the lock looks held by someone else. A test that wants to
+/// see "busy" holds the lock itself and calls `crate::update::run`.
+fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
+    for _ in 0..200 {
+        let r = crate::update::run(o, host, mode);
+        if !matches!(r, Ok(Outcome::Busy)) {
+            return r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    crate::update::run(o, host, mode)
+}
+
 fn opts(name: &str) -> (Options, PathBuf) {
     let t = test_dir(name);
     std::fs::create_dir_all(t.join("tmp")).unwrap();
@@ -740,7 +757,7 @@ fn a_second_update_does_not_start_while_one_runs() {
     let (o, _t) = opts("busy");
     let held = update_lock(&o.state_dir).unwrap().unwrap();
     let h = Fake::new();
-    assert_eq!(run(&o, &h, Mode::Update), Ok(Outcome::Busy));
+    assert_eq!(crate::update::run(&o, &h, Mode::Update), Ok(Outcome::Busy));
     assert!(h.urls().is_empty());
     // A look needs no lock.
     assert!(matches!(

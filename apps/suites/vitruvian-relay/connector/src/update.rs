@@ -48,7 +48,7 @@
 //! as [`Outcome::TryLater`] and the next one asks again.
 //!
 //! Each attempt is one line in `update.log`. Everything outside this process
-//! (GitHub, `codesign`, `tar`, the installer) comes in through [`Host`], so
+//! (GitHub, `codesign`, `gzip`, the installer) comes in through [`Host`], so
 //! the tests run every step against fakes.
 
 use std::io::{Read, Write};
@@ -199,8 +199,8 @@ pub trait Host {
     fn verify_signature(&self, path: &Path, requirement: &str) -> Result<()>;
     /// `codesign -dvv`.
     fn signing_info(&self, path: &Path) -> Result<SigningInfo>;
-    /// Reads a `.tar.gz` (see [`crate::tarcheck`]) and, only if it is safe,
-    /// unpacks it into the existing folder `into`. `top` is the one folder
+    /// Reads a `.tar.gz` with [`crate::tarcheck`] (one reader, which validates
+    /// it all and then writes it) and unpacks it into the existing folder `into`. `top` is the one folder
     /// it may hold.
     fn unpack(&self, tarball: &Path, into: &Path, top: &str) -> Result<()>;
     /// The CPU a binary is built for, as `arm64`, `x86_64`, `universal` or
@@ -909,11 +909,15 @@ pub fn check_text(cfg: &crate::config::Config, host: &dyn Host) -> Result<String
     }
 }
 
-/// The real thing: GitHub over HTTPS, `codesign`, `tar` and the installer.
+/// The real thing: GitHub over HTTPS, `codesign`, `gzip` (which only
+/// decompresses) and the installer. No `tar`: the tarball is unpacked by
+/// [`crate::tarcheck`], the code that validates it.
 pub struct SystemHost {
     agent: ureq::Agent,
     /// `codesign` (tests give a stand-in to see how it is called).
     codesign: PathBuf,
+    /// `gzip`, the only program that touches the tarball (tests give a stand-in).
+    gzip: PathBuf,
 }
 
 impl SystemHost {
@@ -930,7 +934,14 @@ impl SystemHost {
         SystemHost {
             agent,
             codesign: PathBuf::from(CODESIGN),
+            gzip: PathBuf::from(crate::tarcheck::GZIP),
         }
+    }
+
+    /// The same, running `gzip` from `path`.
+    pub fn with_gzip(mut self, path: &Path) -> SystemHost {
+        self.gzip = path.to_path_buf();
+        self
     }
 
     /// The same, running `codesign` from `path`.
@@ -1064,27 +1075,15 @@ impl Host for SystemHost {
     }
 
     fn unpack(&self, tarball: &Path, into: &Path, top: &str) -> Result<()> {
-        crate::tarcheck::inspect_file(tarball, &crate::tarcheck::LIMITS, top)?;
-        let out = Command::new("/usr/bin/tar")
-            .arg("-xzf")
-            .arg(tarball)
-            .arg("-C")
-            .arg(into)
-            // Whatever the archive says, files are the person's and take the
-            // umask's modes; the paths were checked above and `tar` refuses
-            // unsafe ones on its own as well.
-            .args(["--no-same-owner", "--no-same-permissions"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cannot run tar: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "tar could not unpack the release: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
-        }
+        // Our own reader validates and writes; no other program unpacks it.
+        crate::tarcheck::unpack_file_with(
+            &self.gzip,
+            tarball,
+            into,
+            &crate::tarcheck::LIMITS,
+            top,
+        )?;
+        Ok(())
     }
 
     fn binary_arch(&self, path: &Path) -> Result<String> {

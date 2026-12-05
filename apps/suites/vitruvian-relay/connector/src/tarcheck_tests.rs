@@ -20,7 +20,8 @@
 
 //! The tarball reader, against archives built byte by byte: each refusal has
 //! an archive that trips it, and an archive just short of it that does not.
-//! (Plain ustar, and only files, folders and symlinks: see `tarcheck`.)
+//! (Plain ustar, and only files, folders and symlinks: see `tarcheck`. The same
+//! reader writes what it validated, and the last half of this file is about that.)
 
 use crate::state::test_dir;
 use crate::tarcheck::*;
@@ -398,7 +399,7 @@ fn two_symlinks_at_one_path_are_refused() {
     let mut a = good();
     a.push(entry("vrelay-1.0.0/l", b'2', "vrelay"));
     a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
-    refused(&archive(&a), "two symbolic links");
+    refused(&archive(&a), "two entries at the same path");
 }
 
 #[test]
@@ -604,4 +605,468 @@ fn what_the_system_tar_writes_as_ustar_is_accepted_and_as_pax_is_not() {
     let pax = system_tar(&t, "pax", "p.tar.gz");
     let err = inspect_file(&pax, &LIMITS, TOP).unwrap_err();
     assert!(err.contains("PAX header"), "{err}");
+}
+
+// ---- Names: ASCII, one spelling, no trailing slash on a file -----------------
+
+/// The header of `entry` with one field replaced and the checksum redone.
+fn patched(mut h: [u8; 512], at: usize, bytes: &[u8]) -> Vec<u8> {
+    h[at..at + bytes.len()].copy_from_slice(bytes);
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u64 = h.iter().map(|b| *b as u64).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    h.to_vec()
+}
+
+#[test]
+fn a_regular_file_named_with_a_trailing_slash_is_refused_and_hides_nothing() {
+    // A header of type 0 whose name ends in `/` and whose size says 512: a
+    // reader that treats the name as a folder (as libarchive does) reads the next
+    // block as a header; one that obeys the size skips it. Here it is refused
+    // for the name, before the size is looked at, so there is nothing to
+    // disagree about, and what it would hide is never read.
+    let mut a = good();
+    a.push(header("vrelay-1.0.0/d/", b'0', 512, "", 0o644).to_vec());
+    a.push(entry("vrelay-1.0.0/esc", b'2', "/private/tmp/OUTSIDE"));
+    refused(&archive(&a), "ends in a slash");
+    // A symlink with a trailing slash too; a folder with one is normal.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/l/", b'2', "node_modules"));
+    refused(&archive(&a), "ends in a slash");
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/folder/", b'5', ""));
+    check(&archive(&a)).unwrap();
+}
+
+#[test]
+fn empty_dot_and_dotdot_components_are_refused_in_a_path() {
+    for name in [
+        "vrelay-1.0.0//x",
+        "vrelay-1.0.0/a//b",
+        "vrelay-1.0.0/./x",
+        "./vrelay-1.0.0/x",
+        "vrelay-1.0.0/a/./b",
+        "vrelay-1.0.0/..",
+        "",
+    ] {
+        let mut a = good();
+        a.push(file(name, b"x"));
+        assert!(check(&archive(&a)).is_err(), "{name:?} was accepted");
+    }
+}
+
+#[test]
+fn a_path_or_link_target_that_is_not_plain_ascii_is_refused() {
+    for name in [
+        "vrelay-1.0.0/caf\u{e9}.js",
+        "vrelay-1.0.0/\u{1f600}",
+        "vrelay-1.0.0/a\u{a0}b",
+    ] {
+        let mut a = good();
+        a.push(file(name, b"x"));
+        refused(&archive(&a), "not plain ASCII");
+    }
+    for ctl in [
+        "vrelay-1.0.0/a\tb",
+        "vrelay-1.0.0/a\nb",
+        "vrelay-1.0.0/a\x7fb",
+        "vrelay-1.0.0/a\x1bb",
+    ] {
+        let mut a = good();
+        a.push(file(ctl, b"x"));
+        refused(&archive(&a), "not plain ASCII");
+    }
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/l", b'2', "caf\u{e9}"));
+    refused(&archive(&a), "not plain ASCII");
+    // A space is plain ASCII.
+    let mut a = good();
+    a.push(file("vrelay-1.0.0/a file.txt", b"x"));
+    check(&archive(&a)).unwrap();
+}
+
+#[test]
+fn paths_that_differ_only_in_case_are_one_path() {
+    for (x, y) in [
+        ("vrelay-1.0.0/File", "vrelay-1.0.0/file"),
+        ("vrelay-1.0.0/Dir/a", "vrelay-1.0.0/dir/a"),
+        ("vrelay-1.0.0/same", "vrelay-1.0.0/same"),
+    ] {
+        let mut a = good();
+        a.push(file(x, b"x"));
+        a.push(file(y, b"y"));
+        refused(&archive(&a), "two entries at the same path");
+    }
+    // A file and a folder, or a link and a file, as well.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/Thing/", b'5', ""));
+    a.push(file("vrelay-1.0.0/thing", b"x"));
+    refused(&archive(&a), "two entries at the same path");
+}
+
+#[test]
+fn the_case_fold_escape_is_refused() {
+    // On the default (case-insensitive) volume `B` is `b`: `b -> ../..` is the
+    // top folder, so `m -> B/../../../OUTSIDE` leaves it.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/d1/d2/b", b'2', "../.."));
+    a.push(entry("vrelay-1.0.0/d1/d2/m", b'2', "B/../../../OUTSIDE"));
+    refused(&archive(&a), "leaves its folder");
+    // Written through a link under another spelling of its name.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
+    a.push(file("vrelay-1.0.0/L/evil.js", b"x"));
+    refused(&archive(&a), "through the symbolic link");
+    // A chain by other spellings is followed too.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/a", b'2', "B"));
+    a.push(entry("vrelay-1.0.0/b", b'2', "../.."));
+    refused(&archive(&a), "leaves its folder");
+    // The same spelling it is, and in the folder: accepted.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/d1/d2/b", b'2', "../.."));
+    a.push(entry("vrelay-1.0.0/d1/d2/m", b'2', "b/x"));
+    check(&archive(&a)).unwrap();
+}
+
+#[test]
+fn numbers_in_a_header_are_plain_octal_and_nothing_else() {
+    // What a lenient reader would take: other white space or bytes around the
+    // digits, a space inside, anything after the padding.
+    let plain = header("vrelay-1.0.0/x", b'0', 0, "", 0o644);
+    for (label, size) in [
+        ("form feed before", b"\x0c0000000000\0".to_vec()),
+        ("nbsp before", b"\xa000000000000".to_vec()),
+        ("vertical tab", b"\x0b0000000000\0".to_vec()),
+        ("space inside", b"00000 000000\0".to_vec()),
+        ("letter", b"0000000000a\0".to_vec()),
+        ("digit 8", b"00000000008\0".to_vec()),
+        ("garbage after the padding", b"0000000\0\0\0\0x".to_vec()),
+        ("minus", b"-0000000000\0".to_vec()),
+        ("plus", b"+0000000000\0".to_vec()),
+        ("empty", b"\0\0\0\0\0\0\0\0\0\0\0\0".to_vec()),
+        ("base 256", b"\x80\0\0\0\0\0\0\0\0\0\0\x01".to_vec()),
+    ] {
+        let mut a = good();
+        a.push(patched(plain, 124, &size));
+        assert!(check(&archive(&a)).is_err(), "{label}: accepted");
+    }
+    // What is allowed: digits, then NULs or spaces.
+    for size in [
+        &b"00000000000\0"[..],
+        b"0000000000 \0",
+        b"  00000000 \0",
+        b"0           ",
+        b"0\0\0\0\0\0\0\0\0\0\0\0",
+    ] {
+        let mut a = good();
+        a.push(patched(plain, 124, size));
+        check(&archive(&a)).unwrap_or_else(|e| panic!("{size:?}: {e}"));
+    }
+}
+
+// ---- Writing what was validated ----------------------------------------------
+
+fn tree_of(root: &Path) -> std::collections::BTreeMap<String, String> {
+    fn walk(base: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, String>) {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        names.sort();
+        for p in names {
+            let rel = p.strip_prefix(base).unwrap().display().to_string();
+            let m = std::fs::symlink_metadata(&p).unwrap();
+            if m.file_type().is_symlink() {
+                out.insert(
+                    rel,
+                    format!("-> {}", std::fs::read_link(&p).unwrap().display()),
+                );
+            } else if m.is_dir() {
+                out.insert(rel.clone(), "dir".into());
+                walk(base, &p, out);
+            } else {
+                use std::os::unix::fs::PermissionsExt;
+                let exec = if m.permissions().mode() & 0o111 != 0 {
+                    "x"
+                } else {
+                    "-"
+                };
+                out.insert(
+                    rel,
+                    format!("{exec} {}", std::fs::read_to_string(&p).unwrap()),
+                );
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+fn exec_file(name: &str, body: &[u8]) -> Vec<u8> {
+    let mut v = header(name, b'0', body.len() as u64, "", 0o755).to_vec();
+    v.extend(body);
+    v.resize(v.len().div_ceil(512) * 512, 0);
+    v
+}
+
+fn fresh(name: &str) -> (PathBuf, PathBuf) {
+    let t = test_dir(name);
+    let dest = t.join("unpacked");
+    std::fs::create_dir_all(&dest).unwrap();
+    (t, dest)
+}
+
+#[test]
+fn what_was_validated_is_what_is_written() {
+    let (t, dest) = fresh("tarcheck-unpack");
+    let parts = vec![
+        entry("vrelay-1.0.0/", b'5', ""),
+        exec_file("vrelay-1.0.0/vrelay", b"binary"),
+        file("vrelay-1.0.0/node_modules/a/index.js", b"module a"),
+        // No folder entry for `deep/er`: its parents are made.
+        file("vrelay-1.0.0/deep/er/f.txt", b"deep"),
+        entry("vrelay-1.0.0/empty/", b'5', ""),
+        entry("vrelay-1.0.0/node_modules/b", b'2', "a"),
+        entry("vrelay-1.0.0/node_modules/up", b'2', "../vrelay"),
+    ];
+    let tarball = gz(&t, "r.tar.gz", &archive(&parts));
+    let said = unpack_file(&tarball, &dest, &LIMITS, TOP).unwrap();
+    assert_eq!(said.entries, 7);
+    let want: std::collections::BTreeMap<String, String> = [
+        ("vrelay-1.0.0", "dir"),
+        ("vrelay-1.0.0/vrelay", "x binary"),
+        ("vrelay-1.0.0/node_modules", "dir"),
+        ("vrelay-1.0.0/node_modules/a", "dir"),
+        ("vrelay-1.0.0/node_modules/a/index.js", "- module a"),
+        ("vrelay-1.0.0/node_modules/b", "-> a"),
+        ("vrelay-1.0.0/node_modules/up", "-> ../vrelay"),
+        ("vrelay-1.0.0/deep", "dir"),
+        ("vrelay-1.0.0/deep/er", "dir"),
+        ("vrelay-1.0.0/deep/er/f.txt", "- deep"),
+        ("vrelay-1.0.0/empty", "dir"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    assert_eq!(tree_of(&dest), want);
+    // The spool is gone.
+    assert!(std::fs::read_dir(&t).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".tar-spool")));
+}
+
+#[test]
+fn nothing_is_written_when_any_part_of_the_archive_is_refused() {
+    // A good first half, and an entry later that is not: the folder stays empty.
+    for bad in [
+        entry("vrelay-1.0.0/esc", b'2', "/etc"),
+        entry("vrelay-1.0.0/h", b'1', "vrelay-1.0.0/vrelay"),
+        file("vrelay-1.0.0/../evil", b"x"),
+        file("other/x", b"x"),
+    ] {
+        let (t, dest) = fresh("tarcheck-unpack-refused");
+        let mut a = good();
+        a.push(bad);
+        let tarball = gz(&t, "r.tar.gz", &archive(&a));
+        assert!(unpack_file(&tarball, &dest, &LIMITS, TOP).is_err());
+        assert!(
+            std::fs::read_dir(&dest).unwrap().next().is_none(),
+            "something was written"
+        );
+        assert!(std::fs::read_dir(&t).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".tar-spool")));
+    }
+}
+
+#[test]
+fn it_unpacks_only_into_an_empty_folder() {
+    let (t, dest) = fresh("tarcheck-unpack-nonempty");
+    std::fs::write(dest.join("mine"), "keep").unwrap();
+    let tarball = gz(&t, "r.tar.gz", &archive(&good()));
+    let err = unpack_file(&tarball, &dest, &LIMITS, TOP).unwrap_err();
+    assert!(err.contains("not empty"), "{err}");
+    assert_eq!(std::fs::read_to_string(dest.join("mine")).unwrap(), "keep");
+}
+
+/// An archive as the writer sees it, built by hand (not validated): to prove
+/// what the *writer* does if the model had been wrong.
+fn raw_archive(entries: Vec<Entry>) -> (std::fs::File, Archive) {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut spool = tempfile_in(&test_dir(&format!("tarcheck-raw-{n}")));
+    let mut at = 0u64;
+    let entries = entries
+        .into_iter()
+        .map(|mut e| {
+            if let Kind::File { size, offset, .. } = &mut e.kind {
+                *offset = at;
+                at += *size;
+                spool.write_all(&vec![b'D'; *size as usize]).unwrap();
+            }
+            e
+        })
+        .collect();
+    (
+        spool,
+        Archive {
+            entries,
+            expanded_bytes: at,
+        },
+    )
+}
+
+fn tempfile_in(dir: &Path) -> std::fs::File {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(dir.join("spool"))
+        .unwrap()
+}
+
+fn comps(p: &str) -> Vec<Vec<u8>> {
+    p.split('/').map(|c| c.as_bytes().to_vec()).collect()
+}
+
+fn file_entry(p: &str, size: u64) -> Entry {
+    Entry {
+        path: comps(p),
+        kind: Kind::File {
+            size,
+            offset: 0,
+            exec: false,
+        },
+    }
+}
+
+fn link_entry(p: &str, to: &str) -> Entry {
+    Entry {
+        path: comps(p),
+        kind: Kind::Link {
+            target: to.as_bytes().to_vec(),
+        },
+    }
+}
+
+#[test]
+fn a_file_is_never_written_through_a_symlink_even_if_the_model_were_wrong() {
+    // The link comes first in the entry list, pointing out of the folder, and
+    // a file sits "inside" it: what a model that missed the link would let by.
+    // Files are written before any link exists, so the file lands in a real
+    // folder named `l`, and making the link then fails because `l` is there.
+    let (t, dest) = fresh("tarcheck-order");
+    let outside = t.join("OUTSIDE");
+    std::fs::create_dir_all(&outside).unwrap();
+    let (spool, a) = raw_archive(vec![
+        link_entry("vrelay-1.0.0/l", outside.to_str().unwrap()),
+        file_entry("vrelay-1.0.0/l/evil.js", 4),
+    ]);
+    let err = unpack(&a, &spool, &dest).unwrap_err();
+    assert!(err.contains("link"), "{err}");
+    assert!(
+        std::fs::read_dir(&outside).unwrap().next().is_none(),
+        "a file was written through the link"
+    );
+    // Relative targets that climb out are no different.
+    let (spool, a) = raw_archive(vec![
+        link_entry("vrelay-1.0.0/up", "../../OUTSIDE"),
+        file_entry("vrelay-1.0.0/up/evil.js", 4),
+    ]);
+    let (_t2, dest2) = fresh("tarcheck-order-rel");
+    assert!(unpack(&a, &spool, &dest2).is_err());
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+}
+
+#[test]
+fn a_file_that_already_exists_is_an_error_not_an_overwrite() {
+    // Two entries at one path, which the model refuses, but the writer would
+    // too: O_EXCL.
+    let (_t, dest) = fresh("tarcheck-excl");
+    let (spool, a) = raw_archive(vec![
+        file_entry("vrelay-1.0.0/f", 3),
+        file_entry("vrelay-1.0.0/f", 3),
+    ]);
+    let err = unpack(&a, &spool, &dest).unwrap_err();
+    assert!(
+        err.contains("File exists") || err.contains("exists"),
+        "{err}"
+    );
+    // A file in the way of a folder, and a folder in the way of a file.
+    let (_t, dest) = fresh("tarcheck-excl2");
+    let (spool, a) = raw_archive(vec![
+        file_entry("vrelay-1.0.0/f", 1),
+        file_entry("vrelay-1.0.0/f/inner", 1),
+    ]);
+    assert!(unpack(&a, &spool, &dest).is_err());
+    let (_t, dest) = fresh("tarcheck-excl3");
+    let (spool, a) = raw_archive(vec![
+        Entry {
+            path: comps("vrelay-1.0.0/d"),
+            kind: Kind::Dir,
+        },
+        file_entry("vrelay-1.0.0/d", 1),
+    ]);
+    assert!(unpack(&a, &spool, &dest).is_err());
+    // And a link where something is.
+    let (_t, dest) = fresh("tarcheck-excl4");
+    let (spool, a) = raw_archive(vec![
+        file_entry("vrelay-1.0.0/f", 1),
+        link_entry("vrelay-1.0.0/f", "g"),
+    ]);
+    assert!(unpack(&a, &spool, &dest).is_err());
+}
+
+#[test]
+fn no_external_unpacker_is_run_only_gzip_and_once() {
+    let (t, dest) = fresh("tarcheck-no-tar");
+    // A gzip that notes how it was run, then is the real one.
+    let log = t.join("calls.log");
+    let stub = t.join("gzip");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\necho \"$@\" >> {}\nexec /usr/bin/gzip \"$@\"\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tarball = gz(&t, "r.tar.gz", &archive(&good()));
+    unpack_file_with(&stub, &tarball, &dest, &LIMITS, TOP).unwrap();
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert_eq!(calls.trim(), format!("-dc {}", tarball.display()));
+    // And the code of the update path does not name `tar` as a program.
+    for (name, src) in [
+        ("update.rs", include_str!("update.rs")),
+        ("tarcheck.rs", include_str!("tarcheck.rs")),
+    ] {
+        for needle in ["/usr/bin/tar", "Command::new(\"tar\")", "bsdtar", "gtar"] {
+            assert!(!src.contains(needle), "{name} mentions {needle}");
+        }
+    }
+}
+
+#[test]
+fn what_the_system_tar_wrote_unpacks_to_the_same_tree() {
+    let t = test_dir("tarcheck-systar-unpack");
+    release_tree(&t);
+    let ustar = system_tar(&t, "ustar", "u.tar.gz");
+    let dest = t.join("out");
+    std::fs::create_dir_all(&dest).unwrap();
+    unpack_file(&ustar, &dest, &LIMITS, TOP).unwrap();
+    let mut want = tree_of(&t.join("src"));
+    want.retain(|_, _| true);
+    assert_eq!(tree_of(&dest), want);
 }
