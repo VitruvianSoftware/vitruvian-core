@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.49.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.0...vitruvian-speaker-v1.49.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** say package names, versions, paths and model tags in words ([#5900](https://github.com/VitruvianSoftware/vitruvian-core/issues/5900)) ([516634f](https://github.com/VitruvianSoftware/vitruvian-core/commit/516634f70adae76c4086c51dda94dc87f504af88))
+
 ## [1.49.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.5...vitruvian-speaker-v1.49.0) (2026-12-05)
 
 
