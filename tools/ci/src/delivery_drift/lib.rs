@@ -405,16 +405,32 @@ impl PageCache {
             args.push(b"-f".to_vec());
             args.push(cat(&[b"after=", &after]));
         }
-        let mut cmd = Command::new(shell_compat::os(gh));
-        for a in &args {
-            cmd.arg(shell_compat::os(a));
+        const MAX_ATTEMPTS: usize = 3;
+        let retry_delay_ms: u64 = std::str::from_utf8(&env_or("DRIFT_RETRY_DELAY_MS", b"1000"))
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1000);
+        let mut parsed = None;
+        for attempt in 1..=MAX_ATTEMPTS {
+            let mut cmd = Command::new(shell_compat::os(gh));
+            for a in &args {
+                cmd.arg(shell_compat::os(a));
+            }
+            let r = capture(186, &mut cmd);
+            if r.ok() {
+                let raw = subst(r.stdout);
+                if let Some(lines) = page_lines(&raw) {
+                    parsed = Some(lines);
+                    break;
+                }
+            }
+            if attempt < MAX_ATTEMPTS && retry_delay_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(
+                    retry_delay_ms * attempt as u64,
+                ));
+            }
         }
-        let r = capture(186, &mut cmd);
-        if !r.ok() {
-            return false;
-        }
-        let raw = subst(r.stdout);
-        let parsed = match page_lines(&raw) {
+        let parsed = match parsed {
             Some(p) => p,
             None => return false,
         };
