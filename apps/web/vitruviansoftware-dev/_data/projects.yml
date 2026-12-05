@@ -268,6 +268,31 @@ projects:
         - tool: Antigravity
           command: agy plugin install https://github.com/VitruvianSoftware/vitruvian-roborock-mcp
 
+  - name: Vitruvian Desktop Relay
+    group: agents
+    status: in-development
+    summary: >-
+      Lets Claude on the web or your phone use your own Mac. A relay server
+      and the vrelay connector on the Mac carry each request, and the connector
+      asks you before it does anything but read. Agent plugins check on and
+      control the connector from Claude Code, Claude Desktop, Codex, Antigravity,
+      Gemini CLI and OpenCode.
+    tags: [Rust, MCP, macOS, Claude]
+    source: apps/suites/vitruvian-relay
+    extension:
+      kind: plugin
+      needs: the vrelay connector installed and signed in on an Apple silicon Mac (see the install section of the connector README, https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove)
+      installs:
+        - tool: Claude Code
+          label: "Claude Code, step 1: add the marketplace"
+          command: claude plugin marketplace add VitruvianSoftware/vitruvian-core
+        - tool: Claude Code
+          label: "Claude Code, step 2: install"
+          command: claude plugin install vitruvian-desktop-relay-mcp
+        - tool: Claude Desktop, Codex, Antigravity, Gemini CLI and OpenCode
+          label: "Every other agent it finds, in one command"
+          command: ~/.local/share/vrelay/vrelay agents install
+
   - name: Vitruvian Code
     group: agents
     featured: true

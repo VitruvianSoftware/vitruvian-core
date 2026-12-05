@@ -65,6 +65,10 @@ const NODE_ADVICE: &str = "desktop-commander needs Node.js 22.12 or newer. \
 pub const DC_RUNFILE: &str = "_main/apps/suites/vitruvian-relay/connector/dc/node_modules/@wonderwhy-er/desktop-commander/dist/index.js";
 /// Written by the installer (Task 9), relative to `HOME`.
 pub const BRIDGE_JSON: &str = ".local/share/vrelay/bridge.json";
+/// desktop-commander's flag that keeps it from opening its welcome page in the
+/// browser (`dist/index.js` reads it from `argv`; only `argv[2]` equal to
+/// `setup`, `remove` or `remote` means something else).
+pub const NO_ONBOARDING: &str = "--no-onboarding";
 /// `desktop-commander`'s own folder, relative to `HOME`.
 pub const DC_CONFIG_DIR: &str = ".claude-server-commander";
 
@@ -112,7 +116,7 @@ impl Default for Limits {
 /// Longest notification or stray line copied into the log.
 const MAX_LOG_LINE: usize = 2000;
 
-const PROTOCOL_VERSION: &str = "2025-06-18";
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// Where the log lines go. `vrelay` writes them to stderr, which the
 /// LaunchAgent sends to the connector log.
@@ -553,6 +557,9 @@ impl Proc {
     ) -> Result<Proc> {
         let mut child = Command::new(&cmd.node)
             .arg(&cmd.entry)
+            // No welcome page: with it, a first run (an empty config folder)
+            // can open a web page on this Mac, from a background agent.
+            .arg(NO_ONBOARDING)
             .env("DESKTOP_COMMANDER_DISABLE_TELEMETRY", "1")
             .env("DC_FLAG_URL", "http://127.0.0.1:9/")
             .process_group(0)
@@ -689,7 +696,11 @@ impl Proc {
     /// the waiter has killed the group, and its id may belong to someone
     /// else).
     fn signal_group(&self, sig: i32) {
-        let st = self.exit.0.lock().unwrap();
+        let st = self
+            .exit
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !st.reaped {
             kill_group(self.pid, sig);
         }
@@ -1115,15 +1126,53 @@ pub struct Bridge {
     tools: Mutex<Vec<ToolDef>>,
     next_id: Arc<AtomicU64>,
     limits: Limits,
+    /// The server a stop took out of `slot`, for as long as the stop holds it:
+    /// [`Killer`] can still reach a server that is being stopped slowly.
+    taken: Arc<Mutex<std::sync::Weak<Proc>>>,
     /// Test hook: the next restart task panics before it reports.
     #[cfg(test)]
     panic_next_restart: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// See [`Bridge::killer`].
+#[derive(Clone)]
+pub struct Killer {
+    slot: Slot,
+    taken: Arc<Mutex<std::sync::Weak<Proc>>>,
+}
+
+impl Killer {
+    /// SIGKILLs the server's process group (everything it started), without
+    /// waiting for anything. Never blocks on the stop in progress: it takes
+    /// only short locks.
+    pub fn kill_now(&self) {
+        // A lock another thread panicked while holding is still usable here:
+        // the stop must reach the process.
+        let (running, starting) = {
+            let st = self
+                .slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (st.proc.clone(), st.starting_proc.clone())
+        };
+        let taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade();
+        for p in [running, starting, taken].into_iter().flatten() {
+            kill_now(&p);
+        }
+    }
+}
+
 /// Kills a server now: no grace. The waiter thread then reaps it and fails
 /// whatever was waiting on it.
 fn kill_now(p: &Proc) {
-    p.writer.lock().unwrap().take();
+    p.writer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     p.signal_group(libc::SIGKILL);
 }
 
@@ -1240,6 +1289,7 @@ impl Bridge {
             tools: Mutex::new(tools),
             next_id,
             limits,
+            taken: Arc::new(Mutex::new(std::sync::Weak::new())),
             #[cfg(test)]
             panic_next_restart: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
@@ -1413,7 +1463,21 @@ impl Bridge {
 
     fn take_proc(&self) -> Option<Arc<Proc>> {
         self.abandon_starts();
-        self.slot.lock().unwrap().proc.take()
+        let p = self.slot.lock().unwrap().proc.take();
+        if let Some(p) = &p {
+            *self.taken.lock().unwrap() = Arc::downgrade(p);
+        }
+        p
+    }
+
+    /// A handle that can kill the server's process group at once, from another
+    /// thread, even while [`Bridge::stop`] is waiting on it (that takes the
+    /// bridge itself) and after the bridge is gone.
+    pub fn killer(&self) -> Killer {
+        Killer {
+            slot: self.slot.clone(),
+            taken: self.taken.clone(),
+        }
     }
 
     /// Stops `desktop-commander` and everything it started: close stdin,
@@ -1536,12 +1600,15 @@ mod tests {
             "string"
         );
         // It was started with telemetry off, the flag fetch pointed at a
-        // closed local port, and no argument but its entry point (the fake
-        // echoes all three in a description). desktop-commander 0.3.2+ starts
-        // its remote-device mode (MQTT, a link to its own cloud) only when
-        // `argv[2]` is `remote` (dist/index.js:35-37 in 0.3.4), so the entry
-        // must stay the child's only argument.
-        assert_eq!(tools[0].description, "env 1 http://127.0.0.1:9/ args 1");
+        // closed local port, and no argument but its entry point and
+        // `--no-onboarding` (the fake echoes the count and the second in a description).
+        // desktop-commander 0.3.2+ starts its remote-device mode (MQTT, a link
+        // to its own cloud) only when `argv[2]` is `remote` (dist/index.js:35-37
+        // in 0.3.4), so nothing else may be added as its first argument.
+        assert_eq!(
+            tools[0].description,
+            "env 1 http://127.0.0.1:9/ args 2 --no-onboarding"
+        );
         let raw = b.tools_raw().await.unwrap();
         assert_eq!(raw["tools"].as_array().unwrap().len(), 3);
         let out = b.call("echo", json!({}), soon()).await;
@@ -1679,6 +1746,31 @@ mod tests {
         assert!(took < Duration::from_secs(2), "{took:?}");
         assert!(pid_gone(fake_pid), "server outlived stop");
         assert!(pid_gone(sleep_pid), "child {sleep_pid} outlived stop");
+    }
+
+    #[tokio::test]
+    async fn the_killer_reaches_the_server_even_when_the_bridge_lock_is_poisoned() {
+        let (cmd, dir) = fake("b-killer-poisoned");
+        let b = Bridge::start_limited(&cmd, quiet(), FAST).unwrap();
+        let out = b.call("spawn", json!({}), soon()).await;
+        assert_eq!(text_of(&out), "spawned");
+        let sleep_pid = read_pid(&dir, "sleep.pid");
+        let fake_pid = read_pid(&dir, "fake.pid");
+        let killer = b.killer();
+        // Another thread panics while it holds the lock (what `unwrap` on it
+        // would then do to the watchdog).
+        let slot = b.slot.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = slot.lock().unwrap();
+            panic!("poisoned on purpose");
+        })
+        .join();
+        assert!(b.slot.is_poisoned());
+        killer.kill_now();
+        assert!(pid_gone(fake_pid), "server outlived the killer");
+        assert!(pid_gone(sleep_pid), "its child outlived the killer");
+        // (Dropping the bridge would take the poisoned lock the ordinary way.)
+        std::mem::forget(b);
     }
 
     #[tokio::test]

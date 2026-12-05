@@ -90,6 +90,13 @@ description: >-
           </div>
           {%- endif -%}
 
+          {%- for step in item.first_install -%}
+          <div class="install-block">
+            <span class="install-label">{{ step.label }}</span>
+            <code class="install">{{ step.command }}</code>
+          </div>
+          {%- endfor -%}
+
           {%- if item.downloads -%}
           <div class="download-list">
             <span class="install-label">Direct Downloads</span>

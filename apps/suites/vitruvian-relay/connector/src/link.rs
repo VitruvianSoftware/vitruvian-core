@@ -72,7 +72,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -110,6 +109,15 @@ pub const NOT_RECORDED: &str = "vrelay could not record this call; not run.";
 pub const NOT_LOGGED: &str = "vrelay could not write this call to its log; not run.";
 pub const BLIND: &str = "vrelay could not read its record of started calls, so it runs no \
                          calls for 10 minutes after starting; not run.";
+/// What a call that arrives while vrelay is stopping is told.
+pub const RESTARTING: &str = "vrelay is restarting (it is being updated or stopped); this call \
+                              was not run. Try it again in a moment.";
+/// How long a stopping vrelay waits for calls to finish and results to be
+/// acknowledged. One step of the stop budget in [`crate::stopping`], which adds
+/// the steps up against launchd's `ExitTimeOut`.
+pub const DRAIN_SECS: u64 = crate::stopping::DRAIN_SECS;
+/// How long it then spends sending what is still queued.
+pub const FLUSH_SECS: u64 = crate::stopping::FLUSH_SECS;
 pub const BUSY: &str = "Too many calls are running on the computer; not run.";
 pub const DIALOG_OPEN: &str = "Another call is waiting for an answer on the computer; not run.";
 pub const EVICTED: &str =
@@ -182,6 +190,13 @@ pub struct Timing {
     /// call waiting for `start` keeps waiting meanwhile. Results are kept
     /// for the next link either way.
     pub reconnect_grace: Duration,
+    /// Told to stop (SIGTERM), the link stops taking calls and waits this long
+    /// for the ones running to finish and for the relay to acknowledge every
+    /// result, before it goes down. Part of the stop budget in
+    /// [`crate::stopping`], which stays inside launchd's `ExitTimeOut`.
+    pub drain_wait: Duration,
+    /// Then, however the wait ended, this long to send what is still queued.
+    pub flush_wait: Duration,
 }
 
 impl Default for Timing {
@@ -212,6 +227,8 @@ impl Default for Timing {
             log_max_bytes: 10 * 1024 * 1024,
             log_wait: Duration::from_secs(10),
             reconnect_grace: Duration::from_secs(RECONNECT_GRACE_SECS),
+            drain_wait: Duration::from_secs(DRAIN_SECS),
+            flush_wait: Duration::from_secs(FLUSH_SECS),
         }
     }
 }
@@ -1050,6 +1067,8 @@ struct Shared<T, A> {
     /// Bumped when a link is welcomed and when one that was ends, so the
     /// timer started by a drop can tell whether anything came since.
     link_epoch: AtomicU64,
+    /// Stopping: no new call is taken (see [`Timing::drain_wait`]).
+    draining: AtomicBool,
     /// Bumped by every reload that loaded, so a connection whose `hello`
     /// was built before one (and welcomed after) can catch up.
     rules_gen: AtomicU64,
@@ -1325,6 +1344,11 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 ALREADY_STARTED,
                 "already started before vrelay restarted",
             );
+        }
+        // Stopping: what is running finishes, nothing new starts.
+        if self.draining.load(Ordering::SeqCst) {
+            drop(calls);
+            return refuse(&call_id, RESTARTING, "vrelay is restarting");
         }
         let decision = self.rules.lock().unwrap().decide(&tool, &arguments);
         if !matches!(decision, Decision::Refuse(_)) {
@@ -2011,6 +2035,8 @@ struct Status {
     awake: Arc<Awake>,
     /// The reloader's nudge (`Shared::check_now`).
     check_now: Arc<tokio::sync::Notify>,
+    /// How many calls are running right now: `vrelay update` waits for none.
+    in_flight: Arc<dyn Fn() -> usize + Send + Sync>,
 }
 
 impl Status {
@@ -2040,6 +2066,7 @@ impl Status {
             "pid_start": own_start(),
             "rules": self.rules.lock().unwrap().clone(),
             "keep_awake": self.awake.is_on(),
+            "in_flight": (self.in_flight)(),
         });
         if let Some(o) = body.as_object_mut() {
             if let Some(r) = &self.reason {
@@ -2077,8 +2104,6 @@ async fn status_writer(dir: PathBuf, log: Log, mut rx: watch::Receiver<Option<St
 // -------------------------------------------------------------------- link
 
 type Ws = WebSocketStream<MaybeTlsStream<Counted<TcpStream>>>;
-type Sink = SplitSink<Ws, Message>;
-
 /// What the socket under the WebSocket has read: how many bytes, and when
 /// the last ones came. So the link knows the relay is there while a large
 /// frame is still on its way (the relay does the same: `SeenIo` in
@@ -2209,11 +2234,15 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn send(
-    sink: &mut Sink,
+async fn send<S>(
+    sink: &mut S,
     frame: &ToRelay,
     timeout: Duration,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
     let text = match (encode(frame), frame) {
         (Ok(t), _) => t,
         (Err(_), ToRelay::Result(r)) => encode(&ToRelay::Result(error_result(&r.call_id, TOO_BIG)))
@@ -2226,6 +2255,30 @@ async fn send(
         Ok(Err(e)) => Err(format!("send failed: {e}")),
         Err(_) => Err("send timed out".into()),
     }
+}
+
+/// Sends what is queued for the relay, all of it or until `bound` is up,
+/// whichever is first: a socket that has stopped taking data must not use up
+/// the stop budget (each frame alone may take `send_timeout`, far longer).
+/// Whether the queue was emptied.
+pub(crate) async fn flush_queued<S>(
+    out_rx: &mut mpsc::UnboundedReceiver<ToRelay>,
+    sink: &mut S,
+    send_timeout: Duration,
+    bound: Duration,
+) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    let all = async {
+        while let Ok(f) = out_rx.try_recv() {
+            if send(sink, &f, send_timeout).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(bound, all).await.is_ok()
 }
 
 /// Our pings: three unanswered in a row and the link is dead. Any frame from
@@ -2321,6 +2374,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             seen_lock: Mutex::new(()),
             current: Mutex::new(None),
             link_epoch: AtomicU64::new(0),
+            draining: AtomicBool::new(false),
             rules_gen: AtomicU64::new(0),
             rules_state: Arc::new(Mutex::new(rules_state(&self.rules, 0, None))),
             reloads: AtomicU64::new(0),
@@ -2361,6 +2415,10 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules: shared.rules_state.clone(),
             awake: shared.awake.clone(),
             check_now: shared.check_now.clone(),
+            in_flight: {
+                let s = shared.clone();
+                Arc::new(move || s.calls.lock().unwrap().in_flight())
+            },
         };
         let mut attempt: u32 = 0;
         let mut conn: u64 = 0;
@@ -2672,12 +2730,59 @@ async fn session<T: Tools, A: Asker>(
     let mut read_at_ping = read.bytes();
     let mut beat = Beat::default();
     let mut shut = false;
+    // Set when told to stop with calls still running: how long they have.
+    let mut drain_until: Option<tokio::time::Instant> = None;
+    let mut drain_check = tokio::time::interval(Duration::from_millis(50));
+    drain_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let why: String = loop {
         tokio::select! {
             _ = &mut welcome_by, if welcomed.is_none() => break "no welcome from the relay".into(),
-            _ = stopped(shutdown) => {
-                shut = true;
-                break "vrelay is stopping".into();
+            // Told to stop. New calls are refused from here on. Calls running
+            // finish and their results go out over this link; and results
+            // already made, or queued to go, are sent and acknowledged, even
+            // with nothing running (the drain check below ends the wait the
+            // moment there is nothing left, so an idle stop is immediate).
+            _ = stopped(shutdown), if drain_until.is_none() => {
+                shared.draining.store(true, Ordering::SeqCst);
+                let (running, unacked) = {
+                    let calls = shared.calls.lock().unwrap();
+                    (calls.in_flight(), calls.unacked(clock()).len())
+                };
+                if running > 0 || unacked > 0 {
+                    log(&format!(
+                        "stopping: letting {running} call(s) finish and {unacked} result(s) \
+                         be acknowledged first (up to {:?})",
+                        t.drain_wait
+                    ));
+                }
+                drain_until = Some(tokio::time::Instant::now() + t.drain_wait);
+            }
+            _ = drain_check.tick(), if drain_until.is_some() => {
+                // Done when nothing runs and the relay has acknowledged every
+                // result (a call that has just finished has its result
+                // recorded a moment before it is sent).
+                let (running, unacked) = {
+                    let calls = shared.calls.lock().unwrap();
+                    (calls.in_flight(), calls.unacked(clock()).len())
+                };
+                let over = tokio::time::Instant::now() >= drain_until.unwrap();
+                if (running == 0 && unacked == 0) || over {
+                    // Whatever is queued goes out before the link does, within
+                    // its own bound: a stuck socket must not eat the budget.
+                    if !flush_queued(&mut out_rx, &mut sink, t.send_timeout, t.flush_wait).await {
+                        log(&format!("stopping: results still queued after {:?}; dropped", t.flush_wait));
+                    }
+                    shut = true;
+                    break if running == 0 && unacked == 0 {
+                        "vrelay is stopping".into()
+                    } else {
+                        format!(
+                            "vrelay is stopping ({running} call(s) still running, {unacked} \
+                             result(s) unacknowledged after {:?})",
+                            t.drain_wait
+                        )
+                    };
+                }
             }
             _ = pings.tick() => {
                 let now_read = read.bytes();

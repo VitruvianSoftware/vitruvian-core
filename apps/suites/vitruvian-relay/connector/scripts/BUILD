@@ -26,7 +26,13 @@ load("//tools/pipeline:defs.bzl", "pipeline_unit")
 # Installs vrelay as a signed LaunchAgent for the person running it:
 #   bazel run //apps/suites/vitruvian-relay/connector/scripts:install [-- --unsigned] [-- --node <path>]
 #   bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall
-# What goes where is in src/lib.rs.
+# What goes where is in src/lib.rs. The same `install` binary ships in the
+# release tarball, where `install --from <folder>` installs that release.
+#
+# The release tarball and its checksum (src/package.rs). The release workflow
+# runs it with `-c opt` and `--sign`; unsigned it is what the tests run:
+#   bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir> [--sign]
+# and `:publish` attaches what it wrote to the release.
 
 _DEPS = [
     "//apps/suites/vitruvian-relay/connector:vitruvian_relay_connector",
@@ -39,10 +45,21 @@ rust_library(
     srcs = [
         "src/layout.rs",
         "src/lib.rs",
+        "src/mcpb.rs",
+        "src/mcpb_tests.rs",
+        "src/package.rs",
+        "src/package_tests.rs",
+        "src/payload.rs",
+        "src/payload_tests.rs",
+        "src/publish.rs",
+        "src/publish_tests.rs",
+        "src/server_json_tests.rs",
         "src/tests.rs",
+        "src/workflow_tests.rs",
     ],
     compile_data = [
         "com.vitruvian.vrelay.plist",
+        "com.vitruvian.vrelay.update.plist",
         "src/search_probe.mjs",
     ],
     crate_name = "vrelay_install",
@@ -57,9 +74,42 @@ rust_binary(
     crate_root = "src/main.rs",
     data = [
         "com.vitruvian.vrelay.plist",
+        "com.vitruvian.vrelay.update.plist",
         "//apps/suites/vitruvian-relay/connector:vrelay",
         "//apps/suites/vitruvian-relay/connector/dc:desktop_commander",
     ],
+    edition = "2021",
+    deps = _DEPS + [":vrelay_install"],
+)
+
+# The release tarball: vrelay, install, both plists, desktop-commander's
+# node_modules and, once connector/plugin/ exists, plugin/. The plugin
+# folder's files come from the connector's `plugin_files` filegroup, so adding
+# the folder needs no change here.
+rust_binary(
+    name = "package",
+    srcs = ["src/package_main.rs"],
+    crate_root = "src/package_main.rs",
+    data = [
+        "com.vitruvian.vrelay.plist",
+        "com.vitruvian.vrelay.update.plist",
+        ":install",
+        "//apps/suites/vitruvian-relay/connector:plugin_files",
+        "//apps/suites/vitruvian-relay/connector:vrelay",
+        "//apps/suites/vitruvian-relay/connector/dc:desktop_commander",
+    ],
+    edition = "2021",
+    visibility = ["//apps/suites/vitruvian-relay/connector/dc:__pkg__"],
+    deps = _DEPS + [":vrelay_install"],
+)
+
+# Attaches package's two files to the GitHub release and checks GitHub lists
+# them (src/publish.rs); the release workflow runs it after notarising:
+#   bazel run //apps/suites/vitruvian-relay/connector/scripts:publish -- --tag <tag> --dir <dir>
+rust_binary(
+    name = "publish",
+    srcs = ["src/publish_main.rs"],
+    crate_root = "src/publish_main.rs",
     edition = "2021",
     deps = _DEPS + [":vrelay_install"],
 )
@@ -78,6 +128,16 @@ rust_test(
     name = "vrelay_install_test",
     size = "small",
     crate = ":vrelay_install",
+    # mcpb_tests checks the real Claude Desktop extension's files;
+    # server_json_tests the registry entry against the release it describes.
+    data = [
+        "//:vrelay_release_workflow",
+        "//apps/suites/vitruvian-relay/connector:README.md",
+        "//apps/suites/vitruvian-relay/connector:plugin_files",
+        "//apps/suites/vitruvian-relay/connector:release-please-config.json",
+        "//apps/suites/vitruvian-relay/connector:server.json",
+        "//apps/suites/vitruvian-relay/connector:src/version.rs",
+    ],
 )
 
 # Clippy over the code and its tests; a lint error fails the unit.
@@ -86,6 +146,8 @@ rust_clippy(
     testonly = True,
     deps = [
         ":install",
+        ":package",
+        ":publish",
         ":uninstall",
         ":vrelay_install",
         ":vrelay_install_test",
@@ -117,6 +179,36 @@ rust_test(
     env = {"VRELAY_TEST_NODE": "$(NODE_PATH)"},
     toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
     visibility = ["//apps/suites/vitruvian-relay/connector/dc:__pkg__"],
+)
+
+# The real `package` target, unsigned: the tarball and checksum it writes (a
+# ~600-package fetch, so it runs with dc/'s unit, like the placement test).
+rust_test(
+    name = "package_tarball_test",
+    size = "medium",
+    srcs = [
+        "src/layout.rs",
+        "src/package_tarball_test.rs",
+    ],
+    crate_root = "src/package_tarball_test.rs",
+    data = [
+        ":package",
+        "//apps/suites/vitruvian-relay/connector:src/version.rs",
+        "//apps/suites/vitruvian-relay/connector/dc:desktop_commander",
+        "@nodejs_toolchains//:resolved_toolchain",
+    ],
+    edition = "2021",
+    env = {"VRELAY_TEST_NODE": "$(NODE_PATH)"},
+    toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
+    visibility = ["//apps/suites/vitruvian-relay/connector/dc:__pkg__"],
+    deps = _DEPS,
+)
+
+rust_clippy(
+    name = "package_tarball_clippy",
+    testonly = True,
+    visibility = ["//apps/suites/vitruvian-relay/connector/dc:__pkg__"],
+    deps = [":package_tarball_test"],
 )
 
 # Clippy for the placement test, which runs in dc/'s unit.

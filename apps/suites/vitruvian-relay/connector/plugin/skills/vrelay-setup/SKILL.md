@@ -1,0 +1,86 @@
+---
+name: vrelay-setup
+description: Install vrelay (the connector of Vitruvian Desktop Relay on a Mac), sign it in, add its URL to Claude, and understand the rules that limit what a remote call may do. Use when the user wants to set up, install, sign in to or fix vrelay, or when a vrelay tool says it is not installed, signed out, or not connected.
+---
+
+# vrelay setup
+
+`vrelay` lets Claude, running somewhere else, use this Mac: read files, run
+commands, search. It runs in the background as a LaunchAgent and keeps one link
+open to the relay. This plugin does not move that work into the agent. It only
+helps you check on `vrelay` and walk the person through setup.
+
+Never ask for a password, a token or a client secret in the chat. Signing in
+happens in the person's browser, started by `vrelay login` in a terminal.
+
+## Is it installed?
+
+Call the `status` tool. If the vrelay tools are missing, or the MCP server
+"failed to connect", `vrelay` is not installed (or is not at
+`~/.local/share/vrelay/vrelay`). Install it from a release. It needs an Apple
+silicon Mac and Node.js 22.12 or newer (`brew install node`).
+
+1. Find the newest version on the
+   [releases page](https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-relay-connector)
+   (tags are `vitruvian-relay-connector-v<version>`).
+2. In a terminal, with that version in `v`:
+
+```
+v=0.1.1; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v
+cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256"
+shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz"
+"vrelay-$v/install" --from "vrelay-$v"
+```
+
+The install also sets this plugin up in the agents it finds
+(`vrelay agents install`: Claude Code, Claude Desktop, Codex, Antigravity,
+Gemini CLI and OpenCode; `--agents codex,opencode` picks some). Each is set up
+through its own tools and points at the installed vrelay by its full path.
+Restart the agent session afterwards so the tools appear; Claude Desktop needs
+to be quit and reopened. `vrelay agents uninstall` takes it all out again.
+
+Claude Desktop can also take the `vitruvian-desktop-relay-mcp-<version>.mcpb` extension from the
+same release (open it in Claude Desktop). It runs the installed vrelay too, so
+install vrelay first. Use either that or `agents install`, not both: both are
+called `vitruvian-desktop-relay-mcp`.
+
+## Sign in
+
+The person runs `~/.local/share/vrelay/vrelay login` in a terminal. It opens
+a browser to sign in, registers this Mac with the relay, and prints the MCP URL
+and client ID. Then call `status`: it should say "signed in" and the link
+should become "connected" within a minute.
+
+Do not run `login` or `logout` for them: the plugin deliberately has no tool
+for either.
+
+## Add the URL in Claude
+
+In Claude, add a custom connector with the MCP URL and client ID that `login`
+printed (`status` shows the URL again). For Gemini, `login` prints a second URL
+that needs no client ID. Claude then sees this Mac's tools whenever the link is
+connected.
+
+## Rules
+
+`~/Library/Application Support/vrelay/rules.toml` decides what a remote call
+can do. By default, reads (`read_file`, `list_directory`, searches) run without
+asking, everything else shows an Allow / Deny dialog on the Mac, settings tools
+are hidden, and the file tools may only touch `allowed_folders` (the home folder
+by default). `paused = true` turns everything off.
+
+The person edits that file themselves, in a terminal or editor, and reads the
+change before saving: a rule that widens what the relay may do is not something
+for an agent to write for them. After an edit, the `reload_rules` tool (or
+`vrelay reload`) makes the running vrelay use it; until then it keeps the rules
+it loaded, and `status` says when the file has changed since.
+
+## Troubleshooting
+
+| What `status` says | What to do |
+|---|---|
+| signed out | `vrelay login` in a terminal. |
+| Link: waiting for sign-in, with a reason | The sign-in was revoked or expired: `vrelay login` again. |
+| Link: connecting, with "Refused" | The relay refused the link; the reason is shown. |
+| Link: stopped | The LaunchAgent is not running. Run the install again (`install --from`), or `launchctl print gui/$(id -u)/com.vitruvian.vrelay` to see why. |
+| rules.toml has changed since vrelay loaded it | `reload_rules`. |

@@ -55,21 +55,37 @@ _MACOS_CRATES = select({
 rust_library(
     name = "vitruvian_relay_connector",
     srcs = [
+        "src/agents.rs",
+        "src/agents_tests.rs",
         "src/auth.rs",
         "src/awake.rs",
         "src/bridge.rs",
         "src/config.rs",
+        "src/control.rs",
+        "src/jsonc.rs",
+        "src/jsonc_tests.rs",
         "src/keys.rs",
         "src/lib.rs",
         "src/link.rs",
         "src/link_tests.rs",
+        "src/mcp.rs",
+        "src/mcp_tests.rs",
         "src/proc.rs",
         "src/prompt.rs",
         "src/rules.rs",
         "src/secrets.rs",
         "src/state.rs",
         "src/status.rs",
+        "src/stopping.rs",
+        "src/tarcheck.rs",
+        "src/tarcheck_tests.rs",
+        "src/update.rs",
+        "src/update_tests.rs",
+        "src/version.rs",
     ],
+    # The plugin folder is built into vrelay (agents.rs `EMBEDDED`), so
+    # `vrelay agents install` writes what ships here.
+    compile_data = [":plugin_files"],
     crate_name = "vitruvian_relay_connector",
     crate_root = "src/lib.rs",
     edition = "2021",
@@ -91,6 +107,38 @@ rust_binary(
     ],
 )
 
+# connector/plugin/, the agent plugins: built into vrelay (`vrelay agents
+# install`), and the release tarball holds the folder as it is
+# (scripts:package), where it is hashed into the signed installer.
+filegroup(
+    name = "plugin_files",
+    srcs = glob(["plugin/**"]),
+    # //tools/sync-site-tools holds the site's listing of it to these files.
+    visibility = [
+        "//apps/suites/vitruvian-relay:__subpackages__",
+        "//tools/sync-site-tools:__pkg__",
+    ],
+)
+
+exports_files([
+    "README.md",
+    "release-please-config.json",
+    "server.json",
+    "src/version.rs",
+])
+
+# Stand-ins for `claude`, `gemini`, `opencode` and `launchctl` (the agents
+# tests link it under each name in a scratch folder; it acts as the name it is
+# run by). Nothing real is ever reached by those tests.
+rust_binary(
+    name = "fake_agent",
+    testonly = True,
+    srcs = ["testdata/fake_agent.rs"],
+    crate_root = "testdata/fake_agent.rs",
+    edition = "2021",
+    deps = ["@vitruvian_relay_crates//:serde_json"],
+)
+
 # A tiny stand-in MCP server for the bridge tests.
 sh_binary(
     name = "fake_mcp",
@@ -105,14 +153,31 @@ rust_test(
     size = "medium",
     crate = ":vitruvian_relay_connector",
     data = [
+        "release-please-config.json",
         "testdata/dc-0.3.4-tools.json",
+        ":fake_agent",
         ":fake_mcp",
+        ":plugin_files",
         "//apps/suites/vitruvian-relay/connector/dc:package.json",
         "//apps/suites/vitruvian-relay/connector/dc:pnpm-lock.yaml",
         "//apps/suites/vitruvian-relay/relay:deploy/chart/values.yaml",
         "//gitops/argocd/platform/relay:values.yaml",
         "//tools/ci:chart-render/vitruvian-relay.values.yaml",
     ],
+)
+
+# The real `vrelay run` binary told to stop, with a stand-in desktop-commander
+# (tests/stop.rs): the stop budget as main.rs wires it, and no orphan left.
+rust_test(
+    name = "vrelay_stop_test",
+    size = "medium",
+    srcs = ["tests/stop.rs"],
+    data = [
+        ":fake_mcp",
+        ":vrelay",
+    ],
+    edition = "2021",
+    deps = ["@vitruvian_relay_crates//:libc"],
 )
 
 # The Keychain store against the real login Keychain, by hand on a Mac
@@ -146,9 +211,11 @@ rust_clippy(
     name = "vrelay_clippy",
     testonly = True,
     deps = [
+        ":fake_agent",
         ":vitruvian_relay_connector",
         ":vitruvian_relay_connector_test",
         ":vrelay",
+        ":vrelay_stop_test",
     ] + select({
         # keychain_test builds on a Mac only (a manual target).
         "@platforms//os:macos": [":keychain_test"],
@@ -158,7 +225,10 @@ rust_clippy(
 
 test_suite(
     name = "unit_tests",
-    tests = [":vitruvian_relay_connector_test"],
+    tests = [
+        ":vitruvian_relay_connector_test",
+        ":vrelay_stop_test",
+    ],
 )
 
 pipeline_unit(

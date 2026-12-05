@@ -1,0 +1,14 @@
+{
+  "name": "vitruvian-desktop-relay-mcp",
+  "version": "0.1.0",
+  "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
+  "mcpServers": {
+    "vitruvian-desktop-relay-mcp": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "v=\"$HOME/.local/share/vrelay/vrelay\"; [ -x \"$v\" ] || v=\"$(command -v vrelay)\" || { echo \"vitruvian-desktop-relay-mcp: the vrelay connector is not installed. Install it: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove\" >&2; exit 127; }; exec \"$v\" mcp"
+      ]
+    }
+  }
+}

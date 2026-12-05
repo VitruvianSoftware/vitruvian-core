@@ -29,13 +29,15 @@ use vitruvian_relay_connector::config::Config;
 use vitruvian_relay_connector::keys::{load_or_create, public_key_b64};
 use vitruvian_relay_connector::link::{system_rng, Dialog, FileTokens, Link, Timing};
 use vitruvian_relay_connector::state::{clear_sign_in, ensure_dir, now_unix, save_new_sign_in};
-use vitruvian_relay_connector::{rules, state, status, Result};
+use vitruvian_relay_connector::{agents, control, mcp, rules, state, status, Result};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const USAGE: &str =
-    "usage: vrelay <login [--name <name>]|run|status|logout|pause|resume|reload|tools [--raw]>";
+    "usage: vrelay <login [--name <name>]|run|status|logout|pause|resume|reload|tools [--raw]|\
+                     version|update [--check|--disable|--enable]|mcp|\
+                     agents <install|uninstall> [--agents <list>] [--command <path>]>";
 
 /// `vrelay login [--name <name>]`. A Mac that has been registered before
 /// (even if it signed out since) signs in as that same computer: its id and
@@ -78,99 +80,91 @@ fn cmd_logout(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Tells the running agent to re-read the rules, and waits for it to say
-/// it has. `what` is what the person just did, for the message.
+/// Tells the running agent to re-read the rules, and prints what happened.
 fn reload_agent(cfg: &Config, what: &str) -> Result<()> {
-    // Read first: the answer is the reload this signal causes, not one
-    // before it.
-    let before = status::reloads(&cfg.dir, now_unix());
-    if !status::nudge_agent(&cfg.dir, now_unix()) {
-        println!("{what} vrelay run is not running; the rules apply when it starts.");
-        return Ok(());
-    }
-    match status::wait_for_reload(&cfg.dir, before, Duration::from_secs(5)) {
-        Ok(true) => {
-            println!("{what} The running vrelay is using the rules now.");
-            Ok(())
-        }
-        Ok(false) => Err(format!(
-            "{what} The running vrelay did not confirm it reloaded the rules; \
-             check `vrelay status`."
-        )),
-        Err(e) => Err(format!(
-            "the running vrelay could not load the rules, so it keeps the ones it had: {e}"
-        )),
-    }
+    println!("{}", control::reload_agent(cfg, what)?);
+    Ok(())
 }
 
 /// `vrelay pause` / `vrelay resume`: sets `paused` in rules.toml, then
 /// reloads. While paused no tools are visible and every call is refused.
 fn cmd_pause(cfg: &Config, paused: bool) -> Result<()> {
-    ensure_dir(&cfg.dir)?;
-    rules::set_paused(&cfg.dir, paused)?;
-    let what = if paused {
-        "Paused: the relay sees no tools and every call is refused."
-    } else {
-        "Resumed: the relay sees the tools the rules allow."
-    };
-    reload_agent(cfg, what)
+    println!("{}", control::set_paused(cfg, paused)?);
+    Ok(())
 }
 
 /// Starts desktop-commander, lists its tools with what the rules decide for
 /// each (`run`, `ask first`, `hidden`), and stops it. With `--raw`, prints its
 /// own `tools/list` result as JSON instead, unfiltered.
 fn cmd_tools(cfg: &Config, raw: bool) -> Result<()> {
-    let rules = if raw {
-        None
-    } else {
-        Some(rules::load(&cfg.dir)?)
-    };
+    if !raw {
+        let rules = rules::load(&cfg.dir)?;
+        println!("{}", control::list_tools(&rules)?);
+        return Ok(());
+    }
     let cmd = BridgeCommand::locate()?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("start the runtime: {e}"))?;
     let bridge = Bridge::start(&cmd)?;
-    let out = match rules {
-        None => rt.block_on(bridge.tools_raw()).and_then(|v| {
-            serde_json::to_string_pretty(&v).map_err(|e| format!("print tools: {e}"))
-        }),
-        Some(rules) => {
-            let tools = rt.block_on(bridge.tools());
-            let mut s = String::new();
-            if rules.paused {
-                s.push_str("Paused in rules.toml: every tool is hidden.\n");
-            }
-            let width = tools.iter().map(|t| t.name.len()).max().unwrap_or(0);
-            for t in &tools {
-                let what = if rules.paused || rules.is_hidden(&t.name) {
-                    "hidden"
-                } else {
-                    match rules.decide(&t.name, &serde_json::json!({})) {
-                        rules::Decision::Run => "run",
-                        rules::Decision::AskFirst => "ask first",
-                        rules::Decision::Refuse(_) => "hidden",
-                    }
-                };
-                let args: Vec<_> = rules::ASK_FIRST_ARGS
-                    .iter()
-                    .filter(|(tool, _)| *tool == t.name && what == "run")
-                    .map(|(_, a)| *a)
-                    .collect();
-                let extra = if args.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (asks first with {})", args.join(", "))
-                };
-                s.push_str(&format!("{:width$}  {what}{extra}\n", t.name));
-            }
-            s.push_str(&format!("{} tools from desktop-commander.", tools.len()));
-            Ok(s)
-        }
-    };
+    let out = rt
+        .block_on(bridge.tools_raw())
+        .and_then(|v| serde_json::to_string_pretty(&v).map_err(|e| format!("print tools: {e}")));
     bridge.stop();
     println!("{}", out?);
     Ok(())
+}
+
+/// `vrelay update [--check|--disable|--enable]`. Without a flag, installs the
+/// newest release if there is one (see `vitruvian_relay_connector::update`).
+/// Every attempt is a line in `update.log`.
+fn cmd_update(cfg: &Config, args: &[String]) -> Result<()> {
+    use vitruvian_relay_connector::update::{
+        append_log, describe, off_reason, run, set_enabled, system_options, Mode, SystemHost,
+        ENV_SWITCH,
+    };
+    use vitruvian_relay_connector::version::Version;
+    let mode = match args {
+        [] => Mode::Update,
+        [a] if a == "--check" => Mode::Check,
+        [a] if a == "--disable" || a == "--enable" => {
+            let enable = a == "--enable";
+            ensure_dir(&cfg.dir)?;
+            set_enabled(&cfg.dir, enable)?;
+            let env = std::env::var(ENV_SWITCH).ok();
+            match (enable, off_reason(&cfg.dir, env.as_deref())) {
+                (true, None) => println!("Automatic updates are on."),
+                (true, Some(why)) => {
+                    println!("Automatic updates are enabled here, but still off: {why}.")
+                }
+                (false, _) => println!(
+                    "Automatic updates are off. `vrelay update --enable` turns them on; \
+                     `vrelay update --check` still tells you what is available."
+                ),
+            }
+            return Ok(());
+        }
+        _ => return Err("usage: vrelay update [--check|--disable|--enable]".into()),
+    };
+    let current = Version::current();
+    let opts = system_options(cfg);
+    let result = run(&opts, &SystemHost::new(), mode);
+    let line = describe(&result);
+    // A look (`--check`) is a question, not an attempt: it is not logged.
+    if mode == Mode::Update {
+        if let Err(e) = append_log(&cfg.log_dir, now_unix(), &current, &line) {
+            eprintln!("vrelay: {e}");
+        }
+    }
+    match result {
+        Ok(_) => {
+            println!("{line}");
+            Ok(())
+        }
+        // `main` prints it, to stderr, with the command's name.
+        Err(_) => Err(line),
+    }
 }
 
 /// The link to the relay, until SIGTERM or Ctrl-C. Starts without a token
@@ -198,6 +192,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     };
     cap();
     let bridge = Arc::new(Bridge::start(&cmd)?);
+    let bridge_killer = bridge.killer();
     let log: vitruvian_relay_connector::bridge::Log = Arc::new(|s: &str| eprintln!("vrelay: {s}"));
     // Keep the Mac awake while we run, if the rules say so (a reload that
     // flips `keep_awake` starts or stops it; dropping it stops it).
@@ -242,19 +237,42 @@ fn cmd_run(cfg: &Config) -> Result<()> {
             }
         });
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let killer = bridge_killer.clone();
         tokio::spawn(async move {
             tokio::select! {
                 _ = term.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
-            let _ = stop_tx.send(true);
+            // One budget for the whole stop, from here: whatever a step does,
+            // vrelay is gone before launchd's SIGKILL, and says why. Over
+            // budget, desktop-commander's process group is killed first, so
+            // nothing it started outlives vrelay.
+            let budget = vitruvian_relay_connector::stopping::budget(
+                std::env::var(vitruvian_relay_connector::stopping::BUDGET_ENV)
+                    .ok()
+                    .as_deref(),
+            );
+            vitruvian_relay_connector::stopping::begin_stop(&stop_tx, budget, move || {
+                eprintln!(
+                    "vrelay: stopping took longer than {:?}; stopping desktop-commander and exiting now",
+                    budget
+                );
+                // The kill gets a moment, and the process ends whatever it does.
+                vitruvian_relay_connector::stopping::kill_then_exit(
+                    move || killer.kill_now(),
+                    Duration::from_secs(vitruvian_relay_connector::stopping::WATCHDOG_KILL_SECS),
+                    || std::process::exit(1),
+                );
+            });
         });
         link.run(reload_rx, stop_rx).await;
         Ok(())
     });
     // Open dialogs were told to close; give their threads a moment, and drop
     // the call tasks (they hold the bridge).
-    rt.shutdown_timeout(Duration::from_secs(2));
+    rt.shutdown_timeout(Duration::from_secs(
+        vitruvian_relay_connector::stopping::RUNTIME_SHUTDOWN_SECS,
+    ));
     // (caffeinate also quits by itself when vrelay does.)
     let _ = awake_at_exit.set(false);
     match Arc::try_unwrap(bridge) {
@@ -284,6 +302,22 @@ fn main() {
         Some("resume") => cmd_pause(&cfg, false),
         Some("reload") => reload_agent(&cfg, "Reloaded rules.toml."),
         Some("run") => cmd_run(&cfg),
+        Some("version") => {
+            println!("{}", vitruvian_relay_connector::version::banner());
+            Ok(())
+        }
+        Some("update") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            cmd_update(&cfg, &rest)
+        }
+        Some("mcp") => match std::env::args().nth(2) {
+            None => mcp::serve_stdio(&cfg),
+            Some(_) => Err("usage: vrelay mcp (a stdio MCP server; takes no arguments)".into()),
+        },
+        Some("agents") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            agents::run_cli(&cfg, &rest, &mut std::io::stdout())
+        }
         Some("tools") => match std::env::args().nth(2).as_deref() {
             None => cmd_tools(&cfg, false),
             Some("--raw") => cmd_tools(&cfg, true),

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp",
+  "title": "Vitruvian Desktop Relay MCP",
+  "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove",
+  "repository": {
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core",
+    "source": "github",
+    "subfolder": "apps/suites/vitruvian-relay/connector"
+  },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.0.0/vitruvian-desktop-relay-mcp-0.0.0.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ],
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "requires": "the vrelay connector installed on this Mac (Apple silicon, macOS): this extension only runs the installed vrelay, it is not the connector",
+      "install": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove"
+    }
+  }
+}

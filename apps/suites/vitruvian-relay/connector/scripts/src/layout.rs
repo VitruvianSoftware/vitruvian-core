@@ -73,23 +73,47 @@ const MAX_FOLLOWS: u32 = 40;
 /// are followed and what they point to is copied. Files keep their mode
 /// (plus write for the owner, so the copy can be replaced); folders are 0755.
 pub fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_tree_with(src, dst, true)
+}
+
+/// [`copy_tree`] for a folder that came from a release: it is already
+/// self-contained, so an absolute symlink (which could pull in a file from
+/// anywhere on this Mac) is an error.
+pub fn copy_tree_standalone(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_tree_with(src, dst, false)
+}
+
+fn copy_tree_with(src: &Path, dst: &Path, follow_absolute: bool) -> Result<(), String> {
     if std::fs::symlink_metadata(dst).is_ok() {
         return Err(format!("{} already exists", dst.display()));
     }
-    copy_entry(src, dst, dst, 0)
+    copy_entry(src, dst, dst, 0, follow_absolute)
 }
 
-fn copy_entry(src: &Path, dst: &Path, root: &Path, follows: u32) -> Result<(), String> {
+fn copy_entry(
+    src: &Path,
+    dst: &Path,
+    root: &Path,
+    follows: u32,
+    follow_absolute: bool,
+) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let meta =
         std::fs::symlink_metadata(src).map_err(|e| format!("read {}: {e}", src.display()))?;
     if meta.file_type().is_symlink() {
         let target = std::fs::read_link(src).map_err(|e| format!("read {}: {e}", src.display()))?;
         if target.is_absolute() {
+            if !follow_absolute {
+                return Err(format!(
+                    "{} is a link to {}: a release holds no absolute links",
+                    src.display(),
+                    target.display()
+                ));
+            }
             if follows >= MAX_FOLLOWS {
                 return Err(format!("{}: too many links (a loop?)", src.display()));
             }
-            return copy_entry(&target, dst, root, follows + 1);
+            return copy_entry(&target, dst, root, follows + 1, follow_absolute);
         }
         let base = dst.parent().unwrap_or(root);
         if !lexical_join(base, &target).is_some_and(|p| p.starts_with(root)) {
@@ -114,7 +138,7 @@ fn copy_entry(src: &Path, dst: &Path, root: &Path, follows: u32) -> Result<(), S
             .map_err(|e| format!("read {}: {e}", src.display()))?;
         names.sort();
         for n in names {
-            copy_entry(&src.join(&n), &dst.join(&n), root, follows)?;
+            copy_entry(&src.join(&n), &dst.join(&n), root, follows, follow_absolute)?;
         }
         return Ok(());
     }
@@ -130,7 +154,7 @@ fn copy_entry(src: &Path, dst: &Path, root: &Path, follows: u32) -> Result<(), S
 
 /// `base` joined with a relative `target`, `..` taken lexically (as the
 /// link will be read once copied). `None` if it climbs above the root.
-fn lexical_join(base: &Path, target: &Path) -> Option<PathBuf> {
+pub(crate) fn lexical_join(base: &Path, target: &Path) -> Option<PathBuf> {
     let mut out = base.to_path_buf();
     for c in target.components() {
         match c {
@@ -324,6 +348,30 @@ mod tests {
         symlink("../../outside", src.join("x/out")).unwrap();
         let err = copy_tree(&src, &t.join("dst")).unwrap_err();
         assert!(err.contains("outside"), "{err}");
+    }
+
+    #[test]
+    fn the_standalone_copy_refuses_absolute_links_the_plain_one_follows() {
+        let t = test_dir("copy-standalone");
+        let src = t.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(t.join("outside"), "s3cret").unwrap();
+        symlink(t.join("outside"), src.join("leak")).unwrap();
+        symlink("leak-target-in-tree", src.join("in-tree")).unwrap();
+        let err = copy_tree_standalone(&src, &t.join("a")).unwrap_err();
+        assert!(err.contains("absolute"), "{err}");
+        // In-tree links alone are fine for it.
+        std::fs::remove_file(src.join("leak")).unwrap();
+        copy_tree_standalone(&src, &t.join("b")).unwrap();
+        assert_eq!(
+            std::fs::read_link(t.join("b/in-tree")).unwrap(),
+            PathBuf::from("leak-target-in-tree")
+        );
+        // The plain copy follows an absolute link, which is how the Bazel
+        // runfiles are flattened.
+        symlink(t.join("outside"), src.join("leak")).unwrap();
+        copy_tree(&src, &t.join("c")).unwrap();
+        assert_eq!(std::fs::read_to_string(t.join("c/leak")).unwrap(), "s3cret");
     }
 
     #[test]

@@ -119,6 +119,17 @@ exports_files(
     visibility = ["//.github/actions/setup-bazel:__pkg__"],
 )
 
+# Read by the vrelay installer's tests (scripts/src/workflow_tests.rs): the
+# release workflow must check its tag before the checkout and the secrets, check
+# out `refs/tags/...`, scope its permissions per job and handle the Apple key
+# under a private umask. One file, so a change to any other workflow does not
+# run that unit.
+filegroup(
+    name = "vrelay_release_workflow",
+    srcs = [".github/workflows/vitruvian-relay-connector-release.yaml"],
+    visibility = ["//apps/suites/vitruvian-relay/connector/scripts:__pkg__"],
+)
+
 # Exported so android-emulator's tests verify android-emulator-cache.yaml parity.
 exports_files(
     [".github/workflows/android-emulator-cache.yaml"],

@@ -551,6 +551,8 @@ fn fast() -> Timing {
         log_wait: WAIT,
         // As in production; a test about the grace shortens it.
         reconnect_grace: Duration::from_secs(vitruvian_relay_protocol::RECONNECT_GRACE_SECS),
+        drain_wait: Duration::from_secs(5),
+        flush_wait: Duration::from_secs(2),
     }
 }
 
@@ -702,6 +704,11 @@ fn production_values_are_pinned() {
     assert_eq!(t.status_every, Duration::from_secs(20));
     assert_eq!(t.token_poll, Duration::from_secs(10));
     assert_eq!(t.reset_after, Duration::from_secs(60));
+    // A stopping vrelay waits for calls and acknowledgements 10 s, sends what is
+    // left within 2 more, and all of it fits the stop budget in `stopping`
+    // (22 s), which fits launchd's ExitTimeOut (30 s): see the scripts tests.
+    assert_eq!(t.drain_wait, Duration::from_secs(10));
+    assert_eq!(t.flush_wait, Duration::from_secs(2));
     assert_eq!(t.dedupe_window, Duration::from_secs(600));
     assert_eq!(t.backoff_unit, Duration::from_secs(1));
     assert_eq!(t.max_prompt, crate::prompt::DEFAULT_TIMEOUT);
@@ -3777,4 +3784,220 @@ async fn keep_awake_follows_the_rules_across_a_reload() {
         status_json(&dir)["keep_awake"] == true
     })
     .await;
+}
+
+// ------------------------------------------------- stopping (SIGTERM)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_running_when_vrelay_is_told_to_stop_finishes_and_one_after_is_refused() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain");
+    let p = parts();
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"sleep_ms": 800}));
+    until("c1 to start", || tools.count() == 1).await;
+    // SIGTERM (what `vrelay update` and launchd send): the link says stop.
+    let _ = run._shutdown.send(true);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(
+        !run.task.is_finished(),
+        "it stopped with a call running, so that call's result would be lost"
+    );
+    // A call that arrives now is refused, with a reason, and does not run.
+    c.call("c2", "read_file", json!({}));
+    let refused = c.result().await;
+    assert_eq!(refused.call_id, "c2");
+    assert!(refused.is_error);
+    assert!(text(&refused).contains("restarting"), "{}", text(&refused));
+    assert_eq!(tools.count(), 1, "the call after the stop ran");
+    // The one that was running finishes, and its result is sent.
+    let done = c.result().await;
+    assert_eq!(done.call_id, "c1");
+    assert!(!done.is_error);
+    assert!(
+        text(&done).contains("read_file ran with"),
+        "{}",
+        text(&done)
+    );
+    c.send(ToConnector::ResultAck {
+        call_id: "c1".into(),
+    });
+    // Then it is gone, well inside the time it was given.
+    let task = &run.task;
+    until("the link to stop", || task.is_finished()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_does_not_wait_longer_than_it_said_for_a_call_that_will_not_end() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain-cap");
+    let mut p = parts();
+    p.timing.drain_wait = Duration::from_millis(400);
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"sleep_ms": 20_000}));
+    until("c1 to start", || tools.count() == 1).await;
+    let _ = run._shutdown.send(true);
+    let t = Instant::now();
+    let task = &run.task;
+    until("the link to stop", || task.is_finished()).await;
+    let took = t.elapsed();
+    assert!(
+        took >= Duration::from_millis(350),
+        "{took:?}: it did not wait"
+    );
+    assert!(
+        took < Duration::from_secs(5),
+        "{took:?}: it waited for the call"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_with_nothing_running_is_immediate() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain-idle");
+    let mut p = parts();
+    p.timing.drain_wait = Duration::from_secs(30);
+    let run = start(&dir, &relay.url(), p);
+    let _c = relay.welcome().await;
+    let _ = run._shutdown.send(true);
+    let t = Instant::now();
+    let task = &run.task;
+    until("the link to stop", || task.is_finished()).await;
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_with_a_finished_call_waits_for_its_result_to_be_acknowledged() {
+    // Nothing is running, but the relay has not yet confirmed it has the
+    // result. Going down now would lose it (the next vrelay does not have it),
+    // so the stop waits for the acknowledgement.
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain-unacked");
+    let mut p = parts();
+    p.timing.drain_wait = Duration::from_secs(20);
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({}));
+    until("c1 to start", || tools.count() == 1).await;
+    let done = c.result().await;
+    assert_eq!(done.call_id, "c1");
+    // The call is over, and no ResultAck has been sent. Now stop.
+    let _ = run._shutdown.send(true);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !run.task.is_finished(),
+        "it stopped with a result the relay had not acknowledged"
+    );
+    c.send(ToConnector::ResultAck {
+        call_id: "c1".into(),
+    });
+    let task = &run.task;
+    let t = Instant::now();
+    until("the link to stop", || task.is_finished()).await;
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}
+
+/// A socket that has stopped taking data: it is never ready to be written to.
+struct StuckSink;
+
+impl futures_util::Sink<Message> for StuckSink {
+    type Error = String;
+    fn poll_ready(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Pending
+    }
+    fn start_send(self: std::pin::Pin<&mut Self>, _: Message) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Pending
+    }
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// A sink that takes everything and keeps it.
+struct KeepSink(Vec<Message>);
+
+impl futures_util::Sink<Message> for KeepSink {
+    type Error = String;
+    fn poll_ready(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn start_send(mut self: std::pin::Pin<&mut Self>, m: Message) -> Result<(), String> {
+        self.0.push(m);
+        Ok(())
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn the_flush_at_a_stop_is_cut_off_at_its_bound_when_the_socket_takes_nothing() {
+    let (tx, mut rx) = mpsc::unbounded_channel::<ToRelay>();
+    for n in 0..3 {
+        tx.send(ToRelay::Ping { n }).unwrap();
+    }
+    // Each frame alone may take 30 s; the whole flush may take 300 ms.
+    let began = Instant::now();
+    let done = flush_queued(
+        &mut rx,
+        &mut StuckSink,
+        Duration::from_secs(30),
+        Duration::from_millis(300),
+    )
+    .await;
+    let took = began.elapsed();
+    assert!(!done, "a stuck socket reported a clean flush");
+    assert!(took >= Duration::from_millis(250), "{took:?}");
+    assert!(
+        took < Duration::from_secs(3),
+        "{took:?}: the bound did not hold"
+    );
+}
+
+#[tokio::test]
+async fn the_flush_at_a_stop_sends_everything_queued_when_the_socket_is_fine() {
+    let (tx, mut rx) = mpsc::unbounded_channel::<ToRelay>();
+    for n in 0..3 {
+        tx.send(ToRelay::Ping { n }).unwrap();
+    }
+    let mut sink = KeepSink(Vec::new());
+    let done = flush_queued(
+        &mut rx,
+        &mut sink,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(done);
+    assert_eq!(sink.0.len(), 3);
+    assert!(rx.try_recv().is_err());
 }

@@ -28,15 +28,240 @@ desktop-commander (`dc/`), within the rules in `rules.toml`.
 
 ## Install and remove
 
+There are two ways in. Both end the same way: vrelay as a LaunchAgent, with
+desktop-commander next to it.
+
+**From a release (no checkout, no Bazel).** Needs an Apple silicon Mac and
+Node.js 22.12 or newer (`brew install node`). Pick the version from the
+[releases](https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-relay-connector)
+(tags `vitruvian-relay-connector-v<version>`), then:
+
+```
+v=0.1.1; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v
+cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256"
+shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz"
+"vrelay-$v/install" --from "vrelay-$v"
+```
+
+The binaries in a release are signed with our Developer ID and notarized.
+`install --from` checks that signature and refuses a binary that does not
+have one; it never signs anything itself. The rest of the tarball is not
+signed, so it is pinned by the signed `install`: when the release is built,
+the hashes of `node_modules/` (the code that runs remote calls) and of
+`plugin/` are written into `install` before it is signed (every path, every
+byte, whether each file is executable, links as links), and the plists are
+compiled into it. The signed `vrelay` is pinned the same way (its SHA-256 is
+sealed into `install` too), so a different, validly signed `vrelay` (an older
+one, say) cannot be paired with this `install`. `install --from` recomputes
+those hashes first, before it
+copies anything, and refuses on any difference, including one changed byte; a
+Bazel-built `install` carries no hashes and refuses `--from`. So swapping
+the tarball and its `.sha256` together does not get changed code installed.
+`install --verify-payload <folder>` runs only that check. `"vrelay-$v/install" --uninstall`
+removes vrelay again.
+
+**From a checkout.**
+
 ```
 bazel run //apps/suites/vitruvian-relay/connector/scripts:install    # -- --unsigned, -- --node <path>
 bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall
 ```
 
-The installer signs the binary with your Developer ID, copies
-desktop-commander next to it, checks that search works, and only then
-replaces a running agent. Uninstall keeps your sign-in, device key, rules
-and logs.
+This installer signs the binary with your Developer ID. Either way it copies
+desktop-commander next to the binary, checks that search works, and only then
+replaces a running agent. If loading the new copy fails it puts the old one
+back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
+
+## Releases and updates
+
+A merged `fix` or `feat` to this folder makes release-please open a release PR.
+When that PR merges, the release workflow
+(`.github/workflows/vitruvian-relay-connector-release.yaml`) builds
+`scripts:package`, signs and notarizes it, and attaches
+`vrelay-<version>-darwin-arm64.tar.gz`, its `.sha256` and the Claude Desktop
+extension `vitruvian-desktop-relay-mcp-<version>.mcpb` to the GitHub release
+`vitruvian-relay-connector-v<version>`; the job fails unless all three are on it. The version lives in `src/version.rs`
+(release-please edits it), not in `Cargo.toml`.
+
+The tarball is written as plain `ustar` (`tar --format ustar`; `package` fails
+rather than write another format). A ustar link holds at most 100 bytes of
+target, which a few of pnpm's store links exceed, so `package` gives the store
+folders those links name a short name (`s-` and 12 hex digits of the old
+name's SHA-256) and rewrites the links to match; every package still resolves
+to the same package.
+
+**Auto-update.** The installer also loads a second LaunchAgent,
+`com.vitruvian.vrelay.update`, which runs `vrelay update` when you log in and
+every 6 hours. It reads the newest release from GitHub's public API (no token)
+and does nothing unless it is newer than the vrelay you have. If it is, it
+installs it by itself, keeping your sign-in, device key and rules. It
+refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
+
+- the tarball does not match its `.sha256`;
+- the unpacked `node_modules/` (or `plugin/`) is not what the release's signed
+  `install` was built with (the installer's own check, see above);
+- the tarball is not safe to unpack. It is read before anything is written, by
+  a small reader that and `tar` must see the same archive through, so the
+  release is plain `ustar` and the reader accepts only files, folders and
+  symlinks: any other entry type (PAX headers, GNU long names or sparse files,
+  hard links, devices, fifos) is refused by its type alone. Also refused: an
+  absolute path or a `..`, a symlink (the whole archive is modelled, and chains
+  of links followed, up to 40) that leaves the release folder, an entry
+  written through a symlink, a setuid or setgid mode, more than 100,000
+  entries (the real one has about 29,000), a file over 256 MiB (the largest
+  real one is 18 MB) or an expansion past 1 GiB (the real one is about
+  232 MB), or anything that is not one `vrelay-<version>/` folder;
+- `vrelay` or `install` in it fail `codesign --verify --strict` against the
+  requirement "a Developer ID Application certificate of the same Team ID as
+  the vrelay that is running" (`anchor apple generic`, that team in the
+  certificate's subject, and the Developer ID intermediate and leaf extensions;
+  an Apple Development or Mac App Store certificate of that team does not
+  pass). The running vrelay must itself be Developer ID signed: an unsigned
+  one, such as `--unsigned`, or one signed with a development certificate,
+  never updates;
+- either binary is not built for arm64 (checked from the Mach-O header
+  before either is run);
+- the release is older than what you have, or its `vrelay` does not report
+  the version its tag says;
+- the tag is not exactly `vitruvian-relay-connector-vMAJOR.MINOR.PATCH`;
+- this is not an Apple silicon Mac.
+
+An update stops desktop-commander, which cuts off a call in progress, so when
+`status.json` says calls are running the update is put off to the next run
+(`deferred:` in `update.log`) and goes ahead anyway once it has waited 24
+hours (the wait is counted from the first deferral, and a failed attempt does
+not restart it). A call that starts in the moments `status.json` does not show
+yet is not cut off either: told to stop (SIGTERM), `vrelay run` takes no new
+call (it answers "vrelay is restarting"), lets the running ones finish and
+send their results for up to 10 seconds (then sends what is left, 2 more at most), and exits inside a 22 second budget, which a watchdog enforces, under launchd's 30. Nothing installs while another install, uninstall or update runs (they
+share a lock; a second one waits up to two minutes, then says so and changes
+nothing). The installer waits for the running agent to stop as long as launchd
+allows it (the `ExitTimeOut` in its plist, set to 30 s, plus 5 s), and loads the
+update agent last, after the plugins. The environment variable `VRELAY_STOP_BUDGET_MS` can only shorten the 22 second stop budget, never lengthen it (it exists for the stop test; a short value drops unsent results and kills desktop-commander at that deadline).
+
+Each attempt is one line in `update.log`. If GitHub is rate limiting this Mac
+(HTTP 403 or 429; an unauthenticated caller gets 60 requests an hour per
+address) that is not an error: it logs one "will try again later" line, exits
+0, and asks again at the next run. To look without installing, run
+`vrelay update --check`.
+
+**Turning it off.** `vrelay update --disable` (and `--enable` to undo it), or
+`VRELAY_AUTO_UPDATE=0` in the environment. While it is off, `vrelay update`
+does nothing and the agent only logs that it skipped. Do this if you install
+vrelay from a checkout and want your own build to stay: a build signed with
+the same Developer ID is otherwise replaced by the newest release at the next
+check.
+
+## Agent plugins
+
+**Names.** The plugin follows the repository's convention for an MCP listing
+(`vitruvian-tesla-mcp`, `vitruvian-slack-mcp`): id `vitruvian-desktop-relay-mcp`, title "Vitruvian
+Desktop Relay MCP", and one description everywhere (the manifests, the Claude
+Code marketplace, the site, the registry): "Check on and control Vitruvian
+Desktop Relay on this Mac. Needs the vrelay connector installed." The Mac
+program keeps its own names: the `vrelay` command, `vrelay-<v>-darwin-arm64.tar.gz`,
+the `vitruvian-relay-connector` tags, the LaunchAgent labels, the Keychain
+service and the file paths. (An earlier version used the id `vitruvian-relay`:
+`vrelay agents install` and `uninstall` remove what it wrote under that name,
+recognised by where it put it, its marker files and the shape of the entry, so
+nothing is listed twice and anything of that name that is not vrelay's is left
+alone.)
+
+vrelay ships as a plugin for Claude Code, Claude Desktop, Codex, Antigravity,
+Gemini CLI and OpenCode: two skills (`vrelay-setup`: install, sign in, add the
+URL in Claude, the rules; `vrelay-control`: status, pause, reload,
+recent calls, updates) and an MCP server, `vrelay mcp`, that the agent uses to
+check on and control the connector. The plugin lives in `plugin/` and is built
+into the binary, so what `vrelay agents install` writes is what ships here.
+
+```
+~/.local/share/vrelay/vrelay agents install     # [--agents codex,opencode] [--command <path to vrelay>]
+~/.local/share/vrelay/vrelay agents uninstall
+```
+
+The installer runs `agents install` after every successful install (an
+auto-update included, so the plugin files follow the version) and `uninstall`
+runs `agents uninstall`. Both are best effort: a failure there is printed and
+logged to `~/Library/Logs/vrelay/agents.log`, never an install failure. It is
+safe to repeat. Every agent is pointed at the vrelay doing the install by its
+full path, never at whatever is on `PATH`, and vrelay refuses to do that from a
+build or temporary folder (Bazel output, `target/debug`, `/tmp`, `$TMPDIR`):
+install it first, or name the copy you mean with `--command`. Nothing is ever
+overwritten that is not this plugin's.
+
+| Agent | What `agents install` does |
+|---|---|
+| Claude Code | Writes a one-plugin marketplace to `~/Library/Application Support/vrelay/agents/claude-code` and installs it with `claude plugin` (user scope); an update asks Claude Code to take the new files. A `vitruvian-relay` marketplace registered from elsewhere (a checkout) is moved over, and put back if that fails |
+| Claude Desktop | Adds `mcpServers.vitruvian-desktop-relay-mcp` to `~/Library/Application Support/Claude/claude_desktop_config.json` (made if it is not there) running the installed vrelay with `mcp`. Only that entry is added or removed, in the file's own indentation and line endings, every other byte as it was; an entry of that name that vrelay did not write (anything but `command` = a `vrelay` and `args` = `["mcp"]`) is left alone and the install says so. Quit and reopen Claude Desktop afterwards |
+| Codex | Writes a one-plugin marketplace to `.../vrelay/agents/codex` and installs it with `codex plugin marketplace add` and `codex plugin add`: Codex's own plugin mechanism, which carries the skills and the MCP server together and is removed by `codex plugin remove`, with no hand edit of `~/.codex/config.toml` |
+| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-desktop-relay-mcp` (a link or another plugin's folder is refused) |
+| Gemini CLI | Writes the extension to `.../vrelay/agents/gemini` and installs it with `gemini extensions install --consent` (Gemini copies it; an update uninstalls vrelay's own and installs again). An extension of that name that vrelay did not install is left alone |
+| OpenCode | `opencode mcp add --global` plus the skills in `~/.config/opencode/skills`; uninstall removes the entry from `opencode.jsonc` and keeps every other byte, comments included |
+
+`vrelay mcp` has six tools: `status`, `pause`, `reload_rules`, `list_tools`,
+`recent_calls` (newest first, at most 100, from `calls.log`) and
+`check_for_update` (what `vrelay update --check` says). They are annotated
+(`readOnlyHint` and the rest).
+**It cannot sign in or out, cannot edit the rules, and cannot resume**: there
+is no such tool, and tests hold that, and that the sign-in, the device key and
+`rules.toml` (apart from the `paused` line, which `pause` can only set to
+true) are untouched after every tool has run. `pause` is your kill switch, and
+an agent on this Mac, one that has read hostile text for instance, must not be
+able to undo it, so turning remote access back on is `vrelay resume`, in a
+terminal, by you. `recent_calls` shows when, which tool and what happened, and only the
+*names* of the arguments, never their values (paths, commands and contents stay
+in your own `calls.log`).
+
+**Claude Desktop extension.** The release also holds `vitruvian-desktop-relay-mcp-<version>.mcpb`,
+for people who would rather click an extension than have a config file edited
+(open it in Claude Desktop). It is a zip of `plugin/claude-desktop/`: a
+`manifest.json` ([MCPB spec](https://github.com/anthropics/mcpb/blob/main/MANIFEST.md)
+0.3, `server.type` `binary`) and `server/launch.sh`, which runs the installed
+`~/.local/share/vrelay/vrelay mcp` and says how to install it if it is not
+there. So it holds no binary of its own, has nothing to sign or notarize, and
+cannot fall behind the vrelay that runs. It is not itself signed (`mcpb sign`),
+so Claude Desktop shows it as unsigned. Use it or `agents install` for Claude
+Desktop, not both: both are called `vitruvian-desktop-relay-mcp`.
+
+*Why the `.mcpb` is not in the payload hash.* `install --from` and `vrelay
+update` never read it. A person installs it by hand, it runs only what is
+already installed (which was checked when it was installed), and `package`
+builds it from `plugin/claude-desktop/` in the release folder after it is
+sealed, so it is made of the very files the signed `install` pins; a test holds
+that its launcher is the command every other manifest runs. `publish` refuses
+to upload an extension whose manifest is not this release's version.
+
+**Official MCP Registry.** Each release lists the extension in the Official MCP
+Registry (registry.modelcontextprotocol.io) as
+`io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp`, from `server.json` here: an `mcpb`
+package whose `identifier` is the release's
+`vitruvian-desktop-relay-mcp-<version>.mcpb` download URL, with its `fileSha256` and `stdio`
+transport. The registry limits a description to 100 characters, so the
+install link is the entry's `websiteUrl` (this README's install section) and
+the description says plainly that the connector must be installed. The
+registry checks a GitHub release URL that contains "mcp" and does not look
+inside the `.mcpb`, so nothing is added to the manifest for it. The release
+workflow's last job, with `id-token: write` held by that job alone, downloads a
+pinned, hash-checked `mcp-publisher`, fills the version, URL and the uploaded
+file's SHA-256 into `server.json`, runs `mcp-publisher validate`, skips a
+version that is already listed, and publishes keylessly. The committed
+`server.json` carries a placeholder URL and hash (release-please moves only its
+`version`); a test holds its name, version, URL shape and description against
+the plugin manifests, `publish` and the plugin version.
+
+**The site.** vitruviansoftware.dev lists it three ways: the product (Projects),
+the connector download (Downloads: added by the daily `site-sync-downloads`
+run when the first release exists, then kept current by it), and the plugin
+(AI extensions, with the steps in order: install the connector, sign in, then
+the plugin for each agent).
+
+The plugin's version moves with the connector's: release-please bumps
+`plugin/*/plugin.json`, `plugin/gemini-extension.json` and
+`plugin/claude-desktop/manifest.json` with `src/version.rs`, and a test fails if
+they disagree. The plugin is also listed in the repository's Claude Code
+marketplace (`claude plugin marketplace add VitruvianSoftware/vitruvian-core`,
+then `claude plugin install vitruvian-desktop-relay-mcp`), whose launcher runs the same
+installed vrelay.
 
 ## Commands
 
@@ -45,10 +270,14 @@ and logs.
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
 | `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, and which rules are in use |
 | `vrelay pause` | No tools visible, every call refused, at once |
-| `vrelay resume` | Undoes `pause` |
+| `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
 | `vrelay logout` | Removes the sign-in and the device key; the running agent drops its link |
 | `vrelay tools` | Lists desktop-commander's tools and what the rules do with each (`--raw` for its own list) |
+| `vrelay version` | Prints the version |
+| `vrelay update [--check\|--disable\|--enable]` | Installs the newest release if there is one (see Releases and updates); `--check` only says whether there is; `--disable` / `--enable` turn automatic updates off / on |
+| `vrelay mcp` | A stdio MCP server for an agent on this Mac: `status`, `pause`, `reload_rules`, `list_tools`, `recent_calls`, `check_for_update` (see Agent plugins; no resume: that stays here, in a terminal) |
+| `vrelay agents install\|uninstall [--agents <list>] [--command <path>]` | Sets the plugin up in, or takes it out of, Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI and OpenCode |
 | `vrelay run` | The agent itself (launchd runs it) |
 
 ## Files
@@ -56,9 +285,12 @@ and logs.
 | Where | What |
 |---|---|
 | `~/Library/Application Support/vrelay/` (`VRELAY_HOME`) | `device.json`, `rules.toml`, `status.json`, `seen_calls.jsonl`; folder 0700. The sign-in and the device key are in the login Keychain (service `dev.vitruvian.vrelay`, accounts `tokens` and `device_key`); a `token.json` or `device.key` left by an older vrelay is moved there the first time it runs. `VRELAY_SECRETS=file` keeps them as `token.json` and `device.key` (0600) instead |
-| `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated) and `vrelay.log` (the agent's own output, cut back past 10 MiB) |
+| `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated), `vrelay.log` (the agent's own output, cut back past 10 MiB), `update.log` (one line per update attempt, 256 KiB then rotated), `update-agent.log` (what the update agent printed) and `agents.log` (one line per `vrelay agents` run, 256 KiB then rotated) |
 | `~/.local/share/vrelay/` | The installed binary, desktop-commander and `bridge.json` |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent |
+| `~/Library/LaunchAgents/com.vitruvian.vrelay.update.plist` | The update agent (`vrelay update` at login and every 6 hours) |
+| `<state folder>/auto-update-off` | Present while `vrelay update --disable` is in force |
+| `<state folder>/agents/` | What `vrelay agents install` writes for Claude Code, Codex and Gemini CLI (a marketplace or extension folder each); removed by `agents uninstall` |
 
 A remote call that names a path in these folders, or in
 `~/.claude-server-commander` (desktop-commander's own log), is refused,

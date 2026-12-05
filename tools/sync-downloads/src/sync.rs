@@ -206,6 +206,51 @@ pub fn get_latest_release(
 /// The catalog block Vitruvian Courier's download links live in.
 const VITRUVIAN_COURIER_SCOPE: &str = r"id:\s*vitruvian-courier[\s\S]*?";
 
+/// The vrelay connector's catalog entry id.
+const VRELAY_ID: &str = "vitruvian-desktop-relay";
+/// Its release tags are `vitruvian-relay-connector-v<version>`.
+const VRELAY_PREFIX: &str = "vitruvian-relay-connector-v";
+/// Where the entry goes when the first release is found: before this one, in
+/// the Developer Tools & CLI category.
+const VRELAY_BEFORE: &str = "      - id: homelab\n";
+
+/// The entry as first written, once a release exists. Every value that
+/// depends on a release (version, links, sizes, the tag, the version in the
+/// install line) is filled in straight afterwards by the same code that keeps
+/// them current, so nothing here is a version that can go stale. Nothing is
+/// in the catalog before the first release (as for Vitruvian Courier), so the
+/// downloads page never offers a file that is not there.
+const VRELAY_ENTRY: &str = r#"      - id: vitruvian-desktop-relay
+        name: Vitruvian Desktop Relay connector (vrelay)
+        version: "0.0.0"
+        summary: >-
+          The Mac side of Vitruvian Desktop Relay: it lets Claude on the web or your phone use
+          this Mac, and asks you before it does anything but read. It runs in the background,
+          updates itself, and sets up its agent plugins. Apple silicon Macs only; needs Node.js
+          22.12 or newer.
+        platforms: ["macOS (Apple silicon only)"]
+        downloads:
+          - label: Connector tarball
+            url: pending
+            size: pending
+            arch: arm64
+          - label: SHA-256 checksum
+            url: pending
+            size: pending
+            arch: arm64
+          - label: Claude Desktop extension
+            url: pending
+            size: pending
+        first_install:
+          - label: Install it (Terminal), then sign in with ~/.local/share/vrelay/vrelay login
+            command: v=0.0.0; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v; cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256" && shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz" && "vrelay-$v/install" --from "vrelay-$v"
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/pending
+        source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector
+        extensions_url: /ai/#vitruvian-desktop-relay-mcp
+        extensions_label: Agent plugins for Claude, Codex, Gemini and more
+
+"#;
+
 struct Catalog {
     content: String,
 }
@@ -234,6 +279,58 @@ impl Catalog {
                 scope, label
             ),
             format!("\\g<1>{}\\g<2>{}", url, size),
+        )
+    }
+
+    /// Adds the vrelay connector's entry if the catalog has none.
+    fn add_vrelay_entry(&mut self) -> Result<(), Crash> {
+        if self.content.contains(&format!("- id: {}\n", VRELAY_ID)) {
+            return Ok(());
+        }
+        let Some(at) = self.content.find(VRELAY_BEFORE) else {
+            return Err(Crash::new(
+                "ValueError",
+                format!(
+                    "cannot add the {} entry: the catalog has no `{}` entry to put it before",
+                    VRELAY_ID,
+                    VRELAY_BEFORE.trim()
+                ),
+            ));
+        };
+        self.content.insert_str(at, VRELAY_ENTRY);
+        Ok(())
+    }
+
+    /// Everything a connector release changes in the catalog: the entry (added
+    /// on the first release), its version, tag link, install line and each
+    /// file's link and size. `files` are `(file name, url, size)`.
+    fn apply_vrelay_release(
+        &mut self,
+        tag_name: &str,
+        files: &[(String, String, String)],
+    ) -> Result<(), Crash> {
+        let ver = tag_name.replace(VRELAY_PREFIX, "");
+        self.add_vrelay_entry()?;
+        self.version(VRELAY_ID, &ver)?;
+        self.releases_url(VRELAY_ID, tag_name)?;
+        self.vrelay_install_line(&ver)?;
+        let scope = format!(r"id:\s*{}\n[\s\S]*?", VRELAY_ID);
+        for (name, url, size) in files {
+            if let Some(label) = vrelay_label(name) {
+                self.asset(&scope, label, url, size)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The version in the vrelay entry's install line (`v=X.Y.Z;`).
+    fn vrelay_install_line(&mut self, version: &str) -> Result<(), Crash> {
+        self.sub(
+            &format!(
+                r"(id:\s*{}\n[\s\S]*?command:\s*v=)\d+\.\d+\.\d+(;)",
+                VRELAY_ID
+            ),
+            format!("\\g<1>{}\\g<2>", version),
         )
     }
 
@@ -567,6 +664,24 @@ pub fn sync_catalog(
         }
     }
 
+    // 12. The vrelay connector (Vitruvian Desktop Relay): its entry is added at
+    // the first release, then kept current like the others.
+    if let Some(rel) = get_latest_release(CORE, Some(VRELAY_PREFIX), token)? {
+        if rel.truthy() {
+            let tag_name = str_of(&rel, "tag_name", "replace")?;
+            let ver = tag_name.replace(VRELAY_PREFIX, "");
+            say(&format!("✓ Vitruvian Desktop Relay connector: v{}", ver));
+            let mut files = Vec::new();
+            for a in assets(&rel)? {
+                let Some(asset) = read_asset(&a, false)? else {
+                    continue;
+                };
+                files.push((name_str(&asset).to_string(), asset.url, asset.size));
+            }
+            cat.apply_vrelay_release(&tag_name, &files)?;
+        }
+    }
+
     if original == cat.content {
         say("\nAll package versions and download URLs are already up to date.");
         return Ok(0);
@@ -629,6 +744,20 @@ pub fn watch_label(name: &str) -> Option<&'static str> {
 /// The Daytona Platinum watch face's one download.
 pub fn daytona_label(name: &str) -> Option<&'static str> {
     (name.starts_with("DaytonaPlatinum-") && name.ends_with(".apk")).then_some("Watch Face APK")
+}
+
+/// The catalog label of one of the vrelay connector's release files: the
+/// tarball, the checksum beside it, and the Claude Desktop extension.
+pub fn vrelay_label(name: &str) -> Option<&'static str> {
+    if name.ends_with("-darwin-arm64.tar.gz.sha256") {
+        Some("SHA-256 checksum")
+    } else if name.ends_with("-darwin-arm64.tar.gz") {
+        Some("Connector tarball")
+    } else if name.ends_with(".mcpb") {
+        Some("Claude Desktop extension")
+    } else {
+        None
+    }
 }
 
 /// The label of one of Vitruvian Code's release assets that is a download.
@@ -849,6 +978,152 @@ mod tests {
         assert_eq!(code_label("VitruvianCode-1.33.0-macos.zip.sha256"), None);
         assert_eq!(code_label("VitruvianCode-1.33.0-universal.zip"), None);
         assert_eq!(code_label("vitruvian-code-tool-1.33.0.zip"), None);
+    }
+
+    // ---- the vrelay connector (Vitruvian Desktop Relay)
+
+    fn catalog_with_cli() -> Catalog {
+        Catalog {
+            content: "  - id: cli\n    items:\n      - id: devx\n        version: \"0.75.1\"\n\n      - id: homelab\n        version: \"1.6.1\"\n        downloads:\n          - label: Universal DMG\n            url: https://example.invalid/old.dmg\n            size: 1 MB\n".to_string(),
+        }
+    }
+
+    /// What a release's sync does to the entry, for one made-up release.
+    fn sync_vrelay(cat: &mut Catalog, ver: &str) {
+        let tag = format!("{}{}", VRELAY_PREFIX, ver);
+        let base = format!(
+            "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/{}",
+            tag
+        );
+        let files: Vec<(String, String, String)> = [
+            (format!("vrelay-{ver}-darwin-arm64.tar.gz"), "47.2 MB"),
+            (format!("vrelay-{ver}-darwin-arm64.tar.gz.sha256"), "104 B"),
+            (format!("vitruvian-desktop-relay-mcp-{ver}.mcpb"), "2.1 KB"),
+            (format!("something-else-{ver}.txt"), "1 KB"),
+        ]
+        .into_iter()
+        .map(|(name, size)| (name.clone(), format!("{base}/{name}"), size.to_string()))
+        .collect();
+        cat.apply_vrelay_release(&tag, &files).unwrap();
+    }
+
+    #[test]
+    fn vrelay_files_map_to_their_labels() {
+        assert_eq!(
+            vrelay_label("vrelay-0.1.1-darwin-arm64.tar.gz"),
+            Some("Connector tarball")
+        );
+        assert_eq!(
+            vrelay_label("vrelay-0.1.1-darwin-arm64.tar.gz.sha256"),
+            Some("SHA-256 checksum")
+        );
+        assert_eq!(
+            vrelay_label("vitruvian-desktop-relay-mcp-0.1.1.mcpb"),
+            Some("Claude Desktop extension")
+        );
+        assert_eq!(vrelay_label("vrelay-0.1.1-linux-x86_64.tar.gz"), None);
+        assert_eq!(vrelay_label("notes.txt"), None);
+    }
+
+    #[test]
+    fn the_first_release_adds_the_vrelay_entry_with_no_stale_value() {
+        let mut cat = catalog_with_cli();
+        let before = cat.content.clone();
+        sync_vrelay(&mut cat, "0.1.1");
+        let c = &cat.content;
+        // Added in the CLI category, before homelab, and nothing else moved.
+        assert!(c.find("id: vitruvian-desktop-relay").unwrap() < c.find("id: homelab").unwrap());
+        assert!(c.find("id: devx").unwrap() < c.find("id: vitruvian-desktop-relay").unwrap());
+        assert!(c.contains("id: homelab\n        version: \"1.6.1\"\n"));
+        assert!(c.contains("url: https://example.invalid/old.dmg"), "{c}");
+        assert_eq!(c.replace(VRELAY_ENTRY, "").len() > 0, true);
+        assert!(before.len() < c.len());
+        // Every value that depends on the release is the release's, none pending
+        // and none the template's 0.0.0.
+        let block =
+            &c[c.find("id: vitruvian-desktop-relay").unwrap()..c.find("id: homelab").unwrap()];
+        assert!(!block.contains("pending"), "{block}");
+        assert!(!block.contains("0.0.0"), "{block}");
+        assert!(block.contains("version: \"0.1.1\""));
+        assert!(block.contains("releases/tag/vitruvian-relay-connector-v0.1.1"));
+        assert!(block.contains("command: v=0.1.1; base="));
+        assert!(block.contains("releases/download/vitruvian-relay-connector-v0.1.1/vrelay-0.1.1-darwin-arm64.tar.gz\n            size: 47.2 MB"));
+        assert!(block.contains("vrelay-0.1.1-darwin-arm64.tar.gz.sha256\n            size: 104 B"));
+        assert!(block.contains("vitruvian-desktop-relay-mcp-0.1.1.mcpb\n            size: 2.1 KB"));
+    }
+
+    #[test]
+    fn a_later_release_updates_the_entry_in_place_and_nothing_else() {
+        let mut cat = catalog_with_cli();
+        sync_vrelay(&mut cat, "0.1.1");
+        let first = cat.content.clone();
+        // Again with the same release: no change at all.
+        sync_vrelay(&mut cat, "0.1.1");
+        assert_eq!(cat.content, first);
+        // A newer one: the version, tag, links, sizes and the install line
+        // follow; the other entries do not move.
+        sync_vrelay(&mut cat, "0.2.0");
+        assert_eq!(
+            cat.content.matches("id: vitruvian-desktop-relay").count(),
+            1
+        );
+        assert!(!cat.content.contains("0.1.1"), "{}", cat.content);
+        assert!(cat.content.contains("command: v=0.2.0; base="));
+        assert!(cat.content.contains("version: \"0.2.0\""));
+        assert!(cat.content.contains("url: https://example.invalid/old.dmg"));
+        assert!(cat
+            .content
+            .contains("id: homelab\n        version: \"1.6.1\""));
+    }
+
+    #[test]
+    fn the_vrelay_entry_goes_nowhere_without_its_anchor() {
+        let mut cat = Catalog {
+            content: "  - id: cli\n    items:\n      - id: devx\n".to_string(),
+        };
+        assert!(cat.add_vrelay_entry().is_err());
+        assert!(!cat.content.contains("vitruvian-desktop-relay"));
+    }
+
+    /// The real catalog has the anchor the entry is added before, and an
+    /// entry that is there (once a release has put it there) has every label
+    /// the sync writes, a tag link and an install line.
+    #[test]
+    fn the_live_catalog_takes_the_vrelay_entry() {
+        let catalog = include_str!("../../../apps/web/vitruviansoftware-dev/_data/downloads.yml");
+        assert!(
+            catalog.contains(VRELAY_BEFORE),
+            "no anchor for the vrelay entry"
+        );
+        let mut cat = Catalog {
+            content: catalog.to_string(),
+        };
+        sync_vrelay(&mut cat, "9.9.9");
+        let at = cat.content.find("id: vitruvian-desktop-relay").unwrap();
+        let rest = &cat.content[at..];
+        let block = &rest[..rest.find("\n      - id: ").unwrap()];
+        for label in [
+            "Connector tarball",
+            "SHA-256 checksum",
+            "Claude Desktop extension",
+        ] {
+            assert!(block.contains(&format!("label: {label}\n")), "{label}");
+        }
+        assert!(!block.contains("pending"));
+        if let Some(live) = catalog.find("- id: vitruvian-desktop-relay\n") {
+            let live = &catalog[live..];
+            let live = &live[..live.find("\n      - id: ").unwrap_or(live.len())];
+            for label in [
+                "Connector tarball",
+                "SHA-256 checksum",
+                "Claude Desktop extension",
+            ] {
+                assert!(live.contains(&format!("label: {label}\n")), "live: {label}");
+            }
+            assert!(live.contains("command: v="));
+            assert!(live.contains("releases/tag/vitruvian-relay-connector-v"));
+            assert!(!live.contains("pending"));
+        }
     }
 
     #[test]

@@ -229,6 +229,25 @@
         "home-automation",
         "mcp"
       ]
+    },
+    {
+      "name": "vitruvian-desktop-relay-mcp",
+      "source": "./apps/suites/vitruvian-relay/connector/plugin",
+      "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
+      "author": {
+        "name": "VitruvianSoftware",
+        "url": "https://github.com/VitruvianSoftware"
+      },
+      "homepage": "https://vitruviansoftware.dev/ai/",
+      "repository": "",
+      "license": "MIT",
+      "keywords": [
+        "relay",
+        "mcp",
+        "remote",
+        "mac",
+        "claude"
+      ]
     }
   ]
 }

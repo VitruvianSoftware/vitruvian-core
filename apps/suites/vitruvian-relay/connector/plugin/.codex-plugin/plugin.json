@@ -1,0 +1,31 @@
+{
+  "name": "vitruvian-desktop-relay-mcp",
+  "version": "0.1.0",
+  "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "homepage": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector",
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-core",
+  "license": "MIT",
+  "keywords": [
+    "relay",
+    "mcp",
+    "remote",
+    "mac",
+    "claude"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Vitruvian Desktop Relay MCP",
+    "shortDescription": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
+    "developerName": "VitruvianSoftware",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}
