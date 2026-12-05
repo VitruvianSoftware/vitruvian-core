@@ -42,6 +42,18 @@ public enum SpokenClipContext {
     @TaskLocal public static var source: String?
     /// Whether to keep a clip (`keep_spoken_clips`).
     @TaskLocal public static var keep = false
+    /// Where the clip kept for this announcement is reported back, so its
+    /// history entry can name it (`AnnounceOutcome.clipID`).
+    @TaskLocal public static var clip: SpokenClipBox?
+}
+
+/// The sequence number of the clip one announcement kept, once saved.
+public final class SpokenClipBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int?
+    public init() {}
+    public var id: Int? { lock.withLock { value } }
+    func set(_ id: Int) { lock.withLock { value = id } }
 }
 
 /// Told by a player as each buffer is heard (its played-back callback, on
@@ -462,12 +474,14 @@ public struct SpokenClipStore: Sendable {
         case nothing
         /// The last announcement could not be kept: nothing was flagged.
         case unkept
+        /// The last announcement heard on this Mac kept no clip.
+        case noClip
 
         /// Whether the latest announcement is (or will be) in `flagged/`.
         public var flagsSomething: Bool {
             switch self {
             case .flagged, .willFlag, .alreadyFlagged: return true
-            case .nothing, .unkept: return false
+            case .nothing, .unkept, .noClip: return false
             }
         }
     }
@@ -477,17 +491,26 @@ public struct SpokenClipStore: Sendable {
     /// is saved. Pressed twice, it never flags the one before.
     public func flagNewest(now: Date = Date()) throws -> FlagResult {
         try locked {
-            let newest = Self.complete(in: root).last
-            if let done = Self.complete(in: flaggedRoot).last, newest.map({ done > $0 }) ?? true,
-               let record = Self.read(at: flaggedRoot.appendingPathComponent(Self.folderName(for: done))) {
-                return .alreadyFlagged(record)
-            }
+            let newest = [Self.complete(in: root).last, Self.complete(in: flaggedRoot).last].compactMap { $0 }.max()
             let highest = (Self.sequences(in: root) + Self.sequences(in: flaggedRoot)).max() ?? 0
             let unkept = [unkeptHighWater(), unkeptRemembered()].compactMap { $0 }.max()
             if let unkept, unkept >= highest { return .unkept }
-            if heardAfterNewestClip(highest) { return .unkept }
+            switch historyTarget(newest: newest) {
+            case .refuse: return .noClip
+            case .clip(let sequence): return try flagLocked(sequence, now: now)
+            case .newest: break
+            }
             guard let sequence = newest else { return .nothing }
-            let folder = root.appendingPathComponent(Self.folderName(for: sequence))
+            return try flagLocked(sequence, now: now)
+        }
+    }
+
+    /// Flags the clip `sequence`: already flagged, waiting for it to finish,
+    /// or moved to `flagged/` now.
+    private func flagLocked(_ sequence: Int, now: Date) throws -> FlagResult {
+            let name = Self.folderName(for: sequence)
+            if let done = Self.read(at: flaggedRoot.appendingPathComponent(name)) { return .alreadyFlagged(done) }
+            let folder = root.appendingPathComponent(name)
             guard var record = Self.read(at: folder) else { return .nothing }
             if record.status == .playing, isStale(folder.appendingPathComponent(Self.recordFileName)) {
                 Self.abandon(&record)
@@ -504,26 +527,39 @@ public struct SpokenClipStore: Sendable {
             try moveToFlaggedLocked(folder)
             try tidyLocked()
             return .flagged(record, folder: flaggedRoot.appendingPathComponent(folder.lastPathComponent))
-        }
     }
 
-    /// How long after a clip ends its announcement may reach the history:
-    /// the history is written once every output is done and the media is
-    /// back, so a Home speaker or a media pause can take a little longer.
-    public static let historySlack: TimeInterval = 20
+    private enum HistoryTarget {
+        /// The newest announcement heard here named its clip: flag that one.
+        case clip(Int)
+        /// It was heard here after the newest clip began and kept no clip.
+        case refuse
+        /// Nothing heard here since the newest clip began: flag the newest.
+        case newest
+    }
 
-    /// Whether the history has an announcement heard on this Mac after the
-    /// clip `sequence` ended (allowing for the Home speaker taking as long
-    /// again, and `historySlack`): one that was spoken but not kept.
-    private func heardAfterNewestClip(_ sequence: Int) -> Bool {
-        guard let historyURL, sequence > 0 else { return false }
-        let name = Self.folderName(for: sequence)
-        guard let clip = Self.read(at: root.appendingPathComponent(name))
-            ?? Self.read(at: flaggedRoot.appendingPathComponent(name)) else { return false }
-        let ended = clip.started.addingTimeInterval(clip.doneAfterSeconds ?? 0)
-        let allowed = ended.addingTimeInterval(Self.historySlack + clip.receivedSeconds)
-        return BroadcastHistory(fileURL: historyURL).load()
-            .contains { $0.targetName.contains("This Mac") && $0.timestamp > allowed }
+    /// Which clip the newest announcement heard on this Mac was, from the
+    /// history: by the clip it names, never by timing. An entry with no
+    /// clip, after the newest clip began, was not in the AI voice or could
+    /// not be saved. An entry from before the newest clip began (an older
+    /// one, or the one before a clip still playing) leaves the newest.
+    private func historyTarget(newest: Int?) -> HistoryTarget {
+        guard let historyURL,
+              let entry = BroadcastHistory(fileURL: historyURL).load()
+                .filter({ $0.targetName.contains("This Mac") }).max(by: { $0.timestamp < $1.timestamp })
+        else { return .newest }
+        if let id = entry.clipID {
+            let name = Self.folderName(for: id)
+            let kept = Self.read(at: root.appendingPathComponent(name)) ?? Self.read(at: flaggedRoot.appendingPathComponent(name))
+            if kept != nil, newest.map({ id >= $0 }) ?? true { return .clip(id) }
+            if kept == nil, newest.map({ id >= $0 }) ?? true { return .refuse }
+        }
+        guard let newest else { return .refuse }
+        let name = Self.folderName(for: newest)
+        guard let latest = Self.read(at: root.appendingPathComponent(name))
+            ?? Self.read(at: flaggedRoot.appendingPathComponent(name)) else { return .newest }
+        if entry.clipID == nil, entry.timestamp > latest.started { return .refuse }
+        return .newest
     }
 
     /// "the announcement from 12:03 AM: "Five registry surfaces are…"":
@@ -547,6 +583,8 @@ public struct SpokenClipStore: Sendable {
             return "No AI-voice announcement has been kept yet."
         case .unkept:
             return "The last announcement couldn't be kept, so nothing was flagged."
+        case .noClip:
+            return "The last announcement on this Mac has no kept clip (it was not in the AI voice, or it could not be saved), so nothing was flagged."
         }
     }
 
@@ -598,6 +636,8 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
 
     /// The folder's name once written; empty before.
     public var id: String { lock.withLock { record.id } }
+    /// Its sequence number once written; 0 before.
+    public var sequence: Int { lock.withLock { record.sequence } }
 
     func start() {
         let first = lock.withLock { record }
@@ -671,7 +711,11 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
         }
         guard let (record, received) = snapshot else { return }
         do {
-            try store.save(record, received: received)
+            let saved = try store.save(record, received: received)
+            lock.withLock {
+                self.record.id = saved.id
+                self.record.sequence = saved.sequence
+            }
         } catch {
             store.log("AI voice: could not keep the spoken clip (\(error.localizedDescription)); the announcement is unaffected.")
         }

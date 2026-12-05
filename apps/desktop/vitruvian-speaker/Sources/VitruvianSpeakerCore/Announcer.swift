@@ -55,23 +55,31 @@ public enum AnnounceOutcome: Equatable, Sendable {
     case noOutputs
     /// The text cleaned down to nothing.
     case nothingToSay
-    case announced(home: OutputStatus, local: OutputStatus, phone: OutputStatus = .off)
+    /// `clip` is the kept clip of what this Mac said in the AI voice, or
+    /// that fell back from it (`SpokenClipStore`), by its sequence number.
+    case announced(home: OutputStatus, local: OutputStatus, phone: OutputStatus = .off, clip: Int? = nil)
+
+    /// The kept clip of what this Mac said, for the history entry.
+    public var clipID: Int? {
+        guard case .announced(_, _, _, let clip) = self else { return nil }
+        return clip
+    }
 
     public static let noOutputsMessage = "No outputs selected (home speakers and this Mac are both off)"
 
     public var anySpoke: Bool {
-        guard case .announced(let home, let local, let phone) = self else { return false }
+        guard case .announced(let home, let local, let phone, _) = self else { return false }
         return home.didSpeak || local.didSpeak || phone.didSpeak
     }
 
     public var anySkipped: Bool {
-        guard case .announced(let home, let local, let phone) = self else { return false }
+        guard case .announced(let home, let local, let phone, _) = self else { return false }
         return home.isSkipped || local.isSkipped || phone.isSkipped
     }
 
     /// Where it was heard, for the history list: "Lake Office + This Mac".
     public func spokenLabel(homeName: String) -> String {
-        guard case .announced(let home, let local, let phone) = self else { return "" }
+        guard case .announced(let home, let local, let phone, _) = self else { return "" }
         var parts: [String] = []
         if home.didSpeak { parts.append(homeName) }
         if local.didSpeak { parts.append("This Mac") }
@@ -89,7 +97,7 @@ public enum AnnounceOutcome: Equatable, Sendable {
     /// What `VitruvianSpeaker --say` prints for what was heard, a line an
     /// output. Failures alone go to standard error, as `failureMessages`.
     public func spokenLines(homeName: String) -> [String] {
-        guard case .announced(let home, let local, let phone) = self else { return [] }
+        guard case .announced(let home, let local, let phone, _) = self else { return [] }
         var lines: [String] = []
         if home.didSpeak { lines.append("sent to \(homeName)") }
         if local.didSpeak {
@@ -114,7 +122,7 @@ public enum AnnounceOutcome: Equatable, Sendable {
     /// One line per failed output. Named only when more than one output was
     /// selected, so a single-output failure reads without a prefix.
     public var failureMessages: [String] {
-        guard case .announced(let home, let local, let phone) = self else { return [] }
+        guard case .announced(let home, let local, let phone, _) = self else { return [] }
         let named = [home, local, phone].filter { $0 != .off }.count > 1
         var out: [String] = []
         if case .failed(let why) = home { out.append(named ? "Home speakers: \(why)" : why) }
@@ -337,8 +345,10 @@ public struct Announcer: Sendable {
 
         // The AI voice keeps a clip (when `keep_spoken_clips` is on) and
         // records whom it was for (`SpokenClipContext`).
+        let clip = SpokenClipBox()
         return await SpokenClipContext.$source.withValue(source) {
         await SpokenClipContext.$keep.withValue(config.effectiveKeepSpokenClips) {
+        await SpokenClipContext.$clip.withValue(clip) {
         await SpeechLock.withLockReportingCooldown(at: speechLockURL) {
             let geminiKeyTrimmed = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hasGeminiKey = !geminiKeyTrimmed.isEmpty
@@ -446,8 +456,8 @@ public struct Announcer: Sendable {
                     await media.extend(seconds: extra, id: holdID)
                 }
             }
-            return ((.announced(home: h, local: l, phone: p), spoken), homeOut.cooldownUntil)
-        } } }
+            return ((.announced(home: h, local: l, phone: p, clip: clip.id), spoken), homeOut.cooldownUntil)
+        } } } }
     }
 
     /// The Home speakers in the Gemini voice: the shared WAV, cast over the

@@ -347,10 +347,11 @@ wrong*, or `VitruvianSpeaker --sounded-wrong`). That moves the latest one,
 even one still playing (it moves when it ends), to `spoken-clips/flagged/`,
 which keeps the newest 100 flagged clips. One left "playing" for over an
 hour (the program stopped, or its last save failed) is marked abandoned,
-keeping what audio it has, and is flagged or trimmed like any other. If the
-last announcement could not be kept at all (a full disk, say), or the
-history shows one heard on this Mac after the newest clip ended, flagging
-says so and flags nothing, rather than the one before. Every flag names the
+keeping what audio it has, and is flagged or trimmed like any other. Each
+entry in the history names the clip its announcement kept, and flagging
+goes by that: the newest announcement heard on this Mac is the one flagged.
+If it kept no clip (it was not in the AI voice, or could not be saved),
+flagging says so and flags nothing, rather than the one before. Every flag names the
 announcement it flagged, by time and first words, so you can see it is the
 one you meant. The words tell whether the text
 going in was bad, `received.wav` whether the voice garbled it, and the

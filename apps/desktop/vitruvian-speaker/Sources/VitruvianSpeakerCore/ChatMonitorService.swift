@@ -877,7 +877,7 @@ public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
             } else if outcome.anySpoke {
                 configManager.addLogItem(BroadcastLogItem(
                     text: line, targetName: outcome.spokenLabel(homeName: config.defaultDevice?.name ?? "Home speakers"),
-                    source: m.source.rawValue))
+                    source: m.source.rawValue, clipID: outcome.clipID))
             }
             // Stopped or restarted while speaking: the rest is not this
             // run's to speak, nor its failures to record.

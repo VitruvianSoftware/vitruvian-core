@@ -1095,10 +1095,13 @@ public struct BroadcastLogItem: Identifiable, Codable, Equatable {
     /// `SourceLabel` knows another session of the same app spoke lately.
     public let session: String?
     public let sessionName: String?
+    /// The kept clip of what this Mac said (`SpokenClipStore`), by its
+    /// sequence number; absent in older entries and for anything else.
+    public let clipID: Int?
 
     public init(
         id: UUID = UUID(), timestamp: Date = Date(), text: String, targetName: String, source: String,
-        session: SessionOrigin? = nil
+        session: SessionOrigin? = nil, clipID: Int? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -1107,6 +1110,7 @@ public struct BroadcastLogItem: Identifiable, Codable, Equatable {
         self.source = source
         self.session = session?.id
         self.sessionName = session?.name
+        self.clipID = clipID
     }
 }
 

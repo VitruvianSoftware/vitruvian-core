@@ -301,7 +301,8 @@ public final class SnoozeQueue: Sendable {
                         text: spoken ?? item.text,
                         targetName: targetLabel,
                         source: item.source,
-                        session: item.session
+                        session: item.session,
+                        clipID: outcome.clipID
                     )
                     if let history {
                         _ = try? history.append(logItem)

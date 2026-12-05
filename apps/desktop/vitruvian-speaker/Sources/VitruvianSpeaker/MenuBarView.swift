@@ -828,7 +828,8 @@ public struct MenuBarView: View {
                         configManager.addLogItem(BroadcastLogItem(
                             text: msg,
                             targetName: outcome.spokenLabel(homeName: homeName),
-                            source: source
+                            source: source,
+                            clipID: outcome.clipID
                         ))
                     }
                     heard()
@@ -837,10 +838,10 @@ public struct MenuBarView: View {
                 if failures.isEmpty {
                     if outcome.anySpoke {
                         viewModel.setFeedback("Sent to \(outcome.spokenLabel(homeName: homeName)).")
-                    } else if case .announced(_, _, .skipped(let why)) = outcome {
+                    } else if case .announced(_, _, .skipped(let why), _) = outcome {
                         viewModel.setFeedback("Skipped on your phone (\(why)).")
                     }
-                } else if case .announced(.failed(let why), .spoken, .off) = outcome {
+                } else if case .announced(.failed(let why), .spoken, .off, _) = outcome {
                     // The same words `--say` prints, and so the tool shows.
                     viewModel.setFeedback(AnnounceOutcome.spokeLocallyHomeFailed(why), isError: true, autoClearAfter: 6)
                 } else {

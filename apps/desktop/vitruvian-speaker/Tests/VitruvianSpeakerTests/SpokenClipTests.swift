@@ -731,31 +731,99 @@ private func age(_ url: URL, by seconds: TimeInterval = 2 * SpokenClipStore.stal
         #expect(flagged.text == "kept again")
     }
 
-    @Test func anAnnouncementHeardHereAfterTheNewestClipIsNeverFlaggedAsIt() throws {
-        let then = Date().addingTimeInterval(-600)
-        func store(_ name: String) throws -> (SpokenClipStore, BroadcastHistory) {
-            let dir = try scratch()
-            let history = BroadcastHistory(fileURL: dir.appendingPathComponent("history.json"))
-            let clips = SpokenClipStore(root: dir.appendingPathComponent("spoken-clips"),
-                                        historyURL: dir.appendingPathComponent("history.json"), log: { _ in })
-            record(clips, clock: ManualClock(then), text: name)
-            return (clips, history)
+    /// A clips folder with its history beside it.
+    private func folder() throws -> (SpokenClipStore, BroadcastHistory) {
+        let dir = try scratch()
+        let historyURL = dir.appendingPathComponent("history.json")
+        return (SpokenClipStore(root: dir.appendingPathComponent("spoken-clips"), historyURL: historyURL, log: { _ in }),
+                BroadcastHistory(fileURL: historyURL))
+    }
+
+    /// One finished clip begun at `at`, lasting `seconds`; returns its record.
+    private func clip(_ store: SpokenClipStore, at: Date, seconds: TimeInterval = 1, text: String,
+                      outcome: SpokenClipRecord.Outcome = .finished) throws -> SpokenClipRecord {
+        let clock = ManualClock(at)
+        let r = store.begin(text: text, voiceID: "aiden", source: "Test", clock: clock.clock)
+        if outcome != .fellBack { r.received(tone(240)) }
+        clock.advance(seconds)
+        r.finish(outcome)
+        return try #require(store.list().first { $0.id == r.id })
+    }
+
+    private func heard(_ history: BroadcastHistory, at: Date, text: String, clip: Int?, on target: String = "This Mac") throws {
+        _ = try history.append(BroadcastLogItem(timestamp: at, text: text, targetName: target, source: "Test", clipID: clip))
+    }
+
+    @Test func aLongFallBackToTheMacVoiceCanBeFlagged() throws {
+        let (store, history) = try folder()
+        // The AI voice gave up at once; the Mac voice then spoke for 30 s.
+        let fell = try clip(store, at: start, seconds: 0.1, text: "Said by the Mac at length.", outcome: .fellBack)
+        try heard(history, at: start.addingTimeInterval(31), text: fell.text, clip: fell.sequence)
+        guard case .flagged(let flagged, _) = try store.flagNewest(now: start.addingTimeInterval(40)) else {
+            Issue.record("refused a kept fallback"); return
         }
-        // Its own history entry (written as it ended) and a Home-only one later: flagged.
-        let (fine, fineHistory) = try store("the newest clip")
-        _ = try fineHistory.append(BroadcastLogItem(timestamp: then.addingTimeInterval(5), text: "the newest clip",
-                                                    targetName: "This Mac", source: "Test"))
-        _ = try fineHistory.append(BroadcastLogItem(timestamp: Date(), text: "only on the speaker",
-                                                    targetName: "Kitchen", source: "Test"))
-        guard case .flagged = try fine.flagNewest() else { Issue.record("refused its own announcement"); return }
-        // Heard on this Mac ten minutes after the newest clip ended, and not kept: nothing is flagged.
-        let (stale, staleHistory) = try store("the clip before")
-        _ = try staleHistory.append(BroadcastLogItem(timestamp: Date(), text: "not kept anywhere",
-                                                     targetName: "Kitchen + This Mac", source: "Claude Code"))
-        let result = try stale.flagNewest()
-        #expect(result == .unkept)
-        #expect(SpokenClipStore.message(for: result) == "The last announcement couldn't be kept, so nothing was flagged.")
-        #expect(stale.flagged().isEmpty)
+        #expect(flagged.id == fell.id)
+    }
+
+    @Test func aShortUnkeptAnnouncementAfterAKeptOneFlagsNothing() throws {
+        let (store, history) = try folder()
+        let kept = try clip(store, at: start, seconds: 15, text: "A fifteen second announcement.")
+        try heard(history, at: start.addingTimeInterval(15), text: kept.text, clip: kept.sequence)
+        try heard(history, at: start.addingTimeInterval(19), text: "Tests passed", clip: nil)   // 3 s, not kept
+        let result = try store.flagNewest(now: start.addingTimeInterval(25))
+        #expect(result == .noClip)
+        #expect(store.flagged().isEmpty, "the kept one before is not flagged")
+    }
+
+    @Test func afterSwitchingToTheMacVoiceTheMessageSaysWhy() throws {
+        let (store, history) = try folder()
+        _ = try clip(store, at: start, text: "The last one in the AI voice.")
+        try heard(history, at: start.addingTimeInterval(600), text: "Now in the Mac voice.", clip: nil,
+                  on: "Kitchen + This Mac")
+        let result = try store.flagNewest()
+        #expect(result == .noClip)
+        #expect(SpokenClipStore.message(for: result)
+            == "The last announcement on this Mac has no kept clip (it was not in the AI voice, or it could not be saved), so nothing was flagged.")
+        #expect(!result.flagsSomething)
+    }
+
+    @Test func anOldEntryWithoutAClipBeforeTheNewestClipDoesNotBlock() throws {
+        let (store, history) = try folder()
+        try heard(history, at: start.addingTimeInterval(-100), text: "From before clips were kept.", clip: nil)
+        let newest = try clip(store, at: start, text: "The newest clip.")
+        try heard(history, at: start.addingTimeInterval(-50), text: "Only on the speaker.", clip: nil, on: "Kitchen")
+        guard case .flagged(let flagged, _) = try store.flagNewest() else { Issue.record("blocked"); return }
+        #expect(flagged.id == newest.id)
+    }
+
+    @Test func backToBackKeptClipsFlagTheNewest() throws {
+        let (store, history) = try folder()
+        let first = try clip(store, at: start, seconds: 4, text: "The first.")
+        try heard(history, at: start.addingTimeInterval(5), text: first.text, clip: first.sequence)
+        let second = try clip(store, at: start.addingTimeInterval(6), seconds: 3, text: "The second.")
+        try heard(history, at: start.addingTimeInterval(10), text: second.text, clip: second.sequence)
+        guard case .flagged(let flagged, _) = try store.flagNewest() else { Issue.record("not flagged"); return }
+        #expect(flagged.id == second.id)
+        // A third still playing (its history not written yet) is the one flagged next.
+        let playing = store.begin(text: "The third.", voiceID: "aiden", source: nil, clock: ManualClock(start.addingTimeInterval(20)).clock)
+        guard case .willFlag(let pending) = try store.flagNewest() else { Issue.record("flagged an older one"); return }
+        #expect(pending.id == playing.id)
+    }
+
+    @Test func aMissingClipNamedByTheHistoryFlagsNothing() throws {
+        let (store, history) = try folder()
+        let kept = try clip(store, at: start, text: "Kept.")
+        try heard(history, at: start.addingTimeInterval(5), text: "Its clip is gone.", clip: kept.sequence + 1)
+        #expect(try store.flagNewest() == .noClip)
+    }
+
+    @Test func historyEntriesWithoutAClipStillReadAndNewOnesRoundTrip() throws {
+        let old = #"[{"id":"7C9E6679-7425-40DE-944B-E07FC1F90AE7","timestamp":800000000,"text":"hi","targetName":"This Mac","source":"CLI"}]"#
+        let items = try JSONDecoder().decode([BroadcastLogItem].self, from: Data(old.utf8))
+        #expect(items.first?.clipID == nil)
+        let new = BroadcastLogItem(text: "x", targetName: "This Mac", source: "CLI", clipID: 42)
+        let back = try JSONDecoder().decode(BroadcastLogItem.self, from: JSONEncoder().encode(new))
+        #expect(back.clipID == 42)
     }
 
     @Test func everyFlagSaysWhichAnnouncementItFlagged() throws {
@@ -776,5 +844,45 @@ private func age(_ url: URL, by seconds: TimeInterval = 2 * SpokenClipStore.stal
         #expect(pending.contains("kept when it finishes saving"))
         #expect(pending.contains("marked abandoned within an hour"))
         #expect(!pending.contains("It is kept when it finishes."))
+    }
+}
+
+@Suite struct SpokenClipIdentityTests {
+    @Test func theHistoryEntryNamesTheClipItsAnnouncementKept() async throws {
+        let dir = try scratch()
+        let (runtime, held) = try liveRuntime(dir)
+        defer { held.release() }
+        let clips = SpokenClipStore(root: dir.appendingPathComponent("spoken-clips"),
+                                    historyURL: dir.appendingPathComponent("history.json"), log: { _ in })
+        let clock = ManualClock(Date())
+        let ai = AIVoiceSpeaker(
+            runtime: runtime, store: AIVoiceStore(root: dir.appendingPathComponent("ai-voices")),
+            streamer: Streamer(pieces: [tone(12_000)]), makePlayer: { ObservedPlayer(clock: clock, secondsPerPiece: 0.1) },
+            log: { _ in }, clips: clips)
+        let log = EventLog()
+        let announcer = Announcer(home: FakeHome(log: log), local: FakeLocal(log: log), media: FakeMedia(log: log),
+                                  ai: ai, aiSupported: true, log: { _ in })
+        var config = SpeakerConfig()
+        config.speakHome = false
+        config.speakLocal = true
+        config.pauseMedia = false
+        config.localEngine = .ai
+        let history = BroadcastHistory(fileURL: dir.appendingPathComponent("history.json"))
+        for text in ["The first one.", "The second one."] {
+            let out = await VitruvianSpeakerCommandLine.announcement(
+                text, force: true, source: "CLI", config: config, announcer: announcer, history: history, at: Date())
+            #expect(out.exitCode == 0)
+        }
+        let kept = clips.list()
+        #expect(kept.count == 2)
+        let entries = history.load()
+        #expect(entries.map(\.clipID) == kept.reversed().map { Optional($0.sequence) }, "newest first, each naming its own clip")
+        guard case .flagged(let flagged, _) = try clips.flagNewest() else { Issue.record("not flagged"); return }
+        #expect(flagged.text == "The second one.")
+        // With keeping off, the outcome names no clip.
+        config.keepSpokenClips = false
+        let outcome = await announcer.announce("Not kept.", config: config, force: true)
+        #expect(outcome.anySpoke)
+        #expect(outcome.clipID == nil)
     }
 }

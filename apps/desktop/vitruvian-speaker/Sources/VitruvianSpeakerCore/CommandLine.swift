@@ -776,7 +776,8 @@ public enum VitruvianSpeakerCommandLine {
             if outcome.anySpoke, records {
                 let heardOn = outcome.spokenLabel(homeName: config.defaultDevice?.name ?? "Home speakers")
                 do {
-                    try history.append(BroadcastLogItem(text: heardText, targetName: heardOn, source: source, session: session))
+                    try history.append(BroadcastLogItem(text: heardText, targetName: heardOn, source: source, session: session,
+                                                         clipID: outcome.clipID))
                 } catch {
                     out.stderr.append("warning: could not record the broadcast: \(error.localizedDescription)")
                 }

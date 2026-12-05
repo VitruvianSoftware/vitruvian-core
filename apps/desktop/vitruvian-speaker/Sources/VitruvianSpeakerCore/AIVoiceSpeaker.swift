@@ -126,6 +126,10 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     public func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws {
         let recorder = SpokenClipContext.keep
             ? clips?.begin(text: text, voiceID: voiceID, source: SpokenClipContext.source, clock: clock) : nil
+        // The clip's number goes back to the announcer, for the history.
+        defer {
+            if let recorder, recorder.sequence > 0 { SpokenClipContext.clip?.set(recorder.sequence) }
+        }
         do {
             try await speak(text, voiceID: voiceID, started: started, recorder: recorder)
             recorder?.finish(.finished)
