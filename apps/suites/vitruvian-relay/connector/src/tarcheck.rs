@@ -335,6 +335,10 @@ struct Model {
     /// up, and how many links were followed to get there. So every link is
     /// walked once, however many others pass through it.
     done: std::cell::RefCell<HashMap<Path8, (Path8, u32)>>,
+    /// Resolution work so far: one for each path component walked and one for
+    /// each link followed. What a test bounds, since time depends on the
+    /// machine and this does not.
+    steps: std::rc::Rc<std::cell::Cell<u64>>,
 }
 
 impl Model {
@@ -356,6 +360,7 @@ impl Model {
                 }
                 c => at.push(fold(c)),
             }
+            self.steps.set(self.steps.get() + 1);
             if at.first() != Some(&self.top) {
                 return Err("leaves its folder".into());
             }
@@ -382,6 +387,7 @@ impl Model {
                     (end, inner)
                 }
             };
+            self.steps.set(self.steps.get() + 1);
             *hops += 1 + used;
             if *hops > MAX_LINK_HOPS {
                 return Err(too_many());
@@ -405,6 +411,17 @@ pub fn read_archive(
     top: &str,
     spool: Option<&mut std::fs::File>,
 ) -> Result<Archive> {
+    read_archive_counting(stream, limits, top, spool, Default::default())
+}
+
+/// [`read_archive`], adding the resolution work it does to `steps`.
+fn read_archive_counting(
+    stream: impl Read,
+    limits: &Limits,
+    top: &str,
+    spool: Option<&mut std::fs::File>,
+    steps: std::rc::Rc<std::cell::Cell<u64>>,
+) -> Result<Archive> {
     let mut r = Counted {
         inner: stream,
         read: 0,
@@ -421,6 +438,7 @@ pub fn read_archive(
         links: HashMap::new(),
         max_depth: limits.max_depth,
         done: Default::default(),
+        steps,
     };
     let mut block = [0u8; 512];
     // First pass: every header is read (and refused or kept); nothing is
@@ -655,6 +673,22 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
         entries: a.entries.len() as u64,
         expanded_bytes: a.expanded_bytes,
     })
+}
+
+/// [`inspect`], and how many resolution steps (path components walked plus
+/// links followed) it took, whether or not it accepted the archive.
+#[cfg(test)]
+pub(crate) fn inspect_counting(
+    stream: impl Read,
+    limits: &Limits,
+    top: &str,
+) -> (Result<Summary>, u64) {
+    let steps = std::rc::Rc::new(std::cell::Cell::new(0));
+    let r = read_archive_counting(stream, limits, top, None, steps.clone()).map(|a| Summary {
+        entries: a.entries.len() as u64,
+        expanded_bytes: a.expanded_bytes,
+    });
+    (r, steps.get())
 }
 
 /// Makes `path` (relative to `dest`, each component) a folder, creating the

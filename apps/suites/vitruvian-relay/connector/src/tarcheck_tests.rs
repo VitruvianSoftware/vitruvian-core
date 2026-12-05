@@ -1265,30 +1265,47 @@ fn ladder(levels: usize, per_level: usize) -> Vec<Vec<u8>> {
     a
 }
 
+/// The most resolution steps (path components walked plus links followed) the
+/// worst ladder inside the caps may cost. Counted, not timed: a step count is
+/// the same on every machine and under any load. With each link walked once,
+/// the accepted ladder costs 372,196 steps and the refused one 366,120; walking
+/// each link afresh through its whole chain, as the reader once did, cost
+/// 3,953,917 and 3,890,121, about ten times as many. The count is exact, so the
+/// bound has no need of much room.
+const LADDER_STEP_BOUND: u64 = 400_000;
+
 #[test]
-fn the_worst_ladder_inside_the_caps_is_decided_fast_whether_accepted_or_refused() {
+fn the_worst_ladder_inside_the_caps_costs_a_bounded_number_of_steps() {
     let max = LIMITS.max_links as usize;
     // 41 rungs: every rung-0 link follows 40 links, the most allowed.
     let accepted = archive(&ladder(41, max / 41));
     let began = std::time::Instant::now();
-    let said = check(&accepted);
+    let (said, steps_accepted) = inspect_counting(&accepted[..], &LIMITS, TOP);
     let took_accepted = began.elapsed();
-    eprintln!("ladder accepted case: {said:?} in {took_accepted:?}");
     said.expect("40 hops is inside the cap");
     // 42 rungs: rung 0 follows 41, and is the last thing checked.
     let refused = archive(&ladder(42, max / 42));
     let began = std::time::Instant::now();
-    let err = check(&refused).unwrap_err();
+    let (said, steps_refused) = inspect_counting(&refused[..], &LIMITS, TOP);
     let took_refused = began.elapsed();
-    eprintln!("ladder refused case: {err} in {took_refused:?}");
+    let err = said.unwrap_err();
     assert!(err.contains("more than 40 symbolic links"), "{err}");
-    assert!(
-        took_accepted < std::time::Duration::from_secs(2),
-        "{took_accepted:?}"
+    // The time is only printed.
+    eprintln!(
+        "ladder accepted: {steps_accepted} steps in {took_accepted:?}; refused: {steps_refused} steps in {took_refused:?}"
     );
     assert!(
-        took_refused < std::time::Duration::from_secs(2),
-        "{took_refused:?}"
+        steps_accepted <= LADDER_STEP_BOUND,
+        "{steps_accepted} steps (accepted)"
+    );
+    assert!(
+        steps_refused <= LADDER_STEP_BOUND,
+        "{steps_refused} steps (refused)"
+    );
+    // And the work was done: a ladder that is not walked proves nothing.
+    assert!(
+        steps_accepted > 100_000,
+        "{steps_accepted} steps: not walked"
     );
 }
 
