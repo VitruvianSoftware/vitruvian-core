@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.1...vitruvian-relay-connector-v0.1.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-relay-connector:** load the plugin's tools in Antigravity, document Codex self-serve install, drop Gemini CLI ([#5922](https://github.com/VitruvianSoftware/vitruvian-core/issues/5922)) ([107cdc4](https://github.com/VitruvianSoftware/vitruvian-core/commit/107cdc4939242ca7947709331ff424dadf954538))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.0...vitruvian-relay-connector-v0.1.1) (2026-12-05)
 
 
