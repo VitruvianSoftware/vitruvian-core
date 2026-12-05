@@ -362,6 +362,37 @@ fn the_env_file_names_the_lab_context() {
 }
 
 #[test]
+fn every_session_start_leaves_one_copy_of_each_export() {
+    // SessionStart fires on startup, resume, /clear and compaction, all
+    // against the same env file. Each export must appear once, however many
+    // times the hook runs, and lines other hooks wrote must survive.
+    let f = Fixture::new();
+    let env_file = f.work.join("claude-env");
+    std::fs::write(&env_file, "export OTHER=kept\n").unwrap();
+    for _ in 0..3 {
+        let r = f.run(
+            "Running",
+            "ok",
+            &[("CLAUDE_ENV_FILE", env_file.to_str().unwrap())],
+        );
+        verdict(&r, "env file written", true, "");
+    }
+    let env = ci_testkit::read(&env_file);
+    for line in [
+        "export OTHER=kept",
+        "export KUBE_CONTEXT=lab",
+        "export NO_PROXY=\"100.64.0.0/10,k8s-api.lab.ipv1337.dev,.lab.ipv1337.dev,localhost,127.0.0.1\"",
+    ] {
+        assert_eq!(env.lines().filter(|l| *l == line).count(), 1, "{line} in: {env}");
+    }
+    let kubeconfig = env
+        .lines()
+        .filter(|l| l.starts_with("export KUBECONFIG="))
+        .count();
+    assert_eq!(kubeconfig, 1, "env file: {env}");
+}
+
+#[test]
 fn no_tailscale_binary_not_reachable() {
     let f = Fixture::new();
     assert!(
