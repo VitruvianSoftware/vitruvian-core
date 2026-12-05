@@ -56,12 +56,13 @@ jobs:
     timeout-minutes: 15
     steps:
       # Full history: landed decides "merging it would change nothing" with a
-      # real merge against main. The token stays in the checkout because
-      # landed fetches each branch; only code from main runs here (schedule
-      # and workflow_dispatch both run the default branch's workflow).
+      # real merge against main. No credentials are kept in the checkout: the
+      # repository is public, so landed's `git fetch` of each branch needs
+      # none; only the gh calls use GH_TOKEN.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Build //tools/ci:prune_agent_branches (no Bazel on this job)
         id: prune-bin
