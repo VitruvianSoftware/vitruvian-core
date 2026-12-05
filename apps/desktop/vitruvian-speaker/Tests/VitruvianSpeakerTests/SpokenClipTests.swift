@@ -675,7 +675,8 @@ private func age(_ url: URL, by seconds: TimeInterval = 2 * SpokenClipStore.stal
                                     historyPath: dir.appendingPathComponent("h.json"), secrets: secrets)
         let monitor = ChatMonitorService(configManager: manager, secrets: secrets,
                                          statusFile: ChatMonitorStatusFile(url: dir.appendingPathComponent("status.json")),
-                                         aiVoice: ai)
+                                         aiVoice: ai,
+                                         speechLockURL: dir.appendingPathComponent("speech.lock"))
         var config = SpeakerConfig()
         config.speakHome = false
         config.speakLocal = true

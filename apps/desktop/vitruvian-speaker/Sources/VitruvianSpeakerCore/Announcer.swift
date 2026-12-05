@@ -468,6 +468,10 @@ public struct Announcer: Sendable {
         switch locked {
         case .ran(let result):
             return result
+        case .ranWithoutLock(let result, let err):
+            let name = speechLockURL?.lastPathComponent ?? "speech.lock"
+            log("Speech lock unavailable at \(name) (errno \(err)); speaking without the lock.")
+            return result
         case .skippedQueueTooLong:
             log("Skipped announcement from \(source): speech queue wait exceeded \(Int(speechLockMaxWait)) s.")
             return (.queueTooLong, nil)

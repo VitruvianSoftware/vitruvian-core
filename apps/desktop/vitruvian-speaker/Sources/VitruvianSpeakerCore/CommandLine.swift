@@ -643,6 +643,17 @@ public enum VitruvianSpeakerCommandLine {
     /// are MainActor-bound too, so the main thread must keep running its
     /// run loop (`MainThreadLoop`) rather than block on a semaphore, or
     /// leave the main queue to a worker thread as `dispatchMain()` does.
+    /// Total wall-clock allowance for a headless CLI invocation, extending by
+    /// the process's speech-lock queue wait (up to `SpeechLock.maxQueueWaitSeconds`)
+    /// when `extendsForSpeechQueue` is true.
+    static func headlessAllowance(
+        timeout: TimeInterval,
+        extendsForSpeechQueue: Bool,
+        now: Date = Date()
+    ) -> TimeInterval {
+        timeout + (extendsForSpeechQueue ? SpeechLock.queueWaitSeconds(now: now) : 0)
+    }
+
     static func runHeadless(
         timeout: TimeInterval,
         extendsForSpeechQueue: Bool = false,
@@ -657,8 +668,7 @@ public enum VitruvianSpeakerCommandLine {
         @Sendable func scheduleTimeoutCheck(after delay: TimeInterval) {
             DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delay)) {
                 let elapsed = Date().timeIntervalSince(started)
-                let extra = extendsForSpeechQueue ? SpeechLock.queueWaitSeconds() : 0
-                let allowed = timeout + extra
+                let allowed = headlessAllowance(timeout: timeout, extendsForSpeechQueue: extendsForSpeechQueue)
                 if elapsed + 0.01 < allowed {
                     scheduleTimeoutCheck(after: allowed - elapsed)
                 } else {
