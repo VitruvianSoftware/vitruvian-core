@@ -53,7 +53,8 @@
 //! through a link of the archive are refused.
 //!
 //! **Limits.** [`MAX_ENTRIES`] entries, [`MAX_DEPTH`] path components,
-//! [`MAX_TOTAL_PATH_BYTES`] of paths and link targets together,
+//! [`MAX_LINKS`] symbolic links, [`MAX_TOTAL_PATH_BYTES`] of paths and link
+//! targets together,
 //! [`MAX_FILE_BYTES`] a file, [`MAX_EXPANDED_BYTES`] expanded (a compression
 //! bomb stops at the cap), [`MAX_PATH_BYTES`] a path, no setuid or setgid
 //! mode, no data after the end. The first three bound what the reader holds in
@@ -81,7 +82,11 @@ use crate::Result;
 pub const MAX_ENTRIES: u64 = 60_000;
 /// Most components in a path, the top folder included (the real one's deepest
 /// is 14).
-pub const MAX_DEPTH: usize = 64;
+pub const MAX_DEPTH: usize = 32;
+/// Most symbolic links: four times the real package's 1,237. Every link is
+/// resolved against the others (up to [`MAX_LINK_HOPS`] hops each), so their
+/// number bounds that work.
+pub const MAX_LINKS: u64 = 5_000;
 /// Most bytes of paths and link targets in all (the real one has 3.2 million;
 /// this is 8 MiB).
 pub const MAX_TOTAL_PATH_BYTES: u64 = 8 * 1024 * 1024;
@@ -98,6 +103,7 @@ pub const MAX_LINK_HOPS: u32 = 40;
 pub struct Limits {
     pub max_entries: u64,
     pub max_depth: usize,
+    pub max_links: u64,
     pub max_total_path_bytes: u64,
     pub max_file_bytes: u64,
     pub max_expanded_bytes: u64,
@@ -106,6 +112,7 @@ pub struct Limits {
 pub const LIMITS: Limits = Limits {
     max_entries: MAX_ENTRIES,
     max_depth: MAX_DEPTH,
+    max_links: MAX_LINKS,
     max_total_path_bytes: MAX_TOTAL_PATH_BYTES,
     max_file_bytes: MAX_FILE_BYTES,
     max_expanded_bytes: MAX_EXPANDED_BYTES,
@@ -380,6 +387,7 @@ pub fn read_archive(
     let mut entries: Vec<Entry> = Vec::new();
     let mut seen: HashSet<Path8> = HashSet::new();
     let mut path_bytes = 0u64;
+    let mut link_count = 0u64;
     let mut model = Model {
         top: fold(top),
         links: HashMap::new(),
@@ -539,6 +547,13 @@ pub fn read_archive(
                         return Err(format!(
                             "the tarball has a symbolic link with a bad target: {}",
                             shown(&name)
+                        ));
+                    }
+                    link_count += 1;
+                    if link_count > limits.max_links {
+                        return Err(format!(
+                            "the tarball holds more than {} symbolic links",
+                            limits.max_links
                         ));
                     }
                     ascii(&link, "symbolic link target")?;

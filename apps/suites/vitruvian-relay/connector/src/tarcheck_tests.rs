@@ -1093,11 +1093,12 @@ fn nested(depth: usize, last: &str) -> String {
 
 #[test]
 fn the_caps_are_twice_the_real_package_and_the_real_one_is_inside_them() {
-    // Measured on the 0.1.0 package: 29,198 entries, 3,190,247 bytes of paths,
-    // 14 components at the deepest. The package test unpacks the real thing
+    // Measured on the 0.1.0 package: 29,198 entries, 1,237 symlinks,
+    // 3,190,247 bytes of paths, 14 components at the deepest. The package test unpacks the real thing
     // with these limits.
     assert_eq!(LIMITS.max_entries, 60_000);
-    assert_eq!(LIMITS.max_depth, 64);
+    assert_eq!(LIMITS.max_depth, 32);
+    assert_eq!(LIMITS.max_links, 5_000);
     assert_eq!(LIMITS.max_total_path_bytes, 8 * 1024 * 1024);
 }
 
@@ -1105,7 +1106,7 @@ fn the_caps_are_twice_the_real_package_and_the_real_one_is_inside_them() {
 fn a_path_over_the_depth_cap_is_refused_and_one_at_it_is_not() {
     let mut a = good();
     a.push(deep_dir(&nested(LIMITS.max_depth, "x")));
-    // `nested(64, x)` has 65 components: one too many.
+    // `nested(32, x)` has 33 components: one too many.
     refused(&archive(&a), "folders deep");
     let mut a = good();
     a.push(deep_dir(&nested(LIMITS.max_depth - 1, "x")));
@@ -1176,4 +1177,65 @@ fn paths_and_link_targets_have_a_total_size_cap() {
     }
     let err = inspect(&archive(&a)[..], &small, TOP).unwrap_err();
     assert!(err.contains("add up to more than 200 bytes"), "{err}");
+}
+
+#[test]
+fn sixty_thousand_paths_sixty_three_deep_are_refused_at_the_first_one() {
+    // Under the old 64-deep cap this stayed inside every limit: about 3.8
+    // million path components held twice, and as many directory checks.
+    let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
+    for i in 0..60_000u32 {
+        a.push(deep_dir(&nested(63, &format!("f{i}"))));
+    }
+    let bytes = archive(&a);
+    let began = std::time::Instant::now();
+    let err = check(&bytes).unwrap_err();
+    assert!(err.contains("folders deep"), "{err}");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn a_ladder_of_symbolic_links_is_refused_by_its_count_not_walked() {
+    // 8,000 links with long targets chained one to the next: each resolves
+    // through the rest (up to 40 hops of up to 500 components). The count cap
+    // stops it at the 5,001st link, before any of that.
+    let long = "a/".repeat(200);
+    let mut a = vec![
+        entry("vrelay-1.0.0/", b'5', ""),
+        entry("vrelay-1.0.0/a/", b'5', ""),
+    ];
+    for i in 0..8_000u32 {
+        a.push(entry(
+            &format!("vrelay-1.0.0/l{i}"),
+            b'2',
+            &format!("{long}l{}", i + 1),
+        ));
+    }
+    let bytes = archive(&a);
+    let began = std::time::Instant::now();
+    let err = check(&bytes).unwrap_err();
+    assert!(err.contains("more than 5000 symbolic links"), "{err}");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+    // Exactly at the cap is fine.
+    let small = Limits {
+        max_links: 3,
+        ..LIMITS
+    };
+    let mut a = good();
+    a.truncate(4);
+    for i in 0..3 {
+        a.push(entry(&format!("vrelay-1.0.0/k{i}"), b'2', "vrelay"));
+    }
+    inspect(&archive(&a)[..], &small, TOP).unwrap();
+    a.push(entry("vrelay-1.0.0/k3", b'2', "vrelay"));
+    let err = inspect(&archive(&a)[..], &small, TOP).unwrap_err();
+    assert!(err.contains("more than 3 symbolic links"), "{err}");
 }
