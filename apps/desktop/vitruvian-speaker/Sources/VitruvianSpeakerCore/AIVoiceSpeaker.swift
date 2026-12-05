@@ -46,6 +46,13 @@ public protocol PCMStreamPlaying: AnyObject, Sendable {
     /// Returns once everything handed over has been heard.
     func finish() async throws
     func stop()
+    /// Tells `observer` how playback goes (`SpokenClipRecorder`). A player
+    /// that cannot says nothing.
+    func observe(_ observer: PlaybackObserving)
+}
+
+extension PCMStreamPlaying {
+    public func observe(_ observer: PlaybackObserving) {}
 }
 
 public struct AIVoiceSpeaker: AIVoiceSpeaking {
@@ -73,6 +80,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     let clock: AIVoiceClock
     let pacing: AIVoicePacing
     let log: @Sendable (String) -> Void
+    /// Where each announcement's clip is kept; nil keeps none.
+    let clips: SpokenClipStore?
 
     public init(
         runtime: AIVoiceRuntime, store: AIVoiceStore,
@@ -82,7 +91,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         firstAudioTimeout: TimeInterval = AIVoiceSpeaker.firstAudioTimeout,
         clock: AIVoiceClock = .system,
         pacing: AIVoicePacing = .standard,
-        log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") }
+        log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") },
+        clips: SpokenClipStore? = nil
     ) {
         self.runtime = runtime
         self.store = store
@@ -93,11 +103,13 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         self.clock = clock
         self.pacing = pacing
         self.log = log
+        self.clips = clips
     }
 
     /// The AI voice of `profile`'s data folder.
     public init(profile: VitruvianSpeakerProfile) {
-        self.init(runtime: AIVoiceRuntime(profile: profile), store: AIVoiceStore(profile: profile))
+        self.init(runtime: AIVoiceRuntime(profile: profile), store: AIVoiceStore(profile: profile),
+                  clips: SpokenClipStore(profile: profile))
     }
 
     /// Speaks `text`. Throws when the Mac voice should say it instead: not
@@ -130,12 +142,15 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         let clock = self.clock
         let pacing = self.pacing
         let progress = AudioProgress()
+        let recorder = clips?.begin(text: text, voiceID: voiceID, voiceName: choice.displayName, model: model.id,
+                                    source: SpokenClipContext.source, clock: clock)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
                                         started: started, log: log, progress: progress,
-                                        pacing: pacing, timeLimit: limit, wordsPerSecond: speed, clock: clock)
+                                        pacing: pacing, timeLimit: limit, wordsPerSecond: speed, clock: clock,
+                                        recorder: recorder)
                 }
                 // A wedged server must not hold the speech lock: no audio
                 // within `firstAudio` gives up; then a backstop, as for the
@@ -150,14 +165,27 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 try await group.next()
             }
         } catch is CancellationError {
+            recorder?.finish(.cancelled)
             throw CancellationError()
         } catch let error as AIVoiceError {
+            recorder?.finish(Self.outcome(of: error, playing: progress.playing), message: error.localizedDescription)
             if case .interrupted = error { throw error }
             throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         } catch {
+            recorder?.finish(progress.playing ? .interrupted : .failed, message: error.localizedDescription)
             throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         }
+        recorder?.finish(.finished)
         runtime.touch()
+    }
+
+    /// How a clip that ended in `error` is recorded.
+    static func outcome(of error: AIVoiceError, playing: Bool) -> SpokenClipRecord.Outcome {
+        switch error {
+        case .timedOut: return .timedOut
+        case .interrupted: return .interrupted
+        default: return playing ? .interrupted : .failed
+        }
     }
 
     /// The server, when it is ready for `model`. Otherwise asks for it and,
@@ -217,7 +245,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void,
         progress: AudioProgress = AudioProgress(), pacing: AIVoicePacing = .standard,
         timeLimit: TimeInterval? = nil, wordsPerSecond: Double = LocalSpeaker.wordsPerSecond,
-        clock: AIVoiceClock = .system
+        clock: AIVoiceClock = .system, recorder: SpokenClipRecorder? = nil
     ) async throws {
         let began = clock.now()
         let box = PlayerBox()
@@ -288,12 +316,15 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         func begin(timedOut: Bool = false) async throws {
             stopWaiting()
             let now = clock.now()
+            recorder?.firstAudio(after: now.timeIntervalSince(began), serverRate: pacer.rate(at: now))
             log(String(format: "AI voice: first audio after %.2f s; playing with %.1f s held%@%@.",
                        now.timeIntervalSince(began), AIVoiceAudio.seconds(ofPCMBytes: held.count),
                        pacer.rate(at: now).map { String(format: ", the server making %.2f s of audio a second", $0) } ?? "",
                        timedOut ? ", as long as it can be held back" : ""))
             await started(estimate)
-            try box.set(makePlayer())
+            let player = try makePlayer()
+            if let recorder { player.observe(recorder) }
+            try box.set(player)
             progress.markPlaying()
             try hand(held)
             held = Data()
@@ -307,6 +338,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         func handle(_ chunk: Data) async throws {
             let now = clock.now()
             if !chunk.isEmpty { progress.markArrived() }
+            recorder?.received(chunk)
             carry.append(chunk)
             let whole = carry.count - carry.count % AIVoiceAudio.bytesPerSample
             guard whole > 0 else { return }
@@ -317,6 +349,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
             if box.player != nil, !dry, pacer.ranDry(at: now) {
                 dry = true
                 pauses += 1
+                recorder?.paused()
                 pacer.beginWaiting(at: now)
                 log(String(format: "AI voice: ran dry %.1f s in; holding the audio until there is a cushion.",
                            now.timeIntervalSince(began)))
@@ -436,6 +469,8 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
     private var finished = false
     private var stopped = false
     private var waiter: CheckedContinuation<Void, Error>?
+    private var observer: PlaybackObserving?
+    private var tapped = false
 
     public init() throws {
         guard let format = AVAudioFormat(
@@ -469,11 +504,41 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
         }
         guard accepted else { throw CancellationError() }
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            self?.bufferPlayed()
+            self?.bufferPlayed(frames: frames)
         }
     }
 
-    private func bufferPlayed() {
+    /// Each buffer heard, and a tap on the player's output: what it really
+    /// rendered, silence where it ran short included.
+    public func observe(_ observer: PlaybackObserving) {
+        let first: Bool = lock.withLock {
+            self.observer = observer
+            guard !tapped, !stopped else { return false }
+            tapped = true
+            return true
+        }
+        guard first else { return }
+        node.installTap(onBus: 0, bufferSize: 2_400, format: nil) { buffer, _ in
+            observer.rendered(Self.int16PCM(buffer))
+        }
+    }
+
+    /// The first channel of `buffer` as 16-bit little-endian PCM.
+    static func int16PCM(_ buffer: AVAudioPCMBuffer) -> Data {
+        guard let samples = buffer.floatChannelData?[0] else { return Data() }
+        let frames = Int(buffer.frameLength)
+        var out = Data(count: frames * AIVoiceAudio.bytesPerSample)
+        out.withUnsafeMutableBytes { raw in
+            for i in 0..<frames {
+                let clipped = max(-1, min(1, samples[i]))
+                raw.storeBytes(of: Int16(clipped * 32767).littleEndian, toByteOffset: i * 2, as: Int16.self)
+            }
+        }
+        return out
+    }
+
+    private func bufferPlayed(frames: Int) {
+        lock.withLock { observer }?.bufferPlayed(frames: frames)
         let done: CheckedContinuation<Void, Error>? = lock.withLock {
             pending -= 1
             guard finished, pending <= 0 else { return nil }
@@ -509,6 +574,11 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
     }
 
     private func teardown() {
+        let untap: Bool = lock.withLock {
+            defer { tapped = false }
+            return tapped
+        }
+        if untap { node.removeTap(onBus: 0) }
         node.stop()
         engine.stop()
     }

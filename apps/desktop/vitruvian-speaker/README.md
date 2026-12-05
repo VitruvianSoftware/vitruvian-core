@@ -332,6 +332,20 @@ VitruvianSpeaker --ai-voice-list          # stock and saved voices, with their i
 VitruvianSpeaker --ai-voice-remove mum-1a2b
 ```
 
+**When one sounds wrong.** Every AI-voice announcement keeps a copy of
+what was said: the audio as the voice server sent it (`received.wav`), the
+audio the Mac actually played (`output.wav`, with silence wherever playback
+ran short), and `clip.json` with the exact words sent to the voice, the voice
+and model, which agent it was for, how fast audio arrived, how long playback
+took, how it ended, and a timeline of how far playback had got second by
+second. Only the newest 20 are kept. If one sounded wrong, press **That one
+sounded wrong** (under *Recent Broadcasts* in the island, *Sounded wrong?* in
+the menu bar app, the Atrium command *That announcement sounded wrong*, or
+`VitruvianSpeaker --sounded-wrong`). That moves the last one to
+`spoken-clips/flagged/`, where it stays until you delete it. Comparing the
+three files tells whether the words were wrong going in, the voice garbled
+them, or playback stretched or stalled them. Nothing is sent anywhere.
+
 Then pick the voice in *Settings → Speakers*. A saved voice is a short sample
 plus its transcript; the model copies the voice in the sample. **Only clone a
 voice with the speaker's consent.** Use a clear recording of one person, with
@@ -446,14 +460,15 @@ Google.
 | `~/.gemini/speaker_snooze_queue.json` | Queued announcements waiting while `snooze_queue` is enabled (app profile; cap 50). |
 | `~/.gemini/speaker_door.json` | Which of the two, app or extension, you chose to use, and where the extension keeps its files. The one file both read. |
 | `~/Library/Application Support/Vitruvian Speaker/ai-voices/` | Saved AI voices: one folder each, `reference.wav` and `voice.json` (name, transcript, how it was made, description, date). |
+| `~/Library/Application Support/Vitruvian Speaker/spoken-clips/` | The newest 20 AI-voice announcements, one folder each: `received.wav`, `output.wav` and `clip.json`. `flagged/` holds the ones marked *That one sounded wrong*, which are never trimmed. Safe to delete. |
 | `~/Library/Application Support/Vitruvian Speaker/ai-voice-runtime/` | The AI voice's private Python environment, its status, and its server's log. Safe to delete: it is made again when next needed. |
 | `~/.gemini/speaker_monitor_status.json` | What the app's chat monitor is doing (running, last poll, last error, Slack identity, Google Chat reader, the Beeper networks read and skipped, the app's pid), written by the app. The extension writes its own, below, and its Vitruvian tool reads that one. Not settings: a crashed app leaves it saying "running", so a reader checks the app is up. |
 
 The extension keeps the same four things in its own data folder instead,
 `~/Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.speaker/`:
 `settings.json`, `secrets.json` (mode `0600`), `history.json` and
-`speaker_monitor_status.json`, and its own `ai-voices/` and
-`ai-voice-runtime/`. The formats are the same as the app's. To
+`speaker_monitor_status.json`, and its own `ai-voices/`,
+`ai-voice-runtime/` and `spoken-clips/`. The formats are the same as the app's. To
 move settings or sign-ins between the two, use the copy offered in the
 choice (or *Copy settings from…* in Settings), not a hand copy: it follows
 rules a plain file copy does not.

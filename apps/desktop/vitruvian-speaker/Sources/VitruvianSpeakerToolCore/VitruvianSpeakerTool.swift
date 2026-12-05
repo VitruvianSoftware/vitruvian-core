@@ -64,7 +64,9 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         public static let mute = "mute"
         public static let unmute = "unmute"
         public static let toggleQuietHours = "toggleQuietHours"
-        public static let all = [sayClipboard, toggleBroadcasting, mute, unmute, toggleQuietHours]
+        /// "That one sounded wrong": keeps the last AI-voice clip (`SpokenClipStore`).
+        public static let soundedWrong = "soundedWrong"
+        public static let all = [sayClipboard, toggleBroadcasting, mute, unmute, toggleQuietHours, soundedWrong]
     }
 
     public struct Parts {
@@ -109,6 +111,10 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         /// lists: by default beside the settings file, so a test's
         /// temporary settings never read this Mac's history.
         public var historyURL: URL
+        /// The AI voice's kept clips (`SpokenClipStore`); nil, the default,
+        /// offers no "That one sounded wrong", so a test that does not name
+        /// a folder never reads or flags this Mac's clips.
+        public var spokenClipsURL: URL?
         /// Persistent snooze queue file beside `settingsURL`.
         public var snoozeQueueURL: URL
         /// What Vitruvian Speaker's chat monitor last wrote about itself
@@ -196,7 +202,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                     vitruvianSpeakerVersion: @escaping () -> String? = { nil },
                     launchctlBootout: @escaping @Sendable (String) -> Void = AgentIntegration.launchctlBootout,
                     historyURL: URL? = nil, snoozeQueueURL: URL? = nil, monitorStatusURL: URL? = nil,
-                    phoneLinkURL: URL? = nil,
+                    phoneLinkURL: URL? = nil, spokenClipsURL: URL? = nil,
                     controlChatMonitor: @escaping (ChatMonitorAction) -> Void = { _ in },
                     role: @escaping () -> DoorRole = { .active }, other: (any OtherAppControlling)? = nil,
                     door: DoorFile? = nil,
@@ -231,6 +237,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             self.vitruvianSpeakerVersion = vitruvianSpeakerVersion
             self.launchctlBootout = launchctlBootout
             self.historyURL = historyURL ?? Self.historyURL(beside: settingsURL)
+            self.spokenClipsURL = spokenClipsURL
             self.snoozeQueueURL = snoozeQueueURL ?? Self.snoozeQueueURL(beside: settingsURL, door: profile?.door ?? .extension)
             self.monitorStatusURL = monitorStatusURL ?? ChatMonitorStatusFile.url(beside: settingsURL)
             self.phoneLinkURL = phoneLinkURL
@@ -434,6 +441,16 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             }
         case Command.mute: try speakerJob(.mute)
         case Command.unmute: try speakerJob(.unmute)
+        case Command.soundedWrong:
+            guard let clips = parts.spokenClipsURL else { throw CommandRefused("this Speaker keeps no AI-voice clips") }
+            let result: SpokenClipStore.FlagResult
+            do {
+                result = try SpokenClipStore(root: clips).flagNewest(now: parts.now())
+            } catch {
+                throw CommandRefused("could not flag the last announcement: \(error.localizedDescription)")
+            }
+            guard result != .nothing else { throw CommandRefused(SpokenClipStore.message(for: result)) }
+            parts.link.showMessage(SpokenClipStore.message(for: result), icon: "flag")
         default: throw CommandRefused("no such command")
         }
     }
@@ -552,6 +569,9 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             case Pages.Block.sayClipboard?:
                 guard event.kind == .tap else { return .keep }
                 try run(command: Command.sayClipboard)
+            case Pages.Block.soundedWrong?:
+                guard event.kind == .tap else { return .keep }
+                try run(command: Command.soundedWrong)
             case Pages.Block.broadcasting?:
                 guard let isOn = event.isOn else { return .keep }
                 reload()
@@ -2057,6 +2077,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         }
         if islandOpen {
             status.recentBroadcasts = BroadcastHistory(fileURL: parts.historyURL).load()
+            status.hasSpokenClip = parts.spokenClipsURL.map { SpokenClipStore(root: $0).hasClips } ?? false
             // The island warns about the chat monitor only while it is on,
             // so nothing is looked for otherwise.
             if config.effectiveChatMonitor.anySourceEnabled {

@@ -486,6 +486,7 @@ extension VitruvianSpeakerTool.Parts {
             snoozeQueueURL: profile.snoozeQueueURL,
             monitorStatusURL: profile.monitorStatusURL,
             phoneLinkURL: profile.phoneLinkStatusURL,
+            spokenClipsURL: SpokenClipStore(profile: profile).root,
             controlChatMonitor: { action in onMain { ChatMonitorControlNotice.apply(action, monitor: monitor) } },
             role: { check.role(me: .extension) },
             other: other,

@@ -39,11 +39,14 @@ private final class FakeAIVoice: AIVoiceSpeaking, @unchecked Sendable {
     let log: EventLog
     var error: Error?
     private(set) var voices: [String] = []
+    /// Whom each announcement was for, as a kept clip would record it.
+    private(set) var sources: [String?] = []
 
     init(log: EventLog) { self.log = log }
 
     func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws {
         voices.append(voiceID)
+        sources.append(SpokenClipContext.source)
         log.add("ai:start")
         if let error { log.add("ai:failed"); throw error }
         await started(2)
@@ -468,6 +471,15 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
                            messages: EventLog) -> Announcer {
         Announcer(home: FakeHome(log: log), local: local, media: FakeMedia(log: log), ai: ai, aiSupported: supported,
                   log: { messages.add($0) })
+    }
+
+    @Test func theAIVoiceIsToldWhomTheAnnouncementIsForSoItsClipSays() async {
+        let log = EventLog(), messages = EventLog()
+        let local = FakeLocal(log: log), ai = FakeAIVoice(log: log)
+        _ = await announcer(log, local: local, ai: ai, messages: messages)
+            .announce("Hello there.", config: config(), force: true, source: "Claude Code")
+        #expect(ai.sources == ["Claude Code"])
+        #expect(SpokenClipContext.source == nil, "and only for that announcement")
     }
 
     @Test func theAIVoiceSpeaksWhenItWorks() async {

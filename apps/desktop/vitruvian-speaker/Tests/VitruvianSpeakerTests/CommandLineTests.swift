@@ -257,6 +257,8 @@ usage: VitruvianSpeaker [flag]
   --ai-voice-remove <id>
                        remove a saved AI voice
   --ai-voice-prepare   install and load the AI voice now, and wait
+  --sounded-wrong      keep the last AI-voice announcement's audio and
+                       details for a look (in spoken-clips/flagged)
   --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
   --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
   --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin

@@ -619,6 +619,13 @@ public struct MenuBarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button { flagLastClip() } label: {
+                    Label("Sounded wrong?", systemImage: "flag")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+                .help("Keep the last AI-voice announcement's audio and details so it can be looked at")
+                .accessibilityHint("Flags the last AI-voice announcement")
                 if monitorService.isRunning, let lastTime = monitorService.lastPollTime {
                     Text("Polled \(lastTime, style: .time)")
                         .font(.caption2)
@@ -764,6 +771,17 @@ public struct MenuBarView: View {
         let msg = viewModel.quickText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !msg.isEmpty else { return }
         announce(msg, logAs: "Quick Announce") { viewModel.quickText = "" }
+    }
+
+    /// "That one sounded wrong": keeps the last AI-voice clip
+    /// (`SpokenClipStore`) in `spoken-clips/flagged`.
+    private func flagLastClip() {
+        do {
+            let result = try SpokenClipStore(profile: .app()).flagNewest()
+            viewModel.setFeedback(SpokenClipStore.message(for: result), isError: result == .nothing)
+        } catch {
+            viewModel.setFeedback("Could not flag it: \(error.localizedDescription)", isError: true)
+        }
     }
 
     /// A Recent Broadcasts row, clicked: spoken again as Quick Announce

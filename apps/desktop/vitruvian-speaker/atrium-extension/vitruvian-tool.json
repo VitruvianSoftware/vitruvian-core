@@ -68,6 +68,17 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "soundedWrong",
+        "title": {
+          "en": "That announcement sounded wrong"
+        },
+        "icon": "flag",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
       }
     ],
     "panels": [
