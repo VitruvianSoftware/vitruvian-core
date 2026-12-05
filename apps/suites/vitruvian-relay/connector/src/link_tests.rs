@@ -551,6 +551,7 @@ fn fast() -> Timing {
         log_wait: WAIT,
         // As in production; a test about the grace shortens it.
         reconnect_grace: Duration::from_secs(vitruvian_relay_protocol::RECONNECT_GRACE_SECS),
+        drain_wait: Duration::from_secs(5),
     }
 }
 
@@ -702,6 +703,9 @@ fn production_values_are_pinned() {
     assert_eq!(t.status_every, Duration::from_secs(20));
     assert_eq!(t.token_poll, Duration::from_secs(10));
     assert_eq!(t.reset_after, Duration::from_secs(60));
+    // A stopping vrelay waits for calls less long than launchd allows it
+    // (the plist's ExitTimeOut is 20 s), with room to spare.
+    assert_eq!(t.drain_wait, Duration::from_secs(15));
     assert_eq!(t.dedupe_window, Duration::from_secs(600));
     assert_eq!(t.backoff_unit, Duration::from_secs(1));
     assert_eq!(t.max_prompt, crate::prompt::DEFAULT_TIMEOUT);
@@ -3777,4 +3781,88 @@ async fn keep_awake_follows_the_rules_across_a_reload() {
         status_json(&dir)["keep_awake"] == true
     })
     .await;
+}
+
+// ------------------------------------------------- stopping (SIGTERM)
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_running_when_vrelay_is_told_to_stop_finishes_and_one_after_is_refused() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain");
+    let p = parts();
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"sleep_ms": 800}));
+    until("c1 to start", || tools.count() == 1).await;
+    // SIGTERM (what `vrelay update` and launchd send): the link says stop.
+    let _ = run._shutdown.send(true);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(
+        !run.task.is_finished(),
+        "it stopped with a call running, so that call's result would be lost"
+    );
+    // A call that arrives now is refused, with a reason, and does not run.
+    c.call("c2", "read_file", json!({}));
+    let refused = c.result().await;
+    assert_eq!(refused.call_id, "c2");
+    assert!(refused.is_error);
+    assert!(text(&refused).contains("restarting"), "{}", text(&refused));
+    assert_eq!(tools.count(), 1, "the call after the stop ran");
+    // The one that was running finishes, and its result is sent.
+    let done = c.result().await;
+    assert_eq!(done.call_id, "c1");
+    assert!(!done.is_error);
+    assert!(
+        text(&done).contains("read_file ran with"),
+        "{}",
+        text(&done)
+    );
+    c.send(ToConnector::ResultAck {
+        call_id: "c1".into(),
+    });
+    // Then it is gone, well inside the time it was given.
+    let task = &run.task;
+    until("the link to stop", || task.is_finished()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_does_not_wait_longer_than_it_said_for_a_call_that_will_not_end() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain-cap");
+    let mut p = parts();
+    p.timing.drain_wait = Duration::from_millis(400);
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"sleep_ms": 20_000}));
+    until("c1 to start", || tools.count() == 1).await;
+    let _ = run._shutdown.send(true);
+    let t = Instant::now();
+    let task = &run.task;
+    until("the link to stop", || task.is_finished()).await;
+    let took = t.elapsed();
+    assert!(
+        took >= Duration::from_millis(350),
+        "{took:?}: it did not wait"
+    );
+    assert!(
+        took < Duration::from_secs(5),
+        "{took:?}: it waited for the call"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_with_nothing_running_is_immediate() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-drain-idle");
+    let mut p = parts();
+    p.timing.drain_wait = Duration::from_secs(30);
+    let run = start(&dir, &relay.url(), p);
+    let _c = relay.welcome().await;
+    let _ = run._shutdown.send(true);
+    let t = Instant::now();
+    let task = &run.task;
+    until("the link to stop", || task.is_finished()).await;
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
