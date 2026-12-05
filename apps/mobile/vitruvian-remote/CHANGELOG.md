@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.61](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.60...vitruvian-remote-v0.1.61) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** clear a Claude question from the phone once it is answered on the Mac ([#5902](https://github.com/VitruvianSoftware/vitruvian-core/issues/5902)) ([2e8078a](https://github.com/VitruvianSoftware/vitruvian-core/commit/2e8078a35af15dbdd45ffba35d89700c0461562a))
+
 ## [0.1.60](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.59...vitruvian-remote-v0.1.60) (2026-12-05)
 
 
