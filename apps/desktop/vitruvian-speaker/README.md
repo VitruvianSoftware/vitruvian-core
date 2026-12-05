@@ -546,6 +546,12 @@ a test fails if they drift.
 - **No auto-update.** Re-run the install script to upgrade.
 - **Google Home Premium Advanced is required** by Google for the Home API;
   this is not something the app can work around.
+- **"Sounded wrong" after a full disk.** If the disk is so full that neither
+  an announcement's clip nor its history entry can be saved, a flag sent from a
+  different process (`--sounded-wrong`, the Atrium command) cannot know that
+  announcement happened and flags the clip before it. The flag message always
+  names the clip it flagged (its time and first words), so the mismatch is
+  visible; a flag through the process that spoke still refuses.
 
 ---
 
