@@ -161,6 +161,15 @@ func Records() []Record {
 			Content:  "vitruviansoftware.github.io",
 			TTL:      1,
 		},
+		{
+			// Proves VitruvianSoftware controls vitruviansoftware.dev for Anthropic's
+			// Claude Plugin Directory Verified Organization status.
+			Resource: "anthropic-domain-verification-txt",
+			Type:     "TXT",
+			Name:     Apex,
+			Content:  "anthropic-directory-verification=50194ad9a08a57e65e78b962cd1c270a",
+			TTL:      1,
+		},
 	}
 }
 
