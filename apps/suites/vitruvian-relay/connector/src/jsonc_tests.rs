@@ -382,3 +382,27 @@ fn a_value_that_is_still_not_json_is_none_but_the_member_is_there() {
     let doc = r#"{"mcp": {"srv": {"command": [ @@@ ]}}}"#;
     assert_eq!(member_value(doc, &["mcp", "srv"]).unwrap(), None);
 }
+
+#[test]
+fn a_byte_order_mark_at_the_start_is_read_past_and_kept_by_an_edit() {
+    let doc = "\u{feff}{\n  // mine\n  \"mcp\": {\"a\": {\"x\": 1}, \"b\": 2}\n}\n";
+    assert_eq!(crate::jsonc::check(doc), Ok(()));
+    assert_eq!(has_member(doc, &["mcp", "a"]), Ok(true));
+    assert_eq!(
+        member_value(doc, &["mcp", "a"]),
+        Ok(Some(serde_json::json!({"x": 1})))
+    );
+    let (out, removed) = remove_member(doc, &["mcp", "a"]).unwrap();
+    assert!(removed);
+    assert!(out.starts_with('\u{feff}'), "the mark was taken out");
+    assert!(out.contains("// mine") && !out.contains("\"a\""), "{out}");
+    let (out, _) = put(doc, &["mcp"], "c", serde_json::json!(3));
+    assert!(out.starts_with('\u{feff}'));
+    assert_eq!(
+        member_value(&out, &["mcp", "c"]),
+        Ok(Some(serde_json::json!(3)))
+    );
+    // Not a mark in the middle, and not a second one.
+    assert!(crate::jsonc::check("{\"a\": 1}\u{feff}").is_err());
+    assert!(crate::jsonc::check("\u{feff}\u{feff}{}").is_err());
+}

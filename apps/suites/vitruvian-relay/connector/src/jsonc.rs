@@ -195,8 +195,18 @@ impl Object {
     }
 }
 
+/// Whether `doc` reads as one JSON object (comments and trailing commas
+/// allowed, a leading byte order mark too).
+pub fn check(doc: &str) -> Result<(), String> {
+    parse(doc).map(|_| ())
+}
+
 fn parse(doc: &str) -> Result<Object, String> {
-    let mut p = Parser { s: doc, i: 0 };
+    // A UTF-8 byte order mark (an editor on Windows puts one there) is not
+    // part of the text: start after it, so every offset still points into the
+    // document as it is, and an edit leaves the mark where it was.
+    let start = if doc.starts_with('\u{feff}') { 3 } else { 0 };
+    let mut p = Parser { s: doc, i: start };
     p.space()?;
     if p.at() != Some(b'{') {
         return Err("the file is not a JSON object".into());

@@ -1199,6 +1199,11 @@ impl Installer<'_> {
         let Some(opencode) = (self.look_path)("opencode") else {
             return Ok((Outcome::Skipped, "opencode is not on PATH".into()));
         };
+        // A config vrelay cannot read is a reason to leave OpenCode alone, and
+        // only OpenCode: the other agents are installed as usual.
+        if let Some(why) = self.opencode_unreadable("install")? {
+            return Ok((Outcome::Skipped, why));
+        }
         let command = self.command_str()?;
         let skills = self.plugin.skill_names()?;
         let root = self.opencode_skills_dir();
@@ -1257,6 +1262,9 @@ impl Installer<'_> {
     }
 
     fn uninstall_opencode(&self) -> Result<(Outcome, String)> {
+        if let Some(why) = self.opencode_unreadable("uninstall")? {
+            return Ok((Outcome::Skipped, why));
+        }
         let skills = self.plugin.skill_names()?;
         let root = self.opencode_skills_dir();
         // Check every folder before changing anything, the config included.
@@ -1311,6 +1319,28 @@ impl Installer<'_> {
         }
         done.extend(kept);
         Ok((Outcome::Removed, done.join(", ")))
+    }
+
+    /// Says which OpenCode config file vrelay cannot read, and what to do about
+    /// it, or `None` when every one reads (a blank file does). OpenCode accepts
+    /// more than vrelay's reader (JSON5), so a config that works for OpenCode can
+    /// still be one vrelay will not edit blind.
+    fn opencode_unreadable(&self, again: &str) -> Result<Option<String>> {
+        for (file, _, text) in self.opencode_configs()? {
+            if text.trim().is_empty() {
+                continue;
+            }
+            if let Err(e) = jsonc::check(&text) {
+                return Ok(Some(format!(
+                    "{} could not be read ({e}), so vrelay left OpenCode alone and changed \
+                     nothing for it. vrelay reads JSON with comments and trailing commas; \
+                     JSON5 (unquoted keys, single quotes) is the usual cause. Fix that file, \
+                     then run `vrelay agents {again}` again",
+                    file.display()
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// OpenCode's global config file(s) that exist, with each one's text read

@@ -1409,8 +1409,12 @@ fn opencode_uninstall_of_a_config_it_cannot_edit_says_so_and_leaves_it() {
     let config = r.opencode_dir().join("opencode.jsonc");
     std::fs::write(&config, "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": ").unwrap();
     let rep = r.uninstall(Agent::OpenCode);
-    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
-    assert!(rep.detail.contains("by hand"), "{rep:?}");
+    // Skipped, naming the file: only OpenCode is left, nothing fails.
+    assert_eq!(rep.outcome, Outcome::Skipped, "{rep:?}");
+    assert!(
+        rep.detail.contains(&config.display().to_string()) && rep.detail.contains("Fix that file"),
+        "{rep:?}"
+    );
     assert_eq!(
         std::fs::read_to_string(&config).unwrap(),
         "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": "
@@ -3227,26 +3231,87 @@ fn a_foreign_opencode_entry_with_comments_and_a_trailing_comma_survives_install_
 }
 
 #[test]
-fn an_opencode_entry_that_cannot_be_read_at_all_is_never_taken_for_absent() {
-    // The value is not JSON even without its comments; the member is there,
-    // and the document is not parseable either way.
+fn an_opencode_config_that_cannot_be_read_skips_opencode_only_and_says_which_file() {
+    // The document does not parse at all (a key spelled with an escape, a config that never names
+    // vrelay, JSON5): OpenCode is skipped, in words that name the file.
     for text in [
-        "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": {\"command\": [ @@@ ]}}}",
         "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": ",
-        // The key spelled with an escape: the name is nowhere in the text.
         "{\"mcp\": {\"vitruvian\\u002ddesktop-relay-mcp\": ",
-        // A config that does not parse and never mentions it at all.
         "{\"theme\": \"dark\", \"mcp\": ",
+        "{theme: 'dark'}",
     ] {
         let r = rig("opencode-unreadable-entry", &["opencode"]);
         let config = foreign_opencode_config(&r, text);
         let rep = r.install(Agent::OpenCode);
-        assert_eq!(rep.outcome, Outcome::Failed, "{text}: {rep:?}");
+        assert_eq!(rep.outcome, Outcome::Skipped, "{text}: {rep:?}");
+        assert!(
+            rep.detail.contains(&config.display().to_string())
+                && rep.detail.contains("left OpenCode alone")
+                && rep.detail.contains("Fix that file"),
+            "{rep:?}"
+        );
         assert!(r.calls_to("opencode").is_empty(), "{:?}", r.calls());
+        assert!(!skills_dir(&r).exists());
         let rep = r.uninstall(Agent::OpenCode);
-        assert_ne!(rep.outcome, Outcome::Removed, "{text}: {rep:?}");
+        assert_eq!(rep.outcome, Outcome::Skipped, "{text}: {rep:?}");
+        assert!(
+            rep.detail.contains(&config.display().to_string()),
+            "{rep:?}"
+        );
         assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
     }
+}
+
+#[test]
+fn an_unreadable_opencode_config_does_not_fail_the_other_agents_or_the_command() {
+    let r = rig(
+        "opencode-unreadable-others",
+        &["opencode", "claude", "codex", "gemini"],
+    );
+    let config = foreign_opencode_config(&r, "{theme: 'dark'}");
+    let reports = r.inst().install(&ALL);
+    let by = |a: Agent| reports.iter().find(|x| x.agent == a).unwrap();
+    assert_eq!(by(Agent::OpenCode).outcome, Outcome::Skipped, "{reports:?}");
+    assert!(by(Agent::OpenCode)
+        .detail
+        .contains(&config.display().to_string()));
+    for a in [Agent::ClaudeCode, Agent::Codex, Agent::Gemini] {
+        assert_ne!(by(a).outcome, Outcome::Failed, "{a:?}: {reports:?}");
+    }
+    assert!(
+        !reports.iter().any(|x| x.outcome == Outcome::Failed),
+        "{reports:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{theme: 'dark'}");
+}
+
+#[test]
+fn an_opencode_config_with_a_byte_order_mark_is_read_installed_into_and_uninstalled_from() {
+    let ours = format!(
+        "\u{feff}{{\n  // mine\n  \"theme\": \"dark\",\n  \"mcp\": {{\n    \"vitruvian-desktop-relay-mcp\": {{\"type\": \"local\", \"command\": [\"{}\", \"mcp\"]}}\n  }}\n}}\n",
+        r_cmd()
+    );
+    let r = rig("opencode-bom-own", &["opencode"]);
+    let config = foreign_opencode_config(&r, &ours);
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    let after = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        after.starts_with('\u{feff}')
+            && after.contains("// mine")
+            && !after.contains("vitruvian-desktop-relay-mcp"),
+        "{after}"
+    );
+    // Someone else's entry of the name, in a file with a mark: still left alone.
+    let theirs = format!("\u{feff}{FOREIGN_OPENCODE}");
+    let r = rig("opencode-bom-foreign", &["opencode"]);
+    let config = foreign_opencode_config(&r, &theirs);
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+    assert!(rep.detail.contains("did not write"), "{rep:?}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), theirs);
 }
 
 #[test]
