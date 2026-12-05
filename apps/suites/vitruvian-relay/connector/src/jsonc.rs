@@ -392,9 +392,102 @@ pub fn member_value(doc: &str, path: &[&str]) -> Result<Option<serde_json::Value
         return Ok(None);
     };
     let m = &obj.members[i];
-    // Comments inside the value are not valid JSON: `None` reads as "not
-    // something we wrote".
-    Ok(serde_json::from_str(&doc[m.value_start..m.value_end]).ok())
+    // The value as written may hold comments and trailing commas, which
+    // JSONC allows and JSON does not: they are read past. `None` is for a
+    // value that is still not JSON (and so not something we wrote); the
+    // member is there all the same ([`has_member`]).
+    Ok(serde_json::from_str(&strip_jsonc(&doc[m.value_start..m.value_end])).ok())
+}
+
+/// `text` with its `//` and `/* */` comments and the commas before a `}` or a
+/// `]` taken out (strings are left as they are).
+pub fn strip_jsonc(text: &str) -> String {
+    #[derive(Clone, Copy, PartialEq)]
+    enum In {
+        Code,
+        Str,
+        Line,
+        Block,
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut no_comments = String::with_capacity(text.len());
+    let (mut state, mut i) = (In::Code, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match state {
+            In::Code => match (c, next) {
+                ('"', _) => {
+                    state = In::Str;
+                    no_comments.push(c);
+                }
+                ('/', Some('/')) => {
+                    state = In::Line;
+                    i += 1;
+                }
+                ('/', Some('*')) => {
+                    state = In::Block;
+                    no_comments.push(' ');
+                    i += 1;
+                }
+                _ => no_comments.push(c),
+            },
+            In::Str => {
+                no_comments.push(c);
+                if c == '\\' {
+                    if let Some(n) = next {
+                        no_comments.push(n);
+                        i += 1;
+                    }
+                } else if c == '"' {
+                    state = In::Code;
+                }
+            }
+            In::Line => {
+                if c == '\n' {
+                    state = In::Code;
+                    no_comments.push(c);
+                }
+            }
+            In::Block => {
+                if c == '*' && next == Some('/') {
+                    state = In::Code;
+                    i += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    // Commas that only precede a closing bracket.
+    let chars: Vec<char> = no_comments.chars().collect();
+    let mut out = String::with_capacity(chars.len());
+    let (mut in_string, mut i) = (false, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            out.push(c);
+            if c == '\\' {
+                if let Some(n) = chars.get(i + 1) {
+                    out.push(*n);
+                    i += 1;
+                }
+            } else if c == '"' {
+                in_string = false;
+            }
+        } else if c == '"' {
+            in_string = true;
+            out.push(c);
+        } else if c == ',' {
+            let rest = chars[i + 1..].iter().find(|x| !x.is_whitespace());
+            if !matches!(rest, Some('}') | Some(']')) {
+                out.push(c);
+            }
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Sets the member `key` of the object at `parents` (made, with any objects on

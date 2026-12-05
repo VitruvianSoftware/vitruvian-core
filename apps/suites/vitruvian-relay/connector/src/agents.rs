@@ -628,10 +628,11 @@ impl Installer<'_> {
             }
         }
         let id = format!("{name}@{name}");
-        // The earlier name is only cleaned up when its marketplace is the one
-        // vrelay registered (checked above): a plugin of that name with no such
-        // marketplace is not known to be vrelay's.
-        let mine = name == NAME || ours.is_some();
+        // A plugin is only uninstalled when its marketplace is the one vrelay
+        // registered (checked above), for the current name as for the earlier
+        // one: a plugin of this name with no such marketplace behind it is not
+        // known to be vrelay's.
+        let mine = ours.is_some();
         if mine && self.claude_plugin_installed(&claude, &id)? {
             self.run(&claude, &["plugin", "uninstall", &id, "--scope", "user"])?;
             did = true;
@@ -943,8 +944,8 @@ impl Installer<'_> {
             }
         }
         let id = format!("{name}@{name}");
-        // As for Claude Code: the earlier name only with its own marketplace.
-        let mine = name == NAME || ours.is_some();
+        // As for Claude Code: only with the marketplace vrelay registered.
+        let mine = ours.is_some();
         if mine && self.codex_plugin_installed(&codex, &id)? {
             self.run(&codex, &["plugin", "remove", &id])?;
             did = true;
@@ -1331,13 +1332,24 @@ impl Installer<'_> {
     }
 
     /// The MCP server entry named `name` in OpenCode's global config (under
-    /// `mcp` or `mcp.servers`), and the file it is in. A config that does not
-    /// parse has none to find: OpenCode will say so itself.
+    /// `mcp` or `mcp.servers`), and the file it is in. Comments and trailing
+    /// commas in the file are read past. An entry that is there but whose value
+    /// still cannot be read as JSON, or a config that cannot be parsed at all
+    /// and mentions the name, is returned as `null`: present and not vrelay's,
+    /// never taken for absent.
     fn opencode_server(&self, name: &str) -> Result<Option<(PathBuf, Value)>> {
+        let quoted = format!("\"{name}\"");
         for (file, _, text) in self.opencode_configs()? {
             for at in [&["mcp", "servers", name][..], &["mcp", name][..]] {
-                if let Some(v) = jsonc::member_value(&text, at).ok().flatten() {
-                    return Ok(Some((file, v)));
+                match jsonc::member_value(&text, at) {
+                    Ok(Some(v)) => return Ok(Some((file, v))),
+                    Ok(None) => {
+                        if jsonc::has_member(&text, at) == Ok(true) {
+                            return Ok(Some((file, Value::Null)));
+                        }
+                    }
+                    Err(_) if text.contains(&quoted) => return Ok(Some((file, Value::Null))),
+                    Err(_) => {}
                 }
             }
         }
@@ -1360,6 +1372,11 @@ impl Installer<'_> {
                 match jsonc::member_value(&text, at) {
                     Ok(Some(v)) if opencode_entry_is_ours(&v) => {}
                     Ok(Some(_)) => {
+                        foreign.get_or_insert_with(|| file.clone());
+                        continue;
+                    }
+                    // There but not readable as JSON: present, and not ours.
+                    Ok(None) if jsonc::has_member(&text, at) == Ok(true) => {
                         foreign.get_or_insert_with(|| file.clone());
                         continue;
                     }

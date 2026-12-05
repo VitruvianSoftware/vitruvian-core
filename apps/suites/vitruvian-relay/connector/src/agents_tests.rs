@@ -3141,3 +3141,146 @@ fn a_file_is_never_written_through_a_link_at_its_name() {
         1
     );
 }
+
+#[test]
+fn uninstall_leaves_a_plugin_of_the_current_name_that_has_no_marketplace_of_vrelays_behind_it() {
+    // Installed by someone from a marketplace that is not registered now: not
+    // known to be vrelay's, so uninstall does not remove it.
+    let r = rig("uninstall-foreign-plugin-claude", &["claude"]);
+    put_state(
+        &r,
+        "plugins.json",
+        json!([{"id": format!("{NAME}@{NAME}"), "scope": "user"}]),
+    );
+    let rep = r.uninstall(Agent::ClaudeCode);
+    assert_eq!(rep.outcome, Outcome::Skipped, "{rep:?}");
+    assert!(
+        r.calls().iter().all(|c| !c.contains("uninstall")),
+        "{:?}",
+        r.calls()
+    );
+    assert_eq!(r.json_state("plugins.json").len(), 1);
+
+    let r = rig("uninstall-foreign-plugin-codex", &["codex"]);
+    put_state(
+        &r,
+        "cplugins.json",
+        json!([{"pluginId": format!("{NAME}@{NAME}")}]),
+    );
+    let rep = r.uninstall(Agent::Codex);
+    assert_eq!(rep.outcome, Outcome::Skipped, "{rep:?}");
+    assert!(
+        r.calls().iter().all(|c| !c.contains("plugin remove")),
+        "{:?}",
+        r.calls()
+    );
+    assert_eq!(r.json_state("cplugins.json").len(), 1);
+
+    // With vrelay's own marketplace registered, the plugin goes with it.
+    let r = rig("uninstall-own-plugin", &["claude", "codex"]);
+    assert_eq!(r.install(Agent::ClaudeCode).outcome, Outcome::Installed);
+    assert_eq!(r.install(Agent::Codex).outcome, Outcome::Installed);
+    assert_eq!(r.uninstall(Agent::ClaudeCode).outcome, Outcome::Removed);
+    assert_eq!(r.uninstall(Agent::Codex).outcome, Outcome::Removed);
+    assert!(r.json_state("plugins.json").is_empty());
+    assert!(r.json_state("cplugins.json").is_empty());
+}
+
+// ---- OpenCode's config is JSONC: comments and trailing commas ---------------
+
+const JSONC_FOREIGN: &str = r#"{
+  // My own servers.
+  "mcp": {
+    // The one I wrote myself, under vrelay's name.
+    "vitruvian-desktop-relay-mcp": {
+      "type": "local", // runs my script
+      "command": ["node", "/home/me/my-server.js",], /* not vrelay */
+    },
+  },
+}
+"#;
+
+#[test]
+fn a_foreign_opencode_entry_with_comments_and_a_trailing_comma_survives_install_and_uninstall() {
+    let servers_form = JSONC_FOREIGN
+        .replace("\"mcp\": {", "\"mcp\": {\n    \"servers\": {")
+        .replace("    },\n  },\n}", "    },\n    },\n  },\n}");
+    for (label, text) in [
+        ("mcp", JSONC_FOREIGN.to_string()),
+        ("mcp.servers", servers_form),
+    ] {
+        let r = rig(&format!("opencode-jsonc-{label}"), &["opencode"]);
+        let config = foreign_opencode_config(&r, &text);
+        let rep = r.install(Agent::OpenCode);
+        assert_eq!(rep.outcome, Outcome::Failed, "{label}: {rep:?}");
+        assert!(rep.detail.contains("did not write"), "{label}: {rep:?}");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text, "{label}");
+        assert!(r.calls_to("opencode").is_empty(), "{:?}", r.calls());
+        let rep = r.uninstall(Agent::OpenCode);
+        assert_eq!(rep.outcome, Outcome::Skipped, "{label}: {rep:?}");
+        assert!(
+            rep.detail.contains("was not written by vrelay"),
+            "{label}: {rep:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text, "{label}");
+    }
+}
+
+#[test]
+fn an_opencode_entry_that_cannot_be_read_at_all_is_never_taken_for_absent() {
+    // The value is not JSON even without its comments; the member is there,
+    // and the document is not parseable either way.
+    for text in [
+        "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": {\"command\": [ @@@ ]}}}",
+        "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": ",
+    ] {
+        let r = rig("opencode-unreadable-entry", &["opencode"]);
+        let config = foreign_opencode_config(&r, text);
+        let rep = r.install(Agent::OpenCode);
+        assert_eq!(rep.outcome, Outcome::Failed, "{text}: {rep:?}");
+        assert!(r.calls_to("opencode").is_empty(), "{:?}", r.calls());
+        let rep = r.uninstall(Agent::OpenCode);
+        assert_ne!(rep.outcome, Outcome::Removed, "{text}: {rep:?}");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    }
+}
+
+#[test]
+fn an_entry_whose_value_is_not_json_but_whose_document_reads_is_present_and_not_vrelays() {
+    // The document reads and the member is found; the value itself is not JSON
+    // (JSON5 numbers: `NaN`, `+1`), so it cannot be
+    // shown to be vrelay's: left alone, and said so, on uninstall as on install.
+    let text = "{\n  \"mcp\": {\n    \"vitruvian-desktop-relay-mcp\": {\"command\": [\"node\", NaN, +1]}\n  }\n}\n";
+    let r = rig("opencode-unreadable-value", &["opencode"]);
+    let config = foreign_opencode_config(&r, text);
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+    assert!(rep.detail.contains("did not write"), "{rep:?}");
+    assert!(r.calls_to("opencode").is_empty(), "{:?}", r.calls());
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Skipped, "{rep:?}");
+    assert!(rep.detail.contains("was not written by vrelay"), "{rep:?}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+}
+
+#[test]
+fn vrelays_own_entry_is_still_recognised_when_the_person_added_comments_to_it() {
+    let ours = format!(
+        "{{\n  \"mcp\": {{\n    // vrelay\n    \"vitruvian-desktop-relay-mcp\": {{\n      \"type\": \"local\",\n      \"command\": [\"{}\", \"mcp\",], // mine now\n    }},\n  }},\n}}\n",
+        r_cmd()
+    );
+    let r = rig("opencode-own-commented", &["opencode"]);
+    let config = foreign_opencode_config(&r, &ours);
+    // It is vrelay's shape: install goes ahead, uninstall removes it.
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    assert!(!std::fs::read_to_string(&config)
+        .unwrap()
+        .contains("vitruvian-desktop-relay-mcp"));
+}
+
+fn r_cmd() -> String {
+    "/Users/x/.local/share/vrelay/vrelay".to_string()
+}

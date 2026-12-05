@@ -20,7 +20,7 @@
 
 //! `jsonc::remove_member`: the member goes, and every other byte stays.
 
-use crate::jsonc::remove_member;
+use crate::jsonc::{remove_member, strip_jsonc};
 
 struct Case {
     name: &'static str,
@@ -343,4 +343,42 @@ fn put_member_refuses_what_it_cannot_edit_and_changes_nothing() {
         );
     }
     assert!(has_member("{\"a\": ", &["a"]).is_err());
+}
+
+#[test]
+fn a_member_value_with_comments_and_trailing_commas_is_read() {
+    let doc = r#"{
+  // mine
+  "mcp": {
+    "srv": {
+      "type": "local", // note, with a "quoted // thing" in it
+      "command": ["node", "/me/a//b.js",], /* trailing */
+    },
+  },
+}"#;
+    let v = member_value(doc, &["mcp", "srv"]).unwrap().unwrap();
+    assert_eq!(v["type"], "local");
+    assert_eq!(v["command"], serde_json::json!(["node", "/me/a//b.js"]));
+    assert!(has_member(doc, &["mcp", "srv"]).unwrap());
+}
+
+#[test]
+fn strip_jsonc_leaves_strings_alone_and_takes_out_only_what_is_not_json() {
+    assert_eq!(
+        strip_jsonc(r#"{"a": "x // y /* z */", }"#),
+        r#"{"a": "x // y /* z */" }"#
+    );
+    assert_eq!(strip_jsonc("[1, 2, /* c */ ]").replace(' ', ""), "[1,2]");
+    assert_eq!(strip_jsonc("[1,\n // gone\n 2]"), "[1,\n \n 2]");
+    // An escaped quote does not end the string, and a comma inside one stays.
+    assert_eq!(strip_jsonc(r#"["a\",]", ]"#), r#"["a\",]" ]"#);
+    // Plain JSON comes back unchanged.
+    let plain = r#"{"a": [1, 2, {"b": null}], "c": "d"}"#;
+    assert_eq!(strip_jsonc(plain), plain);
+}
+
+#[test]
+fn a_value_that_is_still_not_json_is_none_but_the_member_is_there() {
+    let doc = r#"{"mcp": {"srv": {"command": [ @@@ ]}}}"#;
+    assert_eq!(member_value(doc, &["mcp", "srv"]).unwrap(), None);
 }
