@@ -1,0 +1,554 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! queue-requeue — put a pull request back in the merge queue when the queue
+//! dropped it only because GitHub never started one of its jobs.
+//!
+//! GitHub sometimes gives up handing a job a hosted machine. The job ends
+//! `cancelled`, with no runner and no steps, and GitHub annotates it "The job
+//! was not acquired by Runner of type hosted even after multiple attempts".
+//! The summary gate then fails, the queue drops the PR, and someone has to
+//! queue it again by hand. On 2026-12-03 and 2026-12-04 the queue dropped
+//! PRs this way four times (#5751, #5827, #5811 twice), a Mac job each time,
+//! with every job that ran green; #5827 then sat out for two and a half hours.
+//!
+//! Run from `.github/workflows/queue-requeue.yaml` after a merge-queue run
+//! fails. It waits for every merge-queue run on the same trial commit to
+//! finish, then re-queues the PR only when:
+//!
+//! - at least one job carries GitHub's "not acquired" annotation, and
+//! - no job failed for any other reason. The only failures allowed are the
+//!   summary gates (`GATES`), which fail whenever a job they wait on did not
+//!   pass, so their failure says nothing on its own. Cancelled jobs are
+//!   ignored: the queue cancels the rest of a group when it drops it.
+//!
+//! and the PR is still open, on the same head commit, not a draft, not held
+//! and not already queued, and has been re-queued fewer than MAX_REQUEUES
+//! times for that head commit (counted from this tool's own PR comments).
+//! Auto-merge being armed is no reason to stop: a drop leaves it armed (the
+//! PR timelines show no auto_merge_disabled), and `gh pr merge --auto` on an
+//! armed PR puts it back in the queue, as `pr-enqueue` did for #5811.
+//!
+//! Re-queuing skips nothing: the queue builds and tests the PR again from
+//! scratch. A wrong re-queue costs one more queue run, which the cap bounds.
+//! The tool never fails its job: anything unexpected is a `::warning`.
+
+use std::process::Command;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+/// Jobs whose only purpose is to fail when a job they wait on did not pass.
+/// Their failure is ignored; the jobs they summarize are judged one by one.
+/// Matched by job name: `gate/all-required-passed` (presubmit.yaml) and
+/// `build-macos` (ci.yaml, which only reflects `macos-build`). A real job given
+/// one of these names would be exempt too, so keep the names unique.
+pub const GATES: &[&str] = &["gate/all-required-passed", "build-macos"];
+
+/// Labels that hold a PR out of the queue, as `pr-enqueue` and
+/// agent-pr-automerge.yaml honour them. Keep in step with HOLD_LABEL in
+/// tools/ci/src/release_hold/lib.rs and the label in
+/// tools/ci/src/release_beta_gate/lib.rs.
+pub const HOLD_LABELS: &[&str] = &["do-not-automerge", "dev-deploy-red", "beta-not-built"];
+
+/// GitHub's annotation on a job it could not give a runner.
+pub const NOT_ACQUIRED: &str = "was not acquired by Runner";
+
+/// Hidden marker in this tool's PR comments, followed by the head commit.
+pub const MARKER: &str = "<!-- queue-requeue:";
+
+/// `gh-readonly-queue/<base>/pr-<number>-<head sha>` -> (number, head sha).
+pub fn parse_queue_branch(branch: &str) -> Option<(u64, String)> {
+    let rest = branch.strip_prefix("gh-readonly-queue/")?;
+    let tail = &rest[rest.rfind('/')? + 1..];
+    let tail = tail.strip_prefix("pr-")?;
+    let (num, sha) = tail.split_once('-')?;
+    let n: u64 = num.parse().ok()?;
+    if sha.len() != 40 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((n, sha.to_ascii_lowercase()))
+}
+
+/// One job of a merge-queue run, as `gh api .../jobs` lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub id: String,
+    pub name: String,
+    pub conclusion: String,
+    pub runner: String,
+}
+
+/// How one job counts toward the verdict.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// Passed, skipped, neutral, or a gate / cancelled job that is ignored.
+    Fine,
+    /// Cancelled with no runner: look at its annotations to know whether
+    /// GitHub failed to start it.
+    MaybeUnacquired,
+    /// Failed for a reason a retry should not paper over.
+    Failed,
+}
+
+pub fn classify(job: &Job) -> Kind {
+    match job.conclusion.as_str() {
+        "success" | "skipped" | "neutral" => Kind::Fine,
+        "cancelled" if job.runner.is_empty() => Kind::MaybeUnacquired,
+        "cancelled" => Kind::Fine,
+        "failure" if GATES.contains(&job.name.as_str()) => Kind::Fine,
+        _ => Kind::Failed,
+    }
+}
+
+/// `id \t conclusion \t runner \t name` rows -> jobs. Malformed rows are
+/// returned as errors so the caller can refuse to judge.
+pub fn parse_jobs(text: &str) -> Result<Vec<Job>, String> {
+    let mut jobs = Vec::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let f: Vec<&str> = line.splitn(4, '\t').collect();
+        if f.len() != 4 || f[0].is_empty() {
+            return Err(format!("unreadable job row: {line}"));
+        }
+        jobs.push(Job {
+            id: f[0].to_string(),
+            conclusion: f[1].to_string(),
+            runner: f[2].to_string(),
+            name: f[3].to_string(),
+        });
+    }
+    Ok(jobs)
+}
+
+/// The PR as GraphQL reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pr {
+    pub state: String,
+    pub head: String,
+    pub draft: bool,
+    pub queued: bool,
+    pub labels: Vec<String>,
+}
+
+/// `state \t head \t draft \t queued \t label,label` -> Pr.
+pub fn parse_pr(row: &str) -> Option<Pr> {
+    let f: Vec<&str> = row.trim_end_matches('\n').splitn(5, '\t').collect();
+    if f.len() != 5 || f[0].is_empty() || f[1].is_empty() {
+        return None;
+    }
+    let flag = |s: &str| match s {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    };
+    Some(Pr {
+        state: f[0].to_string(),
+        head: f[1].to_ascii_lowercase(),
+        draft: flag(f[2])?,
+        queued: flag(f[3])?,
+        labels: f[4]
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect(),
+    })
+}
+
+/// Why a PR must be left alone, or None when it may be re-queued.
+pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
+    if pr.state != "OPEN" {
+        return Some(format!("is {}", pr.state.to_ascii_lowercase()));
+    }
+    if pr.head != head {
+        return Some(format!(
+            "has new commits (head {} is not the queued {})",
+            short(&pr.head),
+            short(head)
+        ));
+    }
+    if pr.draft {
+        return Some("is a draft".into());
+    }
+    if let Some(l) = pr.labels.iter().find(|l| HOLD_LABELS.contains(&l.as_str())) {
+        return Some(format!("is held ({l})"));
+    }
+    if pr.queued {
+        return Some("is already in the merge queue".into());
+    }
+    if done >= max {
+        return Some(format!(
+            "was already re-queued {done} time(s) for {}; the limit is {max}",
+            short(head)
+        ));
+    }
+    None
+}
+
+/// How many of `bodies` (one JSON-encoded comment body per line, as jq's
+/// `@json` prints them) carry the marker for `head`. A marker for another head
+/// does not count: a push starts the count again.
+pub fn count_marked(bodies: &str, head: &str) -> usize {
+    let mark = format!("{MARKER}{head} -->");
+    bodies.lines().filter(|l| l.contains(&mark)).count()
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(8)]
+}
+
+fn notice(msg: &str) {
+    println!("{msg}");
+}
+
+fn warn(msg: &str) -> i32 {
+    println!("::warning title=PR not put back in the merge queue::{msg}");
+    0
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn env_num(name: &str, default: u64) -> u64 {
+    env(name).and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// Run `gh` and return stdout, or stdout+stderr as the error.
+fn gh(args: &[&str]) -> Result<String, String> {
+    match Command::new("gh").args(args).output() {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+        Ok(o) => Err(format!(
+            "gh {}: {}{}",
+            args.first().copied().unwrap_or(""),
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+        .trim_end()
+        .to_string()),
+        Err(e) => Err(format!("cannot run gh: {e}")),
+    }
+}
+
+pub fn run() -> i32 {
+    let (repo, branch, sha) = match (env("REPO"), env("HEAD_BRANCH"), env("HEAD_SHA")) {
+        (Some(r), Some(b), Some(s)) => (r, b, s),
+        _ => {
+            eprintln!("REPO, HEAD_BRANCH and HEAD_SHA must be set");
+            return 1;
+        }
+    };
+    let max = env_num("MAX_REQUEUES", 2) as usize;
+    let wait = Duration::from_secs(env_num("WAIT_SECONDS", 900));
+    let poll = Duration::from_secs(env_num("POLL_SECONDS", 30));
+
+    let Some((pr_num, pr_head)) = parse_queue_branch(&branch) else {
+        notice(&format!(
+            "{branch} is not a merge-queue branch; nothing to do."
+        ));
+        return 0;
+    };
+    let pr = pr_num.to_string();
+
+    // 1. Wait until every merge-queue run on the trial commit has finished,
+    //    so a real failure in a sibling workflow is seen before judging.
+    let runs_path =
+        format!("repos/{repo}/actions/runs?head_sha={sha}&event=merge_group&per_page=100");
+    let deadline = Instant::now() + wait;
+    let runs = loop {
+        let text = match gh(&[
+            "api",
+            &runs_path,
+            "--jq",
+            r#".workflow_runs[] | "\(.id)\t\(.status)\t\(.conclusion // "")\t\(.name)""#,
+        ]) {
+            Ok(t) => t,
+            Err(e) => return warn(&format!("#{pr}: could not list the queue runs: {e}")),
+        };
+        let rows: Vec<Vec<String>> = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.splitn(4, '\t').map(str::to_string).collect())
+            .collect();
+        if rows.iter().any(|r| r.len() != 4) {
+            return warn(&format!("#{pr}: unreadable queue run list: {text}"));
+        }
+        if rows.iter().all(|r| r[1] == "completed") {
+            break rows;
+        }
+        if Instant::now() >= deadline {
+            return warn(&format!(
+                "#{pr}: queue runs on {} still running after {}s",
+                short(&sha),
+                wait.as_secs()
+            ));
+        }
+        sleep(poll);
+    };
+
+    // 2. Judge every job of every run that did not pass.
+    let mut unacquired: Vec<String> = Vec::new();
+    for run in runs
+        .iter()
+        .filter(|r| !matches!(r[2].as_str(), "success" | "skipped" | "neutral"))
+    {
+        let text = match gh(&[
+            "api",
+            "--paginate",
+            &format!(
+                "repos/{repo}/actions/runs/{}/jobs?filter=latest&per_page=100",
+                run[0]
+            ),
+            "--jq",
+            r#".jobs[] | "\(.id)\t\(.conclusion // "")\t\(.runner_name // "")\t\(.name)""#,
+        ]) {
+            Ok(t) => t,
+            Err(e) => {
+                return warn(&format!(
+                    "#{pr}: could not list jobs of run {}: {e}",
+                    run[0]
+                ))
+            }
+        };
+        let jobs = match parse_jobs(&text) {
+            Ok(j) => j,
+            Err(e) => return warn(&format!("#{pr}: {e}")),
+        };
+        for job in &jobs {
+            match classify(job) {
+                Kind::Fine => {}
+                Kind::Failed => {
+                    notice(&format!(
+                        "#{pr}: {} / {} ended {}: a real failure, so the PR stays out of the queue.",
+                        run[3], job.name, job.conclusion
+                    ));
+                    return 0;
+                }
+                Kind::MaybeUnacquired => {
+                    let ann = match gh(&[
+                        "api",
+                        &format!("repos/{repo}/check-runs/{}/annotations", job.id),
+                        "--jq",
+                        ".[].message",
+                    ]) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            return warn(&format!(
+                                "#{pr}: could not read annotations of {}: {e}",
+                                job.name
+                            ))
+                        }
+                    };
+                    if ann.contains(NOT_ACQUIRED) {
+                        unacquired.push(format!("{} / {}", run[3], job.name));
+                    }
+                }
+            }
+        }
+    }
+    if unacquired.is_empty() {
+        notice(&format!(
+            "#{pr}: no job was left unstarted by GitHub; not a runner drop, nothing to do."
+        ));
+        return 0;
+    }
+
+    // 3. Is the PR still the one that was queued, and free to re-queue?
+    let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
+    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
+    let row = match gh(&[
+        "api",
+        "graphql",
+        "-f",
+        &format!("owner={owner}"),
+        "-f",
+        &format!("name={name}"),
+        "-F",
+        &format!("number={pr}"),
+        "-f",
+        &format!("query={query}"),
+        "--jq",
+        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
+    ]) {
+        Ok(t) => t,
+        Err(e) => return warn(&format!("#{pr}: could not read the PR: {e}")),
+    };
+    let Some(state) = parse_pr(&row) else {
+        return warn(&format!("#{pr}: unreadable PR row: {row}"));
+    };
+    // One JSON-encoded body per line, so a multi-line body stays one line and
+    // the counting is ours (count_marked), not a jq filter.
+    let done = match gh(&[
+        "api",
+        "--paginate",
+        &format!("repos/{repo}/issues/{pr}/comments?per_page=100"),
+        "--jq",
+        ".[].body | @json",
+    ]) {
+        Ok(t) => count_marked(&t, &pr_head),
+        Err(e) => return warn(&format!("#{pr}: could not count earlier re-queues: {e}")),
+    };
+    if let Some(why) = refuse(&state, &pr_head, done, max) {
+        notice(&format!("#{pr} {why}; leaving it as it is."));
+        return 0;
+    }
+
+    // 4. Comment first, then re-queue. The comment is the counter, so a
+    //    re-queue that could not be counted must not happen: it would repeat
+    //    on every drop. A comment whose re-queue then fails uses up an attempt.
+    let attempt = done + 1;
+    let mark = format!("{MARKER}{pr_head} -->");
+    let body = format!(
+        "Trying to put this back in the merge queue automatically (re-queue {attempt} of {max} for {}). \
+         If it is not in the queue in a few minutes, the attempt failed: queue it again by hand.\n\n\
+         The queue dropped this PR because GitHub never started {}: the job got no machine \
+         (\"{NOT_ACQUIRED} of type hosted\"). No test failed. The queue tests the PR again from scratch.\n\n{mark}",
+        short(&pr_head),
+        unacquired.join(", ")
+    );
+    if let Err(e) = gh(&["pr", "comment", &pr, "-R", &repo, "--body", &body]) {
+        return warn(&format!(
+            "#{pr}: could not post the comment that counts re-queues, so it was not re-queued: {e}"
+        ));
+    }
+    if let Err(e) = gh(&["pr", "merge", &pr, "-R", &repo, "--squash", "--auto"]) {
+        return warn(&format!("#{pr}: could not put it back in the queue: {e}"));
+    }
+    notice(&format!(
+        "#{pr} put back in the merge queue (re-queue {attempt} of {max}); GitHub never started: {}",
+        unacquired.join(", ")
+    ));
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(conclusion: &str, runner: &str, name: &str) -> Job {
+        Job {
+            id: "1".into(),
+            name: name.into(),
+            conclusion: conclusion.into(),
+            runner: runner.into(),
+        }
+    }
+
+    #[test]
+    fn queue_branch() {
+        let sha = "45da753de3d8e3f2917156ce9fe76ab2c1b20f95";
+        assert_eq!(
+            parse_queue_branch(&format!("gh-readonly-queue/main/pr-5811-{sha}")),
+            Some((5811, sha.to_string()))
+        );
+        assert_eq!(parse_queue_branch("main"), None);
+        assert_eq!(parse_queue_branch("gh-readonly-queue/main/pr-x-abc"), None);
+        assert_eq!(parse_queue_branch("gh-readonly-queue/main/pr-12-abc"), None);
+        assert_eq!(
+            parse_queue_branch(&format!("feature/gh-readonly-queue/main/pr-1-{sha}")),
+            None
+        );
+    }
+
+    #[test]
+    fn kinds() {
+        assert_eq!(classify(&job("success", "r", "a")), Kind::Fine);
+        assert_eq!(classify(&job("skipped", "", "a")), Kind::Fine);
+        assert_eq!(classify(&job("cancelled", "", "a")), Kind::MaybeUnacquired);
+        assert_eq!(classify(&job("cancelled", "r1", "a")), Kind::Fine);
+        assert_eq!(
+            classify(&job("failure", "r", "gate/all-required-passed")),
+            Kind::Fine
+        );
+        assert_eq!(classify(&job("failure", "r", "build-macos")), Kind::Fine);
+        assert_eq!(
+            classify(&job("failure", "r", "vitruvian-sdk")),
+            Kind::Failed
+        );
+        assert_eq!(classify(&job("timed_out", "r", "a")), Kind::Failed);
+        assert_eq!(classify(&job("startup_failure", "", "a")), Kind::Failed);
+        // A gate that timed out is not a summary of others: it is a failure.
+        assert_eq!(
+            classify(&job("timed_out", "r", "build-macos")),
+            Kind::Failed
+        );
+    }
+
+    #[test]
+    fn jobs_rows() {
+        let j = parse_jobs("1\tcancelled\t\tmac / x\n2\tsuccess\tGitHub Actions 9\tb\n").unwrap();
+        assert_eq!(j.len(), 2);
+        assert_eq!(j[0].runner, "");
+        assert_eq!(j[0].name, "mac / x");
+        assert!(parse_jobs("1\tcancelled\n").is_err());
+    }
+
+    fn pr() -> Pr {
+        parse_pr("OPEN\tABC\tfalse\tfalse\tci,area/x\n").unwrap()
+    }
+
+    #[test]
+    fn pr_rows() {
+        let p = pr();
+        assert_eq!(p.head, "abc");
+        assert_eq!(p.labels, vec!["ci", "area/x"]);
+        assert!(parse_pr("OPEN\tabc\tmaybe\tfalse\t").is_none());
+        assert!(parse_pr("OPEN\tabc\tfalse").is_none());
+        assert_eq!(
+            parse_pr("OPEN\tabc\tfalse\tfalse\t").unwrap().labels.len(),
+            0
+        );
+    }
+
+    #[test]
+    fn counts_only_this_heads_markers() {
+        // What `.[].body | @json` prints: one JSON string per comment.
+        let bodies = concat!(
+            "\"Putting this back...\\n\\n<!-- queue-requeue:abc -->\"\n",
+            "\"<!-- queue-requeue:def -->\"\n",
+            "\"LGTM\"\n",
+            "\"<!-- queue-requeue:abcd -->\"\n",
+            "\"quoting <!-- queue-requeue:abc --> again\"\n",
+        );
+        assert_eq!(count_marked(bodies, "abc"), 2);
+        assert_eq!(count_marked(bodies, "def"), 1);
+        assert_eq!(count_marked("", "abc"), 0);
+    }
+
+    #[test]
+    fn refusals() {
+        assert_eq!(refuse(&pr(), "abc", 0, 2), None);
+        assert_eq!(refuse(&pr(), "abc", 1, 2), None);
+        assert!(refuse(&pr(), "abc", 2, 2).unwrap().contains("limit is 2"));
+        assert!(refuse(&pr(), "def", 0, 2).unwrap().contains("new commits"));
+        let mut p = pr();
+        p.state = "MERGED".into();
+        assert_eq!(refuse(&p, "abc", 0, 2).unwrap(), "is merged");
+        for l in HOLD_LABELS {
+            let mut p = pr();
+            p.labels.push(l.to_string());
+            assert!(refuse(&p, "abc", 0, 2).unwrap().contains(l));
+        }
+        let mut p = pr();
+        p.queued = true;
+        assert!(refuse(&p, "abc", 0, 2).is_some());
+        let mut p = pr();
+        p.draft = true;
+        assert!(refuse(&p, "abc", 0, 2).is_some());
+    }
+}

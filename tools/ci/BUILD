@@ -74,6 +74,7 @@ _BUILD_CI_TOOLS = [
     "prune_pr_caches",
     "pulumi_summary",
     "queue_fast_pass",
+    "queue_requeue",
     "queue_runner_watch",
     "release_beta_gate",
     "release_hold",
@@ -1985,6 +1986,51 @@ rust_test(
     data = [":vitruvian_tabs_deploy_preflight"],
     edition = "2021",
     env = {"BIN": "$(rootpath :vitruvian_tabs_deploy_preflight)"},
+    rustc_flags = ["-Copt-level=3"],
+    deps = [":ci_testkit"],
+)
+
+# queue-requeue: put a PR back in the merge queue when the queue dropped it only
+# because GitHub never started one of its jobs. Standard library only: its
+# workflow builds it with the runner's rustc (.github/actions/build-ci-tool).
+rust_library(
+    name = "queue_requeue_lib",
+    srcs = ["src/queue_requeue/lib.rs"],
+    crate_name = "queue_requeue",
+    crate_root = "src/queue_requeue/lib.rs",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+)
+
+rust_test(
+    name = "queue_requeue_lib_test",
+    size = "small",
+    crate = ":queue_requeue_lib",
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+)
+
+rust_binary(
+    name = "queue_requeue",
+    srcs = ["src/queue_requeue/main.rs"],
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    visibility = ["//visibility:public"],
+    deps = [":queue_requeue_lib"],
+)
+
+# Black-box: runs the REAL binary with a fake gh on PATH (hermetic), and checks
+# queue-requeue.yaml watches every workflow the merge queue runs.
+rust_test(
+    name = "queue_requeue_test",
+    size = "small",
+    srcs = ["src/queue_requeue/tests.rs"],
+    data = [
+        ":queue_requeue",
+        "//:workflow_files",
+    ],
+    edition = "2021",
+    env = {"BIN": "$(rootpath :queue_requeue)"},
     rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )

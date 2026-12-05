@@ -1,0 +1,98 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Queue requeue
+
+# Puts a PR back in the merge queue when the queue dropped it only because
+# GitHub never started one of its jobs: the job ends `cancelled` with no runner
+# and GitHub's note "The job was not acquired by Runner of type hosted even
+# after multiple attempts", the summary gate fails for it, and the queue drops
+# the PR. On 2026-12-03 and 2026-12-04 that happened four times (#5751, #5827,
+# #5811 twice), a Mac job each time, with every job that ran green; each PR was
+# re-queued by hand, #5827 only after two and a half hours.
+#
+# //tools/ci:queue_requeue waits for every merge-queue run on the same trial
+# commit to finish, then re-queues only when a job carries that note and no
+# job failed for another reason, the PR is open, unchanged, not a draft, not
+# held and not queued, and it was re-queued fewer than 2 times for that head
+# commit. It comments on the PR before each re-queue (the comment is the
+# counter, so an uncounted re-queue never happens). An armed auto-merge does
+# not stop it: a drop leaves auto-merge armed.
+#
+# Re-queuing skips no check: the queue builds and tests the PR again. Arming
+# auto-merge never uses a ruleset bypass, and protected-path PRs still wait for
+# James's approval. `workflow_run` runs this file from `main` and checks out
+# `main` only, never the queued code.
+#
+# `workflows:` must list every workflow with a merge_group trigger;
+# //tools/ci:queue_requeue_test fails when one is missing.
+on:
+  workflow_run:
+    workflows: ["CI", "Presubmit", "Conformance Check", "Tidy Check", "Supply Chain", "Release Scope", "chart-render", "queue-runner-watch"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+# One judge per queued PR head at a time: CI and Presubmit failing for the same
+# entry both trigger this, and the second sees the PR already queued.
+concurrency:
+  group: queue-requeue-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  requeue:
+    if: >-
+      github.event.workflow_run.event == 'merge_group' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/main/pr-')
+    runs-on: ubuntu-26.04
+    # The tool waits up to 15 minutes for sibling runs to finish.
+    timeout-minutes: 25
+    steps:
+      # Checks out `main` (default on workflow_run), never the queued code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Arming auto-merge and commenting need more than the read-only token.
+      - name: Mint App token
+        id: app-token
+        uses: ./.github/actions/mint-sync-app-token
+        with:
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          owner: VitruvianSoftware
+          repositories: vitruvian-core
+
+      # Built with the runner's rustc: this job sets up no Bazel.
+      - name: Build the tool
+        id: tool
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: queue_requeue
+
+      - name: Re-queue if GitHub never started a job
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          TOOL: ${{ steps.tool.outputs.path }}
+        run: '"$TOOL"'
