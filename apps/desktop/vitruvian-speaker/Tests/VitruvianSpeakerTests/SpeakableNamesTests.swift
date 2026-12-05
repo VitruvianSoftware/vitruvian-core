@@ -1,0 +1,234 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import Testing
+@testable import VitruvianSpeakerCore
+
+// Agents' replies are full of package names, versions, paths and model tags.
+// Read as written, the AI voice mangles them ("vitruvian-slack-mcp@1.27.0"
+// came out as "Vitruvian Slack MixP at one twenty seven. zero"), so the
+// cleaned text says them the way a person would.
+
+@Suite struct SpeakableNamesTests {
+    private func said(_ text: String) -> String { SpeakableNames.rewrite(text) }
+
+    @Test func aPinnedVersionIsSaidAsAVersion() {
+        #expect(said("vitruvian-slack-mcp@1.27.0 is live") == "vitruvian slack MCP version 1.27.0 is live")
+        #expect(said("pinned to ruff@v0.16.2.") == "pinned to ruff version 0.16.2.")
+        #expect(said("Speaker v1.48.5 shipped") == "Speaker version 1.48.5 shipped")
+        #expect(said("Released version v1.48.5 today.") == "Released version 1.48.5 today.")
+        #expect(said("Released version (v1.48.5) today.") == "Released version (1.48.5) today.")
+    }
+
+    @Test func aScopedPackageIsSaidByItsName() {
+        #expect(said("npm (@vitruviansoftware/opencode-vitruvian-orchestrator)")
+                == "npm (opencode vitruvian orchestrator)")
+    }
+
+    @Test func aPathIsSaidByItsLastPart() {
+        #expect(said("your marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).")
+                == "your marketplace (marketplace.json).")
+        #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
+        #expect(said("Edit src/my-lib/tests/a.test.ts") == "Edit a.test.ts")
+        #expect(said("Edit apps/desktop/vitruvian-speaker/app.entitlements and apps/desktop/vitruvian-speaker/.gitignore.")
+                == "Edit app.entitlements and .gitignore.")
+    }
+
+    @Test func aModelTagIsSaidInWords() {
+        #expect(said("models: gemma4:e4b-it-q4_K_M and gemma4:26b")
+                == "models: gemma4 e4b it q4 K M and gemma4 26b")
+        #expect(said("image postgres:16 and nginx:latest") == "image postgres 16 and nginx:latest")
+        #expect(said("Ports:8080 and ports:8080.") == "Ports 8080 and ports 8080.")
+        #expect(said("Listening on api:8080 and mcp:3000.") == "Listening on API 8080 and MCP 3000.")
+        #expect(said("Models: gemma4:26b: fast, postgres:16: ready.") == "Models: gemma4 26b: fast, postgres 16: ready.")
+        #expect(said("Model llama-3-8b:q4_0 and gemma4:v1.2.") == "Model llama 3 8b q4 0 and gemma4 version 1.2.")
+        #expect(said("the web_search tool") == "the web search tool")
+        #expect(said("the web_search tool and q4_K_M.") == "the web search tool and q4 K M.")
+    }
+
+    @Test func anAmpersandIsSaidAsAnd() {
+        #expect(said("Already live & set up") == "Already live and set up")
+    }
+
+    @Test func aScopedPackageWithAVersionIsSaidByItsName() {
+        #expect(said("pin @types/node@22.1.0 now") == "pin node version 22.1.0 now")
+        #expect(said("@scope/pkg@1.2 and @types/node@22.1.") == "pkg version 1.2 and node version 22.1.")
+    }
+
+    @Test func rewritingTwiceChangesNothingMore() {
+        // The Stop hook cleans text twice; a second pass must not change it.
+        for text in [
+            "models: gemma4:e4b-it-q4_K_M and gemma4:api-v2",
+            "vitruvian-slack-mcp@1.27.0 and @vitruviansoftware/opencode-vitruvian-orchestrator",
+            "the mcp-server, web_search and q4_K_M",
+            "edit apps/desktop/vitruvian-speaker/README.md",
+            // Found in the seventh review.
+            "Listening on api:8080 and mcp:3000.",
+            "Model llama-3-8b:q4_0 and gemma4:v1.2.",
+        ] {
+            #expect(said(said(text)) == said(text), "second pass changed: \(text)")
+        }
+    }
+
+    @Test func cleaningTwiceChangesNothingMore() {
+        // Found in the eighth review: names split across lines, and a slash a
+        // stripped link leaves behind, changed on the second clean.
+        for text in [
+            "Already live &\nset up.",
+            "GHCR /\nGitHub Releases.",
+            "See https://example.com / GitHub now.",
+            "Updated __init_subclass__, my_helper, and __class_getitem__.",
+            "Released version\nv1.48.5 today.",
+            "vitruvian-slack-mcp@\n1.27.0 and gemma4:api-v2",
+        ] {
+            let once = GoogleHomeClient.cleanForSpeech(text, length: .full)
+            #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once, "second clean changed: \(text)")
+        }
+        #expect(GoogleHomeClient.cleanForSpeech("Released version\nv1.48.5 today.", length: .full) == "Released version 1.48.5 today.")
+        #expect(GoogleHomeClient.cleanForSpeech("Already live &\nset up.", length: .full) == "Already live and set up.")
+    }
+
+    @Test func aSpacedSlashIsAPauseNotDivide() {
+        #expect(said("GHCR / GitHub Releases") == "GHCR, GitHub Releases")
+    }
+
+    @Test func lowercaseAcronymsAreSpelled() {
+        #expect(said("the mcp server and cli") == "the MCP server and CLI")
+        #expect(said("mcpserver stays") == "mcpserver stays")
+        #expect(said("the mcp-server and agents-sdk") == "the MCP-server and agents-SDK")
+        #expect(said("Use built-in-mcp and add-to-cli.") == "Use built-in-MCP and add-to-CLI.")
+    }
+
+    @Test func ordinaryWritingIsLeftAlone() {
+        for text in [
+            "Approve PR #5896 on GitHub.",
+            "and/or TCP/IP read/write",
+            "on 12/04/2026 at 10:45 PM",
+            "pages 10-20 of 2026-12-04",
+            "mail james@example.com today",
+            "Live now: Official MCP Registry",
+            "Speaker 1.48.5 is out.",
+            // Found in review: writing that looks a little like code.
+            "This costs $1.50/month.",
+            "Node.js/TypeScript is our stack.",
+            "Front-end/back-end developers ship it.",
+            "Score is 10 / 2 = 5.",
+            "Vote yes/no.",
+            "Team handle @platform/infra pinged.",
+            "uses @types/node",
+            "Email dev@42.works about it today.",
+            "Runs Mon-Fri, 9-5.",
+            "We run well-known co-founder re-run checks.",
+            "released on 2026-12-04 after COVID-19",
+            "alongside VitruvianSoftware/vitruvian-code",
+            "through mlx-audio",
+            // Found in the second review.
+            "Q1-Q2 plan",
+            "Reminder:meeting at noon.",
+            "Note:see the log.",
+            "mail admin@3d-print.com or admin@my-cool-site.com",
+            // Found in the third review.
+            "ops@v2-prod.io and admin@123-print.com",
+            "Q1-Q2-Q3 and Mon-Fri-Sat.",
+            "Front-end/back-end/full-stack developers",
+            "Save 20%/year on Pro.",
+            "Protocol tls-v1.3",
+            "mail first_last@example.com",
+            "Time 9:00-17:00.",
+            // Found in the fourth review.
+            "Available in the U.S./U.K. at 9 a.m./p.m.",
+            "TypeScript/Node.js is our stack.",
+            "Compare claude.ai/openai.com today.",
+            // Found in the fifth review.
+            "Stack is deno/node.js and react/vue.js.",
+            "Compare chatgpt/claude.ai and vercel/fly.io.",
+            "Price is 10/fl.oz. or 50/sq.ft. today.",
+            "Supports .jpg/.png and .ts/.tsx files.",
+            "Edit .yml/.yaml or .cjs/.mjs configs.",
+            "SSH to james@192.168.1.50 or root@10.0.0.1.",
+            "Use /plan or /swarm to start.",
+            "see docs/setup.md and lib/a.ts.",
+            // Found in the sixth review, and the shapes this round stopped rewriting.
+            "Stack is bun/deno/node.js today.",
+            "Units in/ft/sq.ft. and am/noon/p.m.",
+            "Check GET /v1/speaker and /api/health.",
+            "Offset UTC-08:00 and GMT-05:00.",
+            "Ticket p1:urgent and s3:GetObject.",
+            "lunch@12 or coffee@3?",
+            "Deployed v2:tada:",
+            "change .claude/kube-setup.sh",
+            "ran /usr/bin/true",
+            "Edit src/lib/a.test.ts",
+            // Found in the seventh review.
+            "Hours noon-2:30pm and midnight-6:00am and utc-08:00.",
+            "Compare react-router/remix/next.js and in-lb/ft-lb/sq.ft.",
+            "Bought 3@1.50 and lunch@12.30.",
+            "Keep docs up-to-date for end-to-end and state-of-the-art tests.",
+            "Edit src/my-lib/a.test.ts",
+            // Found in the eighth review.
+            "Hours noon-2:30PM and midnight-6:00AM.",
+            "Deployed :tada: and :100: now.",
+            // Found in the ninth review.
+            "Join stand-up@9.30 or check-in@12.30.",
+            "Meet for kick-off@10.30 or sync-up@2.30 or t-shirt@19.99.",
+            "Supports .jpg/.png/.webp files and .ts/.tsx/.js modules and .yml/.yaml/.json configs.",
+            "Hours noon-2:30p.m. and midnight-6:00a.m. and mon-9:00a.m.",
+            "Hours mon-9:00-5pm and noon-2:30-4pm.",
+            "Email version v1.2@example.com and compare version v1.2/v1.3.",
+            "Node.js/TypeScript/Go",
+            "It costs $5 + tax.",
+        ] {
+            #expect(said(text) == text, "changed: \(text)")
+        }
+    }
+
+    @Test func cleanForSpeechSaysTonightsMangledReplyInWords() {
+        let reply = """
+        Already live & set up: Official MCP Registry (vitruvian-slack-mcp@1.27.0 and \
+        vitruvian-roborock-mcp@0.2.0), npm (@vitruviansoftware/opencode-vitruvian-orchestrator), \
+        and your self-hosted marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).
+        """
+        #expect(GoogleHomeClient.cleanForSpeech(reply, length: .full) == """
+        Already live and set up: Official MCP Registry (vitruvian slack MCP version 1.27.0 and \
+        vitruvian roborock MCP version 0.2.0), npm (opencode vitruvian orchestrator), \
+        and your self-hosted marketplace (marketplace.json).
+        """)
+    }
+
+    @Test func aVeryLongTokenIsRewrittenQuickly() {
+        // Found in review: patterns that tried every start inside a long
+        // token took seconds on 20,000 characters.
+        let long = ["a.", "a-", "1.", "a:", "a_", "a/"].map { String(repeating: $0, count: 10_000) }
+            + ["v" + String(repeating: "1.", count: 10_000) + "x", "a" + String(repeating: "1", count: 19_997) + ":!",
+               "a" + String(repeating: ".", count: 19_999)]
+        for text in long {
+            let unit = String(text.prefix(3))
+            let began = Date()
+            _ = said(text)
+            #expect(Date().timeIntervalSince(began) < 0.5, "slow on \(unit)")
+        }
+    }
+
+    @Test func inlineCodeIsSaidInWordsToo() {
+        #expect(GoogleHomeClient.cleanForSpeech("Run `bazel run //tools/git:push` first.", length: .full)
+                == "Run bazel run //tools/git:push first.")
+    }
+}
