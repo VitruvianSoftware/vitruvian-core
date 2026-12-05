@@ -39,15 +39,13 @@ import Testing
     @Test func aScopedPackageIsSaidByItsName() {
         #expect(said("npm (@vitruviansoftware/opencode-vitruvian-orchestrator)")
                 == "npm (opencode vitruvian orchestrator)")
-        #expect(said("uses @types/node") == "uses node")
     }
 
     @Test func aPathIsSaidByItsLastPart() {
         #expect(said("your marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).")
                 == "your marketplace (marketplace.json).")
-        #expect(said("alongside VitruvianSoftware/vitruvian-code") == "alongside vitruvian code")
         #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
-        #expect(said("change .claude/kube-setup.sh") == "change kube setup.sh")
+        #expect(said("change .claude/kube-setup.sh") == "change kube-setup.sh")
         #expect(said("ran /usr/bin/true") == "ran true")
     }
 
@@ -79,6 +77,21 @@ import Testing
             "mail james@example.com today",
             "Live now: Official MCP Registry",
             "Speaker 1.48.5 is out.",
+            // Found in review: writing that looks a little like code.
+            "This costs $1.50/month.",
+            "Node.js/TypeScript is our stack.",
+            "Front-end/back-end developers ship it.",
+            "Score is 10 / 2 = 5.",
+            "Vote yes/no.",
+            "Team handle @platform/infra pinged.",
+            "uses @types/node",
+            "Email dev@42.works about it today.",
+            "Runs Mon-Fri, 9-5.",
+            "We run well-known co-founder re-run checks.",
+            "released on 2026-12-04 after COVID-19",
+            "alongside VitruvianSoftware/vitruvian-code",
+            "through mlx-audio",
+            "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
             #expect(said(text) == text, "changed: \(text)")
@@ -94,8 +107,19 @@ import Testing
         #expect(GoogleHomeClient.cleanForSpeech(reply, length: .full) == """
         Already live and set up: Official MCP Registry (vitruvian slack MCP version 1.27.0 and \
         vitruvian roborock MCP version 0.2.0), npm (opencode vitruvian orchestrator), \
-        and your self hosted marketplace (marketplace.json).
+        and your self-hosted marketplace (marketplace.json).
         """)
+    }
+
+    @Test func aVeryLongTokenIsRewrittenQuickly() {
+        // Found in review: patterns that tried every start inside a long
+        // token took seconds on 20,000 characters.
+        for unit in ["a.", "a-", "1.", "a:", "a_", "a/"] {
+            let text = String(repeating: unit, count: 10_000)
+            let began = Date()
+            _ = said(text)
+            #expect(Date().timeIntervalSince(began) < 0.5, "slow on \(unit)")
+        }
     }
 
     @Test func inlineCodeIsSaidInWordsToo() {
