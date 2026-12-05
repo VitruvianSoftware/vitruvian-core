@@ -900,8 +900,11 @@ when the phone has said it can draw A2UI: its `POST /v1/phone/link` body carries
 remembered list as `capabilities`.
 
 Parked questions use the v1.6 rules: the `--permission-wait` deadline, at most 64 waiting, dropped
-when the hook hangs up, and `{"decision":"ask"}` on timeout. The Mac dialog stays open while the
-phone has the question; whichever answers first wins. The ntfy title says what kind of question it
+when the hook hangs up, and `{"decision":"ask"}` on timeout. For `permission`, `choice` and `plan`
+the Mac dialog stays open while the phone has the question; whichever answers first wins (v1.14
+clears the phone's copy when the Mac wins). **A `form` is different:** Claude Code shows the Mac
+form only after the hook replies, so the Mac waits until the phone answers or the deadline passes
+(measured on Claude Code 2.1.336). The ntfy title says what kind of question it
 is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
 
 Reply: `{"output": <hook output>}` or `{"decision":"ask"}`.
@@ -946,3 +949,42 @@ phone's:
 - `form` → `{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{…}}}`,
   or `"action":"decline"`.
 - `permission` → as v1.6.
+
+# v1.14 additions: a question answered on the Mac leaves the phone
+
+**One sentence.** When a permission prompt, a multiple-choice question or a plan approval is
+answered on the Mac, the agent now drops the phone's copy at once, instead of leaving it on
+`GET /v1/claude/questions` until the deadline (where answering it did nothing).
+
+Measured on Claude Code 2.1.336, what Claude Code does with the waiting hook when the Mac dialog
+wins:
+
+| On the Mac | The waiting hook | What follows | How the agent learns |
+|---|---|---|---|
+| Approve, or answer the question | Left running until its own timeout | `PostToolUse` (or `PostToolUseFailure` if the tool then fails), same call, `answers` added for a question | The new hook entries below |
+| No, or Escape | Killed | Nothing: the turn is interrupted | The hook's connection closes, which the agent already treated as "drop it" |
+
+## The hook
+
+The toggle now writes our entry under four events: `PermissionRequest`, `Elicitation`,
+`PostToolUse` and `PostToolUseFailure`, all the same `permission-hook` command. The two new ones
+have a 5-second timeout; Claude waits for them after every tool call, and they take a few
+milliseconds. For those two events the hook sends only the call (`hook_event_name`, `session_id`,
+`tool_name`, `tool_input`, never the tool's response) to `POST /v1/claude/questions/settled`,
+waits at most 2 seconds, and prints nothing whatever happens.
+
+**An update brings the new entries in.** At start the agent adds any of its entries that are
+missing, but only when the feature is on with exactly this agent's command in
+`PermissionRequest`. A second copy (a test one with its own `--config-dir`) never rewrites them to
+itself. The usual `.bak` copy is kept.
+
+## `POST /v1/claude/questions/settled`
+
+Loopback only, bearer = hook-token. Body: `{"session_id","tool_name","tool_input",…}`. Drops the
+oldest parked `permission`, `choice` or `plan` question with the same session and tool whose
+`tool_input` fields all appear, with equal values (object keys in any order), in the body's. Its
+waiting hook gets `{"decision":"ask"}` and exits; Claude has already moved on, so nothing changes
+there. Reply: `{"dropped":0|1}`; `400` without `session_id` or `tool_name`.
+
+Forms are not affected: the Mac form only appears once the hook has replied, so there is nothing
+to race.

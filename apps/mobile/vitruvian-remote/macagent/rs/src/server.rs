@@ -50,8 +50,8 @@ use crate::permission::{
 };
 use crate::phone::PhoneBridge;
 use crate::questions::{
-    handle_question_answer, handle_question_ask, handle_question_list, AskDeps, QuestionBroker,
-    A2UI_CAPABILITY,
+    handle_question_answer, handle_question_ask, handle_question_list, handle_question_settled,
+    AskDeps, QuestionBroker, A2UI_CAPABILITY,
 };
 use crate::sampler::{
     argo_sync_argv, parse_screen_region, pr_action_argv, resume_argv, run_tool_within,
@@ -342,6 +342,10 @@ impl Server {
                         a2ui_phone: &gate,
                     },
                 )
+            }
+            // v1.14: a tool call finished, so its parked question was answered elsewhere.
+            "/v1/claude/questions/settled" => {
+                handle_question_settled(req, &self.store, &self.perms, &self.questions)
             }
             "/v1/claude/questions" => self.get_only(req, |r| {
                 self.act(r, |r2| {
@@ -1286,6 +1290,21 @@ mod tests {
         assert!(body.get("pending").unwrap().as_array().unwrap().is_empty());
         assert!(body.get("forms").is_some());
         assert!(srv.phone.supports(A2UI_CAPABILITY));
+
+        // The hook's "this call finished" report: hook token only.
+        let hook_tok = store.ensure_hook_token().unwrap();
+        let body = r#"{"hook_event_name":"PostToolUse","session_id":"s-1","tool_name":"Bash","tool_input":{}}"#;
+        let resp = srv.handle(&HttpRequest::new_test(
+            "POST",
+            "/v1/claude/questions/settled",
+            body,
+        ));
+        assert!(resp.status == 401 || resp.status == 403, "{}", resp.status);
+        let req = HttpRequest::new_test("POST", "/v1/claude/questions/settled", body)
+            .with_header("Authorization", &format!("Bearer {hook_tok}"));
+        let resp = srv.handle(&req);
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body_string().trim(), r#"{"dropped":0}"#);
         let _ = fs::remove_dir_all(&dir);
     }
 

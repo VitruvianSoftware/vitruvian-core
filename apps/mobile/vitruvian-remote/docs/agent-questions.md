@@ -251,18 +251,34 @@ phone (`GET /v1/claude/questions`, then `POST …/answer`).
 
 What we learned:
 
-- **The Mac dialog stays open while the phone has the question.** Claude Code shows its own dialog
-  as soon as the hook starts and closes it when the hook answers, so the Mac and the phone race and
-  either can answer. Checked directly: with a question parked on the helper and the hook still
-  waiting, the dialog was on screen. So a parked question never delays the Mac, and the `a2ui`
-  capability is remembered after the phone's link drops on purpose: a phone that is away with
-  the app closed still gets the notification and can answer.
-- **Gap: an answer given on the Mac does not reach the helper.** After choosing on the Mac, Claude
-  carried on, but the hook process kept waiting and the question stayed in
-  `GET /v1/claude/questions` until the deadline. The phone would show a question that is already
-  answered (and an answer from it then does nothing). Today's permission prompts behave the same.
-  Proposed fix, before Phase 2 ships: a `PostToolUse` hook entry (and `Stop` / `UserPromptSubmit`)
-  that tells the helper the session moved on, so it drops that session's parked questions.
+- **The Mac dialog stays open while the phone has the question**, for permission prompts,
+  multiple-choice questions and plans. Claude Code shows its own dialog as soon as the hook starts
+  and closes it when the hook answers, so the Mac and the phone race and either can answer.
+  Checked directly: with a question parked on the helper and the hook still waiting, the dialog
+  was on screen. So these never delay the Mac, and the `a2ui` capability is remembered after the
+  phone's link drops on purpose: a phone that is away with the app closed still gets the
+  notification and can answer.
+- **MCP forms do delay the Mac.** Measured afterwards (2026-12-04): for `Elicitation`, Claude Code
+  waits for the hook first and shows "running Elicitation hook"; the Mac form appears only once
+  the hook replies. With a phone that draws A2UI, a form waits for the phone's answer or the full
+  `--permission-wait` (two minutes by default) before the Mac shows it. No phone draws A2UI yet
+  (Phase 2), so nobody sees this today; it needs a decision before Phase 2 ships.
+- **Fixed: an answer given on the Mac now clears the phone's copy** (v1.14 of the helper API).
+  Phase 1 first left it in `GET /v1/claude/questions` until the deadline, and an answer from the
+  phone then did nothing; the old permission prompts had the same gap. Measured on Claude Code
+  2.1.336:
+
+  | On the Mac | The waiting hook | What follows |
+  |---|---|---|
+  | Approve, or answer the question | Left running until its timeout | `PostToolUse` (or `PostToolUseFailure`), same call, `answers` added for a question |
+  | No, or Escape | Killed | Nothing (the turn is interrupted; no idle notice either) |
+
+  `PermissionRequest` carries no `tool_use_id`, so the helper matches a finished call by session,
+  tool and input. The hook now also runs on `PostToolUse` and `PostToolUseFailure` and reports the
+  call to `POST /v1/claude/questions/settled`; a killed hook closes its connection, which the
+  helper already treated as "drop it". The helper adds the new entries itself at start for an
+  install that has the switch on. Checked live: after a Mac approve, a Mac answer and a Mac "No",
+  the question left the phone's list within half a second, and a phone approve still worked.
 - **Two older bugs had switched the existing permission feature off entirely** since the Rust port
   of the helper (#3964, 2026-10-26): the hook posted to port 9949 while the helper listens on
   7411, and the helper answered `/permission/decide` while the phone calls `/permissions/decide`.

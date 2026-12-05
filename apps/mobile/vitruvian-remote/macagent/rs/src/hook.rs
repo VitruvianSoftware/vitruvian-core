@@ -33,6 +33,13 @@ pub const HOOK_VERB: &str = "permission-hook";
 pub const HOOK_TIMEOUT_SECONDS: i64 = 150;
 pub const HOOK_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 pub const HOOK_TOTAL_TIMEOUT: Duration = Duration::from_secs(145);
+/// The `PostToolUse` entries only report a finished call; Claude waits for
+/// them, so they must be quick.
+pub const SETTLE_TIMEOUT_SECONDS: i64 = 5;
+pub const HOOK_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
+/// A finished call's hook input carries the tool's whole response, which can
+/// be large; only the call itself is sent on.
+const SETTLE_INPUT_MAX: usize = 32 << 20;
 
 pub fn permission_hook_output(
     mut stdin: impl Read,
@@ -45,19 +52,24 @@ pub fn permission_hook_output(
     let mut input = Vec::new();
     if stdin
         .by_ref()
-        .take((MAX_REQUEST_BODY + 1) as u64)
+        .take((SETTLE_INPUT_MAX + 1) as u64)
         .read_to_end(&mut input)
         .is_err()
     {
         return None;
     }
-    if input.len() > MAX_REQUEST_BODY || JsonValue::parse_bytes(&input).is_err() {
+    let parsed = JsonValue::parse_bytes(&input).ok()?;
+    let base = base_url.trim_end_matches('/');
+    if SETTLE_EVENTS.contains(&parsed.get_str("hook_event_name")) {
+        report_settled(&parsed, base, token);
+        return None;
+    }
+    if input.len() > MAX_REQUEST_BODY {
         return None;
     }
     // The questions endpoint answers every kind of Claude question. A helper
     // that predates it (still running after an update) answers 404; the old
     // permission endpoint then handles permission questions as before.
-    let base = base_url.trim_end_matches('/');
     let first = post_hook(&format!("{base}/v1/claude/questions/ask"), token, &input)?;
     let (status, mut body) = if first.0 == 404 {
         post_hook(&format!("{base}/v1/claude/permission/ask"), token, &input)?
@@ -128,7 +140,44 @@ pub fn is_loopback_url(url: &str) -> bool {
         .any(|p| url.starts_with(p))
 }
 
+/// Tells the helper a tool call finished (`PostToolUse`, `PostToolUseFailure`),
+/// so it drops a question still parked for that call: it was answered on the
+/// Mac. Prints nothing whatever happens; a helper without the endpoint
+/// answers 404, which is fine.
+fn report_settled(parsed: &JsonValue, base: &str, token: &str) {
+    let mut m = JsonMap::new();
+    for key in ["hook_event_name", "session_id", "tool_name"] {
+        m.insert(
+            key.to_string(),
+            JsonValue::String(parsed.get_str(key).to_string()),
+        );
+    }
+    m.insert(
+        "tool_input".to_string(),
+        parsed.get("tool_input").cloned().unwrap_or(JsonValue::Null),
+    );
+    let body = JsonValue::Object(m).to_json_string();
+    if body.len() > MAX_REQUEST_BODY {
+        return;
+    }
+    let _ = post_hook_within(
+        &format!("{base}/v1/claude/questions/settled"),
+        token,
+        body.as_bytes(),
+        HOOK_SETTLE_TIMEOUT,
+    );
+}
+
 fn post_hook(url: &str, token: &str, input: &[u8]) -> Option<(u16, Vec<u8>)> {
+    post_hook_within(url, token, input, HOOK_TOTAL_TIMEOUT)
+}
+
+fn post_hook_within(
+    url: &str,
+    token: &str,
+    input: &[u8],
+    timeout: Duration,
+) -> Option<(u16, Vec<u8>)> {
     let auth = format!("Bearer {token}");
     let (status, _, body) = http_request(
         "POST",
@@ -138,7 +187,7 @@ fn post_hook(url: &str, token: &str, input: &[u8]) -> Option<(u16, Vec<u8>)> {
             ("Authorization", &auth),
         ],
         Some(input),
-        HOOK_TOTAL_TIMEOUT,
+        timeout,
     )
     .ok()?;
     Some((status, body))
@@ -316,9 +365,19 @@ struct ClaudeSettingsFile {
 /// The hook events our entry is installed for. `PermissionRequest` is the
 /// switch: the feature is on when that entry is present. `Elicitation` (MCP
 /// forms) is added and repaired whenever the feature is turned on.
-pub const HOOK_EVENTS: &[&str] = &["PermissionRequest", "Elicitation"];
+pub const HOOK_EVENTS: &[&str] = &[
+    "PermissionRequest",
+    "Elicitation",
+    "PostToolUse",
+    "PostToolUseFailure",
+];
 pub const SWITCH_EVENT: &str = "PermissionRequest";
 pub const FORMS_EVENT: &str = "Elicitation";
+/// A tool call finished (succeeded or failed). Measured on Claude Code
+/// 2.1.336: after an approval or answer on the Mac the waiting hook is left
+/// running and these fire; after a Mac "No" or Escape the hook is killed and
+/// neither fires.
+pub const SETTLE_EVENTS: &[&str] = &["PostToolUse", "PostToolUseFailure"];
 
 fn read_claude_settings(path: &Path) -> Result<ClaudeSettingsFile, String> {
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -449,7 +508,7 @@ pub fn install_claude_hook(path: &Path, remove: bool, ours: &str) -> Result<Stri
     }
 
     for (event, mut kept) in kept_by_event {
-        kept.push(our_group(ours));
+        kept.push(our_group(ours, event));
         f.set_groups(event, kept);
     }
     f.write()?;
@@ -463,14 +522,42 @@ pub fn install_claude_hook(path: &Path, remove: bool, ours: &str) -> Result<Stri
     ))
 }
 
-fn our_group(ours: &str) -> JsonValue {
+/// Adds any of our hook entries that are missing, when the feature is on with
+/// exactly this helper's command in `PermissionRequest`. Installs made by an
+/// older helper lack the later events; the helper calls this at start so an
+/// update brings them in without turning the feature off and on. Another copy
+/// of the helper (a test one with its own config dir) never rewrites the
+/// installed entries to itself. `Ok(None)`: nothing to do.
+pub fn repair_claude_hooks(path: &Path, ours: &str) -> Result<Option<String>, String> {
+    if ours.is_empty() {
+        return Ok(None);
+    }
+    let f = read_claude_settings(path)?;
+    let (_, n, exact) = without_our_hook(&f.groups(SWITCH_EVENT)?, ours);
+    if n != 1 || !exact {
+        return Ok(None);
+    }
+    let mut missing = false;
+    for event in HOOK_EVENTS {
+        let (_, n, _) = without_our_hook(&f.groups(event)?, ours);
+        missing = missing || n == 0;
+    }
+    if !missing {
+        return Ok(None);
+    }
+    install_claude_hook(path, false, ours).map(Some)
+}
+
+fn our_group(ours: &str, event: &str) -> JsonValue {
+    let timeout = if SETTLE_EVENTS.contains(&event) {
+        SETTLE_TIMEOUT_SECONDS
+    } else {
+        HOOK_TIMEOUT_SECONDS
+    };
     let mut hook_entry = JsonMap::new();
     hook_entry.insert("type".to_string(), JsonValue::String("command".to_string()));
     hook_entry.insert("command".to_string(), JsonValue::String(ours.to_string()));
-    hook_entry.insert(
-        "timeout".to_string(),
-        JsonValue::from_i64(HOOK_TIMEOUT_SECONDS),
-    );
+    hook_entry.insert("timeout".to_string(), JsonValue::from_i64(timeout));
     let mut group_entry = JsonMap::new();
     group_entry.insert("matcher".to_string(), JsonValue::String(String::new()));
     group_entry.insert(
@@ -835,7 +922,12 @@ mod tests {
             assert_eq!(groups.len(), 1, "{event}");
             let h = &groups[0].get_array("hooks").unwrap()[0];
             assert_eq!(h.get_str("command"), TEST_HOOK_COMMAND);
-            assert_eq!(h.get_i64("timeout"), HOOK_TIMEOUT_SECONDS);
+            let want = if SETTLE_EVENTS.contains(event) {
+                SETTLE_TIMEOUT_SECONDS
+            } else {
+                HOOK_TIMEOUT_SECONDS
+            };
+            assert_eq!(h.get_i64("timeout"), want, "{event}");
         }
         let msg = install_claude_hook(&path, false, TEST_HOOK_COMMAND).unwrap();
         assert!(msg.contains("already"), "{msg}");
@@ -961,8 +1053,8 @@ mod tests {
         let msg = install_claude_hook(&path, false, TEST_HOOK_COMMAND).unwrap();
         assert!(msg.starts_with("updated"), "{msg}");
         let b = std::fs::read_to_string(&path).unwrap();
-        // One entry per event: PermissionRequest and Elicitation.
-        assert_eq!(b.matches("permission-hook").count(), 2);
+        // One entry per event.
+        assert_eq!(b.matches("permission-hook").count(), HOOK_EVENTS.len());
         assert!(b.contains(TEST_HOOK_COMMAND));
         assert!(b.contains("my-own-audit-hook"));
         #[cfg(unix)]
@@ -1062,14 +1154,174 @@ mod tests {
         let msg = install_claude_hook(&path, false, &ext_cmd).unwrap();
         assert!(msg.starts_with("updated"));
         let b = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(b.matches("permission-hook").count(), 2);
+        assert_eq!(b.matches("permission-hook").count(), HOOK_EVENTS.len());
         assert!(b.contains(&ext_cmd));
 
         let msg = install_claude_hook(&path, false, &format!("{standalone_exe} permission-hook"))
             .unwrap();
         assert!(msg.starts_with("updated"));
         let b2 = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(b2.matches("permission-hook").count(), 2);
+        assert_eq!(b2.matches("permission-hook").count(), HOOK_EVENTS.len());
         assert!(!b2.contains("--config-dir"));
+    }
+
+    /// BASH_ASK as Claude Code reports it once the command ran.
+    fn finished_bash(event: &str, response_bytes: usize) -> String {
+        let ask = JsonValue::parse(BASH_ASK).unwrap();
+        let mut m = JsonMap::new();
+        m.insert(
+            "session_id".to_string(),
+            ask.get("session_id").unwrap().clone(),
+        );
+        m.insert(
+            "hook_event_name".to_string(),
+            JsonValue::String(event.to_string()),
+        );
+        m.insert(
+            "tool_name".to_string(),
+            JsonValue::String("Bash".to_string()),
+        );
+        m.insert(
+            "tool_input".to_string(),
+            ask.get("tool_input").unwrap().clone(),
+        );
+        m.insert(
+            "tool_use_id".to_string(),
+            JsonValue::String("toolu_1".to_string()),
+        );
+        m.insert(
+            "tool_response".to_string(),
+            JsonValue::String("x".repeat(response_bytes)),
+        );
+        JsonValue::Object(m).to_json_string()
+    }
+
+    #[test]
+    fn test_a_finished_call_is_reported_and_prints_nothing() {
+        for event in SETTLE_EVENTS {
+            // A response bigger than a request body may be: still reported,
+            // without the response.
+            let input = finished_bash(event, MAX_REQUEST_BODY + 10);
+            let got = Arc::new(Mutex::new((String::new(), String::new(), String::new())));
+            let g = Arc::clone(&got);
+            let srv = TestServer::start(move |req: &crate::http_util::HttpRequest| {
+                *g.lock().unwrap() = (
+                    req.path.clone(),
+                    req.header("Authorization").to_string(),
+                    String::from_utf8_lossy(&req.body).to_string(),
+                );
+                HttpResponse::new(200, br#"{"dropped":1}"#.to_vec())
+            });
+            let out = permission_hook_output(Cursor::new(input), &srv.url(), "tok");
+            assert!(out.is_none(), "{event}");
+            let (path, auth, body) = got.lock().unwrap().clone();
+            assert_eq!(path, "/v1/claude/questions/settled", "{event}");
+            assert_eq!(auth, "Bearer tok");
+            let b = JsonValue::parse(&body).unwrap();
+            assert_eq!(b.get_str("hook_event_name"), *event);
+            assert_eq!(b.get_str("session_id"), "s-1");
+            assert_eq!(b.get_str("tool_name"), "Bash");
+            assert_eq!(
+                b.get("tool_input").unwrap(),
+                JsonValue::parse(BASH_ASK)
+                    .unwrap()
+                    .get("tool_input")
+                    .unwrap()
+            );
+            assert!(b.get("tool_response").is_none());
+        }
+        // An older helper (404) or none at all: still nothing printed, quickly.
+        let srv = TestServer::start(|_: &crate::http_util::HttpRequest| {
+            HttpResponse::new(404, b"not found".to_vec())
+        });
+        assert!(permission_hook_output(
+            Cursor::new(finished_bash("PostToolUse", 10)),
+            &srv.url(),
+            "tok"
+        )
+        .is_none());
+        let start = std::time::Instant::now();
+        assert!(permission_hook_output(
+            Cursor::new(finished_bash("PostToolUse", 10)),
+            "http://127.0.0.1:1",
+            "tok"
+        )
+        .is_none());
+        assert!(start.elapsed() < HOOK_SETTLE_TIMEOUT + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn test_a_prompt_approved_on_the_mac_releases_its_hook() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        let (tx, rx) = mpsc::sync_channel(1);
+        let url = a.server.url().to_string();
+        let tok = a.hook_tok.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(permission_hook_output(Cursor::new(BASH_ASK), &url, &tok));
+        });
+        a.wait_pending(1);
+        // The command ran (approved on the Mac): the PostToolUse hook reports it.
+        let out = permission_hook_output(
+            Cursor::new(finished_bash("PostToolUse", 100)),
+            a.server.url(),
+            &a.hook_tok,
+        );
+        assert!(out.is_none());
+        // The waiting hook prints nothing (Claude has moved on) and exits.
+        let waiting = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(waiting.is_none());
+        assert_eq!(a.perms.len(), 0);
+    }
+
+    #[test]
+    fn test_repair_adds_missing_entries_only_for_this_helper() {
+        let dir = temp_dir();
+        let path = dir.join("settings.json");
+        let entry = |cmd: &str| {
+            format!(
+                r#"{{"hooks":{{"PermissionRequest":[{{"matcher":"","hooks":[{{"type":"command","command":"{cmd}","timeout":150}}]}}]}}}}"#
+            )
+        };
+
+        // Feature off (no file, or no entry): nothing is written.
+        assert_eq!(repair_claude_hooks(&path, TEST_HOOK_COMMAND).unwrap(), None);
+        assert!(!path.exists());
+        std::fs::write(&path, EXISTING_SETTINGS).unwrap();
+        assert_eq!(repair_claude_hooks(&path, TEST_HOOK_COMMAND).unwrap(), None);
+        assert_same_json(&path, EXISTING_SETTINGS);
+
+        // Another copy of the helper (other config dir) installed it: left alone.
+        let other = format!("{TEST_HOOK_COMMAND} --config-dir /tmp/other");
+        let theirs = entry(&other);
+        std::fs::write(&path, &theirs).unwrap();
+        assert!(claude_hook_installed(&path, TEST_HOOK_COMMAND).unwrap());
+        assert_eq!(repair_claude_hooks(&path, TEST_HOOK_COMMAND).unwrap(), None);
+        assert_same_json(&path, &theirs);
+
+        // Our own install from an older helper: the rest are added.
+        std::fs::write(&path, entry(TEST_HOOK_COMMAND)).unwrap();
+        let msg = repair_claude_hooks(&path, TEST_HOOK_COMMAND)
+            .unwrap()
+            .unwrap();
+        assert!(msg.starts_with("updated"), "{msg}");
+        let parsed = JsonValue::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for event in HOOK_EVENTS {
+            let groups = parsed.get("hooks").unwrap().get_array(event).unwrap();
+            assert_eq!(groups.len(), 1, "{event}");
+        }
+        // Named literally: the loop above would pass with the list cut short.
+        for event in [
+            "PermissionRequest",
+            "Elicitation",
+            "PostToolUse",
+            "PostToolUseFailure",
+        ] {
+            let h = &parsed.get("hooks").unwrap().get_array(event).unwrap()[0]
+                .get_array("hooks")
+                .unwrap()[0];
+            assert_eq!(h.get_str("command"), TEST_HOOK_COMMAND, "{event}");
+        }
+        // Complete: nothing more to do.
+        assert_eq!(repair_claude_hooks(&path, TEST_HOOK_COMMAND).unwrap(), None);
     }
 }
