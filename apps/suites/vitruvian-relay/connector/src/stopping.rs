@@ -60,13 +60,16 @@ const _: () = assert!(STOP_SECS + 5 <= EXIT_TIMEOUT_SECS);
 /// 22 seconds for it.
 pub const BUDGET_ENV: &str = "VRELAY_STOP_BUDGET_MS";
 
-/// The stop budget: [`STOP_SECS`], or what [`BUDGET_ENV`] says (whole
-/// milliseconds, at least 1; anything else is ignored).
+/// The stop budget: [`STOP_SECS`], or what [`BUDGET_ENV`] says if that is
+/// shorter (whole milliseconds, at least 1; anything else is ignored). It can
+/// only lower the budget: an inherited variable never pushes a stop past
+/// launchd's `ExitTimeOut`.
 pub fn budget(env: Option<&str>) -> Duration {
+    let most = Duration::from_secs(STOP_SECS);
     env.and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|ms| *ms >= 1)
         .map(Duration::from_millis)
-        .unwrap_or(Duration::from_secs(STOP_SECS))
+        .map_or(most, |asked| asked.min(most))
 }
 
 /// The steps of a stop, in the order they run, added up.
@@ -109,7 +112,13 @@ mod tests {
         assert_eq!(budget(None), Duration::from_secs(STOP_SECS));
         assert_eq!(budget(Some("750")), Duration::from_millis(750));
         assert_eq!(budget(Some(" 40 ")), Duration::from_millis(40));
-        for bad in ["", "0", "-5", "soon", "1.5"] {
+        // It only ever lowers the budget.
+        let most = Duration::from_secs(STOP_SECS);
+        assert_eq!(budget(Some("22000")), most);
+        assert_eq!(budget(Some("22001")), most);
+        assert_eq!(budget(Some("999999999")), most);
+        assert_eq!(budget(Some("18446744073709551615")), most);
+        for bad in ["", "0", "-5", "soon", "1.5", "99999999999999999999999"] {
             assert_eq!(budget(Some(bad)), Duration::from_secs(STOP_SECS), "{bad:?}");
         }
     }
