@@ -657,9 +657,9 @@ fn claude_install_registers_a_one_plugin_marketplace_that_runs_this_vrelay() {
     assert_eq!(
         r.calls(),
         [
-            // First, what an earlier version may have left (nothing here).
+            // First, that no marketplace of this name is someone else's, then
+            // what an earlier version may have left (nothing here).
             "claude plugin marketplace list --json".to_string(),
-            "claude plugin list --json".to_string(),
             "claude plugin marketplace list --json".to_string(),
             format!("claude plugin marketplace add {}", dir.display()),
             "claude plugin list --json".to_string(),
@@ -749,36 +749,57 @@ fn claude_install_writes_new_files_when_the_vrelay_path_changes() {
 }
 
 #[test]
-fn claude_install_replaces_a_marketplace_of_the_same_name_from_elsewhere() {
+fn claude_install_leaves_a_marketplace_of_the_same_name_from_elsewhere_alone() {
     let r = rig("claude-foreign-market", &["claude"]);
     let checkout = r.checkout_marketplace();
     r.set_markets(json!([{"name": NAME, "path": checkout}]));
-    let rep = r.install(Agent::ClaudeCode);
-    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
-    assert!(
-        rep.detail
-            .contains("replaced the marketplace registered from"),
-        "{rep:?}"
-    );
-    let markets = r.json_state("markets.json");
-    assert_eq!(markets.len(), 1);
-    assert_eq!(markets[0]["path"], r.claude_dir().to_str().unwrap());
-}
-
-#[test]
-fn claude_install_puts_back_the_other_marketplace_if_the_move_fails() {
-    let r = rig("claude-put-back", &["claude"]);
-    let checkout = r.checkout_marketplace();
-    r.set_markets(json!([{"name": NAME, "path": checkout}]));
-    // Adding vrelay's own folder fails; adding the checkout's does not.
-    r.fail_on("agents/claude-code");
-    let rep = r.install(Agent::ClaudeCode);
-    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
-    assert!(rep.detail.contains("is registered again"), "{rep:?}");
+    for _ in 0..2 {
+        let rep = r.install(Agent::ClaudeCode);
+        assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+        assert!(
+            rep.detail.contains("registered from")
+                && rep.detail.contains("was left alone")
+                && rep.detail.contains("claude plugin marketplace remove"),
+            "{rep:?}"
+        );
+    }
+    // Nothing of theirs was removed, nothing of ours added, nothing written.
     let markets = r.json_state("markets.json");
     assert_eq!(markets.len(), 1, "{markets:?}");
     assert_eq!(markets[0]["path"], checkout.to_str().unwrap());
     assert!(r.json_state("plugins.json").is_empty());
+    assert!(!r.claude_dir().exists());
+    assert!(
+        r.calls()
+            .iter()
+            .all(|c| c.ends_with("list --json") || !c.starts_with("claude plugin")),
+        "{:?}",
+        r.calls()
+    );
+}
+
+#[test]
+fn claude_install_does_not_clean_up_the_earlier_name_when_it_refuses() {
+    // The refusal comes first: the earlier install's pieces stay too.
+    let r = rig("claude-foreign-then-legacy", &["claude"]);
+    let checkout = r.checkout_marketplace();
+    std::fs::create_dir_all(r.claude_dir()).unwrap();
+    put_state(
+        &r,
+        "markets.json",
+        json!([
+            {"name": NAME, "path": checkout},
+            {"name": OLD, "path": r.claude_dir()}
+        ]),
+    );
+    let rep = r.install(Agent::ClaudeCode);
+    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+    assert_eq!(r.json_state("markets.json").len(), 2);
+    assert!(
+        r.calls().iter().all(|c| !c.contains("remove")),
+        "{:?}",
+        r.calls()
+    );
 }
 
 #[test]
@@ -873,6 +894,7 @@ fn antigravity_gets_the_plugin_folder_without_the_claude_mcp_file() {
     assert_eq!(
         files.keys().map(String::as_str).collect::<Vec<_>>(),
         [
+            ".vitruvian-desktop-relay-mcp",
             "mcp_config.json",
             "plugin.json",
             "skills/vrelay-control/SKILL.md",
@@ -919,7 +941,10 @@ fn antigravity_never_overwrites_a_folder_that_is_not_this_plugins() {
             r.uninstall(Agent::Antigravity),
         ] {
             assert_eq!(rep.outcome, Outcome::Failed, "{name}: {rep:?}");
-            assert!(rep.detail.contains("is not this plugin"), "{name}: {rep:?}");
+            assert!(
+                rep.detail.contains("is not a plugin vrelay wrote"),
+                "{name}: {rep:?}"
+            );
         }
         assert_eq!(tree(&dir), before, "{name}");
     }
@@ -1320,7 +1345,7 @@ fn opencode_uninstall_finds_the_entry_under_mcp_servers_too_and_in_a_plain_json_
     let config = r.opencode_dir().join("opencode.json");
     std::fs::write(
         &config,
-        "{\n  \"mcp\": {\n    \"servers\": {\n      \"vitruvian-desktop-relay-mcp\": {\"type\": \"local\"},\n      \"keep\": {\"type\": \"local\"}\n    }\n  }\n}\n",
+        "{\n  \"mcp\": {\n    \"servers\": {\n      \"vitruvian-desktop-relay-mcp\": {\"type\": \"local\", \"command\": [\"/opt/vrelay\", \"mcp\"]},\n      \"keep\": {\"type\": \"local\"}\n    }\n  }\n}\n",
     )
     .unwrap();
     let rep = r.uninstall(Agent::OpenCode);
@@ -1475,21 +1500,40 @@ fn exe_at(p: &Path) -> PathBuf {
 }
 
 #[test]
-fn a_vrelay_in_a_temporary_folder_is_refused_unless_named_on_purpose() {
+fn a_vrelay_in_a_temporary_folder_is_refused_even_when_named_on_purpose() {
     let root = test_dir("command-temp");
     let exe = exe_at(&root.join("vrelay"));
     let refused = install_command(None, &|| Ok(exe.clone()), &system_temp_roots()).unwrap_err();
     assert!(refused.contains("build or temporary folder"), "{refused}");
-    // Named on purpose, it is taken.
+    // Named on purpose, it is refused too: --command is for where vrelay is
+    // installed, not a way round the check.
     let named = install_command(
         Some(exe.to_str().unwrap()),
         &|| unreachable!(),
         &system_temp_roots(),
     )
-    .unwrap();
-    assert_eq!(named, exe);
-    // A path that is not temporary is taken as it is.
+    .unwrap_err();
+    assert!(named.contains("build or temporary folder"), "{named}");
+    for build in [
+        "bazel-bin/apps/x/vrelay",
+        "x/execroot/_main/vrelay",
+        "x/vrelay.runfiles/_main/vrelay",
+        "x/target/debug/vrelay",
+        "x/target/release/vrelay",
+    ] {
+        let at = exe_at(&root.join(build));
+        let err = install_command(Some(at.to_str().unwrap()), &|| unreachable!(), &[]).unwrap_err();
+        assert!(err.contains("build or temporary folder"), "{build}: {err}");
+    }
+    // A path that is not temporary is taken as it is, named or not.
     let kept = install_command(None, &|| Ok(exe.clone()), &[PathBuf::from("/nowhere")]).unwrap();
+    assert_eq!(kept, exe);
+    let kept = install_command(
+        Some(exe.to_str().unwrap()),
+        &|| unreachable!(),
+        &[PathBuf::from("/nowhere")],
+    )
+    .unwrap();
     assert_eq!(kept, exe);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1597,7 +1641,7 @@ fn cli<'a>(r: &'a Rig, exe: &'a dyn Fn() -> std::io::Result<PathBuf>) -> Cli<'a>
         data_dir: r.data.clone(),
         log_dir: r.root.join("logs"),
         executable: exe,
-        temp_roots: system_temp_roots(),
+        temp_roots: vec![],
         run: &r.run,
         look_path: &*r.look,
         now: 1_700_000_000,
@@ -1676,12 +1720,17 @@ fn the_command_refuses_a_temporary_vrelay_before_touching_any_agent() {
     let r = rig("cli-temp", &["claude", "gemini", "opencode"]);
     // r.cmd is under the scratch (temporary) root.
     let exe = || Ok(r.cmd.clone());
-    let c = cli(&r, &exe);
-    let (res, out) = run_cli(&c, &["install"]);
-    assert!(res.unwrap_err().contains("build or temporary folder"));
-    assert!(out.is_empty(), "{out}");
-    assert!(r.calls().is_empty());
-    assert!(!r.data.exists() && !r.home.join(".config").exists());
+    let mut c = cli(&r, &exe);
+    c.temp_roots = system_temp_roots();
+    // Named or not: `--command` is no way round it.
+    let cmd = r.cmd.to_str().unwrap();
+    for args in [vec!["install"], vec!["install", "--command", cmd]] {
+        let (res, out) = run_cli(&c, &args);
+        assert!(res.unwrap_err().contains("build or temporary folder"));
+        assert!(out.is_empty(), "{out}");
+        assert!(r.calls().is_empty());
+        assert!(!r.data.exists() && !r.home.join(".config").exists());
+    }
 }
 
 #[test]
@@ -1907,9 +1956,9 @@ fn codex_install_registers_a_one_plugin_marketplace_through_codexs_own_commands(
     assert_eq!(
         r.calls(),
         [
-            // First, what an earlier version may have left (nothing here).
+            // First, that no marketplace of this name is someone else's, then
+            // what an earlier version may have left (nothing here).
             "codex plugin marketplace list".to_string(),
-            "codex plugin list --json".to_string(),
             "codex plugin marketplace list".to_string(),
             format!("codex plugin marketplace add {}", dir.display()),
             "codex plugin add vitruvian-desktop-relay-mcp@vitruvian-desktop-relay-mcp".to_string(),
@@ -1964,49 +2013,38 @@ fn codex_install_twice_changes_nothing_and_takes_the_new_files() {
 }
 
 #[test]
-fn codex_install_replaces_a_marketplace_of_the_same_name_from_elsewhere_and_puts_it_back_on_failure(
-) {
-    let checkout = |r: &Rig| {
-        let dir = r.root.join("checkout");
-        std::fs::create_dir_all(dir.join(".agents/plugins")).unwrap();
-        std::fs::write(
-            dir.join(".agents/plugins/marketplace.json"),
-            json!({"name": NAME, "plugins": []}).to_string(),
-        )
-        .unwrap();
-        std::fs::create_dir_all(r.state()).unwrap();
-        std::fs::write(
-            r.state().join("cmarkets.json"),
-            json!([{"name": NAME, "path": dir}]).to_string(),
-        )
-        .unwrap();
-        dir
-    };
+fn codex_install_leaves_a_marketplace_of_the_same_name_from_elsewhere_alone() {
     let r = rig("codex-foreign-market", &["codex"]);
-    checkout(&r);
-    let rep = r.install(Agent::Codex);
-    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
-    assert!(
-        rep.detail
-            .contains("replaced the marketplace registered from"),
-        "{rep:?}"
-    );
+    let dir = r.root.join("checkout");
+    std::fs::create_dir_all(dir.join(".agents/plugins")).unwrap();
+    std::fs::write(
+        dir.join(".agents/plugins/marketplace.json"),
+        json!({"name": NAME, "plugins": []}).to_string(),
+    )
+    .unwrap();
+    put_state(&r, "cmarkets.json", json!([{"name": NAME, "path": dir}]));
+    for _ in 0..2 {
+        let rep = r.install(Agent::Codex);
+        assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+        assert!(
+            rep.detail.contains("registered from")
+                && rep.detail.contains("was left alone")
+                && rep.detail.contains("codex plugin marketplace remove"),
+            "{rep:?}"
+        );
+    }
     let markets = r.json_state("cmarkets.json");
-    assert_eq!(
-        (markets.len(), markets[0]["path"].as_str().unwrap()),
-        (1, r.codex_dir().to_str().unwrap())
-    );
-
-    let r = rig("codex-put-back", &["codex"]);
-    let old = checkout(&r);
-    r.fail_on("agents/codex");
-    let rep = r.install(Agent::Codex);
-    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
-    assert!(rep.detail.contains("is registered again"), "{rep:?}");
-    let markets = r.json_state("cmarkets.json");
-    assert_eq!(markets.len(), 1);
-    assert_eq!(markets[0]["path"], old.to_str().unwrap());
+    assert_eq!(markets.len(), 1, "{markets:?}");
+    assert_eq!(markets[0]["path"], dir.to_str().unwrap());
     assert!(r.json_state("cplugins.json").is_empty());
+    assert!(!r.codex_dir().exists());
+    assert!(
+        r.calls()
+            .iter()
+            .all(|c| c == "codex plugin marketplace list"),
+        "{:?}",
+        r.calls()
+    );
 }
 
 #[test]
@@ -2559,6 +2597,12 @@ fn antigravity_install_removes_its_old_folder_and_not_somebody_elses() {
     let old = r.home.join(".gemini/config/plugins").join(OLD);
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("plugin.json"), json!({"name": OLD}).to_string()).unwrap();
+    // As the earlier version wrote it: no marker, its server entry.
+    std::fs::write(
+        old.join("mcp_config.json"),
+        json!({"mcpServers": {OLD: {"command": r.cmd, "args": ["mcp"]}}}).to_string(),
+    )
+    .unwrap();
     let rep = r.install(Agent::Antigravity);
     assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
     assert!(
@@ -2797,4 +2841,303 @@ fn the_opencode_uninstall_clears_the_old_entry_too() {
         "{rep:?}"
     );
     assert!(!std::fs::read_to_string(&file).unwrap().contains(OLD));
+}
+
+// ---- Ownership: what only vrelay wrote is what vrelay removes ---------------
+
+const FOREIGN_OPENCODE: &str = "{\n  \"mcp\": {\n    \"vitruvian-desktop-relay-mcp\": {\n      \"type\": \"local\",\n      \"command\": [\"node\", \"/home/me/my-server.js\"]\n    }\n  }\n}\n";
+
+fn foreign_opencode_config(r: &Rig, text: &str) -> PathBuf {
+    std::fs::create_dir_all(r.opencode_dir()).unwrap();
+    let config = r.opencode_dir().join("opencode.jsonc");
+    std::fs::write(&config, text).unwrap();
+    config
+}
+
+#[test]
+fn opencode_install_does_not_overwrite_an_mcp_entry_of_the_same_name_that_is_not_vrelays() {
+    for text in [
+        FOREIGN_OPENCODE.to_string(),
+        FOREIGN_OPENCODE
+            .replace("\"mcp\": {\n    \"vitruvian-desktop-relay-mcp\"", "\"mcp\": {\n    \"servers\": {\n    \"vitruvian-desktop-relay-mcp\"")
+            .replace("    }\n  }\n}", "    }\n    }\n  }\n}"),
+        // vrelay's name, someone else's program: not shaped like ours.
+        "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": {\"command\": [\"/x/vrelay\", \"mcp\", \"--extra\"]}}}".to_string(),
+        "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": {\"command\": [\"/x/other\", \"mcp\"]}}}".to_string(),
+    ] {
+        let r = rig("opencode-foreign-entry", &["opencode"]);
+        let config = foreign_opencode_config(&r, &text);
+        let rep = r.install(Agent::OpenCode);
+        assert_eq!(rep.outcome, Outcome::Failed, "{text}: {rep:?}");
+        assert!(
+            rep.detail.contains("did not write") && rep.detail.contains("left alone"),
+            "{rep:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+        // Nothing else happened: no `opencode mcp add`, no skills.
+        assert!(r.calls_to("opencode").is_empty(), "{:?}", r.calls());
+        assert!(!skills_dir(&r).exists());
+    }
+}
+
+#[test]
+fn opencode_uninstall_leaves_an_mcp_entry_that_is_not_vrelays_and_says_so() {
+    let r = rig("opencode-uninstall-foreign-entry", &["opencode"]);
+    let config = foreign_opencode_config(&r, FOREIGN_OPENCODE);
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Skipped, "{rep:?}");
+    assert!(
+        rep.detail.contains("was not written by vrelay") && rep.detail.contains("left alone"),
+        "{rep:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), FOREIGN_OPENCODE);
+    // With skills of ours present as well: they go, the entry stays, both said.
+    let r = rig("opencode-uninstall-foreign-and-skills", &["opencode"]);
+    let write = |dir: &str| {
+        let d = skills_dir(&r).join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("SKILL.md"), "x").unwrap();
+        std::fs::write(d.join(".vitruvian-desktop-relay-mcp"), "").unwrap();
+    };
+    write("vrelay-setup");
+    let config = foreign_opencode_config(&r, FOREIGN_OPENCODE);
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    assert!(rep.detail.contains("skill vrelay-setup"), "{rep:?}");
+    assert!(rep.detail.contains("was not written by vrelay"), "{rep:?}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), FOREIGN_OPENCODE);
+    assert!(!skills_dir(&r).join("vrelay-setup").exists());
+}
+
+#[test]
+fn opencode_still_removes_and_replaces_its_own_entry() {
+    let r = rig("opencode-own-entry", &["opencode"]);
+    assert_eq!(r.install(Agent::OpenCode).outcome, Outcome::Installed);
+    // Again: its own entry is not "someone else's".
+    assert_eq!(r.install(Agent::OpenCode).outcome, Outcome::Installed);
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    assert!(rep.detail.contains("MCP server in"), "{rep:?}");
+}
+
+#[test]
+fn a_foreign_entry_under_the_earlier_name_survives_install_and_uninstall_in_opencode() {
+    let text = "{\"mcp\": {\"vitruvian-relay\": {\"type\": \"local\", \"command\": [\"node\", \"mine.js\"]}}}";
+    let r = rig("opencode-foreign-legacy", &["opencode"]);
+    let config = foreign_opencode_config(&r, text);
+    let rep = r.install(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    assert!(std::fs::read_to_string(&config)
+        .unwrap()
+        .contains("mine.js"));
+    let rep = r.uninstall(Agent::OpenCode);
+    assert_eq!(rep.outcome, Outcome::Removed, "{rep:?}");
+    let left = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        left.contains("vitruvian-relay") && left.contains("mine.js"),
+        "{left}"
+    );
+}
+
+#[test]
+fn antigravity_does_not_take_a_folder_that_only_borrows_the_name() {
+    // A manifest that says this plugin's name, with nothing else of ours.
+    for (label, name) in [("current", NAME), ("legacy", OLD)] {
+        let r = rig(&format!("agy-borrowed-{label}"), &["agy"]);
+        let dir = r.home.join(".gemini/config/plugins").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.json"), json!({"name": name}).to_string()).unwrap();
+        std::fs::write(dir.join("mine.txt"), "keep").unwrap();
+        // Its own server, not vrelay's.
+        std::fs::write(
+            dir.join("mcp_config.json"),
+            json!({"mcpServers": {name: {"command": "/home/me/other-tool", "args": ["serve"]}}})
+                .to_string(),
+        )
+        .unwrap();
+        let before = tree(&dir);
+        let uninstall = r.uninstall(Agent::Antigravity);
+        let install = r.install(Agent::Antigravity);
+        if name == NAME {
+            assert_eq!(uninstall.outcome, Outcome::Failed, "{uninstall:?}");
+            assert_eq!(install.outcome, Outcome::Failed, "{install:?}");
+        } else {
+            // The earlier name is cleaned up quietly when it is not ours.
+            assert_eq!(install.outcome, Outcome::Installed, "{install:?}");
+            assert!(
+                install.detail.contains("could not remove the earlier"),
+                "{install:?}"
+            );
+        }
+        assert_eq!(tree(&dir), before, "{label}");
+    }
+}
+
+#[test]
+fn antigravity_takes_what_an_earlier_version_wrote_without_a_marker() {
+    let r = rig("agy-no-marker", &["agy"]);
+    let dir = r.antigravity_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("plugin.json"), embedded("plugin.json")).unwrap();
+    std::fs::write(
+        dir.join("mcp_config.json"),
+        json!({"mcpServers": {NAME: {"command": r.cmd, "args": ["mcp"]}}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(r.install(Agent::Antigravity).outcome, Outcome::Installed);
+    assert!(dir.join(".vitruvian-desktop-relay-mcp").exists());
+    assert_eq!(r.uninstall(Agent::Antigravity).outcome, Outcome::Removed);
+    assert!(!dir.exists());
+}
+
+#[test]
+fn a_plugin_of_the_earlier_name_with_no_marketplace_of_vrelays_is_left_in_claude_and_codex() {
+    // Installed from some marketplace that is not vrelay's, whose own entry is
+    // not in the list: not known to be vrelay's, so not uninstalled.
+    let r = rig("legacy-claude-plugin", &["claude"]);
+    put_state(
+        &r,
+        "plugins.json",
+        json!([{"id": format!("{OLD}@{OLD}"), "scope": "user"}]),
+    );
+    let rep = r.install(Agent::ClaudeCode);
+    assert_eq!(rep.outcome, Outcome::Installed, "{rep:?}");
+    let rep = r.uninstall(Agent::ClaudeCode);
+    assert!(
+        r.calls()
+            .iter()
+            .all(|c| !c.contains(&format!("uninstall {OLD}@{OLD}"))),
+        "{:?} {rep:?}",
+        r.calls()
+    );
+    assert!(names(&r.json_state("plugins.json"), "id").contains(&format!("{OLD}@{OLD}")));
+    let r = rig("legacy-codex-plugin", &["codex"]);
+    put_state(
+        &r,
+        "cplugins.json",
+        json!([{"pluginId": format!("{OLD}@{OLD}")}]),
+    );
+    r.install(Agent::Codex);
+    r.uninstall(Agent::Codex);
+    assert!(
+        r.calls()
+            .iter()
+            .all(|c| !c.contains(&format!("remove {OLD}@{OLD}"))),
+        "{:?}",
+        r.calls()
+    );
+    assert!(names(&r.json_state("cplugins.json"), "pluginId").contains(&format!("{OLD}@{OLD}")));
+}
+
+#[test]
+fn a_foreign_current_extension_stops_gemini_before_the_earlier_name_is_touched() {
+    let r = rig("gemini-foreign-then-legacy", &["gemini"]);
+    std::fs::create_dir_all(r.gemini_source()).unwrap();
+    let mark = |name: &str, source: &Path| {
+        let d = r.home.join(".gemini/extensions").join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join(".gemini-extension-install.json"),
+            json!({"source": source, "type": "local"}).to_string(),
+        )
+        .unwrap();
+        d
+    };
+    // The earlier one is vrelay's; the current name is someone else's.
+    let old = mark(OLD, &r.gemini_source());
+    let foreign = mark(NAME, Path::new("/somewhere/else"));
+    let rep = r.install(Agent::Gemini);
+    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
+    assert!(old.is_dir() && foreign.is_dir());
+    assert!(
+        r.calls().iter().all(|c| !c.contains("uninstall")),
+        "{:?}",
+        r.calls()
+    );
+}
+
+// ---- Writing a file: its mode from the start, never through a link ----------
+
+#[test]
+fn a_new_file_has_its_mode_before_anything_is_written_to_it() {
+    let t = test_dir("write-mode");
+    std::fs::create_dir_all(&t).unwrap();
+    for mode in [0o600, 0o640, 0o644, 0o755, 0o400] {
+        let p = t.join(format!("f{mode:o}"));
+        let f = create_with_mode(&p, mode).unwrap();
+        let meta = f.metadata().unwrap();
+        assert_eq!(meta.len(), 0, "something was already in it");
+        assert_eq!(meta.permissions().mode() & 0o777, mode, "{mode:o}");
+    }
+    // It never takes a file or a link that is already there.
+    let victim = t.join("victim");
+    std::fs::write(&victim, "keep").unwrap();
+    symlink(&victim, t.join("planted")).unwrap();
+    assert!(create_with_mode(&t.join("planted"), 0o600).is_err());
+    assert!(create_with_mode(&victim, 0o600).is_err());
+    assert!(create_with_mode(&t.join("dangling-target"), 0o600).is_ok());
+    symlink(t.join("nowhere"), t.join("dangling")).unwrap();
+    assert!(create_with_mode(&t.join("dangling"), 0o600).is_err());
+    assert!(
+        !t.join("nowhere").exists(),
+        "it wrote through a dangling link"
+    );
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+}
+
+#[test]
+fn a_file_is_written_whole_with_its_mode_and_no_temp_file_is_left() {
+    let t = test_dir("write-file");
+    for mode in [0o600, 0o644] {
+        let p = t.join(format!("sub/cfg{mode:o}.json"));
+        write_file_mode(&p, b"first", mode).unwrap();
+        write_file_mode(&p, b"second", mode).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "second");
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+    }
+    let names: Vec<_> = std::fs::read_dir(t.join("sub"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.iter().all(|n| !n.starts_with('.')), "{names:?}");
+    // A 0600 file is never briefly wider: the same call over an existing file
+    // with another mode ends with the new one.
+    let p = t.join("sub/cfg600.json");
+    write_file_mode(&p, b"x", 0o644).unwrap();
+    assert_eq!(
+        std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+}
+
+#[test]
+fn a_file_is_never_written_through_a_link_at_its_name() {
+    let t = test_dir("write-link");
+    std::fs::create_dir_all(&t).unwrap();
+    let target = t.join("dotfiles/real.json");
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, "mine").unwrap();
+    let link = t.join("config.json");
+    symlink(&target, &link).unwrap();
+    let err = write_file_mode(&link, b"overwritten", 0o644).unwrap_err();
+    assert!(err.contains("symbolic link"), "{err}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "mine");
+    assert!(std::fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    // Writing where the link points (what the callers that follow a link do)
+    // is how a linked config is edited.
+    write_file_mode(&target, b"edited", 0o644).unwrap();
+    assert_eq!(std::fs::read_to_string(&link).unwrap(), "edited");
+    // And no temp file was left beside either.
+    assert_eq!(std::fs::read_dir(&t).unwrap().count(), 2);
+    assert_eq!(
+        std::fs::read_dir(target.parent().unwrap()).unwrap().count(),
+        1
+    );
 }

@@ -548,41 +548,26 @@ impl Installer<'_> {
             return Ok((Outcome::Skipped, "claude is not on PATH".into()));
         };
         let dir = self.claude_dir();
-        let migrated = self.migrate_claude();
-        replace_dir(&dir, |tmp| self.write_claude_marketplace(tmp))?;
+        // Before anything is written or removed, the earlier name's cleanup
+        // included: a marketplace of this name that vrelay did not register is
+        // someone's own, as a foreign folder is for the other agents.
         let markets = self.claude_marketplaces(&claude)?;
-        let id = format!("{NAME}@{NAME}");
-        let mut detail = format!("plugin {id}, read from {}", dir.display());
-        match markets.iter().find(|(n, _)| n == NAME).map(|(_, p)| p) {
-            Some(where_) if !same_path(where_, &dir) => {
-                // A marketplace of the same name registered from somewhere
-                // else, such as a repository checkout. Two cannot share the
-                // name, so it moves here; if the move fails, the old one is
-                // put back.
-                self.run(&claude, &["plugin", "marketplace", "remove", NAME])?;
-                let dir_s = utf8(&dir)?;
-                if let Err(e) = self.run(&claude, &["plugin", "marketplace", "add", dir_s]) {
-                    let w = where_.display().to_string();
-                    return Err(
-                        match self.run(&claude, &["plugin", "marketplace", "add", &w]) {
-                            Ok(_) => format!("{e} (the marketplace at {w} is registered again)"),
-                            Err(back) => {
-                                format!(
-                                    "{e}; putting back the marketplace at {w} also failed: {back}"
-                                )
-                            }
-                        },
-                    );
-                }
-                detail.push_str(&format!(
-                    " (replaced the marketplace registered from {})",
+        if let Some((_, where_)) = markets.iter().find(|(n, _)| n == NAME) {
+            if !same_path(where_, &dir) {
+                return Err(format!(
+                    "a Claude Code marketplace named {NAME} is registered from {}, not by \
+                     vrelay agents install, so it was left alone: remove it with `claude plugin \
+                     marketplace remove {NAME}` and run this again",
                     where_.display()
                 ));
             }
-            Some(_) => {}
-            None => {
-                self.run(&claude, &["plugin", "marketplace", "add", utf8(&dir)?])?;
-            }
+        }
+        let migrated = self.migrate_claude();
+        replace_dir(&dir, |tmp| self.write_claude_marketplace(tmp))?;
+        let id = format!("{NAME}@{NAME}");
+        let mut detail = format!("plugin {id}, read from {}", dir.display());
+        if !markets.iter().any(|(n, _)| n == NAME) {
+            self.run(&claude, &["plugin", "marketplace", "add", utf8(&dir)?])?;
         }
         if self.claude_plugin_installed(&claude, &id)? {
             // Already there: take the new files. The marketplace is a folder
@@ -643,7 +628,11 @@ impl Installer<'_> {
             }
         }
         let id = format!("{name}@{name}");
-        if self.claude_plugin_installed(&claude, &id)? {
+        // The earlier name is only cleaned up when its marketplace is the one
+        // vrelay registered (checked above): a plugin of that name with no such
+        // marketplace is not known to be vrelay's.
+        let mine = name == NAME || ours.is_some();
+        if mine && self.claude_plugin_installed(&claude, &id)? {
             self.run(&claude, &["plugin", "uninstall", &id, "--scope", "user"])?;
             did = true;
         }
@@ -745,8 +734,9 @@ impl Installer<'_> {
             ));
         }
         let dir = self.antigravity_dir(NAME);
-        let migrated = self.migrate_antigravity();
+        // Before anything is changed, the earlier name's cleanup included.
         check_antigravity_owned(&dir, NAME)?;
+        let migrated = self.migrate_antigravity();
         let mcp = self.mcp_config()?;
         replace_dir(&dir, |tmp| {
             write_file(
@@ -754,6 +744,7 @@ impl Installer<'_> {
                 self.plugin.read("plugin.json")?.as_bytes(),
             )?;
             write_file(&tmp.join("mcp_config.json"), &mcp)?;
+            write_file(&tmp.join(SKILL_MARKER), SKILL_MARKER_NOTE.as_bytes())?;
             self.write_skills(&tmp.join("skills"))
         })?;
         let mut detail = format!("plugin folder {}", dir.display());
@@ -792,9 +783,10 @@ impl Installer<'_> {
         };
         let source = self.gemini_source();
         let installed = self.gemini_dir(NAME);
-        let migrated = self.migrate_gemini();
-        // Before anything is written or changed.
+        // Before anything is written or changed, the earlier name's cleanup
+        // included.
         check_gemini_owned(&installed, &source, NAME)?;
+        let migrated = self.migrate_gemini();
         let mut manifest = self.plugin.json("gemini-extension.json")?;
         manifest["mcpServers"] = json!({NAME: self.server()?});
         let manifest = marshal(&manifest)?;
@@ -884,36 +876,24 @@ impl Installer<'_> {
             return Ok((Outcome::Skipped, "codex is not on PATH".into()));
         };
         let dir = self.codex_dir();
-        let migrated = self.migrate_codex();
-        replace_dir(&dir, |tmp| self.write_codex_marketplace(tmp))?;
+        // Before anything is written or removed (see `install_claude`).
         let markets = self.codex_marketplaces(&codex)?;
-        let id = format!("{NAME}@{NAME}");
-        let mut detail = format!("plugin {id}, read from {}", dir.display());
-        match markets.iter().find(|(n, _)| n == NAME).map(|(_, p)| p) {
-            Some(where_) if !same_path(where_, &dir) => {
-                // Codex refuses a second marketplace of this name from another
-                // source. Move it here, and put the old one back if that fails.
-                self.run(&codex, &["plugin", "marketplace", "remove", NAME])?;
-                if let Err(e) = self.run(&codex, &["plugin", "marketplace", "add", utf8(&dir)?]) {
-                    let w = where_.display().to_string();
-                    return Err(
-                        match self.run(&codex, &["plugin", "marketplace", "add", &w]) {
-                            Ok(_) => format!("{e} (the marketplace at {w} is registered again)"),
-                            Err(back) => format!(
-                                "{e}; putting back the marketplace at {w} also failed: {back}"
-                            ),
-                        },
-                    );
-                }
-                detail.push_str(&format!(
-                    " (replaced the marketplace registered from {})",
+        if let Some((_, where_)) = markets.iter().find(|(n, _)| n == NAME) {
+            if !same_path(where_, &dir) {
+                return Err(format!(
+                    "a Codex marketplace named {NAME} is registered from {}, not by vrelay \
+                     agents install, so it was left alone: remove it with `codex plugin \
+                     marketplace remove {NAME}` and run this again",
                     where_.display()
                 ));
             }
-            Some(_) => {}
-            None => {
-                self.run(&codex, &["plugin", "marketplace", "add", utf8(&dir)?])?;
-            }
+        }
+        let migrated = self.migrate_codex();
+        replace_dir(&dir, |tmp| self.write_codex_marketplace(tmp))?;
+        let id = format!("{NAME}@{NAME}");
+        let mut detail = format!("plugin {id}, read from {}", dir.display());
+        if !markets.iter().any(|(n, _)| n == NAME) {
+            self.run(&codex, &["plugin", "marketplace", "add", utf8(&dir)?])?;
         }
         // The install and the update in one: it takes the folder as it is now
         // (a new version is a new cached copy) and is harmless twice.
@@ -963,7 +943,9 @@ impl Installer<'_> {
             }
         }
         let id = format!("{name}@{name}");
-        if self.codex_plugin_installed(&codex, &id)? {
+        // As for Claude Code: the earlier name only with its own marketplace.
+        let mine = name == NAME || ours.is_some();
+        if mine && self.codex_plugin_installed(&codex, &id)? {
             self.run(&codex, &["plugin", "remove", &id])?;
             did = true;
         }
@@ -1219,17 +1201,28 @@ impl Installer<'_> {
         let command = self.command_str()?;
         let skills = self.plugin.skill_names()?;
         let root = self.opencode_skills_dir();
-        // Check every folder before changing anything.
+        // Check every folder, and the config's entry of this name, before
+        // changing anything: `opencode mcp add` would overwrite an entry that
+        // is someone's own.
         for s in &skills {
             check_skill_owned(&root.join(s))?;
         }
+        if let Some((file, entry)) = self.opencode_server(NAME)? {
+            if !opencode_entry_is_ours(&entry) {
+                return Err(format!(
+                    "{} already has an MCP server entry named {NAME:?} that vrelay did not \
+                     write, so it was left alone: remove it (or rename it) and run this again",
+                    file.display()
+                ));
+            }
+        }
         // The entry an earlier version wrote under its old name goes first.
-        let migrated = match self.remove_opencode_server(LEGACY_NAME, true) {
-            Ok(Some(f)) => Some(format!(
+        let migrated = match self.remove_opencode_server(LEGACY_NAME) {
+            Ok((Some(f), _)) => Some(format!(
                 "removed the earlier {LEGACY_NAME} MCP server from {}",
                 f.display()
             )),
-            Ok(None) => None,
+            Ok((None, _)) => None,
             Err(e) => Some(format!("could not remove the earlier {LEGACY_NAME}: {e}")),
         };
         // OpenCode's own command edits its config and keeps the comments in it.
@@ -1284,31 +1277,45 @@ impl Installer<'_> {
             remove_all(&root.join(s))?;
             done.push(format!("skill {s}"));
         }
-        if let Some(file) = self.remove_opencode_server(NAME, false)? {
-            done.insert(0, format!("MCP server in {}", file.display()));
+        // Only an entry vrelay wrote: an entry of this name that is someone's
+        // own stays, and is said so.
+        let mut kept: Vec<String> = Vec::new();
+        match self.remove_opencode_server(NAME)? {
+            (Some(file), _) => done.insert(0, format!("MCP server in {}", file.display())),
+            (None, Some(file)) => kept.push(format!(
+                "the MCP server entry named {NAME:?} in {} was not written by vrelay, so it was \
+                 left alone",
+                file.display()
+            )),
+            (None, None) => {}
         }
         // And the one an earlier version wrote under its old name.
-        match self.remove_opencode_server(LEGACY_NAME, true) {
-            Ok(Some(file)) => done.insert(
+        match self.remove_opencode_server(LEGACY_NAME) {
+            Ok((Some(file), _)) => done.insert(
                 0,
                 format!("the earlier {LEGACY_NAME} MCP server in {}", file.display()),
             ),
-            Ok(None) => {}
+            Ok(_) => {}
             Err(e) => done.push(format!("could not remove the earlier {LEGACY_NAME}: {e}")),
         }
         if done.is_empty() {
-            return Ok((Outcome::Skipped, "not installed".into()));
+            return Ok((
+                Outcome::Skipped,
+                if kept.is_empty() {
+                    "not installed".into()
+                } else {
+                    kept.join("; ")
+                },
+            ));
         }
+        done.extend(kept);
         Ok((Outcome::Removed, done.join(", ")))
     }
 
-    /// Deletes the server entry from OpenCode's global config, keeping the
-    /// rest of the file, comments included, as it was. A config that is a
-    /// link (into a dotfiles repository, say) is edited where it points.
-    ///
-    /// With `only_ours`, an entry is removed only if it is shaped like the one
-    /// this installer writes (`command` = `[<a vrelay>, "mcp"]`, nothing else).
-    fn remove_opencode_server(&self, name: &str, only_ours: bool) -> Result<Option<PathBuf>> {
+    /// OpenCode's global config file(s) that exist, with each one's text read
+    /// where it points (a link, into a dotfiles repository say, is followed).
+    fn opencode_configs(&self) -> Result<Vec<(PathBuf, PathBuf, String)>> {
+        let mut out = Vec::new();
         for fname in ["opencode.jsonc", "opencode.json"] {
             let file = self.opencode_dir().join(fname);
             if std::fs::symlink_metadata(&file).is_err() {
@@ -1316,17 +1323,57 @@ impl Installer<'_> {
             }
             let target =
                 std::fs::canonicalize(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let mut text = std::fs::read_to_string(&target)
+            let text = std::fs::read_to_string(&target)
                 .map_err(|e| format!("read {}: {e}", target.display()))?;
+            out.push((file, target, text));
+        }
+        Ok(out)
+    }
+
+    /// The MCP server entry named `name` in OpenCode's global config (under
+    /// `mcp` or `mcp.servers`), and the file it is in. A config that does not
+    /// parse has none to find: OpenCode will say so itself.
+    fn opencode_server(&self, name: &str) -> Result<Option<(PathBuf, Value)>> {
+        for (file, _, text) in self.opencode_configs()? {
+            for at in [&["mcp", "servers", name][..], &["mcp", name][..]] {
+                if let Some(v) = jsonc::member_value(&text, at).ok().flatten() {
+                    return Ok(Some((file, v)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Deletes the server entry named `name` from OpenCode's global config,
+    /// keeping the rest of the file, comments included, as it was. A config
+    /// that is a link is edited where it points.
+    ///
+    /// Only an entry shaped like the one this installer writes
+    /// ([`opencode_entry_is_ours`]) is removed. Returns the file it was removed
+    /// from, and (when nothing was removed) the file holding an entry of that
+    /// name that is not vrelay's, which is left as it is.
+    fn remove_opencode_server(&self, name: &str) -> Result<(Option<PathBuf>, Option<PathBuf>)> {
+        let mut foreign = None;
+        for (file, target, mut text) in self.opencode_configs()? {
             let mut removed_any = false;
             for at in [&["mcp", "servers", name][..], &["mcp", name][..]] {
-                if only_ours
-                    && !jsonc::member_value(&text, at)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|v| opencode_entry_is_ours(&v))
-                {
-                    continue;
+                match jsonc::member_value(&text, at) {
+                    Ok(Some(v)) if opencode_entry_is_ours(&v) => {}
+                    Ok(Some(_)) => {
+                        foreign.get_or_insert_with(|| file.clone());
+                        continue;
+                    }
+                    Ok(None) => continue,
+                    // The earlier name is looked for quietly; for this one,
+                    // a config that cannot be read is said, so it is not
+                    // taken for "not installed".
+                    Err(_) if name == LEGACY_NAME => continue,
+                    Err(e) => {
+                        return Err(format!(
+                        "could not edit {} ({e}): remove the {name:?} entry under \"mcp\" by hand",
+                        file.display()
+                    ))
+                    }
                 }
                 let (out, removed) = jsonc::remove_member(&text, at).map_err(|e| {
                     format!(
@@ -1351,9 +1398,9 @@ impl Installer<'_> {
                     & 0o777
             };
             write_file_mode(&target, text.as_bytes(), mode)?;
-            return Ok(Some(file));
+            return Ok((Some(file), None));
         }
-        Ok(None)
+        Ok((None, foreign))
     }
 }
 
@@ -1371,9 +1418,37 @@ fn opencode_entry_is_ours(v: &Value) -> bool {
         })
 }
 
-/// Refuses a plugin folder that some other plugin owns, and a link: install
+/// Whether an Antigravity `mcp_config.json` is the one this installer writes:
+/// one server, `name`, running `[<an absolute path ending /vrelay>] mcp` and
+/// nothing else in it.
+fn antigravity_config_is_ours(text: &str, name: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let Some(top) = v.as_object() else {
+        return false;
+    };
+    let Some(servers) = top.get("mcpServers").and_then(Value::as_object) else {
+        return false;
+    };
+    top.len() == 1
+        && servers.len() == 1
+        && servers.get(name).is_some_and(|e| {
+            e.as_object().is_some_and(|o| o.len() == 2)
+                && e.get("args") == Some(&json!(["mcp"]))
+                && e.get("command").and_then(Value::as_str).is_some_and(|c| {
+                    let p = Path::new(c);
+                    p.is_absolute() && p.file_name().is_some_and(|n| n == "vrelay")
+                })
+        })
+}
+
+/// Refuses a plugin folder that vrelay did not write, and a link: install
 /// never writes one, so it is someone's own setup, such as a link into a
-/// checkout.
+/// checkout. A folder is vrelay's when its manifest names this plugin *and* it
+/// carries the marker install leaves, or (what an earlier version wrote, with
+/// no marker) its `mcp_config.json` is exactly the server entry install writes:
+/// a folder that only borrows the name is not.
 fn check_antigravity_owned(dir: &Path, name: &str) -> Result<()> {
     let Ok(info) = std::fs::symlink_metadata(dir) else {
         return Ok(());
@@ -1388,11 +1463,14 @@ fn check_antigravity_owned(dir: &Path, name: &str) -> Result<()> {
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string));
-    if named.as_deref() == Some(name) {
+    let written_by_us = has_marker(dir)
+        || std::fs::read_to_string(dir.join("mcp_config.json"))
+            .is_ok_and(|t| antigravity_config_is_ours(&t, name));
+    if named.as_deref() == Some(name) && written_by_us {
         return Ok(());
     }
     Err(format!(
-        "{} exists but is not this plugin, so it was left alone: move it away and run this again",
+        "{} exists but is not a plugin vrelay wrote, so it was left alone: move it away and run this again",
         dir.display()
     ))
 }
@@ -1576,21 +1654,62 @@ fn write_file(name: &Path, data: &[u8]) -> Result<()> {
     write_file_mode(name, data, 0o644)
 }
 
-/// Writes through a temporary file and a rename, so a crash never leaves a
-/// truncated file behind.
-fn write_file_mode(name: &Path, data: &[u8], mode: u32) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+/// Creates a new file `path` (it must not exist, and a link there is never
+/// followed) that has `mode` from the start, so nothing is ever in it that
+/// another user could read through a wider mode.
+pub(crate) fn create_with_mode(path: &Path, mode: u32) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        // O_CREAT | O_EXCL: fails if anything is there, a link included.
+        .create_new(true)
+        .mode(mode)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    // The umask can only have narrowed what it was created with; make it exact
+    // before any data goes in.
+    f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    Ok(f)
+}
+
+/// Writes `data` to `name` with `mode`, atomically: into a new temporary file
+/// in the same folder that has `mode` from the start, then renamed over `name`,
+/// so a crash never leaves a truncated file and the file is never wider than
+/// `mode`. A link at `name` is refused, not followed: a caller that means to
+/// edit where a link points resolves it first (as OpenCode's and Claude
+/// Desktop's configs are) and passes the target.
+pub(crate) fn write_file_mode(name: &Path, data: &[u8], mode: u32) -> Result<()> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let parent = name.parent().ok_or("a file with no folder")?;
     std::fs::create_dir_all(parent).map_err(|e| io_err("create", parent, e))?;
-    let tmp = parent.join(format!(
-        ".{}-{}",
-        name.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id()
-    ));
-    let write = || -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
+    if std::fs::symlink_metadata(name).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!(
+            "{} is a symbolic link; vrelay does not write through one",
+            name.display()
+        ));
+    }
+    let base = name.file_name().unwrap_or_default().to_string_lossy();
+    let mut attempt = 0;
+    let (tmp, mut f) = loop {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let tmp = parent.join(format!(
+            ".{base}-{}-{}-{nanos}",
+            std::process::id(),
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        match create_with_mode(&tmp, mode) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1
+            }
+            Err(e) => return Err(io_err("write", name, e)),
+        }
+    };
+    let mut write = || -> std::io::Result<()> {
         f.write_all(data)?;
-        f.set_permissions(std::fs::Permissions::from_mode(mode))?;
         f.sync_all()?;
         std::fs::rename(&tmp, name)
     };
@@ -1619,7 +1738,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// Picks the vrelay the agents will run: the one given, or the one running
 /// now. A copy inside a build folder or a temporary folder would vanish, so it
-/// is refused unless named on purpose.
+/// is refused, named on purpose or not.
 pub fn install_command(
     explicit: Option<&str>,
     executable: &dyn Fn() -> std::io::Result<PathBuf>,
@@ -1639,13 +1758,22 @@ pub fn install_command(
             return Err(format!("{} is not an executable file", abs.display()));
         }
     }
-    if explicit.is_none() && looks_temporary(&abs, temp_roots) {
-        return Err(format!(
-            "this vrelay is running from a build or temporary folder ({}), which agents cannot \
-             rely on: install vrelay (`install --from`, or the install target) and run \
-             `~/.local/share/vrelay/vrelay agents install`, or pass --command PATH",
-            abs.display()
-        ));
+    if looks_temporary(&abs, temp_roots) {
+        return Err(if explicit.is_some() {
+            format!(
+                "{} is in a build or temporary folder, which agents cannot rely on (it \
+                 disappears with a clean or a reboot): pass the installed vrelay, \
+                 `~/.local/share/vrelay/vrelay`",
+                abs.display()
+            )
+        } else {
+            format!(
+                "this vrelay is running from a build or temporary folder ({}), which agents \
+                 cannot rely on: install vrelay (`install --from`, or the install target) and \
+                 run `~/.local/share/vrelay/vrelay agents install`",
+                abs.display()
+            )
+        });
     }
     Ok(abs)
 }
