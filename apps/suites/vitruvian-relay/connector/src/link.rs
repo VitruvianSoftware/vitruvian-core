@@ -113,9 +113,12 @@ pub const BLIND: &str = "vrelay could not read its record of started calls, so i
 /// What a call that arrives while vrelay is stopping is told.
 pub const RESTARTING: &str = "vrelay is restarting (it is being updated or stopped); this call \
                               was not run. Try it again in a moment.";
-/// How long a stopping vrelay waits for calls to finish: launchd kills the
-/// agent 20 s after SIGTERM (`ExitTimeOut` in its plist), and this leaves 5 s.
-pub const DRAIN_SECS: u64 = 15;
+/// How long a stopping vrelay waits for calls to finish and results to be
+/// acknowledged. One step of the stop budget in [`crate::stopping`], which adds
+/// the steps up against launchd's `ExitTimeOut`.
+pub const DRAIN_SECS: u64 = crate::stopping::DRAIN_SECS;
+/// How long it then spends sending what is still queued.
+pub const FLUSH_SECS: u64 = crate::stopping::FLUSH_SECS;
 pub const BUSY: &str = "Too many calls are running on the computer; not run.";
 pub const DIALOG_OPEN: &str = "Another call is waiting for an answer on the computer; not run.";
 pub const EVICTED: &str =
@@ -189,10 +192,12 @@ pub struct Timing {
     /// for the next link either way.
     pub reconnect_grace: Duration,
     /// Told to stop (SIGTERM), the link stops taking calls and waits this long
-    /// for the ones running to finish and send their results, before it goes
-    /// down. Shorter than launchd's `ExitTimeOut` for the agent (20 s), which
-    /// would kill it.
+    /// for the ones running to finish and for the relay to acknowledge every
+    /// result, before it goes down. Part of the stop budget in
+    /// [`crate::stopping`], which stays inside launchd's `ExitTimeOut`.
     pub drain_wait: Duration,
+    /// Then, however the wait ended, this long to send what is still queued.
+    pub flush_wait: Duration,
 }
 
 impl Default for Timing {
@@ -224,6 +229,7 @@ impl Default for Timing {
             log_wait: Duration::from_secs(10),
             reconnect_grace: Duration::from_secs(RECONNECT_GRACE_SECS),
             drain_wait: Duration::from_secs(DRAIN_SECS),
+            flush_wait: Duration::from_secs(FLUSH_SECS),
         }
     }
 }
@@ -2706,19 +2712,24 @@ async fn session<T: Tools, A: Asker>(
     let why: String = loop {
         tokio::select! {
             _ = &mut welcome_by, if welcomed.is_none() => break "no welcome from the relay".into(),
-            // Told to stop. If calls are running, they finish first (and their
-            // results go out over this link); new ones are refused meanwhile.
+            // Told to stop. New calls are refused from here on. Calls running
+            // finish and their results go out over this link; and results
+            // already made, or queued to go, are sent and acknowledged, even
+            // with nothing running (the drain check below ends the wait the
+            // moment there is nothing left, so an idle stop is immediate).
             _ = stopped(shutdown), if drain_until.is_none() => {
                 shared.draining.store(true, Ordering::SeqCst);
-                let running = shared.calls.lock().unwrap().in_flight();
-                if running == 0 {
-                    shut = true;
-                    break "vrelay is stopping".into();
+                let (running, unacked) = {
+                    let calls = shared.calls.lock().unwrap();
+                    (calls.in_flight(), calls.unacked(clock()).len())
+                };
+                if running > 0 || unacked > 0 {
+                    log(&format!(
+                        "stopping: letting {running} call(s) finish and {unacked} result(s) \
+                         be acknowledged first (up to {:?})",
+                        t.drain_wait
+                    ));
                 }
-                log(&format!(
-                    "stopping: letting {running} call(s) finish first (up to {:?})",
-                    t.drain_wait
-                ));
                 drain_until = Some(tokio::time::Instant::now() + t.drain_wait);
             }
             _ = drain_check.tick(), if drain_until.is_some() => {
@@ -2731,11 +2742,17 @@ async fn session<T: Tools, A: Asker>(
                 };
                 let over = tokio::time::Instant::now() >= drain_until.unwrap();
                 if (running == 0 && unacked == 0) || over {
-                    // Whatever is queued goes out before the link does.
-                    while let Ok(f) = out_rx.try_recv() {
-                        if send(&mut sink, &f, t.send_timeout).await.is_err() {
-                            break;
+                    // Whatever is queued goes out before the link does, within
+                    // its own bound: a stuck socket must not eat the budget.
+                    let flush = async {
+                        while let Ok(f) = out_rx.try_recv() {
+                            if send(&mut sink, &f, t.send_timeout).await.is_err() {
+                                break;
+                            }
                         }
+                    };
+                    if tokio::time::timeout(t.flush_wait, flush).await.is_err() {
+                        log(&format!("stopping: results still queued after {:?}; dropped", t.flush_wait));
                     }
                     shut = true;
                     break if running == 0 && unacked == 0 {

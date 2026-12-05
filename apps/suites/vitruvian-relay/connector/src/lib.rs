@@ -38,6 +38,7 @@ pub mod rules;
 pub mod secrets;
 pub mod state;
 pub mod status;
+pub mod stopping;
 pub mod tarcheck;
 pub mod update;
 pub mod version;

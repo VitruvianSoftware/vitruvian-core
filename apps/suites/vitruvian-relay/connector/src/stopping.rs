@@ -1,0 +1,131 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! How long vrelay may take to stop, as one budget.
+//!
+//! launchd sends SIGTERM and, `ExitTimeOut` seconds later, SIGKILL (the plist
+//! in `scripts/` sets it). Everything vrelay does between the two has to fit,
+//! or the agent is killed in the middle of it: waiting for running calls,
+//! sending their results, closing dialogs, stopping desktop-commander. Each of
+//! those has its own bound; this module holds the numbers side by side so a
+//! test can add them up, and a watchdog that ends the process at the budget
+//! whatever any one of them does.
+
+use std::time::Duration;
+
+/// The whole stop, from SIGTERM to exit. Past it the watchdog ends the process.
+pub const STOP_SECS: u64 = 22;
+/// What launchd allows after SIGTERM: the `ExitTimeOut` the shipped plist sets; the
+/// budget is shorter than this, so vrelay is never killed in the middle of its
+/// own stop.
+pub const EXIT_TIMEOUT_SECS: u64 = 30;
+/// Waiting for running calls and for the relay to acknowledge their results
+/// ([`crate::link::Timing::drain_wait`]).
+pub const DRAIN_SECS: u64 = 10;
+/// Sending whatever is still queued once the wait is over
+/// ([`crate::link::Timing::flush_wait`]).
+pub const FLUSH_SECS: u64 = 2;
+/// Open dialogs and call tasks, after the link is down (`main.rs`).
+pub const RUNTIME_SHUTDOWN_SECS: u64 = 2;
+/// desktop-commander: asked to quit, then SIGTERM, then SIGKILL
+/// ([`crate::bridge::Bridge::stop`] blocks for up to about this long).
+pub const BRIDGE_STOP_SECS: u64 = 6;
+
+/// The steps of a stop, in the order they run, added up.
+pub fn steps_total() -> Duration {
+    Duration::from_secs(DRAIN_SECS + FLUSH_SECS + RUNTIME_SHUTDOWN_SECS + BRIDGE_STOP_SECS)
+}
+
+/// Runs `at_expiry` once `budget` has passed, on a thread of its own (so a
+/// stuck runtime or a blocked call cannot hold it up). `vrelay run` arms it at
+/// SIGTERM, with an `at_expiry` that exits the process.
+pub fn watchdog(budget: Duration, at_expiry: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new()
+        .name("vrelay-stop-watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(budget);
+            at_expiry();
+        });
+}
+
+/// What `vrelay run` does on SIGTERM or Ctrl-C: starts the budget, then tells
+/// the link to stop. The budget is armed first, so nothing the stop does can
+/// delay it.
+pub fn begin_stop(
+    stop: &tokio::sync::watch::Sender<bool>,
+    budget: Duration,
+    at_expiry: impl FnOnce() + Send + 'static,
+) {
+    watchdog(budget, at_expiry);
+    let _ = stop.send(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    #[test]
+    fn the_steps_of_a_stop_fit_the_budget_and_the_budget_fits_launchd() {
+        assert!(
+            steps_total() <= Duration::from_secs(STOP_SECS),
+            "{:?} of steps against a budget of {STOP_SECS} s",
+            steps_total()
+        );
+        assert!(
+            STOP_SECS + 5 <= EXIT_TIMEOUT_SECS,
+            "a budget of {STOP_SECS} s leaves no room before launchd's {EXIT_TIMEOUT_SECS} s"
+        );
+    }
+
+    #[test]
+    fn begin_stop_tells_the_link_to_stop_and_starts_the_budget() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let (done_tx, done_rx) = mpsc::channel();
+        begin_stop(&tx, Duration::from_millis(100), move || {
+            let _ = done_tx.send(());
+        });
+        assert!(*rx.borrow(), "the link was not told to stop");
+        done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the budget was not started");
+    }
+
+    #[test]
+    fn the_watchdog_fires_at_its_budget_while_the_stop_is_stuck() {
+        let (tx, rx) = mpsc::channel();
+        let began = Instant::now();
+        watchdog(Duration::from_millis(150), move || {
+            let _ = tx.send(Instant::now());
+        });
+        // The "stop" is blocked far longer than the budget.
+        let stuck = std::thread::spawn(|| std::thread::sleep(Duration::from_secs(20)));
+        let fired = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the watchdog did not fire");
+        assert!(
+            fired - began >= Duration::from_millis(140),
+            "{:?}",
+            fired - began
+        );
+        assert!(!stuck.is_finished(), "the stuck step finished by itself");
+    }
+}

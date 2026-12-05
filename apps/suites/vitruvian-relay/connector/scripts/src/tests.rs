@@ -1825,7 +1825,10 @@ fn the_update_agent_is_loaded_last_after_the_plugins() {
 
 #[test]
 fn the_shipped_plist_sets_the_exit_timeout_the_installer_reads() {
-    assert_eq!(exit_timeout_secs(TEMPLATE), Some(20));
+    assert_eq!(
+        exit_timeout_secs(TEMPLATE),
+        Some(vitruvian_relay_connector::stopping::EXIT_TIMEOUT_SECS)
+    );
     let rendered = render_plist(
         TEMPLATE,
         Path::new("/b"),
@@ -1835,7 +1838,7 @@ fn the_shipped_plist_sets_the_exit_timeout_the_installer_reads() {
     );
     assert_eq!(
         exit_timeout_secs(&rendered),
-        Some(LAUNCHD_EXIT_TIMEOUT_SECS)
+        Some(vitruvian_relay_connector::stopping::EXIT_TIMEOUT_SECS)
     );
     // The update agent runs and finishes: it has none.
     assert_eq!(exit_timeout_secs(UPDATE_TEMPLATE), None);
@@ -1864,7 +1867,7 @@ fn the_wait_is_launchds_exit_timeout_plus_a_margin_and_never_less_than_its_defau
         t.bootout(Some("<key>ExitTimeOut</key><integer>60</integer>")),
         Duration::from_secs(65)
     );
-    assert_eq!(t.bootout(Some(TEMPLATE)), Duration::from_secs(25));
+    assert_eq!(t.bootout(Some(TEMPLATE)), Duration::from_secs(35));
     // An older plist with no ExitTimeOut is stopped by launchd after 20 s.
     assert_eq!(t.bootout(Some("<dict/>")), Duration::from_secs(25));
     assert_eq!(t.bootout(None), Duration::from_secs(25));
@@ -1903,17 +1906,25 @@ fn the_install_waits_as_long_as_launchd_gives_the_agent_to_exit() {
 
 #[test]
 fn a_stopping_vrelay_finishes_its_calls_before_launchd_would_kill_it() {
-    // launchd kills the agent ExitTimeOut seconds after SIGTERM; the agent
-    // waits for its running calls less long than that, with a margin.
+    use vitruvian_relay_connector::stopping;
+    // launchd kills the agent ExitTimeOut seconds after SIGTERM. Every step of a
+    // stop (waiting for calls, sending results, closing dialogs, stopping
+    // desktop-commander) adds up inside the budget, and the budget inside that.
     let exit = exit_timeout_secs(TEMPLATE).expect("the plist sets ExitTimeOut");
-    let drain = vitruvian_relay_connector::link::Timing::default().drain_wait;
-    assert_eq!(
-        drain,
-        Duration::from_secs(vitruvian_relay_connector::link::DRAIN_SECS)
+    let timing = vitruvian_relay_connector::link::Timing::default();
+    assert_eq!(timing.drain_wait, Duration::from_secs(stopping::DRAIN_SECS));
+    assert_eq!(timing.flush_wait, Duration::from_secs(stopping::FLUSH_SECS));
+    assert_eq!(exit, stopping::EXIT_TIMEOUT_SECS);
+    assert!(
+        stopping::steps_total() <= Duration::from_secs(stopping::STOP_SECS),
+        "{:?} of steps against a budget of {} s",
+        stopping::steps_total(),
+        stopping::STOP_SECS
     );
     assert!(
-        drain + Duration::from_secs(3) <= Duration::from_secs(exit),
-        "{drain:?} of waiting for calls against launchd's {exit} s"
+        stopping::STOP_SECS + 5 <= exit,
+        "a stop budget of {} s against launchd's {exit} s",
+        stopping::STOP_SECS
     );
     // And the installer waits for the agent to be gone longer than that.
     assert!(Timing::default().bootout(Some(TEMPLATE)) > Duration::from_secs(exit));

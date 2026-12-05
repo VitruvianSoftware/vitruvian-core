@@ -133,10 +133,10 @@ hours (the wait is counted from the first deferral, and a failed attempt does
 not restart it). A call that starts in the moments `status.json` does not show
 yet is not cut off either: told to stop (SIGTERM), `vrelay run` takes no new
 call (it answers "vrelay is restarting"), lets the running ones finish and
-send their results for up to 15 seconds, and exits inside launchd's 20. Nothing installs while another install, uninstall or update runs (they
+send their results for up to 10 seconds (then sends what is left, 2 more at most), and exits inside a 22 second budget, which a watchdog enforces, under launchd's 30. Nothing installs while another install, uninstall or update runs (they
 share a lock; a second one waits up to two minutes, then says so and changes
 nothing). The installer waits for the running agent to stop as long as launchd
-allows it (the `ExitTimeOut` in its plist, set to 20 s, plus 5 s), and loads the
+allows it (the `ExitTimeOut` in its plist, set to 30 s, plus 5 s), and loads the
 update agent last, after the plugins.
 
 Each attempt is one line in `update.log`. If GitHub is rate limiting this Mac

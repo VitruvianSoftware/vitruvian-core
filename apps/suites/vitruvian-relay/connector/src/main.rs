@@ -241,14 +241,28 @@ fn cmd_run(cfg: &Config) -> Result<()> {
                 _ = term.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
-            let _ = stop_tx.send(true);
+            // One budget for the whole stop, from here: whatever a step does,
+            // vrelay is gone before launchd's SIGKILL, and says why.
+            vitruvian_relay_connector::stopping::begin_stop(
+                &stop_tx,
+                Duration::from_secs(vitruvian_relay_connector::stopping::STOP_SECS),
+                || {
+                    eprintln!(
+                        "vrelay: stopping took longer than {} s; exiting now",
+                        vitruvian_relay_connector::stopping::STOP_SECS
+                    );
+                    std::process::exit(1);
+                },
+            );
         });
         link.run(reload_rx, stop_rx).await;
         Ok(())
     });
     // Open dialogs were told to close; give their threads a moment, and drop
     // the call tasks (they hold the bridge).
-    rt.shutdown_timeout(Duration::from_secs(2));
+    rt.shutdown_timeout(Duration::from_secs(
+        vitruvian_relay_connector::stopping::RUNTIME_SHUTDOWN_SECS,
+    ));
     // (caffeinate also quits by itself when vrelay does.)
     let _ = awake_at_exit.set(false);
     match Arc::try_unwrap(bridge) {
