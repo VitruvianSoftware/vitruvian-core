@@ -119,14 +119,19 @@ func TestDeclaresExactlyTheFiveResourcesProtectedAndImportedWhereTheyExist(t *te
 	got := run(t)
 
 	want := map[string]string{
-		"site-apex-cname":          "cloudflare:index/record:Record",
-		"site-pages-challenge-txt": "cloudflare:index/record:Record",
-		"site-www-cname":           "cloudflare:index/record:Record",
-		"site-pages":               "github:index/repositoryPages:RepositoryPages",
-		"mini-games-cname":         "cloudflare:index/record:Record",
+		"site-apex-cname":                   "cloudflare:index/record:Record",
+		"site-pages-challenge-txt":          "cloudflare:index/record:Record",
+		"site-www-cname":                    "cloudflare:index/record:Record",
+		"site-pages":                        "github:index/repositoryPages:RepositoryPages",
+		"mini-games-cname":                  "cloudflare:index/record:Record",
+		"anthropic-domain-verification-txt": "cloudflare:index/record:Record",
 	}
-	// www did not exist before this package, so it is created, not imported.
-	created := map[string]bool{"site-www-cname": true, "mini-games-cname": true}
+	// www, mini-games, and anthropic-domain-verification-txt were created here, not imported.
+	created := map[string]bool{
+		"site-www-cname":                    true,
+		"mini-games-cname":                  true,
+		"anthropic-domain-verification-txt": true,
+	}
 	// The mocks also see the default providers; only count real resources.
 	var real []seen
 	for _, s := range got {
@@ -179,7 +184,7 @@ func TestOnlyWwwIsProxied(t *testing.T) {
 // The zone also carries mail, identity and other tools' records. This package
 // may own the apex CNAME and this organisation's Pages challenge, nothing else.
 func TestOwnsOnlyTheSiteRecords(t *testing.T) {
-	apexCNAMEs, challenges, www, miniGames := 0, 0, 0, 0
+	apexCNAMEs, challenges, www, miniGames, anthropicTXT := 0, 0, 0, 0, 0
 	for _, r := range Records() {
 		switch {
 		case r.Type == "CNAME" && r.Name == Apex:
@@ -190,18 +195,20 @@ func TestOwnsOnlyTheSiteRecords(t *testing.T) {
 			miniGames++
 		case r.Type == "TXT" && r.Name == challengePrefix+"vitruviansoftware":
 			challenges++
+		case r.Type == "TXT" && r.Name == Apex && r.Resource == "anthropic-domain-verification-txt":
+			anthropicTXT++
 		default:
 			t.Errorf("record %q (%s %s) is not one of the site's own records; "+
 				"MX, SPF, DKIM, Google verification and other tools' records "+
 				"must stay out of this package", r.Resource, r.Type, r.Name)
 		}
-		// www and mini-games are created here; everything else is adopted and
+		// www, mini-games, and anthropic-domain-verification-txt are created here; everything else is adopted and
 		// needs its id.
-		if r.ID == "" && r.Name != "www" && r.Name != MiniGames {
+		if r.ID == "" && r.Name != "www" && r.Name != MiniGames && r.Resource != "anthropic-domain-verification-txt" {
 			t.Errorf("record %q has no id to adopt", r.Resource)
 		}
 	}
-	if apexCNAMEs != 1 || challenges != 1 || www != 1 || miniGames != 1 {
-		t.Errorf("want exactly one apex CNAME, one challenge TXT, one www CNAME and one mini-games CNAME to GitHub Pages, got %d, %d, %d and %d", apexCNAMEs, challenges, www, miniGames)
+	if apexCNAMEs != 1 || challenges != 1 || www != 1 || miniGames != 1 || anthropicTXT != 1 {
+		t.Errorf("want exactly one apex CNAME, one challenge TXT, one www CNAME, one mini-games CNAME and one Anthropic TXT, got %d, %d, %d, %d and %d", apexCNAMEs, challenges, www, miniGames, anthropicTXT)
 	}
 }
