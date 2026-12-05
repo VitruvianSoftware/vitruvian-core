@@ -55,10 +55,13 @@ available to apps.
 6. Both on → both speak, started together. One failing never stops the other; the result reports
    each.
 7. `speech_length` (full / summary …) and the speech-cleaning rules apply to both outputs.
-   Cleaning also says code-style names in words, because every voice mangles them as written:
-   `name@1.27.0` → "name version 1.27.0", `@scope/pkg` → "pkg", a path → its last part,
-   `gemma4:26b` → "gemma4 26b" (a digit beside the colon), dashes and underscores in code-shaped names (an underscore or three or more parts) → spaces, lowercase
-   `mcp`/`cli`/`sdk`/`api` → capitals, ` & ` → "and", ` / ` → a pause (`SpeakableNames.swift`).
+   Cleaning also says code-style names in words, because every voice mangles them as written.
+   Each word is rewritten only when the whole word has a strict code shape; email addresses and
+   all other writing are left alone: `name@1.27.0` → "name version 1.27.0", `@scope/dashed-pkg` →
+   "dashed pkg", a path that starts at the root, home or a dot folder, or ends in a file name →
+   its last part, `gemma4:26b` / `postgres:16` → "gemma4 26b" / "postgres 16", lowercase names
+   with an underscore or three or more dashed parts → words, lowercase `mcp`/`cli`/`sdk`/`api` →
+   capitals, ` & ` → "and", ` / ` between words → a pause (`SpeakableNames.swift`).
 8. Voice: `local_voice`; if that voice is not installed, the best installed `en-US` voice by
    quality (premium > enhanced > default), and the choice is logged. Never silence because a
    voice is missing.

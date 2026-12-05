@@ -48,6 +48,7 @@ import Testing
         #expect(said("change .claude/kube-setup.sh") == "change kube-setup.sh")
         #expect(said("ran /usr/bin/true") == "ran true")
         #expect(said("see docs/setup.md and lib/a.ts.") == "see setup.md and a.ts.")
+        #expect(said("Edit lib/a.test.ts") == "Edit a.test.ts")
     }
 
     @Test func aModelTagIsSaidInWords() {
@@ -98,6 +99,14 @@ import Testing
             "Reminder:meeting at noon.",
             "Note:see the log.",
             "mail admin@3d-print.com or admin@my-cool-site.com",
+            // Found in the third review.
+            "ops@v2-prod.io and admin@123-print.com",
+            "Q1-Q2-Q3 and Mon-Fri-Sat.",
+            "Front-end/back-end/full-stack developers",
+            "Save 20%/year on Pro.",
+            "Protocol tls-v1.3",
+            "mail first_last@example.com",
+            "Time 9:00-17:00 and Ports:8080.",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {

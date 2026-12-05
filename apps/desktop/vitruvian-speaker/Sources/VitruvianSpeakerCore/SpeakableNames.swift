@@ -21,77 +21,118 @@
 import Foundation
 
 /// Agents' replies name things the way code does: packages with pinned
-/// versions, scoped npm packages, file paths, model tags, kebab- and
-/// snake-case identifiers. Read as written, the AI voice mangles them
+/// versions, scoped npm packages, file paths, model tags, dashed and
+/// underscored identifiers. Read as written, the AI voice mangles them
 /// ("vitruvian-slack-mcp@1.27.0" came out as "Vitruvian Slack MixP at one
-/// twenty seven. zero"), and the Mac and home speakers stumble too. This says
-/// them the way a person reading the reply aloud would; ordinary writing
-/// ("and/or", "10:45", "10-20", a date, an email address) is left alone.
+/// twenty seven. zero"), and the Mac and home speakers stumble too.
+///
+/// Each word (whatever is between spaces, without the brackets and
+/// punctuation around it) is rewritten only when the whole word has one of a
+/// few strict code shapes; anything else, which is almost all writing, is
+/// left exactly as it is. Email addresses are recognised first and never
+/// touched.
 public enum SpeakableNames {
     public static func rewrite(_ text: String) -> String {
         var s = text
         // "live & set up": the voice drops a bare ampersand.
-        s = replace(s, " & ", " and ")
+        s = s.replacingOccurrences(of: " & ", with: " and ")
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
-        s = replace(s, "(?<=[A-Za-z]) / (?=[A-Za-z])", ", ")
-        // "@vitruviansoftware/opencode-vitruvian-orchestrator" is the package
-        // "opencode-…". Only a package-shaped name: "@platform/infra" may be a
-        // team handle and "@types/node" reads well enough as it is.
-        s = replace(s, "(?<![\\w.])@[A-Za-z0-9][\\w.-]*/([A-Za-z0-9]+(?:[-.][A-Za-z0-9]+)+)", "$1")
-        // A file path is said by its last part: "…/.claude-plugin/marketplace.json"
-        // is "marketplace.json". Only what is surely a path: it starts at the
-        // root, home or a dot folder (.claude), or has two or more slashes ending in a file name, or
-        // with a dot folder or a lowercase dashed folder in it. One slash between
-        // words ("yes/no", "$1.50/month", "Node.js/TypeScript", "owner/repo")
-        // is writing, not a path, and stays; one slash before a file name
-        // (\"docs/setup.md\") is a path.
-        s = map(s, "(?<![\\w./~@:+$-])[~.]?/{0,2}[\\w.@+:~-]*(?:/+[\\w.@+:~-]*)+") { found in
-            // A full stop after the path ends the sentence; it is not part of it.
-            let token = found.hasSuffix(".") ? String(found.dropLast()) : found
-            let stop = found.hasSuffix(".") ? "." : ""
-            let parts = token.split(separator: "/").map(String.init)
-            let rooted = token.hasPrefix("/") || token.hasPrefix("~/") || token.hasPrefix("./") || token.hasPrefix("../")
-                || token.range(of: "^\\.[A-Za-z]", options: .regularExpression) != nil
-            let slashes = token.filter { $0 == "/" }.count
-            let fileName = parts.last.map {
-                $0.range(of: "^[^.]+\\.[A-Za-z][A-Za-z0-9]{0,5}$", options: .regularExpression) != nil
-            } ?? false
-            let pathy = fileName || parts.contains { part in
-                part.hasPrefix(".") || part.range(of: "^[a-z0-9]+(?:[-_][a-z0-9]+)+$", options: .regularExpression) != nil
-            }
-            guard rooted || (slashes >= 2 && pathy) || (slashes == 1 && fileName && !token.hasSuffix("/")),
-                  let last = parts.last(where: { !$0.isEmpty && $0.contains(where: \.isLetter) })
-            else { return found }
-            let named = String(last.drop(while: { $0 == "." }))
-            return named.isEmpty ? found : named + stop
+        s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
+        return map(s, "\\S+") { word in
+            let (lead, core, trail) = peel(word)
+            guard !core.isEmpty else { return word }
+            return lead + say(core) + trail
         }
-        // "name@1.27.0" and "v1.48.5": a version. Not an email address
-        // ("dev@42.works"): the number must not run on into a name.
-        s = replace(s, "(?<![\\w.-])([A-Za-z0-9][\\w.-]*)@v?(\\d+(?:\\.\\d+)*)(?!\\w|\\.\\w)", "$1 version $2")
-        s = replace(s, "(?<![\\w.])v(\\d+(?:\\.\\d+)+)(?!\\w|\\.\\w)", "version $1")
-        // "gemma4:e4b" and "postgres:16": a model or image tag. Only with a
-        // digit beside the colon, so "Note:see the log" keeps its pause and
-        // a time ("10:45") never matches, since the name starts with a letter.
-        s = replace(s, "(?<![\\w.-])([A-Za-z][\\w.-]*\\d):(?=\\w)|(?<![\\w.-])([A-Za-z][\\w.-]*):(?=\\d)", "$1$2 ")
-        // "vitruvian-slack-mcp", "web_search", "q4_K_M": separate words. Only
-        // code-shaped names: an underscore, or three or more parts.
-        // "well-known", "Mon-Fri", "Q1-Q2", "COVID-19", dates and email
-        // domains stay as written.
-        s = map(s, "(?<![\\w@-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+(?![\\w-]|\\.\\w)") { token in
-            let parts = token.split(whereSeparator: { $0 == "-" || $0 == "_" })
-            guard token.contains(where: \.isLetter),
-                  token.contains("_") || parts.count >= 3 else { return token }
-            return parts.joined(separator: " ")
-        }
-        // Lowercase acronyms are read as words ("mcp" as "MixP"); capitals
-        // are spelled out.
-        s = map(s, "\\b(?:mcp|cli|sdk|api)\\b") { $0.uppercased() }
-        return s
     }
 
-    private static func replace(_ s: String, _ pattern: String, _ template: String) -> String {
-        s.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+    /// One word, without its brackets and punctuation.
+    static func say(_ word: String) -> String {
+        if matches(word, email) { return word }
+        // "@vitruviansoftware/opencode-vitruvian-orchestrator" is the package
+        // "opencode-…". Only a package-shaped name: "@platform/infra" may be a
+        // team handle and "@types/node" is left as written.
+        if let name = captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9]+(?:[-.][a-z0-9]+)+(?:@v?\\d+(?:\\.\\d+)*)?)$")?.first {
+            return say(name)
+        }
+        // "name@1.27.0": a version.
+        if let parts = captures(word, "^([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)*)$") {
+            return words(parts[0]) + " version " + parts[1]
+        }
+        // "v1.48.5" on its own: a version.
+        if let number = captures(word, "^v(\\d+(?:\\.\\d+)+)$")?.first { return "version " + number }
+        // "gemma4:e4b-it-q4_K_M" and "postgres:16": a model or image tag.
+        // The name is lowercase and has a digit, or the tag is a number, so
+        // "Ports:8080", "Note:see" and times are left alone.
+        if let parts = captures(word, "^([a-z][a-z0-9.-]*\\d[a-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$")
+            ?? captures(word, "^([a-z][a-z0-9.-]*):(\\d+)$") {
+            return parts[0] + " " + split(parts[1])
+        }
+        // A file path is said by its last part. It must surely be a path:
+        // it starts at the root, home or a dot folder, or ends in a file name
+        // with a lowercase extension ("docs/setup.md", "lib/a.test.ts"). One
+        // slash between words ("yes/no", "Node.js/TypeScript", "20%/year",
+        // "owner/repo") is writing and stays.
+        if word.contains("/"), matches(word, "^[A-Za-z0-9._~@+:/-]+$") {
+            let parts = word.split(separator: "/").map(String.init)
+            let rooted = matches(word, "^(?:/|~/|\\./|\\.\\./|\\.[A-Za-z])")
+            if let last = parts.last, !word.hasSuffix("/"),
+               rooted || matches(last, fileName),
+               last.contains(where: \.isLetter) {
+                let named = String(last.drop(while: { $0 == "." }))
+                if !named.isEmpty { return say(named) }
+            }
+            return word
+        }
+        return words(word)
+    }
+
+    /// "vitruvian-slack-mcp" and "web_search" as separate words, and a
+    /// lowercase "mcp" spelled out. Only lowercase code-shaped names: an
+    /// underscore, or three or more dashed parts. "well-known", "Mon-Fri-Sat",
+    /// "Q1-Q2-Q3", "COVID-19" and dates stay as written.
+    static func words(_ word: String) -> String {
+        if matches(word, "^(?=.*[a-z])[a-z0-9]+(?:_[a-z0-9]+)+$") || matches(word, "^(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+){2,}$") {
+            return word.split(whereSeparator: { $0 == "-" || $0 == "_" }).map { acronym(String($0)) }.joined(separator: " ")
+        }
+        return acronym(word)
+    }
+
+    /// A model tag's parts as words: "e4b-it-q4_K_M" is "e4b it q4 K M".
+    private static func split(_ tag: String) -> String {
+        tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init).joined(separator: " ")
+    }
+
+    /// Lowercase acronyms are read as words ("mcp" as "MixP"); capitals are
+    /// spelled out.
+    private static func acronym(_ word: String) -> String {
+        ["mcp", "cli", "sdk", "api"].contains(word) ? word.uppercased() : word
+    }
+
+    private static let email = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$"
+    private static let fileName = "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.[a-z][a-z0-9]{0,5}$"
+
+    /// Splits off the brackets, quotes and punctuation around a word.
+    private static func peel(_ word: String) -> (String, String, String) {
+        let opening: Set<Character> = ["(", "[", "{", "\"", "'", "“", "‘"]
+        let closing: Set<Character> = [")", "]", "}", "\"", "'", "”", "’", ",", ".", ";", ":", "!", "?"]
+        var core = Substring(word)
+        var lead = "", trail = ""
+        while let c = core.first, opening.contains(c) { lead.append(c); core = core.dropFirst() }
+        while let c = core.last, closing.contains(c) { trail.insert(c, at: trail.startIndex); core = core.dropLast() }
+        return (lead, String(core), trail)
+    }
+
+    private static func matches(_ s: String, _ pattern: String) -> Bool {
+        s.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func captures(_ s: String, _ pattern: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+        return (1..<match.numberOfRanges).map { i in
+            Range(match.range(at: i), in: s).map { String(s[$0]) } ?? ""
+        }
     }
 
     private static func map(_ s: String, _ pattern: String, _ transform: (String) -> String) -> String {
