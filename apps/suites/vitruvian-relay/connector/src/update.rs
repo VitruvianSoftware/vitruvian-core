@@ -401,6 +401,64 @@ pub fn lock_waiting(state_dir: &Path, wait: Duration) -> Result<UpdateLock> {
     }
 }
 
+/// How old a `vrelay-update-*` folder is before the next update sweeps it.
+pub const STALE_SCRATCH_SECS: u64 = 24 * 3600;
+/// What every scratch folder's name starts with.
+const SCRATCH_PREFIX: &str = "vrelay-update-";
+
+/// `vrelay-update-<pid>-<nanos>`, exactly: digits, a dash, digits.
+fn is_scratch_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(SCRATCH_PREFIX) else {
+        return false;
+    };
+    match rest.split_once('-') {
+        Some((pid, nanos)) => {
+            !pid.is_empty()
+                && !nanos.is_empty()
+                && pid.bytes().all(|b| b.is_ascii_digit())
+                && nanos.bytes().all(|b| b.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+/// Removes the scratch folders an earlier update left behind (it was killed
+/// before it cleaned up; each holds the downloaded tarball, the unpacked tree
+/// and its spool, hundreds of megabytes). Only a real folder (a link is never
+/// followed, and never removed through), owned by this user, named exactly as
+/// [`Scratch::new`] names them, in `root`, and last changed more than
+/// [`STALE_SCRATCH_SECS`] before `now`. Returns how many it removed.
+pub fn sweep_stale_scratch(root: &Path, now: u64) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name();
+        if !name.to_str().is_some_and(is_scratch_name) {
+            continue;
+        }
+        let path = e.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() || meta.file_type().is_symlink() || meta.uid() != me {
+            continue;
+        }
+        let changed = u64::try_from(meta.mtime()).unwrap_or(u64::MAX);
+        if changed.saturating_add(STALE_SCRATCH_SECS) > now {
+            continue;
+        }
+        if std::fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// A folder made new for one update, removed when dropped.
 struct Scratch(PathBuf);
 
@@ -648,6 +706,11 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
         },
         Mode::Check => None,
     };
+    // Whatever an earlier update that was killed left in the temp folder. Under
+    // the lock: no other update is running.
+    if mode == Mode::Update {
+        sweep_stale_scratch(&o.tmp_root, o.now);
+    }
 
     let refs = net!(host.get(&o.source.refs_url()));
     let latest = match newest_tag(&refs).map_err(Failure::Refused)? {

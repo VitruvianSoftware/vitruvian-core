@@ -1647,3 +1647,99 @@ mod real {
         assert!(err.contains("no good"), "{err}");
     }
 }
+
+// ---- Stale scratch folders ----------------------------------------------------
+
+fn make_old(path: &Path, secs_ago: u64) {
+    // utimes on the path itself (a link is not followed with lutimes, which is
+    // what these are for).
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - secs_ago;
+    let tv = libc::timeval {
+        tv_sec: t as libc::time_t,
+        tv_usec: 0,
+    };
+    // SAFETY: a valid C string and two valid timevals.
+    assert_eq!(unsafe { libc::utimes(c.as_ptr(), [tv, tv].as_ptr()) }, 0);
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn an_update_sweeps_the_scratch_folders_an_earlier_one_left_behind() {
+    let (mut o, t) = opts("sweep");
+    let tmp = o.tmp_root.clone();
+    let day = STALE_SCRATCH_SECS;
+    let mk = |name: &str, age: u64| {
+        let d = tmp.join(name);
+        std::fs::create_dir_all(d.join("unpacked/deep")).unwrap();
+        std::fs::write(d.join("unpacked/deep/file"), "x").unwrap();
+        std::fs::write(d.join(".tar-spool-1"), "spool").unwrap();
+        make_old(&d, age);
+        d
+    };
+    let stale = mk("vrelay-update-4242-100", day + 3600);
+    let stale2 = mk("vrelay-update-7-999999999", 30 * day);
+    let fresh = mk("vrelay-update-4243-101", day - 3600);
+    // Names that are not exactly ours, old as they are.
+    let other = mk("other-folder", 30 * day);
+    let near1 = mk("vrelay-update-abc-1", 30 * day);
+    let near2 = mk("vrelay-update-12-", 30 * day);
+    let near3 = mk("vrelay-update-12", 30 * day);
+    let near4 = mk("my-vrelay-update-12-34", 30 * day);
+    // A link with our name pointing at a folder with something in it: neither
+    // the link's target nor anything in it is touched, and the link stays.
+    let victim = t.join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::write(victim.join("precious"), "keep").unwrap();
+    let link = tmp.join("vrelay-update-55-66");
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
+    make_old(&victim, 30 * day);
+    // A plain file with our name.
+    let plain = tmp.join("vrelay-update-77-88");
+    std::fs::write(&plain, "file").unwrap();
+    make_old(&plain, 30 * day);
+
+    o.now = now_secs();
+    assert_eq!(sweep_stale_scratch(&tmp, o.now), 2);
+    assert!(
+        !stale.exists() && !stale2.exists(),
+        "stale folders remained"
+    );
+    for kept in [&fresh, &other, &near1, &near2, &near3, &near4] {
+        assert!(
+            kept.join("unpacked/deep/file").exists(),
+            "{} went",
+            kept.display()
+        );
+    }
+    assert!(std::fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(victim.join("precious")).unwrap(),
+        "keep"
+    );
+    assert!(plain.is_file());
+
+    // And a run of an update does it before anything else.
+    let stale3 = mk("vrelay-update-99-1", 2 * day);
+    let h = Fake::new();
+    let _ = run(&o, &h, Mode::Update);
+    assert!(!stale3.exists(), "an update did not sweep");
+    // A look (no lock, no scratch) leaves them.
+    let stale4 = mk("vrelay-update-99-2", 2 * day);
+    let _ = run(&o, &Fake::new(), Mode::Check);
+    assert!(stale4.exists(), "a look swept");
+}
