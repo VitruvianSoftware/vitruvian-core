@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.58](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.57...vitruvian-remote-v0.1.58) (2026-12-04)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** rebuild Mac extension with VitruvianToolKit autoreleasepool fix ([#5869](https://github.com/VitruvianSoftware/vitruvian-core/issues/5869)) ([79ced60](https://github.com/VitruvianSoftware/vitruvian-core/commit/79ced6051010fed5a46583a4419015139edbd384))
+* **vitruvian-remote:** send Claude's questions and plans straight to the Mac dialog ([#5871](https://github.com/VitruvianSoftware/vitruvian-core/issues/5871)) ([057dafd](https://github.com/VitruvianSoftware/vitruvian-core/commit/057dafd30c1359f93f3e44b8ab3a44ab89e900b0))
+
 ## [0.1.57](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.56...vitruvian-remote-v0.1.57) (2026-12-03)
 
 
