@@ -49,20 +49,19 @@ package struct NotchMeter: View {
     }
 }
 
-/// A clock's digits roll into the next reading, downward while it counts
-/// down and upward while it counts up; Reduce Motion changes them in place.
+/// Keeps the call-site API for rolling clock digits (`NotchTimerSupport.rollingValue`
+/// still decides cadence) without applying SwiftUI's numeric text transition:
+/// on macOS, `.contentTransition(.numericText(...))` renders intermediate
+/// fractional glyph scales into CoreGraphics' process-global `CGFontCache`,
+/// retaining ~294 font-cache entries (~1.3 MB) per numeric update forever.
 package struct NotchRollingDigits: ViewModifier {
     package let value: String
     package let countsDown: Bool
     /// Off in the closed island, where only the part above the seconds rolls.
     package var everySecond = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package func body(content: Content) -> some View {
         content
-            .contentTransition(.numericText(countsDown: countsDown))
-            .animation(reduceMotion ? nil : .smooth(duration: 0.3),
-                       value: NotchTimerSupport.rollingValue(value, everySecond: everySecond))
     }
 }
 

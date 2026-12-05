@@ -354,7 +354,6 @@ package struct NotchAgentLimitReading: View {
             .monospacedDigit()
             .foregroundStyle(tint)
             .fixedSize()
-            .contentTransition(.numericText())
             .accessibilityIdentifier("notch.agentLimitShare")
     }
 }
@@ -832,7 +831,6 @@ private struct NotchAgentSpendCard: View {
                     Text((scopedFullyPriced ? "" : "≥ ") + AgentFormat.cost(scopedTotals.cost))
                         .font(.system(size: 22, weight: .medium, design: .rounded))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                     Text(text.apiValue)
