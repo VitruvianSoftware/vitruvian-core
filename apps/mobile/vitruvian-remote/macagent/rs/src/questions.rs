@@ -51,7 +51,7 @@ use crate::mcp::loopback_gate;
 use crate::notify::Notifier;
 use crate::pair::Store;
 use crate::permission::{
-    is_permission_tool, park_permission, truncate_bytes, truncate_runes, PermissionAnswer,
+    is_permission_tool, park_permission, settles, truncate_bytes, truncate_runes, PermissionAnswer,
     PermissionBroker, PermissionRequest, DECISION_ALLOW, DECISION_ASK, DECISION_DENY,
     DEFAULT_DENY_MESSAGE, DENY_MESSAGE_MAX_RUNES, MAX_PENDING_PERMISSIONS, SUMMARY_MAX_RUNES,
 };
@@ -775,6 +775,10 @@ pub struct Question {
     pub project: String,
     pub cwd: String,
     pub spec: Spec,
+    /// The tool call behind the question (empty for an MCP form), kept to
+    /// recognise it when Claude reports the call finished. Never sent.
+    pub tool: String,
+    pub tool_input: JsonValue,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     pub expires_instant: Instant,
@@ -933,6 +937,28 @@ impl QuestionBroker {
             .collect()
     }
 
+    /// Drops the oldest parked question for this finished tool call (see
+    /// `permission::settles`); its waiting hook then answers "ask".
+    pub fn settle(&self, session_id: &str, tool: &str, tool_input: &JsonValue) -> bool {
+        let mut st = self.state.lock().unwrap();
+        let found = st.order.iter().find(|id| {
+            st.pending.get(*id).is_some_and(|p| {
+                settles(
+                    session_id,
+                    tool,
+                    tool_input,
+                    &p.q.session_id,
+                    &p.q.tool,
+                    &p.q.tool_input,
+                )
+            })
+        });
+        match found.cloned() {
+            Some(id) => Self::take_locked(&mut st, &id).is_some(),
+            None => false,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.state.lock().unwrap().pending.len()
     }
@@ -1018,6 +1044,8 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
         project: project_of(&cwd),
         cwd,
         spec,
+        tool: parsed.get_str("tool_name").to_string(),
+        tool_input: parsed.get("tool_input").cloned().unwrap_or(JsonValue::Null),
         created_at: now_ts,
         expires_at: Timestamp::from_unix_nanos(now_ts.unix_nanos() + d.wait.as_nanos() as i128),
         expires_instant: expires_inst,
@@ -1075,6 +1103,47 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
             }
         }
     }
+}
+
+/// `POST /v1/claude/questions/settled`: loopback and hook token only. The hook
+/// sends it from `PostToolUse` and `PostToolUseFailure`: a tool call finished,
+/// so a question parked for it was answered some other way (on the Mac). The
+/// helper drops that question, so the phone stops showing it, and its waiting
+/// hook exits. A Mac "No" or Escape needs no message: Claude Code kills the
+/// waiting hook, and the helper sees it hang up.
+pub fn handle_question_settled(
+    req: &HttpRequest,
+    store: &Store,
+    perms: &PermissionBroker,
+    questions: &QuestionBroker,
+) -> HttpResponse {
+    if req.method != "POST" {
+        return HttpResponse::method_not_allowed("POST");
+    }
+    if let Err(resp) = loopback_gate(
+        req,
+        |tok| store.hook_authorized(tok),
+        "vitruvian-remote-hook",
+        "the question hook endpoint is loopback-only",
+        "send the token in ~/.config/vitruvian-remote-agent/hook-token as a bearer",
+    ) {
+        return resp;
+    }
+    let parsed = match req.json() {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(400, &e),
+    };
+    let session = parsed.get_str("session_id");
+    let tool = parsed.get_str("tool_name");
+    if session.is_empty() || tool.is_empty() {
+        return HttpResponse::error(400, "session_id and tool_name are required");
+    }
+    let input = parsed.get("tool_input").cloned().unwrap_or(JsonValue::Null);
+    let dropped = perms.settle(session, tool, &input) || questions.settle(session, tool, &input);
+    HttpResponse::json(
+        200,
+        &obj(vec![("dropped", JsonValue::from_i64(i64::from(dropped)))]),
+    )
 }
 
 /// `GET /v1/claude/questions` (act tier): every pending question, permission
@@ -1906,5 +1975,219 @@ mod tests {
             (s, b)
         };
         assert_ne!(status, 200);
+    }
+
+    // --- A question answered on the Mac (the stale-question gap) ---
+
+    const SETTLED: &str = "/v1/claude/questions/settled";
+
+    /// The `PostToolUse` input Claude Code sends once the call in `ask_input`
+    /// has run: the same call, keys in another order, fields added to the
+    /// input (`added`), and the tool's response.
+    fn finished(ask_input: &str, event: &str, added: &[(&str, JsonValue)]) -> String {
+        let a = JsonValue::parse(ask_input).unwrap();
+        let mut input = JsonMap::new();
+        if let Some(JsonValue::Object(m)) = a.get("tool_input") {
+            for (k, v) in m.iter().rev() {
+                input.insert(k.clone(), v.clone());
+            }
+        }
+        for (k, v) in added {
+            input.insert(k.to_string(), v.clone());
+        }
+        obj(vec![
+            ("tool_response", s("ok")),
+            ("tool_input", JsonValue::Object(input)),
+            ("tool_name", s(a.get_str("tool_name"))),
+            ("hook_event_name", s(event)),
+            ("session_id", s(a.get_str("session_id"))),
+            ("tool_use_id", s("toolu_1")),
+        ])
+        .to_json_string()
+    }
+
+    fn settle(a: &PermAgent, body: &str) -> (u16, JsonValue) {
+        a.ask_at(SETTLED, body)
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+    }
+
+    #[test]
+    fn test_settles_matches_only_the_same_call() {
+        let input = JsonValue::parse(r#"{"command":"make","description":"build"}"#).unwrap();
+        let reordered = JsonValue::parse(r#"{"description":"build","command":"make"}"#).unwrap();
+        let more =
+            JsonValue::parse(r#"{"command":"make","description":"build","answers":{"a":"b"}}"#)
+                .unwrap();
+        let other = JsonValue::parse(r#"{"command":"make clean","description":"build"}"#).unwrap();
+        assert!(settles("s-1", "Bash", &input, "s-1", "Bash", &input));
+        assert!(settles("s-1", "Bash", &reordered, "s-1", "Bash", &input));
+        assert!(settles("s-1", "Bash", &more, "s-1", "Bash", &input));
+        assert!(!settles("s-1", "Bash", &other, "s-1", "Bash", &input));
+        assert!(!settles("s-2", "Bash", &input, "s-1", "Bash", &input));
+        assert!(!settles("s-1", "Write", &input, "s-1", "Bash", &input));
+        // Missing a field the parked call had.
+        let less = JsonValue::parse(r#"{"command":"make"}"#).unwrap();
+        assert!(!settles("s-1", "Bash", &less, "s-1", "Bash", &input));
+        // No session or tool: never a match (a malformed report drops nothing).
+        assert!(!settles("", "Bash", &input, "", "Bash", &input));
+        assert!(!settles("s-1", "", &input, "s-1", "", &input));
+        // Nested objects compare in any key order, arrays in order.
+        let n1 = JsonValue::parse(r#"{"q":[{"a":1,"b":2}]}"#).unwrap();
+        let n2 = JsonValue::parse(r#"{"q":[{"b":2,"a":1}]}"#).unwrap();
+        let n3 = JsonValue::parse(r#"{"q":[{"b":2,"a":1,"c":3}]}"#).unwrap();
+        assert!(settles("s", "T", &n2, "s", "T", &n1));
+        assert!(!settles("s", "T", &n3, "s", "T", &n1));
+    }
+
+    #[test]
+    fn test_settle_drops_the_oldest_matching_request_only() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        // Two identical prompts (Claude shows them one at a time; the first
+        // one answered is the first one parked).
+        let r1 = a.ask_at(ASK, PERMISSION_IN);
+        a.wait_pending(1);
+        let _r2 = a.ask_at(ASK, PERMISSION_IN);
+        let pending = a.wait_pending(2);
+        let second = pending[1].get_str("id").to_string();
+
+        let (status, body) = settle(&a, &finished(PERMISSION_IN, "PostToolUse", &[]));
+        assert_eq!(status, 200);
+        assert_eq!(body.get_i64("dropped"), 1);
+        let left = a.wait_pending(1);
+        assert_eq!(left[0].get_str("id"), second);
+        // The dropped request's hook gets "ask" and exits; Claude ignores it.
+        let (status, reply) = r1.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(reply.get_str("decision"), "ask");
+    }
+
+    #[test]
+    fn test_a_permission_approved_on_the_mac_leaves_the_phone() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        let reply = a.ask_at(ASK, PERMISSION_IN);
+        wait_questions(&a, 1);
+        let start = Instant::now();
+        // A failing command reports PostToolUseFailure instead.
+        let (status, body) = settle(&a, &finished(PERMISSION_IN, "PostToolUseFailure", &[]));
+        assert_eq!(status, 200);
+        assert_eq!(body.get_i64("dropped"), 1);
+        let (_, reply) = reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(reply.get_str("decision"), "ask");
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(wait_questions(&a, 0).is_empty());
+        // The phone's late answer: gone.
+        let (status, _) = a.do_act(
+            "POST",
+            "/v1/claude/questions/answer",
+            r#"{"id":"p-1","action":{"name":"approve"}}"#,
+        );
+        assert_eq!(status, 404);
+    }
+
+    #[test]
+    fn test_a_question_answered_on_the_mac_leaves_the_phone() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+        for input in [CHOICE_IN, PLAN_IN] {
+            let reply = a.ask_at(ASK, input);
+            wait_questions(&a, 1);
+            // Claude adds the answers to the input once they are given.
+            let answers = obj(vec![("Which colour do you prefer?", s("Blue"))]);
+            let (_, body) = settle(
+                &a,
+                &finished(
+                    input,
+                    "PostToolUse",
+                    &[("answers", answers), ("annotations", obj(vec![]))],
+                ),
+            );
+            assert_eq!(body.get_i64("dropped"), 1, "{input}");
+            let (_, reply) = reply.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(reply.get_str("decision"), "ask");
+            assert!(a.questions.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_another_call_finishing_leaves_the_question() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let _reply = a.ask_at(ASK, CHOICE_IN);
+        wait_questions(&a, 1);
+        let sid = format!(
+            "\"{}\"",
+            JsonValue::parse(PERMISSION_IN)
+                .unwrap()
+                .get_str("session_id")
+        );
+        let other_session = PERMISSION_IN.replace(&sid, "\"another-session\"");
+        for body in [
+            // A different tool in the same session (a parallel Read, say).
+            finished(PERMISSION_IN, "PostToolUse", &[]),
+            // The same question asked in another session.
+            finished(
+                &CHOICE_IN.replace(&sid, "\"another-session\""),
+                "PostToolUse",
+                &[],
+            ),
+            other_session,
+        ] {
+            let (status, b) = settle(&a, &body);
+            assert!(status == 200 || status == 400, "{status}");
+            assert_eq!(b.get_i64("dropped"), 0, "{body}");
+        }
+        assert_eq!(a.questions.len(), 1);
+        for bad in [
+            "not json",
+            r#"{"tool_name":"Bash"}"#,
+            r#"{"session_id":"s"}"#,
+        ] {
+            assert_eq!(settle(&a, bad).0, 400, "{bad}");
+        }
+        assert_eq!(a.questions.len(), 1);
+    }
+
+    #[test]
+    fn test_settled_is_loopback_and_hook_token_only() {
+        let a = PermAgent::new(Duration::from_secs(5));
+        let body = finished(PERMISSION_IN, "PostToolUse", &[]);
+        let req = |addr: &str, tok: &str| {
+            let mut r = HttpRequest::new_test("POST", SETTLED, body.as_str());
+            r.remote_addr = addr.to_string();
+            r.headers = vec![("Authorization".to_string(), format!("Bearer {tok}"))];
+            r
+        };
+        let call =
+            |r: HttpRequest| handle_question_settled(&r, &a.store, &a.perms, &a.questions).status;
+        assert_eq!(call(req("100.64.0.9:5000", &a.hook_tok)), 403);
+        assert_ne!(call(req("127.0.0.1:5000", &a.act_tok)), 200);
+        assert_eq!(call(req("127.0.0.1:5000", &a.hook_tok)), 200);
+        let mut get = req("127.0.0.1:5000", &a.hook_tok);
+        get.method = "GET".to_string();
+        assert_eq!(call(get), 405);
+    }
+
+    #[test]
+    fn test_a_question_whose_hook_is_killed_leaves_the_phone() {
+        // A "No" or Escape on the Mac: Claude Code kills the waiting hook
+        // (measured on 2.1.336), so its connection closes.
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let mut stream = std::net::TcpStream::connect(&a.server.addr).unwrap();
+        let req = format!(
+            "POST {ASK} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{}",
+            a.hook_tok,
+            CHOICE_IN.len(),
+            CHOICE_IN
+        );
+        std::io::Write::write_all(&mut stream, req.as_bytes()).unwrap();
+        wait_questions(&a, 1);
+        drop(stream);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !a.questions.is_empty() {
+            assert!(Instant::now() < deadline, "the question outlived its hook");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

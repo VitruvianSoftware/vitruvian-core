@@ -100,6 +100,9 @@ pub struct PermissionRequest {
     pub project: String,
     pub cwd: String,
     pub tool: String,
+    /// The tool call as the hook sent it, kept to recognise the call when
+    /// Claude reports it finished (`settles`). Never sent to the phone.
+    pub tool_input: JsonValue,
     pub summary: String,
     pub detail: String,
     pub created_at: Timestamp,
@@ -230,8 +233,76 @@ impl PermissionBroker {
         out
     }
 
+    /// Drops the oldest parked request for this finished tool call (see
+    /// `settles`). Its waiting hook then answers "ask" and exits. True when one
+    /// was dropped.
+    pub fn settle(&self, session_id: &str, tool: &str, tool_input: &JsonValue) -> bool {
+        let mut st = self.state.lock().unwrap();
+        let found = st.order.iter().find(|id| {
+            st.pending.get(*id).is_some_and(|p| {
+                settles(
+                    session_id,
+                    tool,
+                    tool_input,
+                    &p.req.session_id,
+                    &p.req.tool,
+                    &p.req.tool_input,
+                )
+            })
+        });
+        match found.cloned() {
+            Some(id) => Self::take_locked(&mut st, &id).is_some(),
+            None => false,
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.state.lock().unwrap().pending.len()
+    }
+}
+
+/// Whether a finished tool call (from a `PostToolUse` or `PostToolUseFailure`
+/// hook) is the one a parked question was about: same session, same tool, and
+/// every field of the parked input present with the same value. Claude adds
+/// fields once a question is answered (`answers` for `AskUserQuestion`), so
+/// the finished call's input can hold more than the parked one.
+pub fn settles(
+    session_id: &str,
+    tool: &str,
+    tool_input: &JsonValue,
+    parked_session: &str,
+    parked_tool: &str,
+    parked_input: &JsonValue,
+) -> bool {
+    !session_id.is_empty()
+        && session_id == parked_session
+        && !tool.is_empty()
+        && tool == parked_tool
+        && covers(tool_input, parked_input)
+}
+
+fn covers(finished: &JsonValue, parked: &JsonValue) -> bool {
+    match (finished, parked) {
+        (JsonValue::Object(f), JsonValue::Object(p)) => p
+            .iter()
+            .all(|(k, v)| f.get(k).is_some_and(|fv| same_json(fv, v))),
+        _ => same_json(finished, parked),
+    }
+}
+
+/// JSON equality with object keys in any order (two serialisations of the
+/// same call need not list them alike).
+fn same_json(a: &JsonValue, b: &JsonValue) -> bool {
+    match (a, b) {
+        (JsonValue::Object(x), JsonValue::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| same_json(v, w)))
+        }
+        (JsonValue::Array(x), JsonValue::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_json(v, w))
+        }
+        _ => a == b,
     }
 }
 
@@ -437,6 +508,7 @@ pub fn park_permission(
         project,
         cwd,
         tool: tool_name.clone(),
+        tool_input: parsed.get("tool_input").cloned().unwrap_or(JsonValue::Null),
         summary: permission_summary(&tool_name, &tool_input_raw),
         detail: permission_detail(&tool_name, &tool_input_raw),
         created_at: now_ts,
@@ -659,6 +731,14 @@ pub mod tests {
             let s_a2ui = Arc::clone(&a2ui);
 
             let server = TestServer::start(move |req: &HttpRequest| {
+                if req.path == "/v1/claude/questions/settled" {
+                    return crate::questions::handle_question_settled(
+                        req,
+                        &s_store,
+                        &s_perms,
+                        &s_questions,
+                    );
+                }
                 if req.path == "/v1/claude/questions/ask" {
                     let flag = Arc::clone(&s_a2ui);
                     let gate = move || flag.load(std::sync::atomic::Ordering::SeqCst);

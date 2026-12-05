@@ -30,7 +30,9 @@ use std::thread;
 use std::time::Duration;
 
 use vitruvian_remote_macagent::exec::set_exec_dir;
-use vitruvian_remote_macagent::hook::{run_install_claude_hook, run_permission_hook};
+use vitruvian_remote_macagent::hook::{
+    repair_claude_hooks, run_install_claude_hook, run_permission_hook,
+};
 use vitruvian_remote_macagent::http_util::{log_line, serve_listener, CancelToken};
 use vitruvian_remote_macagent::notify::Notifier;
 use vitruvian_remote_macagent::pair::{default_config_dir, expand_home, Store, PAIR_TTL};
@@ -335,6 +337,11 @@ fn main() {
     thread::spawn(move || sampler_bg.run(cancel_bg));
 
     let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok));
+    match repair_claude_hooks(&srv.claude_settings, &srv.hook_command) {
+        Ok(Some(msg)) => log_line(&format!("claude hooks: {msg}")),
+        Ok(None) => {}
+        Err(e) => log_line(&format!("claude hooks: {e}")),
+    }
 
     let ln = match TcpListener::bind(&listen) {
         Ok(l) => l,
