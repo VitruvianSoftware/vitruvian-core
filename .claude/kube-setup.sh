@@ -163,12 +163,16 @@ chmod 600 "${HOME}/.kube/config"
 
 # Persist env for the session so kubectl + ad-hoc curl just work.
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
-	{
-		echo "export KUBECONFIG=${HOME}/.kube/config"
-		# //tools/gitops falls back to the only context, but say it outright.
-		echo "export KUBE_CONTEXT=lab"
-		echo 'export NO_PROXY="100.64.0.0/10,k8s-api.lab.ipv1337.dev,.lab.ipv1337.dev,localhost,127.0.0.1"'
-	} >>"$CLAUDE_ENV_FILE"
+	# SessionStart fires on startup, resume, /clear and compaction, all against
+	# the same file: add each line only once, and keep what other hooks wrote.
+	touch "$CLAUDE_ENV_FILE"
+	for line in \
+		"export KUBECONFIG=${HOME}/.kube/config" \
+		"export KUBE_CONTEXT=lab" \
+		'export NO_PROXY="100.64.0.0/10,k8s-api.lab.ipv1337.dev,.lab.ipv1337.dev,localhost,127.0.0.1"'; do
+		# (KUBE_CONTEXT: //tools/gitops falls back to the only context, but say it outright.)
+		grep -qxF -- "$line" "$CLAUDE_ENV_FILE" || printf '%s\n' "$line" >>"$CLAUDE_ENV_FILE"
+	done
 fi
 
 # Say whether the apiserver actually answers. This line is what the agent sees:
