@@ -696,7 +696,11 @@ impl Proc {
     /// the waiter has killed the group, and its id may belong to someone
     /// else).
     fn signal_group(&self, sig: i32) {
-        let st = self.exit.0.lock().unwrap();
+        let st = self
+            .exit
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !st.reaped {
             kill_group(self.pid, sig);
         }
@@ -1142,11 +1146,20 @@ impl Killer {
     /// waiting for anything. Never blocks on the stop in progress: it takes
     /// only short locks.
     pub fn kill_now(&self) {
+        // A lock another thread panicked while holding is still usable here:
+        // the stop must reach the process.
         let (running, starting) = {
-            let st = self.slot.lock().unwrap();
+            let st = self
+                .slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (st.proc.clone(), st.starting_proc.clone())
         };
-        let taken = self.taken.lock().unwrap().upgrade();
+        let taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade();
         for p in [running, starting, taken].into_iter().flatten() {
             kill_now(&p);
         }
@@ -1156,7 +1169,10 @@ impl Killer {
 /// Kills a server now: no grace. The waiter thread then reaps it and fails
 /// whatever was waiting on it.
 fn kill_now(p: &Proc) {
-    p.writer.lock().unwrap().take();
+    p.writer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     p.signal_group(libc::SIGKILL);
 }
 
@@ -1730,6 +1746,31 @@ mod tests {
         assert!(took < Duration::from_secs(2), "{took:?}");
         assert!(pid_gone(fake_pid), "server outlived stop");
         assert!(pid_gone(sleep_pid), "child {sleep_pid} outlived stop");
+    }
+
+    #[tokio::test]
+    async fn the_killer_reaches_the_server_even_when_the_bridge_lock_is_poisoned() {
+        let (cmd, dir) = fake("b-killer-poisoned");
+        let b = Bridge::start_limited(&cmd, quiet(), FAST).unwrap();
+        let out = b.call("spawn", json!({}), soon()).await;
+        assert_eq!(text_of(&out), "spawned");
+        let sleep_pid = read_pid(&dir, "sleep.pid");
+        let fake_pid = read_pid(&dir, "fake.pid");
+        let killer = b.killer();
+        // Another thread panics while it holds the lock (what `unwrap` on it
+        // would then do to the watchdog).
+        let slot = b.slot.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = slot.lock().unwrap();
+            panic!("poisoned on purpose");
+        })
+        .join();
+        assert!(b.slot.is_poisoned());
+        killer.kill_now();
+        assert!(pid_gone(fake_pid), "server outlived the killer");
+        assert!(pid_gone(sleep_pid), "its child outlived the killer");
+        // (Dropping the bridge would take the poisoned lock the ordinary way.)
+        std::mem::forget(b);
     }
 
     #[tokio::test]

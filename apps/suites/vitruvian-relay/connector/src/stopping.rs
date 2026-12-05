@@ -32,6 +32,9 @@ use std::time::Duration;
 
 /// The whole stop, from SIGTERM to exit. Past it the watchdog ends the process.
 pub const STOP_SECS: u64 = 22;
+/// How long the watchdog gives the kill of desktop-commander before it exits
+/// anyway.
+pub const WATCHDOG_KILL_SECS: u64 = 1;
 /// What launchd allows after SIGTERM: the `ExitTimeOut` the shipped plist sets; the
 /// budget is shorter than this, so vrelay is never killed in the middle of its
 /// own stop.
@@ -53,7 +56,7 @@ pub const BRIDGE_STOP_SECS: u64 = 6;
 // others and vrelay does not build.
 const _: () =
     assert!(DRAIN_SECS + FLUSH_SECS + RUNTIME_SHUTDOWN_SECS + BRIDGE_STOP_SECS <= STOP_SECS);
-const _: () = assert!(STOP_SECS + 5 <= EXIT_TIMEOUT_SECS);
+const _: () = assert!(STOP_SECS + WATCHDOG_KILL_SECS + 5 <= EXIT_TIMEOUT_SECS);
 
 /// For tests of the real binary only: the stop budget in milliseconds, in the
 /// environment. A test that wants to see the deadline enforced does not wait
@@ -89,6 +92,26 @@ pub fn watchdog(budget: Duration, at_expiry: impl FnOnce() + Send + 'static) {
         });
 }
 
+/// What the watchdog does when the budget is spent: `kill` (stop
+/// desktop-commander's process group) on a thread of its own, given at most
+/// `bound`, and then `exit`, whatever `kill` did: finished, hung, or panicked
+/// (a poisoned lock, say). The process always ends.
+pub fn kill_then_exit(kill: impl FnOnce() + Send + 'static, bound: Duration, exit: impl FnOnce()) {
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let spawned = std::thread::Builder::new()
+        .name("vrelay-stop-kill".into())
+        .spawn(move || {
+            kill();
+            let _ = done.send(());
+        });
+    if spawned.is_ok() {
+        // Done, hung past the bound, or panicked (the sender is dropped, which
+        // ends the wait at once): all three go on to exit.
+        let _ = wait.recv_timeout(bound);
+    }
+    exit();
+}
+
 /// What `vrelay run` does on SIGTERM or Ctrl-C: starts the budget, then tells
 /// the link to stop. The budget is armed first, so nothing the stop does can
 /// delay it.
@@ -104,7 +127,8 @@ pub fn begin_stop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
     use std::time::Instant;
 
     #[test]
@@ -121,6 +145,66 @@ mod tests {
         for bad in ["", "0", "-5", "soon", "1.5", "99999999999999999999999"] {
             assert_eq!(budget(Some(bad)), Duration::from_secs(STOP_SECS), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_watchdog_kills_then_exits() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (o1, o2) = (order.clone(), order.clone());
+        kill_then_exit(
+            move || o1.lock().unwrap().push("kill"),
+            Duration::from_secs(5),
+            move || o2.lock().unwrap().push("exit"),
+        );
+        assert_eq!(*order.lock().unwrap(), ["kill", "exit"]);
+    }
+
+    #[test]
+    fn the_watchdog_exits_even_if_the_kill_panics() {
+        let exited = Arc::new(AtomicBool::new(false));
+        let e = exited.clone();
+        let began = Instant::now();
+        kill_then_exit(
+            || {
+                // What a poisoned lock does to `unwrap`.
+                let m = Arc::new(Mutex::new(0));
+                let m2 = m.clone();
+                let _ = std::thread::spawn(move || {
+                    let _g = m2.lock().unwrap();
+                    panic!("poisoned on purpose");
+                })
+                .join();
+                let _ = *m.lock().unwrap();
+            },
+            Duration::from_secs(30),
+            move || e.store(true, Ordering::SeqCst),
+        );
+        assert!(exited.load(Ordering::SeqCst), "the process did not exit");
+        // At once, not after the 30 s bound.
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_watchdog_exits_when_the_kill_hangs_and_waits_no_longer_than_its_bound() {
+        let exited = Arc::new(AtomicBool::new(false));
+        let e = exited.clone();
+        let began = Instant::now();
+        kill_then_exit(
+            || std::thread::sleep(Duration::from_secs(60)),
+            Duration::from_millis(300),
+            move || e.store(true, Ordering::SeqCst),
+        );
+        assert!(exited.load(Ordering::SeqCst));
+        let took = began.elapsed();
+        assert!(took >= Duration::from_millis(250), "{took:?}");
+        assert!(
+            took < Duration::from_secs(10),
+            "{took:?}: it waited for the hung kill"
+        );
     }
 
     #[test]

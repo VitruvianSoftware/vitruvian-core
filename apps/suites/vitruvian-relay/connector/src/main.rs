@@ -257,8 +257,12 @@ fn cmd_run(cfg: &Config) -> Result<()> {
                     "vrelay: stopping took longer than {:?}; stopping desktop-commander and exiting now",
                     budget
                 );
-                killer.kill_now();
-                std::process::exit(1);
+                // The kill gets a moment, and the process ends whatever it does.
+                vitruvian_relay_connector::stopping::kill_then_exit(
+                    move || killer.kill_now(),
+                    Duration::from_secs(vitruvian_relay_connector::stopping::WATCHDOG_KILL_SECS),
+                    || std::process::exit(1),
+                );
             });
         });
         link.run(reload_rx, stop_rx).await;
