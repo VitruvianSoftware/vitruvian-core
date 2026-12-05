@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.48.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.4...vitruvian-speaker-v1.48.5) (2026-12-05)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** cut AI voice memory with 4-bit models, MLX cache cap, 5m idle timeout, and SDK leak fix ([#5870](https://github.com/VitruvianSoftware/vitruvian-core/issues/5870)) ([262efb9](https://github.com/VitruvianSoftware/vitruvian-core/commit/262efb94fdc2b85e26e6e396802f718008a2625f))
+* **vitruvian-speaker:** say when Codex has not trusted the hook, and read short replies as written ([#5867](https://github.com/VitruvianSoftware/vitruvian-core/issues/5867)) ([43870fe](https://github.com/VitruvianSoftware/vitruvian-core/commit/43870fe15f4a2bb7dadfdc2d08eb91d3b7ea7fea))
+
 ## [1.48.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.48.3...vitruvian-speaker-v1.48.4) (2026-12-04)
 
 
