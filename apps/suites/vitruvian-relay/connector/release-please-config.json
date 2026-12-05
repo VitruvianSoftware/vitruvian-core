@@ -41,11 +41,6 @@
           "type": "json",
           "path": "plugin/plugin.json",
           "jsonpath": "$.version"
-        },
-        {
-          "type": "json",
-          "path": "plugin/gemini-extension.json",
-          "jsonpath": "$.version"
         }
       ]
     }

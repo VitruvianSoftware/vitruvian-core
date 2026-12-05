@@ -194,7 +194,7 @@ exit {probe_exit}"#
     echo "vrelay $* HOME=$HOME" >> {log}
     [ -e {t}/agents-hang ] && exec sleep 30
     [ -e {t}/agents-fail ] && {{ echo "claude exploded" >&2; exit 1; }}
-    [ -e {t}/agents-fail-table ] && {{ echo "  OpenCode  failed  /home/x/opencode.jsonc could not be read (unexpected end of file); Fix that file"; echo "1 of 6 agents failed; see above" >&2; exit 1; }}
+    [ -e {t}/agents-fail-table ] && {{ echo "  OpenCode  failed  /home/x/opencode.jsonc could not be read (unexpected end of file); Fix that file"; echo "1 of 5 agents failed; see above" >&2; exit 1; }}
     echo "  Claude Code  installed  stub line" ;;
   *) echo vrelay ;;
 esac"#,
@@ -1682,7 +1682,7 @@ fn an_agents_uninstall_that_fails_names_what_failed_and_says_so_again_last() {
     assert!(
         last.starts_with("warning: the vrelay plugin could not be removed from your agents")
             && last.contains("/home/x/opencode.jsonc")
-            && last.contains("1 of 6 agents failed"),
+            && last.contains("1 of 5 agents failed"),
         "{out}"
     );
     assert!(

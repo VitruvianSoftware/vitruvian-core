@@ -275,8 +275,8 @@ projects:
       Lets Claude on the web or your phone use your own Mac. A relay server
       and the vrelay connector on the Mac carry each request, and the connector
       asks you before it does anything but read. Agent plugins check on and
-      control the connector from Claude Code, Claude Desktop, Codex, Antigravity,
-      Gemini CLI and OpenCode.
+      control the connector from Claude Code, Claude Desktop, Codex, Antigravity
+      and OpenCode.
     tags: [Rust, MCP, macOS, Claude]
     source: apps/suites/vitruvian-relay
     extension:
@@ -289,7 +289,7 @@ projects:
         - tool: Claude Code
           label: "Claude Code, step 2: install"
           command: claude plugin install vitruvian-desktop-relay-mcp
-        - tool: Claude Desktop, Codex, Antigravity, Gemini CLI and OpenCode
+        - tool: Claude Desktop, Codex, Antigravity and OpenCode
           label: "Every other agent it finds, in one command"
           command: ~/.local/share/vrelay/vrelay agents install
 

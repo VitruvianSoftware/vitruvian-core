@@ -33,8 +33,8 @@ shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-d
 ```
 
 The install also sets this plugin up in the agents it finds
-(`vrelay agents install`: Claude Code, Claude Desktop, Codex, Antigravity,
-Gemini CLI and OpenCode; `--agents codex,opencode` picks some). Each is set up
+(`vrelay agents install`: Claude Code, Claude Desktop, Codex, Antigravity
+and OpenCode; `--agents codex,opencode` picks some). Each is set up
 through its own tools and points at the installed vrelay by its full path.
 Restart the agent session afterwards so the tools appear; Claude Desktop needs
 to be quit and reopened. `vrelay agents uninstall` takes it all out again.

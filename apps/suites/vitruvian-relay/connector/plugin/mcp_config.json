@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "vitruvian-desktop-relay-mcp": {
+    "vrelay": {
       "command": "sh",
       "args": [
         "-c",
