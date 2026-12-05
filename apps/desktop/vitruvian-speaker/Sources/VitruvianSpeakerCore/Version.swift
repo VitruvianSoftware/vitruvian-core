@@ -22,5 +22,5 @@ import Foundation
 
 public enum VitruvianSpeakerVersion {
     /// App version — auto-managed by release-please. Do not edit manually.
-    public static let current = "1.48.5" // x-release-please-version
+    public static let current = "1.49.0" // x-release-please-version
 }
