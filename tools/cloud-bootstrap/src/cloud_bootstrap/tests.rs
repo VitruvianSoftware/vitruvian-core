@@ -1867,3 +1867,71 @@ fn agent_wren_key_materialisation_and_scrubbing() {
         "narrower profile must remove stale wren.pem"
     );
 }
+
+/// A fake `git` first on PATH that logs its arguments and exits with `rc`.
+fn up_with_fake_git(w: &World, rc: i32, with_dot_git: bool) -> (String, i32) {
+    let bin = w.p("gitbin");
+    fs::create_dir_all(&bin).unwrap();
+    let log = w.s("git.argv");
+    let _ = fs::remove_file(&log);
+    write_exec(
+        &bin.join("git"),
+        &format!("#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>\"{log}\"\nexit {rc}\n"),
+    );
+    let ws = w.p("ws");
+    let _ = fs::remove_dir_all(&ws);
+    fs::create_dir_all(&ws).unwrap();
+    if with_dot_git {
+        fs::create_dir_all(ws.join(".git")).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    // An unknown profile: `up` stops right after the fetch, before installing.
+    w.exec(
+        &["up"],
+        &[
+            ("PATH", path),
+            ("CLOUD_BOOTSTRAP_WORKSPACE", w.s("ws")),
+            ("VITRUVIAN_PROFILE", "nope".into()),
+        ],
+    )
+}
+
+#[test]
+fn session_start_fetches_origin_main_for_agent_guard() {
+    // 2026-12-05: #5892 had merged, but the guard here still used the old
+    // rules because nothing had fetched origin/main since the clone.
+    let w = World::new();
+    let (out, rc) = up_with_fake_git(&w, 0, true);
+    assert_eq!(rc, 0, "{out}");
+    let argv = w.read("git.argv");
+    assert_contains(
+        "up fetches main into the checkout",
+        &argv,
+        &format!("-C {} fetch --quiet --no-tags origin main", w.s("ws")),
+    );
+    assert_not_contains(
+        "a good fetch is not reported",
+        &out,
+        "could not fetch origin/main",
+    );
+}
+
+#[test]
+fn a_failed_main_fetch_is_said_and_never_fails_the_session() {
+    let w = World::new();
+    let (out, rc) = up_with_fake_git(&w, 128, true);
+    assert_eq!(rc, 0, "a failed fetch must not fail session start: {out}");
+    assert_contains("the failure is said", &out, "could not fetch origin/main");
+}
+
+#[test]
+fn no_fetch_outside_a_git_checkout() {
+    let w = World::new();
+    let (out, rc) = up_with_fake_git(&w, 0, false);
+    assert_eq!(rc, 0, "{out}");
+    assert!(w.read("git.argv").is_empty(), "git ran outside a checkout");
+}

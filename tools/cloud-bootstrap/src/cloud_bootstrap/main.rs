@@ -382,6 +382,46 @@ impl Ctx {
     }
 }
 
+/// How long session start waits for `git fetch origin main` before giving up.
+const FETCH_MAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// refresh_origin_main: `git fetch origin main` in the checkout, so tools that
+/// read origin/main (agent-guard's hook above all) see what has merged since
+/// the clone. Best-effort and bounded: a slow or failing fetch is said and
+/// skipped, never allowed to block or fail the session.
+fn refresh_origin_main(ws: &std::path::Path) {
+    if !ws.join(".git").exists() {
+        return;
+    }
+    let child = Command::new("git")
+        .arg("-C")
+        .arg(ws)
+        .args(["fetch", "--quiet", "--no-tags", "origin", "main"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        warn("could not run git to refresh origin/main; agent-guard may use stale rules");
+        return;
+    };
+    let deadline = std::time::Instant::now() + FETCH_MAIN_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return,
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    warn("could not fetch origin/main; agent-guard may use stale rules until something fetches it");
+}
+
 fn valid_profile_name(n: &str) -> bool {
     !n.is_empty()
         && n.bytes()
@@ -457,6 +497,14 @@ fn run(args: Vec<OsString>) -> i32 {
         warn("not a cloud session (VITRUVIAN_CLOUD_SESSION != true) — nothing to do.");
         note("pass --force to run this against a local checkout anyway.");
         return 0;
+    }
+
+    // FIRST, before anything that can bail out: agent-guard decides with the
+    // rules on this checkout's origin/main, which only moves when something
+    // fetches. A session resumed after a guard change merged kept the old
+    // rules (2026-12-05: #5892 had merged, the guard here still refused).
+    if sub == "up" {
+        refresh_origin_main(&ctx.ws);
     }
 
     if !sh::is_file(&ctx.profiles_file) {
