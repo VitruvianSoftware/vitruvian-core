@@ -1122,9 +1122,35 @@ pub struct Bridge {
     tools: Mutex<Vec<ToolDef>>,
     next_id: Arc<AtomicU64>,
     limits: Limits,
+    /// The server a stop took out of `slot`, for as long as the stop holds it:
+    /// [`Killer`] can still reach a server that is being stopped slowly.
+    taken: Arc<Mutex<std::sync::Weak<Proc>>>,
     /// Test hook: the next restart task panics before it reports.
     #[cfg(test)]
     panic_next_restart: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// See [`Bridge::killer`].
+#[derive(Clone)]
+pub struct Killer {
+    slot: Slot,
+    taken: Arc<Mutex<std::sync::Weak<Proc>>>,
+}
+
+impl Killer {
+    /// SIGKILLs the server's process group (everything it started), without
+    /// waiting for anything. Never blocks on the stop in progress: it takes
+    /// only short locks.
+    pub fn kill_now(&self) {
+        let (running, starting) = {
+            let st = self.slot.lock().unwrap();
+            (st.proc.clone(), st.starting_proc.clone())
+        };
+        let taken = self.taken.lock().unwrap().upgrade();
+        for p in [running, starting, taken].into_iter().flatten() {
+            kill_now(&p);
+        }
+    }
 }
 
 /// Kills a server now: no grace. The waiter thread then reaps it and fails
@@ -1247,6 +1273,7 @@ impl Bridge {
             tools: Mutex::new(tools),
             next_id,
             limits,
+            taken: Arc::new(Mutex::new(std::sync::Weak::new())),
             #[cfg(test)]
             panic_next_restart: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
@@ -1420,7 +1447,21 @@ impl Bridge {
 
     fn take_proc(&self) -> Option<Arc<Proc>> {
         self.abandon_starts();
-        self.slot.lock().unwrap().proc.take()
+        let p = self.slot.lock().unwrap().proc.take();
+        if let Some(p) = &p {
+            *self.taken.lock().unwrap() = Arc::downgrade(p);
+        }
+        p
+    }
+
+    /// A handle that can kill the server's process group at once, from another
+    /// thread, even while [`Bridge::stop`] is waiting on it (that takes the
+    /// bridge itself) and after the bridge is gone.
+    pub fn killer(&self) -> Killer {
+        Killer {
+            slot: self.slot.clone(),
+            taken: self.taken.clone(),
+        }
     }
 
     /// Stops `desktop-commander` and everything it started: close stdin,

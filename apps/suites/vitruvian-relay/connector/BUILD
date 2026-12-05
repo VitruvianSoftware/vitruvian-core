@@ -166,6 +166,20 @@ rust_test(
     ],
 )
 
+# The real `vrelay run` binary told to stop, with a stand-in desktop-commander
+# (tests/stop.rs): the stop budget as main.rs wires it, and no orphan left.
+rust_test(
+    name = "vrelay_stop_test",
+    size = "medium",
+    srcs = ["tests/stop.rs"],
+    data = [
+        ":fake_mcp",
+        ":vrelay",
+    ],
+    edition = "2021",
+    deps = ["@vitruvian_relay_crates//:libc"],
+)
+
 # The Keychain store against the real login Keychain, by hand on a Mac
 # (`bazel test //apps/suites/vitruvian-relay/connector:keychain_test`): CI's
 # Linux runners have none, so it is `manual`. It runs outside the sandbox,
@@ -201,6 +215,7 @@ rust_clippy(
         ":vitruvian_relay_connector",
         ":vitruvian_relay_connector_test",
         ":vrelay",
+        ":vrelay_stop_test",
     ] + select({
         # keychain_test builds on a Mac only (a manual target).
         "@platforms//os:macos": [":keychain_test"],
@@ -210,7 +225,10 @@ rust_clippy(
 
 test_suite(
     name = "unit_tests",
-    tests = [":vitruvian_relay_connector_test"],
+    tests = [
+        ":vitruvian_relay_connector_test",
+        ":vrelay_stop_test",
+    ],
 )
 
 pipeline_unit(

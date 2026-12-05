@@ -55,6 +55,20 @@ const _: () =
     assert!(DRAIN_SECS + FLUSH_SECS + RUNTIME_SHUTDOWN_SECS + BRIDGE_STOP_SECS <= STOP_SECS);
 const _: () = assert!(STOP_SECS + 5 <= EXIT_TIMEOUT_SECS);
 
+/// For tests of the real binary only: the stop budget in milliseconds, in the
+/// environment. A test that wants to see the deadline enforced does not wait
+/// 22 seconds for it.
+pub const BUDGET_ENV: &str = "VRELAY_STOP_BUDGET_MS";
+
+/// The stop budget: [`STOP_SECS`], or what [`BUDGET_ENV`] says (whole
+/// milliseconds, at least 1; anything else is ignored).
+pub fn budget(env: Option<&str>) -> Duration {
+    env.and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms >= 1)
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_secs(STOP_SECS))
+}
+
 /// The steps of a stop, in the order they run, added up.
 pub fn steps_total() -> Duration {
     Duration::from_secs(DRAIN_SECS + FLUSH_SECS + RUNTIME_SHUTDOWN_SECS + BRIDGE_STOP_SECS)
@@ -89,6 +103,16 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Instant;
+
+    #[test]
+    fn the_budget_is_the_documented_one_unless_a_test_says_otherwise() {
+        assert_eq!(budget(None), Duration::from_secs(STOP_SECS));
+        assert_eq!(budget(Some("750")), Duration::from_millis(750));
+        assert_eq!(budget(Some(" 40 ")), Duration::from_millis(40));
+        for bad in ["", "0", "-5", "soon", "1.5"] {
+            assert_eq!(budget(Some(bad)), Duration::from_secs(STOP_SECS), "{bad:?}");
+        }
+    }
 
     #[test]
     fn begin_stop_tells_the_link_to_stop_and_starts_the_budget() {

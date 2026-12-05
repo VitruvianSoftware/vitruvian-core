@@ -72,7 +72,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use ring::signature::Ed25519KeyPair;
 use serde_json::{json, Value};
@@ -2105,8 +2104,6 @@ async fn status_writer(dir: PathBuf, log: Log, mut rx: watch::Receiver<Option<St
 // -------------------------------------------------------------------- link
 
 type Ws = WebSocketStream<MaybeTlsStream<Counted<TcpStream>>>;
-type Sink = SplitSink<Ws, Message>;
-
 /// What the socket under the WebSocket has read: how many bytes, and when
 /// the last ones came. So the link knows the relay is there while a large
 /// frame is still on its way (the relay does the same: `SeenIo` in
@@ -2237,11 +2234,15 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
     }
 }
 
-async fn send(
-    sink: &mut Sink,
+async fn send<S>(
+    sink: &mut S,
     frame: &ToRelay,
     timeout: Duration,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), String>
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
     let text = match (encode(frame), frame) {
         (Ok(t), _) => t,
         (Err(_), ToRelay::Result(r)) => encode(&ToRelay::Result(error_result(&r.call_id, TOO_BIG)))
@@ -2254,6 +2255,30 @@ async fn send(
         Ok(Err(e)) => Err(format!("send failed: {e}")),
         Err(_) => Err("send timed out".into()),
     }
+}
+
+/// Sends what is queued for the relay, all of it or until `bound` is up,
+/// whichever is first: a socket that has stopped taking data must not use up
+/// the stop budget (each frame alone may take `send_timeout`, far longer).
+/// Whether the queue was emptied.
+pub(crate) async fn flush_queued<S>(
+    out_rx: &mut mpsc::UnboundedReceiver<ToRelay>,
+    sink: &mut S,
+    send_timeout: Duration,
+    bound: Duration,
+) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+    S::Error: std::fmt::Display,
+{
+    let all = async {
+        while let Ok(f) = out_rx.try_recv() {
+            if send(sink, &f, send_timeout).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(bound, all).await.is_ok()
 }
 
 /// Our pings: three unanswered in a row and the link is dead. Any frame from
@@ -2744,14 +2769,7 @@ async fn session<T: Tools, A: Asker>(
                 if (running == 0 && unacked == 0) || over {
                     // Whatever is queued goes out before the link does, within
                     // its own bound: a stuck socket must not eat the budget.
-                    let flush = async {
-                        while let Ok(f) = out_rx.try_recv() {
-                            if send(&mut sink, &f, t.send_timeout).await.is_err() {
-                                break;
-                            }
-                        }
-                    };
-                    if tokio::time::timeout(t.flush_wait, flush).await.is_err() {
+                    if !flush_queued(&mut out_rx, &mut sink, t.send_timeout, t.flush_wait).await {
                         log(&format!("stopping: results still queued after {:?}; dropped", t.flush_wait));
                     }
                     shut = true;

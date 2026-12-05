@@ -3901,3 +3901,103 @@ async fn a_stop_with_a_finished_call_waits_for_its_result_to_be_acknowledged() {
     until("the link to stop", || task.is_finished()).await;
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
+
+/// A socket that has stopped taking data: it is never ready to be written to.
+struct StuckSink;
+
+impl futures_util::Sink<Message> for StuckSink {
+    type Error = String;
+    fn poll_ready(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Pending
+    }
+    fn start_send(self: std::pin::Pin<&mut Self>, _: Message) -> Result<(), String> {
+        Ok(())
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Pending
+    }
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// A sink that takes everything and keeps it.
+struct KeepSink(Vec<Message>);
+
+impl futures_util::Sink<Message> for KeepSink {
+    type Error = String;
+    fn poll_ready(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn start_send(mut self: std::pin::Pin<&mut Self>, m: Message) -> Result<(), String> {
+        self.0.push(m);
+        Ok(())
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), String>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn the_flush_at_a_stop_is_cut_off_at_its_bound_when_the_socket_takes_nothing() {
+    let (tx, mut rx) = mpsc::unbounded_channel::<ToRelay>();
+    for n in 0..3 {
+        tx.send(ToRelay::Ping { n }).unwrap();
+    }
+    // Each frame alone may take 30 s; the whole flush may take 300 ms.
+    let began = Instant::now();
+    let done = flush_queued(
+        &mut rx,
+        &mut StuckSink,
+        Duration::from_secs(30),
+        Duration::from_millis(300),
+    )
+    .await;
+    let took = began.elapsed();
+    assert!(!done, "a stuck socket reported a clean flush");
+    assert!(took >= Duration::from_millis(250), "{took:?}");
+    assert!(
+        took < Duration::from_secs(3),
+        "{took:?}: the bound did not hold"
+    );
+}
+
+#[tokio::test]
+async fn the_flush_at_a_stop_sends_everything_queued_when_the_socket_is_fine() {
+    let (tx, mut rx) = mpsc::unbounded_channel::<ToRelay>();
+    for n in 0..3 {
+        tx.send(ToRelay::Ping { n }).unwrap();
+    }
+    let mut sink = KeepSink(Vec::new());
+    let done = flush_queued(
+        &mut rx,
+        &mut sink,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(done);
+    assert_eq!(sink.0.len(), 3);
+    assert!(rx.try_recv().is_err());
+}

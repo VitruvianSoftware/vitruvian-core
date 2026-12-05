@@ -192,6 +192,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     };
     cap();
     let bridge = Arc::new(Bridge::start(&cmd)?);
+    let bridge_killer = bridge.killer();
     let log: vitruvian_relay_connector::bridge::Log = Arc::new(|s: &str| eprintln!("vrelay: {s}"));
     // Keep the Mac awake while we run, if the rules say so (a reload that
     // flips `keep_awake` starts or stops it; dropping it stops it).
@@ -236,24 +237,29 @@ fn cmd_run(cfg: &Config) -> Result<()> {
             }
         });
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let killer = bridge_killer.clone();
         tokio::spawn(async move {
             tokio::select! {
                 _ = term.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
             }
             // One budget for the whole stop, from here: whatever a step does,
-            // vrelay is gone before launchd's SIGKILL, and says why.
-            vitruvian_relay_connector::stopping::begin_stop(
-                &stop_tx,
-                Duration::from_secs(vitruvian_relay_connector::stopping::STOP_SECS),
-                || {
-                    eprintln!(
-                        "vrelay: stopping took longer than {} s; exiting now",
-                        vitruvian_relay_connector::stopping::STOP_SECS
-                    );
-                    std::process::exit(1);
-                },
+            // vrelay is gone before launchd's SIGKILL, and says why. Over
+            // budget, desktop-commander's process group is killed first, so
+            // nothing it started outlives vrelay.
+            let budget = vitruvian_relay_connector::stopping::budget(
+                std::env::var(vitruvian_relay_connector::stopping::BUDGET_ENV)
+                    .ok()
+                    .as_deref(),
             );
+            vitruvian_relay_connector::stopping::begin_stop(&stop_tx, budget, move || {
+                eprintln!(
+                    "vrelay: stopping took longer than {:?}; stopping desktop-commander and exiting now",
+                    budget
+                );
+                killer.kill_now();
+                std::process::exit(1);
+            });
         });
         link.run(reload_rx, stop_rx).await;
         Ok(())
