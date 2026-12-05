@@ -1215,6 +1215,12 @@ public struct SettingsView: View {
                         let quiet = door.plan.role.isQuiet
                         LabeledContent {
                             switch st.hook {
+                            case .installed where st.awaitingApprovalInAgent:
+                                HStack(spacing: 8) {
+                                    Label("Installed, waiting for you to trust it in \(st.agent.displayName)",
+                                          systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                                    Button("Remove") { removeHook(st.agent) }.controlSize(.small)
+                                }
                             case .installed:
                                 HStack(spacing: 8) {
                                     Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)

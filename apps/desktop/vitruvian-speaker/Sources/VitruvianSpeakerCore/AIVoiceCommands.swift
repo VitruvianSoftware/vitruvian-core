@@ -95,7 +95,7 @@ public enum AIVoiceCommand: Equatable, Sendable {
     """
 
     /// How long each may run. Design and prepare may install the runtime
-    /// and download a model of about 3.5 GB the first time.
+    /// and download a model of about 2.3 GB the first time.
     public var timeLimit: TimeInterval? {
         switch self {
         case .design, .prepare: return 60 * 60

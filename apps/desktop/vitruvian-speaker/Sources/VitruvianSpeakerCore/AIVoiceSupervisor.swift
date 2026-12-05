@@ -426,7 +426,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     private func startWarm(_ model: AIVoiceModel, unloading unload: [AIVoiceModel]) {
         write(.preparing, runtime.modelDownloaded(model)
             ? "Loading the voice model"
-            : "Downloading the voice model (about 3.5 GB, first time only)")
+            : "Downloading the voice model (about 2.3 GB, first time only)")
         log("AI voice: loading \(model.id)\(unload.isEmpty ? "" : ", unloading \(unload.map(\.id).joined(separator: ", "))").")
         let http = self.http
         let layout = self.layout

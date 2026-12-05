@@ -144,6 +144,13 @@ fn post_hook(url: &str, token: &str, input: &[u8]) -> Option<(u16, Vec<u8>)> {
     Some((status, body))
 }
 
+/// The agent the hook talks to: its default listen address. (The Rust port
+/// hard-coded port 9949 here while the agent listens on 7411, so every hook
+/// call failed to connect and the phone never saw a prompt.)
+pub fn hook_agent_url() -> String {
+    format!("http://{}", crate::server::default_listen())
+}
+
 pub fn run_permission_hook(args: &[String], stdin: impl Read, mut stdout: impl Write) {
     let mut config_dir = PathBuf::new();
     let mut agent_url = String::new();
@@ -173,7 +180,7 @@ pub fn run_permission_hook(args: &[String], stdin: impl Read, mut stdout: impl W
         Err(_) => return,
     };
     let base = if agent_url.is_empty() {
-        "http://127.0.0.1:9949".to_string()
+        hook_agent_url()
     } else {
         agent_url
     };
@@ -764,6 +771,15 @@ mod tests {
         assert_eq!(
             *paths.lock().unwrap(),
             vec!["/v1/claude/questions/ask", "/v1/claude/permission/ask"]
+        );
+    }
+
+    #[test]
+    fn test_hook_posts_to_the_port_the_agent_listens_on() {
+        assert_eq!(hook_agent_url(), "http://127.0.0.1:7411");
+        assert_eq!(
+            hook_agent_url(),
+            format!("http://{}", crate::server::default_listen())
         );
     }
 

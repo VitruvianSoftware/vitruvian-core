@@ -32,9 +32,10 @@ let package = Package(
     dependencies: [
         // The Vitruvian tool kit, for the tool targets below. The kit's
         // `ToolWaker` came with 1.1.0, the `choice` block and
-        // `App.supports` with 1.3.0, and the `chips` block with 1.8.0
+        // `App.supports` with 1.3.0, the `chips` block with 1.8.0, and the
+        // `Tool.serve` autoreleasepool drain fix with 1.9.4
         // (`atrium-extension/src/version_test.rs` holds this line to all three).
-        .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.8.0"),
+        .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),
     ],
     targets: [
         .target(

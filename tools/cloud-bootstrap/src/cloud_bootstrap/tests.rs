@@ -1724,6 +1724,65 @@ fn agent_key_dir_reaches_the_agents_shell_via_claude_env_file() {
 }
 
 #[test]
+fn claude_env_file_does_not_grow_when_session_start_runs_again() {
+    // 2026-12-04: every SessionStart (resume, compact) appended another copy
+    // of session.env to $CLAUDE_ENV_FILE. Claude Code inlines that file into
+    // every Bash call, so after ~50 resumes (128KB) each one failed with E2BIG.
+    let w = World::new();
+    let claude_env = w.p("claude-env");
+    let envs = [
+        ("VITRUVIAN_PROFILE", "pinned"),
+        ("CLAUDE_ENV_FILE", claude_env.to_str().unwrap()),
+    ];
+    let _ = w.auth(SA_KEY_GOOD, &envs);
+    let first = fs::read_to_string(&claude_env).unwrap_or_default();
+    assert_contains(
+        "the first run hands over session.env",
+        &first,
+        "export TOK=",
+    );
+    let _ = w.auth(SA_KEY_GOOD, &envs);
+    let second = fs::read_to_string(&claude_env).unwrap_or_default();
+    assert_eq!(
+        first, second,
+        "a second SessionStart must not change the file"
+    );
+}
+
+#[test]
+fn claude_env_file_keeps_other_writers_and_collapses_old_copies() {
+    // A file already grown by the old code, with a line another hook wrote
+    // between the copies (.claude/kube-setup.sh appends its own exports).
+    let w = World::new();
+    let claude_env = w.p("claude-env");
+    let mut bloated = String::new();
+    for _ in 0..5 {
+        bloated.push_str("export TOK=stale\nexport KUBECONFIG=/k\n");
+    }
+    bloated.push_str("echo not-an-export\n");
+    fs::write(&claude_env, &bloated).unwrap();
+    let _ = w.auth(
+        SA_KEY_GOOD,
+        &[
+            ("VITRUVIAN_PROFILE", "pinned"),
+            ("CLAUDE_ENV_FILE", claude_env.to_str().unwrap()),
+        ],
+    );
+    let after = fs::read_to_string(&claude_env).unwrap_or_default();
+    assert_eq!(
+        after.matches("export KUBECONFIG=/k\n").count(),
+        1,
+        "{after}"
+    );
+    assert_eq!(after.matches("export TOK=").count(), 1, "{after}");
+    assert_not_contains("the stale value is replaced", &after, "TOK=stale");
+    assert_contains("other lines are kept", &after, "echo not-an-export\n");
+    for line in w.session_env().lines() {
+        assert_contains("every session.env line is present", &after, line);
+    }
+}
+
+#[test]
 fn whoami_says_when_a_declared_agent_key_was_not_written() {
     let w = World::new();
     let _ = w.auth(

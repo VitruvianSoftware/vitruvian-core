@@ -45,7 +45,7 @@ Component package providing implementation for `apps/mobile/vitruvian-remote/mac
 - [exec.rs:208]: `let mut child = match cmd.spawn() {`
 - [exec.rs:226]: `let out_handle = thread::spawn(move || {`
 - [speaker.rs:56]: `/// Returned with HTTP 409 when a sign-in, grant-chat, or disconnect-chat job...`
-- [hook.rs:142]: `if let Some(out) = permission_hook_output(stdin, "http://127.0.0.1:9949", &to...`
+- [hook.rs:149]: `if let Some(out) = permission_hook_output(stdin, &hook_agent_url(), &tok) {`
 - [http_util.rs:21]: `//! Zero-dependency (std-only) HTTP/1.1 + SSE server, client, and test harness.`
 - [http_util.rs:463]: `/// Serves a single HTTP connection.`
 

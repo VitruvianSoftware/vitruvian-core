@@ -62,8 +62,14 @@ use crate::speaker::VitruvianSpeaker;
 use crate::stream::handle_exec_stream;
 use crate::tv::{handle_tv_get, handle_tv_post, TVController};
 
-pub const VERSION: &str = "0.1.57"; // x-release-please-version
+pub const VERSION: &str = "0.1.58"; // x-release-please-version
 pub const DEFAULT_PORT: &str = "7411";
+
+/// Where the agent listens unless `--listen` says otherwise. The permission
+/// hook posts here, so the two must never drift apart.
+pub fn default_listen() -> String {
+    format!("127.0.0.1:{DEFAULT_PORT}")
+}
 pub const SCREEN_CACHE_TTL: Duration = Duration::from_secs(2);
 
 pub type ScreenCaptureFn = Arc<dyn Fn(i32, ScreenRegion) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -306,14 +312,20 @@ impl Server {
                     )
                 })
             }),
-            "/v1/claude/permission/decide" => self.post_only(req, |r| {
-                self.act(r, |r2| handle_permission_decide(r2, &self.perms))
-            }),
-            "/v1/claude/permission/enabled" => self.post_only(req, |r| {
-                self.act(r, |r2| {
-                    handle_permission_enabled(r2, &self.claude_settings, &self.hook_command)
+            // API.md and the phone use the plural paths (as the Go agent did);
+            // the Rust port answered only the singular ones, so the phone got
+            // 404. Both are served.
+            "/v1/claude/permissions/decide" | "/v1/claude/permission/decide" => self
+                .post_only(req, |r| {
+                    self.act(r, |r2| handle_permission_decide(r2, &self.perms))
+                }),
+            "/v1/claude/permissions/enabled" | "/v1/claude/permission/enabled" => {
+                self.post_only(req, |r| {
+                    self.act(r, |r2| {
+                        handle_permission_enabled(r2, &self.claude_settings, &self.hook_command)
+                    })
                 })
-            }),
+            }
 
             // --- v1.13: every Claude question, as A2UI screens (docs/agent-questions.md) ---
             "/v1/claude/questions/ask" => {
@@ -1274,6 +1286,32 @@ mod tests {
         assert!(body.get("pending").unwrap().as_array().unwrap().is_empty());
         assert!(body.get("forms").is_some());
         assert!(srv.phone.supports(A2UI_CAPABILITY));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_the_phones_permission_paths_are_routed() {
+        // The paths AgentClient.kt calls. Unknown ids and empty bodies get
+        // 400/404 from the handlers; "not found" from the router would be a
+        // 404 too, so the error text tells them apart.
+        let (_, store, srv, dir) = new_test_agent("claude-perm-paths");
+        let tok = paired_token(&store);
+        for path in [
+            "/v1/claude/permissions/decide",
+            "/v1/claude/permission/decide",
+            "/v1/claude/permissions/enabled",
+            "/v1/claude/permission/enabled",
+        ] {
+            let req = HttpRequest::new_test("POST", path, r#"{"id":"p-404","decision":"allow"}"#)
+                .with_header("Authorization", &format!("Bearer {tok}"));
+            let resp = srv.handle(&req);
+            let body = resp.body_string();
+            assert!(
+                !body.contains("\"not found\""),
+                "{path} is not routed: {body}"
+            );
+            assert_ne!(resp.status, 401, "{path}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

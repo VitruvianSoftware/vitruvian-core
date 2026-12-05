@@ -57,14 +57,14 @@ public enum AIVoicePlatform {
 // MARK: - The models
 
 /// The three Qwen3-TTS models, by their Hugging Face ids. Each is about
-/// 3.5 GB, downloaded the first time it is used.
+/// 2.3 GB (4-bit quantized), downloaded the first time it is used.
 public enum AIVoiceModel: String, CaseIterable, Sendable {
     /// Stock speakers, chosen by name.
-    case stock = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16"
+    case stock = "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-4bit"
     /// Any voice, copied from a short reference clip and its transcript.
-    case clone = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
+    case clone = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit"
     /// A new voice from a written description.
-    case design = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"
+    case design = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-4bit"
 
     public var id: String { rawValue }
 
@@ -73,9 +73,9 @@ public enum AIVoiceModel: String, CaseIterable, Sendable {
     /// huggingface.co: each repository's `sha`, last changed 2026-01-25).
     public var revision: String {
         switch self {
-        case .stock: return "52f4770fd9726457eae3d3b6aa92047a25a10776"
-        case .clone: return "a6eb4f68e4b056f1215157bb696209bc82a6db48"
-        case .design: return "7d3824abff87e49756bb0f83fb5411de75d160c4"
+        case .stock: return "f35faf19b0cc2160865af64ecf0f22f83d335135"
+        case .clone: return "37e955a1deb861c088ae5f3a67043185f3d1a60c"
+        case .design: return "5c390979e4b93af5f2932f90742ca99c7dd04687"
         }
     }
 

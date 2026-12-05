@@ -1943,6 +1943,9 @@ public enum Pages {
                 row(nil, UIText.plain(warning), icon: "exclamationmark.triangle.fill")
             }
             switch st.hook {
+            case .installed where st.awaitingApprovalInAgent:
+                row(nil, title, subtitle: "Installed, waiting for you to trust it in \(name)", icon: "exclamationmark.circle")
+                button(Block.agent(.removeHook, st.agent), "Remove")
             case .installed:
                 row(nil, title, subtitle: "Installed", icon: "checkmark.circle.fill")
                 button(Block.agent(.removeHook, st.agent), "Remove")

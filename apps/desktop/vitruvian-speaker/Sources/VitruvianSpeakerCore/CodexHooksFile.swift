@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import CryptoKit
 import Foundation
 
 /// Where Codex keeps its hooks, and how Vitruvian Speaker's `Stop` hook is
@@ -343,6 +344,187 @@ public enum CodexHooksFile {
             kept.append(character)
         }
         return kept
+    }
+
+    // MARK: Codex's trust in the hook
+    //
+    // Codex 0.173 runs a hook from hooks.json only when the person trusted
+    // that exact hook (its "Hooks need review" screen, or `/hooks`) and did
+    // not switch it off there. Until then it skips the hook without a word,
+    // `codex exec` included. It keeps both in the user's `config.toml`:
+    //
+    //     [hooks.state."<hooks.json path>:stop:<group>:<handler>"]
+    //     trusted_hash = "sha256:<hex>"
+    //     enabled = false        # only once switched off in /hooks
+    //
+    // The rules below follow codex-rs at rust-v0.173.0
+    // (hooks/src/engine/discovery.rs `hook_hash`, `hook_trust_status` and
+    // `hook_enabled`; config/src/fingerprint.rs `version_for_toml`;
+    // hooks/src/config_rules.rs, which reads hook state from the user's
+    // config only). The hash was checked against two hashes codex-cli 0.173.0
+    // wrote on 2026-12-04, for Speaker's hook and for another one.
+
+    /// What Codex will do with our hook.
+    enum HookTrust: Equatable {
+        /// Trusted as it stands: Codex runs it.
+        case trusted
+        /// New, or changed since it was trusted (Speaker rewrote it after the
+        /// app moved, say): Codex skips it until the person trusts it.
+        case needsReview
+        /// Switched off in Codex's `/hooks`: Codex skips it, trusted or not.
+        case switchedOff
+    }
+
+    /// Codex's view of our hook in the file at `hooks`, by the state in
+    /// `config`. Nil when the file has no hook of ours.
+    static func hookTrust(hooksAt hooks: URL, configAt config: URL) -> HookTrust? {
+        guard let (place, handler) = ourPlaceAndHandler(at: hooks) else { return nil }
+        let states = (try? String(contentsOf: config, encoding: .utf8)).map(hookStates(inConfig:)) ?? [:]
+        let suffix = ":stop:\(place.group):\(place.handler)"
+        let want = hooks.resolvingSymlinksInPath().standardizedFileURL.path
+        var state = HookState()
+        for (key, value) in states where key.hasSuffix(suffix) {
+            var path = String(key.dropLast(suffix.count))
+            if path.hasPrefix("file:") { path.removeFirst("file:".count) }
+            guard URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path == want else { continue }
+            state.enabled = value.enabled ?? state.enabled
+            state.trustedHash = value.trustedHash ?? state.trustedHash
+        }
+        if state.enabled == false { return .switchedOff }
+        guard let current = trustHash(ofStopHandler: handler), state.trustedHash == current else { return .needsReview }
+        return .trusted
+    }
+
+    /// Where our hook sits under `Stop` in the file at `url`, numbered the
+    /// way Codex names hooks: the group, then the handler in it, from 0.
+    static func ourPlace(at url: URL) -> (group: Int, handler: Int)? {
+        ourPlaceAndHandler(at: url)?.place
+    }
+
+    private static func ourPlaceAndHandler(at url: URL) -> (place: (group: Int, handler: Int), handler: OrderedJSON.Node)? {
+        guard let groups = stopGroups(at: url) else { return nil }
+        for (index, group) in groups.enumerated() {
+            guard case .object(let members) = group, case .array(let list)? = members.value(for: "hooks") else { continue }
+            if let handler = list.firstIndex(where: isOurs) { return ((index, handler), list[handler]) }
+        }
+        return nil
+    }
+
+    /// The `trusted_hash` Codex records when the person trusts this `Stop`
+    /// handler: SHA-256 of the handler as Codex normalises it, in a
+    /// `{event_name, hooks: [handler]}` identity, as compact JSON with sorted
+    /// keys. A Stop hook has no matcher; its timeout defaults to 600 and is at
+    /// least 1; `async` defaults to false; an unset `statusMessage` or
+    /// `onFailure` is left out, and `commandWindows` and
+    /// `additionalContextLimit` are always left out for Stop. Nil for a
+    /// handler Codex would not load.
+    static func trustHash(ofStopHandler handler: OrderedJSON.Node) -> String? {
+        guard case .object(let members) = handler,
+              case .string("command")? = members.value(for: "type"),
+              case .string(let command)? = members.value(for: "command") else { return nil }
+        var fields: [(key: String, json: String)] = [("command", jsonString(command)), ("type", jsonString("command"))]
+        switch members.value(for: "async") {
+        case nil: fields.append(("async", "false"))
+        case .literal(let text)? where text == "true" || text == "false": fields.append(("async", text))
+        default: return nil
+        }
+        switch members.value(for: "timeout") {
+        case nil, .literal("null")?: fields.append(("timeout", "600"))
+        case .literal(let text)?:
+            guard let seconds = UInt64(text) else { return nil }
+            fields.append(("timeout", String(max(1, seconds))))
+        default: return nil
+        }
+        for key in ["statusMessage", "onFailure"] {
+            switch members.value(for: key) {
+            case nil, .literal("null")?: break
+            case .string(let text)?: fields.append((key, jsonString(text)))
+            default: return nil
+            }
+        }
+        fields.sort { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+        let object = "{" + fields.map { "\(jsonString($0.key)):\($0.json)" }.joined(separator: ",") + "}"
+        let identity = "{\"event_name\":\"stop\",\"hooks\":[\(object)]}"
+        let digest = SHA256.hash(data: Data(identity.utf8))
+        return "sha256:" + digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// `text` as serde_json writes a string: only `"`, `\` and control
+    /// characters escaped, the short forms where JSON has one, else `\u00xx`.
+    static func jsonString(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case "\u{08}": out += "\\b"
+            case "\u{0C}": out += "\\f"
+            default:
+                if scalar.value < 0x20 {
+                    out += String(format: "\\u%04x", scalar.value)
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        return out + "\""
+    }
+
+    /// One hook's recorded state.
+    struct HookState: Equatable {
+        var trustedHash: String?
+        var enabled: Bool?
+    }
+
+    /// The hook states `config.toml` records, by hook name, however the TOML
+    /// spells them: a `[hooks.state."<name>"]` table, dotted keys, or an
+    /// inline table. Lines may end in CRLF. A value TOML would not read as a
+    /// string (the hash) or a boolean (`enabled`) is left out.
+    static func hookStates(inConfig text: String) -> [String: HookState] {
+        var table: [String]?
+        var states: [String: HookState] = [:]
+        func record(_ name: String, _ field: String, _ value: String) {
+            switch field {
+            case "trusted_hash":
+                if let hash = unquoted(value), !hash.isEmpty { states[name, default: HookState()].trustedHash = hash }
+            case "enabled":
+                if value == "true" || value == "false" { states[name, default: HookState()].enabled = value == "true" }
+            default: break
+            }
+        }
+        for raw in text.components(separatedBy: "\n") {
+            let line = withoutComment(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("[[") {
+                table = ["[["]
+                continue
+            }
+            if line.hasPrefix("["), line.hasSuffix("]") {
+                table = keyPath(String(line.dropFirst().dropLast()))
+                continue
+            }
+            guard let (key, value) = keyAndValue(line) else { continue }
+            let path = (table ?? []) + key
+            guard path.count >= 3, path[0] == "hooks", path[1] == "state" else { continue }
+            let name = path[2].trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { continue }
+            if path.count == 4 {
+                record(name, path[3], value)
+            } else if path.count == 3, value.hasPrefix("{"), value.hasSuffix("}") {
+                for pair in splitOutsideQuotes(String(value.dropFirst().dropLast()), on: ",") {
+                    if let (inner, innerValue) = keyAndValue(pair), inner.count == 1 { record(name, inner[0], innerValue) }
+                }
+            }
+        }
+        return states
+    }
+
+    /// The text of a quoted TOML string; nil when `value` is not one.
+    private static func unquoted(_ value: String) -> String? {
+        guard value.count >= 2, let first = value.first, first == "\"" || first == "'", value.last == first else { return nil }
+        return String(value.dropFirst().dropLast())
     }
 
     // MARK: Files

@@ -124,15 +124,33 @@ impl Ctx {
     /// wire_session_env, before configure_agent_keys exported AGENT_KEY_DIR,
     /// so the agent's shell never got it and //tools/agent-app looked for
     /// keys in the repo's empty key folder instead (2026-12-03).
+    ///
+    /// Rewritten rather than appended. This runs on every SessionStart,
+    /// resume and compact included, and the harness keeps the file across
+    /// them; appending grew it a copy per run until Claude Code, which inlines
+    /// it into every Bash call, hit the exec argument limit and every command
+    /// failed with E2BIG (2026-12-04). See merge_claude_env.
     pub fn publish_to_claude_env(&self) {
         let claude_env = sh::env_or_empty("CLAUDE_ENV_FILE");
         if claude_env.is_empty() || !sh::non_empty(&self.session_env) {
             return;
         }
-        if let Ok(text) = fs::read(&self.session_env) {
-            if let Err(e) = sh::append(&sh::path(&claude_env), &text) {
-                warn(&format!("could not write $CLAUDE_ENV_FILE: {e}"));
-            }
+        let Ok(ours) = fs::read(&self.session_env) else {
+            return;
+        };
+        let f = sh::path(&claude_env);
+        let old = fs::read(&f).unwrap_or_default();
+        let new = merge_claude_env(&old, &ours);
+        if new == old {
+            return;
+        }
+        let res = (|| -> std::io::Result<()> {
+            let tmp = PathBuf::from(format!("{}.tmp", sh::path_str(&f)));
+            sh::write_private(&tmp, &new)?;
+            fs::rename(&tmp, &f)
+        })();
+        if let Err(e) = res {
+            warn(&format!("could not write $CLAUDE_ENV_FILE: {e}"));
         }
     }
 
@@ -708,6 +726,46 @@ impl Ctx {
             "agent keys: wrote wren.pem (0600) and set AGENT_KEY_DIR={key_dir_str}"
         ));
     }
+}
+
+/// The variable an `export NAME=...` line sets, or None for any other line.
+fn exported_name(line: &[u8]) -> Option<&[u8]> {
+    let rest = line.strip_prefix(b"export ")?;
+    let eq = rest.iter().position(|&c| c == b'=')?;
+    Some(&rest[..eq])
+}
+
+/// merge_claude_env: $CLAUDE_ENV_FILE with session.env's lines in it once.
+///
+/// Every line that sets a variable session.env sets is dropped and
+/// session.env is appended, so a second run with the same session.env
+/// returns its input unchanged. Other writers' lines are kept, but repeats of
+/// an identical `export` line collapse to its last copy, which leaves every
+/// variable's final value as it was: that also undoes a file the old
+/// appending code grew, and bounds hooks that still append on each start.
+/// session.env holds one `export NAME=<printf %q>` line per variable (no raw
+/// newline inside a value), so working line by line is exact.
+pub fn merge_claude_env(old: &[u8], ours: &[u8]) -> Vec<u8> {
+    let ours = sh::lines(ours);
+    let names: Vec<&[u8]> = ours.iter().filter_map(|l| exported_name(l)).collect();
+    let mut lines: Vec<&[u8]> = sh::lines(old)
+        .into_iter()
+        .filter(|l| !exported_name(l).is_some_and(|n| names.contains(&n)))
+        .collect();
+    lines.extend(ours);
+    let mut out: Vec<&[u8]> = Vec::with_capacity(lines.len());
+    for (i, l) in lines.iter().enumerate() {
+        if l.starts_with(b"export ") && lines[i + 1..].contains(l) {
+            continue;
+        }
+        out.push(l);
+    }
+    let mut buf = Vec::new();
+    for l in out {
+        buf.extend_from_slice(l);
+        buf.push(b'\n');
+    }
+    buf
 }
 
 /// decode_pem: raw PEM private key (CRs stripped), or base64 of one. Returns
