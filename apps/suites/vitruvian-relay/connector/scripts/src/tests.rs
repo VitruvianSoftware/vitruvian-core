@@ -105,7 +105,10 @@ case "$1" in
     *.update) [ -e {t}/loaded-update ] ;;
     *) [ -e {loaded} ] || [ -e {t}/stuck ] ;;
   esac ;;
-  bootout) case "$2" in *.update) rm -f {t}/loaded-update ;; *) rm -f {loaded} ;; esac ;;
+  bootout) case "$2" in
+    *.update) rm -f {t}/loaded-update ;;
+    *) if [ -e {t}/slow-bootout ]; then ( sleep 0.7; rm -f {loaded} ) >/dev/null 2>&1 & else rm -f {loaded}; fi ;;
+  esac ;;
   enable) rm -f {t}/disabled ;;
   bootstrap)
     case "$3" in *.update.plist)
@@ -206,6 +209,7 @@ esac"#,
     std::fs::write(&update_plist, UPDATE_TEMPLATE).unwrap();
     let install = Install {
         home: home.clone(),
+        state_dir: t.join("state"),
         uid: UID,
         inputs: Inputs::from_runfiles(&[runfiles]).unwrap(),
         tools: Tools {
@@ -221,7 +225,9 @@ esac"#,
         updating: false,
         workspace: None,
         timing: Timing {
-            bootout_wait: Duration::from_millis(400),
+            bootout_wait: Some(Duration::from_millis(400)),
+            exit_margin: Duration::ZERO,
+            lock_wait: Duration::from_millis(300),
             sign_backoff: Duration::from_millis(10),
             agents_wait: Duration::from_secs(30),
         },
@@ -529,7 +535,14 @@ fn uninstall_removes_agent_and_files_but_keeps_sign_in() {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(state.join("token.json"), "{}").unwrap();
     let mut out = Vec::new();
-    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
     let p = Paths::for_home(&w.home);
     assert!(!p.plist.exists());
     assert!(!p.share.exists());
@@ -539,7 +552,14 @@ fn uninstall_removes_agent_and_files_but_keeps_sign_in() {
         .calls()
         .contains(&format!("launchctl bootout gui/{UID}/com.vitruvian.vrelay")));
     // Again: nothing left to do, and that is fine.
-    uninstall(&w.home, UID, &w.install.tools, &mut Vec::new()).unwrap();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut Vec::new(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -986,7 +1006,14 @@ fn uninstall_stops_and_removes_the_update_agent_first() {
     let p = Paths::for_home(&w.home);
     assert!(p.update_plist.exists());
     let mut out = Vec::new();
-    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
     assert!(!p.update_plist.exists() && !p.plist.exists());
     assert!(!w.t.join("loaded-update").exists());
     let calls = w.calls();
@@ -1354,6 +1381,24 @@ fn from_refuses_every_kind_of_change_to_the_release_folder() {
 }
 
 #[test]
+fn from_refuses_a_different_vrelay_paired_with_this_installer() {
+    // A genuine, signed, older vrelay (with its own node_modules, which would
+    // pass the node_modules check if it were the only one) next to this
+    // installer: refused, because the installer was sealed with one vrelay.
+    let w = from_world("from-other-vrelay");
+    script(&release_of(&w).join("vrelay"), "echo an older vrelay");
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("does not match what this installer was built with") && err.contains("vrelay"),
+        "{err}"
+    );
+    assert_untouched(&w);
+    // The same vrelay put back: installed.
+    let w = from_world("from-same-vrelay");
+    w.run().0.unwrap();
+}
+
+#[test]
 fn from_refuses_an_installer_that_was_never_sealed() {
     let mut w = from_world("from-unsealed");
     w.install.payload = None;
@@ -1534,7 +1579,14 @@ fn uninstall_takes_the_plugins_out_before_it_removes_the_binary() {
     w.run().0.unwrap();
     let bin = Paths::for_home(&w.home).bin;
     let mut out = Vec::new();
-    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
     let runs = agent_runs(&w);
     assert_eq!(runs.len(), 2, "{runs:?}");
     assert_eq!(
@@ -1559,7 +1611,14 @@ fn a_failing_agents_uninstall_never_fails_the_uninstall() {
     w.run().0.unwrap();
     std::fs::write(w.t.join("agents-fail"), "").unwrap();
     let mut out = Vec::new();
-    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.contains("warning: the vrelay plugin could not be removed from your agents"),
@@ -1573,7 +1632,14 @@ fn a_failing_agents_uninstall_never_fails_the_uninstall() {
 fn uninstall_with_no_binary_runs_nothing_and_still_finishes() {
     let w = ok_world("agents-uninstall-nothing");
     let mut out = Vec::new();
-    uninstall(&w.home, UID, &w.install.tools, &mut out).unwrap();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
     assert!(agent_runs(&w).is_empty());
     let out = String::from_utf8(out).unwrap();
     assert!(
@@ -1581,4 +1647,226 @@ fn uninstall_with_no_binary_runs_nothing_and_still_finishes() {
         "{out}"
     );
     assert!(out.contains("Removed the LaunchAgents"), "{out}");
+}
+
+// ---- Install, uninstall and update do not run at once ------------------------
+
+fn hold_lock(w: &World) -> vitruvian_relay_connector::update::UpdateLock {
+    // A process forked by another test thread can hold a copy of a just-released
+    // lock for a moment, until it execs: wait that out.
+    vitruvian_relay_connector::update::lock_waiting(&w.install.state_dir, Duration::from_secs(5))
+        .expect("the lock was free")
+}
+
+#[test]
+fn an_install_while_an_update_runs_waits_and_then_refuses_changing_nothing() {
+    let w = ok_world("lock-held");
+    let held = hold_lock(&w);
+    let started = std::time::Instant::now();
+    let (r, out) = w.run();
+    let err = r.unwrap_err();
+    assert!(
+        err.contains("another vrelay update, install or uninstall is running")
+            && err.contains("Nothing was changed"),
+        "{err}"
+    );
+    assert!(
+        started.elapsed() >= Duration::from_millis(250),
+        "it did not wait"
+    );
+    assert!(out.is_empty(), "{out}");
+    assert_untouched(&w);
+    assert!(!w.calls().contains("vrelay agents"), "{}", w.calls());
+    drop(held);
+    // Free now: the same install goes through.
+    w.run().0.unwrap();
+}
+
+#[test]
+fn the_lock_is_held_for_the_whole_install_and_let_go_after() {
+    // The install takes 0.7 s to stop the old agent, inside its lock: an
+    // update that tries for the lock meanwhile does not get it.
+    let mut w = ok_world("lock-whole-install");
+    w.run().0.unwrap();
+    std::fs::write(w.t.join("slow-bootout"), "").unwrap();
+    w.install.timing.bootout_wait = Some(Duration::from_secs(5));
+    let state_dir = w.install.state_dir.clone();
+    let prober = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        vitruvian_relay_connector::update::update_lock(&state_dir)
+            .unwrap()
+            .is_some()
+    });
+    w.run().0.unwrap();
+    assert!(
+        !prober.join().unwrap(),
+        "the lock was free during the install"
+    );
+    // Done: it is free again.
+    drop(hold_lock(&w));
+}
+
+#[test]
+fn an_install_waits_for_a_short_update_and_goes_ahead() {
+    let mut w = ok_world("lock-short");
+    w.install.timing.lock_wait = Duration::from_secs(5);
+    let held = hold_lock(&w);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+    });
+    let started = std::time::Instant::now();
+    w.run().0.unwrap();
+    release.join().unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    assert!(Paths::for_home(&w.home).bin.is_file());
+}
+
+#[test]
+fn the_install_an_update_runs_does_not_wait_for_the_lock_its_parent_holds() {
+    let mut w = ok_world("lock-parent");
+    let _held = hold_lock(&w);
+    w.install.updating = true;
+    w.run().0.unwrap();
+    assert!(Paths::for_home(&w.home).bin.is_file());
+}
+
+#[test]
+fn an_uninstall_takes_the_lock_too() {
+    let w = ok_world("lock-uninstall");
+    w.run().0.unwrap();
+    let held = hold_lock(&w);
+    let timing = Timing {
+        lock_wait: Duration::from_millis(200),
+        ..w.install.timing
+    };
+    let err = uninstall_with(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &timing,
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("is running") && err.contains("Nothing was changed"),
+        "{err}"
+    );
+    let p = Paths::for_home(&w.home);
+    assert!(p.bin.is_file() && p.plist.is_file() && p.update_plist.is_file());
+    drop(held);
+    uninstall_with(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &timing,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(!p.bin.exists());
+}
+
+#[test]
+fn the_update_agent_is_loaded_last_after_the_plugins() {
+    let w = ok_world("update-agent-last");
+    w.run().0.unwrap();
+    let calls = w.calls();
+    let p = Paths::for_home(&w.home);
+    let at = |needle: &str| {
+        calls
+            .find(needle)
+            .unwrap_or_else(|| panic!("no {needle:?} in {calls}"))
+    };
+    let main = at(&format!(
+        "launchctl bootstrap gui/{UID} {}",
+        p.plist.display()
+    ));
+    let agents = at("vrelay agents install");
+    let update = at(&format!(
+        "launchctl bootstrap gui/{UID} {}",
+        p.update_plist.display()
+    ));
+    assert!(main < agents && agents < update, "{calls}");
+}
+
+// ---- How long to wait for the agent to stop ----------------------------------
+
+#[test]
+fn the_shipped_plist_sets_the_exit_timeout_the_installer_reads() {
+    assert_eq!(exit_timeout_secs(TEMPLATE), Some(20));
+    let rendered = render_plist(
+        TEMPLATE,
+        Path::new("/b"),
+        &["run"],
+        Path::new("/l"),
+        "/usr/bin",
+    );
+    assert_eq!(
+        exit_timeout_secs(&rendered),
+        Some(LAUNCHD_EXIT_TIMEOUT_SECS)
+    );
+    // The update agent runs and finishes: it has none.
+    assert_eq!(exit_timeout_secs(UPDATE_TEMPLATE), None);
+}
+
+#[test]
+fn the_exit_timeout_is_read_from_the_plist() {
+    let with = |n: &str| format!("<dict><key>ExitTimeOut</key>\n\t<integer>{n}</integer></dict>");
+    assert_eq!(exit_timeout_secs(&with("60")), Some(60));
+    assert_eq!(exit_timeout_secs(&with(" 7 ")), Some(7));
+    assert_eq!(exit_timeout_secs(&with("soon")), None);
+    assert_eq!(exit_timeout_secs("<dict></dict>"), None);
+    // Another key's integer is not it.
+    assert_eq!(
+        exit_timeout_secs(
+            "<key>ExitTimeOut</key><string>x</string><key>Y</key><integer>5</integer>"
+        ),
+        None
+    );
+}
+
+#[test]
+fn the_wait_is_launchds_exit_timeout_plus_a_margin_and_never_less_than_its_default() {
+    let t = Timing::default();
+    assert_eq!(
+        t.bootout(Some("<key>ExitTimeOut</key><integer>60</integer>")),
+        Duration::from_secs(65)
+    );
+    assert_eq!(t.bootout(Some(TEMPLATE)), Duration::from_secs(25));
+    // An older plist with no ExitTimeOut is stopped by launchd after 20 s.
+    assert_eq!(t.bootout(Some("<dict/>")), Duration::from_secs(25));
+    assert_eq!(t.bootout(None), Duration::from_secs(25));
+    // The old 10 seconds was shorter than launchd's own limit.
+    assert!(t.bootout(None) > Duration::from_secs(20));
+    // A fixed wait (tests) wins.
+    let fixed = Timing {
+        bootout_wait: Some(Duration::from_millis(5)),
+        ..t
+    };
+    assert_eq!(fixed.bootout(Some(TEMPLATE)), Duration::from_millis(5));
+}
+
+#[test]
+fn the_install_waits_as_long_as_launchd_gives_the_agent_to_exit() {
+    // The agent takes 0.7 s to stop. Its installed plist says launchd allows 1 s.
+    let mut w = ok_world("exit-timeout");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    let installed = std::fs::read_to_string(&p.plist)
+        .unwrap()
+        .replace("<integer>20</integer>", "<integer>1</integer>");
+    std::fs::write(&p.plist, installed).unwrap();
+    std::fs::write(w.t.join("slow-bootout"), "").unwrap();
+    // A fixed 400 ms would give up on it.
+    let err = w.run().0.unwrap_err();
+    assert!(err.contains("did not stop within 0.4"), "{err}");
+    // Let that attempt's slow stop finish before the next one starts.
+    std::thread::sleep(Duration::from_millis(900));
+    std::fs::write(w.t.join("loaded"), "").unwrap();
+    // Read from the plist (1 s), it waits long enough.
+    w.install.timing.bootout_wait = None;
+    w.run().0.unwrap();
+    assert!(w.t.join("loaded").exists());
 }

@@ -28,9 +28,13 @@
 //!
 //! - **`package` seals the release** ([`seal`]): it hashes the assembled
 //!   `node_modules/` and `plugin/` ([`tree_hash`]: every path, the contents,
-//!   whether each file is executable, and relative links as links) and writes
-//!   the two hashes into the [`SLOT`] inside the `install` binary, *before*
-//!   `install` is signed. The Developer ID signature then covers them.
+//!   whether each file is executable, and relative links as links), takes the
+//!   SHA-256 of the signed `vrelay`, and writes the three into the [`SLOT`]
+//!   inside the `install` binary, *before* `install` is signed (so `vrelay` is
+//!   signed first). The Developer ID signature then covers them. Binding
+//!   `install` to the one `vrelay` closes a pairing attack: another validly
+//!   signed `vrelay` (an older, vulnerable one) next to a genuine `install` and
+//!   its own `node_modules` would pass every other check.
 //! - **`install --from` checks** ([`verify`]): it recomputes the hashes of the
 //!   folder it was given and refuses on any difference, before it copies
 //!   anything. `vrelay update` runs the staged `install --from`, so an update
@@ -66,16 +70,17 @@ const FIELD: usize = 64;
 /// The words that start the slot; split in two so the full text exists only
 /// in [`SLOT`] (and `patch_slot` can tell it found exactly one).
 const MAGIC_A: &[u8] = b"VRELAY-PAYLOAD-";
-const MAGIC_B: &[u8] = b"SLOT:v1:";
+const MAGIC_B: &[u8] = b"SLOT:v2:";
 const MAGIC_LEN: usize = MAGIC_A.len() + MAGIC_B.len();
-const SLOT_LEN: usize = MAGIC_LEN + 2 * FIELD;
+const SLOT_LEN: usize = MAGIC_LEN + 3 * FIELD;
 
-/// The slot `package` fills in: the magic, then the hash of `node_modules/`
-/// and the hash of `plugin/`, 64 hex characters each. Unfilled, the fields
-/// are dashes. `#[used]` keeps it in the binary; [`baked`] reads it at
+/// The slot `package` fills in: the magic, then the hash of `node_modules/`,
+/// the hash of `plugin/` and the SHA-256 of the signed `vrelay` that ships
+/// with this installer, 64 hex characters each. Unfilled, the fields are
+/// dashes. `#[used]` keeps it in the binary; [`baked`] reads it at
 /// run time, so it cannot be folded into a constant.
 #[used]
-static SLOT: [u8; SLOT_LEN] = *b"VRELAY-PAYLOAD-SLOT:v1:--------------------------------------------------------------------------------------------------------------------------------";
+static SLOT: [u8; SLOT_LEN] = *b"VRELAY-PAYLOAD-SLOT:v2:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------";
 
 fn magic() -> Vec<u8> {
     [MAGIC_A, MAGIC_B].concat()
@@ -92,6 +97,10 @@ pub struct Expected {
     pub node_modules: String,
     /// `None`: the release has no `plugin/` folder.
     pub plugin: Option<String>,
+    /// The SHA-256 of the release's `vrelay` file (as signed). It ties this
+    /// installer to that one `vrelay`: pairing it with another validly signed
+    /// build, an older one say, is refused.
+    pub vrelay: String,
 }
 
 fn is_hash(s: &[u8]) -> bool {
@@ -105,17 +114,24 @@ pub fn parse_slot(slot: &[u8]) -> Result<Option<Expected>> {
     if slot.len() != SLOT_LEN || !slot.starts_with(&m) {
         return Err("the installer's payload slot is damaged".into());
     }
-    let (node, plugin) = slot[m.len()..].split_at(FIELD);
-    if node.iter().all(|b| *b == UNSET) && plugin.iter().all(|b| *b == UNSET) {
+    let (node, rest) = slot[m.len()..].split_at(FIELD);
+    let (plugin, vrelay) = rest.split_at(FIELD);
+    if [node, plugin, vrelay]
+        .iter()
+        .all(|f| f.iter().all(|b| *b == UNSET))
+    {
         return Ok(None);
     }
-    if !is_hash(node) || !is_hash(plugin) {
+    if !is_hash(node) || !is_hash(plugin) || !is_hash(vrelay) {
         return Err("the installer's payload slot is damaged".into());
     }
     let plugin = std::str::from_utf8(plugin).expect("hex is ASCII");
     Ok(Some(Expected {
         node_modules: std::str::from_utf8(node).expect("hex is ASCII").to_string(),
         plugin: (plugin != NO_PLUGIN).then(|| plugin.to_string()),
+        vrelay: std::str::from_utf8(vrelay)
+            .expect("hex is ASCII")
+            .to_string(),
     }))
 }
 
@@ -149,14 +165,15 @@ pub fn patch_slot(binary: &mut [u8], e: &Expected) -> Result<()> {
         return Err("the installer's payload slot is already filled".into());
     }
     let plugin = e.plugin.as_deref().unwrap_or(NO_PLUGIN);
-    for h in [e.node_modules.as_str(), plugin] {
+    for h in [e.node_modules.as_str(), plugin, e.vrelay.as_str()] {
         if !is_hash(h.as_bytes()) {
             return Err(format!("{h:?} is not a payload hash"));
         }
     }
     let fields = start + m.len();
     binary[fields..fields + FIELD].copy_from_slice(e.node_modules.as_bytes());
-    binary[fields + FIELD..end].copy_from_slice(plugin.as_bytes());
+    binary[fields + FIELD..fields + 2 * FIELD].copy_from_slice(plugin.as_bytes());
+    binary[fields + 2 * FIELD..end].copy_from_slice(e.vrelay.as_bytes());
     Ok(())
 }
 
@@ -235,10 +252,22 @@ fn hash_dir(root: &Path, dir: &Path, h: &mut Sha256) -> Result<()> {
     Ok(())
 }
 
+/// The SHA-256 of the release's `vrelay`, which must be a plain file.
+fn vrelay_hash(release: &Path) -> Result<String> {
+    let vrelay = release.join("vrelay");
+    let meta = std::fs::symlink_metadata(&vrelay)
+        .map_err(|e| format!("read {}: {e}", vrelay.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("{} is not a plain file", vrelay.display()));
+    }
+    vitruvian_relay_connector::update::sha256_file(&vrelay)
+}
+
 /// The hashes of a release folder (`vrelay-<v>/`).
 pub fn compute(release: &Path) -> Result<Expected> {
     let plugin = release.join("plugin");
     Ok(Expected {
+        vrelay: vrelay_hash(release)?,
         node_modules: tree_hash(&release.join("node_modules"))?,
         plugin: match std::fs::symlink_metadata(&plugin) {
             Ok(_) => Some(tree_hash(&plugin)?),
@@ -264,6 +293,9 @@ pub fn verify(release: &Path, expected: &Expected) -> Result<()> {
     }
     if got.plugin != expected.plugin {
         return refuse("plugin");
+    }
+    if got.vrelay != expected.vrelay {
+        return refuse("vrelay");
     }
     Ok(())
 }

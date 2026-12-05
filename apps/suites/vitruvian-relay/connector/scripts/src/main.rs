@@ -43,6 +43,19 @@ const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/sc
                      install --verify-payload <unpacked release folder>\n       \
                      install --uninstall";
 
+/// vrelay's state folder as `vrelay` itself sees it (`VRELAY_HOME`, else under
+/// this home): the lock `vrelay update` holds is in it.
+fn state_dir(home: &std::path::Path) -> PathBuf {
+    vitruvian_relay_connector::config::Config::from_lookup(|k| {
+        if k == "HOME" {
+            Some(home.to_string_lossy().into_owned())
+        } else {
+            std::env::var(k).ok()
+        }
+    })
+    .dir
+}
+
 /// The person running it, never root: a LaunchAgent is per user.
 fn uid() -> Result<u32> {
     if !cfg!(target_os = "macos") {
@@ -107,9 +120,11 @@ fn run_install(args: &[String]) -> Result<()> {
     let workspace = std::env::var_os("BUILD_WORKSPACE_DIRECTORY").map(PathBuf::from);
     let path = std::env::var("PATH").ok();
     let node = resolve_node(node.as_deref(), path.as_deref(), workspace.as_deref())?;
+    let state_dir = state_dir(&home);
     install(
         &Install {
             home,
+            state_dir,
             uid,
             inputs,
             tools: Tools::system(),
@@ -139,7 +154,14 @@ fn run_uninstall(args: &[String]) -> Result<()> {
     }
     let uid = uid()?;
     let home = dc_home(std::env::var_os("HOME"))?;
-    uninstall(&home, uid, &Tools::system(), &mut std::io::stdout())
+    let state_dir = state_dir(&home);
+    uninstall(
+        &home,
+        &state_dir,
+        uid,
+        &Tools::system(),
+        &mut std::io::stdout(),
+    )
 }
 
 fn main() {

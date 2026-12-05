@@ -57,14 +57,18 @@ on:
         required: false
         type: string
 
+# Nothing by default: each job asks for what it uses (the registry job alone
+# holds `id-token: write`; only the publishing job writes to the release).
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
     # Never cancel a release run; serialize them on the branch so rapid merges
     # to main cannot race the release PR / tag creation.
     concurrency:
@@ -140,14 +144,30 @@ jobs:
     # The same Xcode as CI and developers (.xcode-version); see ci.yaml.
     runs-on: xcode-27
     timeout-minutes: 60
+    # Uploads the release's files: the one job that writes to it.
+    permissions:
+      contents: write
     concurrency:
       group: vitruvian-relay-connector-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
       cancel-in-progress: false
     steps:
+      # The tag is checked before anything is fetched or any secret is
+      # imported: a workflow_dispatch input is whatever the person typed, and
+      # `ref:` would take a branch or a commit for it.
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag_name }}
 
       - name: Select the pinned Xcode
         uses: ./.github/actions/select-xcode
@@ -213,6 +233,9 @@ jobs:
           TARBALL: ${{ steps.package.outputs.tarball }}
         run: |
           set -euo pipefail
+          # Everything this step writes, the Apple key included, is the
+          # runner user's alone.
+          umask 077
           for v in NOTARY_API_KEY_P8 NOTARY_KEY_ID NOTARY_ISSUER_ID; do
             if [ -z "${!v}" ]; then
               echo "::error::$v is empty: a release is not published without notarisation"
@@ -249,8 +272,27 @@ jobs:
             echo "::error::Apple did not accept the binaries (status: $status, submission $id)"
             exit 1
           fi
-          # What ships is what was signed, and the binary reports its version.
-          codesign -dvv "$folder/vrelay" 2>&1 | grep -E 'Authority=Developer ID Application|TeamIdentifier='
+          # What ships is what was signed, by exactly the identity that was
+          # imported: both binaries carry its certificate and its team and
+          # satisfy the code requirement the updater holds them to (a Developer
+          # ID Application certificate of that team), and vrelay reports its version.
+          line="$(security find-identity -v -p codesigning | grep -m1 'Developer ID Application:')"
+          authority="$(printf '%s' "$line" | sed -E 's/^[^"]*"(Developer ID Application: [^"]*)".*$/\1/')"
+          team="$(printf '%s' "$authority" | sed -E 's/^.*\(([A-Z0-9]{10})\)$/\1/')"
+          case "$team" in [A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;; *)
+            echo "::error::no Developer ID Application identity (and team) in the keychain: '$line'"; exit 1 ;;
+          esac
+          requirement="anchor apple generic and certificate leaf[subject.OU] = \"$team\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+          for f in vrelay install; do
+            codesign --verify --strict -R="$requirement" "$folder/$f"
+            info="$(codesign -dvv "$folder/$f" 2>&1)"
+            got_authority="$(printf '%s\n' "$info" | sed -n 's/^Authority=//p' | head -n 1)"
+            got_team="$(printf '%s\n' "$info" | sed -n 's/^TeamIdentifier=//p')"
+            if [ "$got_authority" != "$authority" ] || [ "$got_team" != "$team" ]; then
+              echo "::error::$f is signed by '$got_authority' ($got_team), not by '$authority' ($team)"
+              exit 1
+            fi
+          done
           [ "$("$folder/vrelay" version)" = "vrelay $VERSION" ]
 
       # `publish` (a Bazel target, as the other Mac apps' are) attaches the
@@ -339,10 +381,23 @@ jobs:
       SERVER_NAME: io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp
       MANIFEST: apps/suites/vitruvian-relay/connector/server.json
     steps:
+      # The tag is checked before anything is fetched or any secret is
+      # imported: a workflow_dispatch input is whatever the person typed, and
+      # `ref:` would take a branch or a commit for it.
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag_name }}
 
       - name: Download and verify mcp-publisher
         run: |

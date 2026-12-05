@@ -292,13 +292,49 @@ fn fake_codesign(t: &Path) -> Tools {
     }
 }
 
+/// A `codesign` that records its arguments, and (when signing) changes the
+/// file the way a signature does, keeping a copy of what it was given.
+fn fake_codesign_that_marks(t: &Path) -> Tools {
+    let tools = fake_codesign(t);
+    let snap = t.join("snapshots");
+    std::fs::create_dir_all(&snap).unwrap();
+    let body = format!(
+        "#!/bin/sh\necho \"codesign $*\" >> {log}\n\
+         case \"$1\" in --force) for last; do :; done; cp \"$last\" {snap}/$(basename \"$last\").when-signed; printf SIGNED >> \"$last\" ;; esac\n",
+        log = t.join("calls.log").display(),
+        snap = snap.display()
+    );
+    std::fs::write(&tools.codesign, body).unwrap();
+    std::fs::set_permissions(&tools.codesign, std::fs::Permissions::from_mode(0o755)).unwrap();
+    tools
+}
+
+/// A release folder as `package` would hold it before signing: plists as
+/// compiled in.
+fn release_folder(t: &Path) -> PathBuf {
+    let i = inputs(t, false);
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    std::fs::write(
+        folder.join("com.vitruvian.vrelay.plist"),
+        crate::payload::EMBEDDED_PLIST,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("com.vitruvian.vrelay.update.plist"),
+        crate::payload::EMBEDDED_UPDATE_PLIST,
+    )
+    .unwrap();
+    folder
+}
+
 #[test]
 fn signing_covers_both_binaries_with_hardened_runtime() {
     let t = test_dir("pkg-sign");
-    let i = inputs(&t, false);
-    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
-    let who = sign_folder(&fake_codesign(&t), &folder, Duration::from_millis(1)).unwrap();
+    let folder = release_folder(&t);
+    let tools = fake_codesign(&t);
+    let who = sign_vrelay(&tools, &folder, Duration::from_millis(1)).unwrap();
     assert_eq!(who, "Developer ID Application: Some One (TEAM123456)");
+    sign_install(&tools, &folder, Duration::from_millis(1)).unwrap();
     let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
     let signs: Vec<&str> = calls.lines().filter(|l| l.contains("--force")).collect();
     assert_eq!(signs.len(), 2, "{calls}");
@@ -328,18 +364,104 @@ fn signing_covers_both_binaries_with_hardened_runtime() {
 }
 
 #[test]
+fn vrelay_is_signed_before_it_is_sealed_and_install_after() {
+    // A signature changes the file; the seal must hold the hash of vrelay as
+    // signed, and install must be signed with the seal already in it.
+    let t = test_dir("pkg-order");
+    let folder = release_folder(&t);
+    let tools = fake_codesign_that_marks(&t);
+    let sealed = seal_and_sign(
+        &folder,
+        Signing::DeveloperId {
+            tools: &tools,
+            backoff: Duration::from_millis(1),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sealed.signer.as_deref(),
+        Some("Developer ID Application: Some One (TEAM123456)")
+    );
+    let signed_vrelay = std::fs::read(folder.join("vrelay")).unwrap();
+    assert!(signed_vrelay.ends_with(b"SIGNED"), "vrelay was not signed");
+    assert_eq!(
+        sealed.expected.vrelay,
+        vitruvian_relay_connector::update::sha256_hex(&signed_vrelay),
+        "the seal holds the hash of vrelay before it was signed"
+    );
+    // What install held when it was signed already had the seal in it.
+    let when_signed = std::fs::read(t.join("snapshots/install.when-signed")).unwrap();
+    let at = when_signed
+        .windows(15)
+        .position(|w| w == b"VRELAY-PAYLOAD-")
+        .unwrap();
+    let slot = &when_signed[at..at + crate::payload::unfilled_slot().len()];
+    assert_eq!(
+        crate::payload::parse_slot(slot).unwrap(),
+        Some(sealed.expected.clone()),
+        "install was signed before it was sealed"
+    );
+    // And the signed vrelay was signed before install was.
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    let forced: Vec<&str> = calls.lines().filter(|l| l.contains("--force")).collect();
+    assert!(
+        forced[0].ends_with("/vrelay") && forced[1].ends_with("/install"),
+        "{calls}"
+    );
+    // The folder, as it ends up, is accepted by its own seal.
+    crate::payload::verify(&folder, &sealed.expected).unwrap();
+}
+
+#[test]
+fn an_unsigned_package_on_a_mac_resigns_install_ad_hoc_after_the_seal() {
+    let t = test_dir("pkg-adhoc-seal");
+    let folder = release_folder(&t);
+    let tools = fake_codesign_that_marks(&t);
+    let sealed = seal_and_sign(&folder, Signing::AdHoc(&tools)).unwrap();
+    assert_eq!(sealed.signer, None);
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(
+        calls.contains("--force --sign -") && calls.trim_end().ends_with("/install"),
+        "{calls}"
+    );
+    // vrelay is left as it was (its own signature intact).
+    assert!(!std::fs::read(folder.join("vrelay"))
+        .unwrap()
+        .ends_with(b"SIGNED"));
+    let again = seal_and_sign(&release_folder(&test_dir("pkg-leave")), Signing::Leave).unwrap();
+    assert_eq!(again.signer, None);
+}
+
+#[test]
 fn no_identity_means_nothing_is_signed() {
     let t = test_dir("pkg-no-id");
-    let i = inputs(&t, false);
-    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    let folder = release_folder(&t);
     let mut tools = fake_codesign(&t);
     let none = t.join("bin/none");
     std::fs::write(&none, "#!/bin/sh\necho '     0 valid identities found'\n").unwrap();
     std::fs::set_permissions(&none, std::fs::Permissions::from_mode(0o755)).unwrap();
     tools.security = none;
-    let err = sign_folder(&tools, &folder, Duration::from_millis(1)).unwrap_err();
+    let err = seal_and_sign(
+        &folder,
+        Signing::DeveloperId {
+            tools: &tools,
+            backoff: Duration::from_millis(1),
+        },
+    )
+    .unwrap_err();
     assert!(err.contains("Developer ID Application"), "{err}");
     assert!(!t.join("calls.log").exists());
+    // And nothing was sealed either: install still holds its empty slot.
+    let bytes = std::fs::read(folder.join("install")).unwrap();
+    let at = bytes
+        .windows(15)
+        .position(|w| w == b"VRELAY-PAYLOAD-")
+        .unwrap();
+    assert_eq!(
+        crate::payload::parse_slot(&bytes[at..at + crate::payload::unfilled_slot().len()]).unwrap(),
+        None
+    );
 }
 
 #[test]

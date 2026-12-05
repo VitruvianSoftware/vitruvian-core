@@ -36,8 +36,7 @@ use std::time::Duration;
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
 use vrelay_install::mcpb;
-use vrelay_install::package::{assemble, pack, resign_ad_hoc, sign_folder, PackageInputs};
-use vrelay_install::payload::seal;
+use vrelay_install::package::{assemble, pack, seal_and_sign, PackageInputs, Signing};
 use vrelay_install::Tools;
 
 const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- \\
@@ -121,26 +120,48 @@ fn run(args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&stage).map_err(|e| format!("create {}: {e}", stage.display()))?;
     let done = (|| {
         let folder = assemble(&inputs, &version, &stage)?;
-        // The hashes of what is not signed go into `install`, which is signed next.
-        let sealed = seal(&folder)?;
-        println!(
-            "sealed install with node_modules {}{}",
-            sealed.node_modules,
-            sealed
-                .plugin
-                .as_ref()
-                .map(|p| format!(" and plugin {p}"))
-                .unwrap_or_else(|| " (no plugin folder)".into())
-        );
-        if a.sign {
-            let who = sign_folder(&Tools::system(), &folder, Duration::from_secs(1))?;
-            println!("signed vrelay and install with {who}");
-        } else {
-            println!("not signed (no --sign)");
-            // Sealing broke the linker's own signature; an arm64 Mac would not run it.
-            if cfg!(target_os = "macos") {
-                resign_ad_hoc(&Tools::system(), &folder.join("install"))?;
+        // A release is for Apple silicon: both binaries are, by their headers.
+        if !a.any_platform {
+            for name in ["vrelay", "install"] {
+                let mut head = [0u8; 8];
+                std::io::Read::read_exact(
+                    &mut std::fs::File::open(folder.join(name))
+                        .map_err(|e| format!("read {name}: {e}"))?,
+                    &mut head,
+                )
+                .map_err(|e| format!("read {name}: {e}"))?;
+                let arch = vitruvian_relay_connector::update::macho_arch(&head);
+                if arch != "arm64" {
+                    return Err(format!("{name} is built for {arch}, not arm64"));
+                }
             }
+        }
+        // vrelay is signed first, then sealed into install, then install is signed.
+        let tools = Tools::system();
+        let signing = if a.sign {
+            Signing::DeveloperId {
+                tools: &tools,
+                backoff: Duration::from_secs(1),
+            }
+        } else if cfg!(target_os = "macos") {
+            Signing::AdHoc(&tools)
+        } else {
+            Signing::Leave
+        };
+        let sealed = seal_and_sign(&folder, signing)?;
+        let e = &sealed.expected;
+        println!(
+            "sealed install with node_modules {}{} and vrelay {}",
+            e.node_modules,
+            e.plugin
+                .as_ref()
+                .map(|p| format!(", plugin {p}"))
+                .unwrap_or_else(|| " (no plugin folder)".into()),
+            e.vrelay
+        );
+        match &sealed.signer {
+            Some(who) => println!("signed vrelay and install with {who}"),
+            None => println!("not signed (no --sign)"),
         }
         // The installer in the folder agrees with the folder, as `--from` will see it.
         let said = std::process::Command::new(folder.join("install"))
@@ -163,6 +184,18 @@ fn run(args: &[String]) -> Result<()> {
             &a.out,
             std::path::Path::new("/usr/bin/tar"),
         )?;
+        // What an updater will do first with this tarball: read it. A release
+        // that the updater's own reader would refuse (an unsafe entry, a size
+        // past its caps) is not published.
+        let said = vitruvian_relay_connector::tarcheck::inspect_file(
+            &packaged.tarball,
+            &vitruvian_relay_connector::tarcheck::LIMITS,
+            &vitruvian_relay_connector::update::folder_name(&version),
+        )?;
+        println!(
+            "the updater's reader accepts the tarball ({} entries, {} bytes expanded)",
+            said.entries, said.expanded_bytes
+        );
         Ok((packaged, mcpb))
     })();
     let _ = std::fs::remove_dir_all(&stage);

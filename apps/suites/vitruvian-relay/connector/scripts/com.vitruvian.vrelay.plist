@@ -42,6 +42,12 @@ __ARGS__
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<!-- How long launchd waits for vrelay to exit after SIGTERM before it kills
+	     it, in seconds. launchd's own default is 20; it is set here so the
+	     installer, which waits for the agent to stop before it replaces it,
+	     reads the number it is waiting for (and a reader sees the limit). -->
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
 	<!-- launchd's own PATH has no Homebrew or mise: node's folder first. -->
 	<key>EnvironmentVariables</key>
 	<dict>

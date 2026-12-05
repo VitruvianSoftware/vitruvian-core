@@ -161,9 +161,10 @@ pub fn resign_ad_hoc(tools: &Tools, binary: &Path) -> Result<()> {
     }
 }
 
-/// Signs `vrelay` and `install` in `folder` with the keychain's Developer ID
-/// identity, the way the installer signs a local build.
-pub fn sign_folder(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> Result<String> {
+/// Signs `vrelay` in `folder` with the keychain's Developer ID identity, the
+/// way the installer signs a local build. Returns who signed. This comes
+/// before [`crate::payload::seal`], which pins the signed file's hash.
+pub fn sign_vrelay(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> Result<String> {
     let id = crate::find_identity(tools)?;
     crate::sign(
         tools,
@@ -172,6 +173,13 @@ pub fn sign_folder(tools: &Tools, folder: &Path, backoff: std::time::Duration) -
         crate::IDENTIFIER,
         backoff,
     )?;
+    Ok(id.name)
+}
+
+/// Signs `install` the same way. This comes after the seal, which writes into
+/// the file, so the signature covers the hashes.
+pub fn sign_install(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> Result<String> {
+    let id = crate::find_identity(tools)?;
     crate::sign(
         tools,
         &id,
@@ -180,6 +188,48 @@ pub fn sign_folder(tools: &Tools, folder: &Path, backoff: std::time::Duration) -
         backoff,
     )?;
     Ok(id.name)
+}
+
+/// What happens to the two binaries around the seal.
+pub enum Signing<'a> {
+    /// A release: sign `vrelay`, seal, then sign `install`.
+    DeveloperId {
+        tools: &'a Tools,
+        backoff: std::time::Duration,
+    },
+    /// An unsigned package on a Mac (tests, checks): sealing breaks the
+    /// linker's signature on `install`, so it gets an ad hoc one.
+    AdHoc(&'a Tools),
+    /// An unsigned package elsewhere: nothing.
+    Leave,
+}
+
+/// What [`seal_and_sign`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sealed {
+    pub expected: crate::payload::Expected,
+    /// Who signed (`DeveloperId` only).
+    pub signer: Option<String>,
+}
+
+/// The one order that works: `vrelay` is signed first, because its hash, as
+/// signed, goes into `install`'s payload slot with the hashes of what is
+/// unsigned; `install` is signed after, because the seal writes into it and
+/// the signature must cover what it wrote.
+pub fn seal_and_sign(folder: &Path, signing: Signing<'_>) -> Result<Sealed> {
+    let mut signer = None;
+    if let Signing::DeveloperId { tools, backoff } = &signing {
+        signer = Some(sign_vrelay(tools, folder, *backoff)?);
+    }
+    let expected = crate::payload::seal(folder)?;
+    match &signing {
+        Signing::DeveloperId { tools, backoff } => {
+            sign_install(tools, folder, *backoff)?;
+        }
+        Signing::AdHoc(tools) => resign_ad_hoc(tools, &folder.join("install"))?,
+        Signing::Leave => {}
+    }
+    Ok(Sealed { expected, signer })
 }
 
 /// The tarball and its checksum, written to `out`.

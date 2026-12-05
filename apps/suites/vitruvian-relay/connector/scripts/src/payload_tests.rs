@@ -146,13 +146,14 @@ fn the_slot_as_compiled_is_well_formed_and_unfilled() {
     assert_eq!(parse_slot(&slot).unwrap(), None);
     // So a Bazel build is not sealed.
     assert_eq!(baked().unwrap(), None);
-    assert!(slot.starts_with(b"VRELAY-PAYLOAD-SLOT:v1:"));
+    assert!(slot.starts_with(b"VRELAY-PAYLOAD-SLOT:v2:"));
 }
 
 fn expected(n: char, p: Option<char>) -> Expected {
     Expected {
         node_modules: n.to_string().repeat(64),
         plugin: p.map(|c| c.to_string().repeat(64)),
+        vrelay: "e".repeat(64),
     }
 }
 
@@ -214,13 +215,20 @@ fn patching_needs_exactly_one_unfilled_slot() {
     let worse = Expected {
         node_modules: "xyz".into(),
         plugin: None,
+        vrelay: "e".repeat(64),
     };
     assert!(patch_slot(&mut bad, &worse).is_err());
     let upper = Expected {
         node_modules: "A".repeat(64),
         plugin: None,
+        vrelay: "e".repeat(64),
     };
     assert!(patch_slot(&mut bad, &upper).is_err());
+    let no_vrelay = Expected {
+        vrelay: String::new(),
+        ..expected('a', None)
+    };
+    assert!(patch_slot(&mut bad, &no_vrelay).is_err());
 }
 
 #[test]
@@ -232,7 +240,13 @@ fn a_damaged_slot_is_an_error_not_unfilled() {
     // Not hex.
     let mut slot = unfilled_slot();
     slot[23..23 + 64].copy_from_slice("g".repeat(64).as_bytes());
-    slot[23 + 64..].copy_from_slice("0".repeat(64).as_bytes());
+    slot[23 + 64..23 + 128].copy_from_slice("0".repeat(64).as_bytes());
+    slot[23 + 128..].copy_from_slice("0".repeat(64).as_bytes());
+    assert!(parse_slot(&slot).is_err());
+    // vrelay's field unfilled while the others are: damaged, not "unfilled".
+    let mut slot = unfilled_slot();
+    slot[23..23 + 64].copy_from_slice("a".repeat(64).as_bytes());
+    slot[23 + 64..23 + 128].copy_from_slice("b".repeat(64).as_bytes());
     assert!(parse_slot(&slot).is_err());
     assert!(parse_slot(b"short").is_err());
     assert!(parse_slot(b"").is_err());
@@ -249,6 +263,7 @@ fn release(name: &str, plugin: bool) -> PathBuf {
         EMBEDDED_UPDATE_PLIST,
     )
     .unwrap();
+    std::fs::write(r.join("vrelay"), "the signed vrelay\n").unwrap();
     std::fs::write(r.join("install"), binary_with_slot()).unwrap();
     std::fs::set_permissions(r.join("install"), std::fs::Permissions::from_mode(0o755)).unwrap();
     if plugin {
@@ -273,6 +288,10 @@ fn seal_puts_the_folders_hashes_in_the_installer() {
         let e = seal(&r).unwrap();
         assert_eq!(e.node_modules, h(&r.join("node_modules")));
         assert_eq!(e.plugin.is_some(), plugin);
+        assert_eq!(
+            e.vrelay,
+            vitruvian_relay_connector::update::sha256_hex(b"the signed vrelay\n")
+        );
         assert_eq!(sealed_slot(&r), Some(e.clone()));
         // Same file, still executable.
         let mode = std::fs::metadata(r.join("install"))
@@ -287,7 +306,14 @@ fn seal_puts_the_folders_hashes_in_the_installer() {
 #[test]
 fn verify_refuses_each_kind_of_change_to_what_was_sealed() {
     type Tamper = fn(&Path);
-    let tamper: [(&str, Tamper); 6] = [
+    let tamper: [(&str, Tamper); 8] = [
+        ("a different vrelay beside the installer", |r| {
+            std::fs::write(r.join("vrelay"), "an older, vulnerable vrelay\n").unwrap()
+        }),
+        ("vrelay replaced by a link", |r| {
+            std::fs::remove_file(r.join("vrelay")).unwrap();
+            symlink("install", r.join("vrelay")).unwrap();
+        }),
         ("one byte of a file", |r| {
             let f = std::fs::canonicalize(
                 r.join("node_modules/@wonderwhy-er/desktop-commander/dist/index.js"),

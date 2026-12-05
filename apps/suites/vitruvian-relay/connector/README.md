@@ -50,7 +50,10 @@ signed, so it is pinned by the signed `install`: when the release is built,
 the hashes of `node_modules/` (the code that runs remote calls) and of
 `plugin/` are written into `install` before it is signed (every path, every
 byte, whether each file is executable, links as links), and the plists are
-compiled into it. `install --from` recomputes those hashes first, before it
+compiled into it. The signed `vrelay` is pinned the same way (its SHA-256 is
+sealed into `install` too), so a different, validly signed `vrelay` (an older
+one, say) cannot be paired with this `install`. `install --from` recomputes
+those hashes first, before it
 copies anything, and refuses on any difference, including one changed byte; a
 Bazel-built `install` carries no hashes and refuses `--from`. So swapping
 the tarball and its `.sha256` together does not get changed code installed.
@@ -90,13 +93,36 @@ refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
 - the tarball does not match its `.sha256`;
 - the unpacked `node_modules/` (or `plugin/`) is not what the release's signed
   `install` was built with (the installer's own check, see above);
-- `vrelay` or `install` in it fail `codesign --verify --strict`, or are
-  signed by a different Team ID than the vrelay that is running (an unsigned
-  vrelay, such as `--unsigned`, never updates);
+- the tarball is not safe to unpack: it is read before anything is written,
+  and refused for an absolute path or a `..`, a link that leaves the
+  release folder or an entry written through one, a device or fifo, a setuid
+  or setgid mode, more than 100,000 entries (the real one has about 29,000), a
+  file over 256 MiB (the largest real one is 18 MB) or an expansion past
+  1 GiB (the real one is about 232 MB), or anything that is not one
+  `vrelay-<version>/` folder;
+- `vrelay` or `install` in it fail `codesign --verify --strict` against the
+  requirement "a Developer ID Application certificate of the same Team ID as
+  the vrelay that is running" (`anchor apple generic`, that team in the
+  certificate's subject, and the Developer ID intermediate and leaf extensions;
+  an Apple Development or Mac App Store certificate of that team does not
+  pass). The running vrelay must itself be Developer ID signed: an unsigned
+  one, such as `--unsigned`, or one signed with a development certificate,
+  never updates;
+- either binary is not built for arm64 (checked from the Mach-O header
+  before either is run);
 - the release is older than what you have, or its `vrelay` does not report
   the version its tag says;
 - the tag is not exactly `vitruvian-relay-connector-vMAJOR.MINOR.PATCH`;
 - this is not an Apple silicon Mac.
+
+An update stops desktop-commander, which cuts off a call in progress, so when
+`status.json` says calls are running the update is put off to the next run
+(`deferred:` in `update.log`) and goes ahead anyway once it has waited 24
+hours. Nothing installs while another install, uninstall or update runs (they
+share a lock; a second one waits up to two minutes, then says so and changes
+nothing). The installer waits for the running agent to stop as long as launchd
+allows it (the `ExitTimeOut` in its plist, set to 20 s, plus 5 s), and loads the
+update agent last, after the plugins.
 
 Each attempt is one line in `update.log`. If GitHub is rate limiting this Mac
 (HTTP 403 or 429; an unauthenticated caller gets 60 requests an hour per

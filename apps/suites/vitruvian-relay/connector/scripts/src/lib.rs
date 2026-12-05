@@ -472,8 +472,17 @@ pub fn resolve_node(
 /// Waits the install allows itself.
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
-    /// How long a booted-out agent may take to go.
-    pub bootout_wait: Duration,
+    /// How long a booted-out agent may take to go. `None` (what an install
+    /// uses): launchd's own limit for the agent, from the `ExitTimeOut` in its
+    /// installed plist (launchd's default, 20 s, if it has none) plus
+    /// [`Timing::exit_margin`]; launchd kills the agent when that runs out.
+    /// `Some` is for tests.
+    pub bootout_wait: Option<Duration>,
+    /// Added to launchd's exit timeout, for launchd's own bookkeeping.
+    pub exit_margin: Duration,
+    /// How long an install or uninstall waits for a running `vrelay update` (or
+    /// another install) to finish before it gives up.
+    pub lock_wait: Duration,
     /// Between signing attempts: this, then twice this (atrium's backoff).
     pub sign_backoff: Duration,
     /// How long `vrelay agents install` / `uninstall` may take. Past it the
@@ -484,15 +493,49 @@ pub struct Timing {
 impl Default for Timing {
     fn default() -> Timing {
         Timing {
-            bootout_wait: Duration::from_secs(10),
+            bootout_wait: None,
+            exit_margin: Duration::from_secs(5),
+            lock_wait: Duration::from_secs(120),
             sign_backoff: Duration::from_secs(1),
             agents_wait: Duration::from_secs(240),
         }
     }
 }
 
+impl Timing {
+    /// How long to wait for the agent whose installed plist reads `plist` to
+    /// stop.
+    pub fn bootout(&self, plist: Option<&str>) -> Duration {
+        self.bootout_wait.unwrap_or_else(|| {
+            let t = plist
+                .and_then(exit_timeout_secs)
+                .unwrap_or(LAUNCHD_EXIT_TIMEOUT_SECS);
+            Duration::from_secs(t) + self.exit_margin
+        })
+    }
+}
+
+/// launchd's `ExitTimeOut` when a plist has none: it sends SIGKILL after this
+/// many seconds of a stopping agent.
+pub const LAUNCHD_EXIT_TIMEOUT_SECS: u64 = 20;
+
+/// The `ExitTimeOut` a plist sets, in seconds.
+pub fn exit_timeout_secs(plist: &str) -> Option<u64> {
+    let after = plist.split("<key>ExitTimeOut</key>").nth(1)?;
+    let start = after.find("<integer>")? + "<integer>".len();
+    let end = after[start..].find("</integer>")? + start;
+    // Nothing else may sit between the key and its value.
+    if !after[..start - "<integer>".len()].trim().is_empty() {
+        return None;
+    }
+    after[start..end].trim().parse().ok()
+}
+
 pub struct Install {
     pub home: PathBuf,
+    /// vrelay's state folder (`VRELAY_HOME`, else under `~/Library`): where the
+    /// lock that `vrelay update` holds is.
+    pub state_dir: PathBuf,
     pub uid: u32,
     pub inputs: Inputs,
     pub tools: Tools,
@@ -553,20 +596,46 @@ impl Prepared {
     }
 }
 
+/// Holds the lock `vrelay update` holds, so an install, an uninstall and an
+/// update never run at once (they share `vrelay.new`, `node_modules.old` and
+/// the agents' state). Waits up to `wait` for the other to finish.
+fn take_lock(
+    state_dir: &Path,
+    wait: Duration,
+) -> Result<vitruvian_relay_connector::update::UpdateLock> {
+    vitruvian_relay_connector::update::lock_waiting(state_dir, wait).map_err(|e| {
+        format!(
+            "{e}\nNothing was changed. Wait for it to finish (`vrelay update` takes a minute or \
+             two; its log is update.log) and run this again."
+        )
+    })
+}
+
 pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
+    // The update that runs this installer (`updating`) already holds the lock,
+    // and is this process's parent.
+    let _lock = if i.updating {
+        None
+    } else {
+        Some(take_lock(&i.state_dir, i.timing.lock_wait)?)
+    };
     let p = Paths::for_home(&i.home);
+    // launchd's own limit for the running agent, from the plist it was loaded
+    // with: the exit timeout it will be given.
+    let wait = i
+        .timing
+        .bootout(std::fs::read_to_string(&p.plist).ok().as_deref());
     let prep = prepare(i, &p, out).map_err(|e| format!("{e}\n{UNTOUCHED}"))?;
-    if let Err(e) = bootout(&i.tools, i.uid, i.timing.bootout_wait) {
+    if let Err(e) = bootout(&i.tools, i.uid, wait) {
         prep.discard();
         return Err(format!("{e}\n{NOT_REPLACED}"));
     }
-    finish(i, &p, &prep)?;
-    // The connector is running; its update agent is a nicety whose failure
-    // is reported, not an install failure.
-    let update_agent = install_update_agent(i, &p, &prep);
+    finish(i, &p, &prep, wait)?;
     // It passed in staging, and a rename keeps pnpm's relative links, so
     // this should not fail; if it does, the agent is already running.
     let rg = layout::find_rg(&p.node_modules, &prep.platform).map_err(|e| {
+        // The connector is running; the update agent still goes in.
+        let _ = install_update_agent(i, &p, &prep);
         format!(
             "{e}\nvrelay is installed and running, but desktop-commander's search will not \
              work until this is fixed. To check: `{} tools` lists the tools, and a search \
@@ -590,7 +659,12 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
     say(out, &format!("  Search:  {}", rg.display()));
     say(out, &format!("  Log:     {}", p.log.display()));
     say(out, &format!("  Plist:   {}", p.plist.display()));
-    match update_agent {
+    // The update agent is loaded last, after the plugins: it runs `vrelay update`
+    // at load, and an update must not start while this install is still
+    // setting things up. (It also takes the lock this install holds.) Its
+    // failure is reported, not an install failure.
+    agents(i, &p, "install", out);
+    match install_update_agent(i, &p, &prep) {
         Ok(()) => say(
             out,
             &format!(
@@ -608,9 +682,6 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
             ),
         ),
     }
-    // Last, so a Mac whose agents cannot be set up still has a working
-    // connector, and the agents run the vrelay that was just installed.
-    agents(i, &p, "install", out);
     say(
         out,
         &format!(
@@ -876,7 +947,7 @@ pub fn probe_search(node: &Path, node_modules: &Path) -> Result<PathBuf> {
 /// `bridge.json`, and load the agent. If any of that fails and there was an
 /// install before, it is put back and started again: an update must never
 /// leave the Mac with no working connector.
-fn finish(i: &Install, p: &Paths, prep: &Prepared) -> Result<()> {
+fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()> {
     let old_bin = p.share.join("vrelay.old");
     let old_nm = p.share.join("node_modules.old");
     remove_path(&old_bin)?;
@@ -916,7 +987,7 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared) -> Result<()> {
             remove_path(&old_bin)?;
             remove_path(&old_nm)
         }
-        Err(e) => Err(roll_back(i, p, &before, e)),
+        Err(e) => Err(roll_back(i, p, &before, e, wait)),
     }
 }
 
@@ -930,11 +1001,11 @@ struct Before {
 
 /// Puts the previous install back and starts it, and says what happened.
 /// With no previous install there is nothing to put back.
-fn roll_back(i: &Install, p: &Paths, before: &Before, err: String) -> String {
+fn roll_back(i: &Install, p: &Paths, before: &Before, err: String, wait: Duration) -> String {
     let old_bin = p.share.join("vrelay.old");
     let old_nm = p.share.join("node_modules.old");
     // Whatever half-loaded, stop it before its files move.
-    let _ = bootout_label(&i.tools, i.uid, LABEL, i.timing.bootout_wait);
+    let _ = bootout_label(&i.tools, i.uid, LABEL, wait);
     let restore = || -> Result<()> {
         for (now, old, had) in [
             (&p.bin, &old_bin, before.had_bin),
@@ -1020,7 +1091,7 @@ fn install_update_agent(i: &Install, p: &Paths, prep: &Prepared) -> Result<()> {
         if old.as_deref() == Some(new.as_slice()) || i.updating {
             return Ok(());
         }
-        bootout_label(&i.tools, i.uid, UPDATE_LABEL, i.timing.bootout_wait)?;
+        bootout_label(&i.tools, i.uid, UPDATE_LABEL, i.timing.bootout(None))?;
     }
     load(
         &i.tools,
@@ -1221,25 +1292,34 @@ fn run(cmd: &mut Command) -> Result<Output> {
 
 /// Stops and unloads both agents and removes `~/.local/share/vrelay` and the
 /// plists. Keeps the sign-in, the device key, the rules and the logs.
-pub fn uninstall(home: &Path, uid: u32, tools: &Tools, out: &mut dyn Write) -> Result<()> {
-    uninstall_with(home, uid, tools, &Timing::default(), out)
+pub fn uninstall(
+    home: &Path,
+    state_dir: &Path,
+    uid: u32,
+    tools: &Tools,
+    out: &mut dyn Write,
+) -> Result<()> {
+    uninstall_with(home, state_dir, uid, tools, &Timing::default(), out)
 }
 
 /// [`uninstall`] with its waits given.
 pub fn uninstall_with(
     home: &Path,
+    state_dir: &Path,
     uid: u32,
     tools: &Tools,
     timing: &Timing,
     out: &mut dyn Write,
 ) -> Result<()> {
+    // Not while an update or an install is at work in the same files.
+    let _lock = take_lock(state_dir, timing.lock_wait)?;
     let p = Paths::for_home(home);
-    let wait = timing.bootout_wait;
+    let wait = timing.bootout(std::fs::read_to_string(&p.plist).ok().as_deref());
     // The agents' plugins first: they are removed by the vrelay that put
     // them there, which is about to go.
     agents_uninstall(home, &p, timing.agents_wait, out);
     // The update agent first: it must not start an update while this runs.
-    bootout_label(tools, uid, UPDATE_LABEL, wait)?;
+    bootout_label(tools, uid, UPDATE_LABEL, timing.bootout(None))?;
     bootout(tools, uid, wait)?;
     remove_path(&p.update_plist)?;
     remove_path(&p.plist)?;
@@ -1275,3 +1355,5 @@ mod publish_tests;
 mod server_json_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod workflow_tests;

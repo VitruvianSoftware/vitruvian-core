@@ -55,6 +55,7 @@ rust_library(
         "src/publish_tests.rs",
         "src/server_json_tests.rs",
         "src/tests.rs",
+        "src/workflow_tests.rs",
     ],
     compile_data = [
         "com.vitruvian.vrelay.plist",
@@ -130,6 +131,7 @@ rust_test(
     # mcpb_tests checks the real Claude Desktop extension's files;
     # server_json_tests the registry entry against the release it describes.
     data = [
+        "//:vrelay_release_workflow",
         "//apps/suites/vitruvian-relay/connector:README.md",
         "//apps/suites/vitruvian-relay/connector:plugin_files",
         "//apps/suites/vitruvian-relay/connector:release-please-config.json",
