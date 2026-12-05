@@ -1249,7 +1249,9 @@ fn agents(i: &Install, p: &Paths, what: &str, out: &mut dyn Write) {
     }
 }
 
-fn agents_uninstall(home: &Path, p: &Paths, wait: Duration, out: &mut dyn Write) {
+/// Runs `vrelay agents uninstall`; returns the warning if it failed (it has
+/// been said once already, and the caller says it again last).
+fn agents_uninstall(home: &Path, p: &Paths, wait: Duration, out: &mut dyn Write) -> Option<String> {
     if !p.bin.is_file() {
         say(
             out,
@@ -1258,7 +1260,7 @@ fn agents_uninstall(home: &Path, p: &Paths, wait: Duration, out: &mut dyn Write)
                 p.bin.display()
             ),
         );
-        return;
+        return None;
     }
     let mut cmd = Command::new(&p.bin);
     cmd.args(["agents", "uninstall"]).env("HOME", home);
@@ -1268,15 +1270,17 @@ fn agents_uninstall(home: &Path, p: &Paths, wait: Duration, out: &mut dyn Write)
             for line in text.lines().filter(|l| !l.trim().is_empty()) {
                 say(out, &format!("  {}", line.trim_start()));
             }
+            None
         }
-        Err(e) => say(
-            out,
-            &format!(
+        Err(e) => {
+            let warning = format!(
                 "warning: the vrelay plugin could not be removed from your agents: {e}. \
                  Run `{} agents uninstall` before removing vrelay, or remove it by hand.",
                 p.bin.display()
-            ),
-        ),
+            );
+            say(out, &warning);
+            Some(warning)
+        }
     }
 }
 
@@ -1290,10 +1294,13 @@ fn run_agents(cmd: &mut Command, wait: Duration) -> Result<String> {
         return Ok(stdout);
     }
     let stderr = String::from_utf8_lossy(&o.stderr);
-    let said = [stderr.trim(), stdout.trim()]
+    // What it printed (the per-agent lines, which say what failed and in which
+    // file) and what it said last (how many failed).
+    let said = [stdout.trim(), stderr.trim()]
         .into_iter()
-        .find(|t| !t.is_empty())
-        .unwrap_or("");
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     Err(format!("it {}: {}", o.status, said.replace('\n', " | ")))
 }
 
@@ -1336,7 +1343,7 @@ pub fn uninstall_with(
     let wait = timing.bootout(std::fs::read_to_string(&p.plist).ok().as_deref());
     // The agents' plugins first: they are removed by the vrelay that put
     // them there, which is about to go.
-    agents_uninstall(home, &p, timing.agents_wait, out);
+    let agents_warning = agents_uninstall(home, &p, timing.agents_wait, out);
     // The update agent first: it must not start an update while this runs.
     bootout_label(tools, uid, UPDATE_LABEL, timing.bootout(None))?;
     bootout(tools, uid, wait)?;
@@ -1359,6 +1366,12 @@ pub fn uninstall_with(
             p.log_dir.display()
         ),
     );
+    // The warning from the agents step again, last, where it is not lost
+    // among what the rest of the uninstall printed.
+    if let Some(w) = agents_warning {
+        say(out, "");
+        say(out, &w);
+    }
     Ok(())
 }
 

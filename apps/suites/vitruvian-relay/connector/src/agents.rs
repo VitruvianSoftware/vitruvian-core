@@ -1262,8 +1262,11 @@ impl Installer<'_> {
     }
 
     fn uninstall_opencode(&self) -> Result<(Outcome, String)> {
+        // Unlike an install, this is a failure: vrelay's own entry may be in
+        // that file, pointing at a binary that is about to go, and the command
+        // has to say so in its exit status as well as in words.
         if let Some(why) = self.opencode_unreadable("uninstall")? {
-            return Ok((Outcome::Skipped, why));
+            return Ok((Outcome::Failed, why));
         }
         let skills = self.plugin.skill_names()?;
         let root = self.opencode_skills_dir();
@@ -2009,7 +2012,7 @@ pub fn append_log(log_dir: &Path, now: u64, text: &str) -> Result<()> {
         .map_err(|e| format!("write {}: {e}", path.display()))
 }
 
-fn report(out: &mut dyn Write, reports: &[Report], remove: bool) -> Result<()> {
+pub(crate) fn report(out: &mut dyn Write, reports: &[Report], remove: bool) -> Result<()> {
     let (mut failed, mut changed) = (0, 0);
     for r in reports {
         let _ = writeln!(

@@ -194,6 +194,7 @@ exit {probe_exit}"#
     echo "vrelay $* HOME=$HOME" >> {log}
     [ -e {t}/agents-hang ] && exec sleep 30
     [ -e {t}/agents-fail ] && {{ echo "claude exploded" >&2; exit 1; }}
+    [ -e {t}/agents-fail-table ] && {{ echo "  OpenCode  failed  /home/x/opencode.jsonc could not be read (unexpected end of file); Fix that file"; echo "1 of 6 agents failed; see above" >&2; exit 1; }}
     echo "  Claude Code  installed  stub line" ;;
   *) echo vrelay ;;
 esac"#,
@@ -1656,6 +1657,51 @@ fn a_failing_agents_uninstall_never_fails_the_uninstall() {
     );
     assert!(out.contains("Removed the LaunchAgents"), "{out}");
     assert!(!Paths::for_home(&w.home).share.exists());
+}
+
+#[test]
+fn an_agents_uninstall_that_fails_names_what_failed_and_says_so_again_last() {
+    // `vrelay agents uninstall` prints its per-agent lines on stdout and only
+    // "N of M failed" on stderr: the warning has both, and is the last thing
+    // the uninstall prints, after everything else was removed.
+    let w = ok_world("agents-uninstall-table");
+    w.run().0.unwrap();
+    std::fs::write(w.t.join("agents-fail-table"), "").unwrap();
+    let mut out = Vec::new();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(!Paths::for_home(&w.home).share.exists());
+    let last = out.lines().rfind(|l| !l.trim().is_empty()).unwrap();
+    assert!(
+        last.starts_with("warning: the vrelay plugin could not be removed from your agents")
+            && last.contains("/home/x/opencode.jsonc")
+            && last.contains("1 of 6 agents failed"),
+        "{out}"
+    );
+    assert!(
+        out.find("Removed the LaunchAgents").unwrap() < out.rfind(last).unwrap(),
+        "{out}"
+    );
+    // A uninstall that went well has no such line.
+    let w = ok_world("agents-uninstall-well");
+    w.run().0.unwrap();
+    let mut out = Vec::new();
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut out,
+    )
+    .unwrap();
+    assert!(!String::from_utf8(out).unwrap().contains("warning:"));
 }
 
 #[test]

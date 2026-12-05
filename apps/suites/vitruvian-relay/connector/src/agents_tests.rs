@@ -1409,8 +1409,8 @@ fn opencode_uninstall_of_a_config_it_cannot_edit_says_so_and_leaves_it() {
     let config = r.opencode_dir().join("opencode.jsonc");
     std::fs::write(&config, "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": ").unwrap();
     let rep = r.uninstall(Agent::OpenCode);
-    // Skipped, naming the file: only OpenCode is left, nothing fails.
-    assert_eq!(rep.outcome, Outcome::Skipped, "{rep:?}");
+    // Failed, naming the file: the command exits non-zero.
+    assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
     assert!(
         rep.detail.contains(&config.display().to_string()) && rep.detail.contains("Fix that file"),
         "{rep:?}"
@@ -3252,8 +3252,9 @@ fn an_opencode_config_that_cannot_be_read_skips_opencode_only_and_says_which_fil
         );
         assert!(r.calls_to("opencode").is_empty(), "{:?}", r.calls());
         assert!(!skills_dir(&r).exists());
+        // Uninstall fails (a non-zero exit), naming the file.
         let rep = r.uninstall(Agent::OpenCode);
-        assert_eq!(rep.outcome, Outcome::Skipped, "{text}: {rep:?}");
+        assert_eq!(rep.outcome, Outcome::Failed, "{text}: {rep:?}");
         assert!(
             rep.detail.contains(&config.display().to_string()),
             "{rep:?}"
@@ -3312,6 +3313,29 @@ fn an_opencode_config_with_a_byte_order_mark_is_read_installed_into_and_uninstal
     assert_eq!(rep.outcome, Outcome::Failed, "{rep:?}");
     assert!(rep.detail.contains("did not write"), "{rep:?}");
     assert_eq!(std::fs::read_to_string(&config).unwrap(), theirs);
+}
+
+#[test]
+fn an_uninstall_with_an_unreadable_opencode_config_exits_non_zero_and_names_the_file() {
+    // The whole uninstall: Claude Code's entry is removed as usual, OpenCode's
+    // config cannot be read, and what the command returns (its exit status) is
+    // an error, with the file named in what it printed.
+    let r = rig("opencode-unreadable-uninstall-all", &["opencode", "claude"]);
+    let config = foreign_opencode_config(&r, "{theme: 'dark'}");
+    let installed = r.inst().install(&[Agent::ClaudeCode]);
+    assert_eq!(installed[0].outcome, Outcome::Installed, "{installed:?}");
+    let reports = r.inst().uninstall(&[Agent::ClaudeCode, Agent::OpenCode]);
+    assert_eq!(reports[0].outcome, Outcome::Removed, "{reports:?}");
+    assert_eq!(reports[1].outcome, Outcome::Failed, "{reports:?}");
+    let mut out = Vec::new();
+    let result = report(&mut out, &reports, true);
+    let said = String::from_utf8(out).unwrap();
+    assert!(result.is_err(), "the command succeeded: {said}");
+    assert!(said.contains(&config.display().to_string()), "{said}");
+    // And the same for an install, which only skips OpenCode: exit zero.
+    let reports = r.inst().install(&[Agent::OpenCode]);
+    assert_eq!(reports[0].outcome, Outcome::Skipped);
+    assert!(report(&mut Vec::new(), &reports, false).is_ok());
 }
 
 #[test]
