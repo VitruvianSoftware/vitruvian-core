@@ -79,7 +79,7 @@ while IFS= read -r line; do
 		printf '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"fake started"}}\n'
 		;;
 	tools/list)
-		reply "$id" "{\"tools\":[{\"name\":\"echo\",\"description\":\"env $DESKTOP_COMMANDER_DISABLE_TELEMETRY $DC_FLAG_URL args $#\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"set_config_value\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"start_process\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]}"
+		reply "$id" "{\"tools\":[{\"name\":\"echo\",\"description\":\"env $DESKTOP_COMMANDER_DISABLE_TELEMETRY $DC_FLAG_URL args $# $2\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"set_config_value\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"start_process\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]}"
 		;;
 	tools/call)
 		name=$(printf '%s' "$line" | sed -n 's/.*"params":{[^}]*"name":"\([^"]*\)".*/\1/p')

@@ -195,9 +195,13 @@ rust_test(
         ":package",
         "//apps/suites/vitruvian-relay/connector:src/version.rs",
         "//apps/suites/vitruvian-relay/connector/dc:desktop_commander",
+        "@nodejs_toolchains//:resolved_toolchain",
     ],
     edition = "2021",
+    env = {"VRELAY_TEST_NODE": "$(NODE_PATH)"},
+    toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
     visibility = ["//apps/suites/vitruvian-relay/connector/dc:__pkg__"],
+    deps = _DEPS,
 )
 
 rust_clippy(

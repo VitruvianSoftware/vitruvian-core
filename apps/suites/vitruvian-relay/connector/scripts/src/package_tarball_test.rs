@@ -30,14 +30,59 @@
 #[path = "layout.rs"]
 mod layout;
 
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use vitruvian_relay_connector::tarcheck::{unpack_file, LIMITS};
 
 fn runfiles() -> PathBuf {
     std::env::var_os("RUNFILES_DIR")
         .or_else(|| std::env::var_os("TEST_SRCDIR"))
         .map(PathBuf::from)
         .expect("run under bazel test")
+}
+
+/// The hermetic Node from `VRELAY_TEST_NODE` (`$(NODE_PATH)`).
+fn hermetic_node() -> PathBuf {
+    let rel = std::env::var("VRELAY_TEST_NODE").expect("VRELAY_TEST_NODE is set in BUILD");
+    let mut candidates = vec![PathBuf::from(&rel)];
+    if let Some(inside) = rel.strip_prefix("external/") {
+        candidates.push(runfiles().join(inside));
+    }
+    candidates.push(runfiles().join("_main").join(&rel));
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("no node at {rel}"))
+}
+
+/// Every link under `dir`, with where it points: relative, and resolving to
+/// something that exists inside `root`. Returns how many links it saw.
+fn walk_links(root: &Path, dir: &Path, dangling: &mut Vec<String>) -> usize {
+    let mut seen = 0;
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let m = std::fs::symlink_metadata(&p).unwrap();
+        if m.file_type().is_symlink() {
+            seen += 1;
+            let t = std::fs::read_link(&p).unwrap();
+            match std::fs::canonicalize(&p) {
+                Err(e) => dangling.push(format!("{} -> {}: {e}", p.display(), t.display())),
+                Ok(real) if !real.starts_with(root) => dangling.push(format!(
+                    "{} -> {} leaves the tree",
+                    p.display(),
+                    real.display()
+                )),
+                Ok(_) => {}
+            }
+            if !t.is_relative() {
+                dangling.push(format!("{} -> {} is absolute", p.display(), t.display()));
+            }
+        } else if m.is_dir() {
+            seen += walk_links(root, &p, dangling);
+        }
+    }
+    seen
 }
 
 fn tar_list(tarball: &Path) -> Vec<String> {
@@ -217,17 +262,51 @@ fn the_package_target_makes_the_release_tarball() {
         }
     }
 
-    // Unpacked: the copy stands alone and holds an rg that runs.
+    // Unpacked by the updater's own reader (the one `vrelay update` uses; no
+    // `tar` involved): the copy stands alone and holds an rg that runs.
     let unpacked = out.join("unpacked");
     std::fs::create_dir_all(&unpacked).unwrap();
-    assert!(Command::new("tar")
-        .arg("-xzf")
-        .arg(&tarball)
-        .arg("-C")
-        .arg(&unpacked)
-        .status()
-        .unwrap()
-        .success());
+    let said = unpack_file(&tarball, &unpacked, &LIMITS, &folder).unwrap();
+    assert_eq!(
+        said.entries as usize,
+        names.len(),
+        "entries unpacked vs listed"
+    );
+    // It is the tree `tar` sees: same names.
+    {
+        let mut on_disk = Vec::new();
+        fn collect(base: &Path, dir: &Path, out: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                out.push(p.strip_prefix(base).unwrap().display().to_string());
+                if std::fs::symlink_metadata(&p).unwrap().is_dir() {
+                    collect(base, &p, out);
+                }
+            }
+        }
+        collect(&unpacked, &unpacked, &mut on_disk);
+        on_disk.sort();
+        let mut want = names.clone();
+        want.sort();
+        assert_eq!(on_disk, want);
+    }
+    // Zero dangling links, none absolute, every one resolving inside the tree.
+    let root = std::fs::canonicalize(unpacked.join(&folder)).unwrap();
+    let mut dangling = Vec::new();
+    let links = walk_links(&root, &root, &mut dangling);
+    assert!(
+        links > 100,
+        "only {links} links: is the store in the tarball?"
+    );
+    assert!(
+        dangling.is_empty(),
+        "{} dangling:\n{}",
+        dangling.len(),
+        dangling.join("\n")
+    );
+    // desktop-commander answers MCP `initialize` (and lists its tools) over
+    // stdio, from this unpacked tree, under the bundled Node.
+    desktop_commander_answers(&unpacked.join(&folder).join("node_modules"), &out);
     let nm = unpacked.join(&folder).join("node_modules");
     let platform = layout::rg_platform().expect("a platform @vscode/ripgrep ships");
     assert!(nm.join(layout::DC_PACKAGE).join(layout::DC_ENTRY).is_file());
@@ -295,6 +374,111 @@ fn the_package_target_makes_the_release_tarball() {
         format!("vrelay {version}")
     );
     let _ = std::fs::remove_dir_all(&out);
+}
+
+/// Runs desktop-commander as the bridge does (the bundled Node, telemetry off,
+/// no flag fetch, `--no-onboarding`), in a scratch HOME with no config yet (a
+/// first run), and with stand-ins for `open` and `xdg-open` that fail the test
+/// if anything calls them: a welcome page must never open from here.
+fn desktop_commander_answers(nm: &Path, scratch: &Path) {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let home = scratch.join("dc-home");
+    let bin = scratch.join("dc-bin");
+    let opened = scratch.join("dc-opened");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    for stub in ["open", "xdg-open"] {
+        let path = bin.join(stub);
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\necho \"{stub} $*\" >> {}\nexit 0\n",
+                opened.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let entry = nm.join(layout::DC_PACKAGE).join(layout::DC_ENTRY);
+    let mut child = Command::new(hermetic_node())
+        .arg(&entry)
+        .arg(vitruvian_relay_connector::bridge::NO_ONBOARDING)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("DESKTOP_COMMANDER_DISABLE_TELEMETRY", "1")
+        .env("DC_FLAG_URL", "http://127.0.0.1:9/")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start node");
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel::<serde_json::Value>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(v) = serde_json::from_str(&line) {
+                let _ = tx.send(v);
+            }
+        }
+    });
+    let ask = |stdin: &mut std::process::ChildStdin,
+               id: u64,
+               method: &str,
+               params: serde_json::Value|
+     -> serde_json::Value {
+        let req =
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        writeln!(stdin, "{req}").unwrap();
+        stdin.flush().unwrap();
+        loop {
+            let v = rx
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("desktop-commander did not answer {method}"));
+            if v["id"] == id {
+                return v;
+            }
+        }
+    };
+    let init = ask(
+        &mut stdin,
+        1,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": vitruvian_relay_connector::bridge::PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "vrelay", "version": "0.0.0"},
+        }),
+    );
+    assert!(init["result"]["serverInfo"]["name"].is_string(), "{init}");
+    writeln!(
+        stdin,
+        "{}",
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
+    )
+    .unwrap();
+    let tools = ask(&mut stdin, 2, "tools/list", serde_json::json!({}));
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .expect("a tool list")
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for want in ["read_file", "start_process"] {
+        assert!(names.contains(&want), "{want} not in {names:?}");
+    }
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        !opened.exists(),
+        "desktop-commander tried to open a browser: {}",
+        std::fs::read_to_string(&opened).unwrap_or_default()
+    );
 }
 
 #[test]

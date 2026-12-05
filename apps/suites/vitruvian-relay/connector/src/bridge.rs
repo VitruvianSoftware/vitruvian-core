@@ -65,6 +65,10 @@ const NODE_ADVICE: &str = "desktop-commander needs Node.js 22.12 or newer. \
 pub const DC_RUNFILE: &str = "_main/apps/suites/vitruvian-relay/connector/dc/node_modules/@wonderwhy-er/desktop-commander/dist/index.js";
 /// Written by the installer (Task 9), relative to `HOME`.
 pub const BRIDGE_JSON: &str = ".local/share/vrelay/bridge.json";
+/// desktop-commander's flag that keeps it from opening its welcome page in the
+/// browser (`dist/index.js` reads it from `argv`; only `argv[2]` equal to
+/// `setup`, `remove` or `remote` means something else).
+pub const NO_ONBOARDING: &str = "--no-onboarding";
 /// `desktop-commander`'s own folder, relative to `HOME`.
 pub const DC_CONFIG_DIR: &str = ".claude-server-commander";
 
@@ -112,7 +116,7 @@ impl Default for Limits {
 /// Longest notification or stray line copied into the log.
 const MAX_LOG_LINE: usize = 2000;
 
-const PROTOCOL_VERSION: &str = "2025-06-18";
+pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
 /// Where the log lines go. `vrelay` writes them to stderr, which the
 /// LaunchAgent sends to the connector log.
@@ -553,6 +557,9 @@ impl Proc {
     ) -> Result<Proc> {
         let mut child = Command::new(&cmd.node)
             .arg(&cmd.entry)
+            // No welcome page: with it, a first run (an empty config folder)
+            // can open a web page on this Mac, from a background agent.
+            .arg(NO_ONBOARDING)
             .env("DESKTOP_COMMANDER_DISABLE_TELEMETRY", "1")
             .env("DC_FLAG_URL", "http://127.0.0.1:9/")
             .process_group(0)
@@ -1536,12 +1543,15 @@ mod tests {
             "string"
         );
         // It was started with telemetry off, the flag fetch pointed at a
-        // closed local port, and no argument but its entry point (the fake
-        // echoes all three in a description). desktop-commander 0.3.2+ starts
-        // its remote-device mode (MQTT, a link to its own cloud) only when
-        // `argv[2]` is `remote` (dist/index.js:35-37 in 0.3.4), so the entry
-        // must stay the child's only argument.
-        assert_eq!(tools[0].description, "env 1 http://127.0.0.1:9/ args 1");
+        // closed local port, and no argument but its entry point and
+        // `--no-onboarding` (the fake echoes the count and the second in a description).
+        // desktop-commander 0.3.2+ starts its remote-device mode (MQTT, a link
+        // to its own cloud) only when `argv[2]` is `remote` (dist/index.js:35-37
+        // in 0.3.4), so nothing else may be added as its first argument.
+        assert_eq!(
+            tools[0].description,
+            "env 1 http://127.0.0.1:9/ args 2 --no-onboarding"
+        );
         let raw = b.tools_raw().await.unwrap();
         assert_eq!(raw["tools"].as_array().unwrap().len(), 3);
         let out = b.call("echo", json!({}), soon()).await;
