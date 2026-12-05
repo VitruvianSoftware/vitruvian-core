@@ -1074,7 +1074,7 @@ fn deep_dir(path: &str) -> Vec<u8> {
         .find(|i| full.len() - (i + 1) <= 100 && *i <= 155)
         .expect("a place to split");
     let mut h = header(&full[at + 1..], b'5', 0, "", 0o755);
-    h[345..345 + at].copy_from_slice(full[..at].as_bytes());
+    h[345..345 + at].copy_from_slice(&full.as_bytes()[..at]);
     h[148..156].copy_from_slice(b"        ");
     let sum: u64 = h.iter().map(|b| *b as u64).sum();
     h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
