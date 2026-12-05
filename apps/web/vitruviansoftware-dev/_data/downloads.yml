@@ -28,7 +28,7 @@ categories:
     items:
       - id: vitruvian-code
         name: Vitruvian Code
-        version: "1.56.0"
+        version: "1.57.0"
         summary: >-
           macOS menu bar companion for AI coding assistants. Bridges Claude Code,
           Gemini Antigravity, and local LLMs to your phone via Telegram, with
@@ -38,19 +38,19 @@ categories:
         brew_cask: vitruviansoftware/tap/nexus-agent
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.56.0/VitruvianCode-1.56.0-macos.dmg
-            size: 102.8 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.57.0/VitruvianCode-1.57.0-macos.dmg
+            size: 103.4 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.56.0/VitruvianCode-1.56.0-arm64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.57.0/VitruvianCode-1.57.0-arm64.dmg
             size: 52.8 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.56.0/VitruvianCode-1.56.0-x86_64.dmg
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.57.0/VitruvianCode-1.57.0-x86_64.dmg
             size: 55.2 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.56.0/VitruvianCode-1.56.0-macos.zip
+            url: https://github.com/VitruvianSoftware/vitruvian-code/releases/download/v1.57.0/VitruvianCode-1.57.0-macos.zip
             size: 92.0 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-code/releases
@@ -60,7 +60,7 @@ categories:
 
       - id: vitruvian-atrium
         name: Vitruvian Atrium
-        version: "3.105.2"
+        version: "3.105.4"
         summary: >-
           The flagship desktop control hub for Vitruvian. Orchestrates AI coding sessions,
           multi-agent workspaces, live status tracking, and terminal integration from the macOS menu bar.
@@ -68,20 +68,20 @@ categories:
         brew_cask: vitruviansoftware/tap/vitruvian-atrium
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.2/VitruvianAtrium-3.105.2-universal.dmg
-            size: 86.5 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.4/VitruvianAtrium-3.105.4-universal.dmg
+            size: 86.4 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.2/VitruvianAtrium-3.105.2-arm64.dmg
-            size: 45.6 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.4/VitruvianAtrium-3.105.4-arm64.dmg
+            size: 45.5 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.2/VitruvianAtrium-3.105.2-x86_64.dmg
-            size: 47.1 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.4/VitruvianAtrium-3.105.4-x86_64.dmg
+            size: 47.0 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.2/VitruvianAtrium-3.105.2-universal.zip
-            size: 86.6 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-atrium-v3.105.4/VitruvianAtrium-3.105.4-universal.zip
+            size: 86.5 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-atrium
@@ -90,7 +90,7 @@ categories:
 
       - id: vitruvian-speaker
         name: Vitruvian Speaker
-        version: "1.48.1"
+        version: "1.49.1"
         summary: >-
           A macOS menu bar app that announces agent summaries, chat notifications, and spoken
           briefings aloud on Google Home, Nest speakers, or local system speech synthesis with quiet hours.
@@ -98,20 +98,20 @@ categories:
         brew_cask: vitruviansoftware/tap/vitruvian-speaker
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.1/VitruvianSpeaker-1.48.1-universal.dmg
-            size: 7.4 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.1/VitruvianSpeaker-1.49.1-universal.dmg
+            size: 7.6 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.1/VitruvianSpeaker-1.48.1-arm64.dmg
-            size: 4.6 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.1/VitruvianSpeaker-1.49.1-arm64.dmg
+            size: 4.7 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.1/VitruvianSpeaker-1.48.1-x86_64.dmg
-            size: 4.8 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.1/VitruvianSpeaker-1.49.1-x86_64.dmg
+            size: 4.9 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.48.1/VitruvianSpeaker-1.48.1-universal.zip
-            size: 7.4 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.1/VitruvianSpeaker-1.49.1-universal.zip
+            size: 7.6 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-speaker
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker
@@ -152,16 +152,16 @@ categories:
     items:
       - id: vitruvian-remote
         name: Vitruvian Remote
-        version: "0.1.57"
+        version: "0.1.62"
         summary: >-
           Android companion app for Vitruvian. Answer agent permission prompts, monitor
           coding sessions, and review status updates directly from your phone.
         platforms: ["Android (arm64-v8a, x86_64)"]
         downloads:
           - label: Android APK
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.57/VitruvianRemote-0.1.57.apk
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.62/VitruvianRemote-0.1.62.apk
             size: 15.5 MB
-        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-remote-v0.1.57
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-remote-v0.1.62
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote
         extensions_url: /ai/#eco-vitruvian-remote
         extensions_label: Companion Extensions
@@ -253,6 +253,35 @@ categories:
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/cli/vitruvian-devx
         extensions_url: /ai/#eco-codex-opencode
         extensions_label: Agent Skills & Init
+
+      - id: vitruvian-desktop-relay
+        name: Vitruvian Desktop Relay connector (vrelay)
+        version: "0.1.1"
+        summary: >-
+          The Mac side of Vitruvian Desktop Relay: it lets Claude on the web or your phone use
+          this Mac, and asks you before it does anything but read. It runs in the background,
+          updates itself, and sets up its agent plugins. Apple silicon Macs only; needs Node.js
+          22.12 or newer.
+        platforms: ["macOS (Apple silicon only)"]
+        downloads:
+          - label: Connector tarball
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.1/vrelay-0.1.1-darwin-arm64.tar.gz
+            size: 43.7 MB
+            arch: arm64
+          - label: SHA-256 checksum
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.1/vrelay-0.1.1-darwin-arm64.tar.gz.sha256
+            size: 0 KB
+            arch: arm64
+          - label: Claude Desktop extension
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.1.1/vitruvian-desktop-relay-mcp-0.1.1.mcpb
+            size: 4 KB
+        first_install:
+          - label: Install it (Terminal), then sign in with ~/.local/share/vrelay/vrelay login
+            command: v=0.1.1; base=https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v$v; cd "$(mktemp -d)" && curl -fL --remote-name-all "$base/vrelay-$v-darwin-arm64.tar.gz" "$base/vrelay-$v-darwin-arm64.tar.gz.sha256" && shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-darwin-arm64.tar.gz" && "vrelay-$v/install" --from "vrelay-$v"
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-relay-connector-v0.1.1
+        source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector
+        extensions_url: /ai/#vitruvian-desktop-relay-mcp
+        extensions_label: Agent plugins for Claude, Codex, Gemini and more
 
       - id: homelab
         name: Vitruvian Homelab
