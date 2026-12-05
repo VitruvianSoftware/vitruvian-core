@@ -1139,13 +1139,30 @@ fn malformed_graphql_is_a_failed_read() {
             GH_STUB.trim_start_matches("#!/usr/bin/env bash\n")
         ),
     );
-    let r = fx.run("0", &fx.head, &[]);
+    let r = fx.run("0", &fx.head, &[("DRIFT_RETRY_DELAY_MS", "0")]);
     assert_eq!(r.code, 1);
     assert_has(
         &r.err,
         "could not read the run history of delivery-oauth-user-inspector.yaml",
         "errors",
     );
+}
+
+#[test]
+fn transient_graphql_error_recovers_on_retry() {
+    let fx = Fx::new();
+    let flag = fx.stubs.join("graphql-failed-once");
+    write_exe(
+        fx.stubs.join("gh"),
+        format!(
+            "#!/usr/bin/env bash\nif [ \"$1 $2\" = \"api graphql\" ] && [ ! -f \"{}\" ]; then touch \"{}\"; echo '{{\"errors\":[{{\"message\":\"502\"}}]}}'; exit 0; fi\n{}",
+            flag.display(),
+            flag.display(),
+            GH_STUB.trim_start_matches("#!/usr/bin/env bash\n")
+        ),
+    );
+    let r = fx.run("0", &fx.head, &[("DRIFT_RETRY_DELAY_MS", "0")]);
+    r.verdict(0, "OK", "transient error recovered");
 }
 
 #[test]
