@@ -52,9 +52,13 @@
 //! empty target, a loop, two links at one path, and any entry whose path passes
 //! through a link of the archive are refused.
 //!
-//! **Limits.** [`MAX_ENTRIES`] entries, [`MAX_FILE_BYTES`] a file,
-//! [`MAX_EXPANDED_BYTES`] expanded (a compression bomb stops at the cap),
-//! [`MAX_PATH_BYTES`] a path, no setuid or setgid mode, no data after the end.
+//! **Limits.** [`MAX_ENTRIES`] entries, [`MAX_DEPTH`] path components,
+//! [`MAX_TOTAL_PATH_BYTES`] of paths and link targets together,
+//! [`MAX_FILE_BYTES`] a file, [`MAX_EXPANDED_BYTES`] expanded (a compression
+//! bomb stops at the cap), [`MAX_PATH_BYTES`] a path, no setuid or setgid
+//! mode, no data after the end. The first three bound what the reader holds in
+//! memory and creates on disk before the signature is checked: a 600 KB
+//! archive of 99,000 folders 100 deep cost 900 MB and 26 s under the old cap.
 //! The real release has about 29,000 entries, 18 MB in its largest file and
 //! expands to about 200 MB.
 //!
@@ -72,8 +76,15 @@ use std::process::{Command, Stdio};
 
 use crate::Result;
 
-/// Most entries a release may hold (the real one has about 29,000).
-pub const MAX_ENTRIES: u64 = 100_000;
+/// Most entries a release may hold: twice what the real one has (29,198 at
+/// 0.1.0).
+pub const MAX_ENTRIES: u64 = 60_000;
+/// Most components in a path, the top folder included (the real one's deepest
+/// is 14).
+pub const MAX_DEPTH: usize = 64;
+/// Most bytes of paths and link targets in all (the real one has 3.2 million;
+/// this is 8 MiB).
+pub const MAX_TOTAL_PATH_BYTES: u64 = 8 * 1024 * 1024;
 /// Largest single file (the real one's largest is 18 MB).
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// Largest the expanded archive may be (the real one is about 200 MB).
@@ -86,12 +97,16 @@ pub const MAX_LINK_HOPS: u32 = 40;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub max_entries: u64,
+    pub max_depth: usize,
+    pub max_total_path_bytes: u64,
     pub max_file_bytes: u64,
     pub max_expanded_bytes: u64,
 }
 
 pub const LIMITS: Limits = Limits {
     max_entries: MAX_ENTRIES,
+    max_depth: MAX_DEPTH,
+    max_total_path_bytes: MAX_TOTAL_PATH_BYTES,
     max_file_bytes: MAX_FILE_BYTES,
     max_expanded_bytes: MAX_EXPANDED_BYTES,
 };
@@ -239,7 +254,7 @@ fn ascii(raw: &[u8], what: &str) -> Result<()> {
 }
 
 /// The components of an entry's path, refusing what must never be one.
-fn entry_path(raw: &[u8], dir: bool) -> Result<Vec<Vec<u8>>> {
+fn entry_path(raw: &[u8], dir: bool, max_depth: usize) -> Result<Vec<Vec<u8>>> {
     if raw.is_empty() {
         return Err("the tarball has an entry with an empty path".into());
     }
@@ -280,6 +295,12 @@ fn entry_path(raw: &[u8], dir: bool) -> Result<Vec<Vec<u8>>> {
             b"." => return Err(format!("the tarball has a path with `.`: {}", shown(raw))),
             b".." => return Err(format!("the tarball has a path with `..`: {}", shown(raw))),
             c => out.push(c.to_vec()),
+        }
+        if out.len() > max_depth {
+            return Err(format!(
+                "the tarball has a path more than {max_depth} folders deep: {}",
+                shown(&raw[..raw.len().min(80)])
+            ));
         }
     }
     Ok(out)
@@ -358,6 +379,7 @@ pub fn read_archive(
     let top = top.as_bytes();
     let mut entries: Vec<Entry> = Vec::new();
     let mut seen: HashSet<Path8> = HashSet::new();
+    let mut path_bytes = 0u64;
     let mut model = Model {
         top: fold(top),
         links: HashMap::new(),
@@ -457,7 +479,14 @@ pub fn read_archive(
                 shown(&name)
             ));
         }
-        let path = entry_path(&name, kind == b'5')?;
+        path_bytes += name.len() as u64 + link.len() as u64;
+        if path_bytes > limits.max_total_path_bytes {
+            return Err(format!(
+                "the tarball's paths and link targets add up to more than {} bytes",
+                limits.max_total_path_bytes
+            ));
+        }
+        let path = entry_path(&name, kind == b'5', limits.max_depth)?;
         if path.first().is_none_or(|t| t.as_slice() != top) {
             return Err(format!(
                 "the tarball has {:?} outside the one folder it may hold ({})",

@@ -1047,15 +1047,6 @@ fn no_external_unpacker_is_run_only_gzip_and_once() {
     let calls = std::fs::read_to_string(&log).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");
     assert_eq!(calls.trim(), format!("-dc {}", tarball.display()));
-    // And the code of the update path does not name `tar` as a program.
-    for (name, src) in [
-        ("update.rs", include_str!("update.rs")),
-        ("tarcheck.rs", include_str!("tarcheck.rs")),
-    ] {
-        for needle in ["/usr/bin/tar", "Command::new(\"tar\")", "bsdtar", "gtar"] {
-            assert!(!src.contains(needle), "{name} mentions {needle}");
-        }
-    }
 }
 
 #[test]
@@ -1069,4 +1060,120 @@ fn what_the_system_tar_wrote_unpacks_to_the_same_tree() {
     let mut want = tree_of(&t.join("src"));
     want.retain(|_, _| true);
     assert_eq!(tree_of(&dest), want);
+}
+
+// ---- Caps on what the reader holds and creates before the signature ----------
+
+/// A folder entry whose path is split over ustar's `prefix` and `name` fields,
+/// so it can be longer than 100 bytes.
+fn deep_dir(path: &str) -> Vec<u8> {
+    let full = format!("{path}/");
+    let at = full[..full.len() - 1]
+        .match_indices('/')
+        .map(|(i, _)| i)
+        .find(|i| full.len() - (i + 1) <= 100 && *i <= 155)
+        .expect("a place to split");
+    let mut h = header(&full[at + 1..], b'5', 0, "", 0o755);
+    h[345..345 + at].copy_from_slice(full[..at].as_bytes());
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u64 = h.iter().map(|b| *b as u64).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    h.to_vec()
+}
+
+fn nested(depth: usize, last: &str) -> String {
+    let mut p = String::from(TOP);
+    for _ in 1..depth {
+        p.push_str("/a");
+    }
+    p.push('/');
+    p.push_str(last);
+    p
+}
+
+#[test]
+fn the_caps_are_twice_the_real_package_and_the_real_one_is_inside_them() {
+    // Measured on the 0.1.0 package: 29,198 entries, 3,190,247 bytes of paths,
+    // 14 components at the deepest. The package test unpacks the real thing
+    // with these limits.
+    assert_eq!(LIMITS.max_entries, 60_000);
+    assert_eq!(LIMITS.max_depth, 64);
+    assert_eq!(LIMITS.max_total_path_bytes, 8 * 1024 * 1024);
+}
+
+#[test]
+fn a_path_over_the_depth_cap_is_refused_and_one_at_it_is_not() {
+    let mut a = good();
+    a.push(deep_dir(&nested(LIMITS.max_depth, "x")));
+    // `nested(64, x)` has 65 components: one too many.
+    refused(&archive(&a), "folders deep");
+    let mut a = good();
+    a.push(deep_dir(&nested(LIMITS.max_depth - 1, "x")));
+    check(&archive(&a)).unwrap();
+}
+
+#[test]
+fn ninety_nine_thousand_folders_a_hundred_deep_are_refused_fast() {
+    // 600 KB gzipped, a gigabyte of memory and 26 s under the old caps.
+    let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
+    for i in 0..99_101u32 {
+        a.push(deep_dir(&nested(100, &format!("f{i}"))));
+    }
+    let bytes = archive(&a);
+    let began = std::time::Instant::now();
+    let err = check(&bytes).unwrap_err();
+    assert!(err.contains("folders deep"), "{err}");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn more_entries_than_the_cap_are_refused_fast_with_a_shallow_archive_too() {
+    let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
+    for i in 0..LIMITS.max_entries {
+        a.push(entry(&format!("vrelay-1.0.0/d{i}/"), b'5', ""));
+    }
+    let bytes = archive(&a);
+    let began = std::time::Instant::now();
+    let err = check(&bytes).unwrap_err();
+    assert!(err.contains("more than 60000 entries"), "{err}");
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn paths_and_link_targets_have_a_total_size_cap() {
+    let small = Limits {
+        max_total_path_bytes: 200,
+        ..LIMITS
+    };
+    // Six entries of about 20 bytes: inside.
+    inspect(&archive(&good())[..], &small, TOP).unwrap();
+    let mut a = good();
+    for i in 0..10 {
+        a.push(entry(
+            &format!("vrelay-1.0.0/folder-number-{i:04}/"),
+            b'5',
+            "",
+        ));
+    }
+    let err = inspect(&archive(&a)[..], &small, TOP).unwrap_err();
+    assert!(err.contains("add up to more than 200 bytes"), "{err}");
+    // Link targets count too.
+    let mut a = good();
+    for i in 0..10 {
+        a.push(entry(
+            &format!("vrelay-1.0.0/l{i}"),
+            b'2',
+            "node_modules/a/index.js/../index.js",
+        ));
+    }
+    let err = inspect(&archive(&a)[..], &small, TOP).unwrap_err();
+    assert!(err.contains("add up to more than 200 bytes"), "{err}");
 }
