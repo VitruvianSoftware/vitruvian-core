@@ -2,17 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.58",
-  "versionCode": 158,
+  "version": "0.1.60",
+  "versionCode": 160,
   "minSdk": 26,
-  "published": "2026-12-04",
+  "published": "2026-12-05",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.58/VitruvianRemote-0.1.58.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.60/VitruvianRemote-0.1.60.apk",
     "size": 16244509,
-    "sha256": "e2ff3732dc49ec85c6f71645a59c2e15e37cccc7ed986085a718b1c66ab06cd2"
+    "sha256": "ec2f69ae8c2fcff53a6f6f52c0686d0c48242f7d9d72bc317210348d1cadfe37"
   },
-  "notes": [
-    "rebuild Mac extension with VitruvianToolKit autoreleasepool fix",
-    "send Claude's questions and plans straight to the Mac dialog"
-  ]
+  "notes": ["let the phone answer every Claude question as an A2UI screen"]
 }
