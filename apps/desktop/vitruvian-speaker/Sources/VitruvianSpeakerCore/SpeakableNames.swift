@@ -44,8 +44,12 @@ public enum SpeakableNames {
         // root, home or a dot folder (.claude), or has two or more slashes ending in a file name, or
         // with a dot folder or a lowercase dashed folder in it. One slash between
         // words ("yes/no", "$1.50/month", "Node.js/TypeScript", "owner/repo")
-        // is writing, not a path, and stays.
-        s = map(s, "(?<![\\w./~@:+$-])[~.]?/{0,2}[\\w.@+:~-]*(?:/+[\\w.@+:~-]*)+") { token in
+        // is writing, not a path, and stays; one slash before a file name
+        // (\"docs/setup.md\") is a path.
+        s = map(s, "(?<![\\w./~@:+$-])[~.]?/{0,2}[\\w.@+:~-]*(?:/+[\\w.@+:~-]*)+") { found in
+            // A full stop after the path ends the sentence; it is not part of it.
+            let token = found.hasSuffix(".") ? String(found.dropLast()) : found
+            let stop = found.hasSuffix(".") ? "." : ""
             let parts = token.split(separator: "/").map(String.init)
             let rooted = token.hasPrefix("/") || token.hasPrefix("~/") || token.hasPrefix("./") || token.hasPrefix("../")
                 || token.range(of: "^\\.[A-Za-z]", options: .regularExpression) != nil
@@ -56,27 +60,28 @@ public enum SpeakableNames {
             let pathy = fileName || parts.contains { part in
                 part.hasPrefix(".") || part.range(of: "^[a-z0-9]+(?:[-_][a-z0-9]+)+$", options: .regularExpression) != nil
             }
-            guard rooted || (slashes >= 2 && pathy),
+            guard rooted || (slashes >= 2 && pathy) || (slashes == 1 && fileName && !token.hasSuffix("/")),
                   let last = parts.last(where: { !$0.isEmpty && $0.contains(where: \.isLetter) })
-            else { return token }
+            else { return found }
             let named = String(last.drop(while: { $0 == "." }))
-            return named.isEmpty ? token : named
+            return named.isEmpty ? found : named + stop
         }
         // "name@1.27.0" and "v1.48.5": a version. Not an email address
         // ("dev@42.works"): the number must not run on into a name.
         s = replace(s, "(?<![\\w.-])([A-Za-z0-9][\\w.-]*)@v?(\\d+(?:\\.\\d+)*)(?!\\w|\\.\\w)", "$1 version $2")
         s = replace(s, "(?<![\\w.])v(\\d+(?:\\.\\d+)+)(?!\\w|\\.\\w)", "version $1")
-        // "gemma4:e4b" and "git:push": a tag after a name, not a time.
-        s = replace(s, "(?<![\\w.-])([A-Za-z][\\w.-]*):(?=\\w)", "$1 ")
+        // "gemma4:e4b" and "postgres:16": a model or image tag. Only with a
+        // digit beside the colon, so "Note:see the log" keeps its pause and
+        // a time ("10:45") never matches, since the name starts with a letter.
+        s = replace(s, "(?<![\\w.-])([A-Za-z][\\w.-]*\\d):(?=\\w)|(?<![\\w.-])([A-Za-z][\\w.-]*):(?=\\d)", "$1$2 ")
         // "vitruvian-slack-mcp", "web_search", "q4_K_M": separate words. Only
-        // code-shaped names: an underscore, three or more parts, or a part
-        // mixing letters and digits. "well-known", "Mon-Fri", "COVID-19" and
-        // dates stay as written.
-        s = map(s, "(?<![\\w-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+(?![\\w-])") { token in
+        // code-shaped names: an underscore, or three or more parts.
+        // "well-known", "Mon-Fri", "Q1-Q2", "COVID-19", dates and email
+        // domains stay as written.
+        s = map(s, "(?<![\\w@-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+(?![\\w-]|\\.\\w)") { token in
             let parts = token.split(whereSeparator: { $0 == "-" || $0 == "_" })
-            let mixed = parts.contains { $0.contains(where: \.isLetter) && $0.contains(where: \.isNumber) }
             guard token.contains(where: \.isLetter),
-                  token.contains("_") || parts.count >= 3 || mixed else { return token }
+                  token.contains("_") || parts.count >= 3 else { return token }
             return parts.joined(separator: " ")
         }
         // Lowercase acronyms are read as words ("mcp" as "MixP"); capitals

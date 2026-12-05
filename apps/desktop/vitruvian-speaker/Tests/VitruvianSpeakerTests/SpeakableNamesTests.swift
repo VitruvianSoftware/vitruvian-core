@@ -47,11 +47,13 @@ import Testing
         #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
         #expect(said("change .claude/kube-setup.sh") == "change kube-setup.sh")
         #expect(said("ran /usr/bin/true") == "ran true")
+        #expect(said("see docs/setup.md and lib/a.ts.") == "see setup.md and a.ts.")
     }
 
     @Test func aModelTagIsSaidInWords() {
         #expect(said("models: gemma4:e4b-it-q4_K_M and gemma4:26b")
                 == "models: gemma4 e4b it q4 K M and gemma4 26b")
+        #expect(said("image postgres:16 and nginx:latest") == "image postgres 16 and nginx:latest")
         #expect(said("the web_search tool") == "the web search tool")
     }
 
@@ -91,6 +93,11 @@ import Testing
             "released on 2026-12-04 after COVID-19",
             "alongside VitruvianSoftware/vitruvian-code",
             "through mlx-audio",
+            // Found in the second review.
+            "Q1-Q2 plan",
+            "Reminder:meeting at noon.",
+            "Note:see the log.",
+            "mail admin@3d-print.com or admin@my-cool-site.com",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
@@ -124,6 +131,6 @@ import Testing
 
     @Test func inlineCodeIsSaidInWordsToo() {
         #expect(GoogleHomeClient.cleanForSpeech("Run `bazel run //tools/git:push` first.", length: .full)
-                == "Run bazel run git push first.")
+                == "Run bazel run git:push first.")
     }
 }
