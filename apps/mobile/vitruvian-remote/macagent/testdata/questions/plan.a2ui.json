@@ -1,0 +1,122 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "q-1",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "dataModel": {
+        "note": ""
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "q-1",
+      "components": [
+        {
+          "id": "title",
+          "component": "Text",
+          "text": "Claude's plan is ready"
+        },
+        {
+          "id": "project",
+          "component": "Text",
+          "text": "acme",
+          "variant": "caption"
+        },
+        {
+          "id": "plan",
+          "component": "Text",
+          "text": "# Add NOTES.md\n\n1. Create NOTES.md with the word PINEAPPLE.\n2. Commit it."
+        },
+        {
+          "id": "divider",
+          "component": "Divider"
+        },
+        {
+          "id": "approve_auto_label",
+          "component": "Text",
+          "text": "Approve, auto mode"
+        },
+        {
+          "id": "approve_auto",
+          "component": "Button",
+          "child": "approve_auto_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "approve",
+              "context": {
+                "mode": "auto"
+              }
+            }
+          }
+        },
+        {
+          "id": "approve_manual_label",
+          "component": "Text",
+          "text": "Approve, I'll approve edits"
+        },
+        {
+          "id": "approve_manual",
+          "component": "Button",
+          "child": "approve_manual_label",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "approve",
+              "context": {
+                "mode": "default"
+              }
+            }
+          }
+        },
+        {
+          "id": "note",
+          "component": "TextField",
+          "label": "What should change?",
+          "value": {
+            "@path": "/note"
+          },
+          "variant": "longText"
+        },
+        {
+          "id": "keep_planning_label",
+          "component": "Text",
+          "text": "Keep planning"
+        },
+        {
+          "id": "keep_planning",
+          "component": "Button",
+          "child": "keep_planning_label",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "deny",
+              "context": {
+                "note": {
+                  "@path": "/note"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "root",
+          "component": "Column",
+          "children": [
+            "title",
+            "project",
+            "plan",
+            "divider",
+            "approve_auto",
+            "approve_manual",
+            "note",
+            "keep_planning"
+          ]
+        }
+      ]
+    }
+  }
+]

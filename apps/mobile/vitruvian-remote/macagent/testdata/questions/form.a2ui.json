@@ -1,0 +1,153 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "q-1",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "dataModel": {
+        "f": {
+          "f0": "",
+          "f1": ["dev"],
+          "f2": "",
+          "f3": false
+        }
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "q-1",
+      "components": [
+        {
+          "id": "title",
+          "component": "Text",
+          "text": "deploy needs details"
+        },
+        {
+          "id": "project",
+          "component": "Text",
+          "text": "acme",
+          "variant": "caption"
+        },
+        {
+          "id": "message",
+          "component": "Text",
+          "text": "Where should this go?"
+        },
+        {
+          "id": "f0",
+          "component": "TextField",
+          "label": "Name *",
+          "value": {
+            "@path": "/f/f0"
+          },
+          "variant": "shortText",
+          "placeholder": "who is deploying"
+        },
+        {
+          "id": "f1",
+          "component": "ChoicePicker",
+          "label": "Environment *",
+          "options": [
+            {
+              "label": "Development",
+              "value": "dev"
+            },
+            {
+              "label": "Production",
+              "value": "prod"
+            }
+          ],
+          "value": {
+            "@path": "/f/f1"
+          },
+          "variant": "mutuallyExclusive"
+        },
+        {
+          "id": "f2",
+          "component": "TextField",
+          "label": "Replicas",
+          "value": {
+            "@path": "/f/f2"
+          },
+          "variant": "number"
+        },
+        {
+          "id": "f3",
+          "component": "CheckBox",
+          "label": "I have checked the change",
+          "value": {
+            "@path": "/f/f3"
+          }
+        },
+        {
+          "id": "submit_label",
+          "component": "Text",
+          "text": "Submit"
+        },
+        {
+          "id": "submit",
+          "component": "Button",
+          "child": "submit_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "submit",
+              "context": {
+                "f0": {
+                  "@path": "/f/f0"
+                },
+                "f1": {
+                  "@path": "/f/f1"
+                },
+                "f2": {
+                  "@path": "/f/f2"
+                },
+                "f3": {
+                  "@path": "/f/f3"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "decline_label",
+          "component": "Text",
+          "text": "Decline"
+        },
+        {
+          "id": "decline",
+          "component": "Button",
+          "child": "decline_label",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "decline",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "actions",
+          "component": "Row",
+          "children": ["submit", "decline"]
+        },
+        {
+          "id": "root",
+          "component": "Column",
+          "children": [
+            "title",
+            "project",
+            "message",
+            "f0",
+            "f1",
+            "f2",
+            "f3",
+            "actions"
+          ]
+        }
+      ]
+    }
+  }
+]

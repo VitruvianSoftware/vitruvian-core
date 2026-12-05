@@ -1,0 +1,93 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "p-1",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "dataModel": {
+        "note": ""
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "p-1",
+      "components": [
+        {
+          "id": "title",
+          "component": "Text",
+          "text": "Claude wants to: Bash"
+        },
+        {
+          "id": "project",
+          "component": "Text",
+          "text": "acme",
+          "variant": "caption"
+        },
+        {
+          "id": "detail",
+          "component": "Text",
+          "text": "rm -rf build && make"
+        },
+        {
+          "id": "note",
+          "component": "TextField",
+          "label": "Note for Claude if you deny (optional)",
+          "value": {
+            "@path": "/note"
+          },
+          "variant": "longText"
+        },
+        {
+          "id": "approve_label",
+          "component": "Text",
+          "text": "Approve"
+        },
+        {
+          "id": "approve",
+          "component": "Button",
+          "child": "approve_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "approve",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "deny_label",
+          "component": "Text",
+          "text": "Deny"
+        },
+        {
+          "id": "deny",
+          "component": "Button",
+          "child": "deny_label",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "deny",
+              "context": {
+                "note": {
+                  "@path": "/note"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "actions",
+          "component": "Row",
+          "children": ["approve", "deny"]
+        },
+        {
+          "id": "root",
+          "component": "Column",
+          "children": ["title", "project", "detail", "note", "actions"]
+        }
+      ]
+    }
+  }
+]

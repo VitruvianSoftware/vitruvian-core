@@ -852,3 +852,97 @@ Accepts `{"action": "<action>", "target": "<target>", "url": "<url>", "address":
 | `set_address` | `address`: `<host>:<port>` | Validates `host:port`, persists it to `~/.config/vitruvian/tv.json`, and reconnects ADB to the new address |
 
 
+
+# v1.13 additions: every Claude question, drawn by the phone (A2UI)
+
+**One sentence.** Besides tool permissions, the phone can now answer Claude's multiple-choice
+questions (`AskUserQuestion`), approve or send back a plan (`ExitPlanMode`), and fill in an MCP
+server's form (`Elicitation`). The agent sends each one as an [A2UI](https://a2ui.org) v1.0 screen
+built only from the basic catalog, and checks every answer against the question it holds. Design:
+[docs/agent-questions.md](../docs/agent-questions.md).
+
+The v1.6 endpoints are unchanged and still list permission questions only, so older phones keep
+working.
+
+## The hook
+
+The toggle now writes our entry under two events, `PermissionRequest` and `Elicitation`, both
+running the same `permission-hook` command. The editing rules of v1.6 apply to both; a
+`hooks.Elicitation` of the wrong shape is never overwritten. **The `PermissionRequest` entry is
+still the switch**: the feature is on when it is present. An install made before v1.13 has no
+`Elicitation` entry; `forms` below says so, and turning the feature on again adds it.
+
+The hook subcommand now posts its stdin to `POST /v1/claude/questions/ask` and prints the reply's
+`output` object as-is. If the agent answers 404 there (an older agent still running after an
+update), it posts to `/v1/claude/permission/ask` and translates the decision as in v1.6. Anything
+else (an error, a non-200, `{"decision":"ask"}`) prints nothing: Claude Code shows its own dialog.
+`--agent-url http://127.0.0.1:<port>` points the hook at a second agent for testing; only loopback
+URLs are accepted.
+
+## `POST /v1/claude/questions/ask`
+
+Loopback only, bearer = hook-token (the same rules as `/v1/claude/permission/ask`). Body = the
+hook's stdin verbatim. What happens depends on the question:
+
+| Hook input | Kind | Treatment |
+|---|---|---|
+| `PermissionRequest`, any tool except the two below | `permission` | Parked in the v1.6 queue (`p-<n>`), so old and new phones both see it |
+| `PermissionRequest`, `tool_name: AskUserQuestion` | `choice` | Parked here (`q-<n>`) |
+| `PermissionRequest`, `tool_name: ExitPlanMode` | `plan` | Parked here |
+| `Elicitation`, `mode` `form` (or absent) | `form` | Parked here, if every schema property maps to a control (string, number, integer, boolean, string `enum` or `oneOf` of `const`s); otherwise `ask` |
+| `Elicitation`, `mode: url` | — | `ask`: a link is never accepted from the phone |
+| Anything else, or a question too big (more than 8 questions, 32 options or 32 fields) | — | `ask` |
+
+**A phone that cannot draw A2UI never makes Claude wait.** `choice`, `plan` and `form` park only
+when the phone has said it can draw A2UI: its `POST /v1/phone/link` body carries
+`"capabilities":["a2ui"]`, or it has called `GET /v1/claude/questions`. Otherwise the reply is
+`{"decision":"ask"}` at once and the Mac dialog shows straight away. `GET /v1/phone` reports the
+remembered list as `capabilities`.
+
+Parked questions use the v1.6 rules: the `--permission-wait` deadline, at most 64 waiting, dropped
+when the hook hangs up, and `{"decision":"ask"}` on timeout. The Mac dialog stays open while the
+phone has the question; whichever answers first wins. The ntfy title says what kind of question it
+is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
+
+Reply: `{"output": <hook output>}` or `{"decision":"ask"}`.
+
+## `GET /v1/claude/questions`
+
+Act tier. `{"enabled":bool, "forms":bool, "wait_seconds":N, "pending":[…]}`, oldest first, permission
+questions included. `forms` is true when the `Elicitation` entry is installed too. Each entry:
+
+```json
+{"id":"q-1","kind":"choice","session_id":"…","project":"acme","created_at":"…","expires_at":"…",
+ "summary":"Which colour do you prefer?","a2ui":[{"version":"1.0","createSurface":{…}},
+ {"version":"1.0","updateComponents":{…}}]}
+```
+
+`a2ui` is two A2UI messages: `createSurface` (surface id = question id, the basic catalog, and the
+screen's starting data model) and `updateComponents`. The phone draws them and posts what a button
+sends. The golden files in `macagent/testdata/questions/` show one screen of each kind.
+
+## `POST /v1/claude/questions/answer`
+
+Act tier. Body `{"id":"q-1","action":{"name":"…","context":{…}}}`: the tapped button's action name
+and its resolved context. Replies `200 {}`; `400 {"error":"<one line to show under the button>"}`
+when the answer fails the check (the question stays open); `404` when it is unknown, answered or
+expired.
+
+| Kind | Actions | Context the check reads |
+|---|---|---|
+| `permission` | `approve`, `deny` | `note` (deny only, ≤300 characters) |
+| `choice` | `answer` | `q<i>_picked` (list of option labels; one unless multi-select) or `q<i>_other` (free text, ≤1,000 characters), one of the two for every question |
+| `plan` | `approve`, `deny` | `mode`: `auto` or `default` (approve); `note` (deny, ≤300; empty sends "Keep planning") |
+| `form` | `submit`, `decline` | `f<i>`, one per schema property in order, checked against its type, enum, length and range; required ones present; anything else dropped; strings ≤4 KiB |
+
+What the agent prints for Claude Code, built from **its own copy** of the question, never the
+phone's:
+
+- `choice` → allow, `updatedInput` = the original `tool_input` plus `answers` keyed by question text
+  (a label, a list of labels for multi-select, or the typed text).
+- `plan` approve → allow, `updatedInput` = the original `tool_input` (a bare allow is ignored by
+  Claude Code), plus `updatedPermissions: [{type:"setMode", mode:"auto", destination:"session"}]`
+  for `auto`. Deny → deny with the note as the message; Claude revises the plan.
+- `form` → `{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{…}}}`,
+  or `"action":"decline"`.
+- `permission` → as v1.6.
