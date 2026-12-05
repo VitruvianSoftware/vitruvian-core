@@ -830,4 +830,121 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         // At +95 s (past the 90 s cooldown), it is free again.
         #expect(!SpeechLock.isBusy(at: lockURL, now: now.addingTimeInterval(95)))
     }
+
+    @Test func speechLockSkipsBodyInsteadOfSpeakingWhenMaxWaitExpires() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speech-lock-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let outcome = await SpeechLock.withLock(at: lockURL, maxWait: 0.05) {
+            log.add("body")
+            return "spoke"
+        }
+        #expect(outcome == .skippedQueueTooLong)
+        #expect(log.events.isEmpty, "body must never run without holding the speech lock")
+    }
+
+    @Test func announcerSkipsWithoutSpeakingWhenSpeechLockTimesOut() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("announcer-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let messages = EventLog()
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: FakeLocal(log: log), phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockURL, speechLockMaxWait: 0.05,
+            log: { messages.add($0) })
+        let (outcome, spoken) = await announcer.announceReporting(
+            "hello", config: config(home: false, local: true), force: true, source: "Claude Code")
+        #expect(outcome == .queueTooLong)
+        #expect(spoken == nil)
+        #expect(log.events.isEmpty, "announcer must never speak when the speech lock wait expires")
+        #expect(!outcome.anySpoke)
+        #expect(messages.events.contains { $0.contains("Skipped announcement from Claude Code") })
+    }
+
+    @Test func speechLockSkipsWhenActiveCooldownExceedsMaxWait() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speech-lock-cooldown-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        lease.release(cooldownUntil: Date().addingTimeInterval(30))
+
+        let log = EventLog()
+        let outcome = await SpeechLock.withLock(at: lockURL, maxWait: 0.05) {
+            log.add("body")
+            return "spoke"
+        }
+        #expect(outcome == .skippedQueueTooLong)
+        #expect(log.events.isEmpty, "body must not run when remaining speaker cooldown exceeds maxWait")
+        #expect(SpeechLock.isBusy(at: lockURL), "active cooldown must remain intact after skipped wait")
+    }
+
+    @Test func speechLockMaxQueueWaitIsTenMinutes() {
+        #expect(SpeechLock.maxQueueWaitSeconds == 600)
+        #expect(SpeechLock.queueWaitSeconds() <= SpeechLock.maxQueueWaitSeconds)
+    }
+
+    @Test func commandLineAnnouncementSkipsWithoutRecordingHistoryWhenQueueTooLong() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cli-queue-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let spokeLog = EventLog()
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: FakeLocal(log: log), phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockURL, speechLockMaxWait: 0.05)
+        let history = BroadcastHistory(fileURL: dir.appendingPathComponent("history.json"))
+        let out = await VitruvianSpeakerCommandLine.announcement(
+            "hello", force: true, source: "Say", config: config(home: false, local: true),
+            announcer: announcer, history: history, at: Date(), spoke: { spokeLog.add("spoke") })
+        #expect(out.exitCode == 0)
+        #expect(out.stdout.isEmpty)
+        #expect(out.stderr == [AnnounceOutcome.queueTooLongMessage])
+        #expect(history.load().isEmpty)
+        #expect(spokeLog.events.isEmpty)
+        #expect(log.events.isEmpty)
+    }
+
+    @Test func snoozeQueueHoldsItemsWhenSpeechQueueTooLong() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("snooze-queue-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockURL = dir.appendingPathComponent("speech.lock")
+
+        let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
+        defer { lease.release() }
+
+        let log = EventLog()
+        let announcer = Announcer(
+            home: FakeHome(log: log), local: FakeLocal(log: log), phone: FakePhone(log: log),
+            media: FakeMedia(log: log), speechLockURL: lockURL, speechLockMaxWait: 0.05)
+        let queue = SnoozeQueue(fileURL: dir.appendingPathComponent("snooze_queue.json"))
+        let item = SnoozeQueueItem(text: "queued message", source: "Claude Code")
+        try queue.append(item)
+
+        let disposition = await queue.drainIfReady(
+            configProvider: { config(home: false, local: true) },
+            announcer: announcer)
+        #expect(disposition == .held(reason: .queueTooLong))
+        #expect(queue.load().map(\.id) == [item.id])
+        #expect(log.events.isEmpty)
+    }
 }

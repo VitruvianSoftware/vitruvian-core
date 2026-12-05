@@ -768,6 +768,8 @@ public enum VitruvianSpeakerCommandLine {
             out.stdout.append(AnnounceOutcome.noOutputsMessage)
         case .nothingToSay:
             out.stderr.append("nothing to say after cleaning up the text")
+        case .queueTooLong:
+            out.stderr.append(AnnounceOutcome.queueTooLongMessage)
         case .announced:
             // Heard here with the home speaker failed is one line that says
             // both, so the tool, which shows this output, says it.

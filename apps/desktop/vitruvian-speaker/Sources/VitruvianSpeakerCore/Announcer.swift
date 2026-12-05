@@ -55,6 +55,8 @@ public enum AnnounceOutcome: Equatable, Sendable {
     case noOutputs
     /// The text cleaned down to nothing.
     case nothingToSay
+    /// Another announcement held the speech lock past the queue wait ceiling.
+    case queueTooLong
     /// `clip` is the kept clip of what this Mac said in the AI voice, or
     /// that fell back from it (`SpokenClipStore`), by its sequence number.
     case announced(home: OutputStatus, local: OutputStatus, phone: OutputStatus = .off, clip: Int? = nil)
@@ -66,6 +68,7 @@ public enum AnnounceOutcome: Equatable, Sendable {
     }
 
     public static let noOutputsMessage = "No outputs selected (home speakers and this Mac are both off)"
+    public static let queueTooLongMessage = "Skipped: speech queue was busy too long. Nothing spoken."
 
     public var anySpoke: Bool {
         guard case .announced(let home, let local, let phone, _) = self else { return false }
@@ -226,6 +229,7 @@ public struct Announcer: Sendable {
     /// Cross-process lock file held while speaking so concurrent announcements
     /// wait in FIFO order instead of talking over each other.
     let speechLockURL: URL?
+    let speechLockMaxWait: TimeInterval
     /// Optional persistent queue used when `snooze_queue` is enabled.
     let snoozeQueue: SnoozeQueue?
     /// Where a phone outage is recorded, so it is said once and shown
@@ -245,6 +249,7 @@ public struct Announcer: Sendable {
         stylist: AnnouncementStyling? = nil,
         geminiKey: @escaping @Sendable () -> String? = { SecretStore.shared.load().geminiApiKey },
         speechLockURL: URL? = nil,
+        speechLockMaxWait: TimeInterval = SpeechLock.maxQueueWaitSeconds,
         snoozeQueue: SnoozeQueue? = nil,
         phoneLink: PhoneLinkStatusFile? = nil,
         log: @escaping @Sendable (String) -> Void = { Announcer.logger.notice("\($0, privacy: .public)") }
@@ -260,6 +265,7 @@ public struct Announcer: Sendable {
         self.stylist = stylist ?? AnnouncementStylist(geminiKey: geminiKey)
         self.geminiKey = geminiKey
         self.speechLockURL = speechLockURL
+        self.speechLockMaxWait = speechLockMaxWait
         self.snoozeQueue = snoozeQueue
         self.phoneLink = phoneLink
         self.log = log
@@ -349,7 +355,8 @@ public struct Announcer: Sendable {
         return await SpokenClipContext.$source.withValue(source) {
         await SpokenClipContext.$keep.withValue(config.effectiveKeepSpokenClips) {
         await SpokenClipContext.$clip.withValue(clip) {
-        await SpeechLock.withLockReportingCooldown(at: speechLockURL) {
+        let locked: SpeechLock.Outcome<(outcome: AnnounceOutcome, spoken: String?)> =
+            await SpeechLock.withLockReportingCooldown(at: speechLockURL, maxWait: speechLockMaxWait) {
             let geminiKeyTrimmed = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hasGeminiKey = !geminiKeyTrimmed.isEmpty
             let localGeminiReady = config.effectiveLocalEngine == .gemini && hasGeminiKey
@@ -457,6 +464,13 @@ public struct Announcer: Sendable {
                 }
             }
             return ((.announced(home: h, local: l, phone: p, clip: clip.id), spoken), homeOut.cooldownUntil)
+        }
+        switch locked {
+        case .ran(let result):
+            return result
+        case .skippedQueueTooLong:
+            log("Skipped announcement from \(source): speech queue wait exceeded \(Int(speechLockMaxWait)) s.")
+            return (.queueTooLong, nil)
         } } } }
     }
 

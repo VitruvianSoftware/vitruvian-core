@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import os
 
 /// An exclusive BSD `flock` on a lock file, shared by every store several
 /// processes write: `SecretStore` (the app, `--sign-in`, the Vitruvian tool),
@@ -100,12 +101,22 @@ public enum SpeechLock {
     /// Shared across both Vitruvian Speaker doors and all agent hooks on this Mac.
     public static let defaultURL = URL(fileURLWithPath: "/tmp/vitruvian_speaker_speech.lock")
 
-    /// Maximum extra timeout allowance granted to a CLI process that spent
-    /// time waiting in the speech queue behind earlier announcements.
-    public static let maxQueueWaitSeconds: TimeInterval = 180
+    /// Maximum time to wait in the speech queue before skipping, and the
+    /// matching extra timeout allowance granted to a headless CLI process
+    /// (`VitruvianSpeakerCommandLine.runHeadless` via `queueWaitSeconds()`).
+    public static let maxQueueWaitSeconds: TimeInterval = 600
 
     /// Maximum post-broadcast speaker cooldown honored from a lock file (matches `AnnouncementTiming` ceiling).
     public static let maxCooldownSeconds: TimeInterval = 120
+
+    private static let logger = Logger(subsystem: "com.vitruviansoftware.speaker", category: "speech-lock")
+
+    /// Whether a speech-lock-guarded operation ran while holding the lock or
+    /// was skipped because the queue wait expired.
+    public enum Outcome<T: Sendable>: Sendable {
+        case ran(T)
+        case skippedQueueTooLong
+    }
 
     /// A non-blocking lock lease acquired by `tryAcquire(at:)`.
     public final class Lease: @unchecked Sendable {
@@ -197,11 +208,14 @@ public enum SpeechLock {
 
     /// Runs `body` while holding an exclusive `flock` on `lockURL` (or runs
     /// `body` immediately when `lockURL` is `nil`, as in isolated unit tests).
+    /// When waiting exceeds `maxWait`, returns `.skippedQueueTooLong` without
+    /// running `body`.
     public static func withLock<T: Sendable>(
         at lockURL: URL?,
+        maxWait: TimeInterval = maxQueueWaitSeconds,
         _ body: () async throws -> T
-    ) async rethrows -> T {
-        try await withLockReportingCooldown(at: lockURL) {
+    ) async rethrows -> Outcome<T> {
+        try await withLockReportingCooldown(at: lockURL, maxWait: maxWait) {
             (try await body(), nil)
         }
     }
@@ -210,18 +224,24 @@ public enum SpeechLock {
     /// `body` returns a future `cooldownUntil` timestamp (for a vitruvian-speaker
     /// broadcast that continues playing after its HTTP request returns),
     /// records that deadline in `lockURL` before unlocking so the next
-    /// announcement waits for the speaker to finish.
+    /// announcement waits for the speaker to finish. When waiting exceeds
+    /// `maxWait`, returns `.skippedQueueTooLong` without running `body`.
     public static func withLockReportingCooldown<T: Sendable>(
         at lockURL: URL?,
+        maxWait: TimeInterval = maxQueueWaitSeconds,
         _ body: () async throws -> (value: T, cooldownUntil: Date?)
-    ) async rethrows -> T {
-        guard let lockURL else { return try await body().value }
-        let fd = await acquire(at: lockURL)
+    ) async rethrows -> Outcome<T> {
+        guard let lockURL else { return .ran(try await body().value) }
+        let fd = await acquire(at: lockURL, maxWait: maxWait)
+        guard fd >= 0 else {
+            logger.notice("Speech lock wait timed out after \(Int(maxWait)) s at \(lockURL.lastPathComponent, privacy: .public); skipping without speaking.")
+            return .skippedQueueTooLong
+        }
         var cooldown: Date?
         defer { release(fd, cooldownUntil: cooldown) }
         let result = try await body()
         cooldown = result.cooldownUntil
-        return result.value
+        return .ran(result.value)
     }
 
     private static func acquire(at lockURL: URL, maxWait: TimeInterval = maxQueueWaitSeconds) async -> Int32 {
@@ -250,7 +270,7 @@ public enum SpeechLock {
                     continuation.resume(returning: -1)
                     return
                 }
-                let deadline = started.addingTimeInterval(maxWait)
+                let deadline = started.addingTimeInterval(max(0, maxWait))
                 while flock(fd, LOCK_EX | LOCK_NB) != 0 {
                     let err = errno
                     if err != EWOULDBLOCK && err != EAGAIN && err != EINTR {
@@ -267,9 +287,17 @@ public enum SpeechLock {
                 }
                 let now = Date()
                 if let cooldownEnd = readCooldownDeadline(fd: fd, now: now) {
-                    let remaining = min(maxCooldownSeconds, min(deadline, cooldownEnd).timeIntervalSince(now))
-                    if remaining > 0 {
-                        Thread.sleep(forTimeInterval: remaining)
+                    if cooldownEnd > now {
+                        if cooldownEnd > deadline {
+                            _ = flock(fd, LOCK_UN)
+                            _ = close(fd)
+                            continuation.resume(returning: -1)
+                            return
+                        }
+                        let remaining = min(maxCooldownSeconds, cooldownEnd.timeIntervalSince(now))
+                        if remaining > 0 {
+                            Thread.sleep(forTimeInterval: remaining)
+                        }
                     }
                     writeCooldownDeadline(nil, fd: fd)
                 }
@@ -314,3 +342,5 @@ public enum SpeechLock {
         _ = close(fd)
     }
 }
+
+extension SpeechLock.Outcome: Equatable where T: Equatable {}
