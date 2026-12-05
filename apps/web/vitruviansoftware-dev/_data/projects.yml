@@ -281,7 +281,7 @@ projects:
     source: apps/suites/vitruvian-relay
     extension:
       kind: plugin
-      needs: the vrelay connector installed and signed in on an Apple silicon Mac (see the Vitruvian Desktop Relay entry on the downloads page)
+      needs: the vrelay connector installed and signed in on an Apple silicon Mac (see the install section of the connector README, https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove)
       installs:
         - tool: Claude Code
           label: "Claude Code, step 1: add the marketplace"

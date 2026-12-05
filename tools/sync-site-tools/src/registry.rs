@@ -777,10 +777,10 @@ fn additional() -> Vec<Ext> {
             hooks: vec![],
             rules: vec![],
             keywords: list_of_str(&["relay", "mcp", "remote", "mac", "claude"]),
-            needs: s("the vrelay connector installed and signed in on this Mac: Apple silicon, from the Vitruvian Desktop Relay entry on the downloads page (https://vitruviansoftware.dev/downloads/#vitruvian-desktop-relay)"),
+            needs: s("the vrelay connector installed and signed in on this Mac: Apple silicon, from the install section of the connector README (https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove); it moves to the downloads page when that has an entry for it"),
             note: s("Every step after the first uses the vrelay that step 1 installs. Installing or updating the connector also runs the agent plugin step by itself for every agent it finds."),
             installs: vec![
-                install("Vitruvian Desktop Relay connector", "all", "Step 1: install the connector (opens the downloads page)", "open https://vitruviansoftware.dev/downloads/#vitruvian-desktop-relay"),
+                install("Vitruvian Desktop Relay connector", "all", "Step 1: install the connector (opens its install instructions)", "open https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove"),
                 install("Vitruvian Desktop Relay connector", "all", "Step 2: sign in (opens your browser)", "~/.local/share/vrelay/vrelay login"),
                 install("Claude Code", "claude-code", "Claude Code, step 3a: add the marketplace", "claude plugin marketplace add VitruvianSoftware/vitruvian-core"),
                 install("Claude Code", "claude-code", "Claude Code, step 3b: install", "claude plugin install vitruvian-desktop-relay-mcp"),

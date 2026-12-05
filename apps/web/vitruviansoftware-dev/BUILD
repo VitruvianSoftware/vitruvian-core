@@ -69,7 +69,10 @@ filegroup(
 # checks each entry it updates has the labels it writes.
 exports_files(
     ["_data/downloads.yml"],
-    visibility = ["//tools/sync-downloads:__pkg__"],
+    visibility = [
+        "//tools/sync-downloads:__pkg__",
+        "//tools/sync-site-tools:__pkg__",
+    ],
 )
 
 # The donate pages, shared card includes, and the links/amounts they read. The

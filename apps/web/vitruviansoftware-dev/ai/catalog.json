@@ -797,14 +797,14 @@
       ],
       "hooks": [],
       "rules": [],
-      "needs": "the vrelay connector installed and signed in on this Mac: Apple silicon, from the Vitruvian Desktop Relay entry on the downloads page (https://vitruviansoftware.dev/downloads/#vitruvian-desktop-relay)",
+      "needs": "the vrelay connector installed and signed in on this Mac: Apple silicon, from the install section of the connector README (https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove); it moves to the downloads page when that has an entry for it",
       "note": "Every step after the first uses the vrelay that step 1 installs. Installing or updating the connector also runs the agent plugin step by itself for every agent it finds.",
       "installs": [
         {
           "tool": "Vitruvian Desktop Relay connector",
           "ecosystem": "all",
-          "label": "Step 1: install the connector (opens the downloads page)",
-          "command": "open https://vitruviansoftware.dev/downloads/#vitruvian-desktop-relay"
+          "label": "Step 1: install the connector (opens its install instructions)",
+          "command": "open https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove"
         },
         {
           "tool": "Vitruvian Desktop Relay connector",

@@ -159,6 +159,59 @@ mod in_sync_tests {
         );
     }
 
+    /// The `/downloads/#<id>` links in `text` whose id `_data/downloads.yml`
+    /// has no item for: the page has no such anchor.
+    fn dangling_download_links(text: &str, downloads: &str) -> Vec<String> {
+        text.match_indices("/downloads/#")
+            .map(|(at, _)| {
+                text[at + "/downloads/#".len()..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                    .collect::<String>()
+            })
+            .filter(|id| !downloads.contains(&format!("- id: {id}\n")))
+            .collect()
+    }
+
+    /// A link to `/downloads/#<id>` is only good once `_data/downloads.yml` has
+    /// an item with that id. (The Desktop Relay's entry arrives with its first
+    /// release, by `sync-downloads`; its links switch from the README to the
+    /// downloads page in the same change.)
+    #[test]
+    fn no_site_link_points_at_a_downloads_anchor_that_is_not_there() {
+        // The check itself: a link to an id that is not there is found.
+        let downloads = "      - id: vitruvian-code\n      - id: other\n";
+        assert_eq!(
+            dangling_download_links(
+                "open https://x/downloads/#vitruvian-code and https://x/downloads/#not-yet-there",
+                downloads
+            ),
+            ["not-yet-there"]
+        );
+        assert!(dangling_download_links("no links here", downloads).is_empty());
+        // And the site's own files have none.
+        if !under_bazel() {
+            return;
+        }
+        let read = |p: &str| -> String {
+            pyfs::read_text(&PyStr::from(p))
+                .unwrap_or_else(|_| panic!("cannot read {p}"))
+                .to_string_lossy()
+        };
+        let downloads = read("apps/web/vitruviansoftware-dev/_data/downloads.yml");
+        for file in [
+            "apps/web/vitruviansoftware-dev/_data/extensions.yml",
+            "apps/web/vitruviansoftware-dev/_data/projects.yml",
+            "apps/web/vitruviansoftware-dev/ai/catalog.json",
+        ] {
+            assert_eq!(
+                dangling_download_links(&read(file), &downloads),
+                Vec::<String>::new(),
+                "{file}"
+            );
+        }
+    }
+
     /// Vitruvian Desktop Relay's listing, in every place a person or an agent
     /// can see it, against the plugin's own manifests: one id, one title, one
     /// description, and the old name nowhere user-facing. The literals here
@@ -289,9 +342,10 @@ mod in_sync_tests {
             );
         }
         let installs = ext[0].subscript("installs").unwrap().iterate().unwrap();
-        // It leads with installing the connector, which links to its download entry.
+        // It leads with installing the connector, which links to its install
+        // instructions (the README) until the downloads page has an entry.
         assert!(text(&installs[0], &["label"]).contains("install the connector"));
-        assert!(text(&installs[0], &["command"]).contains("/downloads/#vitruvian-desktop-relay"));
+        assert!(text(&installs[0], &["command"]).contains("connector/README.md#install-and-remove"));
         let yml = read("apps/web/vitruviansoftware-dev/_data/extensions.yml");
         for line in [
             format!("  - id: \"{ID}\""),

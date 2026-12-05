@@ -53,6 +53,7 @@ SYNC_DATA = SITE_FILES + [
     # The Vitruvian Desktop Relay listing is held to its manifests (lib.rs).
     "//apps/suites/vitruvian-relay/connector:plugin_files",
     "//apps/suites/vitruvian-relay/connector:server.json",
+    "//apps/web/vitruviansoftware-dev:_data/downloads.yml",
     "//apps/web/vitruviansoftware-dev:_data/projects.yml",
     "//apps/web/vitruviansoftware-dev:tools_pages",
     "//packages/vitruvian-sdk:release-please-config.json",
