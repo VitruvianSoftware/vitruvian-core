@@ -2,16 +2,16 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.61",
-  "versionCode": 161,
+  "version": "0.1.62",
+  "versionCode": 162,
   "minSdk": 26,
   "published": "2026-12-05",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.61/VitruvianRemote-0.1.61.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.62/VitruvianRemote-0.1.62.apk",
     "size": 16244509,
-    "sha256": "be4c068ec055928af55f3311500289738b4b3449a7f08e66b3f5348fd21b7fbc"
+    "sha256": "45fccea96b968d70d501134521b9608ec9f0e653fdebe13f325fc9d546ce2120"
   },
   "notes": [
-    "clear a Claude question from the phone once it is answered on the Mac"
+    "keep the last 20 spoken AI-voice clips and let you flag one that sounded wrong"
   ]
 }
