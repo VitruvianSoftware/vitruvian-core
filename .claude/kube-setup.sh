@@ -162,13 +162,20 @@ KUBECONFIG
 chmod 600 "${HOME}/.kube/config"
 
 # Persist env for the session so kubectl + ad-hoc curl just work.
+#
+# Each line is added only if the file does not already hold it. This hook runs
+# on every SessionStart, resume and compact included, and the harness keeps the
+# file across them; appending unconditionally grew it a copy per run until
+# Claude Code, which inlines it into every Bash call, hit the exec argument
+# limit and every command failed with E2BIG (2026-12-04).
+persist_env() {
+	grep -qxF -- "$1" "$CLAUDE_ENV_FILE" 2>/dev/null || printf '%s\n' "$1" >>"$CLAUDE_ENV_FILE"
+}
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
-	{
-		echo "export KUBECONFIG=${HOME}/.kube/config"
-		# //tools/gitops falls back to the only context, but say it outright.
-		echo "export KUBE_CONTEXT=lab"
-		echo 'export NO_PROXY="100.64.0.0/10,k8s-api.lab.ipv1337.dev,.lab.ipv1337.dev,localhost,127.0.0.1"'
-	} >>"$CLAUDE_ENV_FILE"
+	persist_env "export KUBECONFIG=${HOME}/.kube/config"
+	# //tools/gitops falls back to the only context, but say it outright.
+	persist_env "export KUBE_CONTEXT=lab"
+	persist_env 'export NO_PROXY="100.64.0.0/10,k8s-api.lab.ipv1337.dev,.lab.ipv1337.dev,localhost,127.0.0.1"'
 fi
 
 # Say whether the apiserver actually answers. This line is what the agent sees:

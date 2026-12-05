@@ -361,6 +361,25 @@ fn the_env_file_names_the_lab_context() {
     assert!(cfg.contains("current-context: lab\n"), "kubeconfig: {cfg}");
 }
 
+/// 2026-12-04: every SessionStart (resume, compact) appended the exports again,
+/// and Claude Code inlines the file into every Bash call, so after ~50 resumes
+/// each one failed with E2BIG. A second run must leave the file as it was.
+#[test]
+fn a_second_run_does_not_grow_the_env_file() {
+    let f = Fixture::new();
+    let env_file = f.work.join("claude-env");
+    let extra = [("CLAUDE_ENV_FILE", env_file.to_str().unwrap())];
+    verdict(&f.run("Running", "ok", &extra), "first run", true, "");
+    let first = ci_testkit::read(&env_file);
+    assert!(first.contains("export KUBECONFIG="), "env file: {first}");
+    verdict(&f.run("Running", "ok", &extra), "second run", true, "");
+    assert_eq!(
+        first,
+        ci_testkit::read(&env_file),
+        "a second run changed the env file"
+    );
+}
+
 #[test]
 fn no_tailscale_binary_not_reachable() {
     let f = Fixture::new();
