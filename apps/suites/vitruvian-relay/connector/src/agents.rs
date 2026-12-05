@@ -1335,10 +1335,10 @@ impl Installer<'_> {
     /// `mcp` or `mcp.servers`), and the file it is in. Comments and trailing
     /// commas in the file are read past. An entry that is there but whose value
     /// still cannot be read as JSON, or a config that cannot be parsed at all
-    /// and mentions the name, is returned as `null`: present and not vrelay's,
-    /// never taken for absent.
+    /// (whether or not it mentions the name: a key can be spelled with escapes),
+    /// is returned as `null`: present and not vrelay's, never taken for absent.
+    /// (A blank file holds nothing.)
     fn opencode_server(&self, name: &str) -> Result<Option<(PathBuf, Value)>> {
-        let quoted = format!("\"{name}\"");
         for (file, _, text) in self.opencode_configs()? {
             for at in [&["mcp", "servers", name][..], &["mcp", name][..]] {
                 match jsonc::member_value(&text, at) {
@@ -1348,8 +1348,8 @@ impl Installer<'_> {
                             return Ok(Some((file, Value::Null)));
                         }
                     }
-                    Err(_) if text.contains(&quoted) => return Ok(Some((file, Value::Null))),
-                    Err(_) => {}
+                    Err(_) if text.trim().is_empty() => {}
+                    Err(_) => return Ok(Some((file, Value::Null))),
                 }
             }
         }

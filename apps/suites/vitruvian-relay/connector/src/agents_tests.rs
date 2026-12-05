@@ -3233,6 +3233,10 @@ fn an_opencode_entry_that_cannot_be_read_at_all_is_never_taken_for_absent() {
     for text in [
         "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": {\"command\": [ @@@ ]}}}",
         "{\"mcp\": {\"vitruvian-desktop-relay-mcp\": ",
+        // The key spelled with an escape: the name is nowhere in the text.
+        "{\"mcp\": {\"vitruvian\\u002ddesktop-relay-mcp\": ",
+        // A config that does not parse and never mentions it at all.
+        "{\"theme\": \"dark\", \"mcp\": ",
     ] {
         let r = rig("opencode-unreadable-entry", &["opencode"]);
         let config = foreign_opencode_config(&r, text);
@@ -3242,6 +3246,22 @@ fn an_opencode_entry_that_cannot_be_read_at_all_is_never_taken_for_absent() {
         let rep = r.uninstall(Agent::OpenCode);
         assert_ne!(rep.outcome, Outcome::Removed, "{text}: {rep:?}");
         assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_blank_opencode_config_holds_no_entry() {
+    for text in ["", "  \n\n"] {
+        let r = rig("opencode-blank-config", &["opencode"]);
+        foreign_opencode_config(&r, text);
+        let rep = r.install(Agent::OpenCode);
+        // Not refused as someone else's entry: OpenCode is asked to add it.
+        // (The stand-in `opencode` cannot edit an empty file, so the report may
+        // be a failure of its own; what matters is the call.)
+        assert!(
+            !r.calls_to("opencode").is_empty(),
+            "{text:?}: refused without asking opencode: {rep:?}"
+        );
     }
 }
 

@@ -713,6 +713,95 @@ fn store_folders_with_long_names_are_shortened_so_the_package_fits_ustar() {
 }
 
 #[test]
+fn a_package_that_links_to_itself_is_shortened_without_losing_the_link() {
+    // The link lives inside the folder that is renamed and names it: its path
+    // moves with the folder, and it has to be rewritten at the new place.
+    let t = test_dir("pkg-store-self-link");
+    let i = inputs(&t, false);
+    let a = "micromark-util-decode-numeric-character-reference@2.0.1";
+    let pkg = "micromark-util-decode-numeric-character-reference";
+    let store = i.node_modules.join(".aspect_rules_js");
+    std::fs::create_dir_all(store.join(a).join("node_modules").join(pkg)).unwrap();
+    std::fs::write(
+        store
+            .join(a)
+            .join("node_modules")
+            .join(pkg)
+            .join("index.js"),
+        "self\n",
+    )
+    .unwrap();
+    symlink(
+        format!("../../{a}/node_modules/{pkg}"),
+        store.join(a).join("node_modules").join("again"),
+    )
+    .unwrap();
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    let nm = folder.join("node_modules").join(".aspect_rules_js");
+    let alias = format!(
+        "s-{}",
+        &vitruvian_relay_connector::update::sha256_hex(a.as_bytes())[..12]
+    );
+    assert!(nm.join(&alias).is_dir());
+    assert!(!nm.join(a).exists());
+    let via = nm.join(&alias).join("node_modules/again/index.js");
+    assert_eq!(std::fs::read_to_string(via).unwrap(), "self\n");
+}
+
+#[test]
+fn which_store_folder_is_shortened_does_not_depend_on_the_order_links_are_listed() {
+    let a = "a".repeat(60) + "@1.0.0";
+    let b = "b".repeat(70) + "@1.0.0";
+    let stores: std::collections::HashSet<String> = [a.clone(), b.clone()].into_iter().collect();
+    let long = |s: &str| PathBuf::from(format!("../../{s}/node_modules/{}", "x".repeat(40)));
+    // The first link by path names A, the second names B.
+    let l1 = (PathBuf::from("nm/a-link"), long(&a));
+    let l2 = (PathBuf::from("nm/b-link"), long(&b));
+    let forward = next_store_rename(&[l1.clone(), l2.clone()], &stores).unwrap();
+    let reversed = next_store_rename(&[l2.clone(), l1.clone()], &stores).unwrap();
+    assert_eq!(forward, Some(a.clone()));
+    assert_eq!(forward, reversed);
+    // One link naming two folders: the longer one; equal ones, the smaller name.
+    let both = (
+        PathBuf::from("nm/both"),
+        PathBuf::from(format!("../../{a}/node_modules/../../{b}/node_modules/x")),
+    );
+    assert_eq!(
+        next_store_rename(&[both], &stores).unwrap(),
+        Some(b.clone())
+    );
+    let c = "c".repeat(60) + "@1.0.0";
+    let stores: std::collections::HashSet<String> = [a.clone(), c.clone()].into_iter().collect();
+    let tie = (
+        PathBuf::from("nm/tie"),
+        PathBuf::from(format!("../../{c}/node_modules/../../{a}/node_modules/x")),
+    );
+    assert_eq!(next_store_rename(&[tie], &stores).unwrap(), Some(a));
+    // Nothing too long: nothing to do.
+    let short = (PathBuf::from("nm/s"), PathBuf::from("../x"));
+    assert_eq!(next_store_rename(&[short], &stores).unwrap(), None);
+}
+
+#[test]
+fn an_alias_that_is_already_a_store_folder_is_refused_not_overwritten() {
+    let t = test_dir("pkg-store-alias-taken");
+    let i = inputs(&t, false);
+    add_long_store_links(&i.node_modules);
+    // The folder the long one would be renamed to is there already.
+    let a = "micromark-util-decode-numeric-character-reference@2.0.1";
+    let alias = format!(
+        "s-{}",
+        &vitruvian_relay_connector::update::sha256_hex(a.as_bytes())[..12]
+    );
+    std::fs::create_dir_all(i.node_modules.join(".aspect_rules_js").join(&alias)).unwrap();
+    let err = assemble(&i, &v(), &t.join("stage")).unwrap_err();
+    assert!(
+        err.contains(&alias) && err.contains("already taken"),
+        "{err}"
+    );
+}
+
+#[test]
 fn a_link_that_no_store_rename_can_shorten_fails_the_build() {
     let t = test_dir("pkg-ustar-long-link");
     let i = inputs(&t, false);

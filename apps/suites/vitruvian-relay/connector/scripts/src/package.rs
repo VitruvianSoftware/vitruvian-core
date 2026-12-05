@@ -149,6 +149,38 @@ pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<Pa
 /// The longest symlink target a ustar header holds.
 pub const USTAR_LINK_MAX: usize = 100;
 
+/// The store folder to shorten next, or `None` when every link fits. Only the
+/// links and the folder names decide, never the order they are listed in (that
+/// is the file system's, and the renamed set is part of the package's hash):
+/// the first over-long link by path, and the longest store folder it names
+/// (the smallest name among equals).
+pub(crate) fn next_store_rename(
+    links: &[(PathBuf, PathBuf)],
+    stores: &std::collections::HashSet<String>,
+) -> Result<Option<String>> {
+    let mut sorted: Vec<&(PathBuf, PathBuf)> = links.iter().collect();
+    sorted.sort();
+    let Some((link, target)) = sorted
+        .into_iter()
+        .find(|(_, t)| t.as_os_str().len() > USTAR_LINK_MAX)
+    else {
+        return Ok(None);
+    };
+    let t = target.to_string_lossy();
+    t.split('/')
+        .filter(|c| stores.contains(*c))
+        .max_by(|a, b| a.len().cmp(&b.len()).then_with(|| b.cmp(a)))
+        .map(|c| Some(c.to_string()))
+        .ok_or_else(|| {
+            format!(
+                "{} is a link whose target ({} bytes) is over what a ustar header holds \
+                 ({USTAR_LINK_MAX}) and names no store folder that could be shortened: {t}",
+                link.display(),
+                t.len()
+            )
+        })
+}
+
 /// pnpm's virtual store (`.aspect_rules_js/<name>@<version>/node_modules/...`)
 /// links packages to each other with relative targets that include a store
 /// folder's whole name, so a few exceed what a ustar header holds
@@ -184,12 +216,6 @@ pub fn shorten_store_links(nm: &Path) -> Result<usize> {
     for _ in 0..=1024 {
         let mut all = Vec::new();
         links(nm, &mut all)?;
-        let Some((link, target)) = all
-            .iter()
-            .find(|(_, t)| t.as_os_str().len() > USTAR_LINK_MAX)
-        else {
-            return Ok(renamed);
-        };
         let stores: std::collections::HashSet<String> = std::fs::read_dir(&store)
             .map(|rd| {
                 rd.flatten()
@@ -197,39 +223,33 @@ pub fn shorten_store_links(nm: &Path) -> Result<usize> {
                     .collect()
             })
             .unwrap_or_default();
-        let t = target.to_string_lossy().into_owned();
-        let Some(old) = t
-            .split('/')
-            .filter(|c| stores.contains(*c))
-            .max_by_key(|c| c.len())
-            .map(str::to_string)
-        else {
-            return Err(format!(
-                "{} is a link whose target ({} bytes) is over what a ustar header holds \
-                 ({USTAR_LINK_MAX}) and names no store folder that could be shortened: {t}",
-                link.display(),
-                t.len()
-            ));
+        let Some(old) = next_store_rename(&all, &stores)? else {
+            return Ok(renamed);
         };
         let alias = format!("s-{}", &sha256_hex(old.as_bytes())[..12]);
         let to = store.join(&alias);
         if std::fs::symlink_metadata(&to).is_ok() {
             return Err(format!("the store folder name {alias} is already taken"));
         }
-        std::fs::rename(store.join(&old), &to)
-            .map_err(|e| format!("rename {} to {alias}: {e}", old))?;
-        // Every link that names the folder, wherever it is.
+        let from = store.join(&old);
+        std::fs::rename(&from, &to).map_err(|e| format!("rename {} to {alias}: {e}", old))?;
+        // Every link that names the folder, wherever it is. A link inside the
+        // folder just renamed is at its new place now.
         for (path, target) in &all {
             let text = target.to_string_lossy();
             if !text.split('/').any(|c| c == old) {
                 continue;
             }
+            let path = match path.strip_prefix(&from) {
+                Ok(inside) => to.join(inside),
+                Err(_) => path.clone(),
+            };
             let new: Vec<&str> = text
                 .split('/')
                 .map(|c| if c == old { alias.as_str() } else { c })
                 .collect();
-            std::fs::remove_file(path).map_err(|e| format!("replace {}: {e}", path.display()))?;
-            std::os::unix::fs::symlink(new.join("/"), path)
+            std::fs::remove_file(&path).map_err(|e| format!("replace {}: {e}", path.display()))?;
+            std::os::unix::fs::symlink(new.join("/"), &path)
                 .map_err(|e| format!("link {}: {e}", path.display()))?;
         }
         renamed += 1;
