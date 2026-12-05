@@ -1,0 +1,105 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import Testing
+@testable import VitruvianSpeakerCore
+
+// Agents' replies are full of package names, versions, paths and model tags.
+// Read as written, the AI voice mangles them ("vitruvian-slack-mcp@1.27.0"
+// came out as "Vitruvian Slack MixP at one twenty seven. zero"), so the
+// cleaned text says them the way a person would.
+
+@Suite struct SpeakableNamesTests {
+    private func said(_ text: String) -> String { SpeakableNames.rewrite(text) }
+
+    @Test func aPinnedVersionIsSaidAsAVersion() {
+        #expect(said("vitruvian-slack-mcp@1.27.0 is live") == "vitruvian slack MCP version 1.27.0 is live")
+        #expect(said("pinned to ruff@v0.16.2.") == "pinned to ruff version 0.16.2.")
+        #expect(said("Speaker v1.48.5 shipped") == "Speaker version 1.48.5 shipped")
+    }
+
+    @Test func aScopedPackageIsSaidByItsName() {
+        #expect(said("npm (@vitruviansoftware/opencode-vitruvian-orchestrator)")
+                == "npm (opencode vitruvian orchestrator)")
+        #expect(said("uses @types/node") == "uses node")
+    }
+
+    @Test func aPathIsSaidByItsLastPart() {
+        #expect(said("your marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).")
+                == "your marketplace (marketplace.json).")
+        #expect(said("alongside VitruvianSoftware/vitruvian-code") == "alongside vitruvian code")
+        #expect(said("edit apps/desktop/vitruvian-speaker/README.md now") == "edit README.md now")
+        #expect(said("change .claude/kube-setup.sh") == "change kube setup.sh")
+        #expect(said("ran /usr/bin/true") == "ran true")
+    }
+
+    @Test func aModelTagIsSaidInWords() {
+        #expect(said("models: gemma4:e4b-it-q4_K_M and gemma4:26b")
+                == "models: gemma4 e4b it q4 K M and gemma4 26b")
+        #expect(said("the web_search tool") == "the web search tool")
+    }
+
+    @Test func anAmpersandIsSaidAsAnd() {
+        #expect(said("Already live & set up") == "Already live and set up")
+    }
+
+    @Test func aSpacedSlashIsAPauseNotDivide() {
+        #expect(said("GHCR / GitHub Releases") == "GHCR, GitHub Releases")
+    }
+
+    @Test func lowercaseAcronymsAreSpelled() {
+        #expect(said("the mcp server and cli") == "the MCP server and CLI")
+        #expect(said("mcpserver stays") == "mcpserver stays")
+    }
+
+    @Test func ordinaryWritingIsLeftAlone() {
+        for text in [
+            "Approve PR #5896 on GitHub.",
+            "and/or TCP/IP read/write",
+            "on 12/04/2026 at 10:45 PM",
+            "pages 10-20 of 2026-12-04",
+            "mail james@example.com today",
+            "Live now: Official MCP Registry",
+            "Speaker 1.48.5 is out.",
+            "It costs $5 + tax.",
+        ] {
+            #expect(said(text) == text, "changed: \(text)")
+        }
+    }
+
+    @Test func cleanForSpeechSaysTonightsMangledReplyInWords() {
+        let reply = """
+        Already live & set up: Official MCP Registry (vitruvian-slack-mcp@1.27.0 and \
+        vitruvian-roborock-mcp@0.2.0), npm (@vitruviansoftware/opencode-vitruvian-orchestrator), \
+        and your self-hosted marketplace (vitruviansoftware.dev/.claude-plugin/marketplace.json).
+        """
+        #expect(GoogleHomeClient.cleanForSpeech(reply, length: .full) == """
+        Already live and set up: Official MCP Registry (vitruvian slack MCP version 1.27.0 and \
+        vitruvian roborock MCP version 0.2.0), npm (opencode vitruvian orchestrator), \
+        and your self hosted marketplace (marketplace.json).
+        """)
+    }
+
+    @Test func inlineCodeIsSaidInWordsToo() {
+        #expect(GoogleHomeClient.cleanForSpeech("Run `bazel run //tools/git:push` first.", length: .full)
+                == "Run bazel run git push first.")
+    }
+}

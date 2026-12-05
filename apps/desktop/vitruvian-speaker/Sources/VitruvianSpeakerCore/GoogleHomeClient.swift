@@ -99,6 +99,8 @@ public actor GoogleHomeClient {
         s = s.replacingOccurrences(of: "(?m)^\\s*\\d+\\.\\s+", with: "", options: .regularExpression)
         // Clean up Problem/Fix/Next tags
         s = s.replacingOccurrences(of: "\\b(Problem|Fix|Next):\\s*", with: "$1: ", options: .regularExpression)
+        // Package names, versions, paths and model tags, said in words.
+        s = SpeakableNames.rewrite(s)
         // Collapse whitespace
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
 

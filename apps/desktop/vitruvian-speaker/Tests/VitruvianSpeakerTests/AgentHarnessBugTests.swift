@@ -173,7 +173,7 @@ private func runAntigravity(
         // input after a restart. It is not a background task waking the model.
         let lines = [Agy.user("Is our TTS using Python?"), Agy.restartNotice(), Agy.hookNote(), Agy.reply("Yes, through mlx-audio.")]
         let run = try await runAntigravity(lines, idle: false)
-        #expect(run.spoken == ["Yes, through mlx-audio."])
+        #expect(run.spoken == ["Yes, through mlx audio."])
     }
 
     @Test func aCommandTurnThatEndsByAHookIsLeftSilent() async throws {
