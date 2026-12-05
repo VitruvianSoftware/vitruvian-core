@@ -139,6 +139,16 @@ byte identical to upstream except `.gitignore` (listed below). Left out:
 GPL-3.0 §5(a) requires a notice that the work was modified, with a date. This log
 is that notice. Add an entry for every change to upstream files.
 
+- **2026-12-05**: Removed `.contentTransition(.numericText(...))` across all live-updating numeric readouts because macOS SwiftUI rasterizes every intermediate glyph scale into CoreGraphics' process-global `CGFontCacheGetLocalCache`, permanently leaking ~1.3 MB of font-cache strikes per numeric transition. Upstream files changed:
+  - `Sources/VitruvianAtrium/UI/Notch/NotchComponents.swift`: changed `NotchRollingDigits.body(content:)` to return `content` without `.contentTransition(.numericText(countsDown:))` or `.animation(...)`.
+  - `Sources/VitruvianAtrium/UI/Notch/NotchCapsuleViews.swift`: removed `.contentTransition(.numericText())` and its `.animation(...)` on `NotchCapsuleNoticeView`'s level readout.
+  - `Sources/VitruvianAtrium/UI/Notch/NotchNoticeView.swift`: removed `.contentTransition(.numericText())` and its `.animation(...)` on `NotchNoticeView`'s readout text.
+  - `Sources/VitruvianAtrium/UI/Notch/NotchMixerView.swift`: removed `.contentTransition(.numericText())` and its `.animation(...)` on `NotchEditablePercent`.
+  - `Sources/VitruvianAtrium/UI/Notch/NotchSystemView.swift`: removed `.contentTransition(.numericText())` and its `.animation(...)` on system metric cards while keeping `.monospacedDigit()`.
+  - `Sources/VitruvianAtrium/UI/Notch/NotchAgentsView.swift`: removed `.contentTransition(.numericText())` from the limit share and scoped cost readouts.
+  - `Sources/VitruvianAtrium/UI/MenuPanel/DiskSection.swift`: removed `.contentTransition(.numericText())` from the disk rate readout.
+  - `Sources/VitruvianAtrium/UI/MenuPanel/NetworkSection.swift`: removed `.contentTransition(.numericText())` from the network rate and speed-test readouts.
+  - `Sources/VitruvianAtrium/UI/MenuPanel/PowerSection.swift`: removed `.contentTransition(.numericText())` from power rows.
 - **2026-12-04**: Surfaced post-quit update installer failures in `Settings > About` so `fail-verify` or swap errors are visible alongside the retry offer instead of silently looping. Upstream files changed:
   - `Sources/VitruvianAtrium/Services/Update/UpdateService.swift`: published `lastInstallFailure`, extracted `recordInstallMarker(_:notify:)`, and cleared the in-memory failure when starting a new download.
   - `Sources/VitruvianAtrium/UI/Settings/SettingsView.swift`: displayed `updates.lastInstallFailure` with the localized `updateInstallFailedBody` message in `UpdatesView`.

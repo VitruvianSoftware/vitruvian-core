@@ -826,6 +826,10 @@ pub const RULES: &[(&str, RuleFn)] = &[
         a_tools_detail_places_its_focus,
     ),
     ("modification_log_is_whole", modification_log_is_whole),
+    (
+        "numeric_text_transitions_absent",
+        numeric_text_transitions_absent,
+    ),
 ];
 
 fn basename(path: &str) -> &str {
@@ -2854,6 +2858,72 @@ fn modification_log_is_whole(repo: &Repository) -> Vec<String> {
     problems
 }
 
+fn has_numeric_text_transition(lines: &[String]) -> bool {
+    let mut in_block_comment = false;
+    for line in lines {
+        let (_, blanked) = code_and_blanked(line);
+        let mut s = blanked.as_str();
+        // Strip /* ... */ block comments conservatively.
+        let mut active = String::new();
+        while !s.is_empty() {
+            if in_block_comment {
+                if let Some(end) = s.find("*/") {
+                    s = &s[end + 2..];
+                    in_block_comment = false;
+                } else {
+                    s = "";
+                }
+            } else if let Some(start) = s.find("/*") {
+                active.push_str(&s[..start]);
+                s = &s[start + 2..];
+                in_block_comment = true;
+            } else {
+                active.push_str(s);
+                s = "";
+            }
+        }
+        if active.contains(".numericText(") {
+            return true;
+        }
+    }
+    false
+}
+
+fn numeric_text_transitions_absent(repo: &Repository) -> Vec<String> {
+    let mut problems = Vec::new();
+    let hit = [
+        "Text(\"1\")".to_string(),
+        "    .contentTransition(.numericText())".to_string(),
+    ];
+    let ignored = [
+        "// .contentTransition(.numericText())".to_string(),
+        "/* .contentTransition(.numericText()) */".to_string(),
+        "let label = \".numericText(\"".to_string(),
+    ];
+    if !has_numeric_text_transition(&hit) || has_numeric_text_transition(&ignored) {
+        problems.push(
+            "the self-check no longer tells real .numericText( code from comments or strings"
+                .into(),
+        );
+    }
+    let mut offenders = Vec::new();
+    for path in &repo.swift_paths {
+        if !path.starts_with(APP_PREFIX) {
+            continue;
+        }
+        if has_numeric_text_transition(&repo.lines_at(path)) {
+            offenders.push(path.clone());
+        }
+    }
+    if !offenders.is_empty() {
+        problems.push(format!(
+            ".contentTransition(.numericText(...)) leaks CoreGraphics CGFontCache entries on macOS; remove it from: {:?}",
+            offenders
+        ));
+    }
+    problems
+}
+
 pub fn problems(repo: &Repository) -> Vec<String> {
     let mut found = Vec::new();
     for (name, rule_fn) in RULES {
@@ -2923,8 +2993,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_57_rules_registered() {
-        assert_eq!(RULES.len(), 57);
+    fn test_58_rules_registered() {
+        assert_eq!(RULES.len(), 58);
     }
 
     #[test]
@@ -3049,7 +3119,7 @@ let other = SystemRunnerish::default();
     }
 
     #[test]
-    fn test_live_vitruvian_atrium_repository_passes_all_57_rules() {
+    fn test_live_vitruvian_atrium_repository_passes_all_58_rules() {
         let candidate = Path::new("apps/desktop/vitruvian-atrium");
         let app_dir = if candidate.join("Sources").is_dir() {
             candidate.to_path_buf()

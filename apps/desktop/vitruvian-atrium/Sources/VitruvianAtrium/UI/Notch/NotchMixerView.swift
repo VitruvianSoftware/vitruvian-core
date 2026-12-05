@@ -170,7 +170,6 @@ private struct NotchEditablePercent: View {
     var width: CGFloat = 40
     var height: CGFloat = 18
     let commit: (Double) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         EditableVolumePercent(currentPercent: percent, maximumPercent: maximum, width: width, height: height,
@@ -182,8 +181,6 @@ private struct NotchEditablePercent: View {
                 Text("\(percent)%")
                     .font(.system(size: height > 18 ? 12 : 10, weight: .medium)).monospacedDigit()
                     .foregroundStyle(tint)
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: percent)
             }
             .frame(maxWidth: .infinity, minHeight: height)
         } onCommit: { commit($0) }

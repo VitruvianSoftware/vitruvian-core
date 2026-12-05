@@ -12,7 +12,6 @@ package struct NotchSystemView: View {
     @ObservedObject private var monitor = SystemMonitor.shared
     @ObservedObject private var l10n = L10n.shared
     @AppStorage(Preferences.networkSpeedUnit) private var networkSpeedUnit: NetworkSpeedUnit
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Card: Identifiable {
         let kind: MetricDetailKind
@@ -137,8 +136,7 @@ package struct NotchSystemView: View {
                     .foregroundStyle(.secondary).lineLimit(1)
                 Text(card.value ?? "…")
                     .font(.system(size: card.detail == nil ? 22 : 15, weight: .medium, design: .rounded))
-                    .monospacedDigit().contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.75)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: card.value)
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 if let detail = card.detail {
                     Text(detail).font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 } else if let level = card.level {
