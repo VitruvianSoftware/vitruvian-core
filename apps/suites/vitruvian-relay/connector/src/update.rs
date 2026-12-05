@@ -429,9 +429,16 @@ fn is_scratch_name(name: &str) -> bool {
 /// [`Scratch::new`] names them, in `root`, and last changed more than
 /// [`STALE_SCRATCH_SECS`] before `now`. Returns how many it removed.
 pub fn sweep_stale_scratch(root: &Path, now: u64) -> usize {
-    use std::os::unix::fs::MetadataExt;
     // SAFETY: geteuid has no preconditions.
     let me = unsafe { libc::geteuid() };
+    sweep_stale_scratch_owned_by(root, now, me)
+}
+
+/// [`sweep_stale_scratch`] for folders owned by `owner` (tests name another
+/// user, who cannot be made to own a folder here).
+pub fn sweep_stale_scratch_owned_by(root: &Path, now: u64, owner: u32) -> usize {
+    use std::os::unix::fs::MetadataExt;
+    let me = owner;
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
     };

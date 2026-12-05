@@ -1743,3 +1743,27 @@ fn an_update_sweeps_the_scratch_folders_an_earlier_one_left_behind() {
     let _ = run(&o, &Fake::new(), Mode::Check);
     assert!(stale4.exists(), "a look swept");
 }
+
+#[test]
+fn a_stale_scratch_folder_owned_by_someone_else_is_left_alone() {
+    let (o, _t) = opts("sweep-owner");
+    let d = o.tmp_root.join("vrelay-update-4242-100");
+    std::fs::create_dir_all(d.join("unpacked")).unwrap();
+    std::fs::write(d.join("unpacked/file"), "x").unwrap();
+    make_old(&d, 30 * STALE_SCRATCH_SECS);
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    // As far as the sweep can tell, the folder is another user's.
+    let now = now_secs();
+    assert_eq!(
+        sweep_stale_scratch_owned_by(&o.tmp_root, now, me.wrapping_add(1)),
+        0
+    );
+    assert!(
+        d.join("unpacked/file").exists(),
+        "a folder of another user was removed"
+    );
+    // As its owner it goes (and the real entry point is the owner's own).
+    assert_eq!(sweep_stale_scratch_owned_by(&o.tmp_root, now, me), 1);
+    assert!(!d.exists());
+}
