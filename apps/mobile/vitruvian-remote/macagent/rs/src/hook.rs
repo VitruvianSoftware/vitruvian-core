@@ -120,6 +120,13 @@ pub fn permission_hook_output(
     Some(out.into_bytes())
 }
 
+/// The agent the hook talks to: its default listen address. (The Rust port
+/// hard-coded port 9949 here while the agent listens on 7411, so every hook
+/// call failed to connect and the phone never saw a prompt.)
+pub fn hook_agent_url() -> String {
+    format!("http://{}", crate::server::default_listen())
+}
+
 pub fn run_permission_hook(args: &[String], stdin: impl Read, mut stdout: impl Write) {
     let mut config_dir = PathBuf::new();
     let mut i = 0;
@@ -139,7 +146,7 @@ pub fn run_permission_hook(args: &[String], stdin: impl Read, mut stdout: impl W
         Ok(s) => s.trim().to_string(),
         Err(_) => return,
     };
-    if let Some(out) = permission_hook_output(stdin, "http://127.0.0.1:9949", &tok) {
+    if let Some(out) = permission_hook_output(stdin, &hook_agent_url(), &tok) {
         let _ = stdout.write_all(&out);
     }
 }
@@ -643,6 +650,15 @@ mod tests {
         let s = String::from_utf8(out).unwrap();
         assert!(JsonValue::parse_bytes(s.as_bytes()).is_ok());
         assert!(s.contains(r#""behavior":"allow""#));
+    }
+
+    #[test]
+    fn test_hook_posts_to_the_port_the_agent_listens_on() {
+        assert_eq!(hook_agent_url(), "http://127.0.0.1:7411");
+        assert_eq!(
+            hook_agent_url(),
+            format!("http://{}", crate::server::default_listen())
+        );
     }
 
     #[test]
