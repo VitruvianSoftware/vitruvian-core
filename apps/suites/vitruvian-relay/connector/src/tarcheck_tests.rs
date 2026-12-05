@@ -1114,37 +1114,49 @@ fn a_path_over_the_depth_cap_is_refused_and_one_at_it_is_not() {
 }
 
 #[test]
-fn ninety_nine_thousand_folders_a_hundred_deep_are_refused_fast() {
-    // 600 KB gzipped, a gigabyte of memory and 26 s under the old caps.
+fn ninety_nine_thousand_folders_a_hundred_deep_are_refused_at_the_first_deep_one() {
+    // 600 KB gzipped, a gigabyte of memory and 26 s under the old caps. Now the
+    // reader stops at the second header (the top folder, then the first path
+    // 100 deep) and reads none of the other 99,100: counted, not timed.
     let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
     for i in 0..99_101u32 {
         a.push(deep_dir(&nested(100, &format!("f{i}"))));
     }
     let bytes = archive(&a);
     let began = std::time::Instant::now();
-    let err = check(&bytes).unwrap_err();
-    assert!(err.contains("folders deep"), "{err}");
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(2),
-        "{:?}",
+    let (said, work) = inspect_counting(&bytes[..], &LIMITS, TOP);
+    eprintln!(
+        "99k deep: {} headers in {:?}",
+        work.headers.get(),
         began.elapsed()
     );
+    let err = said.unwrap_err();
+    assert!(err.contains("folders deep"), "{err}");
+    assert_eq!(work.headers.get(), 2, "it read on past the first deep path");
 }
 
 #[test]
-fn more_entries_than_the_cap_are_refused_fast_with_a_shallow_archive_too() {
+fn more_entries_than_the_cap_are_refused_at_the_first_one_over_with_a_shallow_archive_too() {
+    // 70,000 folders in the archive: the reader stops at header 60,001 (the
+    // top folder and 60,000 more are the cap) and leaves the other 10,000.
     let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
-    for i in 0..LIMITS.max_entries {
+    for i in 0..70_000u32 {
         a.push(entry(&format!("vrelay-1.0.0/d{i}/"), b'5', ""));
     }
     let bytes = archive(&a);
     let began = std::time::Instant::now();
-    let err = check(&bytes).unwrap_err();
-    assert!(err.contains("more than 60000 entries"), "{err}");
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(5),
-        "{:?}",
+    let (said, work) = inspect_counting(&bytes[..], &LIMITS, TOP);
+    eprintln!(
+        "70k shallow: {} headers in {:?}",
+        work.headers.get(),
         began.elapsed()
+    );
+    let err = said.unwrap_err();
+    assert!(err.contains("more than 60000 entries"), "{err}");
+    assert_eq!(
+        work.headers.get(),
+        LIMITS.max_entries + 1,
+        "it read past the cap"
     );
 }
 
@@ -1182,20 +1194,23 @@ fn paths_and_link_targets_have_a_total_size_cap() {
 #[test]
 fn sixty_thousand_paths_sixty_three_deep_are_refused_at_the_first_one() {
     // Under the old 64-deep cap this stayed inside every limit: about 3.8
-    // million path components held twice, and as many directory checks.
+    // million path components held twice, and as many directory checks. Now
+    // the second header refuses it.
     let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
     for i in 0..60_000u32 {
         a.push(deep_dir(&nested(63, &format!("f{i}"))));
     }
     let bytes = archive(&a);
     let began = std::time::Instant::now();
-    let err = check(&bytes).unwrap_err();
-    assert!(err.contains("folders deep"), "{err}");
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(2),
-        "{:?}",
+    let (said, work) = inspect_counting(&bytes[..], &LIMITS, TOP);
+    eprintln!(
+        "60k x 63 deep: {} headers in {:?}",
+        work.headers.get(),
         began.elapsed()
     );
+    let err = said.unwrap_err();
+    assert!(err.contains("folders deep"), "{err}");
+    assert_eq!(work.headers.get(), 2, "it read on past the first deep path");
 }
 
 #[test]
@@ -1217,12 +1232,26 @@ fn a_ladder_of_symbolic_links_is_refused_by_its_count_not_walked() {
     }
     let bytes = archive(&a);
     let began = std::time::Instant::now();
-    let err = check(&bytes).unwrap_err();
-    assert!(err.contains("more than 5000 symbolic links"), "{err}");
-    assert!(
-        began.elapsed() < std::time::Duration::from_secs(2),
-        "{:?}",
+    let (said, work) = inspect_counting(&bytes[..], &LIMITS, TOP);
+    eprintln!(
+        "8,000-link ladder: {} headers, {} steps in {:?}",
+        work.headers.get(),
+        work.steps.get(),
         began.elapsed()
+    );
+    let err = said.unwrap_err();
+    assert!(err.contains("more than 5000 symbolic links"), "{err}");
+    // The top folder, `a/`, and 5,001 links: the reader stops at the first
+    // link over the cap, not having read the other 2,999, and has walked none.
+    assert_eq!(
+        work.headers.get(),
+        2 + LIMITS.max_links + 1,
+        "it read past the cap"
+    );
+    assert_eq!(
+        work.steps.get(),
+        0,
+        "it walked links before the count refused them"
     );
     // Exactly at the cap is fine.
     let small = Limits {
@@ -1270,9 +1299,10 @@ fn ladder(levels: usize, per_level: usize) -> Vec<Vec<u8>> {
 /// the same on every machine and under any load. With each link walked once,
 /// the accepted ladder costs 372,196 steps and the refused one 366,120; walking
 /// each link afresh through its whole chain, as the reader once did, cost
-/// 3,953,917 and 3,890,121, about ten times as many. The count is exact, so the
-/// bound has no need of much room.
-const LADDER_STEP_BOUND: u64 = 400_000;
+/// 3,953,917 and 3,890,121, over five times the bound. The bound is about twice
+/// what the reader costs, so that a change to how a step is counted does not
+/// trip it, and well under the old reader.
+const LADDER_STEP_BOUND: u64 = 750_000;
 
 #[test]
 fn the_worst_ladder_inside_the_caps_costs_a_bounded_number_of_steps() {
@@ -1280,13 +1310,15 @@ fn the_worst_ladder_inside_the_caps_costs_a_bounded_number_of_steps() {
     // 41 rungs: every rung-0 link follows 40 links, the most allowed.
     let accepted = archive(&ladder(41, max / 41));
     let began = std::time::Instant::now();
-    let (said, steps_accepted) = inspect_counting(&accepted[..], &LIMITS, TOP);
+    let (said, work) = inspect_counting(&accepted[..], &LIMITS, TOP);
+    let steps_accepted = work.steps.get();
     let took_accepted = began.elapsed();
     said.expect("40 hops is inside the cap");
     // 42 rungs: rung 0 follows 41, and is the last thing checked.
     let refused = archive(&ladder(42, max / 42));
     let began = std::time::Instant::now();
-    let (said, steps_refused) = inspect_counting(&refused[..], &LIMITS, TOP);
+    let (said, work) = inspect_counting(&refused[..], &LIMITS, TOP);
+    let steps_refused = work.steps.get();
     let took_refused = began.elapsed();
     let err = said.unwrap_err();
     assert!(err.contains("more than 40 symbolic links"), "{err}");

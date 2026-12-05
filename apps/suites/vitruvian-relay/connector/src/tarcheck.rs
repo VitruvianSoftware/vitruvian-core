@@ -335,10 +335,19 @@ struct Model {
     /// up, and how many links were followed to get there. So every link is
     /// walked once, however many others pass through it.
     done: std::cell::RefCell<HashMap<Path8, (Path8, u32)>>,
-    /// Resolution work so far: one for each path component walked and one for
-    /// each link followed. What a test bounds, since time depends on the
-    /// machine and this does not.
-    steps: std::rc::Rc<std::cell::Cell<u64>>,
+    work: std::rc::Rc<Work>,
+}
+
+/// What the reader has done: counted, because a test that bounds work by the
+/// clock flakes on a busy machine and one that bounds a count does not.
+#[derive(Debug, Default)]
+pub(crate) struct Work {
+    /// Resolution steps: one for each path component walked and one for each
+    /// link followed.
+    pub(crate) steps: std::cell::Cell<u64>,
+    /// Entry headers read (the two zero blocks that end an archive are not
+    /// entries).
+    pub(crate) headers: std::cell::Cell<u64>,
 }
 
 impl Model {
@@ -360,7 +369,7 @@ impl Model {
                 }
                 c => at.push(fold(c)),
             }
-            self.steps.set(self.steps.get() + 1);
+            self.work.steps.set(self.work.steps.get() + 1);
             if at.first() != Some(&self.top) {
                 return Err("leaves its folder".into());
             }
@@ -387,7 +396,7 @@ impl Model {
                     (end, inner)
                 }
             };
-            self.steps.set(self.steps.get() + 1);
+            self.work.steps.set(self.work.steps.get() + 1);
             *hops += 1 + used;
             if *hops > MAX_LINK_HOPS {
                 return Err(too_many());
@@ -414,13 +423,13 @@ pub fn read_archive(
     read_archive_counting(stream, limits, top, spool, Default::default())
 }
 
-/// [`read_archive`], adding the resolution work it does to `steps`.
+/// [`read_archive`], adding the work it does to `work`.
 fn read_archive_counting(
     stream: impl Read,
     limits: &Limits,
     top: &str,
     spool: Option<&mut std::fs::File>,
-    steps: std::rc::Rc<std::cell::Cell<u64>>,
+    work: std::rc::Rc<Work>,
 ) -> Result<Archive> {
     let mut r = Counted {
         inner: stream,
@@ -438,7 +447,7 @@ fn read_archive_counting(
         links: HashMap::new(),
         max_depth: limits.max_depth,
         done: Default::default(),
-        steps,
+        work: work.clone(),
     };
     let mut block = [0u8; 512];
     // First pass: every header is read (and refused or kept); nothing is
@@ -468,6 +477,7 @@ fn read_archive_counting(
             }
             break;
         }
+        work.headers.set(work.headers.get() + 1);
         // The checksum: the sum of the header with its own field as spaces.
         let want = octal(&block[148..156])
             .map_err(|_| "the file is not a tar archive (a header is not one)".to_string())?;
@@ -675,20 +685,20 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
     })
 }
 
-/// [`inspect`], and how many resolution steps (path components walked plus
-/// links followed) it took, whether or not it accepted the archive.
+/// [`inspect`], and what the reader did on the way (see [`Work`]), whether or
+/// not it accepted the archive.
 #[cfg(test)]
 pub(crate) fn inspect_counting(
     stream: impl Read,
     limits: &Limits,
     top: &str,
-) -> (Result<Summary>, u64) {
-    let steps = std::rc::Rc::new(std::cell::Cell::new(0));
-    let r = read_archive_counting(stream, limits, top, None, steps.clone()).map(|a| Summary {
+) -> (Result<Summary>, std::rc::Rc<Work>) {
+    let work = std::rc::Rc::new(Work::default());
+    let r = read_archive_counting(stream, limits, top, None, work.clone()).map(|a| Summary {
         entries: a.entries.len() as u64,
         expanded_bytes: a.expanded_bytes,
     });
-    (r, steps.get())
+    (r, work)
 }
 
 /// Makes `path` (relative to `dest`, each component) a folder, creating the
