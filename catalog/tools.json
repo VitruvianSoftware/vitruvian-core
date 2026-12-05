@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-04T21:42:50Z",
+  "generated": "2026-12-05T00:30:12Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -83,14 +83,14 @@
         "zh-TW": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。",
         "zh-HK": "顯示你關注的儲存庫中 main 是否為綠色，以及你的拉取要求進度如何。"
       },
-      "version": "1.7.0",
+      "version": "1.7.1",
       "protocol": "2",
       "minimumAppVersion": "3.46.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-github",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-github/releases/download/v1.7.0/github-tool-1.7.0.zip",
-        "sha256": "ebf3559c1054ade154f747ae5670d07a813c92a8b5e14cf47aa64c18683b755e",
-        "size": 1411615
+        "url": "https://github.com/VitruvianSoftware/vitruvian-github/releases/download/v1.7.1/github-tool-1.7.1.zip",
+        "sha256": "0d0082321f4352a0e2c795c5648a96fee50709692e16874dfc687b45ade1bf4b",
+        "size": 1414612
       },
       "uses": ["clipboard.write", "notify", "open", "storage"],
       "commands": [
