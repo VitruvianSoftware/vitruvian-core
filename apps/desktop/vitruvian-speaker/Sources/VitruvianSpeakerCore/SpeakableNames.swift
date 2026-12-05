@@ -48,13 +48,15 @@ public enum SpeakableNames {
     private static func once(_ text: String) -> String {
         var s = text
         // "version v1.48.5" must not say "version version".
-        s = s.replacingOccurrences(of: "(?i)\\b(version) v(\\d+(?:\\.\\d+)+)\\b", with: "$1 $2", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?i)\\b(version)(\\s+\\(?)v(\\d+(?:\\.\\d+)+)\\b", with: "$1$2$3", options: .regularExpression)
         // "live & set up": the voice drops a bare ampersand.
         s = s.replacingOccurrences(of: " & ", with: " and ")
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
         s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
         return map(s, "\\S+") { word in
+            // An emoji code (":tada:", "ok:100:") is left as written.
+            if matches(word, ":[A-Za-z0-9_+-]+:") { return word }
             let (lead, core, trail) = peel(word)
             guard !core.isEmpty else { return word }
             return lead + say(core) + trail
@@ -70,8 +72,12 @@ public enum SpeakableNames {
         // "@vitruviansoftware/opencode-vitruvian-orchestrator" is the package
         // "opencode-…". Only a package-shaped name: "@platform/infra" may be a
         // team handle and "@types/node" is left as written.
-        if let name = captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9]+(?:[-.][a-z0-9]+)+(?:@v?\\d+(?:\\.\\d+)+)?)$")?.first
-            ?? captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9][a-z0-9._-]*@v?\\d+(?:\\.\\d+)+)$")?.first {
+        // With a version, the scope makes it surely a package, so any dotted
+        // version is read ("@types/node@22.1" is "node version 22.1").
+        if let parts = captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9][a-z0-9._-]*)@v?(\\d+(?:\\.\\d+)+)$") {
+            return words(parts[0]) + " version " + parts[1]
+        }
+        if let name = captures(word, "^@[a-z0-9][a-z0-9._-]*/([a-z0-9]+(?:[-.][a-z0-9]+)+)$")?.first {
             return say(name)
         }
         // "name@1.27.0": a version.
@@ -92,7 +98,7 @@ public enum SpeakableNames {
         // or a name without digits and a number ("postgres:16", "Ports:8080").
         // "Note:see", "p1:urgent", "s3:GetObject", ":tada:" and times
         // ("UTC-08:00", "noon-2:30pm") are left alone.
-        if !matches(word, "\\d:\\d{2}(?:[ap]m)?$"),
+        if !matches(word, "\\d:\\d{2}(?:[AaPp][Mm])?$"),
            let parts = captures(word, "^([A-Za-z][A-Za-z0-9.-]*):([A-Za-z0-9][A-Za-z0-9._-]*)$"),
            (parts[0] == parts[0].lowercased() && parts[0].contains(where: \.isNumber) && parts[1].contains(where: \.isNumber))
             || (parts[1].allSatisfy(\.isNumber) && !parts[0].contains(where: \.isNumber)) {
@@ -127,7 +133,9 @@ public enum SpeakableNames {
     /// "vitruvian-slack-mcp" and "web_search" as separate words, and a
     /// lowercase "mcp" spelled out. Only lowercase code-shaped names: an
     /// underscore ("web_search", "q4_K_M"), or three or more dashed
-    /// parts. Dashed English ("up-to-date", "state-of-the-art"), "well-known", "Mon-Fri-Sat",
+    /// parts. Dashed English of three or more parts may be said with spaces
+    /// ("well thought out"), which sounds the same; with a connecting word
+    /// ("up-to-date", "state-of-the-art") it stays. "well-known", "Mon-Fri-Sat",
     /// "Q1-Q2-Q3", "COVID-19" and dates stay as written.
     static func words(_ word: String) -> String {
         let english: Set<Substring> = ["to", "of", "the", "and", "a", "in", "on", "by", "for", "or", "at"]

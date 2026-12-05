@@ -35,6 +35,7 @@ import Testing
         #expect(said("pinned to ruff@v0.16.2.") == "pinned to ruff version 0.16.2.")
         #expect(said("Speaker v1.48.5 shipped") == "Speaker version 1.48.5 shipped")
         #expect(said("Released version v1.48.5 today.") == "Released version 1.48.5 today.")
+        #expect(said("Released version (v1.48.5) today.") == "Released version (1.48.5) today.")
     }
 
     @Test func aScopedPackageIsSaidByItsName() {
@@ -68,6 +69,7 @@ import Testing
 
     @Test func aScopedPackageWithAVersionIsSaidByItsName() {
         #expect(said("pin @types/node@22.1.0 now") == "pin node version 22.1.0 now")
+        #expect(said("@scope/pkg@1.2 and @types/node@22.1.") == "pkg version 1.2 and node version 22.1.")
     }
 
     @Test func rewritingTwiceChangesNothingMore() {
@@ -83,6 +85,23 @@ import Testing
         ] {
             #expect(said(said(text)) == said(text), "second pass changed: \(text)")
         }
+    }
+
+    @Test func cleaningTwiceChangesNothingMore() {
+        // Found in the eighth review: names split across lines, and a slash a
+        // stripped link leaves behind, changed on the second clean.
+        for text in [
+            "Already live &\nset up.",
+            "GHCR /\nGitHub Releases.",
+            "See https://example.com / GitHub now.",
+            "Released version\nv1.48.5 today.",
+            "vitruvian-slack-mcp@\n1.27.0 and gemma4:api-v2",
+        ] {
+            let once = GoogleHomeClient.cleanForSpeech(text, length: .full)
+            #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once, "second clean changed: \(text)")
+        }
+        #expect(GoogleHomeClient.cleanForSpeech("Released version\nv1.48.5 today.", length: .full) == "Released version 1.48.5 today.")
+        #expect(GoogleHomeClient.cleanForSpeech("Already live &\nset up.", length: .full) == "Already live and set up.")
     }
 
     @Test func aSpacedSlashIsAPauseNotDivide() {
@@ -161,6 +180,9 @@ import Testing
             "Bought 3@1.50 and lunch@12.30.",
             "Keep docs up-to-date for end-to-end and state-of-the-art tests.",
             "Edit src/my-lib/a.test.ts",
+            // Found in the eighth review.
+            "Hours noon-2:30PM and midnight-6:00AM.",
+            "Deployed ok:100: and :tada: now.",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
