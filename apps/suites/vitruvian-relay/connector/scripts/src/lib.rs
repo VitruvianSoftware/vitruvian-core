@@ -856,7 +856,26 @@ pub fn verify_prebuilt(tools: &Tools, bin: &Path) -> Result<String> {
     let details = run(Command::new(&tools.codesign).arg("-dvv").arg(bin))?;
     let info = parse_signing_info(&String::from_utf8_lossy(&details.stderr));
     match (info.developer_id(), info.team_id, info.authority) {
-        (true, Some(team), Some(who)) => Ok(format!("{who} [{team}]")),
+        (true, Some(team), Some(who)) => {
+            // What `vrelay update` holds a release to: Apple's chain, that team
+            // in the certificate, and the Developer ID Application extensions.
+            // A name that merely starts "Developer ID Application:", from a
+            // certificate Apple did not issue, does not satisfy it.
+            let requirement = vitruvian_relay_connector::update::developer_id_requirement(&team)?;
+            let strict = run(Command::new(&tools.codesign)
+                .args(["--verify", "--strict"])
+                .arg(format!("-R={requirement}"))
+                .arg(bin))?;
+            if !strict.status.success() {
+                return Err(format!(
+                    "{} is signed as {who}, but the signature is not a Developer ID Application \
+                     one of team {team} issued by Apple ({}), so --from will not install it",
+                    bin.display(),
+                    String::from_utf8_lossy(&strict.stderr).trim()
+                ));
+            }
+            Ok(format!("{who} [{team}]"))
+        }
         (_, _, who) => Err(format!(
             "{} is signed, but not with a Developer ID Application certificate and a Team ID \
              ({}), so it is not a release build and --from will not install it",

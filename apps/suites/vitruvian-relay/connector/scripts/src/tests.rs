@@ -141,6 +141,8 @@ fi
 if [ "$1" = "--verify" ] && [ -e {t}/unsigned-bin ]; then
   echo "code object is not signed at all" >&2; exit 1
 fi
+# A plain verification passes; the Developer ID requirement (-R) can fail.
+case "$3" in -R=*) [ -e {t}/fails-requirement ] && {{ echo "code failed to satisfy specified code requirement(s)" >&2; exit 3; }} ;; esac
 if [ "$1" = "-dvv" ]; then
   if [ -e {t}/adhoc ]; then
     printf 'Signature=adhoc\nTeamIdentifier=not set\n' >&2
@@ -1153,6 +1155,16 @@ fn from_installs_a_release_without_signing_it_again() {
         calls.contains(&format!("codesign --verify --strict {}", staged.display())),
         "{calls}"
     );
+    // Against the same requirement `vrelay update` uses: the signer's team.
+    let requirement =
+        vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
+    assert!(
+        calls.contains(&format!(
+            "codesign --verify --strict -R={requirement} {}",
+            staged.display()
+        )),
+        "{calls}"
+    );
     let p = Paths::for_home(&w.home);
     assert_eq!(
         std::fs::read_to_string(&p.bin).unwrap(),
@@ -1213,6 +1225,24 @@ fn from_refuses_a_valid_signature_from_a_development_certificate() {
             && err.contains("Apple Development"),
         "{err}"
     );
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
+    assert!(!Paths::for_home(&w.home).bin.exists());
+}
+
+#[test]
+fn from_holds_a_release_to_the_developer_id_requirement_not_a_name() {
+    // Validly signed, and the certificate's name starts "Developer ID
+    // Application:", but it does not satisfy the requirement (not issued
+    // through Apple's chain, say): refused, and nothing changes.
+    let w = from_world("from-requirement");
+    std::fs::write(w.t.join("fails-requirement"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("not a Developer ID Application one of team TEAM123456 issued by Apple")
+            && err.contains("failed to satisfy"),
+        "{err}"
+    );
+    assert!(err.contains("keeps running"), "{err}");
     assert!(!w.calls().contains("launchctl"), "{}", w.calls());
     assert!(!Paths::for_home(&w.home).bin.exists());
 }
@@ -1869,4 +1899,22 @@ fn the_install_waits_as_long_as_launchd_gives_the_agent_to_exit() {
     w.install.timing.bootout_wait = None;
     w.run().0.unwrap();
     assert!(w.t.join("loaded").exists());
+}
+
+#[test]
+fn a_stopping_vrelay_finishes_its_calls_before_launchd_would_kill_it() {
+    // launchd kills the agent ExitTimeOut seconds after SIGTERM; the agent
+    // waits for its running calls less long than that, with a margin.
+    let exit = exit_timeout_secs(TEMPLATE).expect("the plist sets ExitTimeOut");
+    let drain = vitruvian_relay_connector::link::Timing::default().drain_wait;
+    assert_eq!(
+        drain,
+        Duration::from_secs(vitruvian_relay_connector::link::DRAIN_SECS)
+    );
+    assert!(
+        drain + Duration::from_secs(3) <= Duration::from_secs(exit),
+        "{drain:?} of waiting for calls against launchd's {exit} s"
+    );
+    // And the installer waits for the agent to be gone longer than that.
+    assert!(Timing::default().bootout(Some(TEMPLATE)) > Duration::from_secs(exit));
 }

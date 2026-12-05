@@ -159,7 +159,15 @@ jobs:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
         run: |
           set -euo pipefail
-          if ! printf '%s' "$TAG" | grep -Eq '^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          # The whole string, not its lines: grep matches a line of a tag that
+          # holds a line break (a run started through the API can carry one).
+          case "$TAG" in
+            *$'\n'*)
+              echo "::error::the tag has a line break in it"
+              exit 1
+              ;;
+          esac
+          if ! [[ "$TAG" =~ ^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::'$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
             exit 1
           fi
@@ -389,7 +397,15 @@ jobs:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
         run: |
           set -euo pipefail
-          if ! printf '%s' "$TAG" | grep -Eq '^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          # The whole string, not its lines: grep matches a line of a tag that
+          # holds a line break (a run started through the API can carry one).
+          case "$TAG" in
+            *$'\n'*)
+              echo "::error::the tag has a line break in it"
+              exit 1
+              ;;
+          esac
+          if ! [[ "$TAG" =~ ^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::'$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
             exit 1
           fi

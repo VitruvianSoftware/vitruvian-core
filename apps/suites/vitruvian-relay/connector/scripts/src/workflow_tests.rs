@@ -22,7 +22,6 @@
 //! with the signing and notary secrets. `actionlint` checks the syntax; these
 //! check the properties a review asked for, so they do not quietly go.
 
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn workflow() -> String {
@@ -59,14 +58,40 @@ fn at(job: &str, needle: &str) -> usize {
 
 const TAG_REGEX: &str = r"^vitruvian-relay-connector-v[0-9]+\.[0-9]+\.[0-9]+$";
 
-fn grep_accepts(tag: &str) -> bool {
-    let mut c = Command::new("grep")
-        .args(["-Eq", TAG_REGEX])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    c.stdin.take().unwrap().write_all(tag.as_bytes()).unwrap();
-    c.wait().unwrap().success()
+/// The script of the "Check the tag" step of `job`, as the runner would run it.
+fn check_script(job: &str) -> String {
+    let lines: Vec<&str> = job.lines().collect();
+    let name = lines
+        .iter()
+        .position(|l| l.contains("name: Check the tag"))
+        .expect("a Check the tag step");
+    let run = name
+        + lines[name..]
+            .iter()
+            .position(|l| l.trim() == "run: |")
+            .expect("a run: | block");
+    let indent = lines[run].len() - lines[run].trim_start().len() + 2;
+    lines[run + 1..]
+        .iter()
+        .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() >= indent)
+        .map(|l| if l.len() >= indent { &l[indent..] } else { "" })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Runs the workflow's own check on `tag`, with bash, as a runner does.
+fn check_accepts(job_name: &str, tag: &str) -> bool {
+    let w = workflow();
+    let script = check_script(&job(&w, job_name));
+    Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .env("TAG", tag)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
 }
 
 #[test]
@@ -105,32 +130,35 @@ fn the_tag_is_checked_before_the_checkout_and_before_any_secret_is_used() {
 
 #[test]
 fn the_check_accepts_a_release_tag_and_nothing_else() {
-    for good in [
-        "vitruvian-relay-connector-v0.1.1",
-        "vitruvian-relay-connector-v10.20.300",
-    ] {
-        assert!(grep_accepts(good), "{good}");
-    }
-    for bad in [
-        "main",
-        "refs/heads/main",
-        "0.1.1",
-        "v0.1.1",
-        "3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "vitruvian-relay-connector-v0.1",
-        "vitruvian-relay-connector-v0.1.1-rc.1",
-        "vitruvian-relay-connector-v0.1.1+7",
-        "vitruvian-relay-connector-v0.1.1/../../x",
-        "vitruvian-relay-connector-v0.1.1\nmain",
-        "vitruvian-speaker-v1.0.0",
-        "",
-    ] {
-        // (grep sees a newline as two lines: the last must not pass either.)
-        let ok = grep_accepts(bad);
-        if bad.contains('\n') {
-            continue;
+    for j in ["publish-package", "publish-mcp-registry"] {
+        for good in [
+            "vitruvian-relay-connector-v0.1.1",
+            "vitruvian-relay-connector-v10.20.300",
+        ] {
+            assert!(check_accepts(j, good), "{j}: {good}");
         }
-        assert!(!ok, "{bad:?} was accepted");
+        for bad in [
+            "main",
+            "refs/heads/main",
+            "0.1.1",
+            "v0.1.1",
+            "3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "vitruvian-relay-connector-v0.1",
+            "vitruvian-relay-connector-v0.1.1-rc.1",
+            "vitruvian-relay-connector-v0.1.1+7",
+            "vitruvian-relay-connector-v0.1.1/../../x",
+            "vitruvian-speaker-v1.0.0",
+            "",
+            // A line break: a line-oriented match sees a good first (or last)
+            // line, and the whole string is not a tag.
+            "vitruvian-relay-connector-v0.1.1\nmain",
+            "main\nvitruvian-relay-connector-v0.1.1",
+            "vitruvian-relay-connector-v0.1.1\n",
+            "vitruvian-relay-connector-v0.1.1\r",
+            "\nvitruvian-relay-connector-v0.1.1",
+        ] {
+            assert!(!check_accepts(j, bad), "{j}: {bad:?} was accepted");
+        }
     }
     // And the regex agrees with the tag parser the updater uses for what it
     // can both express.
@@ -139,7 +167,7 @@ fn the_check_accepts_a_release_tag_and_nothing_else() {
         "vitruvian-relay-connector-v7.0.12",
     ] {
         assert!(vitruvian_relay_connector::version::parse_tag(tag).is_ok());
-        assert!(grep_accepts(tag));
+        assert!(check_accepts("publish-package", tag));
     }
 }
 
