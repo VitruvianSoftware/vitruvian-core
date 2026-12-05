@@ -122,7 +122,26 @@ vitruvian-core checkout, through the file tools or the obvious shell
 writes (`>`, `tee`, `cp` onto them, `mv`, `rm`, `sed -i`, `perl -i`,
 `python -c` that writes, `chmod`). Those take effect before review, so
 changing them is James's call. Reading them, `git diff`, and running the
-launcher by hand are fine. The rest of `tools/agent-guard/` is ordinary code
+launcher by hand are fine.
+
+**James can approve a hook-file change instead of making it himself.** When
+Claude Code's own Edit, MultiEdit or Write tool changes `.claude/settings.json`,
+`.claude/settings.local.json`, `.claude/*.sh` or `.agents/hooks.json`, the
+guard answers "ask" rather than refusing: Claude Code holds the edit and shows
+James the diff, and it goes ahead only if he approves. This is what lets a cloud
+session, where James cannot run commands himself, fix those files. Three limits:
+
+- `tools/agent-guard/hook.sh` stays refused: it is the guard itself.
+- In the two JSON files, an edit that removes or changes agent-guard's own
+  entries, or sets `"disableAllHooks": true`, stays refused, approved or not.
+- Shell writes, Desktop Commander, `NotebookEdit` and Antigravity stay
+  refused: none of them shows James the change before it happens.
+
+The "ask" holds in every permission mode, `bypassPermissions` and `auto`
+included: tested on Claude Code 2.1.336 with headless runs, where nobody can
+approve, so the held edit was refused in each mode while a control edit without
+"ask" went through. Merging the change still needs James's approval on GitHub
+(below). The rest of `tools/agent-guard/` is ordinary code
 to edit, though merging any change to it needs James's approval (below).
 
 **Fetches that could move origin/main are refused** (category `git-other`),
@@ -201,6 +220,7 @@ runs it. Nothing is copied:
 | the first switch from the old copied install | | yes |
 | pointing the backstop at a different checkout | | yes |
 | other settings in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` | yes, with Claude Code's Edit, MultiEdit or Write, leaving agent-guard's entries alone | |
+| changing `.claude/settings*.json`, `.claude/*.sh` or `.agents/hooks.json` in a checkout | yes, with Claude Code's Edit, MultiEdit or Write, once James approves the prompt, leaving agent-guard's entries alone | approving each change |
 | editing agent-guard's rules on a branch and opening the pull request | yes | |
 | approving that pull request so it can merge | | yes |
 
@@ -594,8 +614,8 @@ jq -c 'select(.source // "" | startswith("working-copy"))' ~/.local/state/agent-
   `src/guard.rs` (`agent_guard_test` and `install_test` fail if the files
   and the installer disagree).
 - **The launcher and the two hook files run from the checkout**, not from
-  `origin/main`: something has to start the hook. That is why agents may not
-  write them. A checkout whose files were changed by hand, or a branch that
+  `origin/main`: something has to start the hook. That is why agents may
+  write them only with James's approval of each edit (above). A checkout whose files were changed by hand, or a branch that
   predates them, runs whatever it has; `--check` shows it.
 - **`origin/main` is only as fresh as the last fetch**, so a merged guard
   change reaches a checkout when it next fetches.

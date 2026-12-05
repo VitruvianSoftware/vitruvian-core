@@ -29,7 +29,7 @@ use crate::classify::{
     GUARDRAIL, T_COMMIT, T_GITOPS, T_HELM, T_KUBECTL_READ, T_PR_ENQUEUE,
 };
 use crate::invocations::{expand_path, invocations, Invocation};
-use crate::paths::{getcwd, home_dir, isabs, read_text_strict};
+use crate::paths::{getcwd, home_dir, isabs, read_text_strict, relpath};
 use crate::pyval::{dumps, loads, PyVal};
 use crate::scope::repo_root_of;
 use crate::shell::{PErr, MAX_COMMANDS};
@@ -159,7 +159,7 @@ pub fn load_policy(path: Option<&str>) -> Result<Modes, PolicyCrash> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
-    /// allow | deny | warn
+    /// allow | deny | warn | ask (Claude Code only: the person approves it)
     pub decision: String,
     pub category: Option<String>,
     pub message: String,
@@ -485,6 +485,51 @@ fn edited(text: &str, edits: &[PyVal]) -> Option<String> {
     Some(text)
 }
 
+/// Why Claude Code's Edit, MultiEdit or Write call on the JSON hook file at path
+/// would break agent-guard's wiring there ("" if it would not): it sets
+/// `"disableAllHooks": true`, or removes or changes agent-guard's entries.
+fn hook_json_edit_problem(tool: &str, tin: &PyVal, path: &str) -> String {
+    let before = read_text_strict(path);
+    if tool == "Write" {
+        return user_file_change_problem(
+            path,
+            before.as_deref(),
+            &str_or_empty(tin.get("content")),
+        );
+    }
+    let edits_val: Vec<PyVal> = if tool == "MultiEdit" {
+        // Any other truthy value iterates as keys or characters in
+        // Python, none of them dicts.
+        match tin.get("edits") {
+            Some(PyVal::List(l)) => l.clone(),
+            // A truthy number is not iterable: Python's TypeError.
+            Some(x @ (PyVal::Int(_) | PyVal::Float(_) | PyVal::Bool(_))) if x.truthy() => {
+                panic!("TypeError: edits is not iterable")
+            }
+            _ => vec![],
+        }
+    } else {
+        vec![tin.clone()]
+    };
+    let edits: Vec<PyVal> = edits_val.into_iter().filter(|e| e.is_dict()).collect();
+    if edits
+        .iter()
+        .any(|e| disables_all_hooks(&str_or_empty(e.get("new_string"))))
+    {
+        return "it sets \"disableAllHooks\": true".into();
+    }
+    if let Some(after) = before.as_deref().and_then(|b| edited(b, &edits)) {
+        return user_file_change_problem(path, before.as_deref(), &after);
+    }
+    if edits.iter().any(|e| {
+        let old = str_or_empty(e.get("old_string"));
+        user_hook_mark(&old) || old.contains("agent-guard")
+    }) {
+        return "it edits agent-guard's entries".into();
+    }
+    String::new()
+}
+
 fn guard_config_decision(mode: &str, op: &str, note: &str) -> Decision {
     let vd = v("guard-config", op, None, note);
     Decision::of(enforce_or_warn(mode), &vd, vd.message(None), "outside")
@@ -522,47 +567,7 @@ fn user_file_tool_decision(
     }
     let note;
     if tool == "Edit" || tool == "MultiEdit" || tool == "Write" {
-        let before = read_text_strict(&hit);
-        let mut why = String::new();
-        if tool == "Write" {
-            why = user_file_change_problem(
-                &hit,
-                before.as_deref(),
-                &str_or_empty(tin.get("content")),
-            );
-        } else {
-            let edits_val: Vec<PyVal> = if tool == "MultiEdit" {
-                // Any other truthy value iterates as keys or characters in
-                // Python, none of them dicts.
-                match tin.get("edits") {
-                    Some(PyVal::List(l)) => l.clone(),
-                    // A truthy number is not iterable: Python's TypeError.
-                    Some(x @ (PyVal::Int(_) | PyVal::Float(_) | PyVal::Bool(_))) if x.truthy() => {
-                        panic!("TypeError: edits is not iterable")
-                    }
-                    _ => vec![],
-                }
-            } else {
-                vec![tin.clone()]
-            };
-            let edits: Vec<PyVal> = edits_val.into_iter().filter(|e| e.is_dict()).collect();
-            if edits
-                .iter()
-                .any(|e| disables_all_hooks(&str_or_empty(e.get("new_string"))))
-            {
-                why = "it sets \"disableAllHooks\": true".into();
-            } else {
-                let after = before.as_deref().and_then(|b| edited(b, &edits));
-                if let Some(after) = after {
-                    why = user_file_change_problem(&hit, before.as_deref(), &after);
-                } else if edits.iter().any(|e| {
-                    let old = str_or_empty(e.get("old_string"));
-                    user_hook_mark(&old) || old.contains("agent-guard")
-                }) {
-                    why = "it edits agent-guard's entries".into();
-                }
-            }
-        }
+        let why = hook_json_edit_problem(tool, tin, &hit);
         if why.is_empty() {
             return Some((Decision::allow("outside"), tool.to_string(), String::new()));
         }
@@ -627,7 +632,7 @@ pub fn evaluate_tool(
     home: &str,
     git_state: Option<GitProbe>,
 ) -> (Decision, String, String) {
-    let (_antigravity, tool, tin) = tool_call(payload);
+    let (antigravity, tool, tin) = tool_call(payload);
     let (cwd, cwd_known) = resolve_cwd(payload, home);
 
     let mut fields: Option<&[&str]> = command_fields(&tool);
@@ -661,6 +666,11 @@ pub fn evaluate_tool(
             .find(|p| !p.is_empty() && guard_path(&expand_path(p, &cwd, home), home))
             .unwrap_or_default();
         let gc = modes.get("guard-config").cloned();
+        if !path.is_empty() && gc.as_deref() == Some("enforce") && !antigravity {
+            if let Some(d) = hook_file_approval(&tool, &tin, &expand_path(&path, &cwd, home)) {
+                return (d, tool, path);
+            }
+        }
         if !path.is_empty() && gc.as_deref() != Some("off") {
             let (op, note) = if protected_repo_file(&expand_path(&path, &cwd, home), true).is_some()
             {
@@ -803,6 +813,63 @@ pub fn evaluate_tool(
     )
 }
 
+/// Hook files Claude Code's own Edit, MultiEdit and Write may change once the
+/// person at the keyboard approves the prompt. Not tools/agent-guard/hook.sh:
+/// that is the guard itself.
+pub const APPROVABLE_HOOK_FILES: [&str; 4] = [
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/*.sh",
+    ".agents/hooks.json",
+];
+
+/// Claude Code's Edit, MultiEdit or Write of an approvable hook file: "ask",
+/// so the person approves the change in the permission prompt, which shows
+/// the diff. Still "deny" when the edit would switch hooks off or change
+/// agent-guard's own entries: no click restores the guard once it is gone.
+/// None when this is not such a call (the caller then refuses as before).
+fn hook_file_approval(tool: &str, tin: &PyVal, path: &str) -> Option<Decision> {
+    if !["Edit", "MultiEdit", "Write"].contains(&tool) {
+        return None;
+    }
+    let file = protected_repo_file(path, false)?;
+    if !APPROVABLE_HOOK_FILES.contains(&file) {
+        return None;
+    }
+    if file.ends_with(".json") {
+        let why = hook_json_edit_problem(tool, tin, path);
+        if !why.is_empty() {
+            let note = format!(
+                "This {} of {} is refused even with approval: {}. Other changes to it \
+go to James for approval; agent-guard's own entries change only by James's hand.",
+                tool, file, why
+            );
+            let vd = v(
+                "guard-config",
+                &format!("{} of agent-guard's hook files", tool),
+                None,
+                &note,
+            );
+            return Some(Decision::of("deny", &vd, vd.message(None), "outside"));
+        }
+    }
+    let vd = v(
+        "guard-config",
+        &format!("{} of agent-guard's hook files (asked James)", tool),
+        None,
+        "",
+    );
+    // The file's own name (session-start.sh), not the pattern it matched (*.sh).
+    let shown = repo_root_of(path).map_or_else(|| file.to_string(), |root| relpath(path, &root));
+    let message = format!(
+        "agent-guard: an agent wants to change {}. It runs before any review (session \
+start or hook wiring), so approve only if the diff is what you asked for. Merging it \
+still needs James's approval on GitHub.",
+        shown
+    );
+    Some(Decision::of("ask", &vd, message, "outside"))
+}
+
 /// The hook's stdout JSON, or None to print nothing (allow).
 pub fn render(decision: &Decision, antigravity: bool) -> Option<PyVal> {
     use crate::pyval::{dict, s};
@@ -818,6 +885,16 @@ pub fn render(decision: &Decision, antigravity: bool) -> Option<PyVal> {
             dict(vec![
                 ("hookEventName", s("PreToolUse")),
                 ("permissionDecision", s("deny")),
+                ("permissionDecisionReason", s(&decision.message)),
+            ]),
+        )]));
+    }
+    if decision.decision == "ask" && !antigravity {
+        return Some(dict(vec![(
+            "hookSpecificOutput",
+            dict(vec![
+                ("hookEventName", s("PreToolUse")),
+                ("permissionDecision", s("ask")),
                 ("permissionDecisionReason", s(&decision.message)),
             ]),
         )]));

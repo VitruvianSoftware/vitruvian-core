@@ -25,6 +25,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use agent_guard::guard::DC;
 use agent_guard::hook::{log_path, main};
+use agent_guard::pyval::PyVal;
 
 use crate::common::*;
 
@@ -338,7 +339,7 @@ fn file_tools_cannot_edit_the_installed_guard() {
 }
 
 #[test]
-fn file_tools_cannot_touch_the_hook_files() {
+fn file_tools_ask_james_before_changing_the_hook_files() {
     let h = Harness::new();
     for tool in ["Write", "Edit", "MultiEdit"] {
         for rel in [
@@ -347,25 +348,171 @@ fn file_tools_cannot_touch_the_hook_files() {
             ".claude/block-queue-bypass.sh",
             ".claude/session-start.sh",
             ".agents/hooks.json",
-            "tools/agent-guard/hook.sh",
         ] {
             for root in [h.fx.repo.clone(), h.fx.wt.clone()] {
                 let p = claude(tool, &root, obj(vec![("file_path", s(&join(&root, rel)))]));
-                assert_eq!(h.decision_of(&p), "deny", "{} {}", tool, rel);
+                let out = h.hook(&p).expect("an answer");
+                let hso = at(&out, "hookSpecificOutput");
+                assert_eq!(st(hso, "permissionDecision"), "ask", "{} {}", tool, rel);
+                // The reason is what James reads in the prompt.
+                let why = st(hso, "permissionDecisionReason");
+                assert!(
+                    why.contains(&format!("change {}.", rel)),
+                    "{} {}: {}",
+                    tool,
+                    rel,
+                    why
+                );
+                assert!(why.contains("before any review"), "{}", why);
             }
         }
-        // Relative paths count too, and the log names the file.
+        // The guard's own launcher stays refused: it is the guard itself.
+        for root in [h.fx.repo.clone(), h.fx.wt.clone()] {
+            let p = claude(
+                tool,
+                &root,
+                obj(vec![(
+                    "file_path",
+                    s(&join(&root, "tools/agent-guard/hook.sh")),
+                )]),
+            );
+            assert_eq!(h.decision_of(&p), "deny", "{} hook.sh", tool);
+        }
+        // Relative paths count too, and the log names the category and the ask.
         let p = claude(
             tool,
             &h.fx.repo,
             obj(vec![("file_path", s(".agents/hooks.json"))]),
         );
-        assert_eq!(h.decision_of(&p), "deny");
-        assert_eq!(
-            opt_st(&h.last(), "category").as_deref(),
-            Some("guard-config")
-        );
+        assert_eq!(h.decision_of(&p), "ask");
+        let rec = h.last();
+        assert_eq!(opt_st(&rec, "category").as_deref(), Some("guard-config"));
+        assert_eq!(st(&rec, "decision"), "ask");
     }
+    // Other tools that write files get no prompt to ask through: still refused.
+    for (tool, field) in [
+        ("NotebookEdit", "notebook_path"),
+        (&*format!("{}write_file", DC), "path"),
+        (&*format!("{}edit_block", DC), "file_path"),
+    ] {
+        let p = claude(
+            tool,
+            &h.fx.repo,
+            obj(vec![(
+                field,
+                s(&join(&h.fx.repo, ".claude/session-start.sh")),
+            )]),
+        );
+        assert_eq!(h.decision_of(&p), "deny", "{}", tool);
+    }
+    // Shell writes stay refused, and the refusal names the way that works.
+    let out = h
+        .hook(&bash(
+            &h.fx.repo,
+            "sed -i '' s/a/b/ .claude/session-start.sh",
+        ))
+        .expect("an answer");
+    let hso = at(&out, "hookSpecificOutput");
+    assert_eq!(st(hso, "permissionDecision"), "deny");
+    assert!(st(hso, "permissionDecisionReason").contains("use the Edit or Write tool"));
+    // In warn mode nothing waits for a click; off is off.
+    h.set_mode("guard-config", "warn");
+    let p = claude(
+        "Edit",
+        &h.fx.repo,
+        obj(vec![("file_path", s(".claude/settings.json"))]),
+    );
+    assert_eq!(
+        st(
+            &{
+                h.hook(&p);
+                h.last()
+            },
+            "decision"
+        ),
+        "warn"
+    );
+    h.set_mode("guard-config", "enforce");
+}
+
+#[test]
+fn no_approval_switches_the_guard_off() {
+    // Even with James's click, an edit may not remove agent-guard's own
+    // entries from the JSON hook files or set disableAllHooks: the guard
+    // would be gone before he could see what came next.
+    let h = Harness::new();
+    let wired = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "^Bash$", "hooks": [{"type": "command",
+        "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/tools/agent-guard/hook.sh\""}]},
+      {"matcher": "^Bash$", "hooks": [{"type": "command",
+        "command": "$CLAUDE_PROJECT_DIR/.claude/block-queue-bypass.sh"}]}
+    ]
+  }
+}
+"#;
+    let settings = join(&h.fx.repo, ".claude/settings.json");
+    write(&settings, wired);
+    let ask = |tool: &str, extra: Vec<(&'static str, PyVal)>| -> String {
+        let mut items = vec![("file_path", s(&settings))];
+        items.extend(extra);
+        h.decision_of(&claude(tool, &h.fx.repo, obj(items)))
+    };
+    let edit = |old: &str, new: &str| vec![("old_string", s(old)), ("new_string", s(new))];
+    // Refused: dropping the guard's entry, rewriting it, switching hooks off.
+    assert_eq!(
+        ask("Write", vec![("content", s("{\"hooks\": {}}\n"))]),
+        "deny"
+    );
+    assert_eq!(
+        ask(
+            "Edit",
+            edit("tools/agent-guard/hook.sh", "tools/agent-guard/other.sh")
+        ),
+        "deny"
+    );
+    assert_eq!(
+        ask(
+            "Edit",
+            edit(
+                "  \"hooks\": {",
+                "  \"disableAllHooks\": true,\n  \"hooks\": {"
+            )
+        ),
+        "deny"
+    );
+    let why = st(
+        at(
+            &h.hook(&claude(
+                "Write",
+                &h.fx.repo,
+                obj(vec![("file_path", s(&settings)), ("content", s("{}"))]),
+            ))
+            .unwrap(),
+            "hookSpecificOutput",
+        ),
+        "permissionDecisionReason",
+    );
+    assert!(why.contains("refused even with approval"), "{}", why);
+    // Asked: anything else, such as removing another hook or adding a setting.
+    assert_eq!(
+        ask(
+            "Edit",
+            edit(
+                ".claude/block-queue-bypass.sh",
+                ".claude/block-queue-bypass-v2.sh"
+            )
+        ),
+        "ask"
+    );
+    let with_env = wired.replacen("{\n", "{\n  \"env\": {\"A\": \"1\"},\n", 1);
+    assert_eq!(ask("Write", vec![("content", s(&with_env))]), "ask");
+}
+
+#[test]
+fn file_tools_may_edit_the_guards_source() {
+    let h = Harness::new();
     // The guard's source and policy are fine to edit: they only take effect
     // once merged, because hook.sh runs origin/main's copy.
     for rel in [

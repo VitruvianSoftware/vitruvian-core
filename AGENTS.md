@@ -204,8 +204,10 @@ so it stops habits, not determined workarounds: do not route around it. It runs 
 every checkout and worktree is guarded with nothing to install: `.claude/settings.json` and
 `.agents/hooks.json` run `tools/agent-guard/hook.sh`, which runs the guard **as it is on
 `origin/main`**. You may change the guard's source (`tools/agent-guard/src/`) and `policy.json` like
-any code (your edit takes effect once merged); you may not change those two hook files or `hook.sh`, which take effect
-before review: that is James's call. **Some pull requests cannot merge until James approves them on GitHub.** That covers anything that
+any code (your edit takes effect once merged). Those two hook files and `.claude/*.sh` take effect before review,
+so changing them is James's call: in Claude Code, use the Edit or Write tool, and James approves each edit in the
+permission prompt. Never write them through the shell, and never touch agent-guard's own entries in them or
+`hook.sh` (see the agent-guard README). **Some pull requests cannot merge until James approves them on GitHub.** That covers anything that
 changes agent-guard's rules, what CI runs with the repository's secrets, or the rule itself:
 `tools/agent-guard/**`; the hook wiring (`.claude/settings*.json`, `.claude/*.sh`,
 `.agents/hooks.json`); what a session runs at start (`tools/cloud-bootstrap/cloud-bootstrap.sh`,

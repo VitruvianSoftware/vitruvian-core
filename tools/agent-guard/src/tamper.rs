@@ -43,8 +43,9 @@ pub const PROTECTED_REPO_FILES: [&str; 5] = [
 pub fn hook_files_note() -> String {
     format!(
         "Agents may not change agent-guard's wiring or the files that drive session \
-start ({}): those files take effect before review. Changing them is James's \
-call: ask him.",
+start ({}) this way: those files take effect before review. Changing them is James's \
+call. In Claude Code, use the Edit or Write tool instead: James is asked to approve \
+each change (all but tools/agent-guard/hook.sh, and never agent-guard's own entries).",
         PROTECTED_REPO_FILES.join(", ")
     )
 }
