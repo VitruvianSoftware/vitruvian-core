@@ -1141,6 +1141,104 @@ fn a_quiet_moment_clears_the_wait_and_updates() {
 }
 
 #[test]
+fn a_failure_after_the_cap_does_not_start_a_new_wait() {
+    // Busy for a day: it goes ahead, and GitHub says 429. The next run, still
+    // busy, must not wait another day: the wait began a day and a bit ago.
+    let (mut o, _t) = opts("defer-then-fail");
+    o.calls_in_flight = 1;
+    let first = o.now;
+    assert!(matches!(
+        run(&o, &Fake::new(), Mode::Update),
+        Ok(Outcome::Deferred { .. })
+    ));
+    for (name, fail) in [
+        (
+            "rate limited",
+            Some(NetError::RateLimited("HTTP 429".into())),
+        ),
+        ("network", Some(NetError::Failed("cannot reach".into()))),
+    ] {
+        o.now = first + MAX_DEFER_SECS + 60;
+        let mut h = Fake::new();
+        h.download_error = fail;
+        let r = run(&o, &h, Mode::Update);
+        assert!(!matches!(r, Ok(Outcome::Deferred { .. })), "{name}: {r:?}");
+        assert!(
+            o.state_dir.join(DEFER_MARKER).exists(),
+            "{name}: the marker went"
+        );
+        // The next run, still busy: past the cap, so it goes ahead.
+        o.now += 6 * 3600;
+        let h = Fake::new();
+        let r = run(&o, &h, Mode::Update);
+        assert!(matches!(r, Ok(Outcome::Updated { .. })), "{name}: {r:?}");
+        assert_eq!(h.installed(), 1);
+        // (A later busy spell starts a new wait, as the update went in.)
+        assert!(!o.state_dir.join(DEFER_MARKER).exists());
+        o.now += 3600;
+        assert!(matches!(
+            run(&o, &Fake::new(), Mode::Update),
+            Ok(Outcome::Deferred { .. })
+        ));
+        // Reset for the next case.
+        let _ = std::fs::remove_file(o.state_dir.join(DEFER_MARKER));
+        o.now = first;
+        assert!(matches!(
+            run(&o, &Fake::new(), Mode::Update),
+            Ok(Outcome::Deferred { .. })
+        ));
+    }
+    // The tarball missing (the release not published yet) is transient too.
+    o.now = first + MAX_DEFER_SECS + 60;
+    let mut h = Fake::new();
+    h.assets.clear();
+    assert!(matches!(
+        run(&o, &h, Mode::Update),
+        Ok(Outcome::NotPublished(_))
+    ));
+    assert!(o.state_dir.join(DEFER_MARKER).exists());
+    o.now += 3600;
+    assert!(matches!(
+        run(&o, &Fake::new(), Mode::Update),
+        Ok(Outcome::Updated { .. })
+    ));
+}
+
+#[test]
+fn an_update_that_is_refused_keeps_its_place_in_the_wait_too() {
+    let (mut o, _t) = opts("defer-then-refused");
+    o.calls_in_flight = 1;
+    let first = o.now;
+    run(&o, &Fake::new(), Mode::Update).unwrap();
+    o.now = first + MAX_DEFER_SECS;
+    let mut h = Fake::new();
+    h.banner = "vrelay 0.0.1\n".into();
+    assert!(run(&o, &h, Mode::Update).is_err());
+    assert!(o.state_dir.join(DEFER_MARKER).exists());
+}
+
+#[test]
+fn catching_up_by_another_route_ends_the_wait() {
+    let (mut o, _t) = opts("defer-caught-up");
+    o.calls_in_flight = 1;
+    run(&o, &Fake::new(), Mode::Update).unwrap();
+    assert!(o.state_dir.join(DEFER_MARKER).exists());
+    // Someone installed 0.2.0 by hand: this vrelay is the newest.
+    o.current = v("0.2.0");
+    assert_eq!(
+        run(&o, &Fake::new(), Mode::Update),
+        Ok(Outcome::UpToDate(v("0.2.0")))
+    );
+    assert!(!o.state_dir.join(DEFER_MARKER).exists());
+    // A look does not touch it.
+    o.current = v("0.1.0");
+    run(&o, &Fake::new(), Mode::Update).unwrap();
+    o.current = v("0.2.0");
+    run(&o, &Fake::new(), Mode::Check).unwrap();
+    assert!(o.state_dir.join(DEFER_MARKER).exists());
+}
+
+#[test]
 fn a_look_and_an_up_to_date_vrelay_are_not_put_off() {
     let (mut o, _t) = opts("defer-check");
     o.calls_in_flight = 3;
@@ -1384,7 +1482,7 @@ mod real {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let tarball = t.join("r.tar.gz");
         let made = Command::new("/usr/bin/tar")
-            .arg("-czf")
+            .args(["--format", "ustar", "-czf"])
             .arg(&tarball)
             .arg("-C")
             .arg(t.join("src"))
@@ -1432,7 +1530,7 @@ mod real {
             setup(&src.join("vrelay-0.2.0"));
             let out = t.join(format!("{name}.tar.gz"));
             let made = Command::new("/usr/bin/tar")
-                .arg("-czf")
+                .args(["--format", "ustar", "-czf"])
                 .arg(&out)
                 .arg("-C")
                 .arg(&src)
@@ -1472,7 +1570,7 @@ mod real {
                 // The archive holds a second top folder: tar both.
                 let both = t.join("both.tar.gz");
                 assert!(Command::new("/usr/bin/tar")
-                    .arg("-czf")
+                    .args(["--format", "ustar", "-czf"])
                     .arg(&both)
                     .arg("-C")
                     .arg(t.join(format!("src-{name}")))

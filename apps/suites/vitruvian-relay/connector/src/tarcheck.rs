@@ -24,32 +24,45 @@
 //! proves nothing about who made it, and `tar` would otherwise run on whatever
 //! was uploaded every six hours. So the archive is first read here: `gzip -dc`
 //! feeds the tar stream to a small reader that looks at every header and
-//! refuses the archive, before a byte is written to disk, if it holds:
+//! refuses the archive, before a byte is written to disk.
 //!
-//! - a path that is absolute, has a `..` or `\0`, is over [`MAX_PATH_BYTES`],
+//! **The format is narrowed to what leaves nothing to disagree about.** This
+//! is a second tar parser, and `/usr/bin/tar` is the first: they must read an
+//! archive the same way, or what the reader checked is not what `tar` writes.
+//! Every extension (PAX `size` and `GNU.sparse.*`, GNU long names, hard links)
+//! is a way for them to differ. So the release is built as plain `ustar` (the
+//! packager runs `tar --format ustar`, and refuses to build what does not fit),
+//! and this reader accepts **only** ustar headers whose type is a file (`0`), a
+//! folder (`5`) or a symlink (`2`), and refuses every other type by that type
+//! alone, before it looks at a size: PAX (`x`, `g`), GNU long names (`L`, `K`),
+//! sparse files (`S`), hard links (`1`), devices, fifos, contiguous files and
+//! anything unknown. With only those, the header's size field is the only
+//! thing that moves the cursor through the archive, and a folder or symlink
+//! has to say size 0, so the two parsers walk it the same way.
+//!
+//! Also refused, whatever else is right:
+//! - a path that is absolute, has a `..` or a NUL, is over [`MAX_PATH_BYTES`],
 //!   or is not under the one top folder (`vrelay-<version>`);
-//! - a symlink whose target is absolute, empty, or leaves the top folder
-//!   once resolved from where the link sits; a hard link whose target is not
-//!   a path inside the top folder;
-//! - anything written *through* a symlink the archive made earlier;
-//! - a device, a fifo, an entry of a type this does not know, or a mode with
-//!   a setuid or setgid bit;
+//! - a symlink to an absolute path or an empty one, and a symlink that leaves
+//!   the top folder: the whole archive is modelled first (every symlink in
+//!   it), and each link's target is resolved through that model, following
+//!   chains of links up to [`MAX_LINK_HOPS`] (a longer chain, or a loop, is
+//!   refused);
+//! - an entry whose path passes through a symlink of the archive (writing
+//!   through a link), wherever in the archive that link is;
+//! - a setuid or setgid mode;
 //! - more than [`MAX_ENTRIES`] entries, a file over [`MAX_FILE_BYTES`], or an
-//!   expanded size (what `gzip -dc` produces) over [`MAX_EXPANDED_BYTES`]
-//!   (a compression bomb stops at the cap: the reader stops asking);
-//! - bytes after the end of the archive, a header whose checksum is wrong, or
-//!   anything that is not a gzip file.
+//!   expanded size (what `gzip -dc` produces) over [`MAX_EXPANDED_BYTES`] (a
+//!   compression bomb stops at the cap: the reader stops asking);
+//! - bytes after the end of the archive, a header whose checksum is wrong or
+//!   that is not `ustar`, and anything that is not a gzip file.
 //!
 //! The caps: the real release holds about 29,000 entries, its largest file is
 //! 18 MB and it expands to about 232 MB (pnpm's store of ~600 packages), so
 //! the caps are about three times that. Extraction then uses `tar` with
-//! `--no-same-owner --no-same-permissions`, which refuses unsafe paths of its
-//! own accord as well; this reader is what makes that a second line.
-//!
-//! Handled: ustar (with prefix), GNU long names (`L`, `K`), pax headers (`x`,
-//! `g`: `path`, `linkpath` and `size` are honoured, the rest ignored).
+//! `--no-same-owner --no-same-permissions`.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -64,8 +77,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_EXPANDED_BYTES: u64 = 1024 * 1024 * 1024;
 /// Longest path or link target.
 pub const MAX_PATH_BYTES: usize = 1024;
-/// Largest pax or GNU long-name header read.
-const MAX_META_BYTES: u64 = 64 * 1024;
+/// Most symlinks one path may pass through before it is called a loop.
+pub const MAX_LINK_HOPS: u32 = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -156,64 +169,6 @@ fn text(field: &[u8]) -> Vec<u8> {
     field.iter().take_while(|b| **b != 0).copied().collect()
 }
 
-/// What a pax header says, the keys that matter.
-#[derive(Default)]
-struct Pax {
-    path: Option<Vec<u8>>,
-    linkpath: Option<Vec<u8>>,
-    size: Option<u64>,
-}
-
-fn parse_pax(data: &[u8], into: &mut Pax) -> Result<()> {
-    let mut rest = data;
-    while !rest.is_empty() {
-        let sp = rest
-            .iter()
-            .position(|b| *b == b' ')
-            .ok_or("a pax header is damaged")?;
-        let len: usize = std::str::from_utf8(&rest[..sp])
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .ok_or("a pax header is damaged")?;
-        if len <= sp + 1 || len > rest.len() || rest[len - 1] != b'\n' {
-            return Err("a pax header is damaged".into());
-        }
-        let record = &rest[sp + 1..len - 1];
-        rest = &rest[len..];
-        let Some(eq) = record.iter().position(|b| *b == b'=') else {
-            continue;
-        };
-        let (key, value) = (&record[..eq], &record[eq + 1..]);
-        match key {
-            b"path" => into.path = Some(value.to_vec()),
-            b"linkpath" => into.linkpath = Some(value.to_vec()),
-            b"size" => {
-                into.size = Some(
-                    std::str::from_utf8(value)
-                        .ok()
-                        .and_then(|s| s.parse().ok())
-                        .ok_or("a pax size is not a number")?,
-                )
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn read_meta<R: Read>(r: &mut Counted<R>, size: u64) -> Result<Vec<u8>> {
-    if size > MAX_META_BYTES {
-        return Err("a tar header's extension is unreasonably large".into());
-    }
-    let padded = size.div_ceil(512) * 512;
-    let mut buf = vec![0u8; padded as usize];
-    if padded > 0 && !r.block(&mut buf)? {
-        return Err("the tarball ends in the middle of an entry".into());
-    }
-    buf.truncate(size as usize);
-    Ok(buf)
-}
-
 /// The components of an archive path, refusing what must never be one.
 fn components<'a>(raw: &'a [u8], what: &str) -> Result<Vec<&'a [u8]>> {
     let shown = String::from_utf8_lossy(raw).into_owned();
@@ -244,6 +199,62 @@ fn components<'a>(raw: &'a [u8], what: &str) -> Result<Vec<&'a [u8]>> {
     Ok(out)
 }
 
+type Path8 = Vec<Vec<u8>>;
+
+fn shown(p: &[Vec<u8>]) -> String {
+    p.iter()
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The archive's symlinks, as a model of the folder `tar` would make.
+struct Model {
+    top: Vec<u8>,
+    /// Each symlink's path and what it says.
+    links: HashMap<Path8, Vec<u8>>,
+}
+
+impl Model {
+    /// Where `path` (a list of components, the first being the top folder)
+    /// really is, once every symlink on the way is followed, the last
+    /// component's too: the folder it ends in must be inside the top folder at
+    /// every step. `hops` counts links followed, across the whole walk.
+    fn resolve(&self, start: Path8, rel: &[u8], hops: &mut u32) -> Result<Path8> {
+        let mut at = start;
+        for c in rel.split(|b| *b == b'/') {
+            match c {
+                b"" | b"." => continue,
+                b".." => {
+                    at.pop();
+                }
+                c => at.push(c.to_vec()),
+            }
+            if at.first() != Some(&self.top) {
+                return Err("leaves its folder".into());
+            }
+            if let Some(target) = self.links.get(&at) {
+                *hops += 1;
+                if *hops > MAX_LINK_HOPS {
+                    return Err(format!(
+                        "passes through more than {MAX_LINK_HOPS} symbolic links (a loop?)"
+                    ));
+                }
+                at.pop();
+                at = self.resolve(at, target, hops)?;
+            }
+        }
+        if at.first() != Some(&self.top) {
+            return Err("leaves its folder".into());
+        }
+        Ok(at)
+    }
+}
+
+struct Entry {
+    path: Path8,
+}
+
 /// Reads a tar stream and refuses anything unsafe (see the module).
 /// `top` is the one folder everything must be inside.
 pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary> {
@@ -253,12 +264,14 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
         cap: limits.max_expanded_bytes,
     };
     let top = top.as_bytes();
-    let mut entries = 0u64;
-    let mut links: HashSet<Vec<Vec<u8>>> = HashSet::new();
-    let mut pax = Pax::default();
-    let mut long_name: Option<Vec<u8>> = None;
-    let mut long_link: Option<Vec<u8>> = None;
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut model = Model {
+        top: top.to_vec(),
+        links: HashMap::new(),
+    };
     let mut block = [0u8; 512];
+    // First pass: every header is read (and refused or kept); the symlinks
+    // are collected. Nothing is decided about a link until all are known.
     loop {
         if !r.block(&mut block)? {
             break;
@@ -301,59 +314,44 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
         if want != have {
             return Err("the file is not a tar archive (a header's checksum is wrong)".into());
         }
-        let kind = block[156];
-        let mut size = octal(&block[124..136])?;
-        match kind {
-            b'x' => {
-                let data = read_meta(&mut r, size)?;
-                parse_pax(&data, &mut pax)?;
-                continue;
-            }
-            b'g' => {
-                let data = read_meta(&mut r, size)?;
-                let mut global = Pax::default();
-                parse_pax(&data, &mut global)?;
-                if global.path.is_some() || global.linkpath.is_some() {
-                    return Err("the tarball has a global pax path".into());
-                }
-                continue;
-            }
-            b'L' => {
-                long_name = Some(text(&read_meta(&mut r, size)?));
-                continue;
-            }
-            b'K' => {
-                long_link = Some(text(&read_meta(&mut r, size)?));
-                continue;
-            }
-            _ => {}
+        // Plain ustar, and only three kinds of entry, decided by the type
+        // alone, before any size is looked at.
+        if &block[257..263] != b"ustar\0" || &block[263..265] != b"00" {
+            return Err(
+                "the tarball is not plain ustar (a header has another magic): the release is \
+                 built as ustar"
+                    .into(),
+            );
         }
-        // A real entry: its name, link target and size, with what the
-        // headers before it said taking precedence.
+        let kind = block[156];
+        match kind {
+            b'0' | 0 | b'5' | b'2' => {}
+            b'x' | b'g' => {
+                return Err("the tarball has a PAX header, which a release never holds".into())
+            }
+            b'L' | b'K' => {
+                return Err(
+                    "the tarball has a GNU long-name header, which a release never holds".into(),
+                )
+            }
+            b'S' => return Err("the tarball has a sparse file, which a release never holds".into()),
+            b'1' => return Err("the tarball has a hard link, which a release never holds".into()),
+            b'3' | b'4' | b'6' => return Err("the tarball has a device or fifo".into()),
+            other => {
+                return Err(format!(
+                    "the tarball has an entry of a type this does not accept ({:?})",
+                    other as char
+                ))
+            }
+        }
+        let size = octal(&block[124..136])?;
         let mut name = text(&block[0..100]);
         let prefix = text(&block[345..500]);
-        let ustar = &block[257..262] == b"ustar";
-        if ustar && !prefix.is_empty() {
+        if !prefix.is_empty() {
             name = [prefix.as_slice(), b"/", name.as_slice()].concat();
         }
-        if let Some(n) = long_name.take() {
-            name = n;
-        }
-        if let Some(n) = pax.path.take() {
-            name = n;
-        }
-        let mut link = text(&block[157..257]);
-        if let Some(l) = long_link.take() {
-            link = l;
-        }
-        if let Some(l) = pax.linkpath.take() {
-            link = l;
-        }
-        if let Some(s) = pax.size.take() {
-            size = s;
-        }
-        entries += 1;
-        if entries > limits.max_entries {
+        let link = text(&block[157..257]);
+        if entries.len() as u64 >= limits.max_entries {
             return Err(format!(
                 "the tarball holds more than {} entries",
                 limits.max_entries
@@ -374,18 +372,9 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
                 String::from_utf8_lossy(top)
             ));
         }
-        // Not through a link the archive made.
-        for end in 1..parts.len() {
-            let prefix: Vec<Vec<u8>> = parts[..end].iter().map(|c| c.to_vec()).collect();
-            if links.contains(&prefix) {
-                return Err(format!(
-                    "the tarball writes {:?} through a symbolic link it made",
-                    String::from_utf8_lossy(&name)
-                ));
-            }
-        }
+        let path: Path8 = parts.iter().map(|c| c.to_vec()).collect();
         match kind {
-            b'0' | 0 | b'7' => {
+            b'0' | 0 => {
                 if size > limits.max_file_bytes {
                     return Err(format!(
                         "the tarball has a file over {} bytes: {}",
@@ -393,73 +382,76 @@ pub fn inspect(stream: impl Read, limits: &Limits, top: &str) -> Result<Summary>
                         String::from_utf8_lossy(&name)
                     ));
                 }
-                if r.read + size.div_ceil(512) * 512 > r.cap {
+                let padded = size.div_ceil(512) * 512;
+                if r.read + padded > r.cap {
                     return Err(format!("the tarball expands to more than {} bytes", r.cap));
                 }
-                r.skip(size.div_ceil(512) * 512)?;
+                r.skip(padded)?;
             }
-            b'5' => {}
-            b'2' => {
-                let raw = String::from_utf8_lossy(&link).into_owned();
-                if link.is_empty() || link.len() > MAX_PATH_BYTES || link.contains(&0) {
+            // A folder and a symlink have no data: a size here would make
+            // `tar` and this reader walk the archive differently.
+            b'5' | b'2' => {
+                if size != 0 {
                     return Err(format!(
-                        "the tarball has a symbolic link with a bad target: {}",
+                        "the tarball has a folder or symbolic link with a size: {}",
                         String::from_utf8_lossy(&name)
                     ));
                 }
-                if link[0] == b'/' {
-                    return Err(format!(
-                        "the tarball has a symbolic link to an absolute path: {} -> {raw}",
-                        String::from_utf8_lossy(&name)
-                    ));
-                }
-                // Resolved from the folder the link sits in, at every step: it
-                // must stay inside the top folder.
-                let mut at: Vec<&[u8]> = parts[..parts.len() - 1].to_vec();
-                for c in link.split(|b| *b == b'/') {
-                    match c {
-                        b"" | b"." => {}
-                        b".." => {
-                            at.pop();
-                        }
-                        c => at.push(c),
-                    }
-                    if at.first().is_none_or(|t| *t != top) {
+                if kind == b'2' {
+                    if link.is_empty() || link.len() > MAX_PATH_BYTES || link.contains(&0) {
                         return Err(format!(
-                            "the tarball has a symbolic link that leaves its folder: {} -> {raw}",
+                            "the tarball has a symbolic link with a bad target: {}",
+                            String::from_utf8_lossy(&name)
+                        ));
+                    }
+                    if link[0] == b'/' {
+                        return Err(format!(
+                            "the tarball has a symbolic link to an absolute path: {} -> {}",
+                            String::from_utf8_lossy(&name),
+                            String::from_utf8_lossy(&link)
+                        ));
+                    }
+                    if model.links.insert(path.clone(), link).is_some() {
+                        return Err(format!(
+                            "the tarball has two symbolic links at {}",
                             String::from_utf8_lossy(&name)
                         ));
                     }
                 }
-                links.insert(parts.iter().map(|c| c.to_vec()).collect());
             }
-            b'1' => {
-                let target = components(&link, "hard link target")?;
-                if target.first().is_none_or(|t| *t != top) {
-                    return Err(format!(
-                        "the tarball has a hard link to a path outside its folder: {} -> {}",
-                        String::from_utf8_lossy(&name),
-                        String::from_utf8_lossy(&link)
-                    ));
-                }
-            }
-            b'3' | b'4' | b'6' => {
+            _ => unreachable!("the types were narrowed above"),
+        }
+        entries.push(Entry { path });
+    }
+
+    // Second pass, over the whole model.
+    // 1. No entry is written through a symlink: no proper prefix of its path
+    //    is a link of the archive, wherever the link came in the stream.
+    for e in &entries {
+        for end in 1..e.path.len() {
+            if model.links.contains_key(&e.path[..end]) {
                 return Err(format!(
-                    "the tarball has a device or fifo: {}",
-                    String::from_utf8_lossy(&name)
-                ))
-            }
-            other => {
-                return Err(format!(
-                    "the tarball has an entry of a type this does not accept ({:?}): {}",
-                    other as char,
-                    String::from_utf8_lossy(&name)
-                ))
+                    "the tarball writes {} through the symbolic link {}",
+                    shown(&e.path),
+                    shown(&e.path[..end])
+                ));
             }
         }
     }
+    // 2. Every link, chains included, ends inside the folder.
+    for (path, target) in &model.links {
+        let mut hops = 0;
+        let parent: Path8 = path[..path.len() - 1].to_vec();
+        model.resolve(parent, target, &mut hops).map_err(|why| {
+            format!(
+                "the tarball has a symbolic link that {why}: {} -> {}",
+                shown(path),
+                String::from_utf8_lossy(target)
+            )
+        })?;
+    }
     Ok(Summary {
-        entries,
+        entries: entries.len() as u64,
         expanded_bytes: r.read,
     })
 }

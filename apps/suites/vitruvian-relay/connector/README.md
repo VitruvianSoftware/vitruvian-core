@@ -83,6 +83,13 @@ extension `vitruvian-desktop-relay-mcp-<version>.mcpb` to the GitHub release
 `vitruvian-relay-connector-v<version>`; the job fails unless all three are on it. The version lives in `src/version.rs`
 (release-please edits it), not in `Cargo.toml`.
 
+The tarball is written as plain `ustar` (`tar --format ustar`; `package` fails
+rather than write another format). A ustar link holds at most 100 bytes of
+target, which a few of pnpm's store links exceed, so `package` gives the store
+folders those links name a short name (`s-` and 12 hex digits of the old
+name's SHA-256) and rewrites the links to match; every package still resolves
+to the same package.
+
 **Auto-update.** The installer also loads a second LaunchAgent,
 `com.vitruvian.vrelay.update`, which runs `vrelay update` when you log in and
 every 6 hours. It reads the newest release from GitHub's public API (no token)
@@ -93,13 +100,17 @@ refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
 - the tarball does not match its `.sha256`;
 - the unpacked `node_modules/` (or `plugin/`) is not what the release's signed
   `install` was built with (the installer's own check, see above);
-- the tarball is not safe to unpack: it is read before anything is written,
-  and refused for an absolute path or a `..`, a link that leaves the
-  release folder or an entry written through one, a device or fifo, a setuid
-  or setgid mode, more than 100,000 entries (the real one has about 29,000), a
-  file over 256 MiB (the largest real one is 18 MB) or an expansion past
-  1 GiB (the real one is about 232 MB), or anything that is not one
-  `vrelay-<version>/` folder;
+- the tarball is not safe to unpack. It is read before anything is written, by
+  a small reader that and `tar` must see the same archive through, so the
+  release is plain `ustar` and the reader accepts only files, folders and
+  symlinks: any other entry type (PAX headers, GNU long names or sparse files,
+  hard links, devices, fifos) is refused by its type alone. Also refused: an
+  absolute path or a `..`, a symlink (the whole archive is modelled, and chains
+  of links followed, up to 40) that leaves the release folder, an entry
+  written through a symlink, a setuid or setgid mode, more than 100,000
+  entries (the real one has about 29,000), a file over 256 MiB (the largest
+  real one is 18 MB) or an expansion past 1 GiB (the real one is about
+  232 MB), or anything that is not one `vrelay-<version>/` folder;
 - `vrelay` or `install` in it fail `codesign --verify --strict` against the
   requirement "a Developer ID Application certificate of the same Team ID as
   the vrelay that is running" (`anchor apple generic`, that team in the
@@ -118,7 +129,11 @@ refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
 An update stops desktop-commander, which cuts off a call in progress, so when
 `status.json` says calls are running the update is put off to the next run
 (`deferred:` in `update.log`) and goes ahead anyway once it has waited 24
-hours. Nothing installs while another install, uninstall or update runs (they
+hours (the wait is counted from the first deferral, and a failed attempt does
+not restart it). A call that starts in the moments `status.json` does not show
+yet is not cut off either: told to stop (SIGTERM), `vrelay run` takes no new
+call (it answers "vrelay is restarting"), lets the running ones finish and
+send their results for up to 15 seconds, and exits inside launchd's 20. Nothing installs while another install, uninstall or update runs (they
 share a lock; a second one waits up to two minutes, then says so and changes
 nothing). The installer waits for the running agent to stop as long as launchd
 allows it (the `ExitTimeOut` in its plist, set to 20 s, plus 5 s), and loads the

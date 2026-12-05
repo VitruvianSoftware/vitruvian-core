@@ -25,11 +25,14 @@
 use crate::layout::{self, fake_package, rg_platform, test_dir};
 use crate::package::*;
 use crate::{Inputs, Tools};
+use std::os::unix::fs::symlink;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use vitruvian_relay_connector::update::{check_unpacked, parse_checksum, sha256_hex, tarball_name};
+use vitruvian_relay_connector::update::{
+    check_unpacked, checksum_name, parse_checksum, sha256_hex, tarball_name,
+};
 use vitruvian_relay_connector::version::Version;
 
 fn v() -> Version {
@@ -513,4 +516,254 @@ fn ad_hoc_resigning_asks_codesign_for_a_dash_identity() {
         ..tools
     };
     assert!(resign_ad_hoc(&missing, Path::new("/x/install")).is_err());
+}
+
+// ---- The tarball is plain ustar: only files, folders and symlinks -------------
+
+/// The first character of each mode in `tar -tvzf`: `-` file, `d` folder, `l`
+/// symlink, anything else is a type the updater refuses.
+fn entry_kinds(tarball: &Path) -> std::collections::BTreeSet<char> {
+    let out = Command::new("tar")
+        .arg("-tvzf")
+        .arg(tarball)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| l.chars().next().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_tarball_holds_only_files_folders_and_symlinks_in_plain_ustar() {
+    let t = test_dir("pkg-ustar");
+    let (_, p) = build(&t, true);
+    assert_eq!(
+        entry_kinds(&p.tarball),
+        ['-', 'd', 'l'].into_iter().collect()
+    );
+    // Every header says ustar, and none is a PAX or GNU extension.
+    let raw = Command::new("/usr/bin/gzip")
+        .arg("-dc")
+        .arg(&p.tarball)
+        .output()
+        .unwrap()
+        .stdout;
+    let mut at = 0;
+    let mut headers = 0;
+    while at + 512 <= raw.len() && raw[at..at + 512].iter().any(|b| *b != 0) {
+        let h = &raw[at..at + 512];
+        assert_eq!(&h[257..265], b"ustar\x0000", "header {headers}");
+        assert!(
+            matches!(h[156], b'0' | 0 | b'5' | b'2'),
+            "type {:?}",
+            h[156] as char
+        );
+        let size = usize::from_str_radix(
+            std::str::from_utf8(&h[124..135])
+                .unwrap()
+                .trim_matches(|c| c == '\0' || c == ' '),
+            8,
+        )
+        .unwrap();
+        at += 512 + size.div_ceil(512) * 512;
+        headers += 1;
+    }
+    assert!(headers > 10, "{headers}");
+    // And the updater's own reader takes it, with every entry counted.
+    let said = vitruvian_relay_connector::tarcheck::inspect_file(
+        &p.tarball,
+        &vitruvian_relay_connector::tarcheck::LIMITS,
+        "vrelay-0.3.1",
+    )
+    .unwrap();
+    assert_eq!(said.entries as usize, headers);
+}
+
+#[test]
+fn a_path_ustar_cannot_hold_fails_the_build_and_leaves_no_tarball() {
+    let t = test_dir("pkg-ustar-long-path");
+    let i = inputs(&t, false);
+    // 4 x 80 characters below node_modules: past ustar's 255 for the whole path.
+    let mut deep = i.node_modules.clone();
+    for k in 0..4 {
+        deep = deep.join(format!("{}{k}", "d".repeat(79)));
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(deep.join("index.js"), "x").unwrap();
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    let err = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap_err();
+    assert!(
+        err.contains("ustar") || err.contains("holds") || err.contains("not one the updater"),
+        "{err}"
+    );
+    assert!(!t.join("out").join(tarball_name(&v())).exists());
+    assert!(!t.join("out").join(checksum_name(&v())).exists());
+}
+
+/// Every symlink under `dir`: its path and target.
+fn all_links(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let m = std::fs::symlink_metadata(&p).unwrap();
+        if m.file_type().is_symlink() {
+            out.push((
+                p.clone(),
+                std::fs::read_link(&p)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+        } else if m.is_dir() {
+            out.extend(all_links(&p));
+        }
+    }
+    out
+}
+
+/// Two store folders with names as long as the real ones (the longest real
+/// target is 124 bytes), linked to each other the way pnpm links them.
+fn add_long_store_links(nm: &Path) {
+    let a = "micromark-util-decode-numeric-character-reference@2.0.1";
+    let b = "mdast-util-from-markdown@2.1.0";
+    let pkg = "micromark-util-decode-numeric-character-reference";
+    let store = nm.join(".aspect_rules_js");
+    std::fs::create_dir_all(store.join(a).join("node_modules").join(pkg)).unwrap();
+    std::fs::write(
+        store
+            .join(a)
+            .join("node_modules")
+            .join(pkg)
+            .join("index.js"),
+        "decode\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(store.join(b).join("node_modules")).unwrap();
+    symlink(
+        format!("../../{a}/node_modules/{pkg}"),
+        store.join(b).join("node_modules").join(pkg),
+    )
+    .unwrap();
+    // A link in a third place that names the same long folder.
+    std::fs::create_dir_all(store.join("short@1.0.0/node_modules")).unwrap();
+    symlink(
+        format!("../../{a}/node_modules/{pkg}"),
+        store.join("short@1.0.0/node_modules").join(pkg),
+    )
+    .unwrap();
+}
+
+#[test]
+fn store_folders_with_long_names_are_shortened_so_the_package_fits_ustar() {
+    let t = test_dir("pkg-store-links");
+    let i = inputs(&t, false);
+    add_long_store_links(&i.node_modules);
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    let nm = folder.join("node_modules");
+    // Every target fits a ustar header now.
+    let links = all_links(&nm);
+    assert!(links.len() > 4);
+    for (l, target) in &links {
+        assert!(target.len() <= USTAR_LINK_MAX, "{}: {target}", l.display());
+    }
+    // The long-named folder was renamed (to a short name that is a function of
+    // the old one), and the short ones were not.
+    let store: Vec<String> = std::fs::read_dir(nm.join(".aspect_rules_js"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(
+        !store.iter().any(|n| n.starts_with("micromark-util")),
+        "{store:?}"
+    );
+    assert!(
+        store.iter().any(|n| n.starts_with("s-") && n.len() == 14),
+        "{store:?}"
+    );
+    assert!(store.contains(&"short@1.0.0".to_string()), "{store:?}");
+    // Both links still reach the same package, and its file, by the same route.
+    let pkg = "micromark-util-decode-numeric-character-reference";
+    for from in ["mdast-util-from-markdown@2.1.0", "short@1.0.0"] {
+        let via = nm
+            .join(".aspect_rules_js")
+            .join(from)
+            .join("node_modules")
+            .join(pkg)
+            .join("index.js");
+        assert_eq!(std::fs::read_to_string(&via).unwrap(), "decode\n", "{from}");
+    }
+    // The package that has to be found still is, as Node looks.
+    assert!(layout::find_rg(&nm, &rg_platform().unwrap()).is_ok());
+    assert!(nm.join(layout::DC_PACKAGE).join(layout::DC_ENTRY).is_file());
+    // It is a function of the names: the same inputs give the same tree.
+    let t2 = test_dir("pkg-store-links-again");
+    let i2 = inputs(&t2, false);
+    add_long_store_links(&i2.node_modules);
+    let folder2 = assemble(&i2, &v(), &t2.join("stage")).unwrap();
+    assert_eq!(
+        crate::payload::tree_hash(&nm).unwrap(),
+        crate::payload::tree_hash(&folder2.join("node_modules")).unwrap()
+    );
+    // And it packs as plain ustar, which it did not before.
+    let packaged = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap();
+    assert!(packaged.tarball.is_file());
+}
+
+#[test]
+fn a_link_that_no_store_rename_can_shorten_fails_the_build() {
+    let t = test_dir("pkg-ustar-long-link");
+    let i = inputs(&t, false);
+    let target = (0..30)
+        .map(|k| format!("dir{k}"))
+        .collect::<Vec<_>>()
+        .join("/");
+    assert!(target.len() > USTAR_LINK_MAX);
+    symlink(&target, i.node_modules.join("longlink")).unwrap();
+    let err = assemble(&i, &v(), &t.join("stage")).unwrap_err();
+    assert!(
+        err.contains("over what a ustar header holds") && err.contains("longlink"),
+        "{err}"
+    );
+}
+
+#[test]
+fn pack_itself_refuses_a_link_ustar_cannot_hold_and_leaves_no_tarball() {
+    // The same, past assemble (something put it there after): `tar` only
+    // warns and leaves the entry out, and pack turns that into the error.
+    let t = test_dir("pkg-ustar-long-link-pack");
+    let i = inputs(&t, false);
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    let target = (0..30)
+        .map(|k| format!("dir{k}"))
+        .collect::<Vec<_>>()
+        .join("/");
+    symlink(&target, folder.join("node_modules/longlink")).unwrap();
+    let err = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap_err();
+    assert!(err.contains("plain ustar"), "{err}");
+    assert!(!t.join("out").join(tarball_name(&v())).exists());
+}
+
+#[test]
+fn a_tar_that_exits_zero_with_an_entry_missing_is_caught_by_the_count() {
+    // A stand-in `tar` that writes the real archive and exits 0 in silence, but
+    // after it the folder holds one more entry than the archive does (what a
+    // tar that drops what it cannot hold looks like from outside).
+    let t = test_dir("pkg-tar-drops");
+    let (folder, _) = build(&t, false);
+    let stand_in = t.join("tar-that-drops");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\ntar \"$@\" || exit $?\nprintf late > {}/added-after\n",
+            folder.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = pack(&folder, &v(), &t.join("out2"), &stand_in).unwrap_err();
+    assert!(err.contains("tar left some out"), "{err}");
+    assert!(!t.join("out2").join(tarball_name(&v())).exists());
 }

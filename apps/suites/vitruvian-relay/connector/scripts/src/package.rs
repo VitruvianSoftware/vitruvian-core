@@ -49,7 +49,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use vitruvian_relay_connector::update::{checksum_name, folder_name, sha256_file, tarball_name};
+use vitruvian_relay_connector::tarcheck::{inspect_file, LIMITS};
+use vitruvian_relay_connector::update::{
+    checksum_name, folder_name, sha256_file, sha256_hex, tarball_name,
+};
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
 
@@ -129,6 +132,9 @@ pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<Pa
     // follows them, so the tarball stands alone.
     let nm = folder.join("node_modules");
     layout::copy_tree(&i.node_modules, &nm)?;
+    // A ustar link holds a target of at most 100 bytes, and pnpm's store
+    // names make a few longer: shorten those store folders' names.
+    shorten_store_links(&nm)?;
     // The search the install checks for on this Mac must be in the package.
     let platform = layout::rg_platform()
         .ok_or("@vscode/ripgrep has no rg for this platform, so search would not work")?;
@@ -138,6 +144,97 @@ pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<Pa
         layout::copy_tree(plugin, &folder.join("plugin"))?;
     }
     Ok(folder)
+}
+
+/// The longest symlink target a ustar header holds.
+pub const USTAR_LINK_MAX: usize = 100;
+
+/// pnpm's virtual store (`.aspect_rules_js/<name>@<version>/node_modules/...`)
+/// links packages to each other with relative targets that include a store
+/// folder's whole name, so a few exceed what a ustar header holds
+/// ([`USTAR_LINK_MAX`]). Ustar is what the release is written in, so rather
+/// than another format, the store folder in such a target gets a short name
+/// (`s-` and 12 hex digits of the SHA-256 of the old one: deterministic, so the
+/// package and its hashes are the same every build), and every link that names
+/// it is rewritten. Each store folder moves as a whole inside the same parent,
+/// so every link between packages still resolves, to the same package, and
+/// Node finds each package's dependencies where it did. Only the folders a long
+/// link needs are renamed. A link that is still too long afterwards (no store
+/// folder in it to shorten) is an error. Returns how many were renamed.
+pub fn shorten_store_links(nm: &Path) -> Result<usize> {
+    fn links(dir: &Path, out: &mut Vec<(PathBuf, PathBuf)>) -> Result<()> {
+        for e in std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))? {
+            let path = e
+                .map_err(|e| format!("read {}: {e}", dir.display()))?
+                .path();
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("read {}: {e}", path.display()))?;
+            if meta.file_type().is_symlink() {
+                let t = std::fs::read_link(&path)
+                    .map_err(|e| format!("read {}: {e}", path.display()))?;
+                out.push((path, t));
+            } else if meta.is_dir() {
+                links(&path, out)?;
+            }
+        }
+        Ok(())
+    }
+    let store = nm.join(".aspect_rules_js");
+    let mut renamed = 0;
+    for _ in 0..=1024 {
+        let mut all = Vec::new();
+        links(nm, &mut all)?;
+        let Some((link, target)) = all
+            .iter()
+            .find(|(_, t)| t.as_os_str().len() > USTAR_LINK_MAX)
+        else {
+            return Ok(renamed);
+        };
+        let stores: std::collections::HashSet<String> = std::fs::read_dir(&store)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let t = target.to_string_lossy().into_owned();
+        let Some(old) = t
+            .split('/')
+            .filter(|c| stores.contains(*c))
+            .max_by_key(|c| c.len())
+            .map(str::to_string)
+        else {
+            return Err(format!(
+                "{} is a link whose target ({} bytes) is over what a ustar header holds \
+                 ({USTAR_LINK_MAX}) and names no store folder that could be shortened: {t}",
+                link.display(),
+                t.len()
+            ));
+        };
+        let alias = format!("s-{}", &sha256_hex(old.as_bytes())[..12]);
+        let to = store.join(&alias);
+        if std::fs::symlink_metadata(&to).is_ok() {
+            return Err(format!("the store folder name {alias} is already taken"));
+        }
+        std::fs::rename(store.join(&old), &to)
+            .map_err(|e| format!("rename {} to {alias}: {e}", old))?;
+        // Every link that names the folder, wherever it is.
+        for (path, target) in &all {
+            let text = target.to_string_lossy();
+            if !text.split('/').any(|c| c == old) {
+                continue;
+            }
+            let new: Vec<&str> = text
+                .split('/')
+                .map(|c| if c == old { alias.as_str() } else { c })
+                .collect();
+            std::fs::remove_file(path).map_err(|e| format!("replace {}: {e}", path.display()))?;
+            std::os::unix::fs::symlink(new.join("/"), path)
+                .map_err(|e| format!("link {}: {e}", path.display()))?;
+        }
+        renamed += 1;
+    }
+    Err("too many store folders needed shortening".into())
 }
 
 /// Gives `install` an ad hoc signature (`codesign --force --sign -`). Filling
@@ -239,9 +336,31 @@ pub struct Packaged {
     pub checksum: PathBuf,
 }
 
+/// How many entries `tar` should write for the folder: it, and everything
+/// below it (links counted, not followed).
+fn count_entries(p: &Path) -> Result<u64> {
+    let meta = std::fs::symlink_metadata(p).map_err(|e| format!("read {}: {e}", p.display()))?;
+    let mut n = 1;
+    if meta.is_dir() {
+        for e in std::fs::read_dir(p).map_err(|e| format!("read {}: {e}", p.display()))? {
+            n += count_entries(&e.map_err(|e| format!("read {}: {e}", p.display()))?.path())?;
+        }
+    }
+    Ok(n)
+}
+
 /// `tar`s the release folder (the one `assemble` returned) into
 /// `out/vrelay-<v>-darwin-arm64.tar.gz` and writes the `.sha256` beside it, in
 /// the form `shasum -a 256` prints.
+///
+/// The archive is **plain ustar** (`--format ustar`, no extended attributes, no
+/// AppleDouble files): only files, folders and symlinks, with no PAX or GNU
+/// extension headers, so that the updater's reader and `tar` read it the same
+/// way (see `vitruvian_relay_connector::tarcheck`). What ustar cannot hold (a
+/// path over its 255 bytes, a link target over 100) is an error here, never a
+/// fallback to another format: `tar` only warns about such an entry and leaves
+/// it out, so any warning is an error, and the archive must hold exactly as
+/// many entries as the folder does and pass the updater's own reader.
 pub fn pack(folder: &Path, version: &Version, out: &Path, tar: &Path) -> Result<Packaged> {
     std::fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
     let tarball = out.join(tarball_name(version));
@@ -251,8 +370,13 @@ pub fn pack(folder: &Path, version: &Version, out: &Path, tar: &Path) -> Result<
         .file_name()
         .ok_or("the release folder has no name")?
         .to_owned();
+    let _ = std::fs::remove_file(&tarball);
+    let refuse = |why: String| {
+        let _ = std::fs::remove_file(&tarball);
+        Err(why)
+    };
     let made = Command::new(tar)
-        .arg("-czf")
+        .args(["--format", "ustar", "--no-xattrs", "-czf"])
         .arg(&tarball)
         .arg("-C")
         .arg(parent)
@@ -261,10 +385,27 @@ pub fn pack(folder: &Path, version: &Version, out: &Path, tar: &Path) -> Result<
         .env("COPYFILE_DISABLE", "1")
         .output()
         .map_err(|e| format!("cannot run {}: {e}", tar.display()))?;
-    if !made.status.success() {
-        return Err(format!(
-            "tar failed: {}",
+    if !made.status.success() || !made.stderr.is_empty() {
+        return refuse(format!(
+            "tar could not write the release as plain ustar (a path or a link target too long \
+             for it, or a warning): {}",
             String::from_utf8_lossy(&made.stderr).trim()
+        ));
+    }
+    let top = folder_name(version);
+    let said = match inspect_file(&tarball, &LIMITS, &top) {
+        Ok(s) => s,
+        Err(e) => {
+            return refuse(format!(
+                "the tarball is not one the updater would unpack: {e}"
+            ))
+        }
+    };
+    let want = count_entries(folder)?;
+    if said.entries != want {
+        return refuse(format!(
+            "the tarball holds {} entries but the folder holds {want}: tar left some out",
+            said.entries
         ));
     }
     let sum = sha256_file(&tarball)?;

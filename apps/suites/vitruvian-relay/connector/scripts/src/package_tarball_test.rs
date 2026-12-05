@@ -168,6 +168,34 @@ fn the_package_target_makes_the_release_tarball() {
         !names.iter().any(|n| n.contains("/._")),
         "macOS metadata in the tarball"
     );
+    // Plain ustar: nothing but files, folders and symlinks, which is all the
+    // updater's reader accepts (no PAX or GNU extension, no hard link).
+    let listing = Command::new("tar")
+        .arg("-tvzf")
+        .arg(&tarball)
+        .output()
+        .unwrap();
+    let kinds: std::collections::BTreeSet<char> = String::from_utf8(listing.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| l.chars().next().unwrap())
+        .collect();
+    assert_eq!(kinds, ['-', 'd', 'l'].into_iter().collect(), "{kinds:?}");
+    assert!(
+        !names.iter().any(|n| n.contains("PaxHeader")),
+        "a PAX header is in the tarball"
+    );
+    let raw = Command::new("/usr/bin/gzip")
+        .arg("-dc")
+        .arg(&tarball)
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(
+        &raw[257..265],
+        b"ustar\x0000",
+        "the first header is not ustar"
+    );
 
     // The checksum is the tarball's, in `shasum -a 256` form.
     let line = std::fs::read_to_string(&sum).unwrap();

@@ -20,6 +20,7 @@
 
 //! The tarball reader, against archives built byte by byte: each refusal has
 //! an archive that trips it, and an archive just short of it that does not.
+//! (Plain ustar, and only files, folders and symlinks: see `tarcheck`.)
 
 use crate::state::test_dir;
 use crate::tarcheck::*;
@@ -134,6 +135,157 @@ fn a_second_top_folder_is_refused() {
     );
 }
 
+// ---- Only ustar, and only files, folders and symlinks ------------------------
+
+/// A pax `x` header carrying the given records.
+fn pax(records: &[(&str, &str)]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for (k, v) in records {
+        let body = format!(" {k}={v}\n");
+        let mut len = body.len() + 1;
+        while len.to_string().len() + body.len() != len {
+            len = len.to_string().len() + body.len();
+        }
+        data.extend(format!("{len}{body}").into_bytes());
+    }
+    let mut v = header("PaxHeader/x", b'x', data.len() as u64, "", 0o644).to_vec();
+    v.extend(&data);
+    v.resize(v.len().div_ceil(512) * 512, 0);
+    v
+}
+
+#[test]
+fn a_pax_header_is_refused_whatever_it_says() {
+    for records in [
+        vec![("path", "vrelay-1.0.0/long/but/honest")],
+        vec![("size", "512")],
+        vec![("path", "vrelay-1.0.0/../../evil")],
+        vec![
+            ("GNU.sparse.major", "1"),
+            ("GNU.sparse.minor", "0"),
+            ("GNU.sparse.realsize", "107374182400"),
+        ],
+        vec![("linkpath", "/etc/passwd")],
+        vec![],
+    ] {
+        let mut a = good();
+        a.push(pax(&records));
+        a.push(file("vrelay-1.0.0/after", b"x"));
+        refused(&archive(&a), "PAX header");
+    }
+    // The global form too.
+    let mut g = pax(&[("comment", "hello")]);
+    g[156] = b'g';
+    // (its checksum is stale: fix it)
+    let mut h = [0u8; 512];
+    h.copy_from_slice(&g[..512]);
+    h[148..156].copy_from_slice(b"        ");
+    let sum: u64 = h.iter().map(|b| *b as u64).sum();
+    h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    g[..512].copy_from_slice(&h);
+    let mut a = good();
+    a.push(g);
+    refused(&archive(&a), "PAX header");
+}
+
+#[test]
+fn the_pax_size_on_a_hard_link_smuggling_is_refused_by_type_before_any_size_is_read() {
+    // A hard link with a pax size that makes `tar` take the next block as its
+    // data while a reader that ignores pax reads it as a header: the pax
+    // header alone is refused, so the two cannot be made to disagree.
+    let mut a = good();
+    a.push(pax(&[("size", "512")]));
+    a.push(entry("vrelay-1.0.0/h", b'1', "vrelay-1.0.0/vrelay"));
+    a.push(file("vrelay-1.0.0/payload", &[0u8; 512]));
+    refused(&archive(&a), "PAX header");
+}
+
+#[test]
+fn a_gnu_sparse_file_is_refused() {
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/sparse", b'S', ""));
+    refused(&archive(&a), "sparse");
+}
+
+#[test]
+fn gnu_long_name_headers_are_refused() {
+    for kind in *b"LK" {
+        let long = b"vrelay-1.0.0/a/long/name\0";
+        let mut v = header("././@LongLink", kind, long.len() as u64, "", 0o644).to_vec();
+        v.extend(long);
+        v.resize(v.len().div_ceil(512) * 512, 0);
+        let mut a = good();
+        a.push(v);
+        a.push(file("vrelay-1.0.0/innocent", b"x"));
+        refused(&archive(&a), "GNU long-name");
+    }
+}
+
+#[test]
+fn hard_links_are_refused_even_inside_the_folder() {
+    for target in ["vrelay-1.0.0/vrelay", "/etc/passwd", "../x", "other/x"] {
+        let mut a = good();
+        a.push(entry("vrelay-1.0.0/h", b'1', target));
+        refused(&archive(&a), "hard link");
+    }
+}
+
+#[test]
+fn devices_fifos_contiguous_files_and_unknown_types_are_refused() {
+    for kind in *b"346" {
+        let mut a = good();
+        a.push(entry("vrelay-1.0.0/dev", kind, ""));
+        refused(&archive(&a), "device or fifo");
+    }
+    for kind in *b"7SZ9Dqx_" {
+        if matches!(kind, b'x' | b'S') {
+            continue;
+        }
+        let mut a = good();
+        a.push(entry("vrelay-1.0.0/odd", kind, ""));
+        refused(&archive(&a), "type this does not accept");
+    }
+}
+
+#[test]
+fn only_plain_ustar_headers_are_read() {
+    // The older GNU "ustar  \0" magic, and no magic at all (V7).
+    for (magic, ver) in [
+        (&b"ustar "[..], &b" \0"[..]),
+        (&b"\0\0\0\0\0\0"[..], &b"\0\0"[..]),
+    ] {
+        let mut h = header("vrelay-1.0.0/x", b'0', 0, "", 0o644);
+        h[257..263].copy_from_slice(
+            &[magic, &[0u8; 6][..magic.len().min(6)]].concat()[..6]
+                .iter()
+                .chain(std::iter::empty())
+                .copied()
+                .collect::<Vec<u8>>()[..6],
+        );
+        h[263..265].copy_from_slice(ver);
+        h[148..156].copy_from_slice(b"        ");
+        let sum: u64 = h.iter().map(|b| *b as u64).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut a = good();
+        a.push(h.to_vec());
+        refused(&archive(&a), "not plain ustar");
+    }
+}
+
+#[test]
+fn a_folder_or_symlink_that_claims_a_size_is_refused() {
+    // A header whose size field moves a reader on by a different number of
+    // blocks than `tar` would for it is the point of this: neither may have one.
+    for (kind, link) in [(b'5', ""), (b'2', "vrelay")] {
+        let mut a = good();
+        a.push(header("vrelay-1.0.0/odd", kind, 1024, link, 0o755).to_vec());
+        a.push(vec![0u8; 1024]);
+        refused(&archive(&a), "folder or symbolic link with a size");
+    }
+}
+
+// ---- Symlinks: the whole archive is the model --------------------------------
+
 #[test]
 fn a_symlink_that_leaves_the_folder_is_refused() {
     for (at, target) in [
@@ -159,34 +311,81 @@ fn a_symlink_that_leaves_the_folder_is_refused() {
 }
 
 #[test]
-fn a_hard_link_outside_the_folder_is_refused() {
-    for target in [
-        "/etc/passwd",
-        "../etc/passwd",
-        "other/x",
-        "vrelay-1.0.0/../x",
-    ] {
-        let mut a = good();
-        a.push(entry("vrelay-1.0.0/h", b'1', target));
-        match check(&archive(&a)) {
-            Err(e) => assert!(
-                e.contains("hard link") || e.contains("`..`") || e.contains("absolute"),
-                "{target}: {e}"
-            ),
-            Ok(_) => panic!("{target} was accepted"),
-        }
-    }
+fn a_chain_of_symlinks_that_escapes_only_through_the_chain_is_refused() {
+    // Each link on its own stays inside; sym2 goes through sym1 and out.
     let mut a = good();
-    a.push(entry("vrelay-1.0.0/h", b'1', "vrelay-1.0.0/vrelay"));
+    a.push(entry("vrelay-1.0.0/a/b/sym1", b'2', "../.."));
+    a.push(entry("vrelay-1.0.0/a/b/sym2", b'2', "sym1/../../x"));
+    refused(&archive(&a), "leaves its folder");
+    // The same two in the other order: the whole archive is read first.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/a/b/sym2", b'2', "sym1/../../x"));
+    a.push(entry("vrelay-1.0.0/a/b/sym1", b'2', "../.."));
+    refused(&archive(&a), "leaves its folder");
+    // a -> b, b -> ../..: from the top folder that is out.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/a", b'2', "b"));
+    a.push(entry("vrelay-1.0.0/b", b'2', "../.."));
+    refused(&archive(&a), "leaves its folder");
+    // A chain that stays inside is fine.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/p", b'2', "q"));
+    a.push(entry("vrelay-1.0.0/q", b'2', "r"));
+    a.push(entry("vrelay-1.0.0/r", b'2', "vrelay"));
+    check(&archive(&a)).unwrap();
+    // `sym1/../x` is the top folder's x: in.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/a/b/sym1", b'2', "../.."));
+    a.push(entry("vrelay-1.0.0/a/b/sym3", b'2', "sym1/x"));
     check(&archive(&a)).unwrap();
 }
 
 #[test]
-fn nothing_is_written_through_a_link_the_archive_made() {
+fn a_loop_or_a_chain_past_the_hop_limit_is_refused() {
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/a", b'2', "b"));
+    a.push(entry("vrelay-1.0.0/b", b'2', "a"));
+    refused(&archive(&a), "symbolic links (a loop?)");
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/self", b'2', "self"));
+    refused(&archive(&a), "symbolic links (a loop?)");
+    // A chain of n links, each to the next, ending at a file.
+    let chain = |n: usize| {
+        let mut a = good();
+        for i in 0..n {
+            let target = if i + 1 == n {
+                "vrelay".to_string()
+            } else {
+                format!("l{}", i + 1)
+            };
+            a.push(entry(&format!("vrelay-1.0.0/l{i}"), b'2', &target));
+        }
+        archive(&a)
+    };
+    check(&chain(MAX_LINK_HOPS as usize - 1)).unwrap();
+    refused(
+        &chain(MAX_LINK_HOPS as usize + 5),
+        "more than 40 symbolic links",
+    );
+}
+
+#[test]
+fn nothing_is_written_through_a_symlink_of_the_archive_wherever_it_comes() {
+    // After the link...
     let mut a = good();
     a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
     a.push(file("vrelay-1.0.0/l/evil.js", b"x"));
-    refused(&archive(&a), "through a symbolic link");
+    refused(&archive(&a), "through the symbolic link");
+    // ...and before it.
+    let mut a = good();
+    a.push(file("vrelay-1.0.0/l/evil.js", b"x"));
+    a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
+    refused(&archive(&a), "through the symbolic link");
+    // A link below a link.
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
+    a.push(entry("vrelay-1.0.0/l/inner", b'2', "x"));
+    refused(&archive(&a), "through the symbolic link");
     // A file beside the link is fine.
     let mut a = good();
     a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
@@ -195,15 +394,11 @@ fn nothing_is_written_through_a_link_the_archive_made() {
 }
 
 #[test]
-fn devices_fifos_and_unknown_types_are_refused() {
-    for kind in *b"346" {
-        let mut a = good();
-        a.push(entry("vrelay-1.0.0/dev", kind, ""));
-        refused(&archive(&a), "device or fifo");
-    }
+fn two_symlinks_at_one_path_are_refused() {
     let mut a = good();
-    a.push(entry("vrelay-1.0.0/odd", b'S', ""));
-    refused(&archive(&a), "type this does not accept");
+    a.push(entry("vrelay-1.0.0/l", b'2', "vrelay"));
+    a.push(entry("vrelay-1.0.0/l", b'2', "node_modules"));
+    refused(&archive(&a), "two symbolic links");
 }
 
 #[test]
@@ -306,68 +501,6 @@ fn bytes_after_the_end_are_refused() {
     check(&a).unwrap();
 }
 
-/// A pax `x` header carrying the given records.
-fn pax(records: &[(&str, &str)]) -> Vec<u8> {
-    let mut data = Vec::new();
-    for (k, v) in records {
-        let body = format!(" {k}={v}\n");
-        let mut len = body.len() + 1;
-        while len.to_string().len() + body.len() != len {
-            len = len.to_string().len() + body.len();
-        }
-        data.extend(format!("{len}{body}").into_bytes());
-    }
-    let mut v = header("PaxHeader/x", b'x', data.len() as u64, "", 0o644).to_vec();
-    v.extend(&data);
-    v.resize(v.len().div_ceil(512) * 512, 0);
-    v
-}
-
-#[test]
-fn a_pax_path_is_the_path_that_counts() {
-    // The header's own name is innocent; the pax path is not.
-    let mut a = good();
-    a.push(pax(&[("path", "vrelay-1.0.0/../../evil")]));
-    a.push(file("vrelay-1.0.0/innocent", b"x"));
-    refused(&archive(&a), "`..`");
-    let mut a = good();
-    a.push(pax(&[("path", "/etc/evil")]));
-    a.push(file("vrelay-1.0.0/innocent", b"x"));
-    refused(&archive(&a), "absolute");
-    let mut a = good();
-    a.push(pax(&[("linkpath", "/etc/passwd")]));
-    a.push(entry("vrelay-1.0.0/l", b'2', "ok"));
-    refused(&archive(&a), "absolute");
-    // A long, honest pax path passes.
-    let long = format!("vrelay-1.0.0/{}", "d/".repeat(60) + "file.js");
-    let mut a = good();
-    a.push(pax(&[("path", &long)]));
-    a.push(file("vrelay-1.0.0/short", b"x"));
-    check(&archive(&a)).unwrap();
-    // A pax size past the cap is held to it.
-    let small = Limits {
-        max_file_bytes: 100,
-        ..LIMITS
-    };
-    let mut a = good();
-    a.push(pax(&[("size", "5000")]));
-    a.push(file("vrelay-1.0.0/small", b"x"));
-    let err = inspect(&archive(&a)[..], &small, TOP).unwrap_err();
-    assert!(err.contains("a file over 100 bytes"), "{err}");
-}
-
-#[test]
-fn a_gnu_long_name_is_the_name_that_counts() {
-    let long = b"vrelay-1.0.0/../../evil\0";
-    let mut v = header("././@LongLink", b'L', long.len() as u64, "", 0o644).to_vec();
-    v.extend(long);
-    v.resize(v.len().div_ceil(512) * 512, 0);
-    let mut a = good();
-    a.push(v);
-    a.push(file("vrelay-1.0.0/innocent", b"x"));
-    refused(&archive(&a), "`..`");
-}
-
 // ---- with the real gzip and tar -------------------------------------------
 
 fn gz(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -425,10 +558,8 @@ fn not_gzip_or_a_corrupt_gzip_is_refused() {
     assert!(inspect_file(&t.join("missing.tar.gz"), &LIMITS, TOP).is_err());
 }
 
-#[test]
-fn what_the_system_tar_writes_is_accepted() {
-    // Long names make tar write pax or GNU headers; links make link entries.
-    let t = test_dir("tarcheck-systar");
+/// A release-shaped tree: long names, deep links, a real file.
+fn release_tree(t: &Path) -> PathBuf {
     let top = t.join("src").join(TOP);
     let deep = top.join("node_modules/.aspect_rules_js/@scope+pkg@1.0.0/node_modules/@scope/pkg");
     let long = deep.join(
@@ -442,17 +573,35 @@ fn what_the_system_tar_writes_is_accepted() {
     )
     .unwrap();
     std::fs::write(top.join("vrelay"), "bin").unwrap();
-    let out = t.join("r.tar.gz");
+    t.join("src")
+}
+
+fn system_tar(t: &Path, format: &str, out: &str) -> PathBuf {
+    let src = t.join("src");
+    let out = t.join(out);
     let made = Command::new("/usr/bin/tar")
-        .arg("-czf")
+        .args(["--format", format, "-czf"])
         .arg(&out)
         .arg("-C")
-        .arg(t.join("src"))
+        .arg(&src)
         .arg(TOP)
         .env("COPYFILE_DISABLE", "1")
         .status()
         .unwrap();
     assert!(made.success());
-    let s = inspect_file(&out, &LIMITS, TOP).unwrap();
+    out
+}
+
+#[test]
+fn what_the_system_tar_writes_as_ustar_is_accepted_and_as_pax_is_not() {
+    let t = test_dir("tarcheck-systar");
+    release_tree(&t);
+    let ustar = system_tar(&t, "ustar", "u.tar.gz");
+    let s = inspect_file(&ustar, &LIMITS, TOP).unwrap();
     assert!(s.entries >= 8, "{s:?}");
+    // The same tree as pax: long names need extension headers, which a
+    // release never holds.
+    let pax = system_tar(&t, "pax", "p.tar.gz");
+    let err = inspect_file(&pax, &LIMITS, TOP).unwrap_err();
+    assert!(err.contains("PAX header"), "{err}");
 }

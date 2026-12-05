@@ -655,7 +655,13 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
         None => return Ok(Outcome::NoRelease),
     };
     match latest.cmp(&o.current) {
-        std::cmp::Ordering::Equal => return Ok(Outcome::UpToDate(latest)),
+        std::cmp::Ordering::Equal => {
+            // Caught up some other way: there is nothing left to wait for.
+            if mode == Mode::Update {
+                let _ = std::fs::remove_file(o.state_dir.join(DEFER_MARKER));
+            }
+            return Ok(Outcome::UpToDate(latest));
+        }
         std::cmp::Ordering::Less => {
             return refused(format!(
                 "the newest release, {latest}, is older than this vrelay, {}: not going back",
@@ -693,7 +699,9 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
             });
         }
     }
-    let _ = std::fs::remove_file(o.state_dir.join(DEFER_MARKER));
+    // The marker stays until the update has gone in: a run that ends in
+    // something transient (GitHub's rate limit, a missing file, the network)
+    // must not give the next busy spell a fresh 24 hours.
 
     let scratch = Scratch::new(&o.tmp_root).map_err(failed)?;
     let tar_name = tarball_name(&latest);
@@ -782,6 +790,7 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
     let node = o.node.as_deref().filter(|n| n.is_file());
     host.install(&folder.join("install"), &folder, node)
         .map_err(failed)?;
+    let _ = std::fs::remove_file(o.state_dir.join(DEFER_MARKER));
     Ok(Outcome::Updated {
         from: o.current,
         to: latest,
