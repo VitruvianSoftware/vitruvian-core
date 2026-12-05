@@ -332,6 +332,39 @@ VitruvianSpeaker --ai-voice-list          # stock and saved voices, with their i
 VitruvianSpeaker --ai-voice-remove mum-1a2b
 ```
 
+**When one sounds wrong.** Every AI-voice announcement keeps a record on
+this Mac from the moment it starts: `clip.json` with the exact words sent to
+the voice, the voice and model, which agent or app it was for, how fast the
+audio arrived, how long playback took, how it ended, and a timeline of how
+far playback had got, plus `received.wav`, the audio exactly as the voice
+server sent it (at most ten minutes of it; `clip.json` says how much was
+kept). One the Mac voice said instead, because the AI voice was not ready or
+failed before you heard it, is kept too, as "fell back to the Mac voice",
+with no audio. Only the newest 20 are kept. If one sounded wrong, press
+**That one sounded wrong** (under *Recent Broadcasts* in the island, *Sounded
+wrong?* in the menu bar app, the Atrium command *That announcement sounded
+wrong*, or `VitruvianSpeaker --sounded-wrong`). That moves the latest one,
+even one still playing (it moves when it ends), to `spoken-clips/flagged/`,
+which keeps the newest 100 flagged clips. One left "playing" for over an
+hour (the program stopped, or its last save failed) is marked abandoned,
+keeping what audio it has, and is flagged or trimmed like any other. Each
+entry in the history names the clip its announcement kept, and flagging
+goes by that: the newest announcement heard on this Mac is the one flagged.
+If it kept no clip (it was not in the AI voice, or could not be saved),
+flagging says so and flags nothing, rather than the one before. Every flag names the
+announcement it flagged, by time and first words, so you can see it is the
+one you meant. The words tell whether the text
+going in was bad, `received.wav` whether the voice garbled it, and the
+timeline whether playback stretched or stalled it.
+
+**This stores what was said.** The words and audio of your announcements,
+which can include chat messages and agents' replies, are kept in your data
+folder, readable only by your account (folders 0700, files 0600). Nothing is
+sent anywhere. To stop it, turn off *Keep the last 20 AI-voice
+announcements* under the AI voice in Settings (the setting
+`keep_spoken_clips`), and delete `spoken-clips/` if you want the ones
+already kept gone.
+
 Then pick the voice in *Settings → Speakers*. A saved voice is a short sample
 plus its transcript; the model copies the voice in the sample. **Only clone a
 voice with the speaker's consent.** Use a clear recording of one person, with
@@ -446,14 +479,15 @@ Google.
 | `~/.gemini/speaker_snooze_queue.json` | Queued announcements waiting while `snooze_queue` is enabled (app profile; cap 50). |
 | `~/.gemini/speaker_door.json` | Which of the two, app or extension, you chose to use, and where the extension keeps its files. The one file both read. |
 | `~/Library/Application Support/Vitruvian Speaker/ai-voices/` | Saved AI voices: one folder each, `reference.wav` and `voice.json` (name, transcript, how it was made, description, date). |
+| `~/Library/Application Support/Vitruvian Speaker/spoken-clips/` | The newest 20 AI-voice announcements, one numbered folder each: `clip.json` (the words and what happened) and `received.wav` (the audio as received; none when the Mac voice said it). `flagged/` holds the newest 100 marked *That one sounded wrong*. Owner-only; off with `keep_spoken_clips`. Safe to delete. |
 | `~/Library/Application Support/Vitruvian Speaker/ai-voice-runtime/` | The AI voice's private Python environment, its status, and its server's log. Safe to delete: it is made again when next needed. |
 | `~/.gemini/speaker_monitor_status.json` | What the app's chat monitor is doing (running, last poll, last error, Slack identity, Google Chat reader, the Beeper networks read and skipped, the app's pid), written by the app. The extension writes its own, below, and its Vitruvian tool reads that one. Not settings: a crashed app leaves it saying "running", so a reader checks the app is up. |
 
 The extension keeps the same four things in its own data folder instead,
 `~/Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.speaker/`:
 `settings.json`, `secrets.json` (mode `0600`), `history.json` and
-`speaker_monitor_status.json`, and its own `ai-voices/` and
-`ai-voice-runtime/`. The formats are the same as the app's. To
+`speaker_monitor_status.json`, and its own `ai-voices/`,
+`ai-voice-runtime/` and `spoken-clips/`. The formats are the same as the app's. To
 move settings or sign-ins between the two, use the copy offered in the
 choice (or *Copy settings from…* in Settings), not a hand copy: it follows
 rules a plain file copy does not.
@@ -512,6 +546,12 @@ a test fails if they drift.
 - **No auto-update.** Re-run the install script to upgrade.
 - **Google Home Premium Advanced is required** by Google for the Home API;
   this is not something the app can work around.
+- **"Sounded wrong" after a full disk.** If the disk is so full that neither
+  an announcement's clip nor its history entry can be saved, a flag sent from a
+  different process (`--sounded-wrong`, the Atrium command) cannot know that
+  announcement happened and flags the clip before it. The flag message always
+  names the clip it flagged (its time and first words), so the mismatch is
+  visible; a flag through the process that spoke still refuses.
 
 ---
 

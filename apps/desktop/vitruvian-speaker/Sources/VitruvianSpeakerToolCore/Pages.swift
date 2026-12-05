@@ -216,6 +216,9 @@ public enum Pages {
         /// The shared history (`BroadcastHistory`), newest first: what the
         /// app, `VitruvianSpeaker --say` and the Stop hook have spoken.
         public var recentBroadcasts: [BroadcastLogItem] = []
+        /// An AI-voice clip is kept (`SpokenClipStore`), so "That one
+        /// sounded wrong" has one to flag.
+        public var hasSpokenClip = false
         /// Which Vitruvian Speaker is in use, and the step the person is on.
         public var door = DoorState()
         /// What the engine said when it last put a speaker back
@@ -300,6 +303,8 @@ public enum Pages {
     public static let moreSettingsButton = "More settings…"
     /// The island's button that speaks what is on the clipboard.
     public static let sayClipboardButton = "Speak clipboard"
+    public static let soundedWrongButton = "That one sounded wrong"
+    public static let soundedWrongHint = "Keeps the last AI-voice announcement's audio and details so it can be looked at."
     /// The island's button that pauses automated announcements for 30 minutes.
     public static let snoozeButton = "Snooze 30 min"
     /// The island's button label for pausing automated announcements for `minutes`.
@@ -324,6 +329,9 @@ public enum Pages {
         /// The island's button that speaks the clipboard, as the
         /// `sayClipboard` command does.
         public static let sayClipboard = "sayClipboard"
+        /// Under Recent Broadcasts: flags the last AI-voice clip, as the
+        /// `soundedWrong` command does.
+        public static let soundedWrong = "soundedWrong"
         public static let broadcasting = "broadcasting"
         public static let quiet = "quiet"
         public static let snooze = "snooze"
@@ -348,6 +356,7 @@ public enum Pages {
         public static let localEngine = "localEngine"
         public static let geminiVoice = "geminiVoice"
         public static let aiVoice = "aiVoice"
+        public static let keepSpokenClips = "keepSpokenClips"
         public static let prepareAIVoice = "prepareAIVoice"
         public static let geminiApiKey = "geminiApiKey"
         public static let saveGeminiApiKey = "saveGeminiApiKey"
@@ -1182,6 +1191,9 @@ public enum Pages {
         blocks.append(button(Block.prepareAIVoice, "Prepare now",
                              enabled: state.phase != .ready && state.phase != .preparing))
         if let help = entry.help { blocks.append(text(UIText.plain(help), style: .caption)) }
+        let keep = SettingsCatalog(config: status.config, aiVoices: AIVoiceOptions(saved: status.aiVoices)).entry(.keepSpokenClips)
+        blocks.append(toggle(Block.keepSpokenClips, UIText.plain(keep.label), isOn: status.config.effectiveKeepSpokenClips,
+                             help: keep.help.map(UIText.plain)))
         return blocks
     }
 
@@ -1307,6 +1319,10 @@ public enum Pages {
                         trailing: replays ? UIText.plain(replayMark) : nil)
                 }
                 if replays { text(UIText.plain(replayHint), style: .caption) }
+            }
+            if status.hasSpokenClip {
+                button(Block.soundedWrong, UIText.plain(soundedWrongButton))
+                text(UIText.plain(soundedWrongHint), style: .caption)
             }
         }.blocks
     }

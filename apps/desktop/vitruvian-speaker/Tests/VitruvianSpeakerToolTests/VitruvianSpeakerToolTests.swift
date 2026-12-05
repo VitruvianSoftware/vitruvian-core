@@ -218,6 +218,41 @@ final class VitruvianSpeakerToolTests: XCTestCase {
         XCTAssertEqual(driver.jobs.last, .say("read me"), "the same job the command sends")
     }
 
+    func testThatOneSoundedWrongFlagsTheLastClipFromTheCommandAndTheIsland() throws {
+        let clips = FileManager.default.temporaryDirectory.appendingPathComponent("clips-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: clips) }
+        let tool = VitruvianSpeakerTool(parts: .init(link: link, store: store, driver: driver, later: { $0() }, now: { [now] in now },
+                                                     historyURL: Self.noHistory, spokenClipsURL: clips))
+        tool.start()
+        driver.answer(.volume(Volume(speaker: "Kitchen", percent: 30)))
+        XCTAssertTrue(VitruvianSpeakerTool.Command.all.contains("soundedWrong"))
+        // Nothing kept yet: no button, and the command says why.
+        XCTAssertNil(tool.islandPage().blocks.first(where: { $0.id == Pages.Block.soundedWrong }))
+        XCTAssertThrowsError(try tool.run(command: VitruvianSpeakerTool.Command.soundedWrong)) { error in
+            XCTAssertTrue("\(error)".contains("No AI-voice announcement has been kept yet"))
+        }
+        // Two announcements kept.
+        let store = SpokenClipStore(root: clips, log: { _ in })
+        for text in ["older", "newest"] {
+            let r = store.begin(text: text, voiceID: "aiden", source: "Test")
+            r.received(Data(count: 480))
+            r.finish(.finished)
+        }
+        guard case .button(let button)? = tool.islandPage().blocks.first(where: { $0.id == Pages.Block.soundedWrong })?.content else {
+            return XCTFail("no That one sounded wrong button")
+        }
+        XCTAssertEqual(button.title.text(for: "en"), "That one sounded wrong")
+        _ = tool.islandEvent(PanelEvent(block: Pages.Block.soundedWrong, kind: .tap))
+        XCTAssertEqual(store.flagged().map(\.text), ["newest"])
+        XCTAssertTrue(link.messages.last?.hasPrefix("Flagged the announcement from ") == true)
+        XCTAssertTrue(link.messages.last?.contains("\"newest\"") == true, "it says which one")
+        try tool.run(command: VitruvianSpeakerTool.Command.soundedWrong)
+        XCTAssertEqual(store.flagged().map(\.text), ["newest"], "pressed again, it does not flag the one before")
+        XCTAssertTrue(link.messages.last?.hasPrefix("Already flagged: the announcement from ") == true)
+        // A tool given no clips folder offers none and flags nothing.
+        XCTAssertThrowsError(try self.tool().run(command: VitruvianSpeakerTool.Command.soundedWrong))
+    }
+
     func testSwitchesAndVolumeChangeTheFileAndVitruvianSpeaker() throws {
         let tool = tool()
         tool.start()

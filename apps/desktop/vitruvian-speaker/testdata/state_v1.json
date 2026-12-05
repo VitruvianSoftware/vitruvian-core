@@ -964,6 +964,14 @@
       "value": "aiden"
     },
     {
+      "help": "Keeps the words and audio of the last 20 AI-voice announcements on this Mac only, so you can flag one that sounded wrong. Nothing is sent anywhere.",
+      "key": "keep_spoken_clips",
+      "kind": "toggle",
+      "label": "Keep the last 20 AI-voice announcements",
+      "shown": false,
+      "value": true
+    },
+    {
       "choices": [
         {
           "label": "Ava (en-US) · Premium",

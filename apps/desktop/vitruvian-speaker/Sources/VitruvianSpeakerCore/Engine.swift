@@ -116,7 +116,7 @@ public final class VitruvianSpeakerEngine {
             home: home,
             announcer: Announcer(
                 home: home, local: local, media: SharedMediaPause(profile: profile),
-                ai: AIVoiceSpeaker(profile: profile),
+                ai: AIVoiceSpeaker(profile: profile, keepsClips: true),
                 geminiKey: { secrets.load().geminiApiKey }, speechLockURL: profile.speechLockURL,
                 snoozeQueue: snoozeQueue, phoneLink: phoneLink),
             phoneLink: phoneLink,

@@ -39,11 +39,17 @@ private final class FakeAIVoice: AIVoiceSpeaking, @unchecked Sendable {
     let log: EventLog
     var error: Error?
     private(set) var voices: [String] = []
+    /// Whom each announcement was for, as a kept clip would record it.
+    private(set) var sources: [String?] = []
+    /// Whether each announcement asked for a clip to be kept.
+    private(set) var keeps: [Bool] = []
 
     init(log: EventLog) { self.log = log }
 
     func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws {
         voices.append(voiceID)
+        sources.append(SpokenClipContext.source)
+        keeps.append(SpokenClipContext.keep)
         log.add("ai:start")
         if let error { log.add("ai:failed"); throw error }
         await started(2)
@@ -468,6 +474,31 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
                            messages: EventLog) -> Announcer {
         Announcer(home: FakeHome(log: log), local: local, media: FakeMedia(log: log), ai: ai, aiSupported: supported,
                   log: { messages.add($0) })
+    }
+
+    @Test func theAIVoiceIsToldWhomTheAnnouncementIsForSoItsClipSays() async {
+        let log = EventLog(), messages = EventLog()
+        let local = FakeLocal(log: log), ai = FakeAIVoice(log: log)
+        _ = await announcer(log, local: local, ai: ai, messages: messages)
+            .announce("Hello there.", config: config(), force: true, source: "Claude Code")
+        #expect(ai.sources == ["Claude Code"])
+        #expect(ai.keeps == [true], "keep_spoken_clips is on by default")
+        #expect(SpokenClipContext.source == nil, "and only for that announcement")
+        #expect(!SpokenClipContext.keep)
+    }
+
+    @Test func withKeepSpokenClipsOffNoClipIsAskedFor() async throws {
+        let log = EventLog(), messages = EventLog()
+        let local = FakeLocal(log: log), ai = FakeAIVoice(log: log)
+        var off = config()
+        _ = try SettingsActions.applySet(key: .keepSpokenClips, value: .bool(false), to: &off)
+        #expect(!off.effectiveKeepSpokenClips)
+        _ = await announcer(log, local: local, ai: ai, messages: messages)
+            .announce("Hello there.", config: off, force: true, source: "Courier")
+        #expect(ai.keeps == [false])
+        let back = try JSONDecoder().decode(SpeakerConfig.self, from: JSONEncoder().encode(off))
+        #expect(back.keepSpokenClips == false, "saved as keep_spoken_clips")
+        #expect(SpeakerConfig().effectiveKeepSpokenClips, "on unless set off")
     }
 
     @Test func theAIVoiceSpeaksWhenItWorks() async {

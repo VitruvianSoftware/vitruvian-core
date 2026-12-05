@@ -32,12 +32,15 @@ public enum AIVoiceCommand: Equatable, Sendable {
     case remove(String)
     case prepare
     case serve(AIVoiceSupervisor.Options)
+    /// `--sounded-wrong`: flags the last AI-voice announcement's clip.
+    case soundedWrong
 
     public static let designFlag = "--ai-voice-design"
     public static let cloneFlag = "--ai-voice-clone"
     public static let listFlag = "--ai-voice-list"
     public static let removeFlag = "--ai-voice-remove"
     public static let prepareFlag = "--ai-voice-prepare"
+    public static let soundedWrongFlag = "--sounded-wrong"
 
     /// A neutral sentence of about eight seconds read by a designed voice:
     /// the reference clip and its exact transcript.
@@ -71,6 +74,9 @@ public enum AIVoiceCommand: Equatable, Sendable {
         case prepareFlag:
             guard rest.isEmpty else { return .failure(UsageError("\(prepareFlag) takes no arguments")) }
             return .success(.prepare)
+        case soundedWrongFlag:
+            guard rest.isEmpty else { return .failure(UsageError("\(soundedWrongFlag) takes no arguments")) }
+            return .success(.soundedWrong)
         case AIVoiceRuntime.serveFlag:
             guard let options = AIVoiceSupervisor.Options.parse(rest) else {
                 return .failure(UsageError("\(AIVoiceRuntime.serveFlag) is started by Vitruvian Speaker itself"))
@@ -92,6 +98,8 @@ public enum AIVoiceCommand: Equatable, Sendable {
       --ai-voice-remove <id>
                            remove a saved AI voice
       --ai-voice-prepare   install and load the AI voice now, and wait
+      --sounded-wrong      keep the last AI-voice announcement's audio and
+                           details for a look (in spoken-clips/flagged)
     """
 
     /// How long each may run. Design and prepare may install the runtime
@@ -101,7 +109,7 @@ public enum AIVoiceCommand: Equatable, Sendable {
         case .design, .prepare: return 60 * 60
         case .clone: return 60
         case .serve: return 7 * 24 * 60 * 60
-        case .list, .remove: return nil
+        case .list, .remove, .soundedWrong: return nil
         }
     }
 }
@@ -130,6 +138,17 @@ public enum AIVoiceCommands {
         lines.append(saved.isEmpty ? "Saved voices: none yet (make one with --ai-voice-design or --ai-voice-clone)" : "Saved voices:")
         lines += saved.map { "  \($0.id.padding(toLength: 22, withPad: " ", startingAt: 0)) \($0.pickerLabel)" }
         return CLIOutput(stdout: lines)
+    }
+
+    /// `--sounded-wrong`: the newest kept clip, flagged.
+    public static func soundedWrong(clips: SpokenClipStore, now: Date = Date()) -> CLIOutput {
+        do {
+            let result = try clips.flagNewest(now: now)
+            let line = SpokenClipStore.message(for: result)
+            return result.flagsSomething ? CLIOutput(stdout: [line]) : .failure(line)
+        } catch {
+            return .failure("could not flag the last announcement: \(error.localizedDescription)")
+        }
     }
 
     /// `--ai-voice-remove <id>`.

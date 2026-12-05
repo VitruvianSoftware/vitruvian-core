@@ -619,6 +619,13 @@ public struct MenuBarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+                Button { flagLastClip() } label: {
+                    Label("Sounded wrong?", systemImage: "flag")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+                .help("Keep the last AI-voice announcement's audio and details so it can be looked at")
+                .accessibilityHint("Flags the last AI-voice announcement")
                 if monitorService.isRunning, let lastTime = monitorService.lastPollTime {
                     Text("Polled \(lastTime, style: .time)")
                         .font(.caption2)
@@ -766,6 +773,17 @@ public struct MenuBarView: View {
         announce(msg, logAs: "Quick Announce") { viewModel.quickText = "" }
     }
 
+    /// "That one sounded wrong": keeps the last AI-voice clip
+    /// (`SpokenClipStore`) in `spoken-clips/flagged`.
+    private func flagLastClip() {
+        do {
+            let result = try SpokenClipStore(profile: .app()).flagNewest()
+            viewModel.setFeedback(SpokenClipStore.message(for: result), isError: !result.flagsSomething)
+        } catch {
+            viewModel.setFeedback("Could not flag it: \(error.localizedDescription)", isError: true)
+        }
+    }
+
     /// A Recent Broadcasts row, clicked: spoken again as Quick Announce
     /// speaks (the master switch holds, quiet hours do not), and not added
     /// to the history a second time.
@@ -810,7 +828,8 @@ public struct MenuBarView: View {
                         configManager.addLogItem(BroadcastLogItem(
                             text: msg,
                             targetName: outcome.spokenLabel(homeName: homeName),
-                            source: source
+                            source: source,
+                            clipID: outcome.clipID
                         ))
                     }
                     heard()
@@ -819,10 +838,10 @@ public struct MenuBarView: View {
                 if failures.isEmpty {
                     if outcome.anySpoke {
                         viewModel.setFeedback("Sent to \(outcome.spokenLabel(homeName: homeName)).")
-                    } else if case .announced(_, _, .skipped(let why)) = outcome {
+                    } else if case .announced(_, _, .skipped(let why), _) = outcome {
                         viewModel.setFeedback("Skipped on your phone (\(why)).")
                     }
-                } else if case .announced(.failed(let why), .spoken, .off) = outcome {
+                } else if case .announced(.failed(let why), .spoken, .off, _) = outcome {
                     // The same words `--say` prints, and so the tool shows.
                     viewModel.setFeedback(AnnounceOutcome.spokeLocallyHomeFailed(why), isError: true, autoClearAfter: 6)
                 } else {
