@@ -106,17 +106,48 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         self.clips = clips
     }
 
-    /// The AI voice of `profile`'s data folder.
-    public init(profile: VitruvianSpeakerProfile) {
+    /// The AI voice of `profile`'s data folder. Only with `keepsClips`
+    /// does it keep spoken clips there (and then only when the announcer
+    /// says so, `SpokenClipContext.keep`): a speaker made without asking
+    /// for it, as a test's is, never writes to a real data folder.
+    public init(profile: VitruvianSpeakerProfile, keepsClips: Bool = false) {
         self.init(runtime: AIVoiceRuntime(profile: profile), store: AIVoiceStore(profile: profile),
-                  clips: SpokenClipStore(profile: profile))
+                  clips: keepsClips ? SpokenClipStore(profile: profile) : nil)
     }
 
     /// Speaks `text`. Throws when the Mac voice should say it instead: not
     /// ready, no audio in time, a failure before anything was heard. A
     /// failure after audio was heard throws `.interrupted`, which the
     /// announcer does not repeat. A cancellation throws `CancellationError`.
+    ///
+    /// When the announcer asks for it, every attempt keeps a clip from its
+    /// first moment, so "That one sounded wrong" always means this one: one
+    /// that falls back to the Mac voice is kept as such, with no audio.
     public func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void) async throws {
+        let recorder = SpokenClipContext.keep
+            ? clips?.begin(text: text, voiceID: voiceID, source: SpokenClipContext.source, clock: clock) : nil
+        do {
+            try await speak(text, voiceID: voiceID, started: started, recorder: recorder)
+            recorder?.finish(.finished)
+        } catch is CancellationError {
+            recorder?.finish(.cancelled)
+            throw CancellationError()
+        } catch AIVoiceError.interrupted(let why) {
+            recorder?.finish(.interrupted, message: why)
+            throw AIVoiceError.interrupted(why)
+        } catch {
+            recorder?.finish(.fellBack, message: Self.fellBack(error))
+            throw error
+        }
+    }
+
+    /// The record's words for an attempt the Mac voice said instead.
+    static func fellBack(_ error: Error) -> String {
+        "fell back to the Mac voice: \(error.localizedDescription)"
+    }
+
+    private func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void,
+                       recorder: SpokenClipRecorder?) async throws {
         guard runtime.supported else { throw AIVoiceError.unsupported }
         let choice = AIVoiceChoice.resolve(voiceID, saved: store.list())
         guard let model = choice.model, let body = AIVoiceRequest.speech(text, choice: choice, store: store) else {
@@ -142,8 +173,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         let clock = self.clock
         let pacing = self.pacing
         let progress = AudioProgress()
-        let recorder = clips?.begin(text: text, voiceID: voiceID, voiceName: choice.displayName, model: model.id,
-                                    source: SpokenClipContext.source, clock: clock)
+        recorder?.describe(voiceName: choice.displayName, model: model.id)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
@@ -165,27 +195,15 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 try await group.next()
             }
         } catch is CancellationError {
-            recorder?.finish(.cancelled)
             throw CancellationError()
         } catch let error as AIVoiceError {
-            recorder?.finish(Self.outcome(of: error, playing: progress.playing), message: error.localizedDescription)
             if case .interrupted = error { throw error }
+            if case .timedOut = error, progress.playing { recorder?.timedOutWhilePlaying() }
             throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         } catch {
-            recorder?.finish(progress.playing ? .interrupted : .failed, message: error.localizedDescription)
             throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         }
-        recorder?.finish(.finished)
         runtime.touch()
-    }
-
-    /// How a clip that ended in `error` is recorded.
-    static func outcome(of error: AIVoiceError, playing: Bool) -> SpokenClipRecord.Outcome {
-        switch error {
-        case .timedOut: return .timedOut
-        case .interrupted: return .interrupted
-        default: return playing ? .interrupted : .failed
-        }
     }
 
     /// The server, when it is ready for `model`. Otherwise asks for it and,
@@ -470,7 +488,6 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
     private var stopped = false
     private var waiter: CheckedContinuation<Void, Error>?
     private var observer: PlaybackObserving?
-    private var tapped = false
 
     public init() throws {
         guard let format = AVAudioFormat(
@@ -491,12 +508,7 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
         guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
               let out = buffer.floatChannelData?[0] else { return }
         buffer.frameLength = AVAudioFrameCount(frames)
-        pcm.withUnsafeBytes { raw in
-            for i in 0..<frames {
-                let sample = Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))
-                out[i] = Float(sample) / 32768
-            }
-        }
+        Self.convert(pcm, frames: frames, into: out)
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
             pending += 1
@@ -508,33 +520,21 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
         }
     }
 
-    /// Each buffer heard, and a tap on the player's output: what it really
-    /// rendered, silence where it ran short included.
-    public func observe(_ observer: PlaybackObserving) {
-        let first: Bool = lock.withLock {
-            self.observer = observer
-            guard !tapped, !stopped else { return false }
-            tapped = true
-            return true
-        }
-        guard first else { return }
-        node.installTap(onBus: 0, bufferSize: 2_400, format: nil) { buffer, _ in
-            observer.rendered(Self.int16PCM(buffer))
+    /// `frames` samples of 16-bit little-endian `pcm` as floats from -1 to
+    /// just under 1, the format the player node is fed.
+    static func convert(_ pcm: Data, frames: Int, into out: UnsafeMutablePointer<Float>) {
+        pcm.withUnsafeBytes { raw in
+            for i in 0..<frames {
+                let sample = Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))
+                out[i] = Float(sample) / 32768
+            }
         }
     }
 
-    /// The first channel of `buffer` as 16-bit little-endian PCM.
-    static func int16PCM(_ buffer: AVAudioPCMBuffer) -> Data {
-        guard let samples = buffer.floatChannelData?[0] else { return Data() }
-        let frames = Int(buffer.frameLength)
-        var out = Data(count: frames * AIVoiceAudio.bytesPerSample)
-        out.withUnsafeMutableBytes { raw in
-            for i in 0..<frames {
-                let clipped = max(-1, min(1, samples[i]))
-                raw.storeBytes(of: Int16(clipped * 32767).littleEndian, toByteOffset: i * 2, as: Int16.self)
-            }
-        }
-        return out
+    /// Tells `observer` as each buffer is heard, from the played-back
+    /// callbacks: nothing runs on the audio render thread.
+    public func observe(_ observer: PlaybackObserving) {
+        lock.withLock { self.observer = observer }
     }
 
     private func bufferPlayed(frames: Int) {
@@ -574,11 +574,6 @@ public final class EnginePCMPlayer: PCMStreamPlaying, @unchecked Sendable {
     }
 
     private func teardown() {
-        let untap: Bool = lock.withLock {
-            defer { tapped = false }
-            return tapped
-        }
-        if untap { node.removeTap(onBus: 0) }
         node.stop()
         engine.stop()
     }

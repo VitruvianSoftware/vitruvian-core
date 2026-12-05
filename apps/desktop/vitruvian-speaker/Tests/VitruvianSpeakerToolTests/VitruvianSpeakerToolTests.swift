@@ -229,12 +229,12 @@ final class VitruvianSpeakerToolTests: XCTestCase {
         // Nothing kept yet: no button, and the command says why.
         XCTAssertNil(tool.islandPage().blocks.first(where: { $0.id == Pages.Block.soundedWrong }))
         XCTAssertThrowsError(try tool.run(command: VitruvianSpeakerTool.Command.soundedWrong)) { error in
-            XCTAssertTrue("\(error)".contains("No AI-voice announcement has been recorded yet"))
+            XCTAssertTrue("\(error)".contains("No AI-voice announcement has been kept yet"))
         }
         // Two announcements kept.
         let store = SpokenClipStore(root: clips, log: { _ in })
         for text in ["older", "newest"] {
-            let r = store.begin(text: text, voiceID: "aiden", voiceName: "Aiden", model: nil, source: "Test")
+            let r = store.begin(text: text, voiceID: "aiden", source: "Test")
             r.received(Data(count: 480))
             r.finish(.finished)
         }

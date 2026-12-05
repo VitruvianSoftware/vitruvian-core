@@ -413,6 +413,7 @@ public enum SettingsActions {
         case .localEngine: return .string(config.effectiveLocalEngine.rawValue)
         case .geminiVoice: return .string(config.effectiveGeminiVoice)
         case .aiVoice: return .string(config.effectiveAIVoice)
+        case .keepSpokenClips: return .bool(config.effectiveKeepSpokenClips)
         case .localVoice: return .string(config.effectiveLocalVoice)
         case .phoneVoiceEngine: return .string(config.effectivePhoneVoiceEngine.rawValue)
         case .googleChatSource: return .string(config.effectiveChatMonitor.googleChatSource.rawValue)
@@ -441,6 +442,8 @@ public enum SettingsActions {
             config.announceVolumeEnabled = flag
         case .pauseMedia:
             config.pauseMedia = flag
+        case .keepSpokenClips:
+            config.keepSpokenClips = flag
         case .quietHoursEnabled:
             config.quietHoursEnabled = flag
         case .snoozeQueue:

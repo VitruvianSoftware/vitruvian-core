@@ -356,6 +356,7 @@ public enum Pages {
         public static let localEngine = "localEngine"
         public static let geminiVoice = "geminiVoice"
         public static let aiVoice = "aiVoice"
+        public static let keepSpokenClips = "keepSpokenClips"
         public static let prepareAIVoice = "prepareAIVoice"
         public static let geminiApiKey = "geminiApiKey"
         public static let saveGeminiApiKey = "saveGeminiApiKey"
@@ -1190,6 +1191,9 @@ public enum Pages {
         blocks.append(button(Block.prepareAIVoice, "Prepare now",
                              enabled: state.phase != .ready && state.phase != .preparing))
         if let help = entry.help { blocks.append(text(UIText.plain(help), style: .caption)) }
+        let keep = SettingsCatalog(config: status.config, aiVoices: AIVoiceOptions(saved: status.aiVoices)).entry(.keepSpokenClips)
+        blocks.append(toggle(Block.keepSpokenClips, UIText.plain(keep.label), isOn: status.config.effectiveKeepSpokenClips,
+                             help: keep.help.map(UIText.plain)))
         return blocks
     }
 

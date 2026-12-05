@@ -359,6 +359,9 @@ public struct SpeakerConfig: Codable, Equatable {
     /// The AI voice when `local_engine` is `ai`: a stock speaker's id
     /// (`AIVoiceStock`) or a saved voice's id (`AIVoiceStore`).
     public var aiVoice: String?
+    /// Keep the last AI-voice announcements on this Mac (`SpokenClipStore`):
+    /// on unless set off.
+    public var keepSpokenClips: Bool?
     /// Cloned custom voices, configured via Android or remote agent.
     public var customVoices: [CustomVoice]?
     /// Play the Gemini voice on the Home speakers too, cast over the local
@@ -402,6 +405,7 @@ public struct SpeakerConfig: Codable, Equatable {
         case localEngine = "local_engine"
         case geminiVoice = "gemini_voice"
         case aiVoice = "ai_voice"
+        case keepSpokenClips = "keep_spoken_clips"
         case customVoices = "custom_voices"
         case homeCastVoice = "home_cast_voice"
         case announceSource = "announce_source"
@@ -500,6 +504,7 @@ public struct SpeakerConfig: Codable, Equatable {
         self.localEngine = try container.decodeIfPresent(LocalVoiceEngine.self, forKey: .localEngine)
         self.geminiVoice = try container.decodeIfPresent(String.self, forKey: .geminiVoice)
         self.aiVoice = (try? container.decodeIfPresent(String.self, forKey: .aiVoice)) ?? nil
+        self.keepSpokenClips = (try? container.decodeIfPresent(Bool.self, forKey: .keepSpokenClips)) ?? nil
         self.customVoices = try container.decodeIfPresent([CustomVoice].self, forKey: .customVoices)
         self.homeCastVoice = try container.decodeIfPresent(Bool.self, forKey: .homeCastVoice)
         // A value a newer version wrote reads as off, not as a broken file.
@@ -545,6 +550,7 @@ public struct SpeakerConfig: Codable, Equatable {
         try container.encodeIfPresent(localEngine, forKey: .localEngine)
         try container.encodeIfPresent(geminiVoice, forKey: .geminiVoice)
         try container.encodeIfPresent(aiVoice, forKey: .aiVoice)
+        try container.encodeIfPresent(keepSpokenClips, forKey: .keepSpokenClips)
         try container.encodeIfPresent(customVoices, forKey: .customVoices)
         try container.encodeIfPresent(homeCastVoice, forKey: .homeCastVoice)
         try container.encodeIfPresent(announceSource, forKey: .announceSource)
@@ -678,6 +684,12 @@ public struct SpeakerConfig: Codable, Equatable {
             return v.isEmpty ? AIVoiceStock.defaultVoice.id : v
         }
         set { aiVoice = newValue }
+    }
+
+    /// Whether AI-voice announcements are kept on this Mac; on by default.
+    public var effectiveKeepSpokenClips: Bool {
+        get { keepSpokenClips ?? true }
+        set { keepSpokenClips = newValue }
     }
 
     /// Cloned custom voices configured on Android or remote devices, deduplicated by id.

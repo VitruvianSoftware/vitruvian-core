@@ -193,6 +193,7 @@ public struct SharedMediaPause: MediaPausing {
 
 public struct Announcer: Sendable {
     public static let shared = Announcer(
+        ai: AIVoiceSpeaker(profile: .app(), keepsClips: true),
         speechLockURL: SpeechLock.defaultURL, snoozeQueue: .shared,
         phoneLink: PhoneLinkStatusFile(url: VitruvianSpeakerProfile.app().phoneLinkStatusURL))
 
@@ -334,8 +335,11 @@ public struct Announcer: Sendable {
 
         let homeSpeakerHold = home.speakerHoldSeconds(for: spoken)
 
-        // The AI voice records whom each clip was for (`SpokenClipContext`).
-        return await SpokenClipContext.$source.withValue(source) { await SpeechLock.withLockReportingCooldown(at: speechLockURL) {
+        // The AI voice keeps a clip (when `keep_spoken_clips` is on) and
+        // records whom it was for (`SpokenClipContext`).
+        return await SpokenClipContext.$source.withValue(source) {
+        await SpokenClipContext.$keep.withValue(config.effectiveKeepSpokenClips) {
+        await SpeechLock.withLockReportingCooldown(at: speechLockURL) {
             let geminiKeyTrimmed = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let hasGeminiKey = !geminiKeyTrimmed.isEmpty
             let localGeminiReady = config.effectiveLocalEngine == .gemini && hasGeminiKey
@@ -443,7 +447,7 @@ public struct Announcer: Sendable {
                 }
             }
             return ((.announced(home: h, local: l, phone: p), spoken), homeOut.cooldownUntil)
-        } }
+        } } }
     }
 
     /// The Home speakers in the Gemini voice: the shared WAV, cast over the

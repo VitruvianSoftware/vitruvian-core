@@ -887,6 +887,18 @@ public struct SettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        let keep = SettingsCatalog(config: configManager.config, aiVoices: options).entry(.keepSpokenClips)
+        Toggle(keep.label, isOn: Binding(
+            get: { configManager.config.effectiveKeepSpokenClips },
+            set: { configManager.applySetting(.keepSpokenClips, .bool($0)) }
+        ))
+        .accessibilityHint("Keeps the last AI-voice announcements on this Mac so one that sounded wrong can be flagged")
+        if let help = keep.help {
+            Text(help)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func prepareAIVoice(runtime: AIVoiceRuntime, options: AIVoiceOptions) {

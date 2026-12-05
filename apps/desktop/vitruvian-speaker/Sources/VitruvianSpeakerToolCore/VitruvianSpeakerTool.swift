@@ -996,7 +996,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                  Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?, Pages.Block.codexEnabled?,
                  Pages.Block.announceSource?, Pages.Block.announcementStyle?, Pages.Block.styleModel?,
                  Pages.Block.localEngine?, Pages.Block.phoneVoiceEngine?, Pages.Block.geminiVoice?,
-                 Pages.Block.aiVoice?:
+                 Pages.Block.aiVoice?, Pages.Block.keepSpokenClips?:
                 guard try saveSetting(event, picked: picked) else { return .keep }
             case Pages.Block.prepareAIVoice?:
                 let model = AIVoiceChoice.resolve(config.effectiveAIVoice, saved: parts.aiVoices()).model ?? .stock
@@ -1194,6 +1194,9 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         case Pages.Block.aiVoice?:
             guard let picked else { return false }
             return try applySetting(.aiVoice, picked)
+        case Pages.Block.keepSpokenClips?:
+            guard let isOn = event.isOn else { return false }
+            _ = try applySetting(.keepSpokenClips, String(isOn))
         case Pages.Block.speakHome?:
             guard let isOn = event.isOn else { return false }
             _ = try applySetting(.speakHome, String(isOn))

@@ -18,33 +18,41 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import Darwin
 import Foundation
 
-// What the AI voice actually said, kept for a while: for each announcement
-// on this Mac, the audio as the server sent it, the audio the player
-// rendered, and what happened (`clip.json`), so an announcement that
-// sounded wrong can be looked at afterwards instead of guessed about.
-// Only the newest `SpokenClipStore.keep` are kept; one flagged with
-// "That one sounded wrong" moves to `flagged/` and stays until removed by
-// hand. Recording never stops or delays speech: a failure to write is
-// logged and the announcement goes on.
+// What the AI voice said, kept for a while so an announcement that sounded
+// wrong can be looked at instead of guessed about. Every AI-voice attempt
+// gets a numbered folder in `<data>/spoken-clips/` the moment it begins
+// (`clip.json`, status "playing"); when it ends the folder is replaced, in
+// one atomic swap, by the finished record and `received.wav`, the audio
+// exactly as the server sent it. An attempt that fell back to the Mac voice
+// keeps its record with no audio. Only the newest `keep` are kept; one
+// flagged with "That one sounded wrong" moves to `flagged/` (the newest
+// `keepFlagged` are kept). Order is a sequence number taken under the lock,
+// never the clock. Folders are 0700 and files 0600; the setting
+// `keep_spoken_clips` turns all of it off. Recording never stops or
+// delays speech: a failure is logged and the announcement goes on.
 
-/// Who an announcement is for, read when a clip is recorded. Set by the
-/// announcer around the speech, so the speaking code needs no new argument.
+/// What an announcement in progress tells the AI voice about itself. Set by
+/// the announcer around the speech, so the speaking code needs no new
+/// argument. Off by default: nothing is kept unless the announcer says so.
 public enum SpokenClipContext {
+    /// The agent or app it is for ("Claude Code", "Courier", ...).
     @TaskLocal public static var source: String?
+    /// Whether to keep a clip (`keep_spoken_clips`).
+    @TaskLocal public static var keep = false
 }
 
-/// Told by a player how playback is going: each buffer as it is heard, and
-/// the audio it rendered (16-bit little-endian PCM at the voice's rate).
+/// Told by a player as each buffer is heard (its played-back callback, on
+/// the player's own queue, never the audio render thread).
 public protocol PlaybackObserving: AnyObject, Sendable {
     func bufferPlayed(frames: Int)
-    func rendered(_ pcm: Data)
 }
 
-/// One announcement's record, as `clip.json`.
+/// One attempt's record, as `clip.json`.
 public struct SpokenClipRecord: Codable, Equatable, Sendable {
-    /// A point of the playback timeline: `at` seconds after the speech
+    /// A point of the playback timeline: `at` seconds after the attempt
     /// began, `audio` seconds of it had been heard.
     public struct TimelinePoint: Codable, Equatable, Sendable {
         public var at: Double
@@ -55,48 +63,62 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
         }
     }
 
+    public enum Status: String, Codable, Sendable {
+        case playing
+        case done
+    }
+
     public enum Outcome: String, Codable, Sendable {
         case finished
         case timedOut = "timed_out"
         case interrupted
-        case failed
         case cancelled
+        /// Nothing was heard in the AI voice: the Mac voice said it.
+        case fellBack = "fell_back"
     }
 
+    /// The folder's name: `sequence`, zero-padded.
     public var id: String
+    /// Taken under the lock; orders the clips whatever the clock says.
+    public var sequence: Int
+    public var status: Status
     /// Exactly what was sent to the voice.
     public var text: String
     public var voiceID: String
-    public var voiceName: String
+    public var voiceName: String?
     public var model: String?
-    /// The agent or app it was for ("Claude Code", "Courier", ...).
     public var source: String?
     public var started: Date
     /// Seconds from the request to the first audio, and how many seconds of
     /// audio a second the server was making then.
     public var firstAudioSeconds: Double?
     public var serverRate: Double?
-    /// Seconds of audio the server sent, and the player rendered.
+    /// Seconds of audio the server sent, and how much of it `received.wav`
+    /// keeps (less only when it ran past `SpokenClipStore.maxBytes`).
     public var receivedSeconds: Double
-    public var renderedSeconds: Double
-    /// Seconds from the start until playback finished or stopped.
-    public var doneAfterSeconds: Double
+    public var keptSeconds: Double
+    public var truncated: Bool
+    /// Seconds from the start until it finished or stopped.
+    public var doneAfterSeconds: Double?
     public var pauses: Int
-    public var outcome: Outcome
+    public var outcome: Outcome?
     public var message: String?
     public var timeline: [TimelinePoint]
     public var flaggedAt: Date?
+    /// Flagged while still playing: applied when it is saved.
+    public var flagPendingAt: Date?
 
     enum CodingKeys: String, CodingKey {
-        case id, text, model, source, started, pauses, outcome, message, timeline
+        case id, sequence, status, text, model, source, started, truncated, pauses, outcome, message, timeline
         case voiceID = "voice_id"
         case voiceName = "voice_name"
         case firstAudioSeconds = "first_audio_seconds"
         case serverRate = "server_rate"
         case receivedSeconds = "received_seconds"
-        case renderedSeconds = "rendered_seconds"
+        case keptSeconds = "kept_seconds"
         case doneAfterSeconds = "done_after_seconds"
         case flaggedAt = "flagged_at"
+        case flagPendingAt = "flag_pending_at"
     }
 }
 
@@ -106,23 +128,41 @@ public struct SpokenClipStore: Sendable {
     public static let flaggedFolderName = "flagged"
     public static let recordFileName = "clip.json"
     public static let receivedFileName = "received.wav"
-    public static let renderedFileName = "output.wav"
     /// How many unflagged clips are kept.
     public static let keep = 20
-    /// The most audio kept of one announcement, each way: ten minutes.
+    /// How many flagged clips are kept.
+    public static let keepFlagged = 100
+    /// The most audio kept of one announcement: ten minutes.
     public static let maxBytes = AIVoiceAudio.sampleRate * AIVoiceAudio.bytesPerSample * 600
+    /// A half-written folder this old is swept away.
+    public static let staleAfter: TimeInterval = 60 * 60
+    static let tempPrefix = ".tmp-"
+    static let sequenceFileName = ".sequence"
+    static let folderMode = 0o700
+    static let fileMode = 0o600
 
     public let root: URL
     public let keep: Int
+    public let keepFlagged: Int
+    public let maxBytes: Int
     let log: @Sendable (String) -> Void
+    /// Called before each file is written, with its name: a test makes a
+    /// write fail part-way with it.
+    let beforeWrite: (@Sendable (String) throws -> Void)?
 
-    public init(root: URL, keep: Int = SpokenClipStore.keep,
-                log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") }) {
+    public init(root: URL, keep: Int = SpokenClipStore.keep, keepFlagged: Int = SpokenClipStore.keepFlagged,
+                maxBytes: Int = SpokenClipStore.maxBytes,
+                log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") },
+                beforeWrite: (@Sendable (String) throws -> Void)? = nil) {
         self.root = root
         self.keep = keep
+        self.keepFlagged = keepFlagged
+        self.maxBytes = maxBytes
         self.log = log
+        self.beforeWrite = beforeWrite
     }
 
+    /// `profile`'s, in its data folder.
     public init(profile: VitruvianSpeakerProfile) {
         self.init(root: profile.dataFolderURL.appendingPathComponent(Self.folderName, isDirectory: true))
     }
@@ -130,105 +170,222 @@ public struct SpokenClipStore: Sendable {
     public var flaggedRoot: URL { root.appendingPathComponent(Self.flaggedFolderName, isDirectory: true) }
     var lockURL: URL { root.appendingPathComponent(".lock") }
 
-    /// A recorder for one announcement, `started` now on `clock`.
-    public func begin(text: String, voiceID: String, voiceName: String, model: String?, source: String?,
+    /// A recorder for one attempt. Its record is written at once, status
+    /// "playing", so it is the newest clip from now on; a failure to write
+    /// is logged and the recorder tries again when it finishes.
+    public func begin(text: String, voiceID: String, source: String?,
                       clock: AIVoiceClock = .system) -> SpokenClipRecorder {
-        SpokenClipRecorder(store: self, id: Self.newID(at: clock.now()), text: text, voiceID: voiceID,
-                           voiceName: voiceName, model: model, source: source, clock: clock)
+        let recorder = SpokenClipRecorder(store: self, text: text, voiceID: voiceID, source: source, clock: clock)
+        recorder.start()
+        return recorder
     }
 
-    /// Sorts by time: `20261205T064303.949Z-1a2b3c`.
-    static func newID(at date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyyMMdd'T'HHmmss.SSS'Z'"
-        let suffix = String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(6))
-        return "\(f.string(from: date))-\(suffix)"
-    }
+    // MARK: Writing (all under the lock)
 
-    /// Writes one clip and trims the oldest unflagged ones past `keep`.
-    func save(_ record: SpokenClipRecord, received: Data, rendered: Data) throws {
-        try FileLock.withExclusiveLock(at: lockURL) {
-            let folder = root.appendingPathComponent(record.id, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Self.wav(received).write(to: folder.appendingPathComponent(Self.receivedFileName), options: .atomic)
-            try Self.wav(rendered).write(to: folder.appendingPathComponent(Self.renderedFileName), options: .atomic)
-            try Self.encode(record).write(to: folder.appendingPathComponent(Self.recordFileName), options: .atomic)
-            try trimLocked()
+    private func locked<T>(_ body: () throws -> T) throws -> T {
+        try FileLock.withExclusiveLock(at: lockURL, directoryPermissions: Self.folderMode) {
+            try? FileManager.default.setAttributes([.posixPermissions: Self.folderMode], ofItemAtPath: root.path)
+            return try body()
         }
     }
 
-    private func trimLocked() throws {
-        let ids = unflaggedIDs()
-        guard ids.count > keep else { return }
-        for id in ids.prefix(ids.count - keep) {
-            try FileManager.default.removeItem(at: root.appendingPathComponent(id, isDirectory: true))
-        }
+    /// The next sequence number: past every one stored or in use.
+    private func nextSequence() throws -> Int {
+        let file = root.appendingPathComponent(Self.sequenceFileName)
+        let stored = (try? String(contentsOf: file, encoding: .utf8))
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+        let used = (Self.sequences(in: root) + Self.sequences(in: flaggedRoot)).max() ?? 0
+        let next = max(stored, used) + 1
+        try writeFile(Data("\(next)\n".utf8), to: file)
+        return next
     }
 
-    /// Whether a clip is kept that is not flagged yet: one "That one
-    /// sounded wrong" can flag.
-    public var hasClips: Bool { !unflaggedIDs().isEmpty }
+    static func folderName(for sequence: Int) -> String { String(format: "%010d", sequence) }
 
-    /// The unflagged clips' ids, oldest first.
-    func unflaggedIDs() -> [String] { Self.clipIDs(in: root) }
-
-    /// The flagged clips' ids, oldest first.
-    func flaggedIDs() -> [String] { Self.clipIDs(in: flaggedRoot) }
-
-    private static func clipIDs(in folder: URL) -> [String] {
+    /// The numbered clips in `folder`, by sequence; nil for anything else.
+    private static func sequences(in folder: URL) -> [Int] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.filter { name in
-            name != flaggedFolderName && !name.hasPrefix(".")
-                && FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).appendingPathComponent(recordFileName).path)
+        return names.compactMap { $0.count == 10 && $0.allSatisfy(\.isASCIIDigit) ? Int($0) : nil }
+    }
+
+    /// The complete clips in `folder` (with a record), oldest first.
+    private static func complete(in folder: URL) -> [Int] {
+        sequences(in: folder).filter {
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent(folderName(for: $0))
+                .appendingPathComponent(recordFileName).path)
         }.sorted()
     }
 
+    /// Writes `data` to `url` as a new file (0600), replacing it in one rename.
+    private func writeFile(_ data: Data, to url: URL) throws {
+        try beforeWrite?(url.lastPathComponent)
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: temp.path, contents: data,
+                                             attributes: [.posixPermissions: Self.fileMode]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+        }
+        guard rename(temp.path, url.path) == 0 else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// A folder of `files` made whole beside `final`, then put in its place
+    /// in one step: renamed in when new, swapped in when one is there. A
+    /// failure part-way leaves a `.tmp-` folder, which `sweep` removes.
+    private func install(_ files: [(String, Data)], at final: URL) throws {
+        let temp = root.appendingPathComponent("\(Self.tempPrefix)\(final.lastPathComponent)-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: Self.folderMode])
+        for (name, data) in files {
+            try beforeWrite?(name)
+            guard FileManager.default.createFile(atPath: temp.appendingPathComponent(name).path, contents: data,
+                                                 attributes: [.posixPermissions: Self.fileMode]) else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temp.appendingPathComponent(name).path])
+            }
+        }
+        if FileManager.default.fileExists(atPath: final.path) {
+            guard renamex_np(temp.path, final.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            try? FileManager.default.removeItem(at: temp)  // the old one, swapped out
+        } else {
+            guard rename(temp.path, final.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+    }
+
+    /// Writes the attempt's first record and returns it with its number.
+    func start(_ record: SpokenClipRecord) throws -> SpokenClipRecord {
+        try locked {
+            var record = record
+            record.sequence = try nextSequence()
+            record.id = Self.folderName(for: record.sequence)
+            try install([(Self.recordFileName, Self.encode(record))], at: root.appendingPathComponent(record.id))
+            try tidyLocked()
+            return record
+        }
+    }
+
+    /// Writes the finished record (and the audio, if any came). A flag set
+    /// while it played is applied: the clip goes to `flagged/`. Returns the
+    /// record as saved.
+    @discardableResult
+    func save(_ finished: SpokenClipRecord, received: Data) throws -> SpokenClipRecord {
+        try locked {
+            var record = finished
+            if record.sequence == 0 {
+                record.sequence = try nextSequence()
+                record.id = Self.folderName(for: record.sequence)
+            }
+            let final = root.appendingPathComponent(record.id)
+            if let pending = Self.read(at: final)?.flagPendingAt {
+                record.flagPendingAt = nil
+                record.flaggedAt = pending
+            }
+            var files = [(Self.recordFileName, try Self.encode(record))]
+            if !received.isEmpty { files.append((Self.receivedFileName, Self.wav(received))) }
+            try install(files, at: final)
+            if record.flaggedAt != nil { try moveToFlaggedLocked(final) }
+            try tidyLocked()
+            return record
+        }
+    }
+
+    private func moveToFlaggedLocked(_ folder: URL) throws {
+        try FileManager.default.createDirectory(at: flaggedRoot, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: Self.folderMode])
+        try FileManager.default.moveItem(at: folder, to: flaggedRoot.appendingPathComponent(folder.lastPathComponent))
+    }
+
+    /// Keeps the newest `keep` (and `keepFlagged` flagged), and sweeps
+    /// half-written folders older than `staleAfter`.
+    private func tidyLocked() throws {
+        for (folder, limit) in [(root, keep), (flaggedRoot, keepFlagged)] {
+            let clips = Self.complete(in: folder)
+            for sequence in clips.dropLast(limit) {
+                try FileManager.default.removeItem(at: folder.appendingPathComponent(Self.folderName(for: sequence)))
+            }
+            sweep(folder)
+        }
+    }
+
+    private func sweep(_ folder: URL) {
+        let fm = FileManager.default
+        let complete = Set(Self.complete(in: folder).map(Self.folderName(for:)))
+        let names = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+        let cutoff = Date().addingTimeInterval(-Self.staleAfter)
+        for name in names where name.hasPrefix(Self.tempPrefix)
+            || (name.count == 10 && name.allSatisfy(\.isASCIIDigit) && !complete.contains(name)) {
+            let url = folder.appendingPathComponent(name)
+            guard let changed = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+                  changed < cutoff else { continue }
+            try? fm.removeItem(at: url)
+        }
+    }
+
+    // MARK: Reading
+
+    /// Whether there is a clip "That one sounded wrong" could flag.
+    public var hasClips: Bool { !Self.complete(in: root).isEmpty }
+
     /// The unflagged clips, oldest first.
     public func list() -> [SpokenClipRecord] {
-        unflaggedIDs().compactMap { record(at: root.appendingPathComponent($0, isDirectory: true)) }
+        Self.complete(in: root).compactMap { Self.read(at: root.appendingPathComponent(Self.folderName(for: $0))) }
     }
 
     /// The flagged clips, oldest first.
     public func flagged() -> [SpokenClipRecord] {
-        flaggedIDs().compactMap { record(at: flaggedRoot.appendingPathComponent($0, isDirectory: true)) }
+        Self.complete(in: flaggedRoot).compactMap {
+            Self.read(at: flaggedRoot.appendingPathComponent(Self.folderName(for: $0)))
+        }
     }
 
-    private func record(at folder: URL) -> SpokenClipRecord? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.recordFileName)) else { return nil }
-        return try? Self.decoder.decode(SpokenClipRecord.self, from: data)
+    private static func read(at folder: URL) -> SpokenClipRecord? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(recordFileName)) else { return nil }
+        return try? decoder.decode(SpokenClipRecord.self, from: data)
     }
+
+    // MARK: Flagging
 
     /// What flagging did.
     public enum FlagResult: Equatable, Sendable {
         /// The newest clip, now in `folder`.
         case flagged(SpokenClipRecord, folder: URL)
-        /// The newest clip was flagged already.
-        case alreadyFlagged(SpokenClipRecord, folder: URL)
-        /// No clip has been recorded yet.
+        /// The newest is still playing: it is kept in `flagged/` when it ends.
+        case willFlag(SpokenClipRecord)
+        /// The newest was flagged already.
+        case alreadyFlagged(SpokenClipRecord)
+        /// No clip has been kept yet.
         case nothing
     }
 
     /// "That one sounded wrong": the newest clip, marked with `now` and
-    /// moved to `flagged/`, where it is never trimmed. Pressed twice, it
-    /// does not flag the one before.
+    /// moved to `flagged/`. Still playing, it is marked to be moved when it
+    /// is saved. Pressed twice, it never flags the one before.
     public func flagNewest(now: Date = Date()) throws -> FlagResult {
-        try FileLock.withExclusiveLock(at: lockURL) {
-            let newest = unflaggedIDs().last
-            if let done = flaggedIDs().last, newest.map({ done > $0 }) ?? true,
-               let record = record(at: flaggedRoot.appendingPathComponent(done, isDirectory: true)) {
-                return .alreadyFlagged(record, folder: flaggedRoot.appendingPathComponent(done, isDirectory: true))
+        try locked {
+            let newest = Self.complete(in: root).last
+            if let done = Self.complete(in: flaggedRoot).last, newest.map({ done > $0 }) ?? true,
+               let record = Self.read(at: flaggedRoot.appendingPathComponent(Self.folderName(for: done))) {
+                return .alreadyFlagged(record)
             }
-            guard let id = newest else { return .nothing }
-            let from = root.appendingPathComponent(id, isDirectory: true)
-            guard var record = record(at: from) else { return .nothing }
+            guard let sequence = newest else { return .nothing }
+            let folder = root.appendingPathComponent(Self.folderName(for: sequence))
+            guard var record = Self.read(at: folder) else { return .nothing }
+            if record.status == .playing {
+                if record.flagPendingAt != nil { return .alreadyFlagged(record) }
+                record.flagPendingAt = now
+                try writeFile(Self.encode(record), to: folder.appendingPathComponent(Self.recordFileName))
+                return .willFlag(record)
+            }
             record.flaggedAt = now
-            try Self.encode(record).write(to: from.appendingPathComponent(Self.recordFileName), options: .atomic)
-            try FileManager.default.createDirectory(at: flaggedRoot, withIntermediateDirectories: true)
-            let to = flaggedRoot.appendingPathComponent(id, isDirectory: true)
-            try FileManager.default.moveItem(at: from, to: to)
-            return .flagged(record, folder: to)
+            try writeFile(Self.encode(record), to: folder.appendingPathComponent(Self.recordFileName))
+            try moveToFlaggedLocked(folder)
+            try tidyLocked()
+            return .flagged(record, folder: flaggedRoot.appendingPathComponent(folder.lastPathComponent))
         }
     }
 
@@ -237,12 +394,16 @@ public struct SpokenClipStore: Sendable {
         switch result {
         case .flagged(let record, let folder):
             return "Flagged the last AI-voice announcement (\(record.source ?? "unknown source"), \(record.started.formatted(date: .omitted, time: .shortened))). Saved in \(folder.path)."
-        case .alreadyFlagged(_, let folder):
-            return "The last AI-voice announcement is already flagged. It is in \(folder.path)."
+        case .willFlag:
+            return "Flagged the announcement playing now. It is kept when it finishes."
+        case .alreadyFlagged:
+            return "The last AI-voice announcement is already flagged."
         case .nothing:
-            return "No AI-voice announcement has been recorded yet."
+            return "No AI-voice announcement has been kept yet."
         }
     }
+
+    // MARK: Formats
 
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -258,41 +419,66 @@ public struct SpokenClipStore: Sendable {
 
     static func encode(_ record: SpokenClipRecord) throws -> Data { try encoder.encode(record) }
 
-    /// `pcm` (16-bit mono at the voice's rate) as a WAV file.
+    /// `pcm` (16-bit mono at the voice's rate) as a WAV file, in whole
+    /// samples: a stray last byte is left out.
     static func wav(_ pcm: Data) -> Data {
-        GeminiSpeaker.wavHeader(pcmBytes: pcm.count, sampleRate: AIVoiceAudio.sampleRate) + pcm
+        let whole = pcm.prefix(pcm.count - pcm.count % AIVoiceAudio.bytesPerSample)
+        return GeminiSpeaker.wavHeader(pcmBytes: whole.count, sampleRate: AIVoiceAudio.sampleRate) + whole
     }
 }
 
-/// Collects one announcement while it plays; `finish` writes it once.
+/// Collects one attempt; `finish` writes it once.
 public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
     private let lock = NSLock()
     private let store: SpokenClipStore
     private let clock: AIVoiceClock
     private var record: SpokenClipRecord
     private var received = Data()
-    private var rendered = Data()
+    private var receivedBytes = 0
     private var playedFrames = 0
+    private var timedOut = false
     private var saved = false
 
-    init(store: SpokenClipStore, id: String, text: String, voiceID: String, voiceName: String,
-         model: String?, source: String?, clock: AIVoiceClock) {
+    init(store: SpokenClipStore, text: String, voiceID: String, source: String?, clock: AIVoiceClock) {
         self.store = store
         self.clock = clock
         record = SpokenClipRecord(
-            id: id, text: text, voiceID: voiceID, voiceName: voiceName, model: model, source: source,
-            started: clock.now(), firstAudioSeconds: nil, serverRate: nil, receivedSeconds: 0,
-            renderedSeconds: 0, doneAfterSeconds: 0, pauses: 0, outcome: .finished, message: nil,
-            timeline: [], flaggedAt: nil)
+            id: "", sequence: 0, status: .playing, text: text, voiceID: voiceID, voiceName: nil, model: nil,
+            source: source, started: clock.now(), firstAudioSeconds: nil, serverRate: nil, receivedSeconds: 0,
+            keptSeconds: 0, truncated: false, doneAfterSeconds: nil, pauses: 0, outcome: nil, message: nil,
+            timeline: [], flaggedAt: nil, flagPendingAt: nil)
     }
 
+    /// The folder's name once written; empty before.
     public var id: String { lock.withLock { record.id } }
 
-    /// Audio as it came from the server.
+    func start() {
+        let first = lock.withLock { record }
+        do {
+            let written = try store.start(first)
+            lock.withLock {
+                record.id = written.id
+                record.sequence = written.sequence
+            }
+        } catch {
+            store.log("AI voice: could not start keeping the spoken clip (\(error.localizedDescription)); the announcement is unaffected.")
+        }
+    }
+
+    /// The voice and model, once the voice is resolved.
+    public func describe(voiceName: String, model: String) {
+        lock.withLock {
+            record.voiceName = voiceName
+            record.model = model
+        }
+    }
+
+    /// Audio as it came from the server; past `maxBytes` it is counted, not kept.
     public func received(_ chunk: Data) {
         lock.withLock {
-            guard received.count < SpokenClipStore.maxBytes else { return }
-            received.append(chunk.prefix(SpokenClipStore.maxBytes - received.count))
+            receivedBytes += chunk.count
+            guard received.count < store.maxBytes else { return }
+            received.append(chunk.prefix(store.maxBytes - received.count))
         }
     }
 
@@ -305,6 +491,9 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
 
     public func paused() { lock.withLock { record.pauses += 1 } }
 
+    /// The speech's time limit ended it.
+    public func timedOutWhilePlaying() { lock.withLock { timedOut = true } }
+
     public func bufferPlayed(frames: Int) {
         let at = clock.now()
         lock.withLock {
@@ -315,32 +504,33 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
         }
     }
 
-    public func rendered(_ pcm: Data) {
-        lock.withLock {
-            guard rendered.count < SpokenClipStore.maxBytes else { return }
-            rendered.append(pcm.prefix(SpokenClipStore.maxBytes - rendered.count))
-        }
-    }
-
     /// Writes the clip, once; a failure is logged, never thrown, so the
-    /// announcement is not affected.
+    /// announcement is not affected. An interruption by the time limit is
+    /// kept as timed out.
     public func finish(_ outcome: SpokenClipRecord.Outcome, message: String? = nil) {
         let now = clock.now()
-        let snapshot: (SpokenClipRecord, Data, Data)? = lock.withLock {
+        let snapshot: (SpokenClipRecord, Data)? = lock.withLock {
             guard !saved else { return nil }
             saved = true
-            record.outcome = outcome
+            record.status = .done
+            record.outcome = outcome == .interrupted && timedOut ? .timedOut : outcome
             record.message = message
             record.doneAfterSeconds = now.timeIntervalSince(record.started)
-            record.receivedSeconds = AIVoiceAudio.seconds(ofPCMBytes: received.count)
-            record.renderedSeconds = AIVoiceAudio.seconds(ofPCMBytes: rendered.count)
-            return (record, received, rendered)
+            record.receivedSeconds = AIVoiceAudio.seconds(ofPCMBytes: receivedBytes)
+            let kept = received.count - received.count % AIVoiceAudio.bytesPerSample
+            record.keptSeconds = AIVoiceAudio.seconds(ofPCMBytes: kept)
+            record.truncated = receivedBytes > received.count
+            return (record, received)
         }
-        guard let (record, received, rendered) = snapshot else { return }
+        guard let (record, received) = snapshot else { return }
         do {
-            try store.save(record, received: received, rendered: rendered)
+            try store.save(record, received: received)
         } catch {
             store.log("AI voice: could not keep the spoken clip (\(error.localizedDescription)); the announcement is unaffected.")
         }
     }
+}
+
+extension Character {
+    fileprivate var isASCIIDigit: Bool { isASCII && isNumber }
 }

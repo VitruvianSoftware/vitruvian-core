@@ -100,6 +100,7 @@ public struct SettingsCatalog: Sendable, Equatable {
         case localEngine = "local_engine"
         case geminiVoice = "gemini_voice"
         case aiVoice = "ai_voice"
+        case keepSpokenClips = "keep_spoken_clips"
         case localVoice = "local_voice"
         case phoneVoiceEngine = "phone_voice_engine"
         case phonePauseMedia = "phone_pause_media"
@@ -221,6 +222,10 @@ public struct SettingsCatalog: Sendable, Equatable {
     /// Under the AI voice picker: how to make a custom voice, for now.
     public static let aiVoiceHelp =
         "Make your own voice from a recording or a description with VitruvianSpeaker --ai-voice-clone or --ai-voice-design (see the README). Only clone a voice with its owner's consent."
+
+    /// Under the switch that keeps AI-voice announcements.
+    public static let keepSpokenClipsHelp =
+        "Keeps the words and audio of the last 20 AI-voice announcements on this Mac only, so you can flag one that sounded wrong. Nothing is sent anywhere."
 
     public static func phoneVoiceChoices(for config: SpeakerConfig) -> [Choice] {
         let voiceName = config.geminiVoiceDisplayName()
@@ -544,6 +549,13 @@ public struct SettingsCatalog: Sendable, Equatable {
                 choices: Self.aiVoiceChoices(for: config, options: aiVoices),
                 shown: config.showsAIVoice && aiVoices.supported,
                 help: Self.aiVoiceHelp
+            ),
+            Entry(
+                id: .keepSpokenClips,
+                label: "Keep the last 20 AI-voice announcements",
+                kind: .toggle,
+                shown: config.showsAIVoice && aiVoices.supported,
+                help: Self.keepSpokenClipsHelp
             ),
             Entry(
                 id: .localVoice,
