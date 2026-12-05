@@ -329,14 +329,24 @@ struct Model {
     top: Vec<u8>,
     /// Each symlink's folded path and what it says.
     links: HashMap<Path8, Vec<u8>>,
+    /// No resolved path goes deeper than this many components.
+    max_depth: usize,
+    /// Each link already resolved, by its folded path: where its target ends
+    /// up, and how many links were followed to get there. So every link is
+    /// walked once, however many others pass through it.
+    done: std::cell::RefCell<HashMap<Path8, (Path8, u32)>>,
 }
 
 impl Model {
     /// Where `rel`, taken from the folder `start` (folded, the first component
     /// being the top folder), really is, once every symlink on the way is
     /// followed, the last component's too. Every step must stay inside the top
-    /// folder. `hops` counts links followed across the whole walk.
-    fn resolve(&self, start: Path8, rel: &[u8], hops: &mut u32) -> Result<Path8> {
+    /// folder, and no deeper than `max_depth`. `hops` counts links followed
+    /// across the whole walk; `nest` how many links deep this walk is inside
+    /// others (a loop would never end otherwise).
+    fn resolve(&self, start: Path8, rel: &[u8], hops: &mut u32, nest: u32) -> Result<Path8> {
+        let too_many =
+            || format!("passes through more than {MAX_LINK_HOPS} symbolic links (a loop?)");
         let mut at = start;
         for c in rel.split(|b| *b == b'/') {
             match c {
@@ -349,16 +359,34 @@ impl Model {
             if at.first() != Some(&self.top) {
                 return Err("leaves its folder".into());
             }
-            if let Some(target) = self.links.get(&at) {
-                *hops += 1;
-                if *hops > MAX_LINK_HOPS {
-                    return Err(format!(
-                        "passes through more than {MAX_LINK_HOPS} symbolic links (a loop?)"
-                    ));
-                }
-                at.pop();
-                at = self.resolve(at, target, hops)?;
+            if at.len() > self.max_depth {
+                return Err(format!("goes more than {} folders deep", self.max_depth));
             }
+            let Some(target) = self.links.get(&at) else {
+                continue;
+            };
+            let known = self.done.borrow().get(&at).cloned();
+            let (end, used) = match known {
+                Some(k) => k,
+                None => {
+                    if nest >= MAX_LINK_HOPS {
+                        return Err(too_many());
+                    }
+                    let mut inner = 0;
+                    let mut parent = at.clone();
+                    parent.pop();
+                    let end = self.resolve(parent, target, &mut inner, nest + 1)?;
+                    self.done
+                        .borrow_mut()
+                        .insert(at.clone(), (end.clone(), inner));
+                    (end, inner)
+                }
+            };
+            *hops += 1 + used;
+            if *hops > MAX_LINK_HOPS {
+                return Err(too_many());
+            }
+            at = end;
         }
         if at.first() != Some(&self.top) {
             return Err("leaves its folder".into());
@@ -391,6 +419,8 @@ pub fn read_archive(
     let mut model = Model {
         top: fold(top),
         links: HashMap::new(),
+        max_depth: limits.max_depth,
+        done: Default::default(),
     };
     let mut block = [0u8; 512];
     // First pass: every header is read (and refused or kept); nothing is
@@ -579,9 +609,15 @@ pub fn read_archive(
     // Second pass, over the whole model (all of it folded).
     // 1. No entry is written through a symlink: no proper prefix of its path
     //    is a link of the archive, wherever the link came in the stream.
+    // (Only prefixes as long as some link is can be one: the rest are not
+    // looked up.)
+    let link_depths: HashSet<usize> = model.links.keys().map(|p| p.len()).collect();
     for e in &entries {
         let folded = fold_path(&e.path);
         for end in 1..folded.len() {
+            if !link_depths.contains(&end) {
+                continue;
+            }
             if model.links.contains_key(&folded[..end]) {
                 return Err(format!(
                     "the tarball writes {} through the symbolic link {}",
@@ -598,7 +634,7 @@ pub fn read_archive(
         };
         let mut hops = 0;
         let parent = fold_path(&e.path[..e.path.len() - 1]);
-        model.resolve(parent, target, &mut hops).map_err(|why| {
+        model.resolve(parent, target, &mut hops, 0).map_err(|why| {
             format!(
                 "the tarball has a symbolic link that {why}: {} -> {}",
                 show_path(&e.path),

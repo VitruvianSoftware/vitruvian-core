@@ -1239,3 +1239,108 @@ fn a_ladder_of_symbolic_links_is_refused_by_its_count_not_walked() {
     let err = inspect(&archive(&a)[..], &small, TOP).unwrap_err();
     assert!(err.contains("more than 3 symbolic links"), "{err}");
 }
+
+// ---- The worst a link ladder can cost inside the caps -------------------------
+
+/// `levels` rungs of `per_level` links each, in one folder 31 deep. A link on
+/// rung `n` points (through 18 round trips of `x/..`, which is as much walking
+/// as a 100-byte target, the most a ustar header holds, can ask for) at a link
+/// on rung `n + 1`, so resolving a rung-0 link follows `levels - 1` links. The
+/// last rung points at nothing in particular. Written rung `levels - 1` first
+/// and rung 0 last, so that if any link is refused it is one of the last.
+fn ladder(levels: usize, per_level: usize) -> Vec<Vec<u8>> {
+    let dir = "vrelay-1.0.0".to_string() + &"/a".repeat(30);
+    let walk = "x/../".repeat(18);
+    let mut a = vec![entry("vrelay-1.0.0/", b'5', "")];
+    for level in (0..levels).rev() {
+        for k in 0..per_level {
+            let target = if level + 1 < levels {
+                format!("{walk}l{}_{}", level + 1, k)
+            } else {
+                format!("{walk}end")
+            };
+            a.push(entry(&format!("{dir}/l{level}_{k}"), b'2', &target));
+        }
+    }
+    a
+}
+
+#[test]
+fn the_worst_ladder_inside_the_caps_is_decided_fast_whether_accepted_or_refused() {
+    let max = LIMITS.max_links as usize;
+    // 41 rungs: every rung-0 link follows 40 links, the most allowed.
+    let accepted = archive(&ladder(41, max / 41));
+    let began = std::time::Instant::now();
+    let said = check(&accepted);
+    let took_accepted = began.elapsed();
+    eprintln!("ladder accepted case: {said:?} in {took_accepted:?}");
+    said.expect("40 hops is inside the cap");
+    // 42 rungs: rung 0 follows 41, and is the last thing checked.
+    let refused = archive(&ladder(42, max / 42));
+    let began = std::time::Instant::now();
+    let err = check(&refused).unwrap_err();
+    let took_refused = began.elapsed();
+    eprintln!("ladder refused case: {err} in {took_refused:?}");
+    assert!(err.contains("more than 40 symbolic links"), "{err}");
+    assert!(
+        took_accepted < std::time::Duration::from_secs(2),
+        "{took_accepted:?}"
+    );
+    assert!(
+        took_refused < std::time::Duration::from_secs(2),
+        "{took_refused:?}"
+    );
+}
+
+#[test]
+fn a_link_that_walks_deeper_than_the_depth_cap_is_refused() {
+    // 33 folders down from the top is as deep as a path may not be; a target
+    // may not go there either, even if it comes back.
+    let down = "a/".repeat(LIMITS.max_depth);
+    let mut a = good();
+    a.push(entry(
+        "vrelay-1.0.0/deep",
+        b'2',
+        &format!("{down}../../vrelay"),
+    ));
+    refused(&archive(&a), "folders deep");
+    // To the cap and back is fine.
+    let ok = "a/".repeat(LIMITS.max_depth - 1);
+    let mut a = good();
+    a.push(entry("vrelay-1.0.0/deep", b'2', &format!("{ok}../vrelay")));
+    check(&archive(&a)).unwrap();
+}
+
+#[test]
+fn a_chain_of_links_is_followed_the_same_number_of_hops_with_or_without_memory() {
+    // Each link is resolved once and remembered; what a chain through
+    // remembered links costs in hops is what it cost when it was walked afresh.
+    let mut a = vec![
+        entry("vrelay-1.0.0/", b'5', ""),
+        file("vrelay-1.0.0/end", b"x"),
+    ];
+    for i in 0..40 {
+        let to = if i == 39 {
+            "end".to_string()
+        } else {
+            format!("c{}", i + 1)
+        };
+        a.push(entry(&format!("vrelay-1.0.0/c{i}"), b'2', &to));
+    }
+    // c0 follows 39 links to reach `end`. A link in front of it follows 40,
+    // the most allowed; one more in front of that follows 41.
+    check(&archive(&a)).unwrap();
+    a.push(entry("vrelay-1.0.0/c-1", b'2', "c0"));
+    check(&archive(&a)).unwrap();
+    a.push(entry("vrelay-1.0.0/c-2", b'2', "c-1"));
+    refused(&archive(&a), "more than 40 symbolic links");
+    // A loop of two, and a link to itself, still end.
+    for pair in [("x", "y", "y", "x"), ("s", "s", "s", "s")] {
+        let mut a = good();
+        a.push(entry(&format!("vrelay-1.0.0/{}", pair.0), b'2', pair.2));
+        if pair.0 != pair.1 {
+            a.push(entry(&format!("vrelay-1.0.0/{}", pair.1), b'2', pair.3));
+        }
+        refused(&archive(&a), "more than 40 symbolic links");
+    }
+}
