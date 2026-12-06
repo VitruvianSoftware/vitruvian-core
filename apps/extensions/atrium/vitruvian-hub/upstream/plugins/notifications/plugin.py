@@ -10,7 +10,7 @@ from dashhub.api import Plugin, action, field
 if sys.platform == "win32":
     from winsdk.windows.ui.notifications import KnownNotificationBindings, NotificationKinds
     from winsdk.windows.ui.notifications.management import UserNotificationListener
-else:
+elif sys.platform.startswith("linux"):
     from dashhub import dbus
 
     RULE = "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"
@@ -88,6 +88,8 @@ class Notifications(Plugin):
             subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])
 
     async def poll(self):
+        if sys.platform == "darwin":
+            return self._state()
         if sys.platform != "win32":
             return await self._poll_dbus()
         listener = UserNotificationListener.current

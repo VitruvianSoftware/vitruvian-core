@@ -165,6 +165,84 @@ class Linux:
         self._run("put", "text/uri-list", data="\r\n".join(Path(p).as_uri() for p in paths).encode())
 
 
+# ---- macOS ----
+
+
+class MacOS:
+    @staticmethod
+    def _run_pb(cmd, *, data=None):
+        done = subprocess.run(
+            cmd,
+            input=data,
+            stdout=subprocess.PIPE if data is None else subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        if done.returncode and data is not None:
+            raise RuntimeError(cmd[0])
+        return None if done.returncode else done.stdout
+
+    @staticmethod
+    def _osascript(script, *args):
+        done = subprocess.run(
+            ["/usr/bin/osascript", "-e", script, *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if done.returncode:
+            raise RuntimeError((done.stderr or "osascript").strip())
+        return done.stdout or ""
+
+    def formats(self):
+        try:
+            raw = self._osascript("clipboard info")
+        except Exception:
+            return []
+        found = []
+        lower = raw.lower()
+        if "utf8" in lower or "unicode text" in lower or "string" in lower:
+            found.append("text/plain")
+        if "tiff picture" in lower or "pngf" in lower or "picture" in lower:
+            found.append("image/png")
+        if "file url" in lower or "«class furl»" in lower:
+            found.append("text/uri-list")
+        return found
+
+    def seq(self):
+        formats = self.formats()
+        return hash((tuple(formats), self.text() if "text/plain" in formats else None))
+
+    def text(self):
+        data = self._run_pb(["/usr/bin/pbpaste"])
+        return None if data is None else data.decode("utf-8", errors="replace")
+
+    def files(self):
+        try:
+            raw = self._osascript("POSIX path of (the clipboard as «class furl»)")
+            p = raw.strip()
+            return [Path(p).as_uri()] if p else []
+        except Exception:
+            return []
+
+    def set_text(self, text):
+        self._run_pb(["/usr/bin/pbcopy"], data=text.encode("utf-8"))
+
+    def clear(self):
+        self.set_text("")
+
+    def set_image(self, path):
+        resolved = _path(path)
+        self._osascript(
+            "on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run",
+            resolved,
+        )
+
+    def set_files(self, paths):
+        items = ", ".join(f'(POSIX file "{p.replace(chr(34), "")}")' for p in paths)
+        self._osascript(f"set the clipboard to {{{items}}}")
+
+
 # ---- Plugin ----
 
 class Clipboard(Plugin):
@@ -180,7 +258,7 @@ class Clipboard(Plugin):
     ]
 
     async def start(self):
-        self.backend = Windows() if sys.platform == "win32" else Linux()
+        self.backend = Windows() if sys.platform == "win32" else MacOS() if sys.platform == "darwin" else Linux()
         self.info, self.vars, self.seq, self.changed, self.time = {}, {}, None, 0, 0
         self._publish()
 

@@ -22,7 +22,7 @@
 //! keeping all provisioning, process management, mDNS discovery, and HTTP admin
 //! calls completely off Atrium's 2-second JSON-RPC thread.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -337,10 +337,17 @@ fn spawn_dashhub(
     prefs: &HubPreferences,
 ) -> Result<ChildServer, String> {
     seed_dashhub_settings(dashhub_data, prefs)?;
+    let stderr_stdio = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dashhub_data.join("dashhub-stderr.log"))
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
     let server_dir = upstream.join("server");
     let mut child = Command::new(python)
         .args(["-m", "dashhub", "--managed", "--data"])
         .arg(dashhub_data)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PYTHONPATH", &server_dir)
         .env("DASHHUB_BUNDLE", upstream)
         .env("VITRUVIAN_HUB_ADMIN_TOKEN", token)
@@ -351,7 +358,7 @@ fn spawn_dashhub(
         .env("VITRUVIAN_HUB_AUTO_HOOKS", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(stderr_stdio)
         .spawn()
         .map_err(|e| format!("spawn DashHub server: {e}"))?;
 
@@ -499,6 +506,35 @@ fn refresh_cast_status(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
     }
 }
 
+fn run_discover_sync(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
+    if let Ok(mut g) = shared.lock() {
+        g.discovering = true;
+    }
+    let res = http_local::request_json(
+        srv.port,
+        "GET",
+        "/api/admin/discover",
+        &srv.token,
+        None,
+        DISCOVER_TIMEOUT,
+    );
+    if let Ok(mut g) = shared.lock() {
+        g.discovering = false;
+        match res {
+            Ok((200, val)) => {
+                g.discovered = parse_discovered(&val);
+                g.last_notice = Some(format!("Found {} Cast device(s)", g.discovered.len()));
+            }
+            Ok((code, _)) => {
+                g.last_notice = Some(format!("Discovery failed (HTTP {code})"));
+            }
+            Err(e) => {
+                g.last_notice = Some(format!("Discovery error: {e}"));
+            }
+        }
+    }
+}
+
 fn ensure_cast_registered(srv: &ChildServer, ip: &str, name: &str) -> Result<(), String> {
     let (code, settings_view) = http_local::request_json(
         srv.port,
@@ -590,6 +626,13 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                     g.last_notice = None;
                 }
                 refresh_cast_status(&srv, shared);
+                let needs_initial_discover = shared
+                    .lock()
+                    .map(|g| g.casts.is_empty() && g.discovered.is_empty())
+                    .unwrap_or(false);
+                if needs_initial_discover {
+                    run_discover_sync(&srv, shared);
+                }
                 *server = Some(srv);
             }
             Err(err) => {
@@ -670,33 +713,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
             }
             Ok(SupervisorCmd::Discover) => {
                 if let Some(srv) = server.as_ref() {
-                    if let Ok(mut g) = shared.lock() {
-                        g.discovering = true;
-                    }
-                    let res = http_local::request_json(
-                        srv.port,
-                        "GET",
-                        "/api/admin/discover",
-                        &srv.token,
-                        None,
-                        DISCOVER_TIMEOUT,
-                    );
-                    if let Ok(mut g) = shared.lock() {
-                        g.discovering = false;
-                        match res {
-                            Ok((200, val)) => {
-                                g.discovered = parse_discovered(&val);
-                                g.last_notice =
-                                    Some(format!("Found {} Cast device(s)", g.discovered.len()));
-                            }
-                            Ok((code, _)) => {
-                                g.last_notice = Some(format!("Discovery failed (HTTP {code})"));
-                            }
-                            Err(e) => {
-                                g.last_notice = Some(format!("Discovery error: {e}"));
-                            }
-                        }
-                    }
+                    run_discover_sync(srv, &shared);
                 }
             }
             Ok(SupervisorCmd::Cast { ip, name }) => {
