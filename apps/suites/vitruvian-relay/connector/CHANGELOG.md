@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.2...vitruvian-relay-connector-v0.1.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **vitruvian-relay-connector:** make vrelay login, logout and status work over SSH ([#5941](https://github.com/VitruvianSoftware/vitruvian-core/issues/5941)) ([59c0b09](https://github.com/VitruvianSoftware/vitruvian-core/commit/59c0b09a55a97c7438ea89124347d388fed05e21))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.1...vitruvian-relay-connector-v0.1.2) (2026-12-05)
 
 
