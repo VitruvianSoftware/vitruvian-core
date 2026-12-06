@@ -163,11 +163,34 @@ pub struct PermissionBroker {
     state: Arc<Mutex<BrokerState>>,
 }
 
+/// Where a run's question ids start: the time it started, in milliseconds.
+///
+/// The phone remembers questions by id (which it has answered, and the screen it drew), so an id
+/// must never mean two questions. Counting from 1 in every run did exactly that after a restart:
+/// a new `p-3` could arrive while the phone still held the old `p-3`, show the old screen, and an
+/// Approve on it approved the new request, unseen. Starting at the clock, a later run always
+/// numbers past every id an earlier one handed out.
+pub fn id_base() -> i64 {
+    static BASE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BASE.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    })
+}
+
 impl PermissionBroker {
+    /// Ids start at [`id_base`], so they are not reused after a restart.
     pub fn new() -> Self {
+        Self::starting_at(id_base())
+    }
+
+    /// The first id will be `p-<last + 1>`. Tests use 0, for readable ids.
+    pub fn starting_at(last: i64) -> Self {
         Self {
             state: Arc::new(Mutex::new(BrokerState {
-                next_id: 0,
+                next_id: last,
                 order: Vec::new(),
                 pending: HashMap::new(),
             })),
@@ -717,7 +740,7 @@ pub mod tests {
             let store = Store::new(dir.join("store"));
             let act_tok = store.ensure_token().unwrap();
             let hook_tok = store.ensure_hook_token().unwrap();
-            let perms = PermissionBroker::new();
+            let perms = PermissionBroker::starting_at(0);
             let settings = dir.join("settings.json");
             let hook_command = TEST_HOOK_COMMAND.to_string();
 
@@ -725,7 +748,7 @@ pub mod tests {
             let s_perms = perms.clone();
             let s_settings = settings.clone();
             let s_cmd = hook_command.clone();
-            let questions = crate::questions::QuestionBroker::new();
+            let questions = crate::questions::QuestionBroker::starting_at(0);
             let a2ui = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let s_questions = questions.clone();
             let s_a2ui = Arc::clone(&a2ui);

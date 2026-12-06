@@ -108,6 +108,8 @@ import dev.vitruvian.design.VitruvianType
 import dev.vitruvian.design.bottomHairline
 import dev.vitruvian.design.darkColors
 import dev.vitruvian.design.terminalBackgroundColor
+import dev.vitruvian.remote.a2ui.ClaudeQuestionCard
+import dev.vitruvian.remote.a2ui.ClaudeSurfaces
 import dev.vitruvian.remote.overlays.DictateButton
 import dev.vitruvian.remote.state.AppsView
 import dev.vitruvian.remote.state.Derive
@@ -468,6 +470,29 @@ private fun ClaudePromptsPlate(state: RemoteState) {
             style = VitruvianType.listSub,
             color = colors.warn,
         )
+      }
+      if (state.claudeQuestionsSupported == true) {
+        // v1.13: every kind of question, each drawn from the Mac's own screen.
+        val questions = state.claudeQuestions
+        LaunchedEffect(questions.map { it.id }) {
+          ClaudeSurfaces.retain(questions.map { it.id }.toSet())
+        }
+        if (questions.isEmpty()) {
+          VText(text = "Nothing waiting.", style = VitruvianType.listSub, color = colors.textDim)
+        }
+        questions.forEach { q ->
+          key(q.id) {
+            ClaudeQuestionCard(
+                question = q,
+                now = now,
+                error = state.claudeQuestionErrors[q.id],
+                sending = q.id in state.claudeAnswering,
+                onAnswer = { action, context -> state.answerClaudeQuestion(q.id, action, context) },
+                onProblem = { state.claudeQuestionProblem(q.id, it) },
+            )
+          }
+        }
+        return@Column
       }
       if (state.claudePending.isEmpty()) {
         VText(text = "Nothing waiting.", style = VitruvianType.listSub, color = colors.textDim)

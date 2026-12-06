@@ -761,6 +761,42 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
     }
   }
 
+  // --- v1.13: every Claude question, as an A2UI screen ----------------------
+
+  /**
+   * Every question the Mac holds for this phone -- permissions, multiple choice, plans and MCP
+   * forms -- each with its screen. Act tier. Throws [AgentNotFoundException] on a Mac helper older
+   * than v1.13, which has only [claudePermissions]. Asking at all tells the Mac this phone draws
+   * A2UI, so it starts holding the other kinds for it too.
+   */
+  public suspend fun claudeQuestions(): ClaudeQuestions =
+      withContext(Dispatchers.IO) { ClaudeQuestionsWire.parse(get("/v1/claude/questions")) }
+
+  /**
+   * Sends the tapped button's action and what was filled in. The Mac checks it against its own copy
+   * of the question: a refusal comes back as [ClaudeAnswerResult.Refused] with one line to show,
+   * and a question it no longer holds as [ClaudeAnswerResult.Gone].
+   */
+  public suspend fun answerClaudeQuestion(
+      id: String,
+      action: String,
+      context: Map<String, Any?>,
+  ): ClaudeAnswerResult =
+      withContext(Dispatchers.IO) {
+        try {
+          post("/v1/claude/questions/answer", ClaudeQuestionsWire.answerBody(id, action, context))
+          ClaudeAnswerResult.Sent
+        } catch (e: AgentNotFoundException) {
+          ClaudeAnswerResult.Gone
+        } catch (e: AgentRequestException) {
+          if (e.status == 400) {
+            ClaudeAnswerResult.Refused(e.detail.ifBlank { "The Mac did not accept that answer." })
+          } else {
+            throw e
+          }
+        }
+      }
+
   // --- v1.7: Antigravity parity -------------------------------------------
 
   /** The newest Antigravity conversations. A 404 is an agent older than v1.7. */

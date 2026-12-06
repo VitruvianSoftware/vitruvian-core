@@ -178,3 +178,12 @@ genrule(
     tools = [":dump_golden_speaker"],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
 )
+
+# The A2UI screens the helper sends for each kind of Claude question, read by the
+# phone's tests to prove its renderer accepts exactly what the helper writes.
+filegroup(
+    name = "golden_questions",
+    testonly = True,
+    srcs = glob(["testdata/questions/*.a2ui.json"]),
+    visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
+)

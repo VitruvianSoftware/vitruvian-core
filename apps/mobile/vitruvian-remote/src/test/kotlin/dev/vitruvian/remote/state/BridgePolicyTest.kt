@@ -234,6 +234,15 @@ public class BridgePolicyTest {
   }
 
   @Test
+  public fun linkBodySaysThePhoneDrawsA2ui() {
+    // Without it the Mac answers "ask" for questions, plans and forms at once, and they never
+    // reach this phone.
+    val body = BridgePolicy.encodeLinkBody("Pixel Fold", "16", emptyList())
+    val o = JsonReader(body).readValue() as Map<*, *>
+    assertEquals(listOf("a2ui"), o["capabilities"])
+  }
+
+  @Test
   public fun linkBodyLeavesOutAnUnknownAppVersion() {
     val body = BridgePolicy.encodeLinkBody("Pixel Fold", "16", emptyList(), appVersion = "")
     val device = (JsonReader(body).readValue() as Map<*, *>)["device"] as Map<*, *>

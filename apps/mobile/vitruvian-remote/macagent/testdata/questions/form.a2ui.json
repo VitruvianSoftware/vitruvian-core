@@ -1,10 +1,17 @@
 [
   {
-    "version": "1.0",
+    "version": "v0.9",
     "createSurface": {
       "surfaceId": "q-1",
-      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-      "dataModel": {
+      "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "q-1",
+      "path": "/",
+      "value": {
         "f": {
           "f0": "",
           "f1": ["dev"],
@@ -15,7 +22,7 @@
     }
   },
   {
-    "version": "1.0",
+    "version": "v0.9",
     "updateComponents": {
       "surfaceId": "q-1",
       "components": [
@@ -40,10 +47,15 @@
           "component": "TextField",
           "label": "Name *",
           "value": {
-            "@path": "/f/f0"
+            "path": "/f/f0"
           },
-          "variant": "shortText",
-          "placeholder": "who is deploying"
+          "variant": "shortText"
+        },
+        {
+          "id": "f0_help",
+          "component": "Text",
+          "text": "who is deploying",
+          "variant": "caption"
         },
         {
           "id": "f1",
@@ -60,7 +72,7 @@
             }
           ],
           "value": {
-            "@path": "/f/f1"
+            "path": "/f/f1"
           },
           "variant": "mutuallyExclusive"
         },
@@ -69,7 +81,7 @@
           "component": "TextField",
           "label": "Replicas",
           "value": {
-            "@path": "/f/f2"
+            "path": "/f/f2"
           },
           "variant": "number"
         },
@@ -78,7 +90,7 @@
           "component": "CheckBox",
           "label": "I have checked the change",
           "value": {
-            "@path": "/f/f3"
+            "path": "/f/f3"
           }
         },
         {
@@ -96,16 +108,16 @@
               "name": "submit",
               "context": {
                 "f0": {
-                  "@path": "/f/f0"
+                  "path": "/f/f0"
                 },
                 "f1": {
-                  "@path": "/f/f1"
+                  "path": "/f/f1"
                 },
                 "f2": {
-                  "@path": "/f/f2"
+                  "path": "/f/f2"
                 },
                 "f3": {
-                  "@path": "/f/f3"
+                  "path": "/f/f3"
                 }
               }
             }
@@ -141,6 +153,7 @@
             "project",
             "message",
             "f0",
+            "f0_help",
             "f1",
             "f2",
             "f3",

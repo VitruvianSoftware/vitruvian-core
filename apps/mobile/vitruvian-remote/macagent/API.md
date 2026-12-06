@@ -857,7 +857,7 @@ Accepts `{"action": "<action>", "target": "<target>", "url": "<url>", "address":
 
 **One sentence.** Besides tool permissions, the phone can now answer Claude's multiple-choice
 questions (`AskUserQuestion`), approve or send back a plan (`ExitPlanMode`), and fill in an MCP
-server's form (`Elicitation`). The agent sends each one as an [A2UI](https://a2ui.org) v1.0 screen
+server's form (`Elicitation`). The agent sends each one as an [A2UI](https://a2ui.org) screen (v0.9 since v1.16)
 built only from the basic catalog, and checks every answer against the question it holds. Design:
 [docs/agent-questions.md](../docs/agent-questions.md).
 
@@ -917,8 +917,8 @@ questions included. `forms` is true when the `Elicitation` entry is installed to
 
 ```json
 {"id":"q-1","kind":"choice","session_id":"…","project":"acme","created_at":"…","expires_at":"…",
- "summary":"Which colour do you prefer?","a2ui":[{"version":"1.0","createSurface":{…}},
- {"version":"1.0","updateComponents":{…}}]}
+ "summary":"Which colour do you prefer?","a2ui":[{"version":"v0.9","createSurface":{…}},
+ {"version":"v0.9","updateDataModel":{…}},{"version":"v0.9","updateComponents":{…}}]}
 ```
 
 `a2ui` is two A2UI messages: `createSurface` (surface id = question id, the basic catalog, and the
@@ -997,3 +997,24 @@ shorter), then the agent answers `{"decision":"ask"}` and the Mac form shows. Cl
 show the Mac form until the hook replies, so the full two-minute window kept the Mac waiting.
 `permission`, `choice` and `plan` keep the full wait. `wait_seconds` in `GET /v1/claude/questions`
 is still the full wait; each entry's `expires_at` is its own deadline.
+
+# v1.16: the screens are A2UI v0.9
+
+The phone's renderer (`androidx.a2ui` 1.0.0-alpha03, the latest) reads A2UI v0.9 only, so every
+`a2ui` list in `GET /v1/claude/questions` is now v0.9: three messages per question,
+`createSurface` (catalog `https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json`),
+`updateDataModel` (`path: "/"`, the whole starting model), then `updateComponents`. Every
+envelope carries `"version":"v0.9"`, and data bindings are `{"path":"/q0/picked"}`. Components,
+button action names and their contexts are unchanged, and so is the answer check. No released
+phone read the v1.0 screens.
+
+The phone says it draws them with `"capabilities":["a2ui"]` in its `POST /v1/phone/link` body.
+
+An MCP form field's `description` is a `caption` Text under the field (v0.9's TextField has no
+placeholder).
+
+**Ids are unique across restarts.** `p-<n>` and `q-<n>` now count from the time the agent
+started, in milliseconds (`q-1796552836883`), not from 1, so a restarted agent never reuses an id
+a phone may still hold for an older question. Treat ids as opaque strings; the prefix still
+says which queue a question is in.
+

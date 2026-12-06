@@ -823,6 +823,30 @@ public class RemoteState(
   /** Polls skipped since a 404, so an agent upgraded in place is noticed without a restart. */
   private var claudeUnsupportedSkips = 0
 
+  // --- v1.13: every Claude question, drawn from the Mac's A2UI screens ------
+
+  /**
+   * Whether the Mac helper sends questions as screens (`GET /v1/claude/questions`). Null until
+   * asked; false on a helper older than v1.13, which leaves the v1.6 Approve / Deny cards.
+   */
+  public var claudeQuestionsSupported: Boolean? by mutableStateOf(null)
+    private set
+
+  /** Every question the Mac holds for this phone, oldest first, permission prompts included. */
+  public var claudeQuestions: List<ClaudeQuestion> by mutableStateOf(emptyList())
+    private set
+
+  /** Why the Mac refused a question's last answer, by question id: one line under its screen. */
+  public var claudeQuestionErrors: Map<String, String> by mutableStateOf(emptyMap())
+    private set
+
+  /** Questions whose answer is on its way to the Mac; their buttons do nothing meanwhile. */
+  public var claudeAnswering: Set<String> by mutableStateOf(emptySet())
+    private set
+
+  /** Polls skipped since the questions endpoint answered 404. */
+  private var claudeQuestionsSkips = 0
+
   // --- v1.7: Antigravity parity ----------------------------------------------
 
   /** `/v1/antigravity/sessions`; null until it has answered. */
@@ -8217,6 +8241,11 @@ public class RemoteState(
     claudeDenyingId = null
     claudeDenyReason = ""
     claudeDecided.clear()
+    claudeQuestionsSupported = null
+    claudeQuestions = emptyList()
+    claudeQuestionErrors = emptyMap()
+    claudeAnswering = emptySet()
+    claudeQuestionsSkips = 0
     agentAntigravitySessions = null
     antigravitySessionsSupported = null
     selectedAntigravityId = null
@@ -9270,6 +9299,7 @@ public class RemoteState(
   }
 
   private suspend fun pollClaudePermissions(client: AgentClient) {
+    if (pollClaudeQuestions(client)) return
     runCatching { client.claudePermissions() }
         .onSuccess { reply ->
           claudeApprovalsSupported = true
@@ -9311,6 +9341,90 @@ public class RemoteState(
   }
 
   /**
+   * Reads the v1.13 questions list. True when it answered, so the v1.6 list need not be read; false
+   * on an older helper (a 404, re-asked now and then so an update is noticed) or any other failure,
+   * which the v1.6 read then reports in the usual way.
+   */
+  private suspend fun pollClaudeQuestions(client: AgentClient): Boolean {
+    if (claudeQuestionsSupported == false) {
+      if (++claudeQuestionsSkips < CLAUDE_RECHECK_POLLS) return false
+      claudeQuestionsSkips = 0
+    }
+    val reply =
+        try {
+          client.claudeQuestions()
+        } catch (e: AgentNotFoundException) {
+          if (claudeQuestionsSupported != false) {
+            log("info", "claude · this Mac helper predates questions on the phone")
+          }
+          claudeQuestionsSupported = false
+          claudeQuestions = emptyList()
+          return false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          return false
+        }
+    claudeQuestionsSupported = true
+    claudeApprovalsSupported = true
+    claudeApprovalsError = ""
+    if (claudeEnabledPending == null) claudeEnabled = reply.enabled
+    claudeWaitSeconds = reply.waitSeconds
+    val listed = reply.pending.map { it.id }.toSet()
+    claudeDecided.retainAll(listed)
+    claudeQuestions = reply.pending.filterNot { it.id in claudeDecided }
+    claudeQuestionErrors = claudeQuestionErrors.filterKeys { it in listed }
+    // The v1.6 cards stay hidden: their prompts are in this list too, drawn the new way.
+    claudePending = emptyList()
+    return true
+  }
+
+  /**
+   * Sends the button tapped on a question's screen, with what was filled in.
+   *
+   * Not optimistic, unlike the v1.6 cards: the Mac checks the answer, and a refusal keeps the
+   * screen with the reason under it so it can be fixed. Gone (answered on the Mac, or out of time)
+   * takes it away and says so in the log.
+   */
+  public fun answerClaudeQuestion(id: String, action: String, context: Map<String, Any?>) {
+    val item = claudeQuestions.firstOrNull { it.id == id } ?: return
+    if (id in claudeAnswering) return
+    val what = "claude · $action ${ClaudeQuestionsWire.kindLabel(item.kind).lowercase()}"
+    val client = actClient(what) ?: return
+    claudeAnswering = claudeAnswering + id
+    claudeQuestionErrors = claudeQuestionErrors - id
+    scope.launch {
+      runCatching { client.answerClaudeQuestion(id, action, context) }
+          .onSuccess { result ->
+            when (result) {
+              ClaudeAnswerResult.Sent -> {
+                claudeDecided += id
+                claudeQuestions = claudeQuestions.filterNot { it.id == id }
+                log("ok", listOf(what, item.project).filter { it.isNotBlank() }.joinToString(" · "))
+              }
+              ClaudeAnswerResult.Gone -> {
+                claudeDecided += id
+                claudeQuestions = claudeQuestions.filterNot { it.id == id }
+                log("warn", "$what · already answered on the Mac or expired")
+              }
+              is ClaudeAnswerResult.Refused ->
+                  claudeQuestionErrors = claudeQuestionErrors + (id to result.reason)
+            }
+          }
+          .onFailure { e ->
+            claudeQuestionErrors = claudeQuestionErrors + (id to failureText(e))
+            actFailed(what, e)
+          }
+      claudeAnswering = claudeAnswering - id
+    }
+  }
+
+  /** The renderer could not draw part of a question's screen; kept in the log for a bug report. */
+  public fun claudeQuestionProblem(id: String, problem: String) {
+    log("warn", "claude · question $id · $problem")
+  }
+
+  /**
    * The "Answer Claude prompts on this phone" toggle.
    *
    * On goes through a confirmation first: it rewrites Claude Code's own settings on the Mac, for
@@ -9341,7 +9455,10 @@ public class RemoteState(
                 "ok",
                 if (hook.enabled) "claude · prompts now come to this phone first · hook in $file"
                 else "claude · prompts back on the Mac · hook removed from $file")
-            if (!hook.enabled) claudePending = emptyList()
+            if (!hook.enabled) {
+              claudePending = emptyList()
+              claudeQuestions = emptyList()
+            }
           }
           .onFailure { e ->
             when (e) {
@@ -9440,7 +9557,7 @@ public class RemoteState(
   private val claudeRealPending: Int?
     get() =
         if (isLive && paired && claudeApprovalsSupported == true && claudeEnabled) {
-          claudePending.size
+          if (claudeQuestionsSupported == true) claudeQuestions.size else claudePending.size
         } else {
           null
         }

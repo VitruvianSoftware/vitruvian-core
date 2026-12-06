@@ -5,7 +5,7 @@
 
 # Answer any Claude question from the phone (A2UI)
 
-Status: design, not built. Written 2026-12-03.
+Status: Phases 0–2 built (Mac helper and phone). Written 2026-12-03.
 
 ## In one paragraph
 
@@ -139,8 +139,8 @@ timeout, or bad JSON prints nothing and exits 0.
 ### Phone
 
 - Add `androidx.a2ui.compose` (`compose-runtime`, `compose-ui`; `compose-ui-testing` for tests),
-  latest release, through the one-version Maven pin. At the time of writing it is
-  `1.0.0-alpha01`.
+  latest release, through the one-version Maven pin. Built on `1.0.0-alpha03`, which reads A2UI
+  **v0.9 only**, so the helper's screens are v0.9 (see [Phase 2 results](#phase-2-results)).
 - The Claude screen lists pending questions and draws each one's `a2ui` messages with the
   library's renderer, themed with the Vitruvian design tokens.
 - A tapped action is POSTed to `/answer`. A `400` shows its reason under the button and keeps the
@@ -287,6 +287,60 @@ What we learned:
 
 Left for later phases, as planned: the phone's renderer (Phase 2), and URL elicitations' "Open
 link" (Phase 3; today they get the Mac dialog). Golden files: `macagent/testdata/questions/`.
+
+## Phase 2 results
+
+Built 2026-12-06 in the phone app. `a2ui/VitruvianA2ui.kt` draws each A2UI component with a
+design-system control (Text, Column, Row, Card, Divider, Button, TextField, CheckBox,
+ChoicePicker; the rest of the catalog says the Mac shows it). `a2ui/ClaudeQuestionCard.kt` is
+the one composable that touches the library. `state/ClaudeQuestions.kt` reads the list and
+writes the answer, plain Kotlin so the JVM tests reach it. The phone announces
+`"capabilities":["a2ui"]` on its link.
+
+**The library reads A2UI v0.9, not v1.0.** `androidx.a2ui` 1.0.0-alpha03, the latest, says v1.0
+support "is planned". As this design intended, the helper's screen builder follows the library:
+its messages are now v0.9. The components and buttons are identical; four things differ: the
+`"version"` string, the catalog id, bindings are `{"path": …}` rather than `{"@path": …}`, and
+the starting data comes as its own `updateDataModel` message instead of inside `createSurface`.
+No phone read the v1.0 screens, so nothing broke. When the library reads v1.0, the switch back
+is `a2ui.rs` and the goldens.
+
+**Checked on the foldable emulator** (Android 17, emulator 37.3.10) against a second helper,
+with the hook fed the golden inputs:
+
+| Kind | Did on the phone | Claude Code would get |
+|---|---|---|
+| Permission | Approve | `allow` |
+| Multiple choice | Sent with question 2 empty (the phone showed "question 2 has no answer"), then Juice, Blue | `answers`: `["Juice"]`, `"Blue"` |
+| Plan | Keep planning with a typed note; another, Approve in auto mode | deny with the note; allow with the plan and `setMode: auto` |
+| MCP form | Submit without the name ("Name is required"), then name, Production, the checkbox | `accept`, `{"name":"web","env":"prod","confirm":true}` |
+| Any | Hook killed, as a Mac answer does | The card left within a poll |
+
+Folded, unfolded and tabletop all draw the screens.
+
+What we learned:
+
+- **A2UI disposes of a screen when its message loop stops.** A loop tied to the card lost the
+  screen whenever the card left the composition, and a posture change rebuilds the activity,
+  so tabletop showed only the summary line. The loops now live as long as the Mac holds the
+  question, which also keeps typed answers when the person leaves the screen.
+- **Question ids were reused after a helper restart.** Each run counted from 1, so a new `p-3`
+  could meet a phone still holding the old `p-3`: it drew the old screen, and an Approve on it
+  approved the new, unseen request (found in review). Ids now start at the run's start time in
+  milliseconds, and the phone also rebuilds a screen whose content changed under the same id.
+- **A2UI v0.9's TextField has no placeholder,** so an MCP field's description was dropped. The
+  helper now puts it under the field as a caption.
+- **The off-device JSON reader is a stub.** The library's ready-made parser uses
+  `android.util.JsonReader`; the JVM test plugs a small reader into the library's own parser,
+  so the goldens are checked by the library's real parsing and version check.
+- **20 seconds is tight for a form on a phone.** A script filling three controls took 6–13
+  seconds of the 20; a person who also has to notice the notification will often miss it, and
+  the Mac form then shows. Worth revisiting once forms are used.
+- **The repo's vulnerability scan does not read `maven_install.json`.** The seven new artifacts
+  were checked against OSV directly (no advisories).
+
+Left for later: URL elicitations' "Open link" (Phase 3), and removing the v1.6 card once one
+release has carried both (Phase 4; it still shows for helpers older than v1.13).
 
 ## Not in scope
 

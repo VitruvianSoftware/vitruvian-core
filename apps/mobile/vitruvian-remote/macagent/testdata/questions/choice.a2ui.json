@@ -1,10 +1,17 @@
 [
   {
-    "version": "1.0",
+    "version": "v0.9",
     "createSurface": {
       "surfaceId": "q-1",
-      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-      "dataModel": {
+      "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "q-1",
+      "path": "/",
+      "value": {
         "q0": {
           "picked": [],
           "other": ""
@@ -17,7 +24,7 @@
     }
   },
   {
-    "version": "1.0",
+    "version": "v0.9",
     "updateComponents": {
       "surfaceId": "q-1",
       "components": [
@@ -61,7 +68,7 @@
             }
           ],
           "value": {
-            "@path": "/q0/picked"
+            "path": "/q0/picked"
           },
           "variant": "multipleSelection"
         },
@@ -70,7 +77,7 @@
           "component": "TextField",
           "label": "Other…",
           "value": {
-            "@path": "/q0/other"
+            "path": "/q0/other"
           },
           "variant": "shortText"
         },
@@ -109,7 +116,7 @@
             }
           ],
           "value": {
-            "@path": "/q1/picked"
+            "path": "/q1/picked"
           },
           "variant": "mutuallyExclusive"
         },
@@ -118,7 +125,7 @@
           "component": "TextField",
           "label": "Other…",
           "value": {
-            "@path": "/q1/other"
+            "path": "/q1/other"
           },
           "variant": "shortText"
         },
@@ -147,16 +154,16 @@
               "name": "answer",
               "context": {
                 "q0_picked": {
-                  "@path": "/q0/picked"
+                  "path": "/q0/picked"
                 },
                 "q0_other": {
-                  "@path": "/q0/other"
+                  "path": "/q0/other"
                 },
                 "q1_picked": {
-                  "@path": "/q1/picked"
+                  "path": "/q1/picked"
                 },
                 "q1_other": {
-                  "@path": "/q1/other"
+                  "path": "/q1/other"
                 }
               }
             }
