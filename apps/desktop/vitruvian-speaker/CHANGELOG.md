@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.49.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.2...vitruvian-speaker-v1.49.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** stop the AI voice running on past its text ([#5935](https://github.com/VitruvianSoftware/vitruvian-core/issues/5935)) ([bad688f](https://github.com/VitruvianSoftware/vitruvian-core/commit/bad688f1f7c4daf1f74dbe23302989e68ad450c5))
+
 ## [1.49.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.1...vitruvian-speaker-v1.49.2) (2026-12-05)
 
 
