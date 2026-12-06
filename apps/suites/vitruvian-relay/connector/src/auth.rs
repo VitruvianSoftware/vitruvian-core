@@ -174,7 +174,8 @@ pub fn describe_expiry(secs: u64) -> String {
     if secs < 60 {
         format!("{secs} second{}", if secs == 1 { "" } else { "s" })
     } else {
-        format!("{} minutes", secs.div_ceil(60))
+        let m = secs.div_ceil(60);
+        format!("{m} minute{}", if m == 1 { "" } else { "s" })
     }
 }
 
@@ -640,7 +641,7 @@ mod tests {
         assert_eq!(describe_expiry(300), "5 minutes");
         assert_eq!(describe_expiry(299), "5 minutes", "299 s is not 4 minutes");
         assert_eq!(describe_expiry(301), "6 minutes");
-        assert_eq!(describe_expiry(60), "1 minutes");
+        assert_eq!(describe_expiry(60), "1 minute");
         assert_eq!(describe_expiry(59), "59 seconds");
         assert_eq!(describe_expiry(1), "1 second");
         assert_eq!(describe_expiry(0), "0 seconds");
