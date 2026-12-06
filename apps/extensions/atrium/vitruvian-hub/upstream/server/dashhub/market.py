@@ -28,7 +28,12 @@ def app_version(updates_state):
     current = updates_state.get("current") if isinstance(updates_state, dict) else None
     if current:
         return str(current)
-    return str(read_json(BUNDLE / "desktop" / "src-tauri" / "tauri.conf.json", {}).get("version") or "")
+    return str(
+        read_json(BUNDLE / "desktop" / "src-tauri" / "tauri.conf.json", {}).get(
+            "version"
+        )
+        or ""
+    )
 
 
 def check_slug(slug):
@@ -46,7 +51,11 @@ def unpack(data, slug=None):
     except zipfile.BadZipFile:
         raise Refused("bad_archive") from None
     entries = [i for i in archive.infolist() if not i.is_dir()]
-    if not entries or len(entries) > MAX_FILES or sum(i.file_size for i in entries) > MAX_UNPACKED:
+    if (
+        not entries
+        or len(entries) > MAX_FILES
+        or sum(i.file_size for i in entries) > MAX_UNPACKED
+    ):
         raise Refused("bad_archive")
     paths = [PurePosixPath(i.filename.replace("\\", "/")) for i in entries]
     if any(p.is_absolute() or ".." in p.parts or ":" in p.parts[0] for p in paths):
@@ -54,7 +63,10 @@ def unpack(data, slug=None):
     tops = {p.parts[0] for p in paths}
     if len(tops) != 1 or any(len(p.parts) < 2 for p in paths):
         raise Refused("bad_archive")
-    files = {str(PurePosixPath(*p.parts[1:])): archive.read(i) for p, i in zip(paths, entries)}
+    files = {
+        str(PurePosixPath(*p.parts[1:])): archive.read(i)
+        for p, i in zip(paths, entries)
+    }
     if "plugin.py" not in files or "dashhub.json" not in files:
         raise Refused("not_an_extension")
     try:
@@ -78,7 +90,9 @@ def installed_tag(folder):
 
 def installed_tags(root=USER_PLUGINS):
     folders = sorted(root.iterdir()) if root.exists() else ()
-    return {f.name: tag for f in folders if SLUG.match(f.name) and (tag := installed_tag(f))}
+    return {
+        f.name: tag for f in folders if SLUG.match(f.name) and (tag := installed_tag(f))
+    }
 
 
 def install(files, slug, root=USER_PLUGINS, tag=None):

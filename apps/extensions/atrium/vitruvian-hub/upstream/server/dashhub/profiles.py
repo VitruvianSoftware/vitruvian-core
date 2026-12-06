@@ -10,9 +10,29 @@ FORMAT = "dashhub.profile"
 VERSION = 1
 MAX_PAGES = 30
 MAX_WIDGETS = 400
-SENSITIVE = {"windows.command", "windows.open", "windows.app", "windows.power", "windows.lock", "windows.sleep", "windows.close_window",
-             "windows.recycle", "keyboard.text", "keyboard.hotkey", "http.request", "http.get_json", "network.wake", "youtube.chat",
-             "twitch.chat", "twitch.announce", "twitch.raid", "twitch.ad", "twitch.shoutout", "twitch.title", "twitch.category"}
+SENSITIVE = {
+    "windows.command",
+    "windows.open",
+    "windows.app",
+    "windows.power",
+    "windows.lock",
+    "windows.sleep",
+    "windows.close_window",
+    "windows.recycle",
+    "keyboard.text",
+    "keyboard.hotkey",
+    "http.request",
+    "http.get_json",
+    "network.wake",
+    "youtube.chat",
+    "twitch.chat",
+    "twitch.announce",
+    "twitch.raid",
+    "twitch.ad",
+    "twitch.shoutout",
+    "twitch.title",
+    "twitch.category",
+}
 SENSITIVE_PLUGINS = {"homeassistant", "googlehome"}
 SECRET_KEY = re.compile(r"token|secret|pass|auth|key|sig|session|cookie", re.I)
 GESTURES = ("actions", "holdActions", "doubleActions")
@@ -31,8 +51,13 @@ def _scrub_url(url):
     if not isinstance(url, str) or "?" not in url:
         return url
     parts = urlsplit(url)
-    query = [(k, "" if SECRET_KEY.search(k) else v) for k, v in parse_qsl(parts.query, keep_blank_values=True)]
-    return urlunsplit(parts._replace(query=urlencode(query), netloc=parts.netloc.rsplit("@", 1)[-1]))
+    query = [
+        (k, "" if SECRET_KEY.search(k) else v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    return urlunsplit(
+        parts._replace(query=urlencode(query), netloc=parts.netloc.rsplit("@", 1)[-1])
+    )
 
 
 def _scrub(action, secret_fields):
@@ -64,7 +89,11 @@ def export(cfg, host, profile_id=None):
 
     def calls(actions):
         for a in walk(actions):
-            if a.get("do") == "flow.call" and a.get("sequence") in sequences and a["sequence"] not in wanted:
+            if (
+                a.get("do") == "flow.call"
+                and a.get("sequence") in sequences
+                and a["sequence"] not in wanted
+            ):
                 wanted.add(a["sequence"])
                 calls(sequences[a["sequence"]]["actions"])
 
@@ -88,11 +117,35 @@ def export(cfg, host, profile_id=None):
             _scrub(a, secret)
     builtin = {p.id for p in host.plugins.values() if p.builtin}
     return {
-        "format": FORMAT, "version": VERSION, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "profile": {**{k: profile[k] for k in ("name", "icon", "apps", "exclude", "anyFullscreen", "immersive")}, "trigger": profile_trigger(profile), **({"only": profile["only"]} if profile.get("only") else {}),
-           "defaultPage": profile.get("defaultPage")}
-        if profile else {"name": i18n.t("core.all_pages"), "icon": "layers", "apps": [], "trigger": "manual"},
-        "pages": pages, "sequences": chosen, "requires": sorted(needs - builtin - {""}),
+        "format": FORMAT,
+        "version": VERSION,
+        "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "profile": {
+            **{
+                k: profile[k]
+                for k in (
+                    "name",
+                    "icon",
+                    "apps",
+                    "exclude",
+                    "anyFullscreen",
+                    "immersive",
+                )
+            },
+            "trigger": profile_trigger(profile),
+            **({"only": profile["only"]} if profile.get("only") else {}),
+            "defaultPage": profile.get("defaultPage"),
+        }
+        if profile
+        else {
+            "name": i18n.t("core.all_pages"),
+            "icon": "layers",
+            "apps": [],
+            "trigger": "manual",
+        },
+        "pages": pages,
+        "sequences": chosen,
+        "requires": sorted(needs - builtin - {""}),
     }
 
 
@@ -105,16 +158,31 @@ def _read(data):
         profile = data.get("profile") if isinstance(data.get("profile"), dict) else {}
         automations = []
     elif isinstance(data.get("pages"), list):
-        profile, automations = {}, [a for a in data.get("automations") or [] if isinstance(a, dict)]
+        profile, automations = (
+            {},
+            [a for a in data.get("automations") or [] if isinstance(a, dict)],
+        )
     else:
         raise ValueError(i18n.t("core.this_file_isnt_a_dashhub_profile"))
-    pages = [p for p in data.get("pages") or [] if isinstance(p, dict) and isinstance(p.get("widgets", []), list)]
+    pages = [
+        p
+        for p in data.get("pages") or []
+        if isinstance(p, dict) and isinstance(p.get("widgets", []), list)
+    ]
     if not pages:
         raise ValueError(i18n.t("core.this_file_has_no_page"))
-    if len(pages) > MAX_PAGES or sum(len(p.get("widgets") or []) for p in pages) > MAX_WIDGETS:
+    if (
+        len(pages) > MAX_PAGES
+        or sum(len(p.get("widgets") or []) for p in pages) > MAX_WIDGETS
+    ):
         raise ValueError(i18n.t("core.this_file_is_too_large"))
     sequences = [s for s in data.get("sequences") or [] if isinstance(s, dict)]
-    return profile, copy.deepcopy(pages), copy.deepcopy(sequences), copy.deepcopy(automations)
+    return (
+        profile,
+        copy.deepcopy(pages),
+        copy.deepcopy(sequences),
+        copy.deepcopy(automations),
+    )
 
 
 def _available(host):
@@ -140,7 +208,14 @@ def _review_widget(widget, host):
     meta = host.widget_meta(wtype)
     if meta is None:
         return True
-    may = meta["may"] if "may" in meta else [f"{_plugin_of(wtype)}.{k}" for k in host.plugins[_plugin_of(wtype)].declared("action")]
+    may = (
+        meta["may"]
+        if "may" in meta
+        else [
+            f"{_plugin_of(wtype)}.{k}"
+            for k in host.plugins[_plugin_of(wtype)].declared("action")
+        ]
+    )
     return any(_sensitive(do) for do in may)
 
 
@@ -148,9 +223,19 @@ def preview(data, host):
     profile, pages, sequences, automations = _read(data)
     have = _available(host)
     needs, review = set(), []
-    lists = [(page.get("name") or "", w.get("label") or w.get("type", ""), list(_widget_actions(w)))
-             for page in pages for w in page.get("widgets") or [] if isinstance(w, dict)]
-    lists += [("", s.get("name") or "", list(walk(s.get("actions")))) for s in sequences]
+    lists = [
+        (
+            page.get("name") or "",
+            w.get("label") or w.get("type", ""),
+            list(_widget_actions(w)),
+        )
+        for page in pages
+        for w in page.get("widgets") or []
+        if isinstance(w, dict)
+    ]
+    lists += [
+        ("", s.get("name") or "", list(walk(s.get("actions")))) for s in sequences
+    ]
     for page in pages:
         for w in page.get("widgets") or []:
             if isinstance(w, dict) and "." in str(w.get("type", "")):
@@ -161,18 +246,33 @@ def preview(data, host):
         for a in actions:
             needs.add(_plugin_of(a.get("do")))
             if _review(a, have):
-                review.append({"page": where, "item": what, "action": str(a.get("do") or "")})
-    review += [{"page": page.get("name") or "", "item": w.get("label") or w.get("type", ""), "action": str(w.get("type", ""))}
-               for page in pages for w in page.get("widgets") or [] if isinstance(w, dict) and _review_widget(w, host)]
+                review.append(
+                    {"page": where, "item": what, "action": str(a.get("do") or "")}
+                )
+    review += [
+        {
+            "page": page.get("name") or "",
+            "item": w.get("label") or w.get("type", ""),
+            "action": str(w.get("type", "")),
+        }
+        for page in pages
+        for w in page.get("widgets") or []
+        if isinstance(w, dict) and _review_widget(w, host)
+    ]
     builtin = {p.id for p in host.plugins.values() if p.builtin}
     needs -= builtin | {""}
     return {
         "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
-        "pages": [{"name": str(p.get("name") or ""), "widgets": len(p.get("widgets") or [])} for p in pages],
+        "pages": [
+            {"name": str(p.get("name") or ""), "widgets": len(p.get("widgets") or [])}
+            for p in pages
+        ],
         "sequences": [str(s.get("name") or "") for s in sequences],
         "automations": len(automations),
-        "requires": sorted(needs), "missing": sorted(needs - have),
-        "review": review[:100], "legacy": data.get("format") != FORMAT,
+        "requires": sorted(needs),
+        "missing": sorted(needs - have),
+        "review": review[:100],
+        "legacy": data.get("format") != FORMAT,
     }
 
 
@@ -184,7 +284,9 @@ def apply(cfg, data, host):
         seq_ids[seq.get("id")] = new_id()
     for seq in sequences:
         seq["id"] = seq_ids[seq.get("id")]
-        seq["actions"] = seq.get("actions") if isinstance(seq.get("actions"), list) else []
+        seq["actions"] = (
+            seq.get("actions") if isinstance(seq.get("actions"), list) else []
+        )
 
     marked = []
 
@@ -218,12 +320,23 @@ def apply(cfg, data, host):
         auto["enabled"] = False
         auto["review"] = True
         mark(auto.get("actions"))
-    new = {"id": new_id(), "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
-           "icon": str(profile.get("icon") or "layers")[:40], "pages": page_ids,
-           **{k: [str(a).lower()[:120] for a in profile.get(k) or [] if isinstance(a, str)][:20] for k in ("apps", "exclude")},
-           "anyFullscreen": profile.get("anyFullscreen") is True, "immersive": profile.get("immersive") is True,
-           "trigger": profile_trigger(profile), **({"only": profile["only"]} if isinstance(profile.get("only"), dict) else {}),
-           **({"review": True} if marked else {})}
+    new = {
+        "id": new_id(),
+        "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
+        "icon": str(profile.get("icon") or "layers")[:40],
+        "pages": page_ids,
+        **{
+            k: [
+                str(a).lower()[:120] for a in profile.get(k) or [] if isinstance(a, str)
+            ][:20]
+            for k in ("apps", "exclude")
+        },
+        "anyFullscreen": profile.get("anyFullscreen") is True,
+        "immersive": profile.get("immersive") is True,
+        "trigger": profile_trigger(profile),
+        **({"only": profile["only"]} if isinstance(profile.get("only"), dict) else {}),
+        **({"review": True} if marked else {}),
+    }
     default = profile.get("defaultPage")
     if default and default in old_ids:
         new["defaultPage"] = page_ids[old_ids.index(default)]

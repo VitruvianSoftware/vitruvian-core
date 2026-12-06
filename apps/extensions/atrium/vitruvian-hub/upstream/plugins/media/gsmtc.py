@@ -19,7 +19,11 @@ class Backend:
             self.manager = await MediaManager.request_async()
         prefer = (prefer or "").lower()
         sessions = list(self.manager.get_sessions())
-        chosen = [s for s in sessions if prefer and prefer in s.source_app_user_model_id.lower()]
+        chosen = [
+            s
+            for s in sessions
+            if prefer and prefer in s.source_app_user_model_id.lower()
+        ]
         return chosen[0] if chosen else self.manager.get_current_session()
 
     async def read(self, prefer):
@@ -31,9 +35,17 @@ class Backend:
         playing = s.get_playback_info().playback_status == Status.PLAYING
         pos = t.position.total_seconds()
         if playing:
-            pos += (dt.datetime.now(dt.timezone.utc) - t.last_updated_time).total_seconds()
-        return {"title": p.title, "artist": p.artist, "playing": playing, "pos": pos, "dur": t.end_time.total_seconds(),
-                "app": s.source_app_user_model_id.lower()}
+            pos += (
+                dt.datetime.now(dt.timezone.utc) - t.last_updated_time
+            ).total_seconds()
+        return {
+            "title": p.title,
+            "artist": p.artist,
+            "playing": playing,
+            "pos": pos,
+            "dur": t.end_time.total_seconds(),
+            "app": s.source_app_user_model_id.lower(),
+        }
 
     async def art(self, prefer):
         s = await self._session(prefer)
@@ -63,4 +75,6 @@ class Backend:
     async def seek(self, prefer, pos):
         s = await self._session(prefer)
         if s:
-            await s.try_change_playback_position_async(int(max(float(pos), 0) * 10_000_000))
+            await s.try_change_playback_position_async(
+                int(max(float(pos), 0) * 10_000_000)
+            )

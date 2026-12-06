@@ -8,15 +8,30 @@ MAX_BYTES = 6 << 20
 MAX_ENTRIES = 150
 TEXT = 3000
 RESULT = 600
-HIDDEN = ("<environment_context>", "<user_instructions>", "<permissions", "# AGENTS.md", "<system-reminder>", "<external_",
-          "<command-", "<local-command", "<task-notification>", "<turn_aborted>", "<subagent_notification>")
+HIDDEN = (
+    "<environment_context>",
+    "<user_instructions>",
+    "<permissions",
+    "# AGENTS.md",
+    "<system-reminder>",
+    "<external_",
+    "<command-",
+    "<local-command",
+    "<task-notification>",
+    "<turn_aborted>",
+    "<subagent_notification>",
+)
 EXIT = re.compile(r"(?:exit code|exited with code)[:\s]+(-?\d+)", re.I)
-TAGS = re.compile(r"<(system-reminder|command-[\w-]+|local-command-[\w-]+|ide_[\w-]+)>.*?</\1>", re.S)
+TAGS = re.compile(
+    r"<(system-reminder|command-[\w-]+|local-command-[\w-]+|ide_[\w-]+)>.*?</\1>", re.S
+)
 
 
 def _result_text(content):
     if isinstance(content, list):
-        content = "\n".join(str(block.get("text", "")) for block in content if isinstance(block, dict))
+        content = "\n".join(
+            str(block.get("text", "")) for block in content if isinstance(block, dict)
+        )
     return str(content or "").strip()[:RESULT]
 
 
@@ -27,7 +42,11 @@ def codex_output(output):
         try:
             parsed = json.loads(output)
             if isinstance(parsed, dict):
-                code = (parsed.get("metadata") or {}).get("exit_code") if isinstance(parsed.get("metadata"), dict) else None
+                code = (
+                    (parsed.get("metadata") or {}).get("exit_code")
+                    if isinstance(parsed.get("metadata"), dict)
+                    else None
+                )
                 failed = isinstance(code, int) and code != 0
                 output = parsed.get("output", output)
         except ValueError:
@@ -44,8 +63,15 @@ def _tool(name, args, call_id, cwd):
     if not found:
         return None
     title, sub, icon = found
-    return {"role": "tool", "id": str(call_id or ""), "name": str(name)[:60], "text": title[:300], "sub": sub[:300],
-            "icon": icon, "state": "running"}
+    return {
+        "role": "tool",
+        "id": str(call_id or ""),
+        "name": str(name)[:60],
+        "text": title[:300],
+        "sub": sub[:300],
+        "icon": icon,
+        "state": "running",
+    }
 
 
 def _claude(o, cwd=""):
@@ -59,17 +85,27 @@ def _claude(o, cwd=""):
         return
     for block in content if isinstance(content, list) else ():
         kind = block.get("type") if isinstance(block, dict) else None
-        if kind == "text" and str(block.get("text", "")).strip() and not block["text"].lstrip().startswith(HIDDEN):
+        if (
+            kind == "text"
+            and str(block.get("text", "")).strip()
+            and not block["text"].lstrip().startswith(HIDDEN)
+        ):
             yield {"role": role, "text": block["text"][:TEXT]}
         elif kind == "thinking" and str(block.get("thinking", "")).strip():
             yield {"role": "thinking", "text": block["thinking"][:TEXT]}
         elif kind == "tool_use":
-            entry = _tool(block.get("name", ""), block.get("input"), block.get("id"), cwd)
+            entry = _tool(
+                block.get("name", ""), block.get("input"), block.get("id"), cwd
+            )
             if entry:
                 yield entry
         elif kind == "tool_result":
-            yield {"role": "result", "id": str(block.get("tool_use_id") or ""), "text": _result_text(block.get("content")),
-                   "error": bool(block.get("is_error"))}
+            yield {
+                "role": "result",
+                "id": str(block.get("tool_use_id") or ""),
+                "text": _result_text(block.get("content")),
+                "error": bool(block.get("is_error")),
+            }
 
 
 def _codex(o, cwd=""):
@@ -78,20 +114,38 @@ def _codex(o, cwd=""):
     p = o["payload"]
     kind = p.get("type")
     if kind == "message" and p.get("role") in ("user", "assistant"):
-        text = "\n".join(str(c.get("text", "")) for c in p.get("content") or [] if isinstance(c, dict)).strip()
+        text = "\n".join(
+            str(c.get("text", ""))
+            for c in p.get("content") or []
+            if isinstance(c, dict)
+        ).strip()
         if text and not text.lstrip().startswith(HIDDEN):
             yield {"role": p["role"], "text": text[:TEXT]}
     elif kind == "reasoning":
-        text = "\n".join(str(c.get("text", "")) for c in p.get("summary") or [] if isinstance(c, dict)).strip()
+        text = "\n".join(
+            str(c.get("text", ""))
+            for c in p.get("summary") or []
+            if isinstance(c, dict)
+        ).strip()
         if text:
             yield {"role": "thinking", "text": text[:TEXT]}
     elif kind in ("function_call", "custom_tool_call", "local_shell_call"):
-        entry = _tool(p.get("name") or "shell", p.get("arguments") or p.get("input") or p.get("action"), p.get("call_id"), cwd)
+        entry = _tool(
+            p.get("name") or "shell",
+            p.get("arguments") or p.get("input") or p.get("action"),
+            p.get("call_id"),
+            cwd,
+        )
         if entry:
             yield entry
     elif kind in ("function_call_output", "custom_tool_call_output"):
         text, failed = codex_output(p.get("output"))
-        yield {"role": "result", "id": str(p.get("call_id") or ""), "text": text, "error": failed}
+        yield {
+            "role": "result",
+            "id": str(p.get("call_id") or ""),
+            "text": text,
+            "error": failed,
+        }
 
 
 def _link(found, calls, early):
@@ -127,15 +181,26 @@ def read(path, cwd=""):
             f.readline()
         body = f.read()
     entries, opening, said, calls, early = [], [], set(), {}, {}
-    for n, raw in enumerate([first, *body.split(b"\n")] if size > MAX_BYTES else (first + body).split(b"\n")):
+    for n, raw in enumerate(
+        [first, *body.split(b"\n")] if size > MAX_BYTES else (first + body).split(b"\n")
+    ):
         try:
             o = json.loads(raw)
         except ValueError:
             continue
         if not isinstance(o, dict):
             continue
-        found = [e for e in _link(_codex(o, cwd) if "payload" in o else _claude(o, cwd), calls, early)
-                 if not (e["role"] == "user" and e["text"].strip()[:200] in said or said.add(e["text"].strip()[:200]))]
+        found = [
+            e
+            for e in _link(
+                _codex(o, cwd) if "payload" in o else _claude(o, cwd), calls, early
+            )
+            if not (
+                e["role"] == "user"
+                and e["text"].strip()[:200] in said
+                or said.add(e["text"].strip()[:200])
+            )
+        ]
         if n == 0 and size > MAX_BYTES:
             opening = found[:1]
         else:
@@ -150,20 +215,29 @@ def read(path, cwd=""):
 
 def first_words(text, limit=80):
     text = " ".join(TAGS.sub(" ", str(text or "")).split())
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _user_text(o):
     if "payload" in o:
         p = o["payload"] if isinstance(o["payload"], dict) else {}
-        is_user, content = o.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "user", p.get("content")
+        is_user, content = (
+            o.get("type") == "response_item"
+            and p.get("type") == "message"
+            and p.get("role") == "user",
+            p.get("content"),
+        )
     else:
         message = o.get("message") if isinstance(o.get("message"), dict) else {}
         is_user, content = message.get("role") == "user", message.get("content")
     if not is_user:
         return ""
     if isinstance(content, list):
-        content = "\n".join(str(c.get("text", "")) for c in content if isinstance(c, dict) and c.get("type") in ("text", "input_text"))
+        content = "\n".join(
+            str(c.get("text", ""))
+            for c in content
+            if isinstance(c, dict) and c.get("type") in ("text", "input_text")
+        )
     return TAGS.sub(" ", str(content or "")).strip()
 
 
@@ -215,12 +289,22 @@ def scan(path, state=None):
         elif usage and not o.get("isSidechain"):
             message = o.get("message") if isinstance(o.get("message"), dict) else {}
             if isinstance(message.get("usage"), dict):
-                state["usage"], state["model"] = message["usage"], str(message.get("model") or "")
+                state["usage"], state["model"] = (
+                    message["usage"],
+                    str(message.get("model") or ""),
+                )
     return state
 
 
 def title_of(state):
-    found = next((state.get(k) for k in ("custom", "ai", "summary", "first") if (state.get(k) or "").strip()), "")
+    found = next(
+        (
+            state.get(k)
+            for k in ("custom", "ai", "summary", "first")
+            if (state.get(k) or "").strip()
+        ),
+        "",
+    )
     return found.strip()[:120]
 
 
@@ -228,6 +312,19 @@ def context(usage, model="", size=None):
     """Context used by the last assistant message, as {used, size, pct}."""
     if not isinstance(usage, dict):
         return None
-    used = sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
-    size = int(size or (1_000_000 if "1m" in str(model).lower() or used > 200_000 else 200_000))
-    return {"used": used, "size": size, "pct": min(100, round(used * 100 / size))} if used else None
+    used = sum(
+        int(usage.get(k) or 0)
+        for k in (
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+        )
+    )
+    size = int(
+        size or (1_000_000 if "1m" in str(model).lower() or used > 200_000 else 200_000)
+    )
+    return (
+        {"used": used, "size": size, "pct": min(100, round(used * 100 / size))}
+        if used
+        else None
+    )

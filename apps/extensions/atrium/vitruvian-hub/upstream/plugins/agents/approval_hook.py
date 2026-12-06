@@ -5,8 +5,14 @@ import sys
 
 APPROVERS = {"claude", "codex", "copilot", "muse", "opencode"}
 ASKS = {"AskUserQuestion", "ExitPlanMode"}
-ALIASES = {"CommandLine": "command", "FilePath": "file_path", "Path": "path", "Url": "url", "Query": "query",
-           "Pattern": "pattern"}
+ALIASES = {
+    "CommandLine": "command",
+    "FilePath": "file_path",
+    "Path": "path",
+    "Url": "url",
+    "Query": "query",
+    "Pattern": "pattern",
+}
 
 
 def first(*values):
@@ -24,14 +30,28 @@ def normalize(event, name=""):
     if isinstance(args, dict):
         args = {ALIASES.get(key, key): value for key, value in args.items()}
     roots = first(event.get("workspace_roots"), event.get("workspacePaths"))
-    cwd = first(event.get("cwd"), event.get("workdir"), roots[0] if isinstance(roots, list) else None, os.getcwd())
+    cwd = first(
+        event.get("cwd"),
+        event.get("workdir"),
+        roots[0] if isinstance(roots, list) else None,
+        os.getcwd(),
+    )
     event.update(
         hook_event_name=name or event.get("hook_event_name") or "",
-        tool_name=first(event.get("tool_name"), event.get("toolName"), call.get("name")) or "",
+        tool_name=first(event.get("tool_name"), event.get("toolName"), call.get("name"))
+        or "",
         tool_input=args if isinstance(args, dict) else {},
         cwd=cwd,
-        session_id=str(first(event.get("session_id"), event.get("sessionId"), event.get("conversation_id"),
-                             event.get("conversationId"), os.environ.get("GEMINI_SESSION_ID"), cwd)),
+        session_id=str(
+            first(
+                event.get("session_id"),
+                event.get("sessionId"),
+                event.get("conversation_id"),
+                event.get("conversationId"),
+                os.environ.get("GEMINI_SESSION_ID"),
+                cwd,
+            )
+        ),
     )
     if event["hook_event_name"] == "Stop" and event.get("status") == "error":
         event["hook_event_name"] = "StopFailure"
@@ -39,7 +59,10 @@ def normalize(event, name=""):
     for bulky in ("tool_output", "toolResult"):
         event.pop(bulky, None)
     if isinstance(response, dict) and isinstance(response.get("structuredPatch"), list):
-        event["tool_response"] = {"structuredPatch": response["structuredPatch"], "filePath": response.get("filePath")}
+        event["tool_response"] = {
+            "structuredPatch": response["structuredPatch"],
+            "filePath": response.get("filePath"),
+        }
     return event
 
 
@@ -48,9 +71,19 @@ def reply(agent, name, result):
     decision = output.get("decision") if isinstance(output, dict) else None
     behavior = decision.get("behavior") if isinstance(decision, dict) else None
     if agent == "copilot":
-        return {"permissionDecision": behavior or "ask"} if name == "PermissionRequest" else {}
+        return (
+            {"permissionDecision": behavior or "ask"}
+            if name == "PermissionRequest"
+            else {}
+        )
     if agent == "muse":
-        return {"permissionDecision": behavior} if behavior else None if name == "PermissionRequest" else {}
+        return (
+            {"permissionDecision": behavior}
+            if behavior
+            else None
+            if name == "PermissionRequest"
+            else {}
+        )
     if agent == "antigravity":
         return {"decision": "ask"} if name == "PreToolUse" else {}
     if agent == "gemini":
@@ -64,15 +97,23 @@ def main(agent, port, name=""):
         event = json.loads(raw) if raw.strip() else {}
     except ValueError:
         event = {}
-    event = normalize(event if isinstance(event, dict) else {}, "" if name == "event" else name)
+    event = normalize(
+        event if isinstance(event, dict) else {}, "" if name == "event" else name
+    )
     event.setdefault("entrypoint", os.environ.get("CLAUDE_CODE_ENTRYPOINT", ""))
     approval = event["hook_event_name"] == "PermissionRequest" and agent in APPROVERS
     result = None
     wait = 605 if event["tool_name"] in ASKS else 48
-    connection = http.client.HTTPConnection("127.0.0.1", int(port), timeout=wait if approval else 2)
+    connection = http.client.HTTPConnection(
+        "127.0.0.1", int(port), timeout=wait if approval else 2
+    )
     try:
-        connection.request("POST", f"/p/agents/{agent}-approval" if approval else f"/p/agents/{agent}",
-                           json.dumps(event), {"Content-Type": "application/json"})
+        connection.request(
+            "POST",
+            f"/p/agents/{agent}-approval" if approval else f"/p/agents/{agent}",
+            json.dumps(event),
+            {"Content-Type": "application/json"},
+        )
         response = connection.getresponse()
         if response.status == 200 and approval:
             result = json.load(response)

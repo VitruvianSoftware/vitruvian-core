@@ -120,7 +120,11 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-pub fn uv_candidates(path_env: Option<&str>, home: Option<&Path>, layout: &RuntimeLayout) -> Vec<PathBuf> {
+pub fn uv_candidates(
+    path_env: Option<&str>,
+    home: Option<&Path>,
+    layout: &RuntimeLayout,
+) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(raw) = path_env {
         for dir in raw.split(':').filter(|s| !s.is_empty()) {
@@ -169,8 +173,10 @@ fn fetch_pinned_uv(layout: &RuntimeLayout) -> Result<PathBuf, String> {
         return Err("failed to download uv (check network connection)".to_string());
     }
 
-    let bytes = fs::read(&archive).map_err(|e| format!("read downloaded uv archive: {e}"))?;
-    let actual = sha256::hex(&bytes);
+    let actual = sha256::file(&archive).map_err(|e| {
+        let _ = fs::remove_file(&archive);
+        e
+    })?;
     if actual != spec.sha256 {
         let _ = fs::remove_file(&archive);
         return Err(format!(
@@ -194,8 +200,8 @@ fn fetch_pinned_uv(layout: &RuntimeLayout) -> Result<PathBuf, String> {
     Ok(bin)
 }
 
-pub fn lock_digest(lock_text: &str) -> String {
-    sha256::hex(lock_text.as_bytes())
+pub fn lock_digest(lock_text: &str) -> Result<String, String> {
+    sha256::bytes(lock_text.as_bytes())
 }
 
 pub fn is_provisioned(layout: &RuntimeLayout, lock_text: &str) -> bool {
@@ -205,7 +211,7 @@ pub fn is_provisioned(layout: &RuntimeLayout, lock_text: &str) -> bool {
     let Ok(marker) = fs::read_to_string(layout.installed_marker()) else {
         return false;
     };
-    marker.trim() == lock_digest(lock_text)
+    lock_digest(lock_text).is_ok_and(|expected| marker.trim() == expected)
 }
 
 pub fn clear_runtime(layout: &RuntimeLayout) {
@@ -233,7 +239,8 @@ where
         }
     };
 
-    fs::write(layout.lock_file(), lock_text).map_err(|e| format!("write requirements.lock: {e}"))?;
+    fs::write(layout.lock_file(), lock_text)
+        .map_err(|e| format!("write requirements.lock: {e}"))?;
 
     progress(&format!("Creating Python {PYTHON_VERSION} environment…"));
     let venv_out = Command::new(&uv)
@@ -248,11 +255,7 @@ where
 
     progress("Installing hash-locked DashHub dependencies…");
     let pip_out = Command::new(&uv)
-        .args([
-            "pip",
-            "install",
-            "--python",
-        ])
+        .args(["pip", "install", "--python"])
         .arg(layout.python())
         .args(["--require-hashes", "--only-binary", ":all:", "-r"])
         .arg(layout.lock_file())
@@ -266,7 +269,8 @@ where
     if !is_executable(&layout.python()) {
         return Err("Python interpreter missing after provisioning".to_string());
     }
-    fs::write(layout.installed_marker(), format!("{}\n", lock_digest(lock_text)))
+    let digest = lock_digest(lock_text)?;
+    fs::write(layout.installed_marker(), format!("{digest}\n"))
         .map_err(|e| format!("write installed marker: {e}"))?;
     Ok(layout.python())
 }
@@ -283,7 +287,13 @@ mod tests {
                 lock.contains("--hash=sha256:"),
                 "{name} lockfile missing sha256 hashes"
             );
-            for pkg in ["aiohttp==", "pychromecast==", "pillow==", "certifi==", "hidapi=="] {
+            for pkg in [
+                "aiohttp==",
+                "pychromecast==",
+                "pillow==",
+                "certifi==",
+                "hidapi==",
+            ] {
                 assert!(lock.contains(pkg), "{name} lockfile missing {pkg}");
             }
         }
@@ -292,7 +302,11 @@ mod tests {
     #[test]
     fn candidates_end_with_downloaded_uv() {
         let layout = RuntimeLayout::new(Path::new("/tmp/vhub-test"));
-        let list = uv_candidates(Some("/usr/bin:/bin"), Some(Path::new("/Users/test")), &layout);
+        let list = uv_candidates(
+            Some("/usr/bin:/bin"),
+            Some(Path::new("/Users/test")),
+            &layout,
+        );
         assert_eq!(list.first(), Some(&PathBuf::from("/usr/bin/uv")));
         assert!(list.contains(&PathBuf::from("/Users/test/.local/bin/uv")));
         assert!(list.contains(&PathBuf::from("/opt/homebrew/bin/uv")));

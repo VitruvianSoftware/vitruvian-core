@@ -20,11 +20,18 @@ def system_language():
         try:
             import ctypes
 
-            code = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "")
+            code = locale.windows_locale.get(
+                ctypes.windll.kernel32.GetUserDefaultUILanguage(), ""
+            )
         except Exception:
             code = ""
     if not code:
-        code = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or ""
+        code = (
+            os.environ.get("LC_ALL")
+            or os.environ.get("LC_MESSAGES")
+            or os.environ.get("LANG")
+            or ""
+        )
     if not code:
         try:
             code = locale.getlocale()[0] or ""
@@ -53,18 +60,34 @@ def catalog(folder=None):
     folder = Path(folder) if folder else CORE
     key = str(folder)
     if key not in _catalogs:
-        _catalogs[key] = {**read_json(folder / f"{SOURCE}.json", {}), **read_json(folder / f"{_lang}.json", {})}
+        _catalogs[key] = {
+            **read_json(folder / f"{SOURCE}.json", {}),
+            **read_json(folder / f"{_lang}.json", {}),
+        }
     return _catalogs[key]
 
 
 def t(text, folder=None, **values):
     if not isinstance(text, str) or not text:
         return text
-    out = catalog(folder).get(text) or (folder and (catalog(SHARED).get(text) or catalog().get(text))) or text
+    out = (
+        catalog(folder).get(text)
+        or (folder and (catalog(SHARED).get(text) or catalog().get(text)))
+        or text
+    )
     return out.format(**values) if values else out
 
 
-TEXT_KEYS = ("label", "help", "description", "short", "plus", "minus", "zero", "placeholder")
+TEXT_KEYS = (
+    "label",
+    "help",
+    "description",
+    "short",
+    "plus",
+    "minus",
+    "zero",
+    "placeholder",
+)
 
 
 def translate_field(f, folder=None):

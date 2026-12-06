@@ -41,16 +41,46 @@ class Habits(Plugin):
     private_storage = True
 
     settings = [
-        field("habits", "habits.habits", kind="list", default=[], help="habits.habits_help"),
+        field(
+            "habits",
+            "habits.habits",
+            kind="list",
+            default=[],
+            help="habits.habits_help",
+        ),
     ]
 
     widgets = [
-        dict(type="habits.calendar", may=[], label="habits.streaks", icon="fire", w=11, h=6, fields=[]),
-        dict(type="habits.today", may=["habits.tick"], label="habits.today", icon="check", w=5, h=6, fields=[]),
-        dict(type="habits.habit", may=["habits.tick"], label="habits.habit", icon="check", w=4, h=4, fields=[
-            field("habit", "habits.habit", kind="remote", url="/p/habits/list"),
-            field("icon", "habits.icon", kind="icon", default="check"),
-        ]),
+        dict(
+            type="habits.calendar",
+            may=[],
+            label="habits.streaks",
+            icon="fire",
+            w=11,
+            h=6,
+            fields=[],
+        ),
+        dict(
+            type="habits.today",
+            may=["habits.tick"],
+            label="habits.today",
+            icon="check",
+            w=5,
+            h=6,
+            fields=[],
+        ),
+        dict(
+            type="habits.habit",
+            may=["habits.tick"],
+            label="habits.habit",
+            icon="check",
+            w=4,
+            h=4,
+            fields=[
+                field("habit", "habits.habit", kind="remote", url="/p/habits/list"),
+                field("icon", "habits.icon", kind="icon", default="check"),
+            ],
+        ),
     ]
 
     presets = [
@@ -72,11 +102,18 @@ class Habits(Plugin):
         return [("GET", "list", self._list)]
 
     async def _list(self, req):
-        return web.json_response([{"value": _key(n), "label": n} for n in self._names()])
+        return web.json_response(
+            [{"value": _key(n), "label": n} for n in self._names()]
+        )
 
-    @action("tick", "habits.tick_off_a_habit", icon="check", fields=[
-        field("habit", "habits.habit", kind="remote", url="/p/habits/list"),
-    ])
+    @action(
+        "tick",
+        "habits.tick_off_a_habit",
+        icon="check",
+        fields=[
+            field("habit", "habits.habit", kind="remote", url="/p/habits/list"),
+        ],
+    )
     async def tick(self, habit=""):
         habit = _key(habit)
         if habit not in {_key(n) for n in self._names()}:
@@ -88,12 +125,19 @@ class Habits(Plugin):
     @staticmethod
     def _migrate(db):
         if db.execute("PRAGMA user_version").fetchone()[0] < SCHEMA:
-            db.execute("CREATE TABLE IF NOT EXISTS done (habit TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (habit, day))")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS done (habit TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (habit, day))"
+            )
             db.execute(f"PRAGMA user_version = {SCHEMA}")
 
     @staticmethod
     def _toggle(db, habit, day):
-        if db.execute("DELETE FROM done WHERE habit = ? AND day = ?", (habit, day)).rowcount == 0:
+        if (
+            db.execute(
+                "DELETE FROM done WHERE habit = ? AND day = ?", (habit, day)
+            ).rowcount
+            == 0
+        ):
             db.execute("INSERT INTO done VALUES (?, ?)", (habit, day))
 
     def _names(self):
@@ -122,9 +166,19 @@ class Habits(Plugin):
             done = sum(day in d for d in days.values())
             calendar.append(-(-4 * done // len(keys)) if keys else 0)
 
-        self.publish({
-            "list": [{"id": k, "label": n, "done": today in days[k], "streak": _run(days[k], today)} for k, n in zip(keys, names)],
-            "calendar": calendar,
-            "best": max((_best(d) for d in days.values()), default=0),
-            "today": today.isoformat(),
-        })
+        self.publish(
+            {
+                "list": [
+                    {
+                        "id": k,
+                        "label": n,
+                        "done": today in days[k],
+                        "streak": _run(days[k], today),
+                    }
+                    for k, n in zip(keys, names)
+                ],
+                "calendar": calendar,
+                "best": max((_best(d) for d in days.values()), default=0),
+                "today": today.isoformat(),
+            }
+        )

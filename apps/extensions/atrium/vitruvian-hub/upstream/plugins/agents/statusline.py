@@ -10,10 +10,21 @@ from pathlib import Path
 
 def language():
     try:
-        chosen = json.loads((Path(__file__).resolve().parents[1] / "settings.json").read_text("utf-8")).get("language", "en")
+        chosen = json.loads(
+            (Path(__file__).resolve().parents[1] / "settings.json").read_text("utf-8")
+        ).get("language", "en")
     except (OSError, ValueError, AttributeError):
         chosen = "en"
-    return chosen if chosen != "auto" else (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "")[:2]
+    return (
+        chosen
+        if chosen != "auto"
+        else (
+            os.environ.get("LC_ALL")
+            or os.environ.get("LC_MESSAGES")
+            or os.environ.get("LANG")
+            or ""
+        )[:2]
+    )
 
 
 def chained(raw):
@@ -26,7 +37,14 @@ def chained(raw):
     run = [bash, "-c", original] if bash else original
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
-        done = subprocess.run(run, input=raw.encode("utf-8"), capture_output=True, shell=not bash, timeout=10, creationflags=flags)
+        done = subprocess.run(
+            run,
+            input=raw.encode("utf-8"),
+            capture_output=True,
+            shell=not bash,
+            timeout=10,
+            creationflags=flags,
+        )
     except (OSError, subprocess.SubprocessError):
         return False
     sys.stdout.write(done.stdout.decode("utf-8", "replace"))
@@ -36,7 +54,11 @@ def chained(raw):
 raw = sys.stdin.read()
 port = sys.argv[1] if len(sys.argv) > 1 else "47615"
 try:
-    request = urllib.request.Request(f"http://127.0.0.1:{port}/p/agents/statusline", raw.encode("utf-8"), {"Content-Type": "application/json"})
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/p/agents/statusline",
+        raw.encode("utf-8"),
+        {"Content-Type": "application/json"},
+    )
     urllib.request.urlopen(request, timeout=1)
 except Exception:
     pass

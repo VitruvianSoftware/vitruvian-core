@@ -76,8 +76,8 @@ pub fn parse_response(raw: &[u8]) -> Result<(u16, Value), String> {
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .ok_or_else(|| "malformed HTTP response (missing header terminator)".to_string())?;
-    let head = std::str::from_utf8(&raw[..header_end])
-        .map_err(|_| "non-utf8 HTTP headers".to_string())?;
+    let head =
+        std::str::from_utf8(&raw[..header_end]).map_err(|_| "non-utf8 HTTP headers".to_string())?;
     let mut lines = head.split("\r\n");
     let status_line = lines
         .next()

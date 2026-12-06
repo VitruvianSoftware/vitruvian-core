@@ -15,7 +15,9 @@ else:
     from .mpris import Backend
 
 
-HEADERS = {"User-Agent": "DashHub (https://github.com/alexistb2904/DashHub; contact@alexitb.com)"}
+HEADERS = {
+    "User-Agent": "DashHub (https://github.com/alexistb2904/DashHub; contact@alexitb.com)"
+}
 LOOKUP_TIMEOUT = 8
 
 PLAIN, LINE_SYNC, WORD_SYNC = 0, 1, 2
@@ -51,7 +53,9 @@ def _lyrics(lines, synced, credit=None):
 
 
 def _plain(text, credit=None):
-    return _lyrics([_line(None, line.strip()) for line in (text or "").splitlines()], False, credit)
+    return _lyrics(
+        [_line(None, line.strip()) for line in (text or "").splitlines()], False, credit
+    )
 
 
 def _unquote(value):
@@ -101,7 +105,9 @@ def parse_lyricsfile(text):
     timed = [line for line in lines if "start_ms" in line]
     out = []
     for i, line in enumerate(timed):
-        next_start = timed[i + 1]["start_ms"] if i + 1 < len(timed) else line["start_ms"] + 3000
+        next_start = (
+            timed[i + 1]["start_ms"] if i + 1 < len(timed) else line["start_ms"] + 3000
+        )
         words = _words_with_ends(line["words"], line.get("end_ms") or next_start)
         out.append(_line(line["start_ms"] / 1000, line["text"].strip(), words))
     return out
@@ -128,7 +134,9 @@ def parse_lrc(text):
         stamps, words = match.groups()
         words = re.sub(LRC_WORD_TAG, "", words).strip()
         for minutes, seconds in re.findall(LRC_STAMP, stamps):
-            out.append(_line(int(minutes) * 60 + float(seconds.replace(":", ".")), words))
+            out.append(
+                _line(int(minutes) * 60 + float(seconds.replace(":", ".")), words)
+            )
     return sorted(out, key=lambda line: line[0])
 
 
@@ -161,7 +169,9 @@ def parse_ttml(text):
         singer = paragraph.get(TTML_META + "agent")
         lead_singer = lead_singer or singer
         duet = singer not in (None, lead_singer, EVERYONE_SINGS)
-        out.append(_line(_seconds(paragraph.get("begin")), line_text.strip(), words, duet))
+        out.append(
+            _line(_seconds(paragraph.get("begin")), line_text.strip(), words, duet)
+        )
     return sorted(out, key=lambda line: line[0])
 
 
@@ -170,7 +180,14 @@ def _read_spans(element, words, background):
         is_background = background or span.get(TTML_META + "role") == "x-bg"
         if span.get("begin") is not None and span.find(TTML + "span") is None:
             end = span.get("end") or span.get("begin")
-            words.append(_word(_seconds(span.get("begin")), _seconds(end), span.text or "", is_background))
+            words.append(
+                _word(
+                    _seconds(span.get("begin")),
+                    _seconds(end),
+                    span.text or "",
+                    is_background,
+                )
+            )
         else:
             _read_spans(span, words, is_background)
         # Syllables of one word touch. Whitespace after a span ends the word.
@@ -186,12 +203,16 @@ def _simplify(text):
 
 
 def _main_artist(artist):
-    return _simplify(re.split(r",|&| feat\.? | ft\.? | x ", artist or "", flags=re.I)[0])
+    return _simplify(
+        re.split(r",|&| feat\.? | ft\.? | x ", artist or "", flags=re.I)[0]
+    )
 
 
 def _same_track(hit, title, artist):
     hit_artist = _simplify(hit.get("artist"))
-    same_artist = bool(hit_artist) and (_main_artist(artist) in hit_artist or hit_artist in _simplify(artist))
+    same_artist = bool(hit_artist) and (
+        _main_artist(artist) in hit_artist or hit_artist in _simplify(artist)
+    )
     return same_artist and _simplify(hit.get("title")) == _simplify(title)
 
 
@@ -216,8 +237,19 @@ class Media(Plugin):
         ("lrcmux", "https://lrcmux.dev"),
     ]
     settings = [
-        field("prefer", "media.preferred_app", default="Spotify", help="media.if_several_apps_are_playing_sound"),
-        field("ambient", "media.tint_the_whole_interface_to_match", kind="bool", default=False, quick=True),
+        field(
+            "prefer",
+            "media.preferred_app",
+            default="Spotify",
+            help="media.if_several_apps_are_playing_sound",
+        ),
+        field(
+            "ambient",
+            "media.tint_the_whole_interface_to_match",
+            kind="bool",
+            default=False,
+            quick=True,
+        ),
         field(
             "offset",
             "media.lyrics_lead_time",
@@ -232,7 +264,13 @@ class Media(Plugin):
             zero="media.no_offset",
             help="media.sound_takes_a_moment_to_come",
         ),
-        field("words", "media.word_by_word_lyrics_when_available", kind="bool", default=True, quick=True),
+        field(
+            "words",
+            "media.word_by_word_lyrics_when_available",
+            kind="bool",
+            default=True,
+            quick=True,
+        ),
         field(
             "lyrics",
             "media.look_up_lyrics_online",
@@ -243,8 +281,20 @@ class Media(Plugin):
         ),
     ]
     widgets = [
-        player("media.player", "media.player_text", may=["media.toggle", "media.next", "media.prev", "media.seek"]),
-        dict(type="media.lyrics", may=[], label="media.lyrics_text", icon="type", w=6, h=4, fields=[LYRICS_STYLE]),
+        player(
+            "media.player",
+            "media.player_text",
+            may=["media.toggle", "media.next", "media.prev", "media.seek"],
+        ),
+        dict(
+            type="media.lyrics",
+            may=[],
+            label="media.lyrics_text",
+            icon="type",
+            w=6,
+            h=4,
+            fields=[LYRICS_STYLE],
+        ),
     ]
 
     async def start(self):
@@ -283,9 +333,13 @@ class Media(Plugin):
                 "dur": round(dur, 1),
             }
         old = self.last
-        expected = old.get("pos", 0) + (time.time() - self.sent_at if old.get("playing") else 0)
+        expected = old.get("pos", 0) + (
+            time.time() - self.sent_at if old.get("playing") else 0
+        )
         moving = ("pos", "at")
-        same = {k: v for k, v in state.items() if k not in moving} == {k: v for k, v in old.items() if k not in moving}
+        same = {k: v for k, v in state.items() if k not in moving} == {
+            k: v for k, v in old.items() if k not in moving
+        }
         if same and abs(state.get("pos", 0) - expected) < 1.5:
             return None
         self.last, self.sent_at = state, time.time()
@@ -296,7 +350,9 @@ class Media(Plugin):
         if not found:
             raise web.HTTPNotFound()
         data, kind = found
-        return web.Response(body=data, content_type=kind, headers={"Cache-Control": "max-age=3600"})
+        return web.Response(
+            body=data, content_type=kind, headers={"Cache-Control": "max-age=3600"}
+        )
 
     async def lyrics(self, req):
         m = dict(req.query) if req.query.get("title") else self.last
@@ -304,23 +360,39 @@ class Media(Plugin):
             return web.json_response(_lyrics([], synced=False))
         key = f"{m['title']}|{m.get('artist')}"
         if key not in self.lyrics_cache:
-            self.lyrics_cache = {key: await self._find_lyrics(m["title"], m.get("artist") or "", float(m.get("dur") or 0))}
+            self.lyrics_cache = {
+                key: await self._find_lyrics(
+                    m["title"], m.get("artist") or "", float(m.get("dur") or 0)
+                )
+            }
         return web.json_response({**self.lyrics_cache[key], "key": key})
 
     async def _find_lyrics(self, title, artist, duration):
-        sources = (self._from_lrclib, self._from_unison, self._from_lrcred, self._from_lrcmux)
+        sources = (
+            self._from_lrclib,
+            self._from_unison,
+            self._from_lrcred,
+            self._from_lrcmux,
+        )
         answers = await asyncio.gather(
-            *(asyncio.wait_for(source(title, artist, duration), LOOKUP_TIMEOUT) for source in sources),
+            *(
+                asyncio.wait_for(source(title, artist, duration), LOOKUP_TIMEOUT)
+                for source in sources
+            ),
             return_exceptions=True,
         )
-        found = [answer for answer in answers if isinstance(answer, dict) and answer["lines"]]
+        found = [
+            answer for answer in answers if isinstance(answer, dict) and answer["lines"]
+        ]
         if not found:
             return _lyrics([], synced=False)
         # max() keeps the first of equal levels, and sources are listed by reputation.
         best = max(found, key=self._sync_level)
         word_sync = self._sync_level(best) == WORD_SYNC
         if not word_sync:
-            best["lines"] = [[start, text, [], *duet] for start, text, _words, *duet in best["lines"]]
+            best["lines"] = [
+                [start, text, [], *duet] for start, text, _words, *duet in best["lines"]
+            ]
         return {**best, "words": word_sync}
 
     def _sync_level(self, lyrics):
@@ -332,20 +404,36 @@ class Media(Plugin):
         async with self.http.get(url, params=params, headers=HEADERS) as response:
             if response.status != 200:
                 return None
-            return await (response.text() if as_text else response.json(content_type=None))
+            return await (
+                response.text() if as_text else response.json(content_type=None)
+            )
 
     async def _from_lrclib(self, title, artist, duration):
         query = {"track_name": title, "artist_name": artist}
-        track = await self._get("https://lrclib.net/api/get", _with_duration(query, duration))
+        track = await self._get(
+            "https://lrclib.net/api/get", _with_duration(query, duration)
+        )
         if not track:
             short_title = re.split(r" [-(]", title)[0]
-            results = await self._get("https://lrclib.net/api/search", {**query, "track_name": short_title}) or []
-            track = _first(results, "hasWordSync") or _first(results, "syncedLyrics") or next(iter(results), None)
+            results = (
+                await self._get(
+                    "https://lrclib.net/api/search",
+                    {**query, "track_name": short_title},
+                )
+                or []
+            )
+            track = (
+                _first(results, "hasWordSync")
+                or _first(results, "syncedLyrics")
+                or next(iter(results), None)
+            )
         if track and not track.get("hasWordSync"):
             # Another upload of the same recording may be timed word by word.
             results = await self._get("https://lrclib.net/api/search", query) or []
             length = track.get("duration") or 0
-            same_length = [r for r in results if abs((r.get("duration") or 0) - length) <= 3]
+            same_length = [
+                r for r in results if abs((r.get("duration") or 0) - length) <= 3
+            ]
             track = _first(same_length, "hasWordSync") or track
         if not track:
             return None
@@ -359,7 +447,8 @@ class Media(Plugin):
 
     async def _from_unison(self, title, artist, duration):
         answer = await self._get(
-            "https://unison.betterlyrics.org/lyrics", _with_duration({"song": title, "artist": artist}, duration)
+            "https://unison.betterlyrics.org/lyrics",
+            _with_duration({"song": title, "artist": artist}, duration),
         )
         track = (answer or {}).get("data") or {}
         text = track.get("lyrics")
@@ -379,10 +468,20 @@ class Media(Plugin):
         return _plain(text, credit)
 
     async def _from_lrcred(self, title, artist, duration):
-        answer = await self._get("https://lrc.red/search.json", {"q": f"{title} {artist}"})
-        hits = [hit for hit in (answer or {}).get("hits", []) if _same_track(hit, title, artist)]
+        answer = await self._get(
+            "https://lrc.red/search.json", {"q": f"{title} {artist}"}
+        )
+        hits = [
+            hit
+            for hit in (answer or {}).get("hits", [])
+            if _same_track(hit, title, artist)
+        ]
         if duration:
-            hits = [hit for hit in hits if abs((hit.get("duration") or duration) - duration) <= 4]
+            hits = [
+                hit
+                for hit in hits
+                if abs((hit.get("duration") or duration) - duration) <= 4
+            ]
             hits.sort(key=lambda hit: abs((hit.get("duration") or duration) - duration))
         if not hits:
             return None
@@ -390,11 +489,16 @@ class Media(Plugin):
         ttml = await self._get(f"https://lrc.red/s/{isrc}.ttml", as_text=True)
         if not ttml:
             return None
-        return _lyrics(parse_ttml(ttml), True, {"name": "lrc.red", "url": f"https://lrc.red/s/{isrc}"})
+        return _lyrics(
+            parse_ttml(ttml),
+            True,
+            {"name": "lrc.red", "url": f"https://lrc.red/s/{isrc}"},
+        )
 
     async def _from_lrcmux(self, title, artist, duration):
         answer = await self._get(
-            "https://api.lrcmux.dev/get", _with_duration({"artist": artist, "title": title}, duration)
+            "https://api.lrcmux.dev/get",
+            _with_duration({"artist": artist, "title": title}, duration),
         )
         if not answer or not answer.get("lines"):
             return None
@@ -404,14 +508,24 @@ class Media(Plugin):
         for line in answer["lines"]:
             if "start" not in line:
                 continue
-            words = [_word(w["start"] / 1000, w["end"] / 1000, w["text"]) for w in line.get("words") or []]
+            words = [
+                _word(w["start"] / 1000, w["end"] / 1000, w["text"])
+                for w in line.get("words") or []
+            ]
             lines.append(_line(line["start"] / 1000, line.get("text", ""), words))
         return _lyrics(lines, synced=True)
 
     def routes(self):
         return [("GET", "art", self.art), ("GET", "lyrics", self.lyrics)]
 
-    @action("toggle", "shared.player_play_or_pause", icon="play", icon_on="pause", short="shared.player_play", active="media.playing")
+    @action(
+        "toggle",
+        "shared.player_play_or_pause",
+        icon="play",
+        icon_on="pause",
+        short="shared.player_play",
+        active="media.playing",
+    )
     async def toggle(self):
         await self.backend.toggle(self.prefer)
 

@@ -5,7 +5,11 @@ from .paths import DATA, read_json, write_json
 
 FILE = DATA / "deck.json"
 DEFAULT_IDLE = {"seconds": 90, "level": 0.6, "wake_only": False}
-CHECKS = {"light": {"automations": 3, "system": 5}, "balanced": {"automations": 1, "system": 2}, "fast": {"automations": 0.5, "system": 1}}
+CHECKS = {
+    "light": {"automations": 3, "system": 5},
+    "balanced": {"automations": 1, "system": 2},
+    "fast": {"automations": 0.5, "system": 1},
+}
 
 
 def checks(cfg):
@@ -13,7 +17,11 @@ def checks(cfg):
 
 
 def poll_every(cfg, interval):
-    return max(interval, min(interval * 2, 60)) if cfg.get("checks") == "light" else interval
+    return (
+        max(interval, min(interval * 2, 60))
+        if cfg.get("checks") == "light"
+        else interval
+    )
 
 
 def new_id():
@@ -41,7 +49,11 @@ def backup(cfg):
 
 
 def clean(cfg):
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("pages"), list) or not cfg["pages"]:
+    if (
+        not isinstance(cfg, dict)
+        or not isinstance(cfg.get("pages"), list)
+        or not cfg["pages"]
+    ):
         raise ValueError(i18n.t("core.you_need_at_least_one_page"))
     cfg.setdefault("theme", {}).setdefault("accent", "#6b1a22")
     idle = cfg.setdefault("idle", {})
@@ -50,8 +62,11 @@ def clean(cfg):
     if cfg.get("checks") not in CHECKS:
         cfg.pop("checks", None)
     sounds = cfg.get("sounds")
-    cfg["sounds"] = {k: v for k, v in (sounds if isinstance(sounds, dict) else {}).items()
-                     if k in ("where", *SOUND_EVENTS) and isinstance(v, str) and len(v) <= 200}
+    cfg["sounds"] = {
+        k: v
+        for k, v in (sounds if isinstance(sounds, dict) else {}).items()
+        if k in ("where", *SOUND_EVENTS) and isinstance(v, str) and len(v) <= 200
+    }
     for page in cfg["pages"]:
         page.setdefault("id", new_id())
         page.setdefault("name", i18n.t("core.page"))
@@ -61,11 +76,15 @@ def clean(cfg):
         for widget in page.setdefault("widgets", []):
             widget.setdefault("id", new_id())
     _profiles(cfg)
-    if "defaultProfile" in cfg and cfg["defaultProfile"] not in [p["id"] for p in cfg["profiles"]]:
+    if "defaultProfile" in cfg and cfg["defaultProfile"] not in [
+        p["id"] for p in cfg["profiles"]
+    ]:
         cfg.pop("defaultProfile")
     _sequences(cfg)
     autos = cfg.get("automations")
-    cfg["automations"] = [a for a in autos if isinstance(a, dict)] if isinstance(autos, list) else []
+    cfg["automations"] = (
+        [a for a in autos if isinstance(a, dict)] if isinstance(autos, list) else []
+    )
     for auto in cfg["automations"]:
         auto.setdefault("id", new_id())
         auto.setdefault("name", i18n.t("core.automation"))
@@ -79,30 +98,53 @@ def clean(cfg):
 
 def profile_trigger(profile):
     trigger = profile.get("trigger")
-    return trigger if trigger in ("foreground", "fullscreen", "launch", "manual") else "foreground"
+    return (
+        trigger
+        if trigger in ("foreground", "fullscreen", "launch", "manual")
+        else "foreground"
+    )
 
 
 def _profiles(cfg):
     pages = {page["id"] for page in cfg["pages"]}
     raw = cfg.get("profiles")
-    cfg["profiles"] = [p for p in raw if isinstance(p, dict)] if isinstance(raw, list) else []
+    cfg["profiles"] = (
+        [p for p in raw if isinstance(p, dict)] if isinstance(raw, list) else []
+    )
     for profile in cfg["profiles"]:
         profile.setdefault("id", new_id())
         profile.setdefault("name", i18n.t("core.profile"))
         profile.setdefault("icon", "layers")
         shown = profile.get("pages")
-        profile["pages"] = [pid for pid in shown if pid in pages] if isinstance(shown, list) else []
+        profile["pages"] = (
+            [pid for pid in shown if pid in pages] if isinstance(shown, list) else []
+        )
         if profile.get("defaultPage") not in profile["pages"]:
             profile.pop("defaultPage", None)
         for key in ("apps", "exclude"):
             apps = profile.get(key)
-            profile[key] = [str(a).strip().lower()[:120] for a in apps if str(a).strip()][:20] if isinstance(apps, list) else []
+            profile[key] = (
+                [str(a).strip().lower()[:120] for a in apps if str(a).strip()][:20]
+                if isinstance(apps, list)
+                else []
+            )
         profile["anyFullscreen"] = profile.get("anyFullscreen") is True
         profile["immersive"] = profile.get("immersive") is True
         only = profile.get("only") if isinstance(profile.get("only"), dict) else {}
-        conds = [c for c in only.get("conds", []) if isinstance(c, dict) and isinstance(c.get("path"), str) and c["path"]] if isinstance(only.get("conds"), list) else []
+        conds = (
+            [
+                c
+                for c in only.get("conds", [])
+                if isinstance(c, dict) and isinstance(c.get("path"), str) and c["path"]
+            ]
+            if isinstance(only.get("conds"), list)
+            else []
+        )
         if conds:
-            profile["only"] = {"conds": conds[:8], "join": "or" if only.get("join") == "or" else "and"}
+            profile["only"] = {
+                "conds": conds[:8],
+                "join": "or" if only.get("join") == "or" else "and",
+            }
         else:
             profile.pop("only", None)
         profile["trigger"] = profile_trigger(profile)
@@ -110,7 +152,9 @@ def _profiles(cfg):
 
 def _sequences(cfg):
     raw = cfg.get("sequences")
-    cfg["sequences"] = [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+    cfg["sequences"] = (
+        [s for s in raw if isinstance(s, dict)] if isinstance(raw, list) else []
+    )
     for seq in cfg["sequences"]:
         seq.setdefault("id", new_id())
         seq.setdefault("name", i18n.t("core.sequence"))
@@ -136,7 +180,12 @@ def walk(actions):
 
 def sequence_cycle(cfg):
     """Name of a sequence that ends up calling itself, or None."""
-    calls = {s["id"]: {a.get("sequence") for a in walk(s["actions"]) if a.get("do") == "flow.call"} for s in cfg["sequences"]}
+    calls = {
+        s["id"]: {
+            a.get("sequence") for a in walk(s["actions"]) if a.get("do") == "flow.call"
+        }
+        for s in cfg["sequences"]
+    }
     names = {s["id"]: s["name"] for s in cfg["sequences"]}
     done, path = set(), []
 
@@ -176,10 +225,15 @@ def all_actions(cfg):
         yield from walk(seq.get("actions"))
 
 
-
 def page(name, icon, widgets=()):
-    return {"id": new_id(), "name": i18n.t(name), "icon": icon, "cols": 8, "rows": 5,
-            "widgets": [w for w in widgets if w is not None]}
+    return {
+        "id": new_id(),
+        "name": i18n.t(name),
+        "icon": icon,
+        "cols": 8,
+        "rows": 5,
+        "widgets": [w for w in widgets if w is not None],
+    }
 
 
 def empty():

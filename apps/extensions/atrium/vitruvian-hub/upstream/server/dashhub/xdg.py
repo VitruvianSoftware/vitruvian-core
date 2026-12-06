@@ -13,7 +13,17 @@ from pathlib import Path
 HOME = Path.home()
 FIELD_CODES = re.compile(r"%[fFuUdDnNickvm]")
 ALIASES = {"spotify-launcher": "spotify", "steam-runtime": "steam"}
-WRAPPERS = {"env", "sh", "bash", "exec", "nohup", "setsid", "gamemoderun", "prime-run", "mangohud"}
+WRAPPERS = {
+    "env",
+    "sh",
+    "bash",
+    "exec",
+    "nohup",
+    "setsid",
+    "gamemoderun",
+    "prime-run",
+    "mangohud",
+}
 
 
 def clean_env():
@@ -24,7 +34,14 @@ def clean_env():
             env[key] = original
         elif key in env and getattr(sys, "frozen", False):
             del env[key]
-    for key in ("PYTHONHOME", "PYTHONPATH", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL"):
+    for key in (
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "_MEIPASS2",
+        "_PYI_APPLICATION_HOME_DIR",
+        "_PYI_ARCHIVE_FILE",
+        "_PYI_PARENT_PROCESS_LEVEL",
+    ):
         env.pop(key, None)
     return env
 
@@ -38,20 +55,42 @@ def which(*names):
 
 
 def spawn(args, shell=False, cwd=None):
-    return subprocess.Popen(args, shell=shell, cwd=cwd, env=clean_env(), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return subprocess.Popen(
+        args,
+        shell=shell,
+        cwd=cwd,
+        env=clean_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
 
 def run(args, timeout=5):
-    out = subprocess.run(args, env=clean_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    out = subprocess.run(
+        args,
+        env=clean_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
     if out.returncode:
-        raise RuntimeError((out.stderr or out.stdout).strip() or f"{args[0]}: exit {out.returncode}")
+        raise RuntimeError(
+            (out.stderr or out.stdout).strip() or f"{args[0]}: exit {out.returncode}"
+        )
     return out.stdout
 
 
 async def arun(*args, timeout=5):
-    proc = await asyncio.create_subprocess_exec(*args, env=clean_env(), stdin=subprocess.DEVNULL,
-                                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        env=clean_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except asyncio.TimeoutError:
@@ -59,19 +98,32 @@ async def arun(*args, timeout=5):
         await proc.wait()
         raise RuntimeError(f"{args[0]}: timeout")
     if proc.returncode:
-        raise RuntimeError(err.decode(errors="replace").strip() or f"{args[0]}: exit {proc.returncode}")
+        raise RuntimeError(
+            err.decode(errors="replace").strip() or f"{args[0]}: exit {proc.returncode}"
+        )
     return out.decode(errors="replace")
 
 
 def data_dirs():
     dirs = [os.environ.get("XDG_DATA_HOME") or str(HOME / ".local" / "share")]
-    dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
-    dirs += [str(HOME / ".local/share/flatpak/exports/share"), "/var/lib/flatpak/exports/share", "/var/lib/snapd/desktop"]
+    dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(
+        ":"
+    )
+    dirs += [
+        str(HOME / ".local/share/flatpak/exports/share"),
+        "/var/lib/flatpak/exports/share",
+        "/var/lib/snapd/desktop",
+    ]
     return list(dict.fromkeys(d.rstrip("/") for d in dirs if d))
 
 
 def _lang_keys(key):
-    lang = (os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or locale.getlocale()[0] or "").split(".")[0]
+    lang = (
+        os.environ.get("LC_MESSAGES")
+        or os.environ.get("LANG")
+        or locale.getlocale()[0]
+        or ""
+    ).split(".")[0]
     keys = [f"{key}[{lang}]", f"{key}[{lang.split('_')[0]}]"] if lang else []
     return keys + [key]
 
@@ -100,20 +152,29 @@ def exec_args(entry, extra=()):
 def flatpak_id(entry):
     args = exec_args(entry)
     if args and os.path.basename(args[0]) == "flatpak" and "run" in args:
-        return entry.get("X-Flatpak") or next((a for a in reversed(args) if not a.startswith("-") and "." in a), None)
+        return entry.get("X-Flatpak") or next(
+            (a for a in reversed(args) if not a.startswith("-") and "." in a), None
+        )
     return entry.get("X-Flatpak")
 
 
 def _command(entry):
     args = exec_args(entry)
-    while args and (os.path.basename(args[0]) in WRAPPERS or "=" in args[0] or args[0].startswith("-")):
+    while args and (
+        os.path.basename(args[0]) in WRAPPERS
+        or "=" in args[0]
+        or args[0].startswith("-")
+    ):
         args = args[1:]
     return args[0] if args else ""
 
 
 def runnable(entry):
     target = _command(entry)
-    return bool(flatpak_id(entry) or (target and (shutil.which(target) or os.path.isfile(target))))
+    return bool(
+        flatpak_id(entry)
+        or (target and (shutil.which(target) or os.path.isfile(target)))
+    )
 
 
 def process_from_entry(entry):
@@ -129,7 +190,9 @@ def desktop_files():
     seen, out = set(), []
     for base in data_dirs():
         root = os.path.join(base, "applications")
-        for path in sorted(glob.glob(os.path.join(root, "**", "*.desktop"), recursive=True)):
+        for path in sorted(
+            glob.glob(os.path.join(root, "**", "*.desktop"), recursive=True)
+        ):
             desktop_id = os.path.relpath(path, root).replace(os.sep, "-")
             if desktop_id not in seen:
                 seen.add(desktop_id)
@@ -149,7 +212,12 @@ def applications():
     apps = {}
     for path in desktop_files():
         entry = read_entry(path)
-        if not entry or entry.get("Type") != "Application" or entry.get("NoDisplay") == "true" or entry.get("Hidden") == "true":
+        if (
+            not entry
+            or entry.get("Type") != "Application"
+            or entry.get("NoDisplay") == "true"
+            or entry.get("Hidden") == "true"
+        ):
             continue
         try_exec = entry.get("TryExec")
         if (try_exec and not shutil.which(try_exec)) or not runnable(entry):
@@ -157,14 +225,26 @@ def applications():
         name = entry["_name"] or Path(path).stem
         if name.lower() in apps:
             continue
-        apps[name.lower()] = {"name": name, "path": path, "process": process_from_entry(entry), "exe": path,
-                              "icon": entry.get("Icon", ""), "flatpak": flatpak_id(entry) or ""}
+        apps[name.lower()] = {
+            "name": name,
+            "path": path,
+            "process": process_from_entry(entry),
+            "exe": path,
+            "icon": entry.get("Icon", ""),
+            "flatpak": flatpak_id(entry) or "",
+        }
     return sorted(apps.values(), key=lambda a: a["name"].lower())
 
 
 def icon_theme():
-    for file, section, key in ((HOME / ".config" / "kdeglobals", "Icons", "Theme"),
-                               (HOME / ".config" / "gtk-3.0" / "settings.ini", "Settings", "gtk-icon-theme-name")):
+    for file, section, key in (
+        (HOME / ".config" / "kdeglobals", "Icons", "Theme"),
+        (
+            HOME / ".config" / "gtk-3.0" / "settings.ini",
+            "Settings",
+            "gtk-icon-theme-name",
+        ),
+    ):
         parser = configparser.RawConfigParser(strict=False)
         try:
             parser.read(file, encoding="utf-8")
@@ -186,17 +266,26 @@ def find_icon(name):
         return None
     if os.path.isabs(name):
         return name if os.path.isfile(name) else None
-    themes = [t for t in (icon_theme(), "breeze", "breeze-dark", "Adwaita", "hicolor") if t]
+    themes = [
+        t for t in (icon_theme(), "breeze", "breeze-dark", "Adwaita", "hicolor") if t
+    ]
     bases = [str(HOME / ".icons")] + [os.path.join(d, "icons") for d in data_dirs()]
     for theme in dict.fromkeys(themes):
         found = []
         for base in bases:
             root = os.path.join(base, theme)
             if os.path.isdir(root):
-                found += glob.glob(os.path.join(root, "**", f"{glob.escape(name)}.png"), recursive=True)
-                found += glob.glob(os.path.join(root, "**", f"{glob.escape(name)}.svg"), recursive=True)
+                found += glob.glob(
+                    os.path.join(root, "**", f"{glob.escape(name)}.png"), recursive=True
+                )
+                found += glob.glob(
+                    os.path.join(root, "**", f"{glob.escape(name)}.svg"), recursive=True
+                )
         if found:
-            png = sorted((p for p in found if p.endswith(".png")), key=lambda p: (_size_of(p) < 32, abs(_size_of(p) - 64)))
+            png = sorted(
+                (p for p in found if p.endswith(".png")),
+                key=lambda p: (_size_of(p) < 32, abs(_size_of(p) - 64)),
+            )
             return png[0] if png else found[0]
     for base in ("/usr/share/pixmaps", str(HOME / ".local/share/pixmaps")):
         for ext in ("png", "svg", "xpm"):
@@ -217,7 +306,9 @@ def pick_file(title):
     else:
         return None
     try:
-        out = subprocess.run(cmd, env=clean_env(), capture_output=True, text=True, timeout=600)
+        out = subprocess.run(
+            cmd, env=clean_env(), capture_output=True, text=True, timeout=600
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     return out.stdout.strip() or None if out.returncode == 0 else None

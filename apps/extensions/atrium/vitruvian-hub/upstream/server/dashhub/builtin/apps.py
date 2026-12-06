@@ -18,8 +18,11 @@ class AppWatch:
     async def state(self, cfg):
         if cfg is not self.cfg:
             self.cfg = cfg
-            self.watched = {self.process_of(a.get("path"), a.get("process")) for a in deck.all_actions(cfg)
-                            if a.get("do") == "windows.app"} - {""}
+            self.watched = {
+                self.process_of(a.get("path"), a.get("process"))
+                for a in deck.all_actions(cfg)
+                if a.get("do") == "windows.app"
+            } - {""}
             self.scanned = 0.0
         if not self.watched:
             return {}

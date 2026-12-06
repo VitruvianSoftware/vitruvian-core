@@ -23,19 +23,46 @@ from .builtin.sound import SOUNDS, wav
 from .cast import CastKeeper, cast_url, discover, reachable, shown
 from .host import Host
 from .updates import ACTIONS, Updates
-from .paths import ICONS, KEYBOARDS, LOG, PLUGINS, USER_PLUGINS, WEB, free_port, load_settings, local_ip, port_free, raw_settings, save_settings
+from .paths import (
+    ICONS,
+    KEYBOARDS,
+    LOG,
+    PLUGINS,
+    USER_PLUGINS,
+    WEB,
+    free_port,
+    load_settings,
+    local_ip,
+    port_free,
+    raw_settings,
+    save_settings,
+)
 
 if sys.platform == "win32":
-    from .builtin.windows import app_icon, browse_program, installed_apps, process_list, running_apps
+    from .builtin.windows import (
+        app_icon,
+        browse_program,
+        installed_apps,
+        process_list,
+        running_apps,
+    )
 
     def process_for(path):
         return os.path.basename(path) if path and path.lower().endswith(".exe") else ""
 elif sys.platform.startswith("linux"):
-    from .builtin.linux import app_icon, browse_program, installed_apps, process_list, process_of, running_apps
+    from .builtin.linux import (
+        app_icon,
+        browse_program,
+        installed_apps,
+        process_list,
+        process_of,
+        running_apps,
+    )
 
     def process_for(path):
         return process_of(path) if path else ""
 else:
+
     def process_for(_):
         return ""
 
@@ -55,15 +82,21 @@ else:
         # No app picker here yet, but profiles can follow an app: list what runs, by name.
         import psutil
 
-        names = sorted({p.info["name"] for p in psutil.process_iter(["name"]) if p.info["name"]}, key=str.lower)
+        names = sorted(
+            {p.info["name"] for p in psutil.process_iter(["name"]) if p.info["name"]},
+            key=str.lower,
+        )
         return [{"name": n, "count": 1, "exe": ""} for n in names]
+
 
 LOCAL = {"127.0.0.1", "::1"}
 PC_ONLY = {"/edit", "/setup", "/app"}
 READ_ONLY = {"GET", "HEAD"}
 ROLES = ("none", "view", "control")
 RESTART = "restart"
-VIRTUAL = re.compile(r"vEthernet|WSL|Hyper-V|VirtualBox|VMware|Loopback|docker|veth|virbr", re.I)
+VIRTUAL = re.compile(
+    r"vEthernet|WSL|Hyper-V|VirtualBox|VMware|Loopback|docker|veth|virbr", re.I
+)
 ICON_TYPES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
 EXT_TYPES = {".js", ".css", ".svg", ".png", ".webp"}
 NO_CACHE = {"Cache-Control": "no-cache"}
@@ -77,7 +110,11 @@ def _private(ip):
         address = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return isinstance(address, ipaddress.IPv4Address) and address.is_private and not address.is_loopback
+    return (
+        isinstance(address, ipaddress.IPv4Address)
+        and address.is_private
+        and not address.is_loopback
+    )
 
 
 def access(settings, ip):
@@ -104,39 +141,66 @@ def _refused(app, ip):
 
 
 def guard(settings):
-    hosts = {f"{h}:{settings['port']}" for h in ("127.0.0.1", "localhost", settings["pc_ip"])}
+    hosts = {
+        f"{h}:{settings['port']}" for h in ("127.0.0.1", "localhost", settings["pc_ip"])
+    }
 
     @web.middleware
     async def middleware(req, handler):
         role = access(settings, req.remote)
         # Speakers on the network fetch the built-in sounds without being allowed as screens.
-        if role == "none" and not (req.method == "GET" and req.path.startswith("/sounds/") and _private(req.remote)):
+        if role == "none" and not (
+            req.method == "GET"
+            and req.path.startswith("/sounds/")
+            and _private(req.remote)
+        ):
             _refused(req.app, req.remote)
             if req.method == "GET" and req.path == "/":
-                raise web.HTTPForbidden(text=i18n.t("core.this_device_ip_doesnt_have_access", ip=req.remote))
+                raise web.HTTPForbidden(
+                    text=i18n.t("core.this_device_ip_doesnt_have_access", ip=req.remote)
+                )
             raise web.HTTPForbidden()
         if req.host not in hosts:
             raise web.HTTPForbidden()
         origin = req.headers.get("Origin")
         if origin and origin.removeprefix("http://") not in hosts:
             raise web.HTTPForbidden()
-        if req.method != "GET" and not origin and req.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+        if (
+            req.method != "GET"
+            and not origin
+            and req.headers.get("Sec-Fetch-Site", "same-origin")
+            not in ("same-origin", "none")
+        ):
             raise web.HTTPForbidden()
-        if role != "admin" and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
+        if role != "admin" and (
+            req.path in PC_ONLY or req.path.startswith("/api/admin/")
+        ):
             raise web.HTTPForbidden()
         admin_token = os.environ.get("VITRUVIAN_HUB_ADMIN_TOKEN", "")
         if admin_token and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
             auth = req.headers.get("Authorization", "")
             bearer = auth[7:] if auth.startswith("Bearer ") else ""
             cookie = req.cookies.get("vhub_admin", "")
-            query_token = req.query.get("token", "") if req.method == "GET" and req.path in PC_ONLY else ""
-            if hmac.compare_digest(bearer, admin_token) or hmac.compare_digest(cookie, admin_token):
+            query_token = (
+                req.query.get("token", "")
+                if req.method == "GET" and req.path in PC_ONLY
+                else ""
+            )
+            if hmac.compare_digest(bearer, admin_token) or hmac.compare_digest(
+                cookie, admin_token
+            ):
                 pass
             elif query_token and hmac.compare_digest(query_token, admin_token):
                 kept = [(k, v) for k, v in req.query.items() if k != "token"]
                 target = req.path + (f"?{urlencode(kept)}" if kept else "")
                 resp = web.HTTPFound(target)
-                resp.set_cookie("vhub_admin", admin_token, httponly=True, samesite="Strict", path="/")
+                resp.set_cookie(
+                    "vhub_admin",
+                    admin_token,
+                    httponly=True,
+                    samesite="Strict",
+                    path="/",
+                )
                 return resp
             else:
                 raise web.HTTPForbidden()
@@ -163,7 +227,6 @@ def _sse(event, data):
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
 
-
 @routes.get("/")
 async def hub_page(_):
     return web.FileResponse(WEB / "index.html", headers=NO_CACHE)
@@ -186,7 +249,10 @@ async def events(req):
         next_sync = loop.time() + CLOCK_SYNC_INTERVAL
         index = WEB / "index.html"
         await resp.write(_sse("build", index.stat().st_mtime if index.exists() else 0))
-        await resp.write(_sse("deck", host.deck) + _sse("state", host.visible(host.state, req["role"])))
+        await resp.write(
+            _sse("deck", host.deck)
+            + _sse("state", host.visible(host.state, req["role"]))
+        )
         while True:
             delay = next_sync - loop.time()
             if delay > 0:
@@ -200,7 +266,9 @@ async def events(req):
             role = access(settings, req.remote)
             if event is None or role == "none":
                 break
-            await resp.write(_sse(event, host.visible(data, role) if event == "state" else data))
+            await resp.write(
+                _sse(event, host.visible(data, role) if event == "state" else data)
+            )
     except (ConnectionResetError, asyncio.CancelledError):
         pass
     finally:
@@ -220,7 +288,9 @@ async def ping(_):
 @routes.get("/api/manifest")
 async def manifest(req):
     role = access(req.app["settings"], req.remote)
-    return web.json_response({**_host(req).manifest(admin=role == "admin"), "access": role})
+    return web.json_response(
+        {**_host(req).manifest(admin=role == "admin"), "access": role}
+    )
 
 
 @routes.post("/api/press/{wid}")
@@ -229,7 +299,9 @@ async def press(req):
     gesture = req.query.get("gesture") or ("hold" if req.query.get("hold") else "tap")
     if gesture == "tap" and widget.get("cycle"):
         host.advance(widget)
-    chosen = widget.get({"hold": "holdActions", "double": "doubleActions"}.get(gesture, "actions"))
+    chosen = widget.get(
+        {"hold": "holdActions", "double": "doubleActions"}.get(gesture, "actions")
+    )
     return web.json_response(await host.run(chosen or widget.get("actions")))
 
 
@@ -278,7 +350,13 @@ async def extension_file(req):
     host = _host(req)
     pid, name = req.match_info["pid"], os.path.basename(req.match_info["file"])
     plugin = host.plugins.get(pid)
-    folder = PLUGINS / "_shared" if pid == "_shared" else plugin.folder if plugin and host.enabled(plugin) else None
+    folder = (
+        PLUGINS / "_shared"
+        if pid == "_shared"
+        else plugin.folder
+        if plugin and host.enabled(plugin)
+        else None
+    )
     if not folder or os.path.splitext(name)[1] not in EXT_TYPES:
         raise web.HTTPNotFound()
     path = folder / name
@@ -296,7 +374,6 @@ async def extension_route(req):
             if method == req.method and name == req.match_info["name"]:
                 return await handler(req)
     raise web.HTTPNotFound()
-
 
 
 @routes.get("/app")
@@ -326,7 +403,12 @@ def _clients(value, errors):
     for client in value if isinstance(value, list) else [None]:
         ip = str(client.get("ip", "")).strip() if isinstance(client, dict) else ""
         can = client.get("can") if isinstance(client, dict) else None
-        if not _ipv4(ip) or ip.startswith("127.") or ip == "0.0.0.0" or can not in ROLES[1:]:
+        if (
+            not _ipv4(ip)
+            or ip.startswith("127.")
+            or ip == "0.0.0.0"
+            or can not in ROLES[1:]
+        ):
             errors.append(i18n.t("core.invalid_device_address_ip", ip=ip or "?"))
             continue
         out[ip] = can
@@ -346,8 +428,12 @@ def _casts(value, errors):
             errors.append(i18n.t("core.invalid_cast_device_address"))
             continue
         show = cast.get("show")
-        out[ip] = {"ip": ip, "name": str(cast.get("name") or "")[:80],
-                   "show": show if isinstance(show, str) and SHOW.fullmatch(show) else "", "patient": cast.get("patient") is True}
+        out[ip] = {
+            "ip": ip,
+            "name": str(cast.get("name") or "")[:80],
+            "show": show if isinstance(show, str) and SHOW.fullmatch(show) else "",
+            "patient": cast.get("patient") is True,
+        }
     if len(out) > 16:
         errors.append(i18n.t("core.too_many_devices"))
     return list(out.values())
@@ -355,8 +441,16 @@ def _casts(value, errors):
 
 def _keepers(app):
     settings, page = app["settings"], app["shown"].get
-    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(settings["hub_url"], cast["show"]), cast["show"], cast.get("patient", False), page)
-            for cast in settings["casts"]}
+    return {
+        cast["ip"]: CastKeeper(
+            cast["ip"],
+            cast_url(settings["hub_url"], cast["show"]),
+            cast["show"],
+            cast.get("patient", False),
+            page,
+        )
+        for cast in settings["casts"]
+    }
 
 
 def _retire(keeper):
@@ -377,28 +471,46 @@ def _sync_casts(app):
             previous.stop()
         keeper.start(force=previous is not None)
     for keeper in old.values():
-        threading.Thread(target=_retire, args=(keeper,), daemon=True, name="uncast").start()
+        threading.Thread(
+            target=_retire, args=(keeper,), daemon=True, name="uncast"
+        ).start()
 
 
 def _interfaces():
     out = []
     for name, addrs in psutil.net_if_addrs().items():
         for a in addrs:
-            if a.family.name == "AF_INET" and not a.address.startswith(("127.", "169.254.")) and not VIRTUAL.search(name):
+            if (
+                a.family.name == "AF_INET"
+                and not a.address.startswith(("127.", "169.254."))
+                and not VIRTUAL.search(name)
+            ):
                 out.append({"name": name, "ip": a.address})
     return out
 
 
 def _settings_view(app):
     running = app["settings"]
-    return {"settings": raw_settings(), "running": {"port": running["port"], "pc_ip": running["pc_ip"], "hub_ip": running["hub_ip"]},
-            "language": i18n.current(), "languages": i18n.LANGUAGES, "system_language": i18n.system_language(),
-            "managed": app["managed"], "log": str(LOG)}
+    return {
+        "settings": raw_settings(),
+        "running": {
+            "port": running["port"],
+            "pc_ip": running["pc_ip"],
+            "hub_ip": running["hub_ip"],
+        },
+        "language": i18n.current(),
+        "languages": i18n.LANGUAGES,
+        "system_language": i18n.system_language(),
+        "managed": app["managed"],
+        "log": str(LOG),
+    }
 
 
 @routes.get("/api/admin/updates")
 async def get_updates(req):
-    return web.json_response(req.app["updates"].snapshot(), headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        req.app["updates"].snapshot(), headers={"Cache-Control": "no-store"}
+    )
 
 
 @routes.post("/api/admin/updates")
@@ -413,7 +525,9 @@ async def post_updates(req):
         raise web.HTTPBadRequest()
     if not req.app["updates"].request(body["action"], body.get("value")):
         raise web.HTTPConflict()
-    return web.json_response(req.app["updates"].snapshot(), headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        req.app["updates"].snapshot(), headers={"Cache-Control": "no-store"}
+    )
 
 
 @routes.get("/api/admin/settings")
@@ -433,8 +547,13 @@ async def put_settings(req):
         ip = body["hub_ip"] or ""
         if ip and not _ipv4(ip):
             errors.append(i18n.t("core.invalid_cast_device_address"))
-        first = next((c for c in running["casts"] if c["ip"] == ip), {"ip": ip, "name": "", "show": ""})
-        patch["casts"] = [first, *(c for c in running["casts"] if c["ip"] != ip)] if ip else []
+        first = next(
+            (c for c in running["casts"] if c["ip"] == ip),
+            {"ip": ip, "name": "", "show": ""},
+        )
+        patch["casts"] = (
+            [first, *(c for c in running["casts"] if c["ip"] != ip)] if ip else []
+        )
     if "casts" in patch:
         patch["hub_ip"] = patch["casts"][0]["ip"] if patch["casts"] else ""
     if "pc_ip" in body:
@@ -478,7 +597,11 @@ async def put_settings(req):
         running["hub_ip"], running["casts"] = saved["hub_ip"], saved["casts"]
         _sync_casts(app)
     _announce(app, "settings")
-    resolved_pc = saved["pc_ip"] if saved["pc_ip"] != "auto" else local_ip(saved["hub_ip"] or "192.168.0.1")
+    resolved_pc = (
+        saved["pc_ip"]
+        if saved["pc_ip"] != "auto"
+        else local_ip(saved["hub_ip"] or "192.168.0.1")
+    )
     restart = saved["port"] != running["port"] or resolved_pc != running["pc_ip"]
     return web.json_response({**_settings_view(app), "restart": restart})
 
@@ -486,9 +609,18 @@ async def put_settings(req):
 @routes.get("/api/admin/access")
 async def access_route(req):
     settings, now = req.app["settings"], time.time()
-    refused = [ip for ip, at in reversed(req.app["refused"].items()) if now - at < 900 and access(settings, ip) == "none"]
-    return web.json_response({"refused": refused, "connected": sorted(ip for ip in req.app["viewers"] if ip not in LOCAL)},
-                             headers={"Cache-Control": "no-store"})
+    refused = [
+        ip
+        for ip, at in reversed(req.app["refused"].items())
+        if now - at < 900 and access(settings, ip) == "none"
+    ]
+    return web.json_response(
+        {
+            "refused": refused,
+            "connected": sorted(ip for ip in req.app["viewers"] if ip not in LOCAL),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @routes.post("/api/admin/restart")
@@ -501,13 +633,25 @@ async def restart_route(req):
 @routes.get("/api/admin/market")
 async def market_list(req):
     try:
-        found = await _market_get(req.app, URL(f"{market.MARKET}/api/v1/extensions"), 300)
+        found = await _market_get(
+            req.app, URL(f"{market.MARKET}/api/v1/extensions"), 300
+        )
         found = found.get("extensions")
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, AttributeError):
         raise web.HTTPBadGateway() from None
     plugins = _host(req).plugins
-    items = [{**e, "installed": e.get("slug") in plugins} for e in found if isinstance(e, dict)] if isinstance(found, list) else []
-    return web.json_response({"extensions": items}, headers={"Cache-Control": "no-store"})
+    items = (
+        [
+            {**e, "installed": e.get("slug") in plugins}
+            for e in found
+            if isinstance(e, dict)
+        ]
+        if isinstance(found, list)
+        else []
+    )
+    return web.json_response(
+        {"extensions": items}, headers={"Cache-Control": "no-store"}
+    )
 
 
 @routes.get("/api/admin/market/{slug}")
@@ -516,11 +660,15 @@ async def market_info(req):
     if not market.SLUG.match(slug):
         raise web.HTTPNotFound()
     version = market.app_version(req.app["updates"].snapshot())
-    url = URL(f"{market.MARKET}/api/v1/extensions/{slug}").with_query({"dashhub": version} if version else {})
+    url = URL(f"{market.MARKET}/api/v1/extensions/{slug}").with_query(
+        {"dashhub": version} if version else {}
+    )
     try:
         info = await _market_get(req.app, url, 60)
     except aiohttp.ClientResponseError as e:
-        raise (web.HTTPNotFound() if e.status == 404 else web.HTTPBadGateway()) from None
+        raise (
+            web.HTTPNotFound() if e.status == 404 else web.HTTPBadGateway()
+        ) from None
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         raise web.HTTPBadGateway() from None
     if not isinstance(info, dict):
@@ -530,10 +678,20 @@ async def market_info(req):
     plugins = _host(req).plugins
     for dep in info.get("dependencies") or []:
         if dep.get("kind") == "extension":
-            dep["installed"] = isinstance(dep.get("slug"), str) and dep["slug"] in plugins
+            dep["installed"] = (
+                isinstance(dep.get("slug"), str) and dep["slug"] in plugins
+            )
     installed_tag = (await asyncio.to_thread(market.installed_tags)).get(slug)
-    return web.json_response({**info, "app_version": version, "builtin": builtin, "installed": slug in plugins,
-                              "installed_tag": installed_tag}, headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        {
+            **info,
+            "app_version": version,
+            "builtin": builtin,
+            "installed": slug in plugins,
+            "installed_tag": installed_tag,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _market_get(app, url, ttl):
@@ -556,17 +714,36 @@ async def _check_extension_updates(app, only=None):
     asked = {only: have[only]} if only in have else {} if only else have
     if asked:
         version = market.app_version(app["updates"].snapshot())
-        query = {"have": ",".join(f"{slug}@{tag}" for slug, tag in asked.items()), **({"dashhub": version} if version else {})}
-        async with host.http.get(URL(f"{market.MARKET}/api/v1/updates").with_query(query)) as res:
+        query = {
+            "have": ",".join(f"{slug}@{tag}" for slug, tag in asked.items()),
+            **({"dashhub": version} if version else {}),
+        }
+        async with host.http.get(
+            URL(f"{market.MARKET}/api/v1/updates").with_query(query)
+        ) as res:
             res.raise_for_status()
             found = (await res.json()).get("updates")
         if not isinstance(found, list):
             raise ValueError("updates")
-        fresh = [u for u in found if isinstance(u, dict) and u.get("slug") in asked
-                 and isinstance(u.get("to"), dict) and isinstance(u["to"].get("tag"), str)]
-        kept = [u for u in host.state.get("extension_updates") or [] if u["slug"] in have and u["slug"] not in asked]
+        fresh = [
+            u
+            for u in found
+            if isinstance(u, dict)
+            and u.get("slug") in asked
+            and isinstance(u.get("to"), dict)
+            and isinstance(u["to"].get("tag"), str)
+        ]
+        kept = [
+            u
+            for u in host.state.get("extension_updates") or []
+            if u["slug"] in have and u["slug"] not in asked
+        ]
         host.set_state("extension_updates", kept + fresh)
-    return [u for u in host.state.get("extension_updates") or [] if not only or u["slug"] == only]
+    return [
+        u
+        for u in host.state.get("extension_updates") or []
+        if not only or u["slug"] == only
+    ]
 
 
 async def _extension_updates(app):
@@ -590,7 +767,15 @@ async def market_updates(req):
         raise web.HTTPBadRequest()
     checked, now = req.app.setdefault("updates_checked", {}), time.monotonic()
     if now - checked.get(only, 0) < 30 or now - checked.get(None, 0) < 30:
-        return web.json_response({"updates": [u for u in _host(req).state.get("extension_updates") or [] if not only or u["slug"] == only]})
+        return web.json_response(
+            {
+                "updates": [
+                    u
+                    for u in _host(req).state.get("extension_updates") or []
+                    if not only or u["slug"] == only
+                ]
+            }
+        )
     checked[only] = now
     try:
         found = await _check_extension_updates(req.app, only)
@@ -627,20 +812,31 @@ async def _download(url, anywhere=False):
 @routes.post("/api/admin/market/install")
 async def market_install(req):
     if os.environ.get("VITRUVIAN_HUB_MARKETPLACE") != "1":
-        return web.json_response({"error": "Marketplace plugin installation is disabled in Vitruvian Hub settings."}, status=403)
+        return web.json_response(
+            {
+                "error": "Marketplace plugin installation is disabled in Vitruvian Hub settings."
+            },
+            status=403,
+        )
     try:
         body = await req.json()
         slug, tag = market.check_slug(body.get("slug")), body.get("tag")
         if not isinstance(tag, str) or not market.TAG.match(tag):
             raise market.Refused("bad_release")
-        url = URL(f"{market.MARKET}/api/v1/extensions/{slug}/download/{quote(tag, safe='')}", encoded=True)
+        url = URL(
+            f"{market.MARKET}/api/v1/extensions/{slug}/download/{quote(tag, safe='')}",
+            encoded=True,
+        )
         files = market.unpack(await _download(url), slug)
         fresh = not (USER_PLUGINS / slug).exists()
         await asyncio.to_thread(market.install, files, slug, tag=tag)
         host = _host(req)
         if fresh:
             host.enable_on_start(slug)
-        host.set_state("extension_updates", [u for u in host.state.get("extension_updates") or [] if u["slug"] != slug])
+        host.set_state(
+            "extension_updates",
+            [u for u in host.state.get("extension_updates") or [] if u["slug"] != slug],
+        )
     except market.Refused as e:
         return web.json_response({"error": str(e)}, status=400)
     except (ValueError, AttributeError):
@@ -653,7 +849,12 @@ async def market_install(req):
 @routes.post("/api/admin/market/manual")
 async def market_manual(req):
     if os.environ.get("VITRUVIAN_HUB_MARKETPLACE") != "1":
-        return web.json_response({"error": "Marketplace plugin installation is disabled in Vitruvian Hub settings."}, status=403)
+        return web.json_response(
+            {
+                "error": "Marketplace plugin installation is disabled in Vitruvian Hub settings."
+            },
+            status=403,
+        )
     try:
         if req.content_type == "application/json":
             url = URL((await req.json()).get("url", "").strip())
@@ -683,7 +884,9 @@ async def market_manual(req):
 @routes.get("/api/admin/network")
 async def network(req):
     hub = req.app["settings"]["hub_ip"]
-    return web.json_response({"detected": local_ip(hub or "192.168.0.1"), "interfaces": _interfaces()})
+    return web.json_response(
+        {"detected": local_ip(hub or "192.168.0.1"), "interfaces": _interfaces()}
+    )
 
 
 @routes.get("/api/admin/port")
@@ -693,7 +896,13 @@ async def port_check(req):
         return web.json_response({"port": free_port(), "free": True})
     port = int(value) if value.isdigit() else 0
     current = port == req.app["settings"]["port"]
-    return web.json_response({"port": port, "free": 1024 <= port <= 65535 and (current or port_free(port)), "current": current})
+    return web.json_response(
+        {
+            "port": port,
+            "free": 1024 <= port <= 65535 and (current or port_free(port)),
+            "current": current,
+        }
+    )
 
 
 @routes.get("/api/admin/discover")
@@ -718,8 +927,15 @@ async def cast_route(req):
         return web.json_response({"ok": ok, "error": trial.last_error})
     keepers = [app["casts"][ip]] if ip else list(app["casts"].values())
     action = "uncast" if body.get("action") == "uncast" else "recast"
-    done = await asyncio.gather(*(asyncio.to_thread(getattr(k, action)) for k in keepers))
-    return web.json_response({"ok": bool(done) and all(done), "error": next((k.last_error for k in keepers if k.last_error), None)})
+    done = await asyncio.gather(
+        *(asyncio.to_thread(getattr(k, action)) for k in keepers)
+    )
+    return web.json_response(
+        {
+            "ok": bool(done) and all(done),
+            "error": next((k.last_error for k in keepers if k.last_error), None),
+        }
+    )
 
 
 @routes.get("/api/admin/cast")
@@ -729,14 +945,25 @@ async def cast_status(req):
 
     async def screen(cast):
         keeper = app["casts"][cast["ip"]]
-        out = {**keeper.snapshot(), **cast, "url": keeper.hub_url, "page": cast["ip"] in app["viewers"],
-               "confirmed": app["shown"].get(cast["ip"]) == cast["show"], "can": access(app["settings"], cast["ip"])}
+        out = {
+            **keeper.snapshot(),
+            **cast,
+            "url": keeper.hub_url,
+            "page": cast["ip"] in app["viewers"],
+            "confirmed": app["shown"].get(cast["ip"]) == cast["show"],
+            "can": access(app["settings"], cast["ip"]),
+        }
         if check:
             out["reachable"] = await asyncio.to_thread(reachable, cast["ip"])
         return out
 
-    casts = await asyncio.gather(*(screen(c) for c in app["settings"]["casts"] if c["ip"] in app["casts"]))
-    return web.json_response({"url": app["settings"]["hub_url"], "casts": casts}, headers={"Cache-Control": "no-store"})
+    casts = await asyncio.gather(
+        *(screen(c) for c in app["settings"]["casts"] if c["ip"] in app["casts"])
+    )
+    return web.json_response(
+        {"url": app["settings"]["hub_url"], "casts": casts},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @routes.get("/api/admin/qr")
@@ -748,8 +975,20 @@ async def qr_code(req):
 
     # A standalone SVG file (with its namespace): the editor shows it in an <img>, where inline SVG doesn't render.
     out = io.BytesIO()
-    segno.make(req.app["settings"]["hub_url"], error="m").save(out, kind="svg", scale=4, border=2, dark="#141012", light="#d8d0cd", xmldecl=False)
-    return web.Response(body=out.getvalue(), content_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+    segno.make(req.app["settings"]["hub_url"], error="m").save(
+        out,
+        kind="svg",
+        scale=4,
+        border=2,
+        dark="#141012",
+        light="#d8d0cd",
+        xmldecl=False,
+    )
+    return web.Response(
+        body=out.getvalue(),
+        content_type="image/svg+xml",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _installed(app):
@@ -766,7 +1005,10 @@ async def _network_apps():
     from zeroconf import IPVersion, ServiceStateChange
     from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 
-    services = {"_home-assistant._tcp.local.": "homeassistant", "_elg._tcp.local.": "elgato"}
+    services = {
+        "_home-assistant._tcp.local.": "homeassistant",
+        "_elg._tcp.local.": "elgato",
+    }
     found = set()
 
     def seen(zeroconf, service_type, name, state_change):
@@ -798,7 +1040,11 @@ def _steelseries_audio():
     try:
         for device in AudioUtilities.GetAllDevices():
             name = (device.FriendlyName or "").lower()
-            if device.state == DEVICE_STATE.ACTIVE and "sonar" not in name and ("steelseries" in name or "arctis" in name):
+            if (
+                device.state == DEVICE_STATE.ACTIVE
+                and "sonar" not in name
+                and ("steelseries" in name or "arctis" in name)
+            ):
                 return True
         return False
     except (COMError, OSError, RuntimeError):
@@ -810,10 +1056,14 @@ def _steelseries_audio():
 def _sonar_detected(host, physical):
     audio = host.state.get("sonar") or {}
     batteries = (host.state.get("battery") or {}).get("devices") or {}
-    return physical or bool(audio.get("via") in ("asm", "direct") or any(
-        "steelseries" in item.get("source", "").lower() or "arctis" in item.get("name", "").lower()
-        for item in batteries.values()
-    ))
+    return physical or bool(
+        audio.get("via") in ("asm", "direct")
+        or any(
+            "steelseries" in item.get("source", "").lower()
+            or "arctis" in item.get("name", "").lower()
+            for item in batteries.values()
+        )
+    )
 
 
 def _linux_status():
@@ -826,7 +1076,9 @@ def _linux_status():
 
 @routes.get("/api/admin/linux")
 async def linux_status(_):
-    return web.json_response(await asyncio.to_thread(_linux_status), headers={"Cache-Control": "no-store"})
+    return web.json_response(
+        await asyncio.to_thread(_linux_status), headers={"Cache-Control": "no-store"}
+    )
 
 
 @routes.post("/api/admin/linux/install")
@@ -839,7 +1091,9 @@ async def linux_install(_):
 async def setup_apps(req):
     host = _host(req)
     installed, network_apps, physical = await asyncio.gather(
-        _installed(req.app), _network_apps(), asyncio.to_thread(_steelseries_audio),
+        _installed(req.app),
+        _network_apps(),
+        asyncio.to_thread(_steelseries_audio),
     )
     running = await asyncio.to_thread(focus.running_names)
     detected = network_apps | ({"sonar"} if _sonar_detected(host, physical) else set())
@@ -850,17 +1104,37 @@ async def setup_apps(req):
         plugin = host.plugins.get(pid)
         if not plugin:
             continue
-        match = next((a for a in installed if patterns and
-                      (focus.app_name(a.get("process")) in patterns or focus.app_name(a.get("name")) in patterns)), None)
-        usable = pid in available and (bool(starters.NEEDS_CONFIG.get(pid)) or plugin.opt_in)
-        out[pid] = {"detected": bool(match or running.intersection(patterns) or pid in detected),
-                    "configured": usable, "app": match and {"path": match["path"], "process": match.get("process", "")}}
+        match = next(
+            (
+                a
+                for a in installed
+                if patterns
+                and (
+                    focus.app_name(a.get("process")) in patterns
+                    or focus.app_name(a.get("name")) in patterns
+                )
+            ),
+            None,
+        )
+        usable = pid in available and (
+            bool(starters.NEEDS_CONFIG.get(pid)) or plugin.opt_in
+        )
+        out[pid] = {
+            "detected": bool(
+                match or running.intersection(patterns) or pid in detected
+            ),
+            "configured": usable,
+            "app": match
+            and {"path": match["path"], "process": match.get("process", "")},
+        }
     return web.json_response(out, headers={"Cache-Control": "no-store"})
 
 
 async def _starter(req, landing="general", *, save_icons=False):
     host = _host(req)
-    installed, physical = await asyncio.gather(_installed(req.app), asyncio.to_thread(_steelseries_audio))
+    installed, physical = await asyncio.gather(
+        _installed(req.app), asyncio.to_thread(_steelseries_audio)
+    )
     available = starters.available(host)
     if not _sonar_detected(host, physical):
         available.discard("sonar")
@@ -869,14 +1143,23 @@ async def _starter(req, landing="general", *, save_icons=False):
         programs = {app["path"]: app for app in installed}
         for page in cfg["pages"]:
             for widget in page["widgets"]:
-                action = next((a for a in widget.get("actions", []) if a["do"] == "windows.app"), None)
+                action = next(
+                    (a for a in widget.get("actions", []) if a["do"] == "windows.app"),
+                    None,
+                )
                 program = programs.get(action["path"]) if action else None
                 if not program:
                     continue
                 try:
-                    data = await asyncio.to_thread(app_icon, program.get("exe") or program["path"], program["process"])
+                    data = await asyncio.to_thread(
+                        app_icon,
+                        program.get("exe") or program["path"],
+                        program["process"],
+                    )
                     if data:
-                        widget["icon"] = f"img:{_save_program_icon(data, program['name'])}"
+                        widget["icon"] = (
+                            f"img:{_save_program_icon(data, program['name'])}"
+                        )
                 except (OSError, web.HTTPException):
                     pass
     return cfg
@@ -895,9 +1178,17 @@ async def use_starter(req):
         raise web.HTTPBadRequest() from None
     kind = body.get("kind") if isinstance(body, dict) else None
     landing = body.get("landing", "general") if isinstance(body, dict) else None
-    if kind not in ("blank", "default") or not isinstance(landing, str) or landing not in starters.PROFILES:
+    if (
+        kind not in ("blank", "default")
+        or not isinstance(landing, str)
+        or landing not in starters.PROFILES
+    ):
         raise web.HTTPBadRequest()
-    cfg = deck.empty() if kind == "blank" else await _starter(req, landing, save_icons=True)
+    cfg = (
+        deck.empty()
+        if kind == "blank"
+        else await _starter(req, landing, save_icons=True)
+    )
     host = _host(req)
     deck.backup(host.deck)
     host.set_deck(starters.restore(host.deck, cfg))
@@ -923,7 +1214,9 @@ def _agents_plugin(req):
 @routes.get("/api/admin/agents/hooks")
 async def agents_hooks(req):
     plugin = _agents_plugin(req)
-    return web.json_response(await asyncio.to_thread(plugin.hook_status, raw_settings()["port"]))
+    return web.json_response(
+        await asyncio.to_thread(plugin.hook_status, raw_settings()["port"])
+    )
 
 
 @routes.post("/api/admin/agents/install")
@@ -937,12 +1230,23 @@ async def agents_install(req):
         raise web.HTTPBadRequest()
     agents = body.get("agents", list(plugin.hook_agents))
     remove, statusline = body.get("remove", False), body.get("statusline")
-    if (not isinstance(agents, list) or not agents or len(agents) > len(plugin.hook_agents)
-            or any(agent not in plugin.hook_agents for agent in agents)
-            or not isinstance(remove, bool) or (statusline is not None and not isinstance(statusline, bool))):
+    if (
+        not isinstance(agents, list)
+        or not agents
+        or len(agents) > len(plugin.hook_agents)
+        or any(agent not in plugin.hook_agents for agent in agents)
+        or not isinstance(remove, bool)
+        or (statusline is not None and not isinstance(statusline, bool))
+    ):
         raise web.HTTPBadRequest()
     port = raw_settings()["port"]
-    errors = await asyncio.to_thread(plugin.change_hooks, dict.fromkeys(agents), port, remove=remove, statusline=statusline)
+    errors = await asyncio.to_thread(
+        plugin.change_hooks,
+        dict.fromkeys(agents),
+        port,
+        remove=remove,
+        statusline=statusline,
+    )
     hooks = await asyncio.to_thread(plugin.hook_status, port)
     return web.json_response({"ok": not errors, "hooks": hooks, "errors": errors})
 
@@ -958,21 +1262,48 @@ async def put_deck(req):
 
 @routes.get("/api/admin/sequences")
 async def sequences(req):
-    return web.json_response([{"value": s["id"], "label": s["name"], "icon": "play"} for s in _host(req).deck.get("sequences", [])])
+    return web.json_response(
+        [
+            {"value": s["id"], "label": s["name"], "icon": "play"}
+            for s in _host(req).deck.get("sequences", [])
+        ]
+    )
 
 
 @routes.get("/api/admin/speakers")
 async def speakers(req):
-    host, names = _host(req), {cast["ip"]: cast["name"] for cast in req.app["settings"]["casts"]}
-    out = [{"value": "screens", "label": i18n.t("core.every_screen"), "icon": "monitor"}]
-    out += [{"value": f"screen:{ip}", "label": names.get(ip) or ip, "group": i18n.t("core.one_screen"), "icon": "tv"}
-            for ip in sorted((set(names) | set(req.app["viewers"])) - LOCAL)]
+    host, names = (
+        _host(req),
+        {cast["ip"]: cast["name"] for cast in req.app["settings"]["casts"]},
+    )
+    out = [
+        {"value": "screens", "label": i18n.t("core.every_screen"), "icon": "monitor"}
+    ]
+    out += [
+        {
+            "value": f"screen:{ip}",
+            "label": names.get(ip) or ip,
+            "group": i18n.t("core.one_screen"),
+            "icon": "tv",
+        }
+        for ip in sorted((set(names) | set(req.app["viewers"])) - LOCAL)
+    ]
     for plugin in host.plugins.values():
         if not host.enabled(plugin) or type(plugin).speakers is Plugin.speakers:
             continue
-        group = i18n.t(plugin.name, plugin.folder / "locales" if plugin.folder else None)
+        group = i18n.t(
+            plugin.name, plugin.folder / "locales" if plugin.folder else None
+        )
         try:
-            out += [{"icon": "speaker", **s, "value": f"{plugin.id}:{s['value']}", "group": group} for s in plugin.speakers()]
+            out += [
+                {
+                    "icon": "speaker",
+                    **s,
+                    "value": f"{plugin.id}:{s['value']}",
+                    "group": group,
+                }
+                for s in plugin.speakers()
+            ]
         except Exception as e:
             print(f"{plugin.id}.speakers() failed: {e!r}", flush=True)
     return web.json_response(out)
@@ -983,8 +1314,11 @@ async def builtin_sound(req):
     name = req.match_info["name"]
     if name not in SOUNDS:
         raise web.HTTPNotFound()
-    return web.Response(body=await asyncio.to_thread(wav, name), content_type="audio/wav",
-                        headers={"Cache-Control": "max-age=86400"})
+    return web.Response(
+        body=await asyncio.to_thread(wav, name),
+        content_type="audio/wav",
+        headers={"Cache-Control": "max-age=86400"},
+    )
 
 
 @routes.get("/api/admin/export")
@@ -994,15 +1328,25 @@ async def export_profile(req):
         data = profiles.export(host.deck, host, req.query.get("profile") or None)
     except KeyError:
         raise web.HTTPNotFound()
-    name = re.sub(r"[^\w-]+", "-", data["profile"]["name"]).strip("-").lower() or "profile"
-    return web.json_response(data, headers={"Content-Disposition": f'attachment; filename="dashhub-{name}.json"', "Cache-Control": "no-store"})
+    name = (
+        re.sub(r"[^\w-]+", "-", data["profile"]["name"]).strip("-").lower() or "profile"
+    )
+    return web.json_response(
+        data,
+        headers={
+            "Content-Disposition": f'attachment; filename="dashhub-{name}.json"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 async def _import_body(req):
     try:
         return await req.json()
     except ValueError:
-        raise web.HTTPBadRequest(text=i18n.t("core.this_file_isnt_a_dashhub_profile")) from None
+        raise web.HTTPBadRequest(
+            text=i18n.t("core.this_file_isnt_a_dashhub_profile")
+        ) from None
 
 
 @routes.post("/api/admin/import/preview")
@@ -1027,12 +1371,19 @@ async def import_profile(req):
 
 @routes.post("/api/admin/run")
 async def admin_run(req):
-    return web.json_response(await _host(req).run((await req.json()).get("actions", [])))
+    return web.json_response(
+        await _host(req).run((await req.json()).get("actions", []))
+    )
 
 
 @routes.get("/api/admin/automation-choices")
 async def automation_choices(req):
-    return web.json_response([{"value": a["id"], "label": a.get("name") or a["id"], "icon": "bolt"} for a in _host(req).deck.get("automations", [])])
+    return web.json_response(
+        [
+            {"value": a["id"], "label": a.get("name") or a["id"], "icon": "bolt"}
+            for a in _host(req).deck.get("automations", [])
+        ]
+    )
 
 
 @routes.post("/api/admin/automation/{aid}/run")
@@ -1063,12 +1414,20 @@ async def put_plugin(req):
 
 @routes.get("/api/admin/apps")
 async def apps(req):
-    installed, running = await asyncio.gather(_installed(req.app), asyncio.to_thread(running_apps))
+    installed, running = await asyncio.gather(
+        _installed(req.app), asyncio.to_thread(running_apps)
+    )
     return web.json_response({"running": running, "installed": installed})
 
 
 def _app_icon_kind(data):
-    return "image/svg+xml" if b"<svg" in data[:2048] else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
+    return (
+        "image/svg+xml"
+        if b"<svg" in data[:2048]
+        else "image/jpeg"
+        if data[:3] == b"\xff\xd8\xff"
+        else "image/png"
+    )
 
 
 def _save_program_icon(data, label):
@@ -1089,12 +1448,20 @@ def _save_program_icon(data, label):
 @routes.get("/api/admin/app-icon")
 @routes.post("/api/admin/app-icon")
 async def app_icon_route(req):
-    data = await asyncio.to_thread(app_icon, req.query.get("path", ""), req.query.get("process", ""))
+    data = await asyncio.to_thread(
+        app_icon, req.query.get("path", ""), req.query.get("process", "")
+    )
     if not data:
         raise web.HTTPNotFound()
     if req.method == "POST":
-        return web.json_response({"name": _save_program_icon(data, req.query.get("name", ""))})
-    return web.Response(body=data, content_type=_app_icon_kind(data), headers={"Cache-Control": "max-age=86400"})
+        return web.json_response(
+            {"name": _save_program_icon(data, req.query.get("name", ""))}
+        )
+    return web.Response(
+        body=data,
+        content_type=_app_icon_kind(data),
+        headers={"Cache-Control": "max-age=86400"},
+    )
 
 
 @routes.get("/api/admin/processes")
@@ -1105,12 +1472,16 @@ async def processes(_):
 @routes.post("/api/admin/browse")
 async def browse(_):
     path = await asyncio.to_thread(browse_program)
-    return web.json_response({"path": path, "process": await asyncio.to_thread(process_for, path)})
+    return web.json_response(
+        {"path": path, "process": await asyncio.to_thread(process_for, path)}
+    )
 
 
 @routes.get("/api/admin/icons")
 async def icons(_):
-    return web.json_response(sorted(p.name for p in ICONS.glob("*") if p.suffix.lower() in ICON_TYPES))
+    return web.json_response(
+        sorted(p.name for p in ICONS.glob("*") if p.suffix.lower() in ICON_TYPES)
+    )
 
 
 @routes.post("/api/admin/icon")
@@ -1125,17 +1496,26 @@ async def upload_icon(req):
     return web.json_response({"name": name})
 
 
-
 def _managed_event(event, **details):
-    print("DASHHUB " + json.dumps({"event": event, **details}), file=sys.__stdout__, flush=True)
+    print(
+        "DASHHUB " + json.dumps({"event": event, **details}),
+        file=sys.__stdout__,
+        flush=True,
+    )
 
 
 def _announce(app, event):
     if not app["managed"]:
         return
     running = app["settings"]
-    line = {"event": event, "port": running["port"], "url": f"http://127.0.0.1:{running['port']}/app",
-            "hub_url": running["hub_url"], "lang": i18n.current(), "autostart": raw_settings()["autostart"]}
+    line = {
+        "event": event,
+        "port": running["port"],
+        "url": f"http://127.0.0.1:{running['port']}/app",
+        "hub_url": running["hub_url"],
+        "lang": i18n.current(),
+        "autostart": raw_settings()["autostart"],
+    }
     _managed_event(**line)
 
 
@@ -1144,7 +1524,9 @@ def _listen_stdin(state):
         app = state["app"]
         if command in ("recast", "uncast"):
             for keeper in app["casts"].values():
-                asyncio.get_running_loop().run_in_executor(None, getattr(keeper, command))
+                asyncio.get_running_loop().run_in_executor(
+                    None, getattr(keeper, command)
+                )
         elif command.startswith("update "):
             app["updates"].receive(command[7:])
         elif command == "quit":
@@ -1183,9 +1565,14 @@ async def _watch_address(app):
         await asyncio.sleep(10)
         if raw_settings()["pc_ip"] not in ("", "auto"):
             continue
-        current = await asyncio.to_thread(local_ip, app["settings"]["hub_ip"] or "192.168.0.1")
+        current = await asyncio.to_thread(
+            local_ip, app["settings"]["hub_ip"] or "192.168.0.1"
+        )
         if current != app["settings"]["pc_ip"] and current != "127.0.0.1":
-            print(f"PC address changed: {app['settings']['pc_ip']} -> {current}, restarting.", flush=True)
+            print(
+                f"PC address changed: {app['settings']['pc_ip']} -> {current}, restarting.",
+                flush=True,
+            )
             app["exit"] = RESTART
             app["stop"].set()
             return
@@ -1219,8 +1606,14 @@ def make_app(settings, managed=False):
     app["managed"] = managed
     app["host"] = Host(settings)
 
-    app["updates"] = Updates(managed, lambda version: app["host"].notify(
-        "DashHub", i18n.t("core.dashhub_version_is_ready", version=version), i18n.t("core.restart_dashhub_to_install_it")))
+    app["updates"] = Updates(
+        managed,
+        lambda version: app["host"].notify(
+            "DashHub",
+            i18n.t("core.dashhub_version_is_ready", version=version),
+            i18n.t("core.restart_dashhub_to_install_it"),
+        ),
+    )
     app["automations"] = app["host"].automations = Automations(app["host"])
     app["casts"] = _keepers(app)
     app["stop"] = asyncio.Event()

@@ -24,13 +24,28 @@ class Keyboard(Plugin):
         button("core.paste", "layers", "keyboard.hotkey", keys="ctrl+v"),
     ]
 
-    @action("hotkey", "core.send_a_shortcut", icon="keyboard", fields=[
-        field("keys", "core.shortcut", kind="keys", help="core.examples_ctrl_shift_m_alt_f4"),
-    ])
+    @action(
+        "hotkey",
+        "core.send_a_shortcut",
+        icon="keyboard",
+        fields=[
+            field(
+                "keys",
+                "core.shortcut",
+                kind="keys",
+                help="core.examples_ctrl_shift_m_alt_f4",
+            ),
+        ],
+    )
     async def hotkey(self, keys=""):
         await asyncio.to_thread(winput.hotkey, keys)
 
-    @action("text", "core.type_text", icon="type", fields=[field("text", "core.text", kind="textarea")])
+    @action(
+        "text",
+        "core.type_text",
+        icon="type",
+        fields=[field("text", "core.text", kind="textarea")],
+    )
     async def text(self, text=""):
         await asyncio.to_thread(winput.type_text, text)
 
@@ -45,23 +60,58 @@ class Mouse(Plugin):
         button("core.scroll", "chevron-down", "mouse.scroll", notches=-3),
     ]
 
-    @action("click", "core.click_2", icon="mouse", fields=[
-        field("button", "core.button", kind="select", choices=[["left", "core.left"], ["right", "core.right"], ["middle", "core.middle"]], default="left"),
-        field("double", "core.double_click", kind="bool", default=False),
-    ])
+    @action(
+        "click",
+        "core.click_2",
+        icon="mouse",
+        fields=[
+            field(
+                "button",
+                "core.button",
+                kind="select",
+                choices=[
+                    ["left", "core.left"],
+                    ["right", "core.right"],
+                    ["middle", "core.middle"],
+                ],
+                default="left",
+            ),
+            field("double", "core.double_click", kind="bool", default=False),
+        ],
+    )
     async def click(self, button="left", double=False):
         await asyncio.to_thread(winput.click, button, double)
 
-    @action("scroll", "core.scroll_2", icon="mouse", fields=[
-        field("notches", "core.notches_negative_to_scroll_down", kind="number", default=-3),
-    ])
+    @action(
+        "scroll",
+        "core.scroll_2",
+        icon="mouse",
+        fields=[
+            field(
+                "notches",
+                "core.notches_negative_to_scroll_down",
+                kind="number",
+                default=-3,
+            ),
+        ],
+    )
     async def scroll(self, notches=-3):
         await asyncio.to_thread(winput.scroll, notches)
 
-    @action("move", "core.move_the_pointer", icon="mouse", fields=[
-        field("x", "core.x", kind="number", default=0),
-        field("y", "core.y", kind="number", default=0),
-        field("relative", "core.relative_to_the_current_position", kind="bool", default=False),
-    ])
+    @action(
+        "move",
+        "core.move_the_pointer",
+        icon="mouse",
+        fields=[
+            field("x", "core.x", kind="number", default=0),
+            field("y", "core.y", kind="number", default=0),
+            field(
+                "relative",
+                "core.relative_to_the_current_position",
+                kind="bool",
+                default=False,
+            ),
+        ],
+    )
     async def move(self, x=0, y=0, relative=False):
         await asyncio.to_thread(winput.move, x, y, relative)

@@ -9,7 +9,10 @@ LOCALES = Path(__file__).parent / "locales"
 def choices(agent, event):
     results = {
         "allow": {"behavior": "allow"},
-        "deny": {"behavior": "deny", "message": i18n.t("agents.permission_denied_from_dashhub", LOCALES)},
+        "deny": {
+            "behavior": "deny",
+            "message": i18n.t("agents.permission_denied_from_dashhub", LOCALES),
+        },
         "defer": None,
     }
     options = [
@@ -25,24 +28,43 @@ def choices(agent, event):
     suggestions = event.get("permission_suggestions")
     if agent == "claude" and isinstance(suggestions, list):
         for update in suggestions[:10]:
-            if not isinstance(update, dict) or update.get("type") != "addRules" or update.get("behavior") != "allow":
+            if (
+                not isinstance(update, dict)
+                or update.get("type") != "addRules"
+                or update.get("behavior") != "allow"
+            ):
                 continue
             destination, rules = update.get("destination"), update.get("rules")
-            if not isinstance(destination, str) or destination not in destinations or not isinstance(rules, list) or not rules:
+            if (
+                not isinstance(destination, str)
+                or destination not in destinations
+                or not isinstance(rules, list)
+                or not rules
+            ):
                 continue
-            if not all(isinstance(rule, dict) and isinstance(rule.get("toolName"), str) and
-                       isinstance(rule.get("ruleContent", ""), str) for rule in rules):
+            if not all(
+                isinstance(rule, dict)
+                and isinstance(rule.get("toolName"), str)
+                and isinstance(rule.get("ruleContent", ""), str)
+                for rule in rules
+            ):
                 continue
             scope = ", ".join(
-                f"{r['toolName']}({r['ruleContent']})" if r.get("ruleContent") else f"{r['toolName']} " + i18n.t("agents.whole_tool", LOCALES)
+                f"{r['toolName']}({r['ruleContent']})"
+                if r.get("ruleContent")
+                else f"{r['toolName']} " + i18n.t("agents.whole_tool", LOCALES)
                 for r in rules
             )
             if len(scope) > 4000:
                 continue
             key = f"remember-{len(options)}"
-            options.append({"id": key, "label": destinations[destination], "scope": scope})
+            options.append(
+                {"id": key, "label": destinations[destination], "scope": scope}
+            )
             results[key] = {"behavior": "allow", "updatedPermissions": [update]}
-    options.append({"id": "defer", "label": i18n.t("agents.answer_in_the_agent", LOCALES)})
+    options.append(
+        {"id": "defer", "label": i18n.t("agents.answer_in_the_agent", LOCALES)}
+    )
     return options, results
 
 
@@ -64,11 +86,13 @@ def end_of_turn(args):
     if not isinstance(ask, str) or not ask.strip():
         return None
     choices = []
-    for item in (args.get("actions") if isinstance(args.get("actions"), list) else [])[:4]:
+    for item in (args.get("actions") if isinstance(args.get("actions"), list) else [])[
+        :4
+    ]:
         if not isinstance(item, dict):
             continue
         if item.get("action") in APP_ACTIONS:
-            choices.append(i18n.t(APP_ACTIONS[item['action']], LOCALES))
+            choices.append(i18n.t(APP_ACTIONS[item["action"]], LOCALES))
         elif isinstance(item.get("label"), str) and item["label"].strip():
             choices.append(item["label"].strip()[:60])
     return {"text": ask.strip()[:200], "choices": choices}
@@ -78,9 +102,17 @@ def kind_of(agent, event):
     tool, args = event.get("tool_name"), event.get("tool_input")
     if not isinstance(args, dict):
         return None
-    if tool == "AskUserQuestion" and agent in ("claude", "opencode") and questions(event):
+    if (
+        tool == "AskUserQuestion"
+        and agent in ("claude", "opencode")
+        and questions(event)
+    ):
         return "question"
-    if tool == "ExitPlanMode" and agent == "claude" and isinstance(args.get("plan"), str):
+    if (
+        tool == "ExitPlanMode"
+        and agent == "claude"
+        and isinstance(args.get("plan"), str)
+    ):
         return "plan"
     return None
 
@@ -89,23 +121,45 @@ def questions(event):
     found = []
     raw = (event.get("tool_input") or {}).get("questions")
     for q in raw[:4] if isinstance(raw, list) else ():
-        if not isinstance(q, dict) or not isinstance(q.get("question"), str) or not q["question"].strip():
+        if (
+            not isinstance(q, dict)
+            or not isinstance(q.get("question"), str)
+            or not q["question"].strip()
+        ):
             continue
-        options = [{"label": o["label"][:200], "description": str(o.get("description") or "")[:500]}
-                   for o in q.get("options") or [] if isinstance(o, dict) and isinstance(o.get("label"), str)][:8]
-        found.append({"question": q["question"][:1000], "header": str(q.get("header") or "")[:40], "options": options,
-                      "multiSelect": bool(q.get("multiSelect"))})
+        options = [
+            {
+                "label": o["label"][:200],
+                "description": str(o.get("description") or "")[:500],
+            }
+            for o in q.get("options") or []
+            if isinstance(o, dict) and isinstance(o.get("label"), str)
+        ][:8]
+        found.append(
+            {
+                "question": q["question"][:1000],
+                "header": str(q.get("header") or "")[:40],
+                "options": options,
+                "multiSelect": bool(q.get("multiSelect")),
+            }
+        )
     return found
 
 
 def question_choices():
-    options = [{"id": "dismiss", "label": i18n.t("agents.dont_answer", LOCALES)},
-               {"id": "defer", "label": i18n.t("agents.answer_in_the_agent", LOCALES)}]
+    options = [
+        {"id": "dismiss", "label": i18n.t("agents.dont_answer", LOCALES)},
+        {"id": "defer", "label": i18n.t("agents.answer_in_the_agent", LOCALES)},
+    ]
     return options, {"dismiss": {"behavior": "deny"}, "defer": None}
 
 
 def _quoted(label):
-    return json.dumps(label, ensure_ascii=False) if ", " in label or '"' in label else label
+    return (
+        json.dumps(label, ensure_ascii=False)
+        if ", " in label or '"' in label
+        else label
+    )
 
 
 def answer(agent, event, asked, answers):
@@ -119,16 +173,25 @@ def answer(agent, event, asked, answers):
             raise ValueError()
         labels, other = given.get("labels") or [], given.get("other") or ""
         valid = {o["label"] for o in q["options"]}
-        if not isinstance(labels, list) or not isinstance(other, str) or not all(isinstance(x, str) and x in valid for x in labels):
+        if (
+            not isinstance(labels, list)
+            or not isinstance(other, str)
+            or not all(isinstance(x, str) and x in valid for x in labels)
+        ):
             raise ValueError()
         other = other.strip()[:2000]
         labels = list(dict.fromkeys(labels))
         picked = labels + ([other] if other else [])
         if not picked or (not q["multiSelect"] and len(picked) > 1):
             raise ValueError()
-        joined[q["question"]] = ", ".join([_quoted(x) for x in labels] + ([other] if other else []))
+        joined[q["question"]] = ", ".join(
+            [_quoted(x) for x in labels] + ([other] if other else [])
+        )
         lists.append(picked)
-    decision = {"behavior": "allow", "updatedInput": {**event["tool_input"], "answers": joined}}
+    decision = {
+        "behavior": "allow",
+        "updatedInput": {**event["tool_input"], "answers": joined},
+    }
     return {**decision, "lists": lists} if agent == "opencode" else decision
 
 
@@ -137,12 +200,24 @@ def plan_choices(event):
     suggestions = suggestions if isinstance(suggestions, list) else []
 
     def mode(name):
-        offered = next((s for s in suggestions if isinstance(s, dict) and s.get("type") == "setMode" and s.get("mode") == name), None)
+        offered = next(
+            (
+                s
+                for s in suggestions
+                if isinstance(s, dict)
+                and s.get("type") == "setMode"
+                and s.get("mode") == name
+            ),
+            None,
+        )
         return offered or {"type": "setMode", "mode": name, "destination": "session"}
 
     options = [
         {"id": "accept", "label": i18n.t("agents.approve_and_accept_edits", LOCALES)},
-        {"id": "default", "label": i18n.t("agents.approve_and_review_each_edit", LOCALES)},
+        {
+            "id": "default",
+            "label": i18n.t("agents.approve_and_review_each_edit", LOCALES),
+        },
         {"id": "deny", "label": i18n.t("agents.deny", LOCALES)},
         {"id": "changes", "label": i18n.t("agents.ask_for_changes", LOCALES)},
         {"id": "defer", "label": i18n.t("agents.answer_in_the_agent", LOCALES)},

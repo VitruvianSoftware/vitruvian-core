@@ -25,8 +25,7 @@ use std::process::Command;
 
 fn built_dir() -> PathBuf {
     PathBuf::from(
-        std::env::var("TOOL_FOLDER")
-            .expect("TOOL_FOLDER must point to built/vitruvian-hub"),
+        std::env::var("TOOL_FOLDER").expect("TOOL_FOLDER must point to built/vitruvian-hub"),
     )
 }
 

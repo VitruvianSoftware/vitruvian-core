@@ -143,7 +143,9 @@ pub fn is_dry_run(data_folder: &Path) -> bool {
     if std::env::var("VITRUVIAN_HUB_LIVE").ok().as_deref() == Some("1") {
         return false;
     }
-    !data_folder.to_string_lossy().contains("Application Support")
+    !data_folder
+        .to_string_lossy()
+        .contains("Application Support")
 }
 
 pub fn resolve_upstream_dir() -> Option<PathBuf> {
@@ -174,7 +176,8 @@ fn random_token_hex() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    sha256::hex(format!("vhub-{}-{now}", std::process::id()).as_bytes())
+    sha256::bytes(format!("vhub-{}-{now}", std::process::id()).as_bytes())
+        .unwrap_or_else(|_| format!("vhub-{}-{now}", std::process::id()))
 }
 
 pub fn sanitize_lan_access(raw: &str) -> &'static str {
@@ -240,7 +243,10 @@ impl Supervisor {
     }
 
     pub fn snapshot(&self) -> HubSnapshot {
-        self.shared.lock().map(|g| g.clone()).unwrap_or_else(|e| e.into_inner().clone())
+        self.shared
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
     }
 
     pub fn send(&self, cmd: SupervisorCmd) {
@@ -373,7 +379,9 @@ fn spawn_dashhub(
     let mut ready_hub_url = None;
     while Instant::now() < deadline {
         if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("DashHub exited early ({status}); check dashhub.log"));
+            return Err(format!(
+                "DashHub exited early ({status}); check dashhub.log"
+            ));
         }
         match evt_rx.recv_timeout(Duration::from_millis(200)) {
             Ok(evt) if evt.get("event").and_then(Value::as_str) == Some("ready") => {
@@ -432,10 +440,7 @@ fn parse_casts(val: &Value) -> Vec<CastScreen> {
                         .to_string();
                     let page = c.get("page").and_then(Value::as_bool).unwrap_or(false);
                     let reachable = c.get("reachable").and_then(Value::as_bool).unwrap_or(true);
-                    let error = c
-                        .get("error")
-                        .and_then(Value::as_str)
-                        .map(str::to_string);
+                    let error = c.get("error").and_then(Value::as_str).map(str::to_string);
                     Some(CastScreen {
                         ip,
                         name,
@@ -479,9 +484,14 @@ fn parse_discovered(val: &Value) -> Vec<DiscoveredDevice> {
 }
 
 fn refresh_cast_status(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
-    if let Ok((200, val)) =
-        http_local::request_json(srv.port, "GET", "/api/admin/cast", &srv.token, None, HTTP_TIMEOUT)
-    {
+    if let Ok((200, val)) = http_local::request_json(
+        srv.port,
+        "GET",
+        "/api/admin/cast",
+        &srv.token,
+        None,
+        HTTP_TIMEOUT,
+    ) {
         let casts = parse_casts(&val);
         if let Ok(mut g) = shared.lock() {
             g.casts = casts;
@@ -676,10 +686,8 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                         match res {
                             Ok((200, val)) => {
                                 g.discovered = parse_discovered(&val);
-                                g.last_notice = Some(format!(
-                                    "Found {} Cast device(s)",
-                                    g.discovered.len()
-                                ));
+                                g.last_notice =
+                                    Some(format!("Found {} Cast device(s)", g.discovered.len()));
                             }
                             Ok((code, _)) => {
                                 g.last_notice = Some(format!("Discovery failed (HTTP {code})"));

@@ -20,7 +20,15 @@ if sys.platform == "win32":
 
 PREVIEW = 40
 PRIVATE = ("preview", "vars")
-WIN = {1: "text", 7: "text", 13: "text", 2: "image", 8: "image", 17: "image", 15: "files"}
+WIN = {
+    1: "text",
+    7: "text",
+    13: "text",
+    2: "image",
+    8: "image",
+    17: "image",
+    15: "files",
+}
 TEXT = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT")
 FILES = ("text/uri-list", "x-special/gnome-copied-files")
 
@@ -30,9 +38,22 @@ class Unsupported(Exception):
 
 
 def kind(formats):
-    found = {WIN.get(f) if isinstance(f, int) else "files" if f in FILES else "text" if f in TEXT
-             else "image" if f.startswith("image/") else None for f in formats}
-    return next((k for k in ("files", "text", "image") if k in found), "other" if formats else "empty")
+    found = {
+        WIN.get(f)
+        if isinstance(f, int)
+        else "files"
+        if f in FILES
+        else "text"
+        if f in TEXT
+        else "image"
+        if f.startswith("image/")
+        else None
+        for f in formats
+    }
+    return next(
+        (k for k in ("files", "text", "image") if k in found),
+        "other" if formats else "empty",
+    )
 
 
 def _path(text):
@@ -50,6 +71,7 @@ def _image(path, fmt):
 
 
 # ---- Windows ----
+
 
 class Windows:
     @contextlib.contextmanager
@@ -80,11 +102,19 @@ class Windows:
 
     def text(self):
         with self._open():
-            return wc.GetClipboardData(wc.CF_UNICODETEXT) if wc.IsClipboardFormatAvailable(wc.CF_UNICODETEXT) else None
+            return (
+                wc.GetClipboardData(wc.CF_UNICODETEXT)
+                if wc.IsClipboardFormatAvailable(wc.CF_UNICODETEXT)
+                else None
+            )
 
     def files(self):
         with self._open():
-            return list(wc.GetClipboardData(wc.CF_HDROP)) if wc.IsClipboardFormatAvailable(wc.CF_HDROP) else []
+            return (
+                list(wc.GetClipboardData(wc.CF_HDROP))
+                if wc.IsClipboardFormatAvailable(wc.CF_HDROP)
+                else []
+            )
 
     def _set(self, fmt=None, data=None):
         with self._open():
@@ -103,31 +133,60 @@ class Windows:
 
     def set_files(self, paths):
         # DROPFILES header: offset of the list, drop point, non-client flag, wide chars
-        self._set(wc.CF_HDROP, struct.pack("IiiII", 20, 0, 0, 0, 1) + ("\0".join(paths) + "\0\0").encode("utf-16-le"))
+        self._set(
+            wc.CF_HDROP,
+            struct.pack("IiiII", 20, 0, 0, 0, 1)
+            + ("\0".join(paths) + "\0\0").encode("utf-16-le"),
+        )
 
 
 # ---- Linux ----
 
 X = ["xclip", "-selection", "clipboard"]
 TOOLS = {
-    "wl-copy": dict(env="WAYLAND_DISPLAY", put=["wl-copy", "--type"], get=["wl-paste", "--no-newline", "--type"],
-                    list=["wl-paste", "--list-types"], text=["wl-copy", "--type", TEXT[0]], clear=["wl-copy", "--clear"]),
-    "xclip": dict(env="DISPLAY", put=X + ["-i", "-t"], get=X + ["-o", "-t"], list=X + ["-o", "-t", "TARGETS"],
-                  text=X + ["-i"], clear=X + ["-i"]),
+    "wl-copy": dict(
+        env="WAYLAND_DISPLAY",
+        put=["wl-copy", "--type"],
+        get=["wl-paste", "--no-newline", "--type"],
+        list=["wl-paste", "--list-types"],
+        text=["wl-copy", "--type", TEXT[0]],
+        clear=["wl-copy", "--clear"],
+    ),
+    "xclip": dict(
+        env="DISPLAY",
+        put=X + ["-i", "-t"],
+        get=X + ["-o", "-t"],
+        list=X + ["-o", "-t", "TARGETS"],
+        text=X + ["-i"],
+        clear=X + ["-i"],
+    ),
 }
 
 
 class Linux:
     def __init__(self):
-        self.cmd = next((c for tool, c in TOOLS.items() if os.environ.get(c["env"]) and which(tool)), None)
+        self.cmd = next(
+            (
+                c
+                for tool, c in TOOLS.items()
+                if os.environ.get(c["env"]) and which(tool)
+            ),
+            None,
+        )
 
     def _run(self, name, *args, data=None):
         if not self.cmd:
             raise Unsupported
         # the copy tools leave a server holding inherited pipes, so only reads capture output
         out = subprocess.PIPE if data is None else subprocess.DEVNULL
-        done = subprocess.run(self.cmd[name] + list(args), input=data, stdout=out, stderr=subprocess.DEVNULL,
-                              env=clean_env(), timeout=5)
+        done = subprocess.run(
+            self.cmd[name] + list(args),
+            input=data,
+            stdout=out,
+            stderr=subprocess.DEVNULL,
+            env=clean_env(),
+            timeout=5,
+        )
         if done.returncode and data is not None:
             raise RuntimeError(name)
         return None if done.returncode else done.stdout
@@ -150,7 +209,11 @@ class Linux:
 
     def files(self):
         data = self._read(FILES, self.formats()) or b""
-        return [line for line in data.decode(errors="replace").splitlines() if line.startswith("file://")]
+        return [
+            line
+            for line in data.decode(errors="replace").splitlines()
+            if line.startswith("file://")
+        ]
 
     def set_text(self, text):
         self._run("text", data=text.encode())
@@ -162,10 +225,15 @@ class Linux:
         self._run("put", "image/png", data=_image(path, "PNG"))
 
     def set_files(self, paths):
-        self._run("put", "text/uri-list", data="\r\n".join(Path(p).as_uri() for p in paths).encode())
+        self._run(
+            "put",
+            "text/uri-list",
+            data="\r\n".join(Path(p).as_uri() for p in paths).encode(),
+        )
 
 
 # ---- Plugin ----
+
 
 class Clipboard(Plugin):
     id = "clipboard"
@@ -175,8 +243,20 @@ class Clipboard(Plugin):
     category = "windows"
     interval = 1
     settings = [
-        field("watch", "clipboard.watch", kind="bool", default=False, help="clipboard.watch_help"),
-        field("expose", "clipboard.expose", kind="bool", default=False, help="clipboard.expose_help"),
+        field(
+            "watch",
+            "clipboard.watch",
+            kind="bool",
+            default=False,
+            help="clipboard.watch_help",
+        ),
+        field(
+            "expose",
+            "clipboard.expose",
+            kind="bool",
+            default=False,
+            help="clipboard.expose_help",
+        ),
     ]
 
     async def start(self):
@@ -202,7 +282,11 @@ class Clipboard(Plugin):
             await self._check()
 
     def redact(self, key, value):
-        return {k: v for k, v in value.items() if k not in PRIVATE} if isinstance(value, dict) else value
+        return (
+            {k: v for k, v in value.items() if k not in PRIVATE}
+            if isinstance(value, dict)
+            else value
+        )
 
     async def _run(self, fn):
         # errors are replaced so no clipboard content or path ends up in a message or a log
@@ -235,39 +319,78 @@ class Clipboard(Plugin):
         self._publish()
 
     def _publish(self):
-        self.publish({**self.info, "changed": self.changed, "time": self.time, "vars": dict(self.vars)})
+        self.publish(
+            {
+                **self.info,
+                "changed": self.changed,
+                "time": self.time,
+                "vars": dict(self.vars),
+            }
+        )
 
-    @action("copy", "clipboard.copy_text", icon="copy", short="clipboard.copy", fields=[
-        field("text", "clipboard.text", kind="textarea", help="clipboard.text_help"),
-    ])
+    @action(
+        "copy",
+        "clipboard.copy_text",
+        icon="copy",
+        short="clipboard.copy",
+        fields=[
+            field(
+                "text", "clipboard.text", kind="textarea", help="clipboard.text_help"
+            ),
+        ],
+    )
     async def copy(self, text=""):
         text = render(text or "", self.host.state)
         await self._run(lambda: self.backend.set_text(text))
 
-    @action("read", "clipboard.read_into_a_variable", icon="download", fields=[
-        field("name", "clipboard.variable_name", default="text", help="clipboard.read_help"),
-    ])
+    @action(
+        "read",
+        "clipboard.read_into_a_variable",
+        icon="download",
+        fields=[
+            field(
+                "name",
+                "clipboard.variable_name",
+                default="text",
+                help="clipboard.read_help",
+            ),
+        ],
+    )
     async def read(self, name="text"):
-        self.vars[(name or "").strip() or "text"] = await self._run(self.backend.text) or ""
+        self.vars[(name or "").strip() or "text"] = (
+            await self._run(self.backend.text) or ""
+        )
         self._publish()
 
     @action("check", "clipboard.check_what_it_holds", icon="eye")
     async def check(self):
         await self._check()
 
-    @action("clear", "clipboard.clear_the_clipboard", icon="trash", short="clipboard.clear")
+    @action(
+        "clear", "clipboard.clear_the_clipboard", icon="trash", short="clipboard.clear"
+    )
     async def clear(self):
         await self._run(self.backend.clear)
 
-    @action("copy_image", "clipboard.copy_an_image", icon="image", fields=[
-        field("path", "clipboard.image_file", help="clipboard.image_file_help"),
-    ])
+    @action(
+        "copy_image",
+        "clipboard.copy_an_image",
+        icon="image",
+        fields=[
+            field("path", "clipboard.image_file", help="clipboard.image_file_help"),
+        ],
+    )
     async def copy_image(self, path=""):
         await self._run(lambda: self.backend.set_image(_path(path)))
 
-    @action("copy_files", "clipboard.copy_files", icon="folder", fields=[
-        field("paths", "clipboard.files", kind="list", help="clipboard.files_help"),
-    ])
+    @action(
+        "copy_files",
+        "clipboard.copy_files",
+        icon="folder",
+        fields=[
+            field("paths", "clipboard.files", kind="list", help="clipboard.files_help"),
+        ],
+    )
     async def copy_files(self, paths=()):
         paths = [p for p in paths or [] if str(p).strip()]
         if not paths:

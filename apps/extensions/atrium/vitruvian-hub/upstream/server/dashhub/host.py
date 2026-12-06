@@ -12,7 +12,15 @@ import aiohttp
 from . import deck, i18n, market
 from .api import Plugin
 from .logic import OPS
-from .paths import DATA, PLUGINS, USER_PLUGINS, raw_settings, read_json, save_disabled, write_json
+from .paths import (
+    DATA,
+    PLUGINS,
+    USER_PLUGINS,
+    raw_settings,
+    read_json,
+    save_disabled,
+    write_json,
+)
 
 _depth = ContextVar("depth", default=0)
 _budget = ContextVar("budget", default=None)
@@ -26,7 +34,10 @@ class Host:
         self.settings = settings
         self.data = DATA
         self.deck = deck.load()
-        self.state = {"vars": _dict(read_json(VARS, {})), "states": _dict(read_json(STATES, {}))}
+        self.state = {
+            "vars": _dict(read_json(VARS, {})),
+            "states": _dict(read_json(STATES, {})),
+        }
         self.clients = set()
         self.plugins = {}
         self.actions = {}
@@ -34,36 +45,61 @@ class Host:
         self.tasks = {}
         self.kicks = {}
         self.disabled = set(settings.get("disabled", []))
-        self.opted = set(settings.get("opted", []))  # opt-in extensions the owner turned on
+        self.opted = set(
+            settings.get("opted", [])
+        )  # opt-in extensions the owner turned on
         self.notify_sink = None
         self.http = None
         self.taps = OrderedDict()
         self.chimes = set()
-
 
     def discover(self):
         from .builtin import BUILTIN
 
         for cls in BUILTIN:
             self._add(cls, None)
-        folders = [f for root in (PLUGINS, USER_PLUGINS) if root.exists() for f in sorted(root.iterdir())]
+        folders = [
+            f
+            for root in (PLUGINS, USER_PLUGINS)
+            if root.exists()
+            for f in sorted(root.iterdir())
+        ]
         for folder in folders:
             file = folder / "plugin.py"
-            if folder.name.startswith(("_", ".")) or not file.exists() or any(p.folder and p.folder.name == folder.name for p in self.plugins.values()):
+            if (
+                folder.name.startswith(("_", "."))
+                or not file.exists()
+                or any(
+                    p.folder and p.folder.name == folder.name
+                    for p in self.plugins.values()
+                )
+            ):
                 continue
             try:
                 name = f"dashhub_ext_{folder.name}"
-                spec = importlib.util.spec_from_file_location(name, file, submodule_search_locations=[str(folder)])
+                spec = importlib.util.spec_from_file_location(
+                    name, file, submodule_search_locations=[str(folder)]
+                )
                 module = importlib.util.module_from_spec(spec)
                 sys.modules[name] = module
                 spec.loader.exec_module(module)
                 for cls in vars(module).values():
-                    if isinstance(cls, type) and issubclass(cls, Plugin) and cls.__module__ == name:
+                    if (
+                        isinstance(cls, type)
+                        and issubclass(cls, Plugin)
+                        and cls.__module__ == name
+                    ):
                         self._add(cls, folder)
             except ImportError as e:
-                print(f"Extension {folder.name} is not available on this system: {e}", flush=True)
+                print(
+                    f"Extension {folder.name} is not available on this system: {e}",
+                    flush=True,
+                )
             except Exception:
-                print(f"Extension {folder.name} failed to load:\n{traceback.format_exc()}", flush=True)
+                print(
+                    f"Extension {folder.name} failed to load:\n{traceback.format_exc()}",
+                    flush=True,
+                )
 
     def _add(self, cls, folder):
         plugin = cls(self, folder)
@@ -79,7 +115,13 @@ class Host:
 
     def working(self, plugin_id):
         plugin = self.plugins.get(plugin_id)
-        return bool(plugin and self.enabled(plugin) and plugin.id in self.tasks and plugin.error is None and plugin.id in self.state)
+        return bool(
+            plugin
+            and self.enabled(plugin)
+            and plugin.id in self.tasks
+            and plugin.error is None
+            and plugin.id in self.state
+        )
 
     async def start(self):
         self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8))
@@ -99,7 +141,9 @@ class Host:
             await plugin.start()
         except Exception as e:
             plugin.error = str(e) or type(e).__name__
-            print(f"{plugin.id}: failed to start:\n{traceback.format_exc()}", flush=True)
+            print(
+                f"{plugin.id}: failed to start:\n{traceback.format_exc()}", flush=True
+            )
             return
         for kind, registry in (("action", self.actions), ("control", self.controls)):
             for key, (meta, fn) in plugin.declared(kind).items():
@@ -119,7 +163,9 @@ class Host:
             await plugin.stop()
         except Exception:
             pass
-        for key in [k for k in self.state if k == plugin.id or k.startswith(plugin.id + "_")]:
+        for key in [
+            k for k in self.state if k == plugin.id or k.startswith(plugin.id + "_")
+        ]:
             del self.state[key]
             self.publish("state", {key: None})
 
@@ -137,7 +183,12 @@ class Host:
                         print(f"{plugin.id}: {e!r}", flush=True)
                     plugin.error = str(e) or type(e).__name__
             try:
-                await asyncio.wait_for(kick.wait(), plugin.interval if plugin.id == "system" else deck.poll_every(self.deck, plugin.interval))
+                await asyncio.wait_for(
+                    kick.wait(),
+                    plugin.interval
+                    if plugin.id == "system"
+                    else deck.poll_every(self.deck, plugin.interval),
+                )
             except asyncio.TimeoutError:
                 pass
             kick.clear()
@@ -181,18 +232,37 @@ class Host:
         out = []
         for key, (meta, _) in plugin.declared("action").items():
             if meta.get("short"):
-                defaults = {f["key"]: f["default"] for f in meta["fields"] if "default" in f}
+                defaults = {
+                    f["key"]: f["default"] for f in meta["fields"] if "default" in f
+                }
                 icon = meta.get("icon") or plugin.icon
-                widget = {"type": "button", "w": 2, "h": 2, "label": meta["short"], "icon": icon,
-                          "actions": [{"do": f"{plugin.id}.{key}", **defaults}]}
+                widget = {
+                    "type": "button",
+                    "w": 2,
+                    "h": 2,
+                    "label": meta["short"],
+                    "icon": icon,
+                    "actions": [{"do": f"{plugin.id}.{key}", **defaults}],
+                }
                 if meta.get("iconOn"):
                     widget["iconOn"] = meta["iconOn"]
-                out.append({"label": meta["short"], "icon": icon, "kind": "button", "widget": widget})
+                out.append(
+                    {
+                        "label": meta["short"],
+                        "icon": icon,
+                        "kind": "button",
+                        "widget": widget,
+                    }
+                )
         return out + [dict(p) for p in plugin.presets]
 
     @staticmethod
     def _meta(meta, folder):
-        out = {**meta, "label": i18n.t(meta["label"], folder), "fields": [i18n.translate_field(f, folder) for f in meta["fields"]]}
+        out = {
+            **meta,
+            "label": i18n.t(meta["label"], folder),
+            "fields": [i18n.translate_field(f, folder) for f in meta["fields"]],
+        }
         if meta.get("short"):
             out["short"] = i18n.t(meta["short"], folder)
         return out
@@ -203,33 +273,80 @@ class Host:
             on = self.enabled(p)
             loc = p.folder / "locales" if p.folder else None
             entry = {
-                "id": p.id, "name": i18n.t(p.name, loc), "icon": p.icon, "description": i18n.t(p.description, loc),
-                "category": p.category or p.id, "builtin": p.builtin, "enabled": on, "status": p.status() if on else None,
-                "version": None if p.builtin or not p.folder else market.installed_tag(p.folder),
-                "actions": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("action").items()] if on else [],
-                "controls": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("control").items()] if on else [],
-                "widgets": [{"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets] if on else [],
-                "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)] if on else [],
+                "id": p.id,
+                "name": i18n.t(p.name, loc),
+                "icon": p.icon,
+                "description": i18n.t(p.description, loc),
+                "category": p.category or p.id,
+                "builtin": p.builtin,
+                "enabled": on,
+                "status": p.status() if on else None,
+                "version": None
+                if p.builtin or not p.folder
+                else market.installed_tag(p.folder),
+                "actions": [
+                    {**self._meta(m, loc), "id": f"{p.id}.{k}"}
+                    for k, (m, _) in p.declared("action").items()
+                ]
+                if on
+                else [],
+                "controls": [
+                    {**self._meta(m, loc), "id": f"{p.id}.{k}"}
+                    for k, (m, _) in p.declared("control").items()
+                ]
+                if on
+                else [],
+                "widgets": [
+                    {"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets
+                ]
+                if on
+                else [],
+                "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)]
+                if on
+                else [],
                 "strings": i18n.catalog(loc) if on and loc else {},
-                "script": f"/ext/{p.id}/widget.js" if on and p.folder and (p.folder / "widget.js").exists() else None,
-                "style": f"/ext/{p.id}/widget.css" if on and p.folder and (p.folder / "widget.css").exists() else None,
+                "script": f"/ext/{p.id}/widget.js"
+                if on and p.folder and (p.folder / "widget.js").exists()
+                else None,
+                "style": f"/ext/{p.id}/widget.css"
+                if on and p.folder and (p.folder / "widget.css").exists()
+                else None,
                 "credits": [{"name": name, "url": url} for name, url in p.credits],
                 "adds": {
                     "widgets": len(p.widgets),
                     "presets": len(self._presets(p)),
-                    "actions": sum(not m.get("hidden") for m, _ in p.declared("action").values()),
+                    "actions": sum(
+                        not m.get("hidden") for m, _ in p.declared("action").values()
+                    ),
                     "controls": len(p.declared("control")),
                 },
             }
             if admin:
                 entry["settings"] = [i18n.translate_field(f, loc) for f in p.settings]
-                entry["config"] = {f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"])) for f in p.settings}
-                entry["secrets_set"] = [f["key"] for f in p.settings if f["kind"] == "secret" and p.config.get(f["key"])]
+                entry["config"] = {
+                    f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"]))
+                    for f in p.settings
+                }
+                entry["secrets_set"] = [
+                    f["key"]
+                    for f in p.settings
+                    if f["kind"] == "secret" and p.config.get(f["key"])
+                ]
             out.append(entry)
-        shared = sorted(f"/ext/_shared/{f.name}" for f in i18n.SHARED.parent.glob("*") if f.suffix in (".js", ".css"))
-        return {"plugins": out, "ops": OPS, "lang": i18n.current(), "languages": i18n.LANGUAGES, "keyboard": raw_settings()["keyboard"],
-                "strings": i18n.catalog(i18n.SHARED), "shared": shared}
-
+        shared = sorted(
+            f"/ext/_shared/{f.name}"
+            for f in i18n.SHARED.parent.glob("*")
+            if f.suffix in (".js", ".css")
+        )
+        return {
+            "plugins": out,
+            "ops": OPS,
+            "lang": i18n.current(),
+            "languages": i18n.LANGUAGES,
+            "keyboard": raw_settings()["keyboard"],
+            "strings": i18n.catalog(i18n.SHARED),
+            "shared": shared,
+        }
 
     def visible(self, data, role):
         """State as a screen with this role may see it: view-only screens get what each plugin's redact() leaves."""
@@ -238,7 +355,9 @@ class Host:
         out = {}
         for key, value in data.items():
             plugin = self.plugins.get(key.split("_")[0])
-            out[key] = plugin.redact(key, value) if plugin and value is not None else value
+            out[key] = (
+                plugin.redact(key, value) if plugin and value is not None else value
+            )
         return out
 
     def publish(self, event, data, ips=None):
@@ -257,7 +376,9 @@ class Host:
 
     def advance(self, widget):
         states = dict(self.state["states"])
-        states[widget["id"]] = (states.get(widget["id"], 0) + 1) % (len(widget.get("rules") or []) + 1)
+        states[widget["id"]] = (states.get(widget["id"], 0) + 1) % (
+            len(widget.get("rules") or []) + 1
+        )
         self.set_state("states", states)
         write_json(STATES, states)
 
@@ -268,9 +389,29 @@ class Host:
             self.taps.popitem(last=False)
         item["tap"] = True
 
-    def notify(self, app, title, body="", sticky=False, *, approval_id=None, until=None, open=None, page=None, actions=None, kind=None):
+    def notify(
+        self,
+        app,
+        title,
+        body="",
+        sticky=False,
+        *,
+        approval_id=None,
+        until=None,
+        open=None,
+        page=None,
+        actions=None,
+        kind=None,
+    ):
         now = time.time()
-        item = {"id": f"x{now}", "app": app, "title": title, "body": body, "time": now, "sticky": sticky}
+        item = {
+            "id": f"x{now}",
+            "app": app,
+            "title": title,
+            "body": body,
+            "time": now,
+            "sticky": sticky,
+        }
         if approval_id:
             item["approval_id"] = approval_id
         if until:
@@ -289,7 +430,9 @@ class Host:
 
     def _chime(self, kind):
         sounds = self.deck.get("sounds") or {}
-        sound = sounds.get(kind if kind in deck.SOUND_EVENTS else "notify") or sounds.get("notify")
+        sound = sounds.get(
+            kind if kind in deck.SOUND_EVENTS else "notify"
+        ) or sounds.get("notify")
         if not sound or sound == "none":
             return
         try:
@@ -298,7 +441,15 @@ class Host:
             return
 
         async def play():
-            out = await self.run([{"do": "sound.play", "speaker": sounds.get("where") or "screens", "sound": sound}])
+            out = await self.run(
+                [
+                    {
+                        "do": "sound.play",
+                        "speaker": sounds.get("where") or "screens",
+                        "sound": sound,
+                    }
+                ]
+            )
             for error in out["errors"]:
                 print(f"Notification sound: {error}", flush=True)
 
@@ -312,7 +463,6 @@ class Host:
         self.deck = cfg
         self.publish("deck", cfg)
         self.kick()
-
 
     async def run(self, actions):
         out = {"client": [], "errors": []}
@@ -329,11 +479,15 @@ class Host:
                 left = _budget.get()
                 left[0] -= 1
                 if left[0] < 0:
-                    out["errors"].append(i18n.t("core.too_many_actions_at_once_max", max=MAX_ACTIONS))
+                    out["errors"].append(
+                        i18n.t("core.too_many_actions_at_once_max", max=MAX_ACTIONS)
+                    )
                     break
                 entry = self.actions.get(a.get("do"))
                 if not entry:
-                    out["errors"].append(i18n.t("core.action_unavailable_action", action=a.get("do")))
+                    out["errors"].append(
+                        i18n.t("core.action_unavailable_action", action=a.get("do"))
+                    )
                     continue
                 meta, fn = entry
                 keys = [f["key"] for f in meta["fields"]] + meta.get("legacy", [])
@@ -347,8 +501,12 @@ class Host:
                         out["errors"] += result.get("errors", [])
                 except Exception as e:
                     plugin = self.plugins.get(a["do"].split(".")[0])
-                    loc = plugin.folder / "locales" if plugin and plugin.folder else None
-                    out["errors"].append(f"{i18n.t(meta['label'], loc)}: {e or type(e).__name__}")
+                    loc = (
+                        plugin.folder / "locales" if plugin and plugin.folder else None
+                    )
+                    out["errors"].append(
+                        f"{i18n.t(meta['label'], loc)}: {e or type(e).__name__}"
+                    )
         finally:
             _depth.reset(token)
             if budget is not None:
@@ -360,12 +518,18 @@ class Host:
 
     async def set_control(self, widget, value):
         meta, fn = self.controls[widget.get("control")]
-        params = {f["key"]: widget[f["key"]] for f in meta["fields"] if f["key"] in widget}
+        params = {
+            f["key"]: widget[f["key"]] for f in meta["fields"] if f["key"] in widget
+        }
         await fn(value=min(max(float(value), 0.0), 1.0), **params)
 
     def widget_meta(self, wtype):
         plugin = self.plugins.get(str(wtype).split(".")[0])
-        return next((w for w in plugin.widgets if w["type"] == wtype), None) if plugin else None
+        return (
+            next((w for w in plugin.widgets if w["type"] == wtype), None)
+            if plugin
+            else None
+        )
 
     def widget_may(self, widget, do):
         """A widget calls only the actions its declaration lists in `may`, or any action of its plugin when it lists none (older extensions)."""
@@ -375,7 +539,11 @@ class Host:
         if widget["type"] in self.plugins[owner].extends:
             return True
         meta = self.widget_meta(widget["type"])
-        return do in meta["may"] if meta and "may" in meta else owner == widget["type"].split(".")[0]
+        return (
+            do in meta["may"]
+            if meta and "may" in meta
+            else owner == widget["type"].split(".")[0]
+        )
 
 
 def _dict(value):

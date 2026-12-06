@@ -15,59 +15,135 @@ def field(key, label, kind="text", default=None, choices=None, help=None, **extr
     if default is not None:
         out["default"] = default
     if choices is not None:
-        out["choices"] = [c if isinstance(c, (list, tuple)) else [c, str(c)] for c in choices]
+        out["choices"] = [
+            c if isinstance(c, (list, tuple)) else [c, str(c)] for c in choices
+        ]
     if help:
         out["help"] = help
     return out
 
 
-LYRICS_STYLE = field("style", "shared.lyrics_animation", kind="variant", default="fill", choices=[
-    ["fill", "shared.lyrics_fill"], ["glow", "shared.lyrics_glow"], ["karaoke", "shared.lyrics_karaoke"], ["pop", "shared.lyrics_pop"]])
+LYRICS_STYLE = field(
+    "style",
+    "shared.lyrics_animation",
+    kind="variant",
+    default="fill",
+    choices=[
+        ["fill", "shared.lyrics_fill"],
+        ["glow", "shared.lyrics_glow"],
+        ["karaoke", "shared.lyrics_karaoke"],
+        ["pop", "shared.lyrics_pop"],
+    ],
+)
 
 
 def player(type, label, icon="music", fields=(), may=()):
-    return dict(type=type, label=label, icon=icon, w=8, h=4, may=list(may), fields=[
-        *fields,
-        field("design", "shared.player_layout", kind="variant", default="ambient", choices=[
-            ["ambient", "shared.player_ambient"], ["vinyl", "shared.player_vinyl"], ["classic", "shared.player_classic"],
-            ["cover", "shared.player_cover"], ["minimal", "shared.player_minimal"], ["bar", "shared.player_bar"],
-            ["art", "shared.player_art"]]),
-        field("seek", "shared.player_show_progress", kind="bool", default=True),
-        field("immersive", "shared.player_immersive", kind="bool", default=True),
-        field("expand", "shared.player_expand", kind="bool", default=True),
-        LYRICS_STYLE,
-    ])
+    return dict(
+        type=type,
+        label=label,
+        icon=icon,
+        w=8,
+        h=4,
+        may=list(may),
+        fields=[
+            *fields,
+            field(
+                "design",
+                "shared.player_layout",
+                kind="variant",
+                default="ambient",
+                choices=[
+                    ["ambient", "shared.player_ambient"],
+                    ["vinyl", "shared.player_vinyl"],
+                    ["classic", "shared.player_classic"],
+                    ["cover", "shared.player_cover"],
+                    ["minimal", "shared.player_minimal"],
+                    ["bar", "shared.player_bar"],
+                    ["art", "shared.player_art"],
+                ],
+            ),
+            field("seek", "shared.player_show_progress", kind="bool", default=True),
+            field("immersive", "shared.player_immersive", kind="bool", default=True),
+            field("expand", "shared.player_expand", kind="bool", default=True),
+            LYRICS_STYLE,
+        ],
+    )
 
 
-def action(id, label, fields=(), active=None, icon=None, short=None, icon_on=None, hidden=False):
+def action(
+    id, label, fields=(), active=None, icon=None, short=None, icon_on=None, hidden=False
+):
     def wrap(fn):
-        fn._dh = {"kind": "action", "id": id, "label": label, "fields": list(fields), "active": active, "icon": icon,
-                  "short": short, "iconOn": icon_on, "hidden": hidden}
+        fn._dh = {
+            "kind": "action",
+            "id": id,
+            "label": label,
+            "fields": list(fields),
+            "active": active,
+            "icon": icon,
+            "short": short,
+            "iconOn": icon_on,
+            "hidden": hidden,
+        }
         return fn
+
     return wrap
 
 
 def button(label, icon, do, icon_on=None, **params):
-    widget = {"type": "button", "w": 2, "h": 2, "label": label, "icon": icon, "actions": [{"do": do, **params}]}
+    widget = {
+        "type": "button",
+        "w": 2,
+        "h": 2,
+        "label": label,
+        "icon": icon,
+        "actions": [{"do": do, **params}],
+    }
     if icon_on:
         widget["iconOn"] = icon_on
     return {"label": label, "icon": icon, "kind": "button", "widget": widget}
 
 
 def preset(title, glyph, type, /, w=2, h=2, **props):
-    return {"label": title, "icon": glyph, "kind": "widget", "widget": {"type": type, "w": w, "h": h, **props}}
+    return {
+        "label": title,
+        "icon": glyph,
+        "kind": "widget",
+        "widget": {"type": type, "w": w, "h": h, **props},
+    }
 
 
 def slider(label, icon, control, w=2, h=6, **params):
-    return {"label": label, "icon": icon, "kind": "slider",
-            "widget": {"type": "slider", "w": w, "h": h, "label": label, "icon": icon, "control": control, **params}}
+    return {
+        "label": label,
+        "icon": icon,
+        "kind": "slider",
+        "widget": {
+            "type": "slider",
+            "w": w,
+            "h": h,
+            "label": label,
+            "icon": icon,
+            "control": control,
+            **params,
+        },
+    }
 
 
 def control(id, label, fields=(), value=None, muted=None, tap=None, icon=None):
     def wrap(fn):
-        fn._dh = {"kind": "control", "id": id, "label": label, "fields": list(fields),
-                  "value": value, "muted": muted, "tap": tap, "icon": icon}
+        fn._dh = {
+            "kind": "control",
+            "id": id,
+            "label": label,
+            "fields": list(fields),
+            "value": value,
+            "muted": muted,
+            "tap": tap,
+            "icon": icon,
+        }
         return fn
+
     return wrap
 
 
@@ -92,7 +168,6 @@ class Plugin:
         self.folder = folder
         self.config = {}
         self.error = None
-
 
     async def start(self):
         pass
@@ -121,7 +196,6 @@ class Plugin:
 
     async def play_sound(self, speaker, url):
         raise NotImplementedError
-
 
     @property
     def http(self):
@@ -156,14 +230,49 @@ class Plugin:
     def refresh(self):
         self.host.kick(self.id)
 
-    def notify(self, title, body="", app=None, sticky=False, *, approval_id=None, until=None, open=None, page=None, actions=None, kind=None):
-        self.host.notify(app or self.t(self.name), title, body, sticky, approval_id=approval_id, until=until,
-                         open=None if open is None else {"plugin": self.id, "params": open}, page=page, actions=actions, kind=kind)
+    def notify(
+        self,
+        title,
+        body="",
+        app=None,
+        sticky=False,
+        *,
+        approval_id=None,
+        until=None,
+        open=None,
+        page=None,
+        actions=None,
+        kind=None,
+    ):
+        self.host.notify(
+            app or self.t(self.name),
+            title,
+            body,
+            sticky,
+            approval_id=approval_id,
+            until=until,
+            open=None if open is None else {"plugin": self.id, "params": open},
+            page=page,
+            actions=actions,
+            kind=kind,
+        )
 
     def record(self, icon, title, body="", banner=True):
         now = time.time()
         feed = (self.host.state.get(f"{self.id}_feed") or [])[-29:]
-        self.publish(feed + [{"id": f"{self.id}{next(_ids)}", "icon": icon, "title": title, "body": body, "time": now}], part="feed")
+        self.publish(
+            feed
+            + [
+                {
+                    "id": f"{self.id}{next(_ids)}",
+                    "icon": icon,
+                    "title": title,
+                    "body": body,
+                    "time": now,
+                }
+            ],
+            part="feed",
+        )
         if banner:
             self.notify(title, body)
 

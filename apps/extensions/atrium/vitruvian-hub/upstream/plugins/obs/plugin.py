@@ -25,17 +25,26 @@ UNKNOWN_REQUEST = 204
 NOT_RUNNING = 501
 LOW_DISK_GB = 5
 MODES = [["toggle", "obs.toggle"], ["start", "obs.start"], ["stop", "obs.stop"]]
-MONITORING = {"off": "OBS_MONITORING_TYPE_NONE", "monitor": "OBS_MONITORING_TYPE_MONITOR_ONLY",
-              "both": "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT"}
+MONITORING = {
+    "off": "OBS_MONITORING_TYPE_NONE",
+    "monitor": "OBS_MONITORING_TYPE_MONITOR_ONLY",
+    "both": "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT",
+}
 MEDIA_KINDS = ("ffmpeg_source", "vlc_source")
-DIALOGS = {"properties": "OpenInputPropertiesDialog", "filters": "OpenInputFiltersDialog", "interact": "OpenInputInteractDialog"}
+DIALOGS = {
+    "properties": "OpenInputPropertiesDialog",
+    "filters": "OpenInputFiltersDialog",
+    "interact": "OpenInputInteractDialog",
+}
 MIXES = {"program": "PROGRAM", "preview": "PREVIEW", "multiview": "MULTIVIEW"}
 GONE = (RuntimeError, ConnectionError, asyncio.TimeoutError)
 
 
 def secret(password, salt, challenge):
     key = base64.b64encode(hashlib.sha256((password + salt).encode()).digest()).decode()
-    return base64.b64encode(hashlib.sha256((key + challenge).encode()).digest()).decode()
+    return base64.b64encode(
+        hashlib.sha256((key + challenge).encode()).digest()
+    ).decode()
 
 
 def fader(mul):
@@ -48,7 +57,11 @@ def level(mul):
 
 def span(seconds):
     s = int(max(0, seconds))
-    return f"{s // 3600}:{s % 3600 // 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60:02}:{s % 60:02}"
+    return (
+        f"{s // 3600}:{s % 3600 // 60:02}:{s % 60:02}"
+        if s >= 3600
+        else f"{s // 60:02}:{s % 60:02}"
+    )
 
 
 def share(part, total):
@@ -63,10 +76,18 @@ def own_password():
     else:
         base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     try:
-        config = json.loads((base / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json").read_text("utf-8"))
+        config = json.loads(
+            (
+                base / "obs-studio" / "plugin_config" / "obs-websocket" / "config.json"
+            ).read_text("utf-8")
+        )
     except (OSError, ValueError):
         return ""
-    return str(config.get("server_password") or "") if config.get("auth_required", True) else ""
+    return (
+        str(config.get("server_password") or "")
+        if config.get("auth_required", True)
+        else ""
+    )
 
 
 class AuthFailed(Exception):
@@ -91,33 +112,185 @@ class Obs(Plugin):
         field("host", "obs.address", default="127.0.0.1", help="obs.address_help"),
         field("port", "obs.port", kind="number", default=4455),
         field("password", "obs.password", kind="secret", help="obs.password_help"),
-        field("drop_alert", "obs.warn_above_dropped_frames", kind="number", default=2, help="obs.warn_above_dropped_frames_help"),
-        field("banners", "obs.show_warnings_as_banners", kind="bool", default=True, help="obs.show_warnings_as_banners_help"),
-        field("meters", "obs.level_meters", kind="bool", default=False, help="obs.level_meters_help"),
+        field(
+            "drop_alert",
+            "obs.warn_above_dropped_frames",
+            kind="number",
+            default=2,
+            help="obs.warn_above_dropped_frames_help",
+        ),
+        field(
+            "banners",
+            "obs.show_warnings_as_banners",
+            kind="bool",
+            default=True,
+            help="obs.show_warnings_as_banners_help",
+        ),
+        field(
+            "meters",
+            "obs.level_meters",
+            kind="bool",
+            default=False,
+            help="obs.level_meters_help",
+        ),
     ]
     widgets = [
-        dict(type="obs.scenes", may=["obs.scene"], label="obs.scenes", icon="video", w=8, h=4, fields=[]),
-        dict(type="obs.status", may=[], label="obs.status_card", icon="pulse", w=6, h=4, fields=[]),
-        dict(type="obs.mixer", may=["obs.set_volume", "obs.mute"], label="obs.mixer", icon="sliders", w=8, h=6, fields=[
-            field("inputs", "obs.sources_to_show", kind="remote", url="/p/obs/inputs", multi=True, help="obs.sources_to_show_help"),
-        ]),
-        dict(type="obs.monitor", may=[], label="obs.monitor", icon="monitor", w=8, h=6, fields=[
-            field("view", "obs.what_to_show", kind="select", default="program",
-                  choices=[["program", "obs.program"], ["preview", "obs.preview"], ["source", "obs.one_source"]]),
-            field("source", "obs.source", kind="remote", url="/p/obs/views", help="obs.one_source_help"),
-            field("every", "obs.refresh_every", kind="select", default="1",
-                  choices=[["0.5", "obs.half_a_second"], ["1", "obs.one_second"], ["2", "obs.two_seconds"], ["5", "obs.five_seconds"]]),
-        ]),
-        dict(type="obs.events", may=[], label="obs.history", icon="list", w=6, h=6, fields=[]),
+        dict(
+            type="obs.scenes",
+            may=["obs.scene"],
+            label="obs.scenes",
+            icon="video",
+            w=8,
+            h=4,
+            fields=[],
+        ),
+        dict(
+            type="obs.status",
+            may=[],
+            label="obs.status_card",
+            icon="pulse",
+            w=6,
+            h=4,
+            fields=[],
+        ),
+        dict(
+            type="obs.mixer",
+            may=["obs.set_volume", "obs.mute"],
+            label="obs.mixer",
+            icon="sliders",
+            w=8,
+            h=6,
+            fields=[
+                field(
+                    "inputs",
+                    "obs.sources_to_show",
+                    kind="remote",
+                    url="/p/obs/inputs",
+                    multi=True,
+                    help="obs.sources_to_show_help",
+                ),
+            ],
+        ),
+        dict(
+            type="obs.monitor",
+            may=[],
+            label="obs.monitor",
+            icon="monitor",
+            w=8,
+            h=6,
+            fields=[
+                field(
+                    "view",
+                    "obs.what_to_show",
+                    kind="select",
+                    default="program",
+                    choices=[
+                        ["program", "obs.program"],
+                        ["preview", "obs.preview"],
+                        ["source", "obs.one_source"],
+                    ],
+                ),
+                field(
+                    "source",
+                    "obs.source",
+                    kind="remote",
+                    url="/p/obs/views",
+                    help="obs.one_source_help",
+                ),
+                field(
+                    "every",
+                    "obs.refresh_every",
+                    kind="select",
+                    default="1",
+                    choices=[
+                        ["0.5", "obs.half_a_second"],
+                        ["1", "obs.one_second"],
+                        ["2", "obs.two_seconds"],
+                        ["5", "obs.five_seconds"],
+                    ],
+                ),
+            ],
+        ),
+        dict(
+            type="obs.events",
+            may=[],
+            label="obs.history",
+            icon="list",
+            w=6,
+            h=6,
+            fields=[],
+        ),
     ]
     presets = [
-        preset("obs.current_scene", "video", "value", w=4, h=2, label="obs.scene", icon="video", text="{obs.scene}"),
-        preset("obs.stream_time", "broadcast", "value", w=4, h=2, label="obs.stream_time", icon="broadcast", text="{obs_time.stream}"),
-        preset("obs.record_time", "record", "value", w=4, h=2, label="obs.record_time", icon="record", text="{obs_time.record}"),
-        preset("obs.dropped_frames", "pulse", "value", w=4, h=2, label="obs.dropped_frames", icon="pulse", text="obs.dropped_frames_text"),
-        preset("obs.bitrate", "upload", "value", w=4, h=2, label="obs.bitrate", icon="upload", text="obs.bitrate_text"),
-        preset("obs.disk_space", "disk", "value", w=4, h=2, label="obs.disk_space", icon="disk", text="obs.disk_space_text"),
-        preset("obs.preview_monitor", "monitor", "obs.monitor", w=8, h=6, view="preview", every="1"),
+        preset(
+            "obs.current_scene",
+            "video",
+            "value",
+            w=4,
+            h=2,
+            label="obs.scene",
+            icon="video",
+            text="{obs.scene}",
+        ),
+        preset(
+            "obs.stream_time",
+            "broadcast",
+            "value",
+            w=4,
+            h=2,
+            label="obs.stream_time",
+            icon="broadcast",
+            text="{obs_time.stream}",
+        ),
+        preset(
+            "obs.record_time",
+            "record",
+            "value",
+            w=4,
+            h=2,
+            label="obs.record_time",
+            icon="record",
+            text="{obs_time.record}",
+        ),
+        preset(
+            "obs.dropped_frames",
+            "pulse",
+            "value",
+            w=4,
+            h=2,
+            label="obs.dropped_frames",
+            icon="pulse",
+            text="obs.dropped_frames_text",
+        ),
+        preset(
+            "obs.bitrate",
+            "upload",
+            "value",
+            w=4,
+            h=2,
+            label="obs.bitrate",
+            icon="upload",
+            text="obs.bitrate_text",
+        ),
+        preset(
+            "obs.disk_space",
+            "disk",
+            "value",
+            w=4,
+            h=2,
+            label="obs.disk_space",
+            icon="disk",
+            text="obs.disk_space_text",
+        ),
+        preset(
+            "obs.preview_monitor",
+            "monitor",
+            "obs.monitor",
+            w=8,
+            h=6,
+            view="preview",
+            every="1",
+        ),
         button("obs.mic", "mic", "obs.mic", icon_on="mic-off"),
         button("obs.record", "record", "obs.record", mode="toggle"),
         button("obs.save_replay", "download", "obs.save_replay"),
@@ -150,9 +323,29 @@ class Obs(Plugin):
         self.samples = deque(maxlen=6)
         self.warned = {}
         self.clock = {"stream": None, "record": None}
-        self.live = {"scene": "", "previous": "", "scenes": [], "streaming": None, "recording": None, "paused": None, "replay": None,
-                     "virtualcam": None, "studio": None, "reconnecting": None, "preview": "", "muted": {}, "volume": {}, "inputs": [],
-                     "visible": {}, "filters": {}, "playing": {}, "profile": "", "collection": "", "transition": "", "transition_ms": None}
+        self.live = {
+            "scene": "",
+            "previous": "",
+            "scenes": [],
+            "streaming": None,
+            "recording": None,
+            "paused": None,
+            "replay": None,
+            "virtualcam": None,
+            "studio": None,
+            "reconnecting": None,
+            "preview": "",
+            "muted": {},
+            "volume": {},
+            "inputs": [],
+            "visible": {},
+            "filters": {},
+            "playing": {},
+            "profile": "",
+            "collection": "",
+            "transition": "",
+            "transition_ms": None,
+        }
         self._offline("connecting")
         self.task = asyncio.create_task(self._keep())
 
@@ -169,7 +362,9 @@ class Obs(Plugin):
 
     def status(self):
         return {
-            "ready": None, "connecting": self.t("obs.connecting"), "auth": self.t("obs.wrong_password"),
+            "ready": None,
+            "connecting": self.t("obs.connecting"),
+            "auth": self.t("obs.wrong_password"),
             "off": self.t("obs.obs_isnt_answering"),
         }.get(self.problem, self.problem)
 
@@ -195,39 +390,64 @@ class Obs(Plugin):
             "views": (lambda: live["scenes"] + list(kinds), "layers"),
         }
         return [("GET", name, self._lister(*spec)) for name, spec in lists.items()] + [
-            ("GET", "sources", self.sources_route), ("GET", "filters", self.filters_route), ("GET", "hotkeys", self.hotkeys_route),
-            ("GET", "monitors", self.monitors_route), ("GET", "levels", self.levels_route), ("GET", "shot", self.shot_route),
+            ("GET", "sources", self.sources_route),
+            ("GET", "filters", self.filters_route),
+            ("GET", "hotkeys", self.hotkeys_route),
+            ("GET", "monitors", self.monitors_route),
+            ("GET", "levels", self.levels_route),
+            ("GET", "shot", self.shot_route),
         ]
 
     @staticmethod
     def _lister(names, icon):
         async def handler(_):
-            return web.json_response([{"value": n, "label": n, "icon": icon} for n in names()])
+            return web.json_response(
+                [{"value": n, "label": n, "icon": icon} for n in names()]
+            )
+
         return handler
 
     async def sources_route(self, req):
         scene = req.query.get("scene", "")
-        return web.json_response([{"value": s, "label": s, "icon": "layers"} for (sc, s) in self.items if sc == scene])
+        return web.json_response(
+            [
+                {"value": s, "label": s, "icon": "layers"}
+                for (sc, s) in self.items
+                if sc == scene
+            ]
+        )
 
     async def filters_route(self, req):
         filters = self.live["filters"].get(req.query.get("source", ""), {})
-        return web.json_response([{"value": f, "label": f, "icon": "sliders"} for f in filters])
+        return web.json_response(
+            [{"value": f, "label": f, "icon": "sliders"} for f in filters]
+        )
 
     async def hotkeys_route(self, _):
         try:
             names = (await self.call("GetHotkeyList")).get("hotkeys") or []
         except GONE:
             names = []
-        return web.json_response([{"value": n, "label": n, "icon": "keyboard"} for n in dict.fromkeys(names)])
+        return web.json_response(
+            [{"value": n, "label": n, "icon": "keyboard"} for n in dict.fromkeys(names)]
+        )
 
     async def monitors_route(self, _):
         try:
             monitors = (await self.call("GetMonitorList")).get("monitors") or []
         except GONE:
             monitors = []
-        return web.json_response([{"value": "-1", "label": self.t("obs.in_a_window"), "icon": "window"}] + [
-            {"value": str(m.get("monitorIndex")), "label": str(m.get("monitorName") or m.get("monitorIndex")), "icon": "monitor"}
-            for m in monitors])
+        return web.json_response(
+            [{"value": "-1", "label": self.t("obs.in_a_window"), "icon": "window"}]
+            + [
+                {
+                    "value": str(m.get("monitorIndex")),
+                    "label": str(m.get("monitorName") or m.get("monitorIndex")),
+                    "icon": "monitor",
+                }
+                for m in monitors
+            ]
+        )
 
     async def levels_route(self, _):
         if not self.config.get("meters") or self.problem != "ready":
@@ -242,7 +462,13 @@ class Obs(Plugin):
 
     async def shot_route(self, req):
         live, view = self.live, req.query.get("view")
-        name = req.query.get("source") if view == "source" else live["preview"] if view == "preview" else ""
+        name = (
+            req.query.get("source")
+            if view == "source"
+            else live["preview"]
+            if view == "preview"
+            else ""
+        )
         name = name or live["scene"]
         try:
             width = max(160, min(1280, int(req.query.get("w") or 480)))
@@ -253,21 +479,38 @@ class Obs(Plugin):
         shot = self.shots.get((name, width))
         if not shot or time.monotonic() - shot[0] > 0.4:
             try:
-                data = (await self.call("GetSourceScreenshot", sourceName=name, imageFormat=self.image, imageWidth=width,
-                                        imageCompressionQuality=60)).get("imageData") or ""
+                data = (
+                    await self.call(
+                        "GetSourceScreenshot",
+                        sourceName=name,
+                        imageFormat=self.image,
+                        imageWidth=width,
+                        imageCompressionQuality=60,
+                    )
+                ).get("imageData") or ""
             except GONE:
                 raise web.HTTPNotFound() from None
             if len(self.shots) > 8:
                 self.shots.clear()
-            shot = self.shots[(name, width)] = (time.monotonic(), base64.b64decode(data.split(",", 1)[-1]))
-        return web.Response(body=shot[1], content_type="image/jpeg" if self.image == "jpg" else "image/png",
-                            headers={"Cache-Control": "no-store"})
+            shot = self.shots[(name, width)] = (
+                time.monotonic(),
+                base64.b64decode(data.split(",", 1)[-1]),
+            )
+        return web.Response(
+            body=shot[1],
+            content_type="image/jpeg" if self.image == "jpg" else "image/png",
+            headers={"Cache-Control": "no-store"},
+        )
 
     # Connection
 
     def _password(self):
         given = self.config.get("password") or ""
-        return given or (own_password() if str(self.config.get("host") or "").strip() in LOCAL else "")
+        return given or (
+            own_password()
+            if str(self.config.get("host") or "").strip() in LOCAL
+            else ""
+        )
 
     def _url(self):
         host = str(self.config.get("host") or "127.0.0.1").strip()
@@ -283,7 +526,12 @@ class Obs(Plugin):
             except AuthFailed:
                 self._offline("auth")
                 wait = 60
-            except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ConnectionError):
+            except (
+                aiohttp.ClientError,
+                OSError,
+                asyncio.TimeoutError,
+                ConnectionError,
+            ):
                 self._offline("off")
             except asyncio.CancelledError:
                 raise
@@ -294,16 +542,28 @@ class Obs(Plugin):
             wait = min(wait * 2, 30)
 
     async def _session(self):
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
-                session.ws_connect(self._url(), protocols=("obswebsocket.json",), heartbeat=20) as ws:
+        async with (
+            aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=None, connect=5)
+            ) as session,
+            session.ws_connect(
+                self._url(), protocols=("obswebsocket.json",), heartbeat=20
+            ) as ws,
+        ):
             hello = (await ws.receive_json(timeout=5))["d"]
             identify = {"rpcVersion": 1, "eventSubscriptions": EVENTS}
             if hello.get("authentication"):
                 challenge = hello["authentication"]
-                identify["authentication"] = secret(self._password(), challenge["salt"], challenge["challenge"])
+                identify["authentication"] = secret(
+                    self._password(), challenge["salt"], challenge["challenge"]
+                )
             await ws.send_json({"op": 1, "d": identify})
             first = await ws.receive(timeout=5)
-            if first.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
+            if first.type in (
+                aiohttp.WSMsgType.CLOSE,
+                aiohttp.WSMsgType.CLOSED,
+                aiohttp.WSMsgType.CLOSING,
+            ):
                 if ws.close_code == AUTH_FAILED or first.data == AUTH_FAILED:
                     raise AuthFailed()
                 raise ConnectionError("closed")
@@ -346,85 +606,148 @@ class Obs(Plugin):
         rid = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self.waiting[rid] = future
-        await self.ws.send_json({"op": 6, "d": {"requestType": kind, "requestId": rid, "requestData": data}})
+        await self.ws.send_json(
+            {"op": 6, "d": {"requestType": kind, "requestId": rid, "requestData": data}}
+        )
         try:
             reply = await asyncio.wait_for(future, _wait)
         finally:
             self.waiting.pop(rid, None)
         status = reply.get("requestStatus") or {}
         if not status.get("result"):
-            raise Refused(status.get("comment") or self.t("obs.obs_refused"), status.get("code"))
+            raise Refused(
+                status.get("comment") or self.t("obs.obs_refused"), status.get("code")
+            )
         return reply.get("responseData") or {}
 
     async def _meter(self, on):
         if self.ws is None:
             return
-        await self.ws.send_json({"op": 3, "d": {"eventSubscriptions": EVENTS | (METERS if on else 0)}})
+        await self.ws.send_json(
+            {"op": 3, "d": {"eventSubscriptions": EVENTS | (METERS if on else 0)}}
+        )
         self.metered = on
         if not on:
             self.levels = {}
 
     async def _sync(self):
         live = self.live
-        formats = (await self.call("GetVersion")).get("supportedImageFormats") or ["jpg"]
+        formats = (await self.call("GetVersion")).get("supportedImageFormats") or [
+            "jpg"
+        ]
         self.image = "jpg" if "jpg" in formats else "png"
         scenes = await self.call("GetSceneList")
         live["scene"] = scenes.get("currentProgramSceneName") or ""
         live["scenes"] = [s["sceneName"] for s in reversed(scenes.get("scenes") or [])]
         special = await self.call("GetSpecialInputs")
-        self.mic, self.special = special.get("mic1") or "", [name for name in special.values() if name]
+        self.mic, self.special = (
+            special.get("mic1") or "",
+            [name for name in special.values() if name],
+        )
         inputs = (await self.call("GetInputList")).get("inputs") or []
-        self.kinds = {i["inputName"]: str(i.get("unversionedInputKind") or i.get("inputKind") or "") for i in inputs}
+        self.kinds = {
+            i["inputName"]: str(
+                i.get("unversionedInputKind") or i.get("inputKind") or ""
+            )
+            for i in inputs
+        }
         muted, volume, monitor = {}, {}, {}
         for name in self.kinds:
             try:
-                muted[name] = (await self.call("GetInputMute", inputName=name))["inputMuted"]
+                muted[name] = (await self.call("GetInputMute", inputName=name))[
+                    "inputMuted"
+                ]
             except RuntimeError:
                 continue
             try:
-                volume[name] = fader((await self.call("GetInputVolume", inputName=name))["inputVolumeMul"])
-                monitor[name] = (await self.call("GetInputAudioMonitorType", inputName=name)).get("monitorType") or MONITORING["off"]
+                volume[name] = fader(
+                    (await self.call("GetInputVolume", inputName=name))[
+                        "inputVolumeMul"
+                    ]
+                )
+                monitor[name] = (
+                    await self.call("GetInputAudioMonitorType", inputName=name)
+                ).get("monitorType") or MONITORING["off"]
             except (RuntimeError, KeyError):
                 pass
-        live["muted"], live["inputs"], live["volume"], self.monitor = muted, list(muted), volume, monitor
+        live["muted"], live["inputs"], live["volume"], self.monitor = (
+            muted,
+            list(muted),
+            volume,
+            monitor,
+        )
         items, visible = {}, {}
         for scene in live["scenes"]:
-            for item in (await self.call("GetSceneItemList", sceneName=scene)).get("sceneItems") or []:
+            for item in (await self.call("GetSceneItemList", sceneName=scene)).get(
+                "sceneItems"
+            ) or []:
                 items[(scene, item["sourceName"])] = item["sceneItemId"]
-                visible.setdefault(scene, {})[item["sourceName"]] = bool(item.get("sceneItemEnabled"))
+                visible.setdefault(scene, {})[item["sourceName"]] = bool(
+                    item.get("sceneItemEnabled")
+                )
         self.items, live["visible"] = items, visible
         filters, playing = {}, {}
         for source in [*self.kinds, *live["scenes"]]:
             try:
-                found = (await self.call("GetSourceFilterList", sourceName=source)).get("filters") or []
+                found = (await self.call("GetSourceFilterList", sourceName=source)).get(
+                    "filters"
+                ) or []
             except RuntimeError:
                 continue
             if found:
-                filters[source] = {f["filterName"]: bool(f.get("filterEnabled")) for f in found}
+                filters[source] = {
+                    f["filterName"]: bool(f.get("filterEnabled")) for f in found
+                }
         for name, kind in self.kinds.items():
             if kind.startswith(MEDIA_KINDS):
                 state = await self._optional("GetMediaInputStatus", inputName=name)
-                playing[name] = (state or {}).get("mediaState") == "OBS_MEDIA_STATE_PLAYING"
+                playing[name] = (state or {}).get(
+                    "mediaState"
+                ) == "OBS_MEDIA_STATE_PLAYING"
         live["filters"], live["playing"] = filters, playing
-        stream, record = await self.call("GetStreamStatus"), await self.call("GetRecordStatus")
-        live["streaming"], live["reconnecting"] = stream.get("outputActive"), bool(stream.get("outputReconnecting"))
-        live["recording"], live["paused"] = record.get("outputActive"), record.get("outputPaused")
+        stream, record = (
+            await self.call("GetStreamStatus"),
+            await self.call("GetRecordStatus"),
+        )
+        live["streaming"], live["reconnecting"] = (
+            stream.get("outputActive"),
+            bool(stream.get("outputReconnecting")),
+        )
+        live["recording"], live["paused"] = (
+            record.get("outputActive"),
+            record.get("outputPaused"),
+        )
         self._output("stream", stream)
         self._output("record", record)
         live["replay"] = self._active(await self._optional("GetReplayBufferStatus"))
         live["virtualcam"] = self._active(await self._optional("GetVirtualCamStatus"))
-        live["studio"] = bool((await self.call("GetStudioModeEnabled")).get("studioModeEnabled"))
+        live["studio"] = bool(
+            (await self.call("GetStudioModeEnabled")).get("studioModeEnabled")
+        )
         live["preview"] = ""
         if live["studio"]:
-            live["preview"] = (await self.call("GetCurrentPreviewScene")).get("currentPreviewSceneName") or ""
+            live["preview"] = (await self.call("GetCurrentPreviewScene")).get(
+                "currentPreviewSceneName"
+            ) or ""
         listed = await self._optional("GetSceneTransitionList") or {}
-        self.transitions = {x["transitionName"]: bool(x.get("transitionFixed")) for x in listed.get("transitions") or []}
+        self.transitions = {
+            x["transitionName"]: bool(x.get("transitionFixed"))
+            for x in listed.get("transitions") or []
+        }
         live["transition"] = listed.get("currentSceneTransitionName") or ""
-        live["transition_ms"] = (await self._optional("GetCurrentSceneTransition") or {}).get("transitionDuration")
+        live["transition_ms"] = (
+            await self._optional("GetCurrentSceneTransition") or {}
+        ).get("transitionDuration")
         profiles = await self._optional("GetProfileList") or {}
-        self.profiles, live["profile"] = profiles.get("profiles") or [], profiles.get("currentProfileName") or ""
+        self.profiles, live["profile"] = (
+            profiles.get("profiles") or [],
+            profiles.get("currentProfileName") or "",
+        )
         collections = await self._optional("GetSceneCollectionList") or {}
-        self.collections, live["collection"] = collections.get("sceneCollections") or [], collections.get("currentSceneCollectionName") or ""
+        self.collections, live["collection"] = (
+            collections.get("sceneCollections") or [],
+            collections.get("currentSceneCollectionName") or "",
+        )
 
     async def _optional(self, kind, **data):
         try:
@@ -438,14 +761,25 @@ class Obs(Plugin):
 
     def _output(self, key, status):
         running = bool(status.get("outputActive")) and not status.get("outputPaused")
-        self.clock[key] = (status.get("outputDuration") or 0, time.monotonic(), running) if status.get("outputActive") else None
+        self.clock[key] = (
+            (status.get("outputDuration") or 0, time.monotonic(), running)
+            if status.get("outputActive")
+            else None
+        )
 
     def _event(self, kind, d):
         live, name = self.live, d.get("inputName")
         state = str(d.get("outputState") or "").replace("OBS_WEBSOCKET_OUTPUT_", "")
         if kind == "InputVolumeMeters":
-            self.levels = {i.get("inputName"): level(max((c[1] for c in i.get("inputLevelsMul") or [] if len(c) > 1), default=0))
-                           for i in d.get("inputs") or []}
+            self.levels = {
+                i.get("inputName"): level(
+                    max(
+                        (c[1] for c in i.get("inputLevelsMul") or [] if len(c) > 1),
+                        default=0,
+                    )
+                )
+                for i in d.get("inputs") or []
+            }
             return
         if kind == "CurrentSceneCollectionChanging":
             self.busy = True
@@ -460,31 +794,80 @@ class Obs(Plugin):
             live["scene"] = d.get("sceneName") or ""
         elif kind == "SceneListChanged":
             live["scenes"] = [s["sceneName"] for s in reversed(d.get("scenes") or [])]
-        elif kind in ("SceneCreated", "SceneRemoved", "SceneNameChanged", "InputCreated", "InputRemoved", "InputNameChanged",
-                      "SceneItemCreated", "SceneItemRemoved", "SourceFilterCreated", "SourceFilterRemoved", "SourceFilterNameChanged",
-                      "CurrentSceneTransitionChanged"):
+        elif kind in (
+            "SceneCreated",
+            "SceneRemoved",
+            "SceneNameChanged",
+            "InputCreated",
+            "InputRemoved",
+            "InputNameChanged",
+            "SceneItemCreated",
+            "SceneItemRemoved",
+            "SourceFilterCreated",
+            "SourceFilterRemoved",
+            "SourceFilterNameChanged",
+            "CurrentSceneTransitionChanged",
+        ):
             self._later()
             return
         elif kind == "InputMuteStateChanged":
             live["muted"] = {**live["muted"], name: bool(d.get("inputMuted"))}
         elif kind == "InputVolumeChanged" and name in live["muted"]:
-            live["volume"] = {**live["volume"], name: fader(d.get("inputVolumeMul") or 0)}
+            live["volume"] = {
+                **live["volume"],
+                name: fader(d.get("inputVolumeMul") or 0),
+            }
         elif kind == "InputAudioMonitorTypeChanged":
-            self.monitor = {**self.monitor, name: d.get("monitorType") or MONITORING["off"]}
-        elif kind in ("MediaInputPlaybackStarted", "MediaInputPlaybackEnded", "MediaInputActionTriggered"):
+            self.monitor = {
+                **self.monitor,
+                name: d.get("monitorType") or MONITORING["off"],
+            }
+        elif kind in (
+            "MediaInputPlaybackStarted",
+            "MediaInputPlaybackEnded",
+            "MediaInputActionTriggered",
+        ):
             verb = str(d.get("mediaAction") or "").rsplit("_", 1)[-1]
-            if kind == "MediaInputActionTriggered" and verb not in ("PLAY", "RESTART", "PAUSE", "STOP"):
+            if kind == "MediaInputActionTriggered" and verb not in (
+                "PLAY",
+                "RESTART",
+                "PAUSE",
+                "STOP",
+            ):
                 return
-            live["playing"] = {**live["playing"], name: kind == "MediaInputPlaybackStarted" or verb in ("PLAY", "RESTART")}
+            live["playing"] = {
+                **live["playing"],
+                name: kind == "MediaInputPlaybackStarted"
+                or verb in ("PLAY", "RESTART"),
+            }
         elif kind == "SceneItemEnableStateChanged":
             scene = d.get("sceneName")
-            source = next((src for (sc, src), iid in self.items.items() if sc == scene and iid == d.get("sceneItemId")), None)
+            source = next(
+                (
+                    src
+                    for (sc, src), iid in self.items.items()
+                    if sc == scene and iid == d.get("sceneItemId")
+                ),
+                None,
+            )
             if source is None:
                 return
-            live["visible"] = {**live["visible"], scene: {**live["visible"].get(scene, {}), source: bool(d.get("sceneItemEnabled"))}}
+            live["visible"] = {
+                **live["visible"],
+                scene: {
+                    **live["visible"].get(scene, {}),
+                    source: bool(d.get("sceneItemEnabled")),
+                },
+            }
         elif kind == "SourceFilterEnableStateChanged":
             source = d.get("sourceName")
-            live["filters"] = {**live["filters"], source: {**live["filters"].get(source, {}), d.get("filterName"): bool(d.get("filterEnabled"))}}
+            live["filters"] = {
+                **live["filters"],
+                source: {
+                    **live["filters"].get(source, {}),
+                    d.get("filterName"): bool(d.get("filterEnabled")),
+                },
+            }
         elif kind == "CurrentSceneTransitionDurationChanged":
             live["transition_ms"] = d.get("transitionDuration")
         elif kind == "CurrentProfileChanged":
@@ -498,13 +881,28 @@ class Obs(Plugin):
         elif kind == "ReplayBufferStateChanged":
             live["replay"] = bool(d.get("outputActive"))
         elif kind == "ReplayBufferSaved":
-            self.record("download", self.t("obs.replay_saved"), ntpath.basename(str(d.get("savedReplayPath") or "")), banner=False)
+            self.record(
+                "download",
+                self.t("obs.replay_saved"),
+                ntpath.basename(str(d.get("savedReplayPath") or "")),
+                banner=False,
+            )
             return
         elif kind == "ScreenshotSaved":
-            self.record("screenshot", self.t("obs.screenshot_saved"), ntpath.basename(str(d.get("savedScreenshotPath") or "")), banner=False)
+            self.record(
+                "screenshot",
+                self.t("obs.screenshot_saved"),
+                ntpath.basename(str(d.get("savedScreenshotPath") or "")),
+                banner=False,
+            )
             return
         elif kind == "RecordFileChanged":
-            self.record("film", self.t("obs.new_recording_file"), ntpath.basename(str(d.get("newOutputPath") or "")), banner=False)
+            self.record(
+                "film",
+                self.t("obs.new_recording_file"),
+                ntpath.basename(str(d.get("newOutputPath") or "")),
+                banner=False,
+            )
             return
         elif kind == "VirtualcamStateChanged":
             live["virtualcam"] = bool(d.get("outputActive"))
@@ -522,7 +920,9 @@ class Obs(Plugin):
                 self.stopping = True
             elif state == "RECONNECTING":
                 live["reconnecting"] = True
-                self._warn("reconnecting", "wifi", self.t("obs.the_stream_is_reconnecting"))
+                self._warn(
+                    "reconnecting", "wifi", self.t("obs.the_stream_is_reconnecting")
+                )
             elif state == "RECONNECTED":
                 live["reconnecting"] = False
                 self._warn("reconnected", "wifi", self.t("obs.the_stream_is_back"))
@@ -531,8 +931,17 @@ class Obs(Plugin):
                 self.clock["stream"] = (0, time.monotonic(), True)
             elif state == "STOPPED":
                 if was and not self.stopping:
-                    self._warn("stopped", "alert", self.t("obs.the_stream_stopped_by_itself"), self.t("obs.the_stream_stopped_by_itself_hint"))
-                self.stopping, live["reconnecting"], self.clock["stream"] = False, False, None
+                    self._warn(
+                        "stopped",
+                        "alert",
+                        self.t("obs.the_stream_stopped_by_itself"),
+                        self.t("obs.the_stream_stopped_by_itself_hint"),
+                    )
+                self.stopping, live["reconnecting"], self.clock["stream"] = (
+                    False,
+                    False,
+                    None,
+                )
         elif kind == "RecordStateChanged":
             live["recording"] = bool(d.get("outputActive"))
             live["paused"] = state == "PAUSED"
@@ -541,7 +950,12 @@ class Obs(Plugin):
             elif state == "STOPPED":
                 self.clock["record"] = None
                 if d.get("outputPath"):
-                    self.record("film", self.t("obs.recording_saved"), ntpath.basename(str(d["outputPath"])), banner=False)
+                    self.record(
+                        "film",
+                        self.t("obs.recording_saved"),
+                        ntpath.basename(str(d["outputPath"])),
+                        banner=False,
+                    )
             else:
                 self.read_at = 0
                 self.refresh()
@@ -570,8 +984,20 @@ class Obs(Plugin):
         self.problem = problem
         self.samples.clear()
         self.clock = {"stream": None, "record": None}
-        self.live = {**self.live, "streaming": None, "recording": None, "paused": None, "replay": None, "virtualcam": None,
-                     "studio": None, "reconnecting": None, "preview": "", "previous": "", "muted": {}, "volume": {}}
+        self.live = {
+            **self.live,
+            "streaming": None,
+            "recording": None,
+            "paused": None,
+            "replay": None,
+            "virtualcam": None,
+            "studio": None,
+            "reconnecting": None,
+            "preview": "",
+            "previous": "",
+            "muted": {},
+            "volume": {},
+        }
         self._publish()
         self.publish({}, part="stats")
         self._tick()
@@ -582,27 +1008,56 @@ class Obs(Plugin):
         def one(name):
             return {name: True} if ready and name else {}
 
-        mixer = [n for n in live["inputs"] if n in self.special or (live["scene"], n) in self.items]
-        self.publish({
-            "connected": ready, "status": self.problem if self.problem in ("ready", "connecting", "auth", "off") else "error",
-            "scene": live["scene"] if ready else "", "scenes": live["scenes"] if ready else [], "current": one(live["scene"]),
-            "previous": live["previous"] if ready else "",
-            "streaming": live["streaming"], "recording": live["recording"], "paused": live["paused"],
-            "reconnecting": live["reconnecting"],
-            "replay": live["replay"], "virtualcam": live["virtualcam"], "studio": live["studio"],
-            "preview": live["preview"] if ready else "", "previewing": one(live["preview"]),
-            "muted": live["muted"], "volume": live["volume"], "inputs": live["inputs"] if ready else [],
-            "mixer": (mixer or live["inputs"]) if ready else [],
-            "monitored": {n: kind != MONITORING["off"] for n, kind in self.monitor.items()} if ready else {},
-            "visible": live["visible"] if ready else {}, "filters": live["filters"] if ready else {},
-            "playing": live["playing"] if ready else {},
-            "profile": live["profile"] if ready else "", "profile_on": one(live["profile"]),
-            "collection": live["collection"] if ready else "", "collection_on": one(live["collection"]),
-            "transition": live["transition"] if ready else "", "transition_on": one(live["transition"]),
-            "transition_ms": live["transition_ms"] if ready else None,
-            "meters": bool(self.config.get("meters")),
-            "mic": self.mic, "mic_muted": bool(live["muted"].get(self.mic)) if ready and self.mic else None,
-        })
+        mixer = [
+            n
+            for n in live["inputs"]
+            if n in self.special or (live["scene"], n) in self.items
+        ]
+        self.publish(
+            {
+                "connected": ready,
+                "status": self.problem
+                if self.problem in ("ready", "connecting", "auth", "off")
+                else "error",
+                "scene": live["scene"] if ready else "",
+                "scenes": live["scenes"] if ready else [],
+                "current": one(live["scene"]),
+                "previous": live["previous"] if ready else "",
+                "streaming": live["streaming"],
+                "recording": live["recording"],
+                "paused": live["paused"],
+                "reconnecting": live["reconnecting"],
+                "replay": live["replay"],
+                "virtualcam": live["virtualcam"],
+                "studio": live["studio"],
+                "preview": live["preview"] if ready else "",
+                "previewing": one(live["preview"]),
+                "muted": live["muted"],
+                "volume": live["volume"],
+                "inputs": live["inputs"] if ready else [],
+                "mixer": (mixer or live["inputs"]) if ready else [],
+                "monitored": {
+                    n: kind != MONITORING["off"] for n, kind in self.monitor.items()
+                }
+                if ready
+                else {},
+                "visible": live["visible"] if ready else {},
+                "filters": live["filters"] if ready else {},
+                "playing": live["playing"] if ready else {},
+                "profile": live["profile"] if ready else "",
+                "profile_on": one(live["profile"]),
+                "collection": live["collection"] if ready else "",
+                "collection_on": one(live["collection"]),
+                "transition": live["transition"] if ready else "",
+                "transition_on": one(live["transition"]),
+                "transition_ms": live["transition_ms"] if ready else None,
+                "meters": bool(self.config.get("meters")),
+                "mic": self.mic,
+                "mic_muted": bool(live["muted"].get(self.mic))
+                if ready and self.mic
+                else None,
+            }
+        )
 
     # Health
 
@@ -615,7 +1070,10 @@ class Obs(Plugin):
         try:
             if self.metered and now > self.meter_until:
                 await self._meter(False)
-            stats, stream, record = [await self.call(kind) for kind in ("GetStats", "GetStreamStatus", "GetRecordStatus")]
+            stats, stream, record = [
+                await self.call(kind)
+                for kind in ("GetStats", "GetStreamStatus", "GetRecordStatus")
+            ]
         except GONE:
             return
         self._output("stream", stream)
@@ -627,11 +1085,18 @@ class Obs(Plugin):
 
     def _tick(self):
         ready = self.problem == "ready"
-        self.publish({key: span(self._elapsed(key)) if ready else "" for key in self.clock}, part="time")
+        self.publish(
+            {key: span(self._elapsed(key)) if ready else "" for key in self.clock},
+            part="time",
+        )
 
     def _elapsed(self, key):
         at = self.clock[key]
-        return 0 if at is None else (at[0] + (time.monotonic() - at[1]) * 1000 * at[2]) / 1000
+        return (
+            0
+            if at is None
+            else (at[0] + (time.monotonic() - at[1]) * 1000 * at[2]) / 1000
+        )
 
     def _measure(self, stats, stream):
         live, now = self.live, time.monotonic()
@@ -639,35 +1104,66 @@ class Obs(Plugin):
         def count(source, key):
             return source.get(key) or 0
 
-        sample = (now, count(stream, "outputBytes"),
-                  count(stats, "renderSkippedFrames"), count(stats, "renderTotalFrames"),
-                  count(stats, "outputSkippedFrames"), count(stats, "outputTotalFrames"),
-                  count(stream, "outputSkippedFrames"), count(stream, "outputTotalFrames"))
+        sample = (
+            now,
+            count(stream, "outputBytes"),
+            count(stats, "renderSkippedFrames"),
+            count(stats, "renderTotalFrames"),
+            count(stats, "outputSkippedFrames"),
+            count(stats, "outputTotalFrames"),
+            count(stream, "outputSkippedFrames"),
+            count(stream, "outputTotalFrames"),
+        )
         last = self.samples[-1] if self.samples else sample
         self.samples.append(sample)
         first = self.samples[0]
-        recent = {key: share(sample[i] - first[i], sample[i + 1] - first[i + 1]) for key, i in (("render", 2), ("encode", 4), ("network", 6))}
+        recent = {
+            key: share(sample[i] - first[i], sample[i + 1] - first[i + 1])
+            for key, i in (("render", 2), ("encode", 4), ("network", 6))
+        }
         worst = max(recent, key=recent.get)
         limit = float(self.config.get("drop_alert") or 0)
-        dropping = bool(limit and (live["streaming"] or live["recording"]) and recent[worst] > limit)
+        dropping = bool(
+            limit and (live["streaming"] or live["recording"]) and recent[worst] > limit
+        )
         disk = count(stats, "availableDiskSpace") / 1024
-        self.publish({
-            "cpu": round(count(stats, "cpuUsage"), 1), "memory": round(count(stats, "memoryUsage")),
-            "fps": round(count(stats, "activeFps")), "frame_ms": round(count(stats, "averageFrameRenderTime"), 1),
-            "disk": round(disk, 1), "low_disk": disk < LOW_DISK_GB,
-            "bitrate": int(round(max(0, sample[1] - last[1]) * 8 / 1000 / (now - last[0]), -1)) if live["streaming"] and now > last[0] else 0,
-            "congestion": round(count(stream, "outputCongestion") * 100),
-            "dropped": sample[6], "dropped_pct": share(sample[6], sample[7]),
-            "render_dropped": sample[2], "render_pct": share(sample[2], sample[3]),
-            "encode_dropped": sample[4], "encode_pct": share(sample[4], sample[5]),
-            "dropping": recent[worst], "dropping_now": dropping,
-        }, part="stats")
+        self.publish(
+            {
+                "cpu": round(count(stats, "cpuUsage"), 1),
+                "memory": round(count(stats, "memoryUsage")),
+                "fps": round(count(stats, "activeFps")),
+                "frame_ms": round(count(stats, "averageFrameRenderTime"), 1),
+                "disk": round(disk, 1),
+                "low_disk": disk < LOW_DISK_GB,
+                "bitrate": int(
+                    round(max(0, sample[1] - last[1]) * 8 / 1000 / (now - last[0]), -1)
+                )
+                if live["streaming"] and now > last[0]
+                else 0,
+                "congestion": round(count(stream, "outputCongestion") * 100),
+                "dropped": sample[6],
+                "dropped_pct": share(sample[6], sample[7]),
+                "render_dropped": sample[2],
+                "render_pct": share(sample[2], sample[3]),
+                "encode_dropped": sample[4],
+                "encode_pct": share(sample[4], sample[5]),
+                "dropping": recent[worst],
+                "dropping_now": dropping,
+            },
+            part="stats",
+        )
         if dropping:
             n = max(1, round(recent[worst]))
-            self._warn("drops", "alert", self.t("obs.obs_is_dropping_frames"), {
-                "render": self.t("obs.frames_missed_rendering", n=n), "encode": self.t("obs.frames_skipped_encoding", n=n),
-                "network": self.t("obs.frames_dropped_network", n=n),
-            }[worst])
+            self._warn(
+                "drops",
+                "alert",
+                self.t("obs.obs_is_dropping_frames"),
+                {
+                    "render": self.t("obs.frames_missed_rendering", n=n),
+                    "encode": self.t("obs.frames_skipped_encoding", n=n),
+                    "network": self.t("obs.frames_dropped_network", n=n),
+                }[worst],
+            )
 
     def _warn(self, key, icon, title, body=""):
         now = time.monotonic()
@@ -678,7 +1174,12 @@ class Obs(Plugin):
 
     def _idle(self):
         live = self.live
-        if live["streaming"] or live["recording"] or live["replay"] or live["virtualcam"]:
+        if (
+            live["streaming"]
+            or live["recording"]
+            or live["replay"]
+            or live["virtualcam"]
+        ):
             raise RuntimeError(self.t("obs.stop_the_outputs_first"))
 
     async def _while_recording(self, kind, refused, **data):
@@ -687,50 +1188,95 @@ class Obs(Plugin):
         try:
             await self.call(kind, **data)
         except Refused as e:
-            raise RuntimeError({UNKNOWN_REQUEST: self.t("obs.needs_a_newer_obs"), NOT_RUNNING: self.t("obs.not_recording_now")}.get(e.code, refused)) from None
+            raise RuntimeError(
+                {
+                    UNKNOWN_REQUEST: self.t("obs.needs_a_newer_obs"),
+                    NOT_RUNNING: self.t("obs.not_recording_now"),
+                }.get(e.code, refused)
+            ) from None
 
     # Actions
 
-    @action("scene", "obs.switch_scene", icon="video", active="obs.current.{scene}", fields=[
-        field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
-    ])
+    @action(
+        "scene",
+        "obs.switch_scene",
+        icon="video",
+        active="obs.current.{scene}",
+        fields=[
+            field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
+        ],
+    )
     async def scene(self, scene=""):
         if not scene:
             raise ValueError(self.t("obs.pick_a_scene"))
         await self.call("SetCurrentProgramScene", sceneName=scene)
 
-    @action("previous_scene", "obs.back_to_the_previous_scene", icon="swap", short="obs.previous_scene")
+    @action(
+        "previous_scene",
+        "obs.back_to_the_previous_scene",
+        icon="swap",
+        short="obs.previous_scene",
+    )
     async def previous_scene(self):
         if self.ws is not None and not self.live["previous"]:
             raise RuntimeError(self.t("obs.no_previous_scene"))
         await self.call("SetCurrentProgramScene", sceneName=self.live["previous"])
 
-    @action("mic", "obs.mute_the_mic", icon="mic", icon_on="mic-off", active="obs.mic_muted")
+    @action(
+        "mic", "obs.mute_the_mic", icon="mic", icon_on="mic-off", active="obs.mic_muted"
+    )
     async def mic_action(self):
         if not self.mic:
             raise RuntimeError(self.t("obs.no_mic_in_obs"))
         await self.call("ToggleInputMute", inputName=self.mic)
 
-    @action("mute", "obs.mute_an_audio_source", icon="volume", icon_on="volume-off", active="obs.muted.{input}", fields=[
-        field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs"),
-    ])
+    @action(
+        "mute",
+        "obs.mute_an_audio_source",
+        icon="volume",
+        icon_on="volume-off",
+        active="obs.muted.{input}",
+        fields=[
+            field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs"),
+        ],
+    )
     async def mute(self, input=""):
         if not input:
             raise ValueError(self.t("obs.pick_an_audio_source"))
         await self.call("ToggleInputMute", inputName=input)
 
-    @action("record", "obs.recording", icon="record", active="obs.recording", fields=[
-        field("mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES),
-    ])
+    @action(
+        "record",
+        "obs.recording",
+        icon="record",
+        active="obs.recording",
+        fields=[
+            field(
+                "mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES
+            ),
+        ],
+    )
     async def record_action(self, mode="toggle"):
-        await self.call({"start": "StartRecord", "stop": "StopRecord"}.get(mode, "ToggleRecord"))
+        await self.call(
+            {"start": "StartRecord", "stop": "StopRecord"}.get(mode, "ToggleRecord")
+        )
 
-    @action("stream", "obs.stream", icon="broadcast", active="obs.streaming", fields=[
-        field("mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES),
-    ])
+    @action(
+        "stream",
+        "obs.stream",
+        icon="broadcast",
+        active="obs.streaming",
+        fields=[
+            field(
+                "mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES
+            ),
+        ],
+    )
     async def stream(self, mode="toggle"):
         ending = bool(self.live["streaming"]) and mode != "start"
-        await self.call({"start": "StartStream", "stop": "StopStream"}.get(mode, "ToggleStream"))
+        await self.call(
+            {"start": "StartStream", "stop": "StopStream"}.get(mode, "ToggleStream")
+        )
         self.stopping = self.stopping or ending
 
     @action("pause", "obs.pause_recording", icon="pause", active="obs.paused")
@@ -739,39 +1285,94 @@ class Obs(Plugin):
             raise RuntimeError(self.t("obs.not_recording_now"))
         await self.call("ToggleRecordPause")
 
-    @action("chapter", "obs.add_a_chapter_marker", icon="bookmark", short="obs.chapter", fields=[
-        field("name", "obs.chapter_name", help="obs.chapter_help"),
-    ])
+    @action(
+        "chapter",
+        "obs.add_a_chapter_marker",
+        icon="bookmark",
+        short="obs.chapter",
+        fields=[
+            field("name", "obs.chapter_name", help="obs.chapter_help"),
+        ],
+    )
     async def chapter(self, name=""):
         name = str(name or "").strip()
-        await self._while_recording("CreateRecordChapter", self.t("obs.chapters_need_hybrid_mp4"), **({"chapterName": name} if name else {}))
-        self.record("bookmark", self.t("obs.chapter_added"), f"{span(self._elapsed('record'))} {name}".strip(), banner=False)
+        await self._while_recording(
+            "CreateRecordChapter",
+            self.t("obs.chapters_need_hybrid_mp4"),
+            **({"chapterName": name} if name else {}),
+        )
+        self.record(
+            "bookmark",
+            self.t("obs.chapter_added"),
+            f"{span(self._elapsed('record'))} {name}".strip(),
+            banner=False,
+        )
 
     @action("split", "obs.split_the_recording_file", icon="scissors", short="obs.split")
     async def split(self):
-        await self._while_recording("SplitRecordFile", self.t("obs.turn_on_file_splitting"))
+        await self._while_recording(
+            "SplitRecordFile", self.t("obs.turn_on_file_splitting")
+        )
 
-    @action("screenshot", "obs.save_a_screenshot", icon="screenshot", short="obs.screenshot", fields=[
-        field("source", "obs.what_to_capture", kind="remote", url="/p/obs/views", help="obs.what_to_capture_help"),
-        field("folder", "obs.folder", help="obs.folder_help"),
-        field("format", "obs.format", kind="select", default="png", choices=[["png", "PNG"], ["jpg", "JPEG"]]),
-    ])
+    @action(
+        "screenshot",
+        "obs.save_a_screenshot",
+        icon="screenshot",
+        short="obs.screenshot",
+        fields=[
+            field(
+                "source",
+                "obs.what_to_capture",
+                kind="remote",
+                url="/p/obs/views",
+                help="obs.what_to_capture_help",
+            ),
+            field("folder", "obs.folder", help="obs.folder_help"),
+            field(
+                "format",
+                "obs.format",
+                kind="select",
+                default="png",
+                choices=[["png", "PNG"], ["jpg", "JPEG"]],
+            ),
+        ],
+    )
     async def screenshot(self, source="", folder="", format="png"):
-        folder = str(folder or "").strip() or (await self.call("GetRecordDirectory")).get("recordDirectory") or ""
+        folder = (
+            str(folder or "").strip()
+            or (await self.call("GetRecordDirectory")).get("recordDirectory")
+            or ""
+        )
         if not folder:
             raise ValueError(self.t("obs.pick_a_folder"))
         name = f"Screenshot {datetime.now():%Y-%m-%d %H-%M-%S}.{'jpg' if format == 'jpg' else 'png'}"
-        await self.call("SaveSourceScreenshot", sourceName=source or self.live["scene"], imageFormat="jpg" if format == "jpg" else "png",
-                        imageFilePath=folder.rstrip("/\\") + "/" + name)
+        await self.call(
+            "SaveSourceScreenshot",
+            sourceName=source or self.live["scene"],
+            imageFormat="jpg" if format == "jpg" else "png",
+            imageFilePath=folder.rstrip("/\\") + "/" + name,
+        )
         self.record("screenshot", self.t("obs.screenshot_saved"), name, banner=False)
 
-    @action("replay", "obs.replay_buffer", icon="repeat", active="obs.replay", fields=[
-        field("mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES),
-    ])
+    @action(
+        "replay",
+        "obs.replay_buffer",
+        icon="repeat",
+        active="obs.replay",
+        fields=[
+            field(
+                "mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES
+            ),
+        ],
+    )
     async def replay(self, mode="toggle"):
         if self.ws is not None and self.live["replay"] is None:
             raise RuntimeError(self.t("obs.turn_on_the_replay_buffer_in_obs"))
-        await self.call({"start": "StartReplayBuffer", "stop": "StopReplayBuffer"}.get(mode, "ToggleReplayBuffer"))
+        await self.call(
+            {"start": "StartReplayBuffer", "stop": "StopReplayBuffer"}.get(
+                mode, "ToggleReplayBuffer"
+            )
+        )
 
     @action("save_replay", "obs.save_the_replay", icon="download")
     async def save_replay(self):
@@ -779,18 +1380,50 @@ class Obs(Plugin):
             raise RuntimeError(self.t("obs.start_the_replay_buffer_first"))
         await self.call("SaveReplayBuffer")
 
-    @action("virtualcam", "obs.virtual_camera", icon="camera", active="obs.virtualcam", fields=[
-        field("mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES),
-    ])
+    @action(
+        "virtualcam",
+        "obs.virtual_camera",
+        icon="camera",
+        active="obs.virtualcam",
+        fields=[
+            field(
+                "mode", "obs.what_to_do", kind="select", default="toggle", choices=MODES
+            ),
+        ],
+    )
     async def virtualcam(self, mode="toggle"):
-        await self.call({"start": "StartVirtualCam", "stop": "StopVirtualCam"}.get(mode, "ToggleVirtualCam"))
+        await self.call(
+            {"start": "StartVirtualCam", "stop": "StopVirtualCam"}.get(
+                mode, "ToggleVirtualCam"
+            )
+        )
 
-    @action("source", "obs.show_or_hide_a_source", icon="layers", active="obs.visible.{scene}.{source}", fields=[
-        field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
-        field("source", "obs.source", kind="remote", url="/p/obs/sources?scene={scene}"),
-        field("mode", "obs.what_to_do", kind="select", default="toggle",
-              choices=[["toggle", "obs.toggle"], ["show", "obs.show"], ["hide", "obs.hide"]]),
-    ])
+    @action(
+        "source",
+        "obs.show_or_hide_a_source",
+        icon="layers",
+        active="obs.visible.{scene}.{source}",
+        fields=[
+            field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
+            field(
+                "source",
+                "obs.source",
+                kind="remote",
+                url="/p/obs/sources?scene={scene}",
+            ),
+            field(
+                "mode",
+                "obs.what_to_do",
+                kind="select",
+                default="toggle",
+                choices=[
+                    ["toggle", "obs.toggle"],
+                    ["show", "obs.show"],
+                    ["hide", "obs.hide"],
+                ],
+            ),
+        ],
+    )
     async def source(self, scene="", source="", mode="toggle"):
         if self.ws is None:
             raise RuntimeError(self.t("obs.obs_isnt_connected"))
@@ -798,137 +1431,333 @@ class Obs(Plugin):
         if item is None:
             raise ValueError(self.t("obs.pick_a_source"))
         now = self.live["visible"].get(scene, {}).get(source)
-        await self.call("SetSceneItemEnabled", sceneName=scene, sceneItemId=item,
-                        sceneItemEnabled={"show": True, "hide": False}.get(mode, not now))
+        await self.call(
+            "SetSceneItemEnabled",
+            sceneName=scene,
+            sceneItemId=item,
+            sceneItemEnabled={"show": True, "hide": False}.get(mode, not now),
+        )
 
-    @action("filter", "obs.turn_a_filter_on_or_off", icon="sliders", active="obs.filters.{source}.{filter}", fields=[
-        field("source", "obs.source", kind="remote", url="/p/obs/filtered", help="obs.filter_source_help"),
-        field("filter", "obs.filter", kind="remote", url="/p/obs/filters?source={source}"),
-        field("mode", "obs.what_to_do", kind="select", default="toggle",
-              choices=[["toggle", "obs.toggle"], ["on", "obs.turn_on"], ["off", "obs.turn_off"]]),
-    ])
+    @action(
+        "filter",
+        "obs.turn_a_filter_on_or_off",
+        icon="sliders",
+        active="obs.filters.{source}.{filter}",
+        fields=[
+            field(
+                "source",
+                "obs.source",
+                kind="remote",
+                url="/p/obs/filtered",
+                help="obs.filter_source_help",
+            ),
+            field(
+                "filter",
+                "obs.filter",
+                kind="remote",
+                url="/p/obs/filters?source={source}",
+            ),
+            field(
+                "mode",
+                "obs.what_to_do",
+                kind="select",
+                default="toggle",
+                choices=[
+                    ["toggle", "obs.toggle"],
+                    ["on", "obs.turn_on"],
+                    ["off", "obs.turn_off"],
+                ],
+            ),
+        ],
+    )
     async def filter(self, source="", filter="", mode="toggle"):
         if not source or not filter:
             raise ValueError(self.t("obs.pick_a_source_and_a_filter"))
         now = self.live["filters"].get(source, {}).get(filter)
-        await self.call("SetSourceFilterEnabled", sourceName=source, filterName=filter,
-                        filterEnabled={"on": True, "off": False}.get(mode, not now))
+        await self.call(
+            "SetSourceFilterEnabled",
+            sourceName=source,
+            filterName=filter,
+            filterEnabled={"on": True, "off": False}.get(mode, not now),
+        )
 
-    @control("volume", "obs.volume_of_a_source", icon="volume", value="obs.volume.{input}", muted="obs.muted.{input}", tap="obs.mute",
-             fields=[field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs")])
+    @control(
+        "volume",
+        "obs.volume_of_a_source",
+        icon="volume",
+        value="obs.volume.{input}",
+        muted="obs.muted.{input}",
+        tap="obs.mute",
+        fields=[field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs")],
+    )
     async def volume(self, value=0, input=""):
         input = input or self.mic
         if not input:
             raise ValueError(self.t("obs.pick_an_audio_source"))
-        await self.call("SetInputVolume", inputName=input, inputVolumeMul=max(0.0, min(1.0, float(value))) ** 3)
+        await self.call(
+            "SetInputVolume",
+            inputName=input,
+            inputVolumeMul=max(0.0, min(1.0, float(value))) ** 3,
+        )
 
-    @action("set_volume", "obs.set_the_volume_of_a_source", icon="volume", fields=[
-        field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs"),
-        field("level", "obs.level", kind="number", default=50, help="obs.level_help"),
-    ])
+    @action(
+        "set_volume",
+        "obs.set_the_volume_of_a_source",
+        icon="volume",
+        fields=[
+            field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs"),
+            field(
+                "level", "obs.level", kind="number", default=50, help="obs.level_help"
+            ),
+        ],
+    )
     async def set_volume(self, input="", level=50):
         await self.volume(value=float(level or 0) / 100, input=input)
 
-    @action("monitoring", "obs.audio_monitoring", icon="headphones", active="obs.monitored.{input}", fields=[
-        field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs"),
-        field("mode", "obs.what_to_do", kind="select", default="toggle", choices=[
-            ["toggle", "obs.toggle"], ["off", "obs.monitor_off"], ["monitor", "obs.monitor_only"], ["both", "obs.monitor_and_output"]]),
-    ])
+    @action(
+        "monitoring",
+        "obs.audio_monitoring",
+        icon="headphones",
+        active="obs.monitored.{input}",
+        fields=[
+            field("input", "obs.audio_source", kind="remote", url="/p/obs/inputs"),
+            field(
+                "mode",
+                "obs.what_to_do",
+                kind="select",
+                default="toggle",
+                choices=[
+                    ["toggle", "obs.toggle"],
+                    ["off", "obs.monitor_off"],
+                    ["monitor", "obs.monitor_only"],
+                    ["both", "obs.monitor_and_output"],
+                ],
+            ),
+        ],
+    )
     async def monitoring(self, input="", mode="toggle"):
         if not input:
             raise ValueError(self.t("obs.pick_an_audio_source"))
         if mode not in MONITORING:
-            mode = "off" if self.monitor.get(input, MONITORING["off"]) != MONITORING["off"] else "both"
-        await self.call("SetInputAudioMonitorType", inputName=input, monitorType=MONITORING[mode])
+            mode = (
+                "off"
+                if self.monitor.get(input, MONITORING["off"]) != MONITORING["off"]
+                else "both"
+            )
+        await self.call(
+            "SetInputAudioMonitorType", inputName=input, monitorType=MONITORING[mode]
+        )
 
-    @action("media", "obs.control_a_media_source", icon="play", icon_on="pause", active="obs.playing.{input}", fields=[
-        field("input", "obs.media_source", kind="remote", url="/p/obs/media"),
-        field("mode", "obs.what_to_do", kind="select", default="toggle", choices=[
-            ["toggle", "obs.play_or_pause"], ["play", "obs.play"], ["pause", "obs.pause"], ["restart", "obs.restart"],
-            ["stop", "obs.stop"], ["next", "obs.next"], ["previous", "obs.previous"]]),
-    ])
+    @action(
+        "media",
+        "obs.control_a_media_source",
+        icon="play",
+        icon_on="pause",
+        active="obs.playing.{input}",
+        fields=[
+            field("input", "obs.media_source", kind="remote", url="/p/obs/media"),
+            field(
+                "mode",
+                "obs.what_to_do",
+                kind="select",
+                default="toggle",
+                choices=[
+                    ["toggle", "obs.play_or_pause"],
+                    ["play", "obs.play"],
+                    ["pause", "obs.pause"],
+                    ["restart", "obs.restart"],
+                    ["stop", "obs.stop"],
+                    ["next", "obs.next"],
+                    ["previous", "obs.previous"],
+                ],
+            ),
+        ],
+    )
     async def media(self, input="", mode="toggle"):
         if not input:
             raise ValueError(self.t("obs.pick_a_media_source"))
         if mode not in ("play", "pause", "restart", "stop", "next", "previous"):
             mode = "pause" if self.live["playing"].get(input) else "play"
-        await self.call("TriggerMediaInputAction", inputName=input, mediaAction=f"OBS_WEBSOCKET_MEDIA_INPUT_ACTION_{mode.upper()}")
+        await self.call(
+            "TriggerMediaInputAction",
+            inputName=input,
+            mediaAction=f"OBS_WEBSOCKET_MEDIA_INPUT_ACTION_{mode.upper()}",
+        )
 
-    @action("text", "obs.set_the_text_of_a_source", icon="type", fields=[
-        field("input", "obs.text_source", kind="remote", url="/p/obs/texts"),
-        field("text", "obs.text", kind="textarea"),
-    ])
+    @action(
+        "text",
+        "obs.set_the_text_of_a_source",
+        icon="type",
+        fields=[
+            field("input", "obs.text_source", kind="remote", url="/p/obs/texts"),
+            field("text", "obs.text", kind="textarea"),
+        ],
+    )
     async def text(self, input="", text=""):
         if not input:
             raise ValueError(self.t("obs.pick_a_text_source"))
-        await self.call("SetInputSettings", inputName=input, inputSettings={"text": str(text)})
+        await self.call(
+            "SetInputSettings", inputName=input, inputSettings={"text": str(text)}
+        )
 
-    @action("refresh_browser", "obs.refresh_a_browser_source", icon="refresh", fields=[
-        field("input", "obs.browser_source", kind="remote", url="/p/obs/browsers"),
-    ])
+    @action(
+        "refresh_browser",
+        "obs.refresh_a_browser_source",
+        icon="refresh",
+        fields=[
+            field("input", "obs.browser_source", kind="remote", url="/p/obs/browsers"),
+        ],
+    )
     async def refresh_browser(self, input=""):
         if not input:
             raise ValueError(self.t("obs.pick_a_browser_source"))
-        await self.call("PressInputPropertiesButton", inputName=input, propertyName="refreshnocache")
+        await self.call(
+            "PressInputPropertiesButton", inputName=input, propertyName="refreshnocache"
+        )
 
-    @action("set_transition", "obs.set_the_transition", icon="swap", active="obs.transition_on.{transition}", fields=[
-        field("transition", "obs.transition_name", kind="remote", url="/p/obs/transitions"),
-        field("duration", "obs.duration", kind="number", help="obs.duration_help"),
-    ])
+    @action(
+        "set_transition",
+        "obs.set_the_transition",
+        icon="swap",
+        active="obs.transition_on.{transition}",
+        fields=[
+            field(
+                "transition",
+                "obs.transition_name",
+                kind="remote",
+                url="/p/obs/transitions",
+            ),
+            field("duration", "obs.duration", kind="number", help="obs.duration_help"),
+        ],
+    )
     async def set_transition(self, transition="", duration=None):
         if not transition and not duration:
             raise ValueError(self.t("obs.pick_a_transition"))
         if transition:
             await self.call("SetCurrentSceneTransition", transitionName=transition)
         if duration and not self.transitions.get(transition or self.live["transition"]):
-            await self.call("SetCurrentSceneTransitionDuration", transitionDuration=max(50, min(20000, int(duration))))
+            await self.call(
+                "SetCurrentSceneTransitionDuration",
+                transitionDuration=max(50, min(20000, int(duration))),
+            )
 
-    @action("profile", "obs.switch_profile", icon="user", active="obs.profile_on.{profile}", fields=[
-        field("profile", "obs.profile", kind="remote", url="/p/obs/profiles"),
-    ])
+    @action(
+        "profile",
+        "obs.switch_profile",
+        icon="user",
+        active="obs.profile_on.{profile}",
+        fields=[
+            field("profile", "obs.profile", kind="remote", url="/p/obs/profiles"),
+        ],
+    )
     async def profile(self, profile=""):
         if not profile:
             raise ValueError(self.t("obs.pick_a_profile"))
         self._idle()
         await self.call("SetCurrentProfile", profileName=profile)
 
-    @action("collection", "obs.switch_scene_collection", icon="folder", active="obs.collection_on.{collection}", fields=[
-        field("collection", "obs.scene_collection", kind="remote", url="/p/obs/collections"),
-    ])
+    @action(
+        "collection",
+        "obs.switch_scene_collection",
+        icon="folder",
+        active="obs.collection_on.{collection}",
+        fields=[
+            field(
+                "collection",
+                "obs.scene_collection",
+                kind="remote",
+                url="/p/obs/collections",
+            ),
+        ],
+    )
     async def collection(self, collection=""):
         if not collection:
             raise ValueError(self.t("obs.pick_a_scene_collection"))
         self._idle()
-        await self.call("SetCurrentSceneCollection", _wait=30, sceneCollectionName=collection)
+        await self.call(
+            "SetCurrentSceneCollection", _wait=30, sceneCollectionName=collection
+        )
 
-    @action("hotkey", "obs.trigger_an_obs_hotkey", icon="keyboard", fields=[
-        field("hotkey", "obs.hotkey", kind="remote", url="/p/obs/hotkeys", help="obs.hotkey_help"),
-    ])
+    @action(
+        "hotkey",
+        "obs.trigger_an_obs_hotkey",
+        icon="keyboard",
+        fields=[
+            field(
+                "hotkey",
+                "obs.hotkey",
+                kind="remote",
+                url="/p/obs/hotkeys",
+                help="obs.hotkey_help",
+            ),
+        ],
+    )
     async def hotkey(self, hotkey=""):
         if not hotkey:
             raise ValueError(self.t("obs.pick_a_hotkey"))
         await self.call("TriggerHotkeyByName", hotkeyName=hotkey)
 
-    @action("projector", "obs.open_a_projector", icon="tv", fields=[
-        field("view", "obs.what_to_show", kind="select", default="program", choices=[
-            ["program", "obs.program"], ["preview", "obs.preview"], ["multiview", "obs.multiview"], ["source", "obs.one_source"]]),
-        field("source", "obs.source", kind="remote", url="/p/obs/views", help="obs.one_source_help"),
-        field("monitor", "obs.where", kind="remote", url="/p/obs/monitors"),
-    ])
+    @action(
+        "projector",
+        "obs.open_a_projector",
+        icon="tv",
+        fields=[
+            field(
+                "view",
+                "obs.what_to_show",
+                kind="select",
+                default="program",
+                choices=[
+                    ["program", "obs.program"],
+                    ["preview", "obs.preview"],
+                    ["multiview", "obs.multiview"],
+                    ["source", "obs.one_source"],
+                ],
+            ),
+            field(
+                "source",
+                "obs.source",
+                kind="remote",
+                url="/p/obs/views",
+                help="obs.one_source_help",
+            ),
+            field("monitor", "obs.where", kind="remote", url="/p/obs/monitors"),
+        ],
+    )
     async def projector(self, view="program", source="", monitor="-1"):
         where = int(monitor) if str(monitor).lstrip("-").isdigit() else -1
         if view != "source":
-            await self.call("OpenVideoMixProjector", videoMixType=f"OBS_WEBSOCKET_VIDEO_MIX_TYPE_{MIXES.get(view, 'PROGRAM')}", monitorIndex=where)
+            await self.call(
+                "OpenVideoMixProjector",
+                videoMixType=f"OBS_WEBSOCKET_VIDEO_MIX_TYPE_{MIXES.get(view, 'PROGRAM')}",
+                monitorIndex=where,
+            )
         elif source:
-            await self.call("OpenSourceProjector", sourceName=source, monitorIndex=where)
+            await self.call(
+                "OpenSourceProjector", sourceName=source, monitorIndex=where
+            )
         else:
             raise ValueError(self.t("obs.pick_a_source_to_show"))
 
-    @action("properties", "obs.open_a_source_window", icon="window", fields=[
-        field("input", "obs.source", kind="remote", url="/p/obs/all"),
-        field("window", "obs.window", kind="select", default="properties", choices=[
-            ["properties", "obs.properties"], ["filters", "obs.filters"], ["interact", "obs.interact"]]),
-    ])
+    @action(
+        "properties",
+        "obs.open_a_source_window",
+        icon="window",
+        fields=[
+            field("input", "obs.source", kind="remote", url="/p/obs/all"),
+            field(
+                "window",
+                "obs.window",
+                kind="select",
+                default="properties",
+                choices=[
+                    ["properties", "obs.properties"],
+                    ["filters", "obs.filters"],
+                    ["interact", "obs.interact"],
+                ],
+            ),
+        ],
+    )
     async def properties(self, input="", window="properties"):
         if not input:
             raise ValueError(self.t("obs.pick_a_source_to_open"))
@@ -938,11 +1767,19 @@ class Obs(Plugin):
     async def studio(self):
         if self.ws is None:
             raise RuntimeError(self.t("obs.obs_isnt_connected"))
-        await self.call("SetStudioModeEnabled", studioModeEnabled=not self.live["studio"])
+        await self.call(
+            "SetStudioModeEnabled", studioModeEnabled=not self.live["studio"]
+        )
 
-    @action("preview", "obs.preview_a_scene", icon="video", active="obs.previewing.{scene}", fields=[
-        field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
-    ])
+    @action(
+        "preview",
+        "obs.preview_a_scene",
+        icon="video",
+        active="obs.previewing.{scene}",
+        fields=[
+            field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
+        ],
+    )
     async def preview(self, scene=""):
         if not scene:
             raise ValueError(self.t("obs.pick_a_scene"))

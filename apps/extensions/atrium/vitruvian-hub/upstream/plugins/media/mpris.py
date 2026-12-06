@@ -39,7 +39,15 @@ class Backend:
             except Exception:
                 continue
             wanted = bool(prefer) and prefer in name.lower()
-            states.append((not wanted, RANK.get(props.get("PlaybackStatus"), 2), "plasma-browser-integration" in name, name, props))
+            states.append(
+                (
+                    not wanted,
+                    RANK.get(props.get("PlaybackStatus"), 2),
+                    "plasma-browser-integration" in name,
+                    name,
+                    props,
+                )
+            )
         if not states:
             return None, {}
         _, _, _, name, props = min(states, key=lambda s: s[:3])
@@ -57,8 +65,15 @@ class Backend:
             pos = (await dbus.get(name, PATH, PLAYER, "Position")) / 1e6
         except Exception:
             pos = (props.get("Position") or 0) / 1e6
-        return {"title": meta.get("xesam:title") or "", "artist": artist, "playing": props.get("PlaybackStatus") == "Playing",
-                "pos": max(pos, 0), "dur": (meta.get("mpris:length") or 0) / 1e6, "art": meta.get("mpris:artUrl") or "", "app": name[len(PREFIX):].lower()}
+        return {
+            "title": meta.get("xesam:title") or "",
+            "artist": artist,
+            "playing": props.get("PlaybackStatus") == "Playing",
+            "pos": max(pos, 0),
+            "dur": (meta.get("mpris:length") or 0) / 1e6,
+            "art": meta.get("mpris:artUrl") or "",
+            "app": name[len(PREFIX) :].lower(),
+        }
 
     async def art(self, prefer):
         state = await self.read(prefer)

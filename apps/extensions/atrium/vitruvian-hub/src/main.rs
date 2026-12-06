@@ -307,15 +307,16 @@ impl HubState {
             }
         }
 
-        let note = snap
-            .last_notice
-            .as_deref()
-            .or(self.action_note.as_deref());
+        let note = snap.last_notice.as_deref().or(self.action_note.as_deref());
         if let Some(notice) = note {
             blocks.push(text(notice).style("caption").into());
         }
 
-        blocks.push(button("openEditor", "Open Dashboard Editor").style("prominent").into());
+        blocks.push(
+            button("openEditor", "Open Dashboard Editor")
+                .style("prominent")
+                .into(),
+        );
         blocks.push(
             button(
                 "discoverDisplays",
@@ -378,15 +379,15 @@ impl HubState {
                 continue;
             }
             let tok = ip_token(&dev.ip);
-            let kind = if dev.touch { "Touch display" } else { "Cast screen" };
+            let kind = if dev.touch {
+                "Touch display"
+            } else {
+                "Cast screen"
+            };
             blocks.push(
                 row(dev.name.as_str())
                     .subtitle(format!("{} • {} ({})", dev.ip, dev.model, kind))
-                    .icon(if dev.touch {
-                        "display"
-                    } else {
-                        "tv"
-                    })
+                    .icon(if dev.touch { "display" } else { "tv" })
                     .trailing("Ready")
                     .into(),
             );
@@ -689,11 +690,7 @@ fn on_preferences_changed(app: &mut App<'_>, hub: &mut HubState, values: &Map<St
     let _ = hub.sync_status(app);
 }
 
-fn after_command(
-    app: &mut App<'_>,
-    hub: &mut HubState,
-    island: &Panel,
-) -> Result<(), ToolError> {
+fn after_command(app: &mut App<'_>, hub: &mut HubState, island: &Panel) -> Result<(), ToolError> {
     hub.sync_status(app)?;
     let page = hub.island_page(app);
     island.render(app, &page);
@@ -852,7 +849,10 @@ mod tests {
 
     #[test]
     fn sentry_dsn_handles_empty_and_default() {
-        assert_eq!(resolve_sentry_dsn(None), Some(DEFAULT_SENTRY_DSN.to_string()));
+        assert_eq!(
+            resolve_sentry_dsn(None),
+            Some(DEFAULT_SENTRY_DSN.to_string())
+        );
         assert_eq!(resolve_sentry_dsn(Some("")), None);
         assert_eq!(resolve_sentry_dsn(Some("   ")), None);
         assert_eq!(
