@@ -9,41 +9,19 @@ from aiohttp import web
 
 from dashhub.api import Plugin, action, button, control, field, preset, slider
 
-MODES = [
-    ["toggle", "streamlabs.toggle"],
-    ["start", "streamlabs.start"],
-    ["stop", "streamlabs.stop"],
-]
+MODES = [["toggle", "streamlabs.toggle"], ["start", "streamlabs.start"], ["stop", "streamlabs.stop"]]
 LIVE = {"live", "starting", "reconnecting"}
 REPLAY_ON = {"running", "saving"}
 EVENTS = [
-    ("ScenesService", "sceneSwitched"),
-    ("ScenesService", "sceneAdded"),
-    ("ScenesService", "sceneRemoved"),
-    ("ScenesService", "itemAdded"),
-    ("ScenesService", "itemRemoved"),
-    ("ScenesService", "itemUpdated"),
-    ("StreamingService", "streamingStatusChange"),
-    ("StreamingService", "recordingStatusChange"),
+    ("ScenesService", "sceneSwitched"), ("ScenesService", "sceneAdded"), ("ScenesService", "sceneRemoved"),
+    ("ScenesService", "itemAdded"), ("ScenesService", "itemRemoved"), ("ScenesService", "itemUpdated"),
+    ("StreamingService", "streamingStatusChange"), ("StreamingService", "recordingStatusChange"),
     ("StreamingService", "replayBufferStatusChange"),
-    ("SourcesService", "sourceUpdated"),
-    ("AudioService", "audioSourceUpdated"),
-    ("TransitionsService", "studioModeChanged"),
+    ("SourcesService", "sourceUpdated"), ("AudioService", "audioSourceUpdated"), ("TransitionsService", "studioModeChanged"),
     ("SceneCollectionsService", "collectionSwitched"),
 ]
 SOCKET = "wss://sockets.streamlabs.com"
-KINDS = [
-    "follow",
-    "subscription",
-    "gift",
-    "bits",
-    "tip",
-    "raid",
-    "host",
-    "superchat",
-    "member",
-    "warning",
-]
+KINDS = ["follow", "subscription", "gift", "bits", "tip", "raid", "host", "superchat", "member", "warning"]
 SAMPLES = {
     "follow": ("follow", "twitch_account", {}),
     "subscription": ("subscription", "twitch_account", {"months": 3}),
@@ -60,11 +38,7 @@ GONE = (RuntimeError, ConnectionError, asyncio.TimeoutError)
 
 def span(seconds):
     s = int(max(0, seconds))
-    return (
-        f"{s // 3600}:{s % 3600 // 60:02}:{s % 60:02}"
-        if s >= 3600
-        else f"{s // 60:02}:{s % 60:02}"
-    )
+    return f"{s // 3600}:{s % 3600 // 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60:02}:{s % 60:02}"
 
 
 def began(text):
@@ -94,135 +68,29 @@ class Streamlabs(Plugin):
     interval = 1
     always = True
     settings = [
-        field(
-            "host",
-            "streamlabs.address",
-            default="127.0.0.1",
-            help="streamlabs.address_help",
-        ),
+        field("host", "streamlabs.address", default="127.0.0.1", help="streamlabs.address_help"),
         field("port", "streamlabs.port", kind="number", default=59650),
         field("token", "streamlabs.token", kind="secret", help="streamlabs.token_help"),
-        field(
-            "socket_token",
-            "streamlabs.socket_token",
-            kind="secret",
-            help="streamlabs.socket_token_help",
-        ),
-        field(
-            "banners",
-            "streamlabs.show_as_a_banner",
-            kind="multi",
-            default=KINDS,
-            help="streamlabs.show_as_a_banner_help",
-            choices=[
-                ["follow", "streamlabs.follows"],
-                ["subscription", "streamlabs.subscriptions"],
-                ["gift", "streamlabs.gift_subs"],
-                ["bits", "streamlabs.bits"],
-                ["tip", "streamlabs.tips"],
-                ["raid", "streamlabs.raids"],
-                ["host", "streamlabs.hosts"],
-                ["superchat", "streamlabs.super_chats"],
-                ["member", "streamlabs.members"],
-                ["warning", "streamlabs.warnings"],
-            ],
-        ),
-        field(
-            "drop_alert",
-            "streamlabs.warn_above_dropped_frames",
-            kind="number",
-            default=2,
-            help="streamlabs.warn_above_dropped_frames_help",
-        ),
+        field("socket_token", "streamlabs.socket_token", kind="secret", help="streamlabs.socket_token_help"),
+        field("banners", "streamlabs.show_as_a_banner", kind="multi", default=KINDS, help="streamlabs.show_as_a_banner_help", choices=[
+            ["follow", "streamlabs.follows"], ["subscription", "streamlabs.subscriptions"], ["gift", "streamlabs.gift_subs"],
+            ["bits", "streamlabs.bits"], ["tip", "streamlabs.tips"], ["raid", "streamlabs.raids"], ["host", "streamlabs.hosts"],
+            ["superchat", "streamlabs.super_chats"], ["member", "streamlabs.members"], ["warning", "streamlabs.warnings"]]),
+        field("drop_alert", "streamlabs.warn_above_dropped_frames", kind="number", default=2, help="streamlabs.warn_above_dropped_frames_help"),
     ]
     widgets = [
-        dict(
-            type="streamlabs.scenes",
-            may=["streamlabs.scene"],
-            label="streamlabs.scenes",
-            icon="video",
-            w=8,
-            h=4,
-            fields=[],
-        ),
-        dict(
-            type="streamlabs.status",
-            may=[],
-            label="streamlabs.status_card",
-            icon="pulse",
-            w=6,
-            h=4,
-            fields=[],
-        ),
-        dict(
-            type="streamlabs.mixer",
-            may=["streamlabs.set_volume", "streamlabs.mute"],
-            label="streamlabs.mixer",
-            icon="sliders",
-            w=8,
-            h=6,
-            fields=[
-                field(
-                    "inputs",
-                    "streamlabs.sources_to_show",
-                    kind="remote",
-                    url="/p/streamlabs/inputs",
-                    multi=True,
-                    help="streamlabs.sources_to_show_help",
-                ),
-            ],
-        ),
-        dict(
-            type="streamlabs.events",
-            may=[],
-            label="streamlabs.stream_events",
-            icon="bell",
-            w=6,
-            h=6,
-            fields=[],
-        ),
+        dict(type="streamlabs.scenes", may=["streamlabs.scene"], label="streamlabs.scenes", icon="video", w=8, h=4, fields=[]),
+        dict(type="streamlabs.status", may=[], label="streamlabs.status_card", icon="pulse", w=6, h=4, fields=[]),
+        dict(type="streamlabs.mixer", may=["streamlabs.set_volume", "streamlabs.mute"], label="streamlabs.mixer", icon="sliders", w=8, h=6, fields=[
+            field("inputs", "streamlabs.sources_to_show", kind="remote", url="/p/streamlabs/inputs", multi=True, help="streamlabs.sources_to_show_help"),
+        ]),
+        dict(type="streamlabs.events", may=[], label="streamlabs.stream_events", icon="bell", w=6, h=6, fields=[]),
     ]
     presets = [
-        preset(
-            "streamlabs.current_scene",
-            "video",
-            "value",
-            w=4,
-            h=2,
-            label="streamlabs.scene",
-            icon="video",
-            text="{streamlabs.scene}",
-        ),
-        preset(
-            "streamlabs.stream_time",
-            "broadcast",
-            "value",
-            w=4,
-            h=2,
-            label="streamlabs.stream_time",
-            icon="broadcast",
-            text="{streamlabs_time.stream}",
-        ),
-        preset(
-            "streamlabs.record_time",
-            "record",
-            "value",
-            w=4,
-            h=2,
-            label="streamlabs.record_time",
-            icon="record",
-            text="{streamlabs_time.record}",
-        ),
-        preset(
-            "streamlabs.dropped_frames",
-            "pulse",
-            "value",
-            w=4,
-            h=2,
-            label="streamlabs.dropped_frames",
-            icon="pulse",
-            text="streamlabs.dropped_frames_text",
-        ),
+        preset("streamlabs.current_scene", "video", "value", w=4, h=2, label="streamlabs.scene", icon="video", text="{streamlabs.scene}"),
+        preset("streamlabs.stream_time", "broadcast", "value", w=4, h=2, label="streamlabs.stream_time", icon="broadcast", text="{streamlabs_time.stream}"),
+        preset("streamlabs.record_time", "record", "value", w=4, h=2, label="streamlabs.record_time", icon="record", text="{streamlabs_time.record}"),
+        preset("streamlabs.dropped_frames", "pulse", "value", w=4, h=2, label="streamlabs.dropped_frames", icon="pulse", text="streamlabs.dropped_frames_text"),
         button("streamlabs.mic", "mic", "streamlabs.mic", icon_on="mic-off"),
         button("streamlabs.record", "record", "streamlabs.record", mode="toggle"),
         button("streamlabs.save_replay", "download", "streamlabs.save_replay"),
@@ -248,21 +116,8 @@ class Streamlabs(Plugin):
         self.feed_status = "none"
         self.eio = 3
         self.seen = deque(maxlen=50)
-        self.live = {
-            "scene": "",
-            "previous": "",
-            "scenes": [],
-            "streaming": None,
-            "recording": None,
-            "replay": None,
-            "studio": None,
-            "reconnecting": None,
-            "muted": {},
-            "volume": {},
-            "inputs": [],
-            "visible": {},
-            "collection": "",
-        }
+        self.live = {"scene": "", "previous": "", "scenes": [], "streaming": None, "recording": None, "replay": None, "studio": None,
+                     "reconnecting": None, "muted": {}, "volume": {}, "inputs": [], "visible": {}, "collection": ""}
         self._offline("connecting")
         self.task = asyncio.create_task(self._keep())
         self.listener = asyncio.create_task(self._listen())
@@ -280,16 +135,9 @@ class Streamlabs(Plugin):
 
     def status(self):
         return {
-            "ready": {
-                "auth": self.t("streamlabs.socket_token_refused"),
-                "off": self.t("streamlabs.events_arent_reachable"),
-            }.get(self.feed_status),
+            "ready": {"auth": self.t("streamlabs.socket_token_refused"), "off": self.t("streamlabs.events_arent_reachable")}.get(self.feed_status),
             "connecting": self.t("streamlabs.connecting"),
-            "auth": self.t(
-                "streamlabs.wrong_token"
-                if self.config.get("token")
-                else "streamlabs.paste_the_token"
-            ),
+            "auth": self.t("streamlabs.wrong_token" if self.config.get("token") else "streamlabs.paste_the_token"),
             "off": self.t("streamlabs.isnt_answering"),
         }.get(self.problem, self.problem)
 
@@ -297,11 +145,7 @@ class Streamlabs(Plugin):
 
     def routes(self):
         def typed(*kinds):
-            return [
-                n
-                for n, s in self.all.items()
-                if str(s.get("type") or "").startswith(kinds)
-            ]
+            return [n for n, s in self.all.items() if str(s.get("type") or "").startswith(kinds)]
 
         lists = {
             "scenes": (lambda: self.live["scenes"], "video"),
@@ -311,28 +155,17 @@ class Streamlabs(Plugin):
             "texts": (lambda: typed("text_"), "type"),
             "browsers": (lambda: typed("browser_source"), "globe"),
         }
-        return [("GET", name, self._lister(*spec)) for name, spec in lists.items()] + [
-            ("GET", "sources", self.sources_route)
-        ]
+        return [("GET", name, self._lister(*spec)) for name, spec in lists.items()] + [("GET", "sources", self.sources_route)]
 
     @staticmethod
     def _lister(names, icon):
         async def handler(_):
-            return web.json_response(
-                [{"value": n, "label": n, "icon": icon} for n in names()]
-            )
-
+            return web.json_response([{"value": n, "label": n, "icon": icon} for n in names()])
         return handler
 
     async def sources_route(self, req):
         scene = req.query.get("scene", "")
-        return web.json_response(
-            [
-                {"value": s, "label": s, "icon": "layers"}
-                for (sc, s) in self.items
-                if sc == scene
-            ]
-        )
+        return web.json_response([{"value": s, "label": s, "icon": "layers"} for (sc, s) in self.items if sc == scene])
 
     # Connection
 
@@ -350,12 +183,7 @@ class Streamlabs(Plugin):
             except AuthFailed:
                 self._offline("auth")
                 wait = 60
-            except (
-                aiohttp.ClientError,
-                OSError,
-                asyncio.TimeoutError,
-                ConnectionError,
-            ):
+            except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ConnectionError):
                 self._offline("off")
             except asyncio.CancelledError:
                 raise
@@ -368,19 +196,13 @@ class Streamlabs(Plugin):
     async def _session(self):
         if not self.config.get("token"):
             raise AuthFailed()
-        async with (
-            aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=None, connect=5)
-            ) as session,
-            session.ws_connect(self._url(), heartbeat=20) as ws,
-        ):
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
+                session.ws_connect(self._url(), heartbeat=20) as ws:
             self.ws = ws
             reader = asyncio.create_task(self._read(ws))
             try:
                 try:
-                    if not await self.call(
-                        "auth", "TcpServerService", str(self.config.get("token") or "")
-                    ):
+                    if not await self.call("auth", "TcpServerService", str(self.config.get("token") or "")):
                         raise AuthFailed()
                 except RuntimeError as e:
                     raise AuthFailed() from e
@@ -424,24 +246,13 @@ class Streamlabs(Plugin):
         rid = self.next_id
         future = asyncio.get_running_loop().create_future()
         self.waiting[rid] = future
-        await self.ws.send_str(
-            json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": rid,
-                    "method": method,
-                    "params": {"resource": resource, "args": list(args)},
-                }
-            )
-        )
+        await self.ws.send_str(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": {"resource": resource, "args": list(args)}}))
         try:
             reply = await asyncio.wait_for(future, wait)
         finally:
             self.waiting.pop(rid, None)
         if reply.get("error"):
-            raise RuntimeError(
-                (reply["error"] or {}).get("message") or self.t("streamlabs.refused")
-            )
+            raise RuntimeError((reply["error"] or {}).get("message") or self.t("streamlabs.refused"))
         return reply.get("result")
 
     async def _optional(self, method, resource):
@@ -459,46 +270,24 @@ class Streamlabs(Plugin):
         live["scene"] = next((s["name"] for s in scenes if s["id"] == active), "")
         await self._sync_items()
         await self._sync_audio()
-        self.all = {
-            s["name"]: s
-            for s in await self._optional("getSources", "SourcesService") or []
-            if s.get("name")
-        }
+        self.all = {s["name"]: s for s in await self._optional("getSources", "SourcesService") or [] if s.get("name")}
         model = await self.call("getModel", "StreamingService") or {}
         now = (model.get("status") or {}).get("horizontal") or {}
 
         def read(flat, short):
-            return model.get(f"{flat}Status") or now.get(short), model.get(
-                f"{flat}StatusTime"
-            ) or now.get(f"{short}Time")
+            return model.get(f"{flat}Status") or now.get(short), model.get(f"{flat}StatusTime") or now.get(f"{short}Time")
 
-        (streaming, stream_at), (recording, record_at), (replay, _) = (
-            read("streaming", "streaming"),
-            read("recording", "recording"),
-            read("replayBuffer", "replayBuffer"),
-        )
-        live["streaming"], live["reconnecting"] = (
-            streaming in LIVE,
-            streaming == "reconnecting",
-        )
+        (streaming, stream_at), (recording, record_at), (replay, _) = read("streaming", "streaming"), read("recording", "recording"), read("replayBuffer", "replayBuffer")
+        live["streaming"], live["reconnecting"] = streaming in LIVE, streaming == "reconnecting"
         live["recording"] = recording == "recording"
         live["replay"] = replay in REPLAY_ON
-        self.since = {
-            "stream": began(stream_at) if live["streaming"] else None,
-            "record": began(record_at) if live["recording"] else None,
-        }
+        self.since = {"stream": began(stream_at) if live["streaming"] else None, "record": began(record_at) if live["recording"] else None}
         live["studio"] = None
         studio = await self._optional("getModel", "TransitionsService")
         if studio is not None:
             live["studio"] = bool(studio.get("studioMode"))
-        self.collections = {
-            c["name"]: c["id"]
-            for c in await self._optional("collections", "SceneCollectionsService")
-            or []
-        }
-        live["collection"] = (
-            await self._optional("activeCollection", "SceneCollectionsService") or {}
-        ).get("name") or ""
+        self.collections = {c["name"]: c["id"] for c in await self._optional("collections", "SceneCollectionsService") or []}
+        live["collection"] = (await self._optional("activeCollection", "SceneCollectionsService") or {}).get("name") or ""
 
     async def _sync_items(self):
         items, visible = {}, {}
@@ -515,23 +304,12 @@ class Streamlabs(Plugin):
         audio = await self.call("getSourcesForCurrentScene", "AudioService") or []
         self.sources = {a["name"]: a["sourceId"] for a in audio}
         muted = {a["name"]: bool(a.get("muted")) for a in audio}
-        muted.update(
-            {
-                n: self.live["muted"][n]
-                for n in self.touched
-                if n in muted and n in self.live["muted"]
-            }
-        )
+        muted.update({n: self.live["muted"][n] for n in self.touched if n in muted and n in self.live["muted"]})
         self.live["muted"] = muted
-        self.live["volume"] = {
-            a["name"]: float((a.get("fader") or {}).get("deflection") or 0)
-            for a in audio
-        }
+        self.live["volume"] = {a["name"]: float((a.get("fader") or {}).get("deflection") or 0) for a in audio}
         self.live["inputs"] = list(self.sources)
         names = [a["name"] for a in audio if "input_capture" in str(a.get("sourceId"))]
-        self.mic = (
-            "Mic/Aux" if "Mic/Aux" in self.sources else (names[0] if names else "")
-        )
+        self.mic = "Mic/Aux" if "Mic/Aux" in self.sources else (names[0] if names else "")
 
     def _event(self, kind, d):
         live = self.live
@@ -540,39 +318,21 @@ class Streamlabs(Plugin):
                 live["previous"] = live["scene"]
             live["scene"] = d.get("name") or ""
             asyncio.create_task(self._resync(audio_only=True))
-        elif kind in (
-            "ScenesService.sceneAdded",
-            "ScenesService.sceneRemoved",
-            "ScenesService.itemAdded",
-            "ScenesService.itemRemoved",
-            "SceneCollectionsService.collectionSwitched",
-        ):
+        elif kind in ("ScenesService.sceneAdded", "ScenesService.sceneRemoved", "ScenesService.itemAdded", "ScenesService.itemRemoved",
+                      "SceneCollectionsService.collectionSwitched"):
             asyncio.create_task(self._resync())
             return
         elif kind == "ScenesService.itemUpdated" and isinstance(d, dict):
-            scene = next(
-                (n for n, sid in self.ids.items() if sid == d.get("sceneId")), None
-            )
+            scene = next((n for n, sid in self.ids.items() if sid == d.get("sceneId")), None)
             if scene is None or d.get("name") not in live["visible"].get(scene, {}):
                 return
-            live["visible"] = {
-                **live["visible"],
-                scene: {**live["visible"][scene], d["name"]: bool(d.get("visible"))},
-            }
+            live["visible"] = {**live["visible"], scene: {**live["visible"][scene], d["name"]: bool(d.get("visible"))}}
         elif kind == "StreamingService.streamingStatusChange":
-            was, live["streaming"], live["reconnecting"] = (
-                live["streaming"],
-                d in LIVE,
-                d == "reconnecting",
-            )
+            was, live["streaming"], live["reconnecting"] = live["streaming"], d in LIVE, d == "reconnecting"
             if not live["streaming"] or not was:
                 self.since["stream"] = time.time() if live["streaming"] else None
             if d == "reconnecting":
-                self._warn(
-                    "reconnecting",
-                    "wifi",
-                    self.t("streamlabs.the_stream_is_reconnecting"),
-                )
+                self._warn("reconnecting", "wifi", self.t("streamlabs.the_stream_is_reconnecting"))
         elif kind == "StreamingService.recordingStatusChange":
             live["recording"] = d == "recording"
             self.since["record"] = time.time() if live["recording"] else None
@@ -580,24 +340,14 @@ class Streamlabs(Plugin):
             live["replay"] = d in REPLAY_ON
         elif kind == "TransitionsService.studioModeChanged":
             live["studio"] = bool(d)
-        elif (
-            kind == "SourcesService.sourceUpdated"
-            and isinstance(d, dict)
-            and d.get("audio")
-            and d.get("name") in live["muted"]
-        ):
+        elif kind == "SourcesService.sourceUpdated" and isinstance(d, dict) and d.get("audio") and d.get("name") in live["muted"]:
             live["muted"] = {**live["muted"], d["name"]: bool(d.get("muted"))}
             self.touched.add(d["name"])
         elif kind == "AudioService.audioSourceUpdated" and isinstance(d, dict):
-            name = next(
-                (n for n, sid in self.sources.items() if sid == d.get("sourceId")), None
-            )
+            name = next((n for n, sid in self.sources.items() if sid == d.get("sourceId")), None)
             if name is None:
                 return
-            live["volume"] = {
-                **live["volume"],
-                name: float((d.get("fader") or {}).get("deflection") or 0),
-            }
+            live["volume"] = {**live["volume"], name: float((d.get("fader") or {}).get("deflection") or 0)}
             live["muted"] = {**live["muted"], name: bool(d.get("muted"))}
             self.touched.add(name)
         else:
@@ -616,56 +366,31 @@ class Streamlabs(Plugin):
         self.problem = problem
         self.samples.clear()
         self.since = {"stream": None, "record": None}
-        self.live = {
-            **self.live,
-            "streaming": None,
-            "recording": None,
-            "replay": None,
-            "studio": None,
-            "reconnecting": None,
-            "previous": "",
-            "muted": {},
-            "volume": {},
-        }
+        self.live = {**self.live, "streaming": None, "recording": None, "replay": None, "studio": None, "reconnecting": None,
+                     "previous": "", "muted": {}, "volume": {}}
         self._publish()
         self.publish({}, part="stats")
         self._tick()
 
     def _publish(self):
         live, ready = self.live, self.problem == "ready"
-        self.publish(
-            {
-                "connected": ready,
-                "status": self.problem
-                if self.problem in ("ready", "connecting", "auth", "off")
-                else "error",
-                "scene": live["scene"] if ready else "",
-                "scenes": live["scenes"] if ready else [],
-                "current": {live["scene"]: True} if ready and live["scene"] else {},
-                "previous": live["previous"] if ready else "",
-                "streaming": live["streaming"],
-                "recording": live["recording"],
-                "paused": False if ready else None,
-                "reconnecting": live["reconnecting"],
-                "replay": live["replay"],
-                "studio": live["studio"],
-                "muted": live["muted"],
-                "volume": live["volume"],
-                "inputs": live["inputs"] if ready else [],
-                "mixer": live["inputs"] if ready else [],
-                "visible": live["visible"] if ready else {},
-                "collection": live["collection"] if ready else "",
-                "collection_on": {live["collection"]: True}
-                if ready and live["collection"]
-                else {},
-                "feed_status": self.feed_status,
-                "needs_token": self.problem == "auth" and not self.config.get("token"),
-                "mic": self.mic,
-                "mic_muted": bool(live["muted"].get(self.mic))
-                if ready and self.mic
-                else None,
-            }
-        )
+        self.publish({
+            "connected": ready, "status": self.problem if self.problem in ("ready", "connecting", "auth", "off") else "error",
+            "scene": live["scene"] if ready else "", "scenes": live["scenes"] if ready else [],
+            "current": {live["scene"]: True} if ready and live["scene"] else {},
+            "previous": live["previous"] if ready else "",
+            "streaming": live["streaming"], "recording": live["recording"], "paused": False if ready else None,
+            "reconnecting": live["reconnecting"],
+            "replay": live["replay"], "studio": live["studio"],
+            "muted": live["muted"], "volume": live["volume"], "inputs": live["inputs"] if ready else [],
+            "mixer": live["inputs"] if ready else [],
+            "visible": live["visible"] if ready else {},
+            "collection": live["collection"] if ready else "",
+            "collection_on": {live["collection"]: True} if ready and live["collection"] else {},
+            "feed_status": self.feed_status,
+            "needs_token": self.problem == "auth" and not self.config.get("token"),
+            "mic": self.mic, "mic_muted": bool(live["muted"].get(self.mic)) if ready and self.mic else None,
+        })
 
     def _connected(self):
         if self.ws is None:
@@ -682,9 +407,7 @@ class Streamlabs(Plugin):
         source = self.sources.get(name)
         if not source:
             raise RuntimeError(self.t("streamlabs.pick_an_audio_source"))
-        await self.call(
-            "setMuted", f'AudioSource["{source}"]', not self.live["muted"].get(name)
-        )
+        await self.call("setMuted", f'AudioSource["{source}"]', not self.live["muted"].get(name))
 
     # Health
 
@@ -699,51 +422,25 @@ class Streamlabs(Plugin):
         except GONE:
             return
         live = self.live
-        dropped, fps = (
-            whole(stats.get("numberDroppedFrames")),
-            float(stats.get("frameRate") or 0),
-        )
+        dropped, fps = whole(stats.get("numberDroppedFrames")), float(stats.get("frameRate") or 0)
         self.samples.append((now, dropped))
         first = self.samples[0]
         frames = fps * (now - first[0])
-        recent = (
-            round(max(0, dropped - first[1]) / frames * 100, 1) if frames > 0 else 0
-        )
+        recent = round(max(0, dropped - first[1]) / frames * 100, 1) if frames > 0 else 0
         limit = float(self.config.get("drop_alert") or 0)
-        dropping = bool(
-            limit and (live["streaming"] or live["recording"]) and recent > limit
-        )
-        self.publish(
-            {
-                "cpu": round(float(stats.get("CPU") or 0), 1),
-                "fps": round(fps),
-                "dropped": dropped,
-                "dropped_pct": round(
-                    float(stats.get("percentageDroppedFrames") or 0), 1
-                ),
-                "bitrate": whole(stats.get("bandwidth")) if live["streaming"] else 0,
-                "dropping": recent,
-                "dropping_now": dropping,
-            },
-            part="stats",
-        )
+        dropping = bool(limit and (live["streaming"] or live["recording"]) and recent > limit)
+        self.publish({
+            "cpu": round(float(stats.get("CPU") or 0), 1), "fps": round(fps),
+            "dropped": dropped, "dropped_pct": round(float(stats.get("percentageDroppedFrames") or 0), 1),
+            "bitrate": whole(stats.get("bandwidth")) if live["streaming"] else 0,
+            "dropping": recent, "dropping_now": dropping,
+        }, part="stats")
         if dropping:
-            self._warn(
-                "drops",
-                "alert",
-                self.t("streamlabs.is_dropping_frames"),
-                self.t("streamlabs.frames_dropped_lately", n=max(1, round(recent))),
-            )
+            self._warn("drops", "alert", self.t("streamlabs.is_dropping_frames"), self.t("streamlabs.frames_dropped_lately", n=max(1, round(recent))))
 
     def _tick(self):
         now, ready = time.time(), self.problem == "ready"
-        self.publish(
-            {
-                key: span(now - at if at else 0) if ready else ""
-                for key, at in self.since.items()
-            },
-            part="time",
-        )
+        self.publish({key: span(now - at if at else 0) if ready else "" for key, at in self.since.items()}, part="time")
 
     def _warn(self, key, icon, title, body=""):
         now = time.monotonic()
@@ -786,25 +483,13 @@ class Streamlabs(Plugin):
     async def _socket(self, token):
         if self.feed_status != "auth":
             self._feed("connecting")
-        async with (
-            aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=None, connect=10)
-            ) as session,
-            session.ws_connect(
-                f"{SOCKET}/socket.io/",
-                params={"token": token, "EIO": str(self.eio), "transport": "websocket"},
-            ) as ws,
-        ):
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=10)) as session, \
+                session.ws_connect(f"{SOCKET}/socket.io/", params={"token": token, "EIO": str(self.eio), "transport": "websocket"}) as ws:
             opened = json.loads((await ws.receive_str(timeout=10))[1:])
-            every, patience = (
-                opened.get("pingInterval", 25000) / 1000,
-                opened.get("pingTimeout", 20000) / 1000,
-            )
+            every, patience = opened.get("pingInterval", 25000) / 1000, opened.get("pingTimeout", 20000) / 1000
             if self.eio == 4:
                 await ws.send_str("40")
-            pinger = (
-                asyncio.create_task(self._ping(ws, every)) if self.eio == 3 else None
-            )
+            pinger = asyncio.create_task(self._ping(ws, every)) if self.eio == 3 else None
             try:
                 while True:
                     msg = await ws.receive(timeout=every + patience)
@@ -842,136 +527,45 @@ class Streamlabs(Plugin):
                 continue
             if m.get("_id"):
                 self.seen.append(m["_id"])
-            told = self._tell(
-                str(data.get("type") or ""), str(data.get("for") or ""), m
-            )
+            told = self._tell(str(data.get("type") or ""), str(data.get("for") or ""), m)
             if told:
                 group, icon, title, body = told
                 self.record(icon, title, str(body or ""), banner=self._banner(group))
 
     def _tell(self, kind, where, m):
-        name = str(
-            m.get("display_name")
-            or m.get("name")
-            or m.get("from")
-            or self.t("streamlabs.someone")
-        )
+        name = str(m.get("display_name") or m.get("name") or m.get("from") or self.t("streamlabs.someone"))
         months, youtube = whole(m.get("months")), where == "youtube_account"
         gifter = m.get("gifter_display_name") or m.get("gifter")
         if kind == "donation":
-            amount = (
-                m.get("formatted_amount")
-                or f"{m.get('amount') or ''} {m.get('currency') or ''}".strip()
-            )
-            return (
-                "tip",
-                "coin",
-                self.t("streamlabs.name_tipped_amount", name=name, amount=amount),
-                m.get("message"),
-            )
+            amount = m.get("formatted_amount") or f"{m.get('amount') or ''} {m.get('currency') or ''}".strip()
+            return "tip", "coin", self.t("streamlabs.name_tipped_amount", name=name, amount=amount), m.get("message")
         if kind == "follow":
-            return (
-                "follow",
-                "user-add",
-                self.t(
-                    "streamlabs.name_subscribed_on_youtube"
-                    if youtube
-                    else "streamlabs.name_followed",
-                    name=name,
-                ),
-                "",
-            )
+            return "follow", "user-add", self.t("streamlabs.name_subscribed_on_youtube" if youtube else "streamlabs.name_followed", name=name), ""
         if kind in ("subscription", "resub") and youtube:
-            title = (
-                self.t("streamlabs.name_member_for_months", name=name, n=months)
-                if months > 1
-                else self.t("streamlabs.name_became_a_member", name=name)
-            )
+            title = self.t("streamlabs.name_member_for_months", name=name, n=months) if months > 1 else self.t("streamlabs.name_became_a_member", name=name)
             return "member", "star", title, m.get("message")
         if kind in ("subscription", "resub") and gifter:
-            return (
-                "gift",
-                "gift",
-                self.t(
-                    "streamlabs.gifter_gifted_a_sub_to_name", gifter=gifter, name=name
-                ),
-                m.get("message"),
-            )
+            return "gift", "gift", self.t("streamlabs.gifter_gifted_a_sub_to_name", gifter=gifter, name=name), m.get("message")
         if kind in ("subscription", "resub"):
-            title = (
-                self.t("streamlabs.name_subscribed_for_months", name=name, n=months)
-                if months > 1
-                else self.t("streamlabs.name_subscribed", name=name)
-            )
+            title = self.t("streamlabs.name_subscribed_for_months", name=name, n=months) if months > 1 else self.t("streamlabs.name_subscribed", name=name)
             return "subscription", "heart", title, m.get("message")
         if kind == "subMysteryGift":
-            return (
-                "gift",
-                "gift",
-                self.t(
-                    "streamlabs.name_gifted_subs",
-                    name=gifter or name,
-                    n=whole(m.get("amount")) or 1,
-                ),
-                "",
-            )
+            return "gift", "gift", self.t("streamlabs.name_gifted_subs", name=gifter or name, n=whole(m.get("amount")) or 1), ""
         if kind == "bits":
-            return (
-                "bits",
-                "sparkle",
-                self.t(
-                    "streamlabs.name_cheered_bits", name=name, n=whole(m.get("amount"))
-                ),
-                m.get("message"),
-            )
+            return "bits", "sparkle", self.t("streamlabs.name_cheered_bits", name=name, n=whole(m.get("amount"))), m.get("message")
         if kind in ("raid", "raids"):
-            return (
-                "raid",
-                "group",
-                self.t(
-                    "streamlabs.name_raided_with_viewers",
-                    name=name,
-                    n=whole(m.get("raiders") or m.get("viewers")),
-                ),
-                "",
-            )
+            return "raid", "group", self.t("streamlabs.name_raided_with_viewers", name=name, n=whole(m.get("raiders") or m.get("viewers"))), ""
         if kind == "host":
-            return (
-                "host",
-                "tv",
-                self.t(
-                    "streamlabs.name_hosted_with_viewers",
-                    name=name,
-                    n=whole(m.get("viewers")),
-                ),
-                "",
-            )
+            return "host", "tv", self.t("streamlabs.name_hosted_with_viewers", name=name, n=whole(m.get("viewers"))), ""
         if kind == "superchat":
-            return (
-                "superchat",
-                "chat",
-                self.t(
-                    "streamlabs.name_sent_a_super_chat",
-                    name=name,
-                    amount=m.get("displayString") or "",
-                ),
-                m.get("comment"),
-            )
+            return "superchat", "chat", self.t("streamlabs.name_sent_a_super_chat", name=name, amount=m.get("displayString") or ""), m.get("comment")
         return None
 
     # Actions
 
-    @action(
-        "scene",
-        "streamlabs.switch_scene",
-        icon="video",
-        active="streamlabs.current.{scene}",
-        fields=[
-            field(
-                "scene", "streamlabs.scene", kind="remote", url="/p/streamlabs/scenes"
-            ),
-        ],
-    )
+    @action("scene", "streamlabs.switch_scene", icon="video", active="streamlabs.current.{scene}", fields=[
+        field("scene", "streamlabs.scene", kind="remote", url="/p/streamlabs/scenes"),
+    ])
     async def scene(self, scene=""):
         if not scene:
             raise ValueError(self.t("streamlabs.pick_a_scene"))
@@ -980,221 +574,90 @@ class Streamlabs(Plugin):
             raise ValueError(self.t("streamlabs.no_scene_named", scene=scene))
         await self.call("makeSceneActive", "ScenesService", self.ids[scene])
 
-    @action(
-        "previous_scene",
-        "streamlabs.back_to_the_previous_scene",
-        icon="swap",
-        short="streamlabs.previous_scene",
-    )
+    @action("previous_scene", "streamlabs.back_to_the_previous_scene", icon="swap", short="streamlabs.previous_scene")
     async def previous_scene(self):
         self._connected()
         if self.live["previous"] not in self.ids:
             raise RuntimeError(self.t("streamlabs.no_previous_scene"))
-        await self.call(
-            "makeSceneActive", "ScenesService", self.ids[self.live["previous"]]
-        )
+        await self.call("makeSceneActive", "ScenesService", self.ids[self.live["previous"]])
 
-    @action(
-        "collection",
-        "streamlabs.switch_scene_collection",
-        icon="folder",
-        active="streamlabs.collection_on.{collection}",
-        fields=[
-            field(
-                "collection",
-                "streamlabs.scene_collection",
-                kind="remote",
-                url="/p/streamlabs/collections",
-            ),
-        ],
-    )
+    @action("collection", "streamlabs.switch_scene_collection", icon="folder", active="streamlabs.collection_on.{collection}", fields=[
+        field("collection", "streamlabs.scene_collection", kind="remote", url="/p/streamlabs/collections"),
+    ])
     async def collection(self, collection=""):
         self._connected()
         if collection not in self.collections:
             raise ValueError(self.t("streamlabs.pick_a_scene_collection"))
         if self.live["streaming"] or self.live["recording"]:
             raise RuntimeError(self.t("streamlabs.stop_the_outputs_first"))
-        await self.call(
-            "load", "SceneCollectionsService", self.collections[collection], wait=30
-        )
+        await self.call("load", "SceneCollectionsService", self.collections[collection], wait=30)
 
-    @action(
-        "mic",
-        "streamlabs.mute_the_mic",
-        icon="mic",
-        icon_on="mic-off",
-        active="streamlabs.mic_muted",
-    )
+    @action("mic", "streamlabs.mute_the_mic", icon="mic", icon_on="mic-off", active="streamlabs.mic_muted")
     async def mic_action(self):
         self._connected()
         if not self.mic:
             raise RuntimeError(self.t("streamlabs.no_mic"))
         await self._mute(self.mic)
 
-    @action(
-        "mute",
-        "streamlabs.mute_an_audio_source",
-        icon="volume",
-        icon_on="volume-off",
-        active="streamlabs.muted.{input}",
-        fields=[
-            field(
-                "input",
-                "streamlabs.audio_source",
-                kind="remote",
-                url="/p/streamlabs/inputs",
-            ),
-        ],
-    )
+    @action("mute", "streamlabs.mute_an_audio_source", icon="volume", icon_on="volume-off", active="streamlabs.muted.{input}", fields=[
+        field("input", "streamlabs.audio_source", kind="remote", url="/p/streamlabs/inputs"),
+    ])
     async def mute(self, input=""):
         if not input:
             raise ValueError(self.t("streamlabs.pick_an_audio_source"))
         self._connected()
         await self._mute(input)
 
-    @control(
-        "volume",
-        "streamlabs.volume_of_a_source",
-        icon="volume",
-        value="streamlabs.volume.{input}",
-        muted="streamlabs.muted.{input}",
-        tap="streamlabs.mute",
-        fields=[
-            field(
-                "input",
-                "streamlabs.audio_source",
-                kind="remote",
-                url="/p/streamlabs/inputs",
-            )
-        ],
-    )
+    @control("volume", "streamlabs.volume_of_a_source", icon="volume", value="streamlabs.volume.{input}", muted="streamlabs.muted.{input}",
+             tap="streamlabs.mute", fields=[field("input", "streamlabs.audio_source", kind="remote", url="/p/streamlabs/inputs")])
     async def volume(self, value=0, input=""):
         self._connected()
         source = self.sources.get(input)
         if not source:
             raise RuntimeError(self.t("streamlabs.pick_an_audio_source"))
-        await self.call(
-            "setDeflection",
-            f'AudioSource["{source}"]',
-            max(0.0, min(1.0, float(value))),
-        )
+        await self.call("setDeflection", f'AudioSource["{source}"]', max(0.0, min(1.0, float(value))))
 
-    @action(
-        "set_volume",
-        "streamlabs.set_the_volume_of_a_source",
-        icon="volume",
-        fields=[
-            field(
-                "input",
-                "streamlabs.audio_source",
-                kind="remote",
-                url="/p/streamlabs/inputs",
-            ),
-            field(
-                "level",
-                "streamlabs.level",
-                kind="number",
-                default=50,
-                help="streamlabs.level_help",
-            ),
-        ],
-    )
+    @action("set_volume", "streamlabs.set_the_volume_of_a_source", icon="volume", fields=[
+        field("input", "streamlabs.audio_source", kind="remote", url="/p/streamlabs/inputs"),
+        field("level", "streamlabs.level", kind="number", default=50, help="streamlabs.level_help"),
+    ])
     async def set_volume(self, input="", level=50):
         await self.volume(value=float(level or 0) / 100, input=input)
 
-    @action(
-        "source",
-        "streamlabs.show_or_hide_a_source",
-        icon="layers",
-        active="streamlabs.visible.{scene}.{source}",
-        fields=[
-            field(
-                "scene", "streamlabs.scene", kind="remote", url="/p/streamlabs/scenes"
-            ),
-            field(
-                "source",
-                "streamlabs.source",
-                kind="remote",
-                url="/p/streamlabs/sources?scene={scene}",
-            ),
-            field(
-                "mode",
-                "streamlabs.what_to_do",
-                kind="select",
-                default="toggle",
-                choices=[
-                    ["toggle", "streamlabs.toggle"],
-                    ["show", "streamlabs.show"],
-                    ["hide", "streamlabs.hide"],
-                ],
-            ),
-        ],
-    )
+    @action("source", "streamlabs.show_or_hide_a_source", icon="layers", active="streamlabs.visible.{scene}.{source}", fields=[
+        field("scene", "streamlabs.scene", kind="remote", url="/p/streamlabs/scenes"),
+        field("source", "streamlabs.source", kind="remote", url="/p/streamlabs/sources?scene={scene}"),
+        field("mode", "streamlabs.what_to_do", kind="select", default="toggle",
+              choices=[["toggle", "streamlabs.toggle"], ["show", "streamlabs.show"], ["hide", "streamlabs.hide"]]),
+    ])
     async def source(self, scene="", source="", mode="toggle"):
         self._connected()
         item = self.items.get((scene, source))
         if not item:
             raise ValueError(self.t("streamlabs.pick_a_source"))
         now = self.live["visible"].get(scene, {}).get(source)
-        await self.call(
-            "setVisibility", item, {"show": True, "hide": False}.get(mode, not now)
-        )
+        await self.call("setVisibility", item, {"show": True, "hide": False}.get(mode, not now))
 
-    @action(
-        "text",
-        "streamlabs.set_the_text_of_a_source",
-        icon="type",
-        fields=[
-            field(
-                "input",
-                "streamlabs.text_source",
-                kind="remote",
-                url="/p/streamlabs/texts",
-            ),
-            field("text", "streamlabs.text", kind="textarea"),
-        ],
-    )
+    @action("text", "streamlabs.set_the_text_of_a_source", icon="type", fields=[
+        field("input", "streamlabs.text_source", kind="remote", url="/p/streamlabs/texts"),
+        field("text", "streamlabs.text", kind="textarea"),
+    ])
     async def text(self, input="", text=""):
         source = self._source(input)
-        await self.call(
-            "updateSettings",
-            source.get("resourceId") or f'Source["{source.get("sourceId")}"]',
-            {"text": str(text)},
-        )
+        await self.call("updateSettings", source.get("resourceId") or f'Source["{source.get("sourceId")}"]', {"text": str(text)})
 
-    @action(
-        "refresh_browser",
-        "streamlabs.refresh_a_browser_source",
-        icon="refresh",
-        fields=[
-            field(
-                "input",
-                "streamlabs.browser_source",
-                kind="remote",
-                url="/p/streamlabs/browsers",
-            ),
-        ],
-    )
+    @action("refresh_browser", "streamlabs.refresh_a_browser_source", icon="refresh", fields=[
+        field("input", "streamlabs.browser_source", kind="remote", url="/p/streamlabs/browsers"),
+    ])
     async def refresh_browser(self, input=""):
         source = self._source(input)
-        await self.call(
-            "refresh", source.get("resourceId") or f'Source["{source.get("sourceId")}"]'
-        )
+        await self.call("refresh", source.get("resourceId") or f'Source["{source.get("sourceId")}"]')
 
-    @action(
-        "properties",
-        "streamlabs.open_source_properties",
-        icon="window",
-        fields=[
-            field("input", "streamlabs.source", kind="remote", url="/p/streamlabs/all"),
-        ],
-    )
+    @action("properties", "streamlabs.open_source_properties", icon="window", fields=[
+        field("input", "streamlabs.source", kind="remote", url="/p/streamlabs/all"),
+    ])
     async def properties(self, input=""):
-        await self.call(
-            "showSourceProperties",
-            "SourcesService",
-            self._source(input).get("sourceId"),
-        )
+        await self.call("showSourceProperties", "SourcesService", self._source(input).get("sourceId"))
 
     async def _output(self, mode, on, method):
         if self.ws is None or on is None:
@@ -1202,63 +665,23 @@ class Streamlabs(Plugin):
         if mode == "toggle" or (mode == "start") != on:
             await self.call(method, "StreamingService")
 
-    @action(
-        "record",
-        "streamlabs.recording",
-        icon="record",
-        active="streamlabs.recording",
-        fields=[
-            field(
-                "mode",
-                "streamlabs.what_to_do",
-                kind="select",
-                default="toggle",
-                choices=MODES,
-            ),
-        ],
-    )
+    @action("record", "streamlabs.recording", icon="record", active="streamlabs.recording", fields=[
+        field("mode", "streamlabs.what_to_do", kind="select", default="toggle", choices=MODES),
+    ])
     async def record_action(self, mode="toggle"):
         await self._output(mode, self.live["recording"], "toggleRecording")
 
-    @action(
-        "stream",
-        "streamlabs.stream",
-        icon="broadcast",
-        active="streamlabs.streaming",
-        fields=[
-            field(
-                "mode",
-                "streamlabs.what_to_do",
-                kind="select",
-                default="toggle",
-                choices=MODES,
-            ),
-        ],
-    )
+    @action("stream", "streamlabs.stream", icon="broadcast", active="streamlabs.streaming", fields=[
+        field("mode", "streamlabs.what_to_do", kind="select", default="toggle", choices=MODES),
+    ])
     async def stream(self, mode="toggle"):
         await self._output(mode, self.live["streaming"], "toggleStreaming")
 
-    @action(
-        "replay",
-        "streamlabs.replay_buffer",
-        icon="repeat",
-        active="streamlabs.replay",
-        fields=[
-            field(
-                "mode",
-                "streamlabs.what_to_do",
-                kind="select",
-                default="toggle",
-                choices=MODES,
-            ),
-        ],
-    )
+    @action("replay", "streamlabs.replay_buffer", icon="repeat", active="streamlabs.replay", fields=[
+        field("mode", "streamlabs.what_to_do", kind="select", default="toggle", choices=MODES),
+    ])
     async def replay(self, mode="toggle"):
-        await self._output(
-            mode,
-            self.live["replay"],
-            "stopReplayBuffer" if self.live["replay"] else "startReplayBuffer",
-        )
+        await self._output(mode, self.live["replay"], "stopReplayBuffer" if self.live["replay"] else "startReplayBuffer")
 
     @action("save_replay", "streamlabs.save_the_replay", icon="download")
     async def save_replay(self):
@@ -1267,15 +690,10 @@ class Streamlabs(Plugin):
             raise RuntimeError(self.t("streamlabs.start_the_replay_buffer_first"))
         await self.call("saveReplay", "StreamingService")
 
-    @action(
-        "studio", "streamlabs.studio_mode", icon="monitor", active="streamlabs.studio"
-    )
+    @action("studio", "streamlabs.studio_mode", icon="monitor", active="streamlabs.studio")
     async def studio(self):
         self._connected()
-        await self.call(
-            "disableStudioMode" if self.live["studio"] else "enableStudioMode",
-            "TransitionsService",
-        )
+        await self.call("disableStudioMode" if self.live["studio"] else "enableStudioMode", "TransitionsService")
 
     @action("transition", "streamlabs.transition", icon="next")
     async def transition(self):
@@ -1284,40 +702,13 @@ class Streamlabs(Plugin):
             raise RuntimeError(self.t("streamlabs.turn_on_studio_mode_first"))
         await self.call("executeStudioModeTransition", "TransitionsService")
 
-    @action(
-        "test_event",
-        "streamlabs.send_a_test_event",
-        icon="bell",
-        short="streamlabs.test_event",
-        fields=[
-            field(
-                "kind",
-                "streamlabs.kind_of_event",
-                kind="select",
-                default="follow",
-                choices=[
-                    ["follow", "streamlabs.follows"],
-                    ["subscription", "streamlabs.subscriptions"],
-                    ["gift", "streamlabs.gift_subs"],
-                    ["bits", "streamlabs.bits"],
-                    ["tip", "streamlabs.tips"],
-                    ["raid", "streamlabs.raids"],
-                    ["host", "streamlabs.hosts"],
-                    ["superchat", "streamlabs.super_chats"],
-                    ["member", "streamlabs.members"],
-                ],
-            ),
-        ],
-    )
+    @action("test_event", "streamlabs.send_a_test_event", icon="bell", short="streamlabs.test_event", fields=[
+        field("kind", "streamlabs.kind_of_event", kind="select", default="follow", choices=[
+            ["follow", "streamlabs.follows"], ["subscription", "streamlabs.subscriptions"], ["gift", "streamlabs.gift_subs"],
+            ["bits", "streamlabs.bits"], ["tip", "streamlabs.tips"], ["raid", "streamlabs.raids"], ["host", "streamlabs.hosts"],
+            ["superchat", "streamlabs.super_chats"], ["member", "streamlabs.members"]]),
+    ])
     def test_event(self, kind="follow"):
         kind, where, extra = SAMPLES.get(kind, SAMPLES["follow"])
         text = self.t("streamlabs.this_is_a_test")
-        self._alert(
-            {
-                "type": kind,
-                "for": where,
-                "message": [
-                    {"name": "DashHub", "message": text, "comment": text, **extra}
-                ],
-            }
-        )
+        self._alert({"type": kind, "for": where, "message": [{"name": "DashHub", "message": text, "comment": text, **extra}]})

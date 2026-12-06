@@ -8,17 +8,12 @@ from collections import OrderedDict
 from dashhub.api import Plugin, action, field
 
 if sys.platform == "win32":
-    from winsdk.windows.ui.notifications import (
-        KnownNotificationBindings,
-        NotificationKinds,
-    )
+    from winsdk.windows.ui.notifications import KnownNotificationBindings, NotificationKinds
     from winsdk.windows.ui.notifications.management import UserNotificationListener
 else:
     from dashhub import dbus
 
-    RULE = (
-        "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"
-    )
+    RULE = "type='method_call',interface='org.freedesktop.Notifications',member='Notify'"
     TAGS = re.compile(r"<[^>]+>")
 
 
@@ -33,65 +28,15 @@ class Notifications(Plugin):
     interval = 2
     always = True
     settings = [
-        field(
-            "banner",
-            "notifications.show_a_banner_when_one_arrives",
-            kind="bool",
-            default=True,
-            quick=True,
-        ),
-        field(
-            "seconds",
-            "notifications.banner_duration_in_seconds",
-            kind="number",
-            default=6,
-            quick=True,
-        ),
-        *(
-            [
-                field(
-                    "open_app",
-                    "notifications.tap_opens_the_app_on_the_pc",
-                    kind="bool",
-                    default=False,
-                    help="notifications.tap_opens_the_app_hint",
-                )
-            ]
-            if sys.platform == "win32"
-            else []
-        ),
-        field(
-            "mode",
-            "notifications.apps_text",
-            kind="select",
-            default="all",
-            quick=True,
-            choices=[
-                ["all", "notifications.all"],
-                ["only", "notifications.only_those_in_the_list"],
-                ["except", "notifications.all_except_those_in_the_list"],
-            ],
-        ),
-        field(
-            "apps",
-            "notifications.app_list",
-            kind="list",
-            default=[],
-            source="notifications.apps",
-            quick=True,
-        ),
+        field("banner", "notifications.show_a_banner_when_one_arrives", kind="bool", default=True, quick=True),
+        field("seconds", "notifications.banner_duration_in_seconds", kind="number", default=6, quick=True),
+        *([field("open_app", "notifications.tap_opens_the_app_on_the_pc", kind="bool", default=False,
+                 help="notifications.tap_opens_the_app_hint")] if sys.platform == "win32" else []),
+        field("mode", "notifications.apps_text", kind="select", default="all", quick=True,
+              choices=[["all", "notifications.all"], ["only", "notifications.only_those_in_the_list"], ["except", "notifications.all_except_those_in_the_list"]]),
+        field("apps", "notifications.app_list", kind="list", default=[], source="notifications.apps", quick=True),
     ]
-    widgets = [
-        dict(
-            type="notifications.list",
-            may=["notifications.dismiss"],
-            label="notifications.notifications",
-            icon="bell",
-            w=6,
-            h=4,
-            fields=[],
-        )
-    ]
+    widgets = [dict(type="notifications.list", may=["notifications.dismiss"], label="notifications.notifications", icon="bell", w=6, h=4, fields=[])]
 
     async def start(self):
         self.seen = None
@@ -116,17 +61,12 @@ class Notifications(Plugin):
         return mode == "all" or (item["app"] in apps) == (mode == "only")
 
     def _state(self):
-        return {
-            "list": [n for n in self.history if self._allowed(n)][-15:],
-            "apps": sorted(self.apps),
-            "seconds": self.config.get("seconds", 6),
-        }
+        return {"list": [n for n in self.history if self._allowed(n)][-15:], "apps": sorted(self.apps),
+                "seconds": self.config.get("seconds", 6)}
 
     def _arrive(self, item):
         if self.config.get("open_app") and self.app_ids.get(str(item["id"])):
-            self.host.tap(
-                item, [{"do": "notifications.open_app", "id": str(item["id"])}]
-            )
+            self.host.tap(item, [{"do": "notifications.open_app", "id": str(item["id"])}])
         self.apps.add(item["app"])
         self.history = (self.history + [item])[-40:]
         if self._allowed(item) and self.config.get("banner", True):
@@ -136,30 +76,15 @@ class Notifications(Plugin):
         self._arrive(item)
         self.publish(self._state())
 
-    @action(
-        "dismiss",
-        "notifications.dismiss_a_notification",
-        hidden=True,
-        fields=[field("id", "notifications.notification")],
-    )
+    @action("dismiss", "notifications.dismiss_a_notification", hidden=True, fields=[field("id", "notifications.notification")])
     def dismiss(self, id=""):
         self.history = [n for n in self.history if str(n["id"]) != str(id)]
         self.publish(self._state())
 
-    @action(
-        "open_app",
-        "notifications.open_its_app_on_the_pc",
-        hidden=True,
-        fields=[field("id", "notifications.notification")],
-    )
+    @action("open_app", "notifications.open_its_app_on_the_pc", hidden=True, fields=[field("id", "notifications.notification")])
     def open_app(self, id=""):
         app_id = self.app_ids.get(str(id))
-        if (
-            sys.platform == "win32"
-            and self.config.get("open_app")
-            and app_id
-            and APP_ID.fullmatch(app_id)
-        ):
+        if sys.platform == "win32" and self.config.get("open_app") and app_id and APP_ID.fullmatch(app_id):
             subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])
 
     async def poll(self):
@@ -174,37 +99,18 @@ class Notifications(Plugin):
                 app = n.app_info.display_info.display_name
             except Exception:
                 app = "Windows"
-            binding = n.notification.visual.get_binding(
-                KnownNotificationBindings.toast_generic
-            )
-            texts = (
-                [
-                    t.text.strip()
-                    for t in binding.get_text_elements()
-                    if t.text and t.text.strip()
-                ]
-                if binding
-                else []
-            )
+            binding = n.notification.visual.get_binding(KnownNotificationBindings.toast_generic)
+            texts = [t.text.strip() for t in binding.get_text_elements() if t.text and t.text.strip()] if binding else []
             try:
                 self.app_ids[str(n.id)] = n.app_info.app_user_model_id
             except Exception:
                 pass
-            items.append(
-                {
-                    "id": n.id,
-                    "app": app,
-                    "title": texts[0] if texts else app,
-                    "body": " ".join(texts[1:]),
-                    "time": n.creation_time.timestamp(),
-                }
-            )
+            items.append({"id": n.id, "app": app, "title": texts[0] if texts else app,
+                          "body": " ".join(texts[1:]), "time": n.creation_time.timestamp()})
         items.sort(key=lambda i: i["time"])
         if self.seen is None:
             self.apps.update(i["app"] for i in items)
-            self.history = sorted(items + self.history, key=lambda item: item["time"])[
-                -40:
-            ]
+            self.history = sorted(items + self.history, key=lambda item: item["time"])[-40:]
         else:
             for item in items:
                 if item["id"] not in self.seen:
@@ -229,13 +135,5 @@ class Notifications(Plugin):
         if not summary and not text:
             return
         self.count += 1
-        self._arrive(
-            {
-                "id": f"n{self.count}-{time.time():.3f}",
-                "app": app,
-                "title": summary or app,
-                "body": text,
-                "time": time.time(),
-            }
-        )
+        self._arrive({"id": f"n{self.count}-{time.time():.3f}", "app": app, "title": summary or app, "body": text, "time": time.time()})
         self.publish(self._state())

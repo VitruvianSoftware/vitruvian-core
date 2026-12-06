@@ -24,11 +24,7 @@ TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
 def cast_url(hub_url, show):
     """The page a screen opens: the hub itself, or pinned to one profile or some pages ("profile:<id>", "pages:<id>,<id>")."""
     kind, _, target = (show or "").partition(":")
-    return (
-        f"{hub_url}?{kind}={quote(target, safe=',')}"
-        if kind in ("profile", "pages") and target
-        else hub_url
-    )
+    return f"{hub_url}?{kind}={quote(target, safe=',')}" if kind in ("profile", "pages") and target else hub_url
 
 
 def shown(query):
@@ -42,20 +38,10 @@ def shown(query):
 def discover(timeout=5):
     devices, browser = discover_chromecasts(timeout=timeout)
     browser.stop_discovery()
-    found = [
-        {
-            "name": d.friendly_name,
-            "model": d.model_name or "",
-            "ip": d.host,
-            "screen": d.cast_type not in ("audio", "group"),
-            "touch": bool(TOUCH.search(d.model_name or "")),
-        }
-        for d in devices
-        if d.host
-    ]
-    return sorted(
-        found, key=lambda d: (not d["touch"], not d["screen"], d["name"].lower())
-    )
+    found = [{"name": d.friendly_name, "model": d.model_name or "", "ip": d.host,
+              "screen": d.cast_type not in ("audio", "group"), "touch": bool(TOUCH.search(d.model_name or ""))}
+             for d in devices if d.host]
+    return sorted(found, key=lambda d: (not d["touch"], not d["screen"], d["name"].lower()))
 
 
 def reachable(ip, port=8009, timeout=2):
@@ -79,6 +65,7 @@ def _drop(dev):
 
 
 class CastKeeper:
+
     def __init__(self, hub_ip, hub_url, show="", patient=False, page=lambda ip: None):
         self.hub_ip = hub_ip
         self.hub_url = hub_url
@@ -105,16 +92,8 @@ class CastKeeper:
 
     def snapshot(self):
         """Cast state for the editor: phase, last error, failures in a row, last success (epoch seconds)."""
-        return {
-            "phase": self.phase,
-            "error": self.last_error,
-            "failures": self.failures,
-            "last_ok": self.last_ok,
-            "since": self.since,
-            "auto": self.auto,
-            "reason": self.reason,
-            "busy": self.busy,
-        }
+        return {"phase": self.phase, "error": self.last_error, "failures": self.failures, "last_ok": self.last_ok,
+                "since": self.since, "auto": self.auto, "reason": self.reason, "busy": self.busy}
 
     def start(self, force=False):
         self.force_first = force
@@ -135,9 +114,7 @@ class CastKeeper:
             # An address that doesn't answer would hold the lock through pychromecast's timeouts (half a minute).
             if not reachable(self.hub_ip):
                 raise Unreachable(f"Nothing answers at {self.hub_ip}")
-            dev = pychromecast.get_chromecast_from_host(
-                (self.hub_ip, 8009, None, None, None), tries=1, timeout=8
-            )
+            dev = pychromecast.get_chromecast_from_host((self.hub_ip, 8009, None, None, None), tries=1, timeout=8)
             dev.wait(timeout=8)
             self.dev = dev
         return dev
@@ -164,29 +141,15 @@ class CastKeeper:
                 self.busy = None
                 if app == DASHCAST_ID and seen == self.show:
                     self.reason = None
-                elif (
-                    app == DASHCAST_ID
-                    and not force
-                    and time.time() - self.loaded_at < PAGE_GRACE
-                ):
+                elif app == DASHCAST_ID and not force and time.time() - self.loaded_at < PAGE_GRACE:
                     self.reason = "loading"
-                elif (
-                    app not in (None, APP_BACKDROP, DASHCAST_ID)
-                    and self.patient
-                    and not force
-                ):
+                elif app not in (None, APP_BACKDROP, DASHCAST_ID) and self.patient and not force:
                     self.busy = dev.status.display_name or app
                     self.reason = "busy"
                     self._phase("waiting")
                     return True
                 else:
-                    self.reason = (
-                        "loading"
-                        if app != DASHCAST_ID
-                        else "missing"
-                        if seen is None
-                        else "wrong"
-                    )
+                    self.reason = "loading" if app != DASHCAST_ID else "missing" if seen is None else "wrong"
                     self._load(dev, quit_first=app == DASHCAST_ID and force)
                 self.last_error = None
                 self.failures = 0
@@ -227,7 +190,5 @@ class CastKeeper:
                 ok = self.cast(force=force)
                 force = force and not ok
             # Back off after repeated failures (10 s, 20 s, 40 s… up to 2 min). A tap on "Cast again" or a wake from sleep retries now.
-            self.wake.wait(
-                CHECK_EVERY if ok else min(10 * 2 ** max(self.failures - 1, 0), 120)
-            )
+            self.wake.wait(CHECK_EVERY if ok else min(10 * 2 ** max(self.failures - 1, 0), 120))
             self.wake.clear()

@@ -17,65 +17,22 @@ EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 REL_X, REL_Y, REL_WHEEL = 0, 1, 8
 ABS_X, ABS_Y = 0, 1
 BTN = {"left": 0x110, "right": 0x111, "middle": 0x112}
-UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT, UI_SET_ABSBIT = (
-    0x40045564,
-    0x40045565,
-    0x40045566,
-    0x40045567,
-)
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT, UI_SET_ABSBIT = 0x40045564, 0x40045565, 0x40045566, 0x40045567
 UI_DEV_SETUP, UI_ABS_SETUP, UI_DEV_CREATE = 0x405C5503, 0x401C5504, 0x5501
 ABS_RANGE = 32767
 EVENT = struct.Struct("llHHi")
 
 KEY = {
-    "ctrl": 29,
-    "control": 29,
-    "shift": 42,
-    "alt": 56,
-    "altgr": 100,
-    "win": 125,
-    "super": 125,
-    "meta": 125,
-    "cmd": 125,
-    "enter": 28,
-    "return": 28,
-    "esc": 1,
-    "escape": 1,
-    "space": 57,
-    "tab": 15,
-    "backspace": 14,
-    "delete": 111,
-    "del": 111,
-    "insert": 110,
-    "home": 102,
-    "end": 107,
-    "pageup": 104,
-    "pagedown": 109,
-    "up": 103,
-    "down": 108,
-    "left": 105,
-    "right": 106,
-    "printscreen": 99,
-    "print": 99,
-    "pause": 119,
-    "capslock": 58,
-    "menu": 127,
-    "volumeup": 115,
-    "volumedown": 114,
-    "volumemute": 113,
-    "medianext": 163,
-    "mediaprev": 165,
-    "mediaplay": 164,
-    "mediastop": 166,
+    "ctrl": 29, "control": 29, "shift": 42, "alt": 56, "altgr": 100, "win": 125, "super": 125, "meta": 125, "cmd": 125,
+    "enter": 28, "return": 28, "esc": 1, "escape": 1, "space": 57, "tab": 15, "backspace": 14, "delete": 111, "del": 111,
+    "insert": 110, "home": 102, "end": 107, "pageup": 104, "pagedown": 109, "up": 103, "down": 108, "left": 105, "right": 106,
+    "printscreen": 99, "print": 99, "pause": 119, "capslock": 58, "menu": 127,
+    "volumeup": 115, "volumedown": 114, "volumemute": 113, "medianext": 163, "mediaprev": 165, "mediaplay": 164, "mediastop": 166,
 }
 FKEYS = [59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88] + list(range(183, 195))
 NUMPAD = [82, 79, 80, 81, 75, 76, 77, 71, 72, 73]
 DIGITS = {str(d): 2 + (d - 1) % 10 for d in range(1, 11)} | {"0": 11}
-QWERTY = (
-    dict(zip("qwertyuiop", range(16, 26)))
-    | dict(zip("asdfghjkl", range(30, 39)))
-    | dict(zip("zxcvbnm", range(44, 51)))
-)
+QWERTY = dict(zip("qwertyuiop", range(16, 26))) | dict(zip("asdfghjkl", range(30, 39))) | dict(zip("zxcvbnm", range(44, 51)))
 SHIFT, ALTGR = 42, 100
 
 _lock = threading.Lock()
@@ -112,17 +69,9 @@ def _device(kind):
             _ioctl(fd, UI_SET_KEYBIT, code)
         for code in (ABS_X, ABS_Y):
             _ioctl(fd, UI_SET_ABSBIT, code)
-            _ioctl(
-                fd,
-                UI_ABS_SETUP,
-                struct.pack("HHiiiiii", code, 0, 0, 0, ABS_RANGE, 0, 0, 0),
-            )
+            _ioctl(fd, UI_ABS_SETUP, struct.pack("HHiiiiii", code, 0, 0, 0, ABS_RANGE, 0, 0, 0))
     name = f"DashHub virtual {kind}".encode()
-    _ioctl(
-        fd,
-        UI_DEV_SETUP,
-        struct.pack("HHHH80sI", 0x06, 0x1D6B, 0x0104 + len(_devices), 1, name, 0),
-    )
+    _ioctl(fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 0x06, 0x1D6B, 0x0104 + len(_devices), 1, name, 0))
     _ioctl(fd, UI_DEV_CREATE, 0)
     _devices[kind] = fd
     time.sleep(0.35)
@@ -135,9 +84,7 @@ def _emit(fd, events):
 
 
 class _Names(ctypes.Structure):
-    _fields_ = [
-        (k, ctypes.c_char_p) for k in ("rules", "model", "layout", "variant", "options")
-    ]
+    _fields_ = [(k, ctypes.c_char_p) for k in ("rules", "model", "layout", "variant", "options")]
 
 
 def _layout_names():
@@ -145,26 +92,20 @@ def _layout_names():
     parser = configparser.RawConfigParser(strict=False)
     try:
         parser.read(kxkb, encoding="utf-8")
-        if parser.get("Layout", "Use", fallback="false") == "true" and parser.get(
-            "Layout", "LayoutList", fallback=""
-        ):
+        if parser.get("Layout", "Use", fallback="false") == "true" and parser.get("Layout", "LayoutList", fallback=""):
             layout = parser.get("Layout", "LayoutList").split(",")[0]
             variant = parser.get("Layout", "VariantList", fallback="").split(",")[0]
             return layout, variant
     except (configparser.Error, OSError):
         pass
     if os.environ.get("XKB_DEFAULT_LAYOUT"):
-        return os.environ["XKB_DEFAULT_LAYOUT"].split(",")[0], (
-            os.environ.get("XKB_DEFAULT_VARIANT") or ""
-        ).split(",")[0]
+        return os.environ["XKB_DEFAULT_LAYOUT"].split(",")[0], (os.environ.get("XKB_DEFAULT_VARIANT") or "").split(",")[0]
     try:
         status = run(["localectl", "status"])
         layout = re.search(r"X11 Layout:\s*(\S+)", status)
         variant = re.search(r"X11 Variant:\s*(\S+)", status)
         if layout:
-            return layout.group(1).split(",")[0], variant.group(1).split(",")[
-                0
-            ] if variant else ""
+            return layout.group(1).split(",")[0], variant.group(1).split(",")[0] if variant else ""
     except Exception:
         pass
     return "us", ""
@@ -178,31 +119,12 @@ def _build_layout():
     xkb = ctypes.CDLL(path)
     xkb.xkb_context_new.restype = ctypes.c_void_p
     xkb.xkb_keymap_new_from_names.restype = ctypes.c_void_p
-    xkb.xkb_keymap_new_from_names.argtypes = [
-        ctypes.c_void_p,
-        ctypes.POINTER(_Names),
-        ctypes.c_int,
-    ]
-    xkb.xkb_keymap_num_levels_for_key.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-    ]
-    xkb.xkb_keymap_key_get_syms_by_level.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32)),
-    ]
-    xkb.xkb_keymap_key_get_mods_for_level.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.c_uint32,
-        ctypes.POINTER(ctypes.c_uint32),
-        ctypes.c_size_t,
-    ]
+    xkb.xkb_keymap_new_from_names.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Names), ctypes.c_int]
+    xkb.xkb_keymap_num_levels_for_key.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+    xkb.xkb_keymap_key_get_syms_by_level.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                                     ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32))]
+    xkb.xkb_keymap_key_get_mods_for_level.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                                      ctypes.POINTER(ctypes.c_uint32), ctypes.c_size_t]
     xkb.xkb_keymap_key_get_mods_for_level.restype = ctypes.c_size_t
     xkb.xkb_keymap_mod_get_index.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
     xkb.xkb_keysym_to_utf32.argtypes = [ctypes.c_uint32]
@@ -223,27 +145,18 @@ def _build_layout():
                 continue
             for level in range(xkb.xkb_keymap_num_levels_for_key(keymap, code, 0)):
                 syms = ctypes.POINTER(ctypes.c_uint32)()
-                if (
-                    xkb.xkb_keymap_key_get_syms_by_level(
-                        keymap, code, 0, level, ctypes.byref(syms)
-                    )
-                    != 1
-                ):
+                if xkb.xkb_keymap_key_get_syms_by_level(keymap, code, 0, level, ctypes.byref(syms)) != 1:
                     continue
                 char = xkb.xkb_keysym_to_utf32(syms[0])
                 if not char:
                     continue
                 masks = (ctypes.c_uint32 * 8)()
-                count = xkb.xkb_keymap_key_get_mods_for_level(
-                    keymap, code, 0, level, masks, 8
-                )
+                count = xkb.xkb_keymap_key_get_mods_for_level(keymap, code, 0, level, masks, 8)
                 options = [m for m in masks[:count] if not m & ~(shift | level3)]
                 if not options:
                     continue
                 mask = min(options, key=lambda m: bin(m).count("1"))
-                mods = ([SHIFT] if mask & shift else []) + (
-                    [ALTGR] if mask & level3 else []
-                )
+                mods = ([SHIFT] if mask & shift else []) + ([ALTGR] if mask & level3 else [])
                 current = table.get(chr(char))
                 if current is None or len(mods) < len(current[1]):
                     table[chr(char)] = (code - 8, mods)
@@ -296,36 +209,13 @@ def hotkey(combo):
 
 
 def _clipboard(text):
-    commands = [
-        [
-            "busctl",
-            "--user",
-            "call",
-            "org.kde.klipper",
-            "/klipper",
-            "org.kde.klipper.klipper",
-            "setClipboardContents",
-            "s",
-            text,
-        ]
-    ]
-    commands += [
-        ["wl-copy", "--", text],
-        ["xclip", "-selection", "clipboard"],
-        ["xsel", "--clipboard", "--input"],
-    ]
+    commands = [["busctl", "--user", "call", "org.kde.klipper", "/klipper", "org.kde.klipper.klipper", "setClipboardContents", "s", text]]
+    commands += [["wl-copy", "--", text], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]]
     for cmd in commands:
         if not which(cmd[0]):
             continue
         try:
-            done = subprocess.run(
-                cmd,
-                input=None if text in cmd else text,
-                text=True,
-                env=clean_env(),
-                capture_output=True,
-                timeout=5,
-            )
+            done = subprocess.run(cmd, input=None if text in cmd else text, text=True, env=clean_env(), capture_output=True, timeout=5)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if done.returncode == 0:
@@ -388,14 +278,7 @@ def _screen():
             for output in data.get("outputs", []):
                 if not output.get("enabled"):
                     continue
-                mode = next(
-                    (
-                        m
-                        for m in output.get("modes", [])
-                        if m.get("id") == output.get("currentModeId")
-                    ),
-                    None,
-                )
+                mode = next((m for m in output.get("modes", []) if m.get("id") == output.get("currentModeId")), None)
                 if not mode:
                     continue
                 scale = float(output.get("scale") or 1)

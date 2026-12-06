@@ -31,20 +31,13 @@ _task = None
 
 def is_admin():
     try:
-        return (
-            bool(ctypes.windll.shell32.IsUserAnAdmin())
-            if WINDOWS
-            else os.geteuid() == 0
-        )
+        return bool(ctypes.windll.shell32.IsUserAnAdmin()) if WINDOWS else os.geteuid() == 0
     except Exception:
         return False
 
 
 def wanted(deck):
-    return any(
-        a.get("do") == "windows.command" and a.get("admin") and not a.get("off")
-        for a in all_actions(deck)
-    )
+    return any(a.get("do") == "windows.command" and a.get("admin") and not a.get("off") for a in all_actions(deck))
 
 
 # One prompt per run, as soon as the deck holds an admin command. A refused prompt is not asked again: each press asks instead.
@@ -53,18 +46,14 @@ def watch(deck):
     if _tried or not wanted(deck) or is_admin():
         return
     _tried = True
-    _task = asyncio.get_running_loop().create_task(
-        _start_windows() if WINDOWS else _start_linux()
-    )
+    _task = asyncio.get_running_loop().create_task(_start_windows() if WINDOWS else _start_linux())
 
 
 async def run(cmd):
     if _helper and await _helper(base64.b64encode(cmd.encode()) + b"\n"):
         return
     if WINDOWS:
-        if not await asyncio.to_thread(
-            _runas, os.environ.get("COMSPEC", "cmd.exe"), f'/c "{cmd}"'
-        ):
+        if not await asyncio.to_thread(_runas, os.environ.get("COMSPEC", "cmd.exe"), f'/c "{cmd}"'):
             raise PermissionError(i18n.t("core.administrator_rights_were_refused"))
         return
     pkexec = xdg.which("pkexec")
@@ -94,15 +83,9 @@ async def _start_windows():
 
     server = await asyncio.start_server(accept, "127.0.0.1", 0)
     try:
-        script = HELPER_PS.replace(
-            "PORT", str(server.sockets[0].getsockname()[1])
-        ).replace("TOKEN", token.decode())
+        script = HELPER_PS.replace("PORT", str(server.sockets[0].getsockname()[1])).replace("TOKEN", token.decode())
         encoded = base64.b64encode(script.encode("utf-16-le")).decode()
-        if not await asyncio.to_thread(
-            _runas,
-            "powershell.exe",
-            f"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}",
-        ):
+        if not await asyncio.to_thread(_runas, "powershell.exe", f"-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"):
             return
         reader, writer = await asyncio.wait_for(got, 30)
     except (asyncio.TimeoutError, OSError):
@@ -130,16 +113,8 @@ async def _start_linux():
     pkexec = xdg.which("pkexec")
     if not pkexec:
         return
-    proc = await asyncio.create_subprocess_exec(
-        pkexec,
-        "/bin/sh",
-        "-c",
-        HELPER_SH,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=xdg.clean_env(),
-    )
+    proc = await asyncio.create_subprocess_exec(pkexec, "/bin/sh", "-c", HELPER_SH, stdin=subprocess.PIPE,
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=xdg.clean_env())
 
     async def send(line):
         if proc.returncode is not None:

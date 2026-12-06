@@ -40,21 +40,14 @@ async def ping(host, timeout=PING_TIMEOUT):
         cmd = ["ping", "-c", "1", "-W", str(timeout * 1000), host]
     else:
         cmd = ["ping", "-c", "1", "-W", str(timeout), host]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        env=clean_env(),
-        creationflags=FLAGS,
-    )
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                env=clean_env(), creationflags=FLAGS)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout + 5)
     except asyncio.TimeoutError:
         proc.kill()
         return None
-    return parse_ping(
-        out.decode("oem" if sys.platform == "win32" else "utf-8", errors="replace")
-    )
+    return parse_ping(out.decode("oem" if sys.platform == "win32" else "utf-8", errors="replace"))
 
 
 def target(entry):
@@ -64,29 +57,14 @@ def target(entry):
         kind = "icmp"
     else:
         raise ValueError("network.bad_target")
-    extra = (
-        {"lost": 0, "loss": None} if kind == "icmp" else {"failed": 0, "error": None}
-    )
-    return {
-        "name": entry,
-        "kind": kind,
-        "status": "unknown",
-        "up": False,
-        "since": None,
-        "latency": None,
-        "avg": None,
-        "history": [],
-        "sent": 0,
-        "streak": 0,
-        **extra,
-    }
+    extra = {"lost": 0, "loss": None} if kind == "icmp" else {"failed": 0, "error": None}
+    return {"name": entry, "kind": kind, "status": "unknown", "up": False, "since": None, "latency": None,
+            "avg": None, "history": [], "sent": 0, "streak": 0, **extra}
 
 
 def observe(t, latency, window, down_after, up_after, error=None):
     t["history"] = (t["history"] + [latency])[-window:]
-    t["streak"] = (
-        max(t["streak"], 0) + 1 if latency is not None else min(t["streak"], 0) - 1
-    )
+    t["streak"] = max(t["streak"], 0) + 1 if latency is not None else min(t["streak"], 0) - 1
     answered = [v for v in t["history"] if v is not None]
     t["latency"] = latency
     t["avg"] = round(sum(answered) / len(answered), 1) if answered else None
@@ -98,13 +76,7 @@ def observe(t, latency, window, down_after, up_after, error=None):
         t["failed"] = t["sent"] - len(answered)
         t["error"] = error or t["error"]
     before = t["status"]
-    after = (
-        "up"
-        if t["streak"] >= up_after
-        else "down"
-        if -t["streak"] >= down_after
-        else before
-    )
+    after = "up" if t["streak"] >= up_after else "down" if -t["streak"] >= down_after else before
     if after != before:
         t.update(status=after, up=after == "up", since=time.time())
         return before, after
@@ -117,26 +89,15 @@ def device(line):
         raise ValueError("network.bad_device")
     if not MAC.fullmatch(words[1]):
         raise ValueError("network.bad_mac")
-    broadcast, port, host = (
-        words[2:] + ["255.255.255.255", "9", None][len(words) - 2 :]
-    )[:3]
+    broadcast, port, host = (words[2:] + ["255.255.255.255", "9", None][len(words) - 2:])[:3]
     try:
         ipaddress.IPv4Address(broadcast)
     except ValueError:
         raise ValueError("network.bad_device") from None
-    if (
-        not port.isdigit()
-        or not 0 < int(port) < 65536
-        or (host and not HOST.fullmatch(host))
-    ):
+    if not port.isdigit() or not 0 < int(port) < 65536 or (host and not HOST.fullmatch(host)):
         raise ValueError("network.bad_device")
-    return {
-        "name": words[0],
-        "mac": bytes.fromhex(re.sub("[:-]", "", words[1])),
-        "broadcast": broadcast,
-        "port": int(port),
-        "host": host,
-    }
+    return {"name": words[0], "mac": bytes.fromhex(re.sub("[:-]", "", words[1])), "broadcast": broadcast,
+            "port": int(port), "host": host}
 
 
 def magic(mac):
@@ -156,44 +117,14 @@ class Network(Plugin):
     description = "network.description"
     icon = "wifi"
     settings = [
-        field(
-            "targets",
-            "network.targets",
-            kind="list",
-            default=["1.1.1.1"],
-            help="network.targets_help",
-        ),
+        field("targets", "network.targets", kind="list", default=["1.1.1.1"], help="network.targets_help"),
         field("every", "network.every", kind="number", default=5),
-        field(
-            "window",
-            "network.window",
-            kind="number",
-            default=20,
-            advanced=True,
-            help="network.window_help",
-        ),
-        field(
-            "down_after", "network.down_after", kind="number", default=3, advanced=True
-        ),
+        field("window", "network.window", kind="number", default=20, advanced=True, help="network.window_help"),
+        field("down_after", "network.down_after", kind="number", default=3, advanced=True),
         field("up_after", "network.up_after", kind="number", default=2, advanced=True),
-        field(
-            "devices",
-            "network.devices",
-            kind="list",
-            default=[],
-            help="network.devices_help",
-        ),
+        field("devices", "network.devices", kind="list", default=[], help="network.devices_help"),
     ]
-    widgets = [
-        dict(
-            type="network.monitor",
-            may=[],
-            label="network.monitor",
-            icon="pulse",
-            w=4,
-            h=4,
-        )
-    ]
+    widgets = [dict(type="network.monitor", may=[], label="network.monitor", icon="pulse", w=4, h=4)]
 
     async def start(self):
         self.targets, self.devices, self.wol, self.waits = {}, {}, {}, {}
@@ -218,11 +149,8 @@ class Network(Plugin):
             except ValueError as e:
                 self.problems.append(self.t(e.args[0], line=line))
         self.targets, self.devices = targets, devices
-        self.wol = {
-            k: self.wol.get(k)
-            or {"name": d["name"], "phase": None, "waiting": False, "since": None}
-            for k, d in devices.items()
-        }
+        self.wol = {k: self.wol.get(k) or {"name": d["name"], "phase": None, "waiting": False, "since": None}
+                    for k, d in devices.items()}
         self._publish()
 
     def status(self):
@@ -232,12 +160,7 @@ class Network(Plugin):
         return [("GET", "devices", self.devices_route)]
 
     async def devices_route(self, _):
-        return web.json_response(
-            [
-                {"value": k, "label": d["name"], "icon": "power"}
-                for k, d in self.devices.items()
-            ]
-        )
+        return web.json_response([{"value": k, "label": d["name"], "icon": "power"} for k, d in self.devices.items()])
 
     def _num(self, key, default):
         return max(1, int(self.config.get(key) or default))
@@ -251,16 +174,12 @@ class Network(Plugin):
         while True:
             began = time.monotonic()
             try:
-                await asyncio.gather(
-                    *(self._probe(t) for t in list(self.targets.values()))
-                )
+                await asyncio.gather(*(self._probe(t) for t in list(self.targets.values())))
                 self.error = None
             except Exception as e:
                 self.error = str(e) or type(e).__name__
             self._publish()
-            await asyncio.sleep(
-                max(1, self._num("every", 5) - (time.monotonic() - began))
-            )
+            await asyncio.sleep(max(1, self._num("every", 5) - (time.monotonic() - began)))
 
     async def _probe(self, t):
         error = None
@@ -268,18 +187,9 @@ class Network(Plugin):
             latency = await ping(t["name"])
         else:
             latency, error = await self._fetch(t["name"])
-        flip = observe(
-            t,
-            latency,
-            self._num("window", 20),
-            self._num("down_after", 3),
-            self._num("up_after", 2),
-            error,
-        )
+        flip = observe(t, latency, self._num("window", 20), self._num("down_after", 3), self._num("up_after", 2), error)
         if flip and flip[1] == "down":
-            self.record(
-                "alert", self.t("network.is_down", name=t["name"]), t.get("error") or ""
-            )
+            self.record("alert", self.t("network.is_down", name=t["name"]), t.get("error") or "")
         elif flip == ("down", "up"):
             self.record("check", self.t("network.is_back", name=t["name"]))
 
@@ -295,22 +205,8 @@ class Network(Plugin):
 
     # Wake-on-LAN
 
-    @action(
-        "wake",
-        "network.wake_a_device",
-        icon="power",
-        short="network.wake",
-        active="network.wol.{device}.waiting",
-        fields=[
-            field(
-                "device",
-                "network.device",
-                kind="remote",
-                url="/p/network/devices",
-                help="network.device_help",
-            )
-        ],
-    )
+    @action("wake", "network.wake_a_device", icon="power", short="network.wake", active="network.wol.{device}.waiting",
+            fields=[field("device", "network.device", kind="remote", url="/p/network/devices", help="network.device_help")])
     async def wake(self, device=None):
         d = self.devices.get(device)
         if not d:
@@ -337,16 +233,9 @@ class Network(Plugin):
                 pass
             await asyncio.sleep(WAKE_EVERY)
         self._phase(key, "timeout")
-        self.record(
-            "alert", self.t("network.no_answer", name=d["name"], seconds=WAKE_TIMEOUT)
-        )
+        self.record("alert", self.t("network.no_answer", name=d["name"], seconds=WAKE_TIMEOUT))
 
     def _phase(self, key, phase):
         if key in self.wol:
-            self.wol[key] = {
-                **self.wol[key],
-                "phase": phase,
-                "waiting": phase == "waiting",
-                "since": time.time(),
-            }
+            self.wol[key] = {**self.wol[key], "phase": phase, "waiting": phase == "waiting", "since": time.time()}
             self._publish()

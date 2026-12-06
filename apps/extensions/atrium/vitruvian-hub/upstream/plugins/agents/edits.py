@@ -32,33 +32,18 @@ def from_tool(tool_input, tool_response=None):
         lines = []
         for hunk in hunks:
             if isinstance(hunk, dict) and isinstance(hunk.get("lines"), list):
-                lines.append(
-                    f"@@ -{hunk.get('oldStart')},{hunk.get('oldLines')} +{hunk.get('newStart')},{hunk.get('newLines')} @@"
-                )
+                lines.append(f"@@ -{hunk.get('oldStart')},{hunk.get('oldLines')} +{hunk.get('newStart')},{hunk.get('newLines')} @@")
                 lines += [line for line in hunk["lines"] if isinstance(line, str)]
         return [(file, lines)]
-    pairs = [
-        (
-            _text(e, "old_string", "oldString", "old_str") or "",
-            _text(e, "new_string", "newString", "new_str") or "",
-        )
-        for e in args.get("edits") or []
-        if isinstance(e, dict)
-    ]
-    old, new = (
-        _text(args, "old_string", "oldString", "old_str"),
-        _text(args, "new_string", "newString", "new_str"),
-    )
+    pairs = [(_text(e, "old_string", "oldString", "old_str") or "", _text(e, "new_string", "newString", "new_str") or "")
+             for e in args.get("edits") or [] if isinstance(e, dict)]
+    old, new = _text(args, "old_string", "oldString", "old_str"), _text(args, "new_string", "newString", "new_str")
     if old is not None or new is not None:
         pairs.append((old or "", new or ""))
     content = _text(args, "content", "file_text")
     if not pairs and content is not None:
         pairs.append(("", content))
-    return (
-        [(file, [line for old, new in pairs for line in _diff(old, new)])]
-        if pairs
-        else []
-    )
+    return [(file, [line for old, new in pairs for line in _diff(old, new)])] if pairs else []
 
 
 def patch_text(value):
@@ -67,7 +52,7 @@ def patch_text(value):
     start = value.index("*** Begin Patch")
     end = value.find("*** End Patch", start)
     end = len(value) if end < 0 else end + len("*** End Patch")
-    if "\n" in value[start : start + 40]:
+    if "\n" in value[start:start + 40]:
         return value[start:end]
     quote = value.rfind('"', 0, start)
     try:

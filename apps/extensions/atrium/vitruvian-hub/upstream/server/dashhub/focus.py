@@ -11,13 +11,7 @@ from dataclasses import dataclass
 import psutil
 
 HOSTS = {"applicationframehost.exe"}
-SHELL = {
-    "progman",
-    "workerw",
-    "shell_traywnd",
-    "shell_secondarytraywnd",
-    "windows.ui.core.corewindow",
-}
+SHELL = {"progman", "workerw", "shell_traywnd", "shell_secondarytraywnd", "windows.ui.core.corewindow"}
 RETRY = 60
 KWIN_NAME = "dashhub-focus"
 KWIN_SCRIPT = """
@@ -47,9 +41,7 @@ class Window:
 
 
 def app_name(name):
-    return re.sub(
-        r"\.(exe|app)$", "", re.split(r"[/\\]", (name or "").strip().lower())[-1]
-    )
+    return re.sub(r"\.(exe|app)$", "", re.split(r"[/\\]", (name or "").strip().lower())[-1])
 
 
 def bundle_name(executable):
@@ -76,10 +68,8 @@ def name_of(pid):
 
 def running_names():
     mac = sys.platform == "darwin"
-    return {
-        app_name((bundle_name(p.info.get("exe")) if mac else "") or p.info["name"])
-        for p in psutil.process_iter(["name", "exe"] if mac else ["name"])
-    } - {""}
+    return {app_name((bundle_name(p.info.get("exe")) if mac else "") or p.info["name"])
+            for p in psutil.process_iter(["name", "exe"] if mac else ["name"])} - {""}
 
 
 class LaunchWatch:
@@ -91,12 +81,8 @@ class LaunchWatch:
     def update(self, watched, running):
         current = watched & running
         now = time.time_ns() // 1_000_000
-        self.events = {
-            app: now
-            if app in current and app in self.watched and app not in self.running
-            else self.events.get(app, 0)
-            for app in watched
-        }
+        self.events = {app: now if app in current and app in self.watched and app not in self.running
+                       else self.events.get(app, 0) for app in watched}
         self.watched, self.running = watched, current
         return self.events
 
@@ -149,18 +135,14 @@ def backend(env=None, platform=None):
     if env.get("SWAYSOCK"):
         return "sway"
     desktop = env.get("XDG_CURRENT_DESKTOP", "").upper()
-    if env.get("XDG_SESSION_TYPE") == "wayland" or (
-        env.get("WAYLAND_DISPLAY") and env.get("XDG_SESSION_TYPE") != "x11"
-    ):
+    if env.get("XDG_SESSION_TYPE") == "wayland" or (env.get("WAYLAND_DISPLAY") and env.get("XDG_SESSION_TYPE") != "x11"):
         return "kwin" if "KDE" in desktop else "gnome" if "GNOME" in desktop else None
     return "x11" if env.get("DISPLAY") else None
 
 
 def _run(*args):
     try:
-        out = subprocess.run(
-            args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2
-        )
+        out = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2)
         return out.stdout if out.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -171,11 +153,7 @@ def fills_monitor(window, monitor):
 
 
 def is_fullscreen(cls, caption, maximized, window, monitor):
-    return (
-        cls.lower() not in SHELL
-        and not (caption and maximized)
-        and fills_monitor(window, monitor)
-    )
+    return cls.lower() not in SHELL and not (caption and maximized) and fills_monitor(window, monitor)
 
 
 def _windows(fullscreen):
@@ -207,24 +185,11 @@ def _windows(fullscreen):
         full = None
         if fullscreen and name:
             try:
-                monitor = win32api.MonitorFromWindow(
-                    window, win32con.MONITOR_DEFAULTTONEAREST
-                )
+                monitor = win32api.MonitorFromWindow(window, win32con.MONITOR_DEFAULTTONEAREST)
                 bounds = win32api.GetMonitorInfo(monitor)["Monitor"]
-                caption = (
-                    win32gui.GetWindowLong(window, win32con.GWL_STYLE)
-                    & win32con.WS_CAPTION
-                )
-                maximized = (
-                    win32gui.GetWindowPlacement(window)[1] == win32con.SW_SHOWMAXIMIZED
-                )
-                full = is_fullscreen(
-                    win32gui.GetClassName(window),
-                    caption,
-                    maximized,
-                    win32gui.GetWindowRect(window),
-                    bounds,
-                )
+                caption = win32gui.GetWindowLong(window, win32con.GWL_STYLE) & win32con.WS_CAPTION
+                maximized = win32gui.GetWindowPlacement(window)[1] == win32con.SW_SHOWMAXIMIZED
+                full = is_fullscreen(win32gui.GetClassName(window), caption, maximized, win32gui.GetWindowRect(window), bounds)
             except Exception:
                 pass
         return Window(name, full)
@@ -240,15 +205,9 @@ def _mac(fullscreen):
     name = name_of(pid)
     if not fullscreen or not name:
         return Window(name)
-    full = _run(
-        "osascript",
-        "-e",
-        'tell application "System Events"',
-        "-e",
-        f'get value of attribute "AXFullScreen" of front window of (first application process whose unix id is {pid})',
-        "-e",
-        "end tell",
-    ).strip()
+    full = _run("osascript", "-e", 'tell application "System Events"', "-e",
+                f'get value of attribute "AXFullScreen" of front window of (first application process whose unix id is {pid})',
+                "-e", "end tell").strip()
     return Window(name, {"true": True, "false": False}.get(full))
 
 
@@ -257,19 +216,10 @@ def _x11(fullscreen):
         window = xprop_window(_run("xprop", "-root", "_NET_ACTIVE_WINDOW"))
         if not window:
             return Window()
-        props = (
-            _run("xprop", "-id", window, "_NET_WM_PID", "_NET_WM_STATE")
-            if fullscreen
-            else _run("xprop", "-id", window, "_NET_WM_PID")
-        )
-        return Window(
-            name_of(xprop_pid(props)),
-            "_NET_WM_STATE_FULLSCREEN" in props if fullscreen and props else None,
-        )
+        props = _run("xprop", "-id", window, "_NET_WM_PID", "_NET_WM_STATE") if fullscreen else _run("xprop", "-id", window, "_NET_WM_PID")
+        return Window(name_of(xprop_pid(props)), "_NET_WM_STATE_FULLSCREEN" in props if fullscreen and props else None)
     if shutil.which("xdotool"):
-        return Window(
-            name_of(_run("xdotool", "getactivewindow", "getwindowpid").strip())
-        )
+        return Window(name_of(_run("xdotool", "getactivewindow", "getwindowpid").strip()))
     return None
 
 
@@ -278,43 +228,26 @@ def _hyprland(_):
         return None
     window = _json_object(_run("hyprctl", "activewindow", "-j"))
     full = window.get("fullscreen")
-    return Window(
-        name_of(window.get("pid")) or (window.get("class") or "").lower(),
-        full
-        if isinstance(full, bool)
-        else full in (2, 3)
-        if full is not None
-        else None,
-    )
+    return Window(name_of(window.get("pid")) or (window.get("class") or "").lower(),
+                  full if isinstance(full, bool) else full in (2, 3) if full is not None else None)
 
 
 def _sway(_):
     if not shutil.which("swaymsg"):
         return None
     window = sway_window(_run("swaymsg", "-t", "get_tree"))
-    return Window(
-        name_of(window.get("pid")) or (window.get("app_id") or "").lower(),
-        window["fullscreen_mode"] in (1, 2) if "fullscreen_mode" in window else None,
-    )
+    return Window(name_of(window.get("pid")) or (window.get("app_id") or "").lower(),
+                  window["fullscreen_mode"] in (1, 2) if "fullscreen_mode" in window else None)
 
 
 async def _gnome():
     from . import dbus
 
-    reply = await dbus.call(
-        "org.gnome.Shell",
-        "/org/gnome/shell/extensions/FocusedWindow",
-        "org.gnome.shell.extensions.FocusedWindow",
-        "Get",
-        timeout=2,
-    )
+    reply = await dbus.call("org.gnome.Shell", "/org/gnome/shell/extensions/FocusedWindow",
+                            "org.gnome.shell.extensions.FocusedWindow", "Get", timeout=2)
     window = _json_object(reply[0])
-    return Window(
-        name_of(window.get("pid")) or (window.get("wm_class") or "").lower(),
-        window.get("fullscreen")
-        if isinstance(window.get("fullscreen"), bool)
-        else None,
-    )
+    return Window(name_of(window.get("pid")) or (window.get("wm_class") or "").lower(),
+                  window.get("fullscreen") if isinstance(window.get("fullscreen"), bool) else None)
 
 
 async def _kwin():
@@ -325,7 +258,6 @@ async def _kwin():
 
     bus = await dbus.bus()
     if _state["kwin_bus"] is not bus:
-
         class Focus(ServiceInterface):
             def __init__(self):
                 super().__init__("com.dashhub.Focus")
@@ -354,16 +286,7 @@ async def foreground(fullscreen=False):
         if kind in ("gnome", "kwin"):
             window = await (_gnome() if kind == "gnome" else _kwin())
         elif kind:
-            window = await asyncio.to_thread(
-                {
-                    "windows": _windows,
-                    "mac": _mac,
-                    "x11": _x11,
-                    "hyprland": _hyprland,
-                    "sway": _sway,
-                }[kind],
-                fullscreen,
-            )
+            window = await asyncio.to_thread({"windows": _windows, "mac": _mac, "x11": _x11, "hyprland": _hyprland, "sway": _sway}[kind], fullscreen)
         else:
             window = None
     except Exception:

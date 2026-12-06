@@ -9,71 +9,23 @@ from . import edits
 
 LOCALES = Path(__file__).parent / "locales"
 ALIASES = {
-    "bash": "Bash",
-    "shell": "Bash",
-    "powershell": "Bash",
-    "run_shell_command": "Bash",
-    "exec_command": "Bash",
-    "local_shell": "Bash",
-    "local_shell_call": "Bash",
-    "read_file": "Read",
-    "view": "Read",
-    "read": "Read",
-    "write_file": "Write",
-    "write": "Write",
-    "create": "Write",
-    "edit": "Edit",
-    "replace": "Edit",
-    "apply_diff": "Edit",
-    "str_replace_editor": "Edit",
-    "str_replace_based_edit_tool": "Edit",
-    "multiedit": "MultiEdit",
-    "grep": "Grep",
-    "rg": "Grep",
-    "search_code": "Grep",
-    "grep_search": "Grep",
-    "search_file_content": "Grep",
-    "glob": "Glob",
-    "file_search": "Glob",
-    "list": "Glob",
-    "web_search": "WebSearch",
-    "google_web_search": "WebSearch",
-    "websearch": "WebSearch",
-    "webfetch": "WebFetch",
-    "web_fetch": "WebFetch",
-    "write_todos": "TodoWrite",
-    "todowrite": "TodoWrite",
-    "update_plan": "TodoWrite",
-    "task": "Task",
-    "skill": "Skill",
-    "use_mcp_tool": "MCP",
+    "bash": "Bash", "shell": "Bash", "powershell": "Bash", "run_shell_command": "Bash", "exec_command": "Bash",
+    "local_shell": "Bash", "local_shell_call": "Bash", "read_file": "Read", "view": "Read", "read": "Read",
+    "write_file": "Write", "write": "Write", "create": "Write", "edit": "Edit", "replace": "Edit", "apply_diff": "Edit",
+    "str_replace_editor": "Edit", "str_replace_based_edit_tool": "Edit", "multiedit": "MultiEdit", "grep": "Grep",
+    "rg": "Grep", "search_code": "Grep", "grep_search": "Grep", "search_file_content": "Grep", "glob": "Glob",
+    "file_search": "Glob", "list": "Glob", "web_search": "WebSearch", "google_web_search": "WebSearch",
+    "websearch": "WebSearch", "webfetch": "WebFetch", "web_fetch": "WebFetch", "write_todos": "TodoWrite",
+    "todowrite": "TodoWrite", "update_plan": "TodoWrite", "task": "Task", "skill": "Skill", "use_mcp_tool": "MCP",
     "web__run": "WebSearch",
 }
 HIDDEN = {"write_stdin", "view_image"}
 CODE_CALL = re.compile(r"\btools\.(\w+)\s*\(")
-CODE_ARG = re.compile(
-    r"""\b(cmd|command|q|query|url|path)["']?\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)"""
-)
-WRAPPERS = re.compile(
-    r"^(?:(?:/usr)?/bin/)?(?:ba|z)?sh\s+-l?c\s+|^(?:pwsh|powershell)(?:\.exe)?\s+(?:-NoProfile\s+)?-Command\s+",
-    re.I,
-)
-ICONS = {
-    "Bash": "terminal",
-    "Read": "note",
-    "Write": "note",
-    "Edit": "type",
-    "MultiEdit": "type",
-    "Grep": "folder",
-    "Glob": "folder",
-    "WebSearch": "globe",
-    "WebFetch": "globe",
-    "TodoWrite": "check",
-    "Task": "bot",
-    "Agent": "bot",
-    "Skill": "puzzle",
-    "MCP": "plug",
-}
+CODE_ARG = re.compile(r"""\b(cmd|command|q|query|url|path)["']?\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)""")
+WRAPPERS = re.compile(r"^(?:(?:/usr)?/bin/)?(?:ba|z)?sh\s+-l?c\s+|^(?:pwsh|powershell)(?:\.exe)?\s+(?:-NoProfile\s+)?-Command\s+", re.I)
+ICONS = {"Bash": "terminal", "Read": "note", "Write": "note", "Edit": "type", "MultiEdit": "type", "Grep": "folder",
+         "Glob": "folder", "WebSearch": "globe", "WebFetch": "globe", "TodoWrite": "check", "Task": "bot", "Agent": "bot",
+         "Skill": "puzzle", "MCP": "plug"}
 
 
 def t(key, **values):
@@ -96,11 +48,7 @@ def _text(value, limit=160):
 
 
 def command(value):
-    if (
-        isinstance(value, list)
-        and len(value) >= 3
-        and str(value[1]).lstrip("-").lower() in ("lc", "c", "command")
-    ):
+    if isinstance(value, list) and len(value) >= 3 and str(value[1]).lstrip("-").lower() in ("lc", "c", "command"):
         value = value[2]
     return WRAPPERS.sub("", _text(value, 300)).strip("'\"")[:160]
 
@@ -109,19 +57,12 @@ def relative(file, cwd=""):
     file = str(file or "").replace("\\", "/")
     root = str(cwd or "").replace("\\", "/").rstrip("/")
     if root and file.lower().startswith(root.lower() + "/"):
-        return file[len(root) + 1 :]
+        return file[len(root) + 1:]
     return file.rsplit("/", 1)[-1] if "/" in file else file
 
 
 def _file(args):
-    return next(
-        (
-            args[k]
-            for k in ("file_path", "filePath", "absolute_path", "path", "notebook_path")
-            if isinstance(args.get(k), str)
-        ),
-        "",
-    )
+    return next((args[k] for k in ("file_path", "filePath", "absolute_path", "path", "notebook_path") if isinstance(args.get(k), str)), "")
 
 
 def _code(script):
@@ -160,124 +101,47 @@ def describe(tool, raw=None, cwd=""):
     kind = ALIASES.get(name.lower(), name)
     if name.startswith("mcp__"):
         _, server, *rest = name.split("__")
-        title = t(
-            "agents.tool_mcp",
-            server=server.replace("_", " ").title(),
-            tool=" ".join(rest).replace("_", " "),
-        )
-        sub = next(
-            (_text(args[k]) for k in ("title", "path", "file_path") if args.get(k)), ""
-        )
+        title = t("agents.tool_mcp", server=server.replace("_", " ").title(), tool=" ".join(rest).replace("_", " "))
+        sub = next((_text(args[k]) for k in ("title", "path", "file_path") if args.get(k)), "")
         return title, sub, "plug"
     if kind == "Bash" or name == "shell":
-        line = command(
-            args.get("command") or args.get("cmd") or args.get("input") or ""
-        )
+        line = command(args.get("command") or args.get("cmd") or args.get("input") or "")
         described = _text(args.get("description"), 120)
-        return (
-            (described, line, "terminal")
-            if described
-            else (line or t("agents.tool_runs_a_command"), "", "terminal")
-        )
+        return (described, line, "terminal") if described else (line or t("agents.tool_runs_a_command"), "", "terminal")
     if name == "apply_patch" or (kind == "Edit" and isinstance(args.get("input"), str)):
         patch = edits.patch_text(args.get("input") or args.get("patch"))
         files = [f for f, _ in edits.from_patch(patch)] if patch else []
         if len(files) == 1:
             return t("agents.tool_edits", file=relative(files[0], cwd)), "", "type"
         if files:
-            return (
-                t("agents.tool_edits_n_files", n=len(files)),
-                ", ".join(relative(f, cwd) for f in files[:4]),
-                "type",
-            )
+            return t("agents.tool_edits_n_files", n=len(files)), ", ".join(relative(f, cwd) for f in files[:4]), "type"
     file = _file(args)
     if kind in ("Read", "Write", "Edit") and file:
-        key = {
-            "Read": "agents.tool_reads",
-            "Write": "agents.tool_writes",
-            "Edit": "agents.tool_edits",
-        }[kind]
+        key = {"Read": "agents.tool_reads", "Write": "agents.tool_writes", "Edit": "agents.tool_edits"}[kind]
         return t(key, file=relative(file, cwd)), "", ICONS[kind]
     if kind == "MultiEdit" and file:
-        return (
-            t(
-                "agents.tool_file_n_edits",
-                file=relative(file, cwd),
-                n=len(args.get("edits") or []),
-            ),
-            "",
-            "type",
-        )
+        return t("agents.tool_file_n_edits", file=relative(file, cwd), n=len(args.get("edits") or [])), "", "type"
     if kind in ("Grep", "Glob"):
-        pattern = _text(
-            args.get("pattern") or args.get("query") or args.get("glob") or file, 120
-        )
-        return (
-            t("agents.tool_searches", pattern=pattern),
-            relative(file, cwd) if file and file != pattern else "",
-            "folder",
-        )
+        pattern = _text(args.get("pattern") or args.get("query") or args.get("glob") or file, 120)
+        return t("agents.tool_searches", pattern=pattern), relative(file, cwd) if file and file != pattern else "", "folder"
     if kind == "WebSearch":
-        return (
-            _text(args.get("query"), 120) or t("agents.tool_searches_the_web"),
-            "",
-            "globe",
-        )
+        return _text(args.get("query"), 120) or t("agents.tool_searches_the_web"), "", "globe"
     if kind == "WebFetch":
         url = str(args.get("url") or "")
         return urlparse(url).hostname or url[:80] or name, url[:160], "globe"
     if kind == "TodoWrite":
-        todos = [
-            x
-            for x in args.get("todos") or args.get("plan") or []
-            if isinstance(x, dict)
-        ]
+        todos = [x for x in args.get("todos") or args.get("plan") or [] if isinstance(x, dict)]
         done = sum(x.get("status") == "completed" for x in todos)
-        doing = next(
-            (
-                x.get("activeForm")
-                or x.get("content")
-                or x.get("description")
-                or x.get("step")
-                for x in todos
-                if x.get("status") == "in_progress"
-            ),
-            "",
-        )
-        return (
-            t("agents.tool_todos", done=done, n=len(todos)),
-            _text(doing, 120),
-            "check",
-        )
+        doing = next((x.get("activeForm") or x.get("content") or x.get("description") or x.get("step") for x in todos
+                      if x.get("status") == "in_progress"), "")
+        return t("agents.tool_todos", done=done, n=len(todos)), _text(doing, 120), "check"
     if kind in ("Task", "Agent"):
-        who, what = (
-            _text(args.get("subagent_type") or args.get("agent_type"), 60),
-            _text(args.get("description"), 120),
-        )
+        who, what = _text(args.get("subagent_type") or args.get("agent_type"), 60), _text(args.get("description"), 120)
         return (f"{who}: {what}" if who and what else who or what or name), "", "bot"
     if kind == "Skill":
-        return (
-            f"Skill: {_text(args.get('skill') or args.get('name') or args.get('command'), 80)}",
-            "",
-            "puzzle",
-        )
-    hint = file or next(
-        (
-            args[k]
-            for k in (
-                "command",
-                "cmd",
-                "url",
-                "pattern",
-                "query",
-                "description",
-                "prompt",
-                "input",
-            )
-            if args.get(k)
-        ),
-        "",
-    )
+        return f"Skill: {_text(args.get('skill') or args.get('name') or args.get('command'), 80)}", "", "puzzle"
+    hint = file or next((args[k] for k in ("command", "cmd", "url", "pattern", "query", "description", "prompt", "input")
+                         if args.get(k)), "")
     return name, relative(file, cwd) if file else _text(hint), ICONS.get(kind, "")
 
 

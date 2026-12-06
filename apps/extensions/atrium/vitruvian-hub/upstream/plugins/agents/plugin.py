@@ -23,18 +23,8 @@ from .install import AGENTS, change_hooks, hook_status, refresh
 LOCAL = {"127.0.0.1", "::1"}
 ORDER = ["approval", "waiting", "error", "working", "done", "idle", "ended"]
 KEEP = 12 * 3600
-NAMES = {
-    "claude": "Claude",
-    "codex": "Codex",
-    "copilot": "Copilot",
-    "gemini": "Gemini",
-    "cursor": "Cursor",
-    "muse": "Muse",
-    "antigravity": "Antigravity",
-    "opencode": "OpenCode",
-    "amp": "Amp",
-    "hermes": "Hermes",
-}
+NAMES = {"claude": "Claude", "codex": "Codex", "copilot": "Copilot", "gemini": "Gemini", "cursor": "Cursor",
+         "muse": "Muse", "antigravity": "Antigravity", "opencode": "OpenCode", "amp": "Amp", "hermes": "Hermes"}
 APPROVAL_TIMEOUT = 45
 RESOLVED_KEEP = 20
 PUBLIC_FIELDS = ("id", "kind", "tool", "app", "project", "expires", "since")
@@ -45,48 +35,17 @@ ACCOUNTS = {"claude": 1800, "codex": 1800, "gemini": 300}
 MAX_DIFFS = 200
 CODEX_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 CLAUDE_EVENTS = {
-    "SessionStart": "idle",
-    "UserPromptSubmit": "working",
-    "PreToolUse": "working",
-    "PostToolUse": "working",
-    "PostToolUseFailure": "working",
-    "PermissionDenied": "working",
-    "PermissionRequest": "approval",
-    "PermissionReplied": "working",
-    "Stop": "done",
-    "StopFailure": "error",
+    "SessionStart": "idle", "UserPromptSubmit": "working", "PreToolUse": "working", "PostToolUse": "working",
+    "PostToolUseFailure": "working", "PermissionDenied": "working", "PermissionRequest": "approval",
+    "PermissionReplied": "working", "Stop": "done", "StopFailure": "error",
 }
-TURN_EVENTS = {
-    "UserPromptSubmit",
-    "Stop",
-    "StopFailure",
-    "SubagentStop",
-    "PermissionReplied",
-}
+TURN_EVENTS = {"UserPromptSubmit", "Stop", "StopFailure", "SubagentStop", "PermissionReplied"}
 TOOL_DONE = {"PostToolUse", "PostToolUseFailure", "PermissionDenied"}
-CODEX_ACTIVE = {
-    "function_call",
-    "custom_tool_call",
-    "local_shell_call",
-    "function_call_output",
-    "custom_tool_call_output",
-    "item_completed",
-    "exec_command_end",
-    "patch_apply_end",
-    "mcp_tool_call_end",
-    "web_search_end",
-    "agent_message",
-}
+CODEX_ACTIVE = {"function_call", "custom_tool_call", "local_shell_call", "function_call_output", "custom_tool_call_output",
+                "item_completed", "exec_command_end", "patch_apply_end", "mcp_tool_call_end", "web_search_end", "agent_message"}
 WINDOWS = {300: "five_hour", 10080: "seven_day"}
-TEXTS = {
-    "approval": "agents.asking_for_permission",
-    "waiting": "agents.waiting_for_your_answer",
-    "error": "agents.error",
-    "working": "agents.working",
-    "done": "agents.finished",
-    "idle": "agents.idle",
-    "ended": "agents.session_ended",
-}
+TEXTS = {"approval": "agents.asking_for_permission", "waiting": "agents.waiting_for_your_answer", "error": "agents.error", "working": "agents.working",
+         "done": "agents.finished", "idle": "agents.idle", "ended": "agents.session_ended"}
 
 
 def _private(req):
@@ -119,69 +78,20 @@ class Agents(Plugin):
     interval = 5
     always = True
     settings = [
-        field(
-            "notify_approval",
-            "agents.alert_me_when_a_session_needs",
-            kind="bool",
-            default=True,
-            quick=True,
-        ),
-        field(
-            "notify_done",
-            "agents.alert_me_when_a_session_finishes",
-            kind="bool",
-            default=True,
-            quick=True,
-        ),
-        field(
-            "free_answer",
-            "agents.offer_a_free_answer",
-            kind="bool",
-            default=True,
-            help="agents.free_answer_hint",
-        ),
+        field("notify_approval", "agents.alert_me_when_a_session_needs", kind="bool", default=True, quick=True),
+        field("notify_done", "agents.alert_me_when_a_session_finishes", kind="bool", default=True, quick=True),
+        field("free_answer", "agents.offer_a_free_answer", kind="bool", default=True, help="agents.free_answer_hint"),
         field("codex", "agents.read_codex_sessions", kind="bool", default=True),
-        field(
-            "account_usage",
-            "agents.read_account_usage_with_sign_in",
-            kind="bool",
-            default=False,
-            help="agents.account_usage_hint",
-        ),
+        field("account_usage", "agents.read_account_usage_with_sign_in", kind="bool", default=False,
+              help="agents.account_usage_hint"),
     ]
     widgets = [
-        dict(
-            type="agents.sessions",
-            may=[],
-            label="agents.ai_agent_sessions",
-            icon="bot",
-            w=6,
-            h=4,
-            fields=[
-                field(
-                    "only",
-                    "agents.sessions_shown",
-                    kind="select",
-                    default="all",
-                    choices=[
-                        ["all", "agents.all_agents"],
-                        *[[agent, name] for agent, name in NAMES.items()],
-                    ],
-                ),
-                field(
-                    "expand", "agents.open_details_on_tap", kind="bool", default=True
-                ),
-            ],
-        ),
-        dict(
-            type="agents.usage",
-            may=[],
-            label="agents.ai_agent_usage",
-            icon="battery",
-            w=4,
-            h=4,
-            fields=[],
-        ),
+        dict(type="agents.sessions", may=[], label="agents.ai_agent_sessions", icon="bot", w=6, h=4, fields=[
+            field("only", "agents.sessions_shown", kind="select", default="all",
+                  choices=[["all", "agents.all_agents"], *[[agent, name] for agent, name in NAMES.items()]]),
+            field("expand", "agents.open_details_on_tap", kind="bool", default=True),
+        ]),
+        dict(type="agents.usage", may=[], label="agents.ai_agent_usage", icon="battery", w=4, h=4, fields=[]),
     ]
 
     async def start(self):
@@ -230,37 +140,17 @@ class Agents(Plugin):
                 pending["answer"].set_result(None)
         approvals.clear()
 
-    def _settle(
-        self,
-        key,
-        thread=None,
-        done=None,
-        outcome="elsewhere",
-        prompt=None,
-        same=True,
-        before=float("inf"),
-    ):
+    def _settle(self, key, thread=None, done=None, outcome="elsewhere", prompt=None, same=True, before=float("inf")):
         for pending in self.pending.values():
             asked = pending["event"]
-            if (
-                pending["key"] != key
-                or pending["answer"].done()
-                or pending["at"] > before
-            ):
+            if pending["key"] != key or pending["answer"].done() or pending["at"] > before:
                 continue
             if thread is not None and str(asked.get("agent_id") or "") != thread:
                 continue
             # Async hooks can arrive late: a prompt only settles requests from other prompts, a stop only its own.
-            if (
-                prompt
-                and asked.get("prompt_id")
-                and (asked["prompt_id"] == prompt) != same
-            ):
+            if prompt and asked.get("prompt_id") and (asked["prompt_id"] == prompt) != same:
                 continue
-            if done and (asked.get("tool_name"), asked.get("tool_input")) != (
-                done.get("tool_name"),
-                done.get("tool_input"),
-            ):
+            if done and (asked.get("tool_name"), asked.get("tool_input")) != (done.get("tool_name"), done.get("tool_input")):
                 continue
             pending["outcome"] = outcome
             pending["answer"].set_result(None)
@@ -270,28 +160,20 @@ class Agents(Plugin):
             return self.t("agents.error_error", error=self.error)
         if not self.hooked:
             return self.t("agents.no_signal_from_any_agent_yet")
-        return self.t(
-            "agents.connected_names",
-            names=", ".join(NAMES[a] for a in AGENTS if a in self.hooked),
-        )
+        return self.t("agents.connected_names", names=", ".join(NAMES[a] for a in AGENTS if a in self.hooked))
 
     hook_agents = AGENTS
     hook_status = staticmethod(hook_status)
     change_hooks = staticmethod(change_hooks)
 
     def routes(self):
-        return [
-            ("POST", "statusline", self.claude_statusline),
-            ("POST", "decide", self.decide),
-            ("GET", "diff", self.diff),
-            ("GET", "subagent", self.subagent),
-            ("POST", "dismiss", self.dismiss),
-            ("GET", "git", self.git),
-            ("GET", "codex-limits", self.codex_limits),
-            ("POST", "codex-reset", self.codex_reset),
-            *[("POST", agent, self.agent_hook) for agent in AGENTS],
-            *[("POST", f"{agent}-approval", self.approval_hook) for agent in APPROVERS],
-        ]
+        return [("POST", "statusline", self.claude_statusline), ("POST", "decide", self.decide),
+                ("GET", "diff", self.diff), ("GET", "subagent", self.subagent), ("POST", "dismiss", self.dismiss),
+                ("GET", "git", self.git),
+                ("GET", "codex-limits", self.codex_limits), ("POST", "codex-reset", self.codex_reset),
+                *[("POST", agent, self.agent_hook) for agent in AGENTS],
+                *[("POST", f"{agent}-approval", self.approval_hook) for agent in APPROVERS]]
+
 
     def _set(self, session, status, detail="", quiet=False):
         if (session["status"], session["detail"]) == (status, detail):
@@ -307,51 +189,19 @@ class Agents(Plugin):
         who, where = NAMES[session["agent"]], session["project"]
         target = {"agent": session["agent"], "id": session["id"]}
         if status == "approval" and self.config.get("notify_approval", True):
-            self.notify(
-                self.t("agents.who_is_waiting_for_permission", who=who),
-                f"{where}: {detail}" if detail else where,
-                who,
-                sticky=True,
-                until="agents.attention",
-                open=target,
-                kind="attention",
-            )
+            self.notify(self.t("agents.who_is_waiting_for_permission", who=who), f"{where}: {detail}" if detail else where, who, sticky=True,
+                        until="agents.attention", open=target, kind="attention")
         elif status == "waiting" and self.config.get("notify_approval", True):
-            self.notify(
-                self.t("agents.who_is_waiting_for_your_answer", who=who),
-                where,
-                who,
-                sticky=True,
-                until="agents.attention",
-                open=target,
-                kind="attention",
-            )
+            self.notify(self.t("agents.who_is_waiting_for_your_answer", who=who), where, who, sticky=True, until="agents.attention", open=target,
+                        kind="attention")
         elif status == "error":
-            self.notify(
-                self.t("agents.who_stopped_on_an_error", who=who),
-                where,
-                who,
-                open=target,
-                kind="error",
-            )
-        elif (
-            status == "done"
-            and previous == "working"
-            and self.config.get("notify_done", True)
-        ):
-            self.notify(
-                self.t("agents.who_is_done", who=who),
-                where,
-                who,
-                open=target,
-                kind="done",
-            )
+            self.notify(self.t("agents.who_stopped_on_an_error", who=who), where, who, open=target, kind="error")
+        elif status == "done" and previous == "working" and self.config.get("notify_done", True):
+            self.notify(self.t("agents.who_is_done", who=who), where, who, open=target, kind="done")
 
     @staticmethod
     def _log(session, entry):
-        session["log"] = (
-            session.get("log", []) + [{"t": round(time.time()), **entry}]
-        )[-40:]
+        session["log"] = (session.get("log", []) + [{"t": round(time.time()), **entry}])[-40:]
 
     def _edit(self, session, file, lines, by=None):
         added, removed, text, cut = edits.summary(lines)
@@ -361,33 +211,17 @@ class Agents(Plugin):
         while len(self.diffs) > MAX_DIFFS:
             self.diffs.popitem(last=False)
         session.update(detail=f"{name} +{added} −{removed}", since=time.time())
-        self._log(
-            session,
-            {
-                "status": "edit",
-                "text": name,
-                "file": file[-300:],
-                "add": added,
-                "del": removed,
-                "diff": diff_id,
-                **({"by": by} if by else {}),
-            },
-        )
+        self._log(session, {"status": "edit", "text": name, "file": file[-300:], "add": added, "del": removed, "diff": diff_id,
+                            **({"by": by} if by else {})})
         self._file(session, file, added, removed, diff_id)
 
     def _file(self, session, file, added, removed, diff_id, net=False):
         files = session.setdefault("files", {})
         key = file[-300:]
         old = files.pop(key, None) or {"add": 0, "del": 0, "n": 0}
-        files[key] = {
-            "name": os.path.basename(key.replace("\\", "/").rstrip("/")) or key,
-            "diff": diff_id,
-            "t": round(time.time()),
-            "add": added if net else old["add"] + added,
-            "del": removed if net else old["del"] + removed,
-            "n": old["n"] + 1,
-            **({"net": True} if net else {}),
-        }
+        files[key] = {"name": os.path.basename(key.replace("\\", "/").rstrip("/")) or key, "diff": diff_id, "t": round(time.time()),
+                      "add": added if net else old["add"] + added, "del": removed if net else old["del"] + removed,
+                      "n": old["n"] + 1, **({"net": True} if net else {})}
         while len(files) > 200:
             self.diffs.pop(files.pop(next(iter(files)))["diff"], None)
 
@@ -397,14 +231,7 @@ class Agents(Plugin):
         if not text:
             return
         calls = target.setdefault("calls", [])
-        found = next(
-            (
-                c
-                for c in reversed(calls)
-                if c["id"] == call_id and (call_id or c["state"] == "running")
-            ),
-            None,
-        )
+        found = next((c for c in reversed(calls) if c["id"] == call_id and (call_id or c["state"] == "running")), None)
         if found:
             found["state"] = state
         elif state == "running":
@@ -421,26 +248,9 @@ class Agents(Plugin):
         subs = session.setdefault("subagents", {})
         sub = subs.get(sub_id)
         if sub is None:
-            sub = subs[sub_id] = {
-                "type": kind or "Agent",
-                "name": name,
-                "status": "working",
-                "detail": "",
-                "since": time.time(),
-            }
-            self._log(
-                session,
-                {
-                    "status": "sub",
-                    "text": self.t(
-                        "agents.subagent_started_name", name=name or sub["type"]
-                    ),
-                },
-            )
-            for old in sorted(
-                (k for k, v in subs.items() if v["status"] != "working"),
-                key=lambda k: subs[k]["since"],
-            )[: max(0, len(subs) - 12)]:
+            sub = subs[sub_id] = {"type": kind or "Agent", "name": name, "status": "working", "detail": "", "since": time.time()}
+            self._log(session, {"status": "sub", "text": self.t("agents.subagent_started_name", name=name or sub["type"])})
+            for old in sorted((k for k, v in subs.items() if v["status"] != "working"), key=lambda k: subs[k]["since"])[:max(0, len(subs) - 12)]:
                 del subs[old]
         if prompt and not sub.get("prompt"):
             sub["prompt"] = " ".join(str(prompt).split())[:300]
@@ -449,32 +259,18 @@ class Agents(Plugin):
     def _sub_done(self, session, sub, message="", status="done"):
         if sub["status"] in ("done", "unknown"):
             return
-        first = next(
-            (line.strip() for line in str(message or "").splitlines() if line.strip()),
-            "",
-        )
+        first = next((line.strip() for line in str(message or "").splitlines() if line.strip()), "")
         sub.update(status=status, since=time.time())
         if status == "done":
             sub["detail"] = first[:160]
             for call in sub.get("calls", []):
                 if call["state"] == "running":
                     call["state"] = "done"
-            self._log(
-                session,
-                {
-                    "status": "sub",
-                    "text": self.t(
-                        "agents.subagent_done_name", name=sub["name"] or sub["type"]
-                    ),
-                },
-            )
+            self._log(session, {"status": "sub", "text": self.t("agents.subagent_done_name", name=sub["name"] or sub["type"])})
 
     def _stale_subs(self, s, now):
         """A subagent still marked working while it and its session are silent becomes unknown instead of hanging."""
-        quiet = (
-            s["status"] in ("done", "ended", "idle", "error")
-            or now - s.get("seen", s["since"]) > SILENT
-        )
+        quiet = s["status"] in ("done", "ended", "idle", "error") or now - s.get("seen", s["since"]) > SILENT
         for sub in s.get("subagents", {}).values():
             if sub["status"] == "working" and now - sub["since"] > SILENT and quiet:
                 self._sub_done(s, sub, status="unknown")
@@ -487,9 +283,7 @@ class Agents(Plugin):
 
     async def _scan_task(self, key, path):
         try:
-            state = await asyncio.to_thread(
-                conversation.scan, path, self.scans.get(path)
-            )
+            state = await asyncio.to_thread(conversation.scan, path, self.scans.get(path))
         except (OSError, ValueError):
             state = None
         finally:
@@ -499,12 +293,8 @@ class Agents(Plugin):
             return
         self.scans[path] = state
         title = conversation.title_of(state)
-        tokens = conversation.context(
-            state.get("usage"), state.get("model"), s.get("window")
-        )
-        changed = (title and title != s.get("title")) or (
-            tokens and tokens != s.get("tokens")
-        )
+        tokens = conversation.context(state.get("usage"), state.get("model"), s.get("window"))
+        changed = (title and title != s.get("title")) or (tokens and tokens != s.get("tokens"))
         if title:
             s["title"] = title
         if tokens:
@@ -517,25 +307,13 @@ class Agents(Plugin):
         key = (s["agent"], s["id"])
         if not isinstance(sub_id, str) or not sub_id:
             args = e.get("tool_input")
-            if (
-                name == "PreToolUse"
-                and e.get("tool_name") in ("Agent", "Task")
-                and isinstance(args, dict)
-            ):
-                self.briefs.setdefault(key, []).append(
-                    (
-                        str(args.get("subagent_type") or ""),
-                        str(args.get("description") or "")[:120],
-                        str(args.get("prompt") or "")[:300],
-                    )
-                )
+            if name == "PreToolUse" and e.get("tool_name") in ("Agent", "Task") and isinstance(args, dict):
+                self.briefs.setdefault(key, []).append((str(args.get("subagent_type") or ""), str(args.get("description") or "")[:120],
+                                                        str(args.get("prompt") or "")[:300]))
                 del self.briefs[key][:-8]
             return None
         kind = str(e.get("agent_type") or "")[:60]
-        name_of, prompt = (
-            str(e.get("agent_name") or "")[:120],
-            str(e.get("prompt") or ""),
-        )
+        name_of, prompt = str(e.get("agent_name") or "")[:120], str(e.get("prompt") or "")
         if sub_id not in s.get("subagents", {}):
             briefs = self.briefs.get(key, [])
             brief = next((b for b in briefs if b[0] in (kind, "")), None)
@@ -545,25 +323,14 @@ class Agents(Plugin):
         sub = self._sub(s, sub_id[:80], kind, name_of, prompt)
         sub["since"] = time.time()
         file = e.get("agent_transcript_path")
-        if (
-            not (isinstance(file, str) and file.endswith(".jsonl"))
-            and key in self.transcripts
-        ):
-            file = os.path.join(
-                self.transcripts[key][:-6],
-                "subagents",
-                f"agent-{sub_id.removeprefix('agent-')}.jsonl",
-            )
+        if not (isinstance(file, str) and file.endswith(".jsonl")) and key in self.transcripts:
+            file = os.path.join(self.transcripts[key][:-6], "subagents", f"agent-{sub_id.removeprefix('agent-')}.jsonl")
         if isinstance(file, str) and file.endswith(".jsonl"):
             self.sub_files[(*key, sub_id[:80])] = file
             sub["conv"] = True
         if name == "SubagentStop":
             self._sub_done(s, sub, e.get("last_assistant_message"))
-        elif e.get("tool_name") and name in (
-            "PreToolUse",
-            "PostToolUse",
-            "PostToolUseFailure",
-        ):
+        elif e.get("tool_name") and name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
             sub["status"] = "working"
             state = {"PreToolUse": "running", "PostToolUse": "done"}.get(name, "error")
             self._call(sub, str(e.get("tool_use_id") or ""), what(e), state)
@@ -592,41 +359,22 @@ class Agents(Plugin):
         self._emit()
         return web.json_response({"ok": bool(gone)})
 
+
     async def _codex_read(self):
         self.codex_read_at = time.time()
         result = await codex_app.call("account/rateLimits/read")
         limits = result.get("rateLimits") or {}
         credits = limits.get("credits") or {}
-        self._codex_limits(
-            {
-                "plan_type": limits.get("planType"),
-                "credits": {
-                    "has_credits": credits.get("hasCredits"),
-                    "unlimited": credits.get("unlimited"),
-                    "balance": credits.get("balance"),
-                },
-                **{
-                    slot: {
-                        "used_percent": w["usedPercent"],
-                        "window_minutes": w.get("windowDurationMins"),
-                        "resets_at": w.get("resetsAt"),
-                    }
-                    for slot in ("primary", "secondary")
-                    if isinstance(w := limits.get(slot), dict)
-                },
-            },
-            time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
-        )
+        self._codex_limits({
+            "plan_type": limits.get("planType"),
+            "credits": {"has_credits": credits.get("hasCredits"), "unlimited": credits.get("unlimited"), "balance": credits.get("balance")},
+            **{slot: {"used_percent": w["usedPercent"], "window_minutes": w.get("windowDurationMins"), "resets_at": w.get("resetsAt")}
+               for slot in ("primary", "secondary") if isinstance(w := limits.get(slot), dict)},
+        }, time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
         summary = result.get("rateLimitResetCredits") or {}
         self.codex_resets = [
-            {
-                "id": c["id"],
-                "title": c.get("title"),
-                "expires": c.get("expiresAt"),
-                "granted": c.get("grantedAt"),
-            }
-            for c in summary.get("credits") or []
-            if c.get("status") == "available" and isinstance(c.get("id"), str)
+            {"id": c["id"], "title": c.get("title"), "expires": c.get("expiresAt"), "granted": c.get("grantedAt")}
+            for c in summary.get("credits") or [] if c.get("status") == "available" and isinstance(c.get("id"), str)
         ]
         self._emit()
 
@@ -640,24 +388,18 @@ class Agents(Plugin):
 
     async def codex_reset(self, req):
         origin = req.headers.get("Origin")
-        if req.content_type != "application/json" or (
-            origin and origin != f"http://{req.host}"
-        ):
+        if req.content_type != "application/json" or (origin and origin != f"http://{req.host}"):
             raise web.HTTPForbidden()
         try:
             credit = (await req.json())["credit"]
-            if not isinstance(credit, str) or credit not in {
-                c["id"] for c in self.codex_resets
-            }:
+            if not isinstance(credit, str) or credit not in {c["id"] for c in self.codex_resets}:
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest()
         async with self.codex_lock:
             try:
-                result = await codex_app.call(
-                    "account/rateLimitResetCredit/consume",
-                    {"idempotencyKey": str(uuid.uuid4()), "creditId": credit},
-                )
+                result = await codex_app.call("account/rateLimitResetCredit/consume",
+                                              {"idempotencyKey": str(uuid.uuid4()), "creditId": credit})
                 outcome = (result or {}).get("outcome") or "unknown"
                 await self._codex_read()
             except (OSError, RuntimeError, ValueError, asyncio.TimeoutError) as error:
@@ -672,9 +414,7 @@ class Agents(Plugin):
         if not path:
             raise web.HTTPNotFound()
         try:
-            messages, cut = await asyncio.to_thread(
-                conversation.read, path, self.sessions.get(key, {}).get("cwd", "")
-            )
+            messages, cut = await asyncio.to_thread(conversation.read, path, self.sessions.get(key, {}).get("cwd", ""))
         except OSError:
             raise web.HTTPNotFound()
         return web.json_response({"messages": messages, "cut": cut})
@@ -692,15 +432,9 @@ class Agents(Plugin):
         s = self.sessions.get(key)
         if not s or not s.get("cwd") or not s.get("files"):
             raise web.HTTPNotFound()
-        others = [
-            o.get("cwd", "")
-            for k, o in self.sessions.items()
-            if k != key and o["status"] != "ended"
-        ]
+        others = [o.get("cwd", "") for k, o in self.sessions.items() if k != key and o["status"] != "ended"]
         try:
-            found = await asyncio.to_thread(
-                git_check, s["cwd"], list(s["files"]), others
-            )
+            found = await asyncio.to_thread(git_check, s["cwd"], list(s["files"]), others)
         except (OSError, ValueError, subprocess.SubprocessError):
             found = None
         if not found:
@@ -727,90 +461,38 @@ class Agents(Plugin):
                 continue
             if requests:
                 asking = requests[0].get("kind") in ("question", "plan")
-                session = {
-                    **session,
-                    "status": "waiting" if asking else "approval",
-                    "detail": requests[0]["tool"],
-                    "approvals": [request["id"] for request in requests],
-                }
+                session = {**session, "status": "waiting" if asking else "approval", "detail": requests[0]["tool"],
+                           "approvals": [request["id"] for request in requests]}
             sessions.append(session)
         sessions.sort(key=lambda s: (ORDER.index(s["status"]), -s["since"]))
         state = {
-            "sessions": [
-                {
-                    **s,
-                    "since": round(s["since"]),
-                    "seen": round(s.get("seen", s["since"])),
-                }
-                for s in sessions
-            ],
+            "sessions": [{**s, "since": round(s["since"]), "seen": round(s.get("seen", s["since"]))} for s in sessions],
             "attention": sum(s["status"] in ("approval", "waiting") for s in sessions),
             "working": sum(s["status"] == "working" for s in sessions),
         }
-        for name, usage in (
-            ("claude", self.claude_usage),
-            ("codex", self.codex_usage[1]),
-            ("gemini", self.gemini_usage),
-        ):
-            windows = {
-                k: v
-                for k, v in (usage or {}).items()
-                if isinstance(v, dict) and v.get("resets_at", 0) > now
-            }
+        for name, usage in (("claude", self.claude_usage), ("codex", self.codex_usage[1]), ("gemini", self.gemini_usage)):
+            windows = {k: v for k, v in (usage or {}).items() if isinstance(v, dict) and v.get("resets_at", 0) > now}
             if windows:
-                state[name] = {
-                    **windows,
-                    **{
-                        k: usage[k]
-                        for k in ("plan", "credits", "stale")
-                        if usage.get(k)
-                    },
-                }
-        resets = [
-            c for c in self.codex_resets if not c["expires"] or c["expires"] > now
-        ]
+                state[name] = {**windows, **{k: usage[k] for k in ("plan", "credits", "stale") if usage.get(k)}}
+        resets = [c for c in self.codex_resets if not c["expires"] or c["expires"] > now]
         if resets:
             state.setdefault("codex", {})["resets"] = resets
-        self.publish(
-            {r["id"]: r for requests in approvals.values() for r in requests},
-            part="approvals",
-        )
-        self.resolved = {
-            rid: r for rid, r in self.resolved.items() if now - r["at"] < RESOLVED_KEEP
-        }
+        self.publish({r["id"]: r for requests in approvals.values() for r in requests}, part="approvals")
+        self.resolved = {rid: r for rid, r in self.resolved.items() if now - r["at"] < RESOLVED_KEEP}
         self.publish(dict(self.resolved), part="resolved")
         self.publish(state)
 
     def redact(self, key, value):
         # View-only screens see that a request waits and until when, never the command, the paths, the plan or the answers.
         if key == "agents_approvals":
-            return {
-                rid: {
-                    **{k: r[k] for k in PUBLIC_FIELDS if k in r},
-                    "detail": "",
-                    "cwd": "",
-                    "redacted": True,
-                    "options": [
-                        {"id": o["id"], "label": o["label"]}
-                        for o in r.get("options", [])
-                    ],
-                }
-                for rid, r in value.items()
-            }
+            return {rid: {**{k: r[k] for k in PUBLIC_FIELDS if k in r}, "detail": "", "cwd": "", "redacted": True,
+                          "options": [{"id": o["id"], "label": o["label"]} for o in r.get("options", [])]}
+                    for rid, r in value.items()}
         if key == "agents":
-            return {
-                **value,
-                "sessions": [
-                    {
-                        **{
-                            k: v for k, v in session.items() if k not in PRIVATE_SESSION
-                        },
-                        "private": True,
-                    }
-                    for session in value.get("sessions", [])
-                ],
-            }
+            return {**value, "sessions": [{**{k: v for k, v in session.items() if k not in PRIVATE_SESSION}, "private": True}
+                                          for session in value.get("sessions", [])]}
         return value
+
 
     async def approval_hook(self, req):
         if req.remote not in LOCAL or req.headers.get("Origin"):
@@ -821,10 +503,7 @@ class Agents(Plugin):
             event = await req.json()
         except ValueError:
             raise web.HTTPBadRequest()
-        if (
-            not isinstance(event, dict)
-            or event.get("hook_event_name") != "PermissionRequest"
-        ):
+        if not isinstance(event, dict) or event.get("hook_event_name") != "PermissionRequest":
             raise web.HTTPBadRequest()
         agent = req.match_info["name"].split("-")[0]
         sid = event.get("session_id")
@@ -851,10 +530,7 @@ class Agents(Plugin):
             tool, detail = self.t("agents.question"), extra["questions"][0]["question"]
             options, decisions = approvals.question_choices()
         elif kind == "plan":
-            tool, extra["plan"] = (
-                self.t("agents.plan_ready"),
-                event["tool_input"]["plan"][:20000],
-            )
+            tool, extra["plan"] = self.t("agents.plan_ready"), event["tool_input"]["plan"][:20000]
             options, decisions = approvals.plan_choices(event)
         else:
             options, decisions = approvals.choices(agent, event)
@@ -862,87 +538,40 @@ class Agents(Plugin):
         request_id = uuid.uuid4().hex
         answer = asyncio.get_running_loop().create_future()
         pending = {
-            "key": key,
-            "answer": answer,
-            "decisions": decisions,
-            "transport": req.transport,
-            "event": event,
-            "agent": agent,
+            "key": key, "answer": answer, "decisions": decisions, "transport": req.transport, "event": event, "agent": agent,
             "at": time.time(),
             "expires": time.monotonic() + (ASK_TIMEOUT if kind else APPROVAL_TIMEOUT),
-            "public": {
-                "id": request_id,
-                "kind": kind or "permission",
-                "tool": tool,
-                "detail": detail,
-                "cwd": cwd,
-                "app": NAMES[agent],
-                "project": session["project"],
-                "options": options,
-                "since": round(time.time()),
-                "expires": round(
-                    time.time() + (ASK_TIMEOUT if kind else APPROVAL_TIMEOUT)
-                ),
-                **extra,
-            },
+            "public": {"id": request_id, "kind": kind or "permission", "tool": tool, "detail": detail, "cwd": cwd,
+                       "app": NAMES[agent], "project": session["project"], "options": options,
+                       "since": round(time.time()), "expires": round(time.time() + (ASK_TIMEOUT if kind else APPROVAL_TIMEOUT)), **extra},
         }
         self.pending[request_id] = pending
         outcome = "disconnected"
         try:
             self._emit()
             if self.config.get("notify_approval", True):
-                title = (
-                    "agents.who_is_waiting_for_your_answer"
-                    if kind
-                    else "agents.who_is_waiting_for_permission"
-                )
-                self.notify(
-                    self.t(title, who=NAMES[agent]),
-                    f"{session['project']} · {tool}",
-                    NAMES[agent],
-                    sticky=True,
-                    approval_id=request_id,
-                    open={"agent": agent, "id": sid},
-                    kind="attention",
-                )
+                title = "agents.who_is_waiting_for_your_answer" if kind else "agents.who_is_waiting_for_permission"
+                self.notify(self.t(title, who=NAMES[agent]), f"{session['project']} · {tool}",
+                            NAMES[agent], sticky=True, approval_id=request_id, open={"agent": agent, "id": sid}, kind="attention")
             while not answer.done():
                 remaining = pending["expires"] - time.monotonic()
                 if remaining <= 0 or not req.transport or req.transport.is_closing():
                     # Never a default yes: an empty reply sends the request back to the agent's own dialog.
-                    outcome = (
-                        "disconnected"
-                        if not req.transport or req.transport.is_closing()
-                        else "expired"
-                    )
+                    outcome = "disconnected" if not req.transport or req.transport.is_closing() else "expired"
                     return web.json_response({})
                 await asyncio.wait({answer}, timeout=min(remaining, 1))
             decision = answer.result()
             outcome = pending.get("outcome") or ("answered" if decision else "deferred")
-            return web.json_response(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PermissionRequest",
-                        "decision": decision,
-                    }
-                }
-                if decision
-                else {}
-            )
+            return web.json_response({"hookSpecificOutput": {
+                "hookEventName": "PermissionRequest", "decision": decision,
+            }} if decision else {})
         finally:
-            self.resolved[request_id] = {
-                "state": outcome,
-                "at": time.time(),
-                "app": NAMES[agent],
-            }
+            self.resolved[request_id] = {"state": outcome, "at": time.time(), "app": NAMES[agent]}
             if self.pending.pop(request_id, None) is pending:
                 s = self.sessions.get(key)
                 # A hook killed by the agent means its dialog was denied or interrupted, and no later hook says so.
-                if (
-                    outcome == "disconnected"
-                    and s
-                    and s["status"] in ("approval", "waiting")
-                    and all(p["key"] != key for p in self.pending.values())
-                ):
+                if outcome == "disconnected" and s and s["status"] in ("approval", "waiting") and all(
+                        p["key"] != key for p in self.pending.values()):
                     self._set(s, "idle", quiet=True)
                 self._emit()
 
@@ -960,24 +589,14 @@ class Agents(Plugin):
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(text=self.t("agents.invalid_answer"))
         pending = self.pending.get(request_id)
-        if (
-            not pending
-            or pending["answer"].done()
-            or time.monotonic() >= pending["expires"]
-            or (pending["transport"] is None or pending["transport"].is_closing())
+        if not pending or pending["answer"].done() or time.monotonic() >= pending["expires"] or (
+            pending["transport"] is None or pending["transport"].is_closing()
         ):
-            raise web.HTTPConflict(
-                text=self.t("agents.this_request_is_no_longer_pending")
-            )
+            raise web.HTTPConflict(text=self.t("agents.this_request_is_no_longer_pending"))
         kind = pending["public"]["kind"]
         if kind == "question" and choice == "answer":
             try:
-                decision = approvals.answer(
-                    pending["agent"],
-                    pending["event"],
-                    pending["public"]["questions"],
-                    body.get("answers"),
-                )
+                decision = approvals.answer(pending["agent"], pending["event"], pending["public"]["questions"], body.get("answers"))
             except ValueError:
                 raise web.HTTPBadRequest(text=self.t("agents.invalid_answer"))
         elif choice in pending["decisions"]:
@@ -991,27 +610,16 @@ class Agents(Plugin):
             raise web.HTTPBadRequest(text=self.t("agents.this_option_isnt_available"))
         pending["answer"].set_result(decision)
         session = self.sessions.get(pending["key"])
-        if (
-            session
-            and session["status"] in ("approval", "waiting")
-            and choice != "defer"
-        ):
+        if session and session["status"] in ("approval", "waiting") and choice != "defer":
             self._set(session, "working", quiet=True)
         self._emit()
         return web.json_response({"ok": True})
 
     def _session(self, agent, sid):
-        return self.sessions.setdefault(
-            (agent, sid),
-            {
-                "id": sid,
-                "agent": agent,
-                "project": "Session",
-                "status": "idle",
-                "detail": "",
-                "since": time.time(),
-            },
-        )
+        return self.sessions.setdefault((agent, sid), {
+            "id": sid, "agent": agent, "project": "Session", "status": "idle", "detail": "", "since": time.time(),
+        })
+
 
     async def agent_hook(self, req):
         if req.remote not in LOCAL or req.headers.get("Origin"):
@@ -1046,13 +654,8 @@ class Agents(Plugin):
                 self.sessions.pop(key, None)
             return self._emit()
         if name in TURN_EVENTS or name in TOOL_DONE:
-            self._settle(
-                key,
-                str(e.get("agent_id") or ""),
-                e if name in TOOL_DONE else None,
-                prompt=e.get("prompt_id"),
-                same=name != "UserPromptSubmit",
-            )
+            self._settle(key, str(e.get("agent_id") or ""), e if name in TOOL_DONE else None, prompt=e.get("prompt_id"),
+                         same=name != "UserPromptSubmit")
         s = self._session(agent, sid)
         s["seen"] = time.time()
         if isinstance(e.get("cwd"), str) and e["cwd"] and not e.get("agent_id"):
@@ -1060,11 +663,7 @@ class Agents(Plugin):
             if s["project"] == "Session":
                 s["project"] = project_of(e["cwd"])
         path = e.get("transcript_path")
-        if (
-            isinstance(path, str)
-            and path.endswith((".jsonl", ".json"))
-            and len(path) < 1024
-        ):
+        if isinstance(path, str) and path.endswith((".jsonl", ".json")) and len(path) < 1024:
             self.transcripts[key] = path
         self._scan(key)
         if name in ("SessionUpdate", "SessionDiff"):
@@ -1077,30 +676,19 @@ class Agents(Plugin):
         if name == "PermissionRequest":
             detail = what(e)
         elif name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
-            if (
-                name == "PostToolUse"
-                and str(e.get("tool_name") or "").endswith("ccd_turn__wrap_up")
-                and not sub
-            ):
+            if name == "PostToolUse" and str(e.get("tool_name") or "").endswith("ccd_turn__wrap_up") and not sub:
                 # The app shows this question after the turn stops, so Stop turns it into a wait.
                 s["ask"] = approvals.end_of_turn(e.get("tool_input"))
             if sub:
                 detail = f"{sub['name'] or sub['type']}: {sub['detail']}"[:90]
             else:
-                state = {"PreToolUse": "running", "PostToolUse": "done"}.get(
-                    name, "error"
-                )
+                state = {"PreToolUse": "running", "PostToolUse": "done"}.get(name, "error")
                 self._call(s, str(e.get("tool_use_id") or ""), what(e), state)
                 detail = self._activity(s)
         elif name == "Notification":
             kind = e.get("notification_type")
             if kind == "permission_prompt":
-                status, detail = (
-                    "approval",
-                    s["detail"]
-                    if s["status"] == "approval"
-                    else str(e.get("message") or "")[:90],
-                )
+                status, detail = "approval", s["detail"] if s["status"] == "approval" else str(e.get("message") or "")[:90]
             elif kind in ("agent_needs_input", "elicitation_dialog"):
                 status = "waiting"
             elif kind == "idle_prompt" and s["status"] == "working":
@@ -1110,11 +698,7 @@ class Agents(Plugin):
         elif name == "Stop" and s.get("ask"):
             asked = s.pop("ask")
             status, detail, s["choices"] = "waiting", asked["text"], asked["choices"]
-        changes = (
-            edits.from_tool(e.get("tool_input"), e.get("tool_response"))
-            if name == "PostToolUse"
-            else []
-        )
+        changes = edits.from_tool(e.get("tool_input"), e.get("tool_response")) if name == "PostToolUse" else []
         if status and not changes:
             self._set(s, status, detail)
         for file, lines in changes:
@@ -1130,50 +714,20 @@ class Agents(Plugin):
         tokens = e.get("tokens") if isinstance(e.get("tokens"), dict) else None
         if tokens:
             cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
-            s["tokens"] = conversation.context(
-                {
-                    "input_tokens": tokens.get("input"),
-                    "cache_read_input_tokens": cache.get("read"),
-                    "cache_creation_input_tokens": cache.get("write"),
-                },
-                str(e.get("model") or ""),
-            )
+            s["tokens"] = conversation.context({"input_tokens": tokens.get("input"), "cache_read_input_tokens": cache.get("read"),
+                                                "cache_creation_input_tokens": cache.get("write")}, str(e.get("model") or ""))
         if isinstance(e.get("cost"), (int, float)):
             s["cost"] = round(float(e["cost"]), 4)
-        for change in (e.get("files") if isinstance(e.get("files"), list) else [])[
-            :200
-        ]:
+        for change in (e.get("files") if isinstance(e.get("files"), list) else [])[:200]:
             if not isinstance(change, dict) or not isinstance(change.get("file"), str):
                 continue
-            text = next(
-                (
-                    change[k]
-                    for k in ("unifiedDiff", "diff", "patch")
-                    if isinstance(change.get(k), str)
-                ),
-                "",
-            )
+            text = next((change[k] for k in ("unifiedDiff", "diff", "patch") if isinstance(change.get(k), str)), "")
             lines = text.splitlines()
-            lines = lines[
-                next(
-                    (i for i, x in enumerate(lines) if x.startswith("@@")), len(lines)
-                ) :
-            ]
+            lines = lines[next((i for i, x in enumerate(lines) if x.startswith("@@")), len(lines)):]
             added, removed, body, cut = edits.summary(lines)
             diff_id = uuid.uuid4().hex[:16]
-            self.diffs[diff_id] = {
-                "file": change["file"],
-                "diff": body,
-                "truncated": cut,
-            }
-            self._file(
-                s,
-                change["file"],
-                int(change.get("additions") or added),
-                int(change.get("deletions") or removed),
-                diff_id,
-                net=True,
-            )
+            self.diffs[diff_id] = {"file": change["file"], "diff": body, "truncated": cut}
+            self._file(s, change["file"], int(change.get("additions") or added), int(change.get("deletions") or removed), diff_id, net=True)
         while len(self.diffs) > MAX_DIFFS:
             self.diffs.popitem(last=False)
         self._emit()
@@ -1189,43 +743,31 @@ class Agents(Plugin):
         if isinstance(body.get("version"), str):
             self.claude_version = body["version"][:20]
         s = self.sessions.get(("claude", str(body.get("session_id") or "")))
-        window = (
-            body.get("context_window")
-            if isinstance(body.get("context_window"), dict)
-            else {}
-        )
+        window = body.get("context_window") if isinstance(body.get("context_window"), dict) else {}
         cost = body.get("cost") if isinstance(body.get("cost"), dict) else {}
         if s and isinstance(window.get("context_window_size"), int):
             s["window"] = window["context_window_size"]
             state = self.scans.get(self.transcripts.get(("claude", s["id"])), {})
-            s["tokens"] = conversation.context(
-                state.get("usage"), state.get("model"), s["window"]
-            ) or s.get("tokens")
+            s["tokens"] = conversation.context(state.get("usage"), state.get("model"), s["window"]) or s.get("tokens")
         if s and isinstance(cost.get("total_cost_usd"), (int, float)):
             s["cost"] = round(float(cost["total_cost_usd"]), 4)
         usage = {}
-        for window, w in limits.items() if isinstance(limits, dict) else ():
+        for window, w in (limits.items() if isinstance(limits, dict) else ()):
             if isinstance(w, dict) and "used_percentage" in w and w.get("resets_at"):
-                usage[window] = {
-                    "pct": round(float(w["used_percentage"])),
-                    "resets_at": int(w.get("resets_at") or 0),
-                }
+                usage[window] = {"pct": round(float(w["used_percentage"])), "resets_at": int(w.get("resets_at") or 0)}
         if usage and any(self.claude_usage.get(k) != v for k, v in usage.items()):
             self.claude_usage = {**self.claude_usage, **usage, "stale": False}
             write_json(self.store, self.claude_usage)
             self._emit()
         return web.json_response({"ok": True})
 
+
     def _codex(self):
         home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
         now = time.time()
-        paths = glob.glob(
-            os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl")
-        )
+        paths = glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl"))
         if self.codex_usage[1] is None and paths:
-            for path in sorted(
-                paths, key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0
-            )[-6:]:
+            for path in sorted(paths, key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)[-6:]:
                 self._codex_last_limits(path)
         for path in paths:
             try:
@@ -1255,14 +797,7 @@ class Agents(Plugin):
             sub = None
             if parent:
                 key = ("codex", parent["id"])
-            s = self.sessions.get(key) or {
-                "id": key[1],
-                "agent": "codex",
-                "project": "Codex",
-                "status": "idle",
-                "detail": "",
-                "since": mtime,
-            }
+            s = self.sessions.get(key) or {"id": key[1], "agent": "codex", "project": "Codex", "status": "idle", "detail": "", "since": mtime}
             if parent:
                 sub = self._sub(s, filename[-36:], parent["type"], parent["name"])
                 sub["conv"] = True
@@ -1277,109 +812,43 @@ class Agents(Plugin):
                     continue
                 payload = o.get("payload") if isinstance(o.get("payload"), dict) else {}
                 kind = payload.get("type") or ""
-                if (
-                    isinstance(payload.get("cwd"), str)
-                    and payload["cwd"]
-                    and not parent
-                ):
-                    s["project"], s["cwd"] = (
-                        project_of(payload["cwd"]),
-                        payload["cwd"][:2048],
-                    )
+                if isinstance(payload.get("cwd"), str) and payload["cwd"] and not parent:
+                    s["project"], s["cwd"] = project_of(payload["cwd"]), payload["cwd"][:2048]
                 target = sub or s
-                if o.get("type") == "response_item" and kind in (
-                    "custom_tool_call",
-                    "function_call",
-                    "local_shell_call",
-                ):
-                    patch = edits.patch_text(
-                        payload.get("input") or payload.get("arguments")
-                    )
+                if o.get("type") == "response_item" and kind in ("custom_tool_call", "function_call", "local_shell_call"):
+                    patch = edits.patch_text(payload.get("input") or payload.get("arguments"))
                     for file, change in edits.from_patch(patch) if patch else []:
                         seen = True
-                        self._edit(
-                            s, file, change, by=sub and (sub["name"] or sub["type"])
-                        )
-                    text = tools.line(
-                        payload.get("name") or "shell",
-                        payload.get("arguments")
-                        or payload.get("input")
-                        or payload.get("action"),
-                        s.get("cwd", ""),
-                    )
-                    self._call(
-                        target, str(payload.get("call_id") or ""), text, "running"
-                    )
-                    if not parent and (
-                        str(payload.get("name") or "").startswith("request_user_input")
-                        or "tools.request_user_input" in str(payload.get("input") or "")
-                    ):
+                        self._edit(s, file, change, by=sub and (sub["name"] or sub["type"]))
+                    text = tools.line(payload.get("name") or "shell", payload.get("arguments") or payload.get("input")
+                                      or payload.get("action"), s.get("cwd", ""))
+                    self._call(target, str(payload.get("call_id") or ""), text, "running")
+                    if not parent and (str(payload.get("name") or "").startswith("request_user_input")
+                                       or "tools.request_user_input" in str(payload.get("input") or "")):
                         s["asked"] = True
-                elif o.get("type") == "response_item" and kind in (
-                    "function_call_output",
-                    "custom_tool_call_output",
-                ):
+                elif o.get("type") == "response_item" and kind in ("function_call_output", "custom_tool_call_output"):
                     failed = conversation.codex_output(payload.get("output"))[1]
-                    self._call(
-                        target,
-                        str(payload.get("call_id") or ""),
-                        "-",
-                        "error" if failed else "done",
-                    )
-                elif (
-                    o.get("type") == "response_item"
-                    and kind == "message"
-                    and payload.get("role") == "user"
-                ):
-                    text = "".join(
-                        str(c.get("text", ""))
-                        for c in payload.get("content") or []
-                        if isinstance(c, dict)
-                    )
+                    self._call(target, str(payload.get("call_id") or ""), "-", "error" if failed else "done")
+                elif o.get("type") == "response_item" and kind == "message" and payload.get("role") == "user":
+                    text = "".join(str(c.get("text", "")) for c in payload.get("content") or [] if isinstance(c, dict))
                     if text.lstrip().startswith("<subagent_notification>"):
                         self._codex_notice(s, text)
-                if (
-                    kind in CODEX_ACTIVE
-                    and not parent
-                    and s["status"] in ("approval", "waiting")
-                    and stamp_of(o.get("timestamp")) > s["since"]
-                ):
+                if (kind in CODEX_ACTIVE and not parent and s["status"] in ("approval", "waiting")
+                        and stamp_of(o.get("timestamp")) > s["since"]):
                     self._set(s, "working", quiet=True)
                 if o.get("type") != "event_msg":
                     continue
-                if (
-                    kind in ("collab_agent_spawn_end", "collab_close_end")
-                    and not parent
-                ):
+                if kind in ("collab_agent_spawn_end", "collab_close_end") and not parent:
                     seen = True
                     self._codex_collab(s, kind, payload)
                     continue
                 if kind == "token_count" and payload.get("rate_limits"):
                     self._codex_limits(payload["rate_limits"], o.get("timestamp") or "")
-                info = (
-                    payload.get("info")
-                    if kind == "token_count" and isinstance(payload.get("info"), dict)
-                    else {}
-                )
-                last = (
-                    info.get("last_token_usage")
-                    if isinstance(info.get("last_token_usage"), dict)
-                    else {}
-                )
-                if (
-                    last.get("total_tokens")
-                    and info.get("model_context_window")
-                    and not parent
-                ):
-                    size, used = (
-                        int(info["model_context_window"]),
-                        int(last["total_tokens"]),
-                    )
-                    s["tokens"] = {
-                        "used": used,
-                        "size": size,
-                        "pct": min(100, round(used * 100 / size)),
-                    }
+                info = payload.get("info") if kind == "token_count" and isinstance(payload.get("info"), dict) else {}
+                last = info.get("last_token_usage") if isinstance(info.get("last_token_usage"), dict) else {}
+                if last.get("total_tokens") and info.get("model_context_window") and not parent:
+                    size, used = int(info["model_context_window"]), int(last["total_tokens"])
+                    s["tokens"] = {"used": used, "size": size, "pct": min(100, round(used * 100 / size))}
                 if sub and kind in ("task_started", "task_complete", "turn_aborted"):
                     seen = True
                     if kind == "task_started":
@@ -1387,11 +856,7 @@ class Agents(Plugin):
                     else:
                         self._sub_done(s, sub, payload.get("last_agent_message"))
                     continue
-                status = {
-                    "task_started": "working",
-                    "task_complete": "done",
-                    "turn_aborted": "idle",
-                }.get(kind)
+                status = {"task_started": "working", "task_complete": "done", "turn_aborted": "idle"}.get(kind)
                 if status:
                     self._settle(key, before=stamp_of(o.get("timestamp")))
                     asked = s.pop("asked", False)
@@ -1405,11 +870,7 @@ class Agents(Plugin):
                     status = "error"
                 if status:
                     seen = True
-                    detail = (
-                        str(payload.get("command") or "")[:90]
-                        if status == "approval"
-                        else ""
-                    )
+                    detail = str(payload.get("command") or "")[:90] if status == "approval" else ""
                     self._set(s, status, detail, quiet=first)
             if sub and sub["status"] == "working":
                 sub["detail"] = self._activity(sub)
@@ -1468,25 +929,12 @@ class Agents(Plugin):
                 with open(path, "rb") as f:
                     head = f.readline(1 << 20).decode("utf-8", "replace")
                 meta = json.loads(head).get("payload") or {}
-                source = (
-                    meta.get("source") if isinstance(meta.get("source"), dict) else {}
-                )
-                sub = (
-                    source.get("subagent")
-                    if isinstance(source.get("subagent"), dict)
-                    else {}
-                )
-                spawn = (
-                    sub.get("thread_spawn")
-                    if isinstance(sub.get("thread_spawn"), dict)
-                    else {}
-                )
+                source = meta.get("source") if isinstance(meta.get("source"), dict) else {}
+                sub = source.get("subagent") if isinstance(source.get("subagent"), dict) else {}
+                spawn = sub.get("thread_spawn") if isinstance(sub.get("thread_spawn"), dict) else {}
                 if isinstance(spawn.get("parent_thread_id"), str):
-                    found = {
-                        "id": spawn["parent_thread_id"].lower(),
-                        "type": str(spawn.get("agent_role") or "")[:60],
-                        "name": str(spawn.get("agent_nickname") or "")[:120],
-                    }
+                    found = {"id": spawn["parent_thread_id"].lower(), "type": str(spawn.get("agent_role") or "")[:60],
+                             "name": str(spawn.get("agent_nickname") or "")[:120]}
             except (OSError, ValueError, AttributeError):
                 pass
             self.codex_parents[path] = found
@@ -1505,30 +953,19 @@ class Agents(Plugin):
                     o = json.loads(raw)
                 except ValueError:
                     continue
-                self._codex_limits(
-                    o["payload"]["rate_limits"], o.get("timestamp") or ""
-                )
+                self._codex_limits(o["payload"]["rate_limits"], o.get("timestamp") or "")
 
     def _codex_limits(self, limits, stamp):
         if stamp <= str(self.codex_usage[0]):
             return
-        credits = (
-            limits.get("credits") if isinstance(limits.get("credits"), dict) else {}
-        )
-        usage = {
-            "plan": limits.get("plan_type"),
-            "credits": credits
-            if credits.get("has_credits") or credits.get("unlimited")
-            else None,
-        }
+        credits = limits.get("credits") if isinstance(limits.get("credits"), dict) else {}
+        usage = {"plan": limits.get("plan_type"),
+                 "credits": credits if credits.get("has_credits") or credits.get("unlimited") else None}
         for slot in ("primary", "secondary"):
             w = limits.get(slot) or {}
             window = WINDOWS.get(w.get("window_minutes"))
             if window and "used_percent" in w:
-                usage[window] = {
-                    "pct": round(float(w["used_percent"])),
-                    "resets_at": int(w.get("resets_at") or 0),
-                }
+                usage[window] = {"pct": round(float(w["used_percent"])), "resets_at": int(w.get("resets_at") or 0)}
         self.codex_usage = (stamp, usage)
 
     async def _codex_refresh(self):
@@ -1551,30 +988,12 @@ class Agents(Plugin):
             return None
 
     def _codex_collab(self, s, kind, payload):
-        if kind == "collab_agent_spawn_end" and isinstance(
-            payload.get("new_thread_id"), str
-        ):
-            self._sub(
-                s,
-                payload["new_thread_id"].lower()[-36:],
-                str(payload.get("new_agent_role") or "")[:60],
-                str(payload.get("new_agent_nickname") or "")[:120],
-                payload.get("prompt") or "",
-            )
+        if kind == "collab_agent_spawn_end" and isinstance(payload.get("new_thread_id"), str):
+            self._sub(s, payload["new_thread_id"].lower()[-36:], str(payload.get("new_agent_role") or "")[:60],
+                      str(payload.get("new_agent_nickname") or "")[:120], payload.get("prompt") or "")
             return
-        target = next(
-            (
-                payload.get(k)
-                for k in (
-                    "receiver_thread_id",
-                    "thread_id",
-                    "agent_id",
-                    "new_thread_id",
-                )
-                if isinstance(payload.get(k), str)
-            ),
-            "",
-        )
+        target = next((payload.get(k) for k in ("receiver_thread_id", "thread_id", "agent_id", "new_thread_id")
+                       if isinstance(payload.get(k), str)), "")
         sub = s.get("subagents", {}).get(target.lower()[-36:])
         message, status = self._codex_end(payload.get("status"))
         if sub and status == "done":
@@ -1592,25 +1011,14 @@ class Agents(Plugin):
         return (value if isinstance(value, str) else ""), "done"
 
     def _codex_notice(self, s, text):
-        body = (
-            text.split("<subagent_notification>", 1)[1]
-            .split("</subagent_notification>", 1)[0]
-            .strip()
-        )
+        body = text.split("<subagent_notification>", 1)[1].split("</subagent_notification>", 1)[0].strip()
         try:
             notice = json.loads(body)
         except ValueError:
             return
         if not isinstance(notice, dict):
             return
-        target = next(
-            (
-                notice[k]
-                for k in ("agent_id", "thread_id", "receiver_thread_id")
-                if isinstance(notice.get(k), str)
-            ),
-            "",
-        )
+        target = next((notice[k] for k in ("agent_id", "thread_id", "receiver_thread_id") if isinstance(notice.get(k), str)), "")
         sub = s.get("subagents", {}).get(target.lower()[-36:])
         message, status = self._codex_end(notice.get("status"))
         if sub and status == "done":
@@ -1622,11 +1030,7 @@ class Agents(Plugin):
             return
         s.update({k: v for k, v in workspace.items() if v and k in ("branch", "repo")})
         if workspace["title"] or s.get("renamed"):
-            s["title"] = (
-                workspace["title"]
-                if workspace["named"]
-                else s.get("renamed") or workspace["title"]
-            )
+            s["title"] = workspace["title"] if workspace["named"] else s.get("renamed") or workspace["title"]
         if workspace["cwd"]:
             s["cwd"], s["project"] = workspace["cwd"], project_of(workspace["cwd"])
         path = str(sources.copilot_folder(s["id"]) / "events.jsonl")
@@ -1643,10 +1047,7 @@ class Agents(Plugin):
         end = chunk.rfind(b"\n") + 1
         self.files[path] = offset + end
         for raw in chunk[:end].split(b"\n"):
-            if (
-                b'"tool.execution_' not in raw
-                and b'"session.usage_checkpoint"' not in raw
-            ):
+            if b'"tool.execution_' not in raw and b'"session.usage_checkpoint"' not in raw:
                 continue
             try:
                 o = json.loads(raw)
@@ -1654,37 +1055,16 @@ class Agents(Plugin):
                 call_id = "copilot:" + str(data.get("toolCallId") or "")
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
-            if (
-                o.get("type") == "tool.execution_start"
-                and data.get("toolName") == "rename_chat"
-            ):
-                s["renamed"] = conversation.first_words(
-                    (data.get("arguments") or {}).get("title"), 120
-                )
+            if o.get("type") == "tool.execution_start" and data.get("toolName") == "rename_chat":
+                s["renamed"] = conversation.first_words((data.get("arguments") or {}).get("title"), 120)
             elif o.get("type") == "tool.execution_start":
-                self._call(
-                    s,
-                    call_id,
-                    tools.line(
-                        data.get("toolName"), data.get("arguments"), s.get("cwd", "")
-                    ),
-                    "running",
-                )
+                self._call(s, call_id, tools.line(data.get("toolName"), data.get("arguments"), s.get("cwd", "")), "running")
             elif o.get("type") == "tool.execution_complete":
-                self._call(
-                    s, call_id, "-", "done" if data.get("success", True) else "error"
-                )
+                self._call(s, call_id, "-", "done" if data.get("success", True) else "error")
                 metrics = (data.get("toolTelemetry") or {}).get("metrics") or {}
-                used, limit = (
-                    metrics.get("context_current_tokens"),
-                    metrics.get("context_token_limit"),
-                )
+                used, limit = metrics.get("context_current_tokens"), metrics.get("context_token_limit")
                 if used and limit:
-                    s["tokens"] = {
-                        "used": int(used),
-                        "size": int(limit),
-                        "pct": min(100, round(used * 100 / limit)),
-                    }
+                    s["tokens"] = {"used": int(used), "size": int(limit), "pct": min(100, round(used * 100 / limit))}
             elif isinstance(data.get("totalPremiumRequests"), (int, float)):
                 s["premium"] = data["totalPremiumRequests"]
 
@@ -1710,9 +1090,7 @@ class Agents(Plugin):
                 continue
             self.account_next[name] = now + every
             try:
-                found = await asyncio.to_thread(
-                    getattr(accounts, name), self.claude_version
-                )
+                found = await asyncio.to_thread(getattr(accounts, name), self.claude_version)
             except accounts.Later as wait:
                 self.account_next[name] = now + wait.seconds
                 continue
@@ -1726,9 +1104,7 @@ class Agents(Plugin):
                 self.claude_usage = {**self.claude_usage, **found, "stale": False}
                 write_json(self.store, self.claude_usage)
             elif name == "codex":
-                self._codex_limits(
-                    found, time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-                )
+                self._codex_limits(found, time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
             elif name == "gemini":
                 self.gemini_usage = found
         self._emit()
@@ -1737,11 +1113,7 @@ class Agents(Plugin):
         accounts_on = self.config.get("account_usage", False)
         if self.config.get("codex", True):
             self._codex()
-            if (
-                time.time() - self.codex_read_at > 1800
-                and codex_app.executable()
-                and not accounts_on
-            ):
+            if time.time() - self.codex_read_at > 1800 and codex_app.executable() and not accounts_on:
                 self.codex_read_at = time.time()
                 self.codex_task = asyncio.create_task(self._codex_refresh())
         for key, s in list(self.sessions.items()):
@@ -1758,13 +1130,7 @@ class Agents(Plugin):
 
 def _git(cwd, *args):
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    done = subprocess.run(
-        ["git", "-C", cwd, *args],
-        capture_output=True,
-        timeout=10,
-        creationflags=flags,
-        env=clean_env(),
-    )
+    done = subprocess.run(["git", "-C", cwd, *args], capture_output=True, timeout=10, creationflags=flags, env=clean_env())
     if done.returncode:
         raise OSError(done.stderr.decode("utf-8", "replace")[:200])
     return done.stdout.decode("utf-8", "replace")
@@ -1777,9 +1143,7 @@ def git_check(cwd, files, others):
     if not root:
         return None
     changed, rename = set(), False
-    for part in _git(
-        root, "status", "--porcelain=v2", "-z", "--untracked-files=normal"
-    ).split("\0"):
+    for part in _git(root, "status", "--porcelain=v2", "-z", "--untracked-files=normal").split("\0"):
         if rename:
             rename = False
         elif part[:2] in ("1 ", "u "):
@@ -1796,10 +1160,7 @@ def git_check(cwd, files, others):
         numstat = ""
     for line in numstat.splitlines():
         added, removed, name = (line.split("\t", 2) + ["", ""])[:3]
-        counts[name] = {
-            "add": int(added) if added.isdigit() else 0,
-            "del": int(removed) if removed.isdigit() else 0,
-        }
+        counts[name] = {"add": int(added) if added.isdigit() else 0, "del": int(removed) if removed.isdigit() else 0}
     norm = lambda path: os.path.normcase(os.path.normpath(path))
     base = norm(root)
     result, mine = {}, set()
@@ -1810,14 +1171,6 @@ def git_check(cwd, files, others):
         rel = os.path.relpath(full, base).replace(os.sep, "/")
         match = next((c for c in changed if norm(c) == norm(rel)), None)
         mine.add(match or rel)
-        result[file] = {
-            "state": "modified" if match else "clean",
-            **counts.get(match or rel, {}),
-        }
+        result[file] = {"state": "modified" if match else "clean", **counts.get(match or rel, {})}
     shared = any(norm(o).startswith(base) for o in others if o)
-    return {
-        "root": root,
-        "files": result,
-        "outside": None if shared else sorted(changed - mine)[:30],
-        "shared": shared,
-    }
+    return {"root": root, "files": result, "outside": None if shared else sorted(changed - mine)[:30], "shared": shared}

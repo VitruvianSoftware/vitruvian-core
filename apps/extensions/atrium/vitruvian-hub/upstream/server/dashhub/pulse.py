@@ -23,14 +23,8 @@ def _level(volume):
 async def _subscribe(live):
     while True:
         try:
-            proc = await asyncio.create_subprocess_exec(
-                "pactl",
-                "subscribe",
-                env=clean_env(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            )
+            proc = await asyncio.create_subprocess_exec("pactl", "subscribe", env=clean_env(), stdin=subprocess.DEVNULL,
+                                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
             return
         try:
@@ -68,18 +62,9 @@ async def _nodes(kind):
     out = []
     for node in data:
         props = node.get("properties") or {}
-        out.append(
-            {
-                "name": node.get("name", ""),
-                "description": node.get("description", ""),
-                "volume": _level(node.get("volume")),
-                "muted": bool(node.get("mute")),
-                "monitor": props.get("device.class") == "monitor"
-                or node.get("name", "").endswith(".monitor"),
-                "class": props.get("media.class", ""),
-                "props": props,
-            }
-        )
+        out.append({"name": node.get("name", ""), "description": node.get("description", ""), "volume": _level(node.get("volume")),
+                    "muted": bool(node.get("mute")), "monitor": props.get("device.class") == "monitor" or node.get("name", "").endswith(".monitor"),
+                    "class": props.get("media.class", ""), "props": props})
     return out
 
 
@@ -96,12 +81,7 @@ async def _default(kind):
 
 
 async def set_volume(kind, name, value):
-    await arun(
-        "pactl",
-        f"set-{kind}-volume",
-        name,
-        f"{round(min(max(float(value), 0.0), 1.0) * 100)}%",
-    )
+    await arun("pactl", f"set-{kind}-volume", name, f"{round(min(max(float(value), 0.0), 1.0) * 100)}%")
     _cache.clear()
 
 

@@ -8,21 +8,14 @@ from . import headset
 
 ASM = "name.giacomofurlan.ArctisManager.Next"
 ASM_PATH = "/name/giacomofurlan/ArctisManager/Next"
-ASM_SINKS = {
-    "game": "Arctis_Game",
-    "chatRender": "Arctis_Chat",
-    "media": "Arctis_Media",
-    "aux": "Arctis_Aux",
-}
+ASM_SINKS = {"game": "Arctis_Game", "chatRender": "Arctis_Chat", "media": "Arctis_Media", "aux": "Arctis_Aux"}
 ASM_MIC = "effect_output.sonar-micro-eq"
 ASM_VOLUMES = Path.home() / ".config" / "arctis_manager" / "channel_volumes.json"
 
 
 def steelseries(node):
     text = f"{node['name']} {node['description']} {node['props'].get('device.vendor.name', '')}".lower()
-    return node["name"].startswith(("alsa_", "bluez_")) and (
-        "steelseries" in text or "arctis" in text
-    )
+    return node["name"].startswith(("alsa_", "bluez_")) and ("steelseries" in text or "arctis" in text)
 
 
 def chat(node):
@@ -44,36 +37,19 @@ class Backend:
         self.direct.close()
 
     async def _asm_call(self, obj, member, signature="", body=()):
-        return (
-            await dbus.call(
-                ASM, f"{ASM_PATH}/{obj}", f"{ASM}.{obj}", member, signature, body
-            )
-        )[0]
+        return (await dbus.call(ASM, f"{ASM_PATH}/{obj}", f"{ASM}.{obj}", member, signature, body))[0]
 
     async def _asm_info(self):
         status = json.loads(await self._asm_call("Status", "GetStatus") or "{}")
-        flat = {
-            k: v.get("value")
-            for cat in status.values()
-            if isinstance(cat, dict)
-            for k, v in cat.items()
-            if isinstance(v, dict)
-        }
+        flat = {k: v.get("value") for cat in status.values() if isinstance(cat, dict) for k, v in cat.items() if isinstance(v, dict)}
         power = flat.get("headset_power_status")
         out = {"name": headset.headset_name(), "via": "asm"}
         if power is not None:
             out["online"] = str(power) not in headset.OFF
         if flat.get("headset_battery_charge") is not None:
             out["battery"] = flat["headset_battery_charge"]
-        charging = (
-            flat.get("cable_charging"),
-            flat.get("charging_status"),
-            flat.get("headset_charging_status"),
-            power,
-        )
-        out["charging"] = any(
-            v in ("on", "charging", "cable_charging") for v in charging
-        )
+        charging = (flat.get("cable_charging"), flat.get("charging_status"), flat.get("headset_charging_status"), power)
+        out["charging"] = any(v in ("on", "charging", "cable_charging") for v in charging)
         for key in ("chat_mix", "media_mix", "station_volume"):
             if flat.get(key) is not None:
                 out[key] = flat[key]
@@ -83,9 +59,7 @@ class Backend:
         if self.mic is None:
             try:
                 settings = json.loads(await self._asm_call("Settings", "GetSettings"))
-                self.mic = (settings.get("general") or {}).get(
-                    "micro_input_source"
-                ) or ""
+                self.mic = (settings.get("general") or {}).get("micro_input_source") or ""
             except Exception:
                 self.mic = ""
         return self.mic
@@ -112,11 +86,7 @@ class Backend:
         mic = None
         if self.asm:
             mic = mics.get(ASM_MIC) or mics.get(await self._asm_mic())
-        mic = (
-            mic
-            or next((n for n in sources if steelseries(n)), None)
-            or mics.get(await pulse.default("source"))
-        )
+        mic = mic or next((n for n in sources if steelseries(n)), None) or mics.get(await pulse.default("source"))
         if mic:
             out["chatCapture"] = ("source", mic)
         return out
@@ -127,33 +97,16 @@ class Backend:
             self.direct.close()
         sinks = await pulse.nodes("sinks")
         sources = [n for n in await pulse.nodes("sources") if not n["monitor"]]
-        if (
-            not self.asm
-            and not any(steelseries(n) for n in sinks + sources)
-            and headset.find() is None
-        ):
+        if not self.asm and not any(steelseries(n) for n in sinks + sources) and headset.find() is None:
             raise RuntimeError(self.plugin.t(self.offline))
         self.targets = await self._targets(sinks, sources)
         monitoring = {}
         for channel, _ in self.channels:
             target = self.targets.get(channel)
-            monitoring[channel] = (
-                {"vol": target[1]["volume"], "muted": target[1]["muted"]}
-                if target
-                else {"vol": 0, "muted": False, "missing": True}
-            )
-        out = {
-            "streamer": False,
-            "monitoring": monitoring,
-            "both": monitoring,
-            "via": "asm" if self.asm else "direct",
-        }
+            monitoring[channel] = {"vol": target[1]["volume"], "muted": target[1]["muted"]} if target else {"vol": 0, "muted": False, "missing": True}
+        out = {"streamer": False, "monitoring": monitoring, "both": monitoring, "via": "asm" if self.asm else "direct"}
         try:
-            info = (
-                await self._asm_info()
-                if self.asm
-                else await asyncio.to_thread(self.direct.read)
-            )
+            info = await self._asm_info() if self.asm else await asyncio.to_thread(self.direct.read)
         except Exception:
             info = None
         if info:
@@ -172,9 +125,7 @@ class Backend:
             return
         await pulse.set_volume(kind, node["name"], value)
         if self.asm and node["name"] in ASM_SINKS.values():
-            await asyncio.to_thread(
-                self._remember, node["name"], round(float(value) * 100)
-            )
+            await asyncio.to_thread(self._remember, node["name"], round(float(value) * 100))
 
     @staticmethod
     def _remember(name, percent):
@@ -195,16 +146,11 @@ class Backend:
     async def settings(self):
         if not await dbus.has(ASM):
             return []
-        device = (
-            json.loads(await self._asm_call("Settings", "GetSettings")).get("device")
-            or {}
-        )
+        device = json.loads(await self._asm_call("Settings", "GetSettings")).get("device") or {}
         return sorted(k for k, v in device.items() if isinstance(v, (int, float, bool)))
 
     async def change(self, setting, value):
         if not await dbus.has(ASM):
             raise RuntimeError(self.plugin.t("sonar.needs_arctis_sound_manager"))
-        if not await self._asm_call(
-            "Settings", "SetSetting", "ss", [setting, json.dumps(value)]
-        ):
+        if not await self._asm_call("Settings", "SetSetting", "ss", [setting, json.dumps(value)]):
             raise RuntimeError(self.plugin.t("sonar.the_headset_refused_this_setting"))

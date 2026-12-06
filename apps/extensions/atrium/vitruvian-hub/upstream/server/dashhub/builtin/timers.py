@@ -16,10 +16,7 @@ def _number(value):
 
 def clean(run):
     run = run if isinstance(run, dict) else {}
-    out = {
-        "before": _number(run.get("before")) or 0.0,
-        "since": _number(run.get("since")),
-    }
+    out = {"before": _number(run.get("before")) or 0.0, "since": _number(run.get("since"))}
     if out["since"] is not None and _number(run.get("ends")) is not None:
         out["ends"] = _number(run.get("ends"))
     if isinstance(run.get("set"), list):
@@ -57,27 +54,11 @@ class Timers(Plugin):
         await asyncio.sleep(ends / 1000 - time.time())
         widget = find(self.host.deck, wid)
         if widget and widget.get("sound") not in (None, "", "none"):
-            out = await self.host.run(
-                [
-                    {
-                        "do": "sound.play",
-                        "speaker": widget.get("soundWhere") or "screens",
-                        "sound": widget["sound"],
-                    }
-                ]
-            )
+            out = await self.host.run([{"do": "sound.play", "speaker": widget.get("soundWhere") or "screens", "sound": widget["sound"]}])
             for error in out["errors"]:
                 print(f"Timer sound: {error}", flush=True)
 
-    @action(
-        "set",
-        "core.timers",
-        hidden=True,
-        fields=[
-            field("widget", "core.timers"),
-            field("run", "core.timers", kind="json"),
-        ],
-    )
+    @action("set", "core.timers", hidden=True, fields=[field("widget", "core.timers"), field("run", "core.timers", kind="json")])
     async def set_(self, widget="", run=None):
         found = find(self.host.deck, str(widget))
         if not found or found.get("type") not in KINDS:

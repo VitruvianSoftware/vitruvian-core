@@ -31,11 +31,7 @@ async def _logind():
             _emit("sleep" if body[0] else "wake")
 
     try:
-        await dbus.on_signal(
-            "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager'",
-            signal,
-            system=True,
-        )
+        await dbus.on_signal("type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager'", signal, system=True)
     except Exception as e:
         print(f"logind unavailable: {e!r}", flush=True)
 
@@ -68,7 +64,5 @@ def _pump():
     wc.lpszClassName = "DashHubPower"
     wc.hInstance = win32api.GetModuleHandle(None)
     win32gui.RegisterClass(wc)
-    win32gui.CreateWindow(
-        wc.lpszClassName, "DashHub", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None
-    )
+    win32gui.CreateWindow(wc.lpszClassName, "DashHub", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
     win32gui.PumpMessages()

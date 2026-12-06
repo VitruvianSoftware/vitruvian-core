@@ -83,3 +83,8 @@ apps/suites/vitruvian-relay/connector/plugin/claude-desktop/manifest.json rules-
 .claude-plugin/marketplace.json                                 rules-lint-ignored=true
 apps/web/vitruviansoftware-dev/.claude-plugin/marketplace.json  rules-lint-ignored=true
 apps/web/vitruviansoftware-dev/ai/catalog.json                  rules-lint-ignored=true
+
+# Vendored MIT upstream (apps/extensions/atrium/vitruvian-hub/UPSTREAM.md) and its
+# prebuilt Vite web bundle stay untouched by //tools/format / //:tidy so upstream
+# patches apply cleanly and minified web assets are never reformatted.
+apps/extensions/atrium/vitruvian-hub/upstream/** rules-lint-ignored=true

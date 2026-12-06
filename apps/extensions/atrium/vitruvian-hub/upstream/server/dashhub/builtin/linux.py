@@ -9,46 +9,15 @@ from .. import dbus
 from .apps import AppWatch
 from ..api import Plugin, action, button, control, field, slider
 
-SETTINGS_PAGES = [
-    ["", "core.home"],
-    ["sound", "core.sound"],
-    ["display", "core.display"],
-    ["bluetooth", "core.bluetooth_devices"],
-    ["network", "core.network"],
-    ["windowsupdate", "core.system_updates"],
-    ["nightlight", "core.night_light"],
-    ["notifications", "core.notifications"],
-]
-KDE_PAGES = {
-    "sound": "kcm_pulseaudio",
-    "apps-volume": "kcm_pulseaudio",
-    "display": "kcm_kscreen",
-    "bluetooth": "kcm_bluetooth",
-    "network": "kcm_networkmanagement",
-    "nightlight": "kcm_nighttime",
-    "notifications": "kcm_notifications",
-}
-GNOME_PAGES = {
-    "sound": "sound",
-    "apps-volume": "sound",
-    "display": "display",
-    "bluetooth": "bluetooth",
-    "network": "network",
-    "nightlight": "display",
-    "notifications": "notifications",
-}
-KWIN = (
-    "org.kde.kglobalaccel",
-    "/component/kwin",
-    "org.kde.kglobalaccel.Component",
-    "invokeShortcut",
-    "s",
-)
-LOGIND = (
-    "org.freedesktop.login1",
-    "/org/freedesktop/login1",
-    "org.freedesktop.login1.Manager",
-)
+SETTINGS_PAGES = [["", "core.home"], ["sound", "core.sound"], ["display", "core.display"], ["bluetooth", "core.bluetooth_devices"],
+                  ["network", "core.network"], ["windowsupdate", "core.system_updates"], ["nightlight", "core.night_light"],
+                  ["notifications", "core.notifications"]]
+KDE_PAGES = {"sound": "kcm_pulseaudio", "apps-volume": "kcm_pulseaudio", "display": "kcm_kscreen", "bluetooth": "kcm_bluetooth",
+             "network": "kcm_networkmanagement", "nightlight": "kcm_nighttime", "notifications": "kcm_notifications"}
+GNOME_PAGES = {"sound": "sound", "apps-volume": "sound", "display": "display", "bluetooth": "bluetooth", "network": "network",
+               "nightlight": "display", "notifications": "notifications"}
+KWIN = ("org.kde.kglobalaccel", "/component/kwin", "org.kde.kglobalaccel.Component", "invokeShortcut", "s")
+LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
 
 _apps = {"list": None}
 
@@ -59,9 +28,7 @@ def kde():
 
 def installed_apps():
     _apps["list"] = xdg.applications()
-    return [
-        {k: a[k] for k in ("name", "path", "process", "exe")} for a in _apps["list"]
-    ]
+    return [{k: a[k] for k in ("name", "path", "process", "exe")} for a in _apps["list"]]
 
 
 def _app_list():
@@ -74,11 +41,7 @@ def flatpaks_running():
     if not xdg.which("flatpak"):
         return set()
     try:
-        return {
-            line.strip().lower()
-            for line in xdg.run(["flatpak", "ps", "--columns=application"]).splitlines()
-            if line.strip()
-        }
+        return {line.strip().lower() for line in xdg.run(["flatpak", "ps", "--columns=application"]).splitlines() if line.strip()}
     except Exception:
         return set()
 
@@ -101,11 +64,8 @@ def process_of(path, process=""):
 
 def running_apps():
     running = running_processes()
-    return [
-        {**{k: a[k] for k in ("name", "path", "process", "exe")}, "title": a["name"]}
-        for a in _app_list()
-        if a["process"] and a["process"].lower() in running
-    ]
+    return [{**{k: a[k] for k in ("name", "path", "process", "exe")}, "title": a["name"]}
+            for a in _app_list() if a["process"] and a["process"].lower() in running]
 
 
 def process_list():
@@ -152,9 +112,7 @@ def browse_program():
 
 
 async def master_volume(volume=None, mute=None, *, microphone=False):
-    kind, target = (
-        ("source", "@DEFAULT_SOURCE@") if microphone else ("sink", "@DEFAULT_SINK@")
-    )
+    kind, target = ("source", "@DEFAULT_SOURCE@") if microphone else ("sink", "@DEFAULT_SINK@")
     if volume is not None:
         await pulse.set_volume(kind, target, volume)
     if mute is not None:
@@ -220,280 +178,107 @@ class Linux(Plugin):
             pass
         return out
 
-    @control(
-        "volume",
-        "core.windows_master_volume",
-        icon="volume",
-        value="windows.volume",
-        muted="windows.muted",
-        tap="windows.mute",
-    )
+    @control("volume", "core.windows_master_volume", icon="volume", value="windows.volume", muted="windows.muted", tap="windows.mute")
     async def volume(self, value):
         await master_volume(value)
 
-    @action(
-        "mute",
-        "core.mute_or_unmute_the_pc",
-        icon="volume",
-        icon_on="volume-off",
-        short="core.pc_sound",
-        active="windows.muted",
-    )
+    @action("mute", "core.mute_or_unmute_the_pc", icon="volume", icon_on="volume-off", short="core.pc_sound", active="windows.muted")
     async def mute(self):
         _, muted = await master_volume()
         await master_volume(None, not muted)
 
-    @action(
-        "mic_mute",
-        "core.mute_or_unmute_the_pc_mic",
-        icon="mic",
-        icon_on="mic-off",
-        short="core.mic",
-        active="windows.mic_muted",
-    )
+    @action("mic_mute", "core.mute_or_unmute_the_pc_mic", icon="mic", icon_on="mic-off", short="core.mic", active="windows.mic_muted")
     async def mic_mute(self):
         _, muted = await master_volume(microphone=True)
         await master_volume(mute=not muted, microphone=True)
 
-    @action(
-        "volume_step",
-        "core.turn_the_pc_volume_up_or",
-        icon="volume",
-        fields=[
-            field("step", "core.by_how_much_in_negative_to", kind="number", default=5),
-        ],
-    )
+    @action("volume_step", "core.turn_the_pc_volume_up_or", icon="volume", fields=[
+        field("step", "core.by_how_much_in_negative_to", kind="number", default=5),
+    ])
     async def volume_step(self, step=5):
         level, _ = await master_volume()
         await master_volume(level + float(step) / 100)
 
-    @action(
-        "power",
-        "core.shut_down_restart_or_sign_out",
-        icon="power",
-        fields=[
-            field(
-                "what",
-                "core.action",
-                kind="select",
-                default="shutdown",
-                choices=[
-                    ["shutdown", "core.shut_down"],
-                    ["restart", "core.restart"],
-                    ["hibernate", "core.hibernate"],
-                    ["signout", "core.sign_out"],
-                ],
-            ),
-        ],
-    )
+    @action("power", "core.shut_down_restart_or_sign_out", icon="power", fields=[
+        field("what", "core.action", kind="select", default="shutdown",
+              choices=[["shutdown", "core.shut_down"], ["restart", "core.restart"], ["hibernate", "core.hibernate"], ["signout", "core.sign_out"]]),
+    ])
     async def power(self, what="shutdown"):
-        member = {
-            "shutdown": "PowerOff",
-            "restart": "Reboot",
-            "hibernate": "Hibernate",
-        }.get(what)
-        kde_member = {
-            "shutdown": "logoutAndShutdown",
-            "restart": "logoutAndReboot",
-            "signout": "logout",
-        }.get(what)
+        member = {"shutdown": "PowerOff", "restart": "Reboot", "hibernate": "Hibernate"}.get(what)
+        kde_member = {"shutdown": "logoutAndShutdown", "restart": "logoutAndReboot", "signout": "logout"}.get(what)
         attempts = []
         if kde() and kde_member:
-            attempts.append(
-                lambda: dbus.call(
-                    "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown", kde_member
-                )
-            )
+            attempts.append(lambda: dbus.call("org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown", kde_member))
         if member:
-            attempts.append(
-                lambda: dbus.call(*LOGIND, member, "b", [True], system=True)
-            )
-            attempts.append(
-                lambda: _launch(
-                    "systemctl",
-                    {
-                        "PowerOff": "poweroff",
-                        "Reboot": "reboot",
-                        "Hibernate": "hibernate",
-                    }[member],
-                )
-            )
+            attempts.append(lambda: dbus.call(*LOGIND, member, "b", [True], system=True))
+            attempts.append(lambda: _launch("systemctl", {"PowerOff": "poweroff", "Reboot": "reboot", "Hibernate": "hibernate"}[member]))
         else:
-            attempts.append(
-                lambda: dbus.call(
-                    "org.gnome.SessionManager",
-                    "/org/gnome/SessionManager",
-                    "org.gnome.SessionManager",
-                    "Logout",
-                    "u",
-                    [1],
-                )
-            )
-            attempts.append(
-                lambda: _launch(
-                    "loginctl",
-                    "terminate-session",
-                    os.environ.get("XDG_SESSION_ID", ""),
-                )
-            )
+            attempts.append(lambda: dbus.call("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager",
+                                              "Logout", "u", [1]))
+            attempts.append(lambda: _launch("loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")))
         await _first(*attempts)
 
-    @action(
-        "screen_off",
-        "core.turn_off_the_displays",
-        icon="monitor",
-        short="core.screen_off",
-    )
+    @action("screen_off", "core.turn_off_the_displays", icon="monitor", short="core.screen_off")
     async def screen_off(self):
-        await _first(
-            lambda: _launch("kscreen-doctor", "--dpms", "off"),
-            lambda: _launch("xset", "dpms", "force", "off"),
-            lambda: dbus.call(
-                "org.gnome.ScreenSaver",
-                "/org/gnome/ScreenSaver",
-                "org.gnome.ScreenSaver",
-                "SetActive",
-                "b",
-                [True],
-            ),
-        )
+        await _first(lambda: _launch("kscreen-doctor", "--dpms", "off"),
+                     lambda: _launch("xset", "dpms", "force", "off"),
+                     lambda: dbus.call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "SetActive", "b", [True]))
 
-    @action(
-        "screenshot",
-        "core.capture_part_of_the_screen",
-        icon="camera",
-        short="core.screenshot_2",
-    )
+    @action("screenshot", "core.capture_part_of_the_screen", icon="camera", short="core.screenshot_2")
     async def screenshot(self):
-        await _first(
-            lambda: _launch("spectacle", "--region"),
-            lambda: _launch("gnome-screenshot", "--area", "--clipboard"),
-            lambda: _launch("flameshot", "gui"),
-            lambda: asyncio.to_thread(linput.hotkey, "printscreen"),
-        )
+        await _first(lambda: _launch("spectacle", "--region"),
+                     lambda: _launch("gnome-screenshot", "--area", "--clipboard"),
+                     lambda: _launch("flameshot", "gui"),
+                     lambda: asyncio.to_thread(linput.hotkey, "printscreen"))
 
     @action("desktop", "core.show_the_desktop", icon="monitor", short="core.desktop")
     async def desktop(self):
-        await _first(
-            lambda: dbus.call(*KWIN, ["Show Desktop"]),
-            lambda: asyncio.to_thread(linput.hotkey, "win+d"),
-        )
+        await _first(lambda: dbus.call(*KWIN, ["Show Desktop"]), lambda: asyncio.to_thread(linput.hotkey, "win+d"))
 
-    @action(
-        "close_window",
-        "core.close_the_active_window",
-        icon="x",
-        short="core.close_window",
-    )
+    @action("close_window", "core.close_the_active_window", icon="x", short="core.close_window")
     async def close_window(self):
-        await _first(
-            lambda: dbus.call(*KWIN, ["Window Close"]),
-            lambda: asyncio.to_thread(linput.hotkey, "alt+f4"),
-        )
+        await _first(lambda: dbus.call(*KWIN, ["Window Close"]), lambda: asyncio.to_thread(linput.hotkey, "alt+f4"))
 
-    @action(
-        "task_manager", "core.open_task_manager", icon="cpu", short="core.task_manager"
-    )
+    @action("task_manager", "core.open_task_manager", icon="cpu", short="core.task_manager")
     def task_manager(self):
-        tool = xdg.which(
-            "plasma-systemmonitor",
-            "gnome-system-monitor",
-            "missioncenter",
-            "xfce4-taskmanager",
-            "ksysguard",
-            "lxtask",
-        )
+        tool = xdg.which("plasma-systemmonitor", "gnome-system-monitor", "missioncenter", "xfce4-taskmanager", "ksysguard", "lxtask")
         if not tool:
             raise RuntimeError(self.t("core.no_task_manager_found"))
         xdg.spawn([tool])
 
-    @action(
-        "explorer", "core.open_file_explorer", icon="folder", short="core.file_explorer"
-    )
+    @action("explorer", "core.open_file_explorer", icon="folder", short="core.file_explorer")
     def explorer(self):
         _launch("xdg-open", str(xdg.HOME))
 
-    @action(
-        "settings",
-        "core.open_a_windows_settings_page",
-        icon="settings",
-        short="core.settings",
-        fields=[
-            field(
-                "page", "core.page", kind="select", choices=SETTINGS_PAGES, default=""
-            ),
-        ],
-    )
+    @action("settings", "core.open_a_windows_settings_page", icon="settings", short="core.settings", fields=[
+        field("page", "core.page", kind="select", choices=SETTINGS_PAGES, default=""),
+    ])
     def open_settings(self, page=""):
         if page == "windowsupdate":
-            tool = xdg.which(
-                "plasma-discover", "gnome-software", "pamac-manager", "mintupdate"
-            )
+            tool = xdg.which("plasma-discover", "gnome-software", "pamac-manager", "mintupdate")
             if tool:
-                xdg.spawn(
-                    [tool]
-                    + (
-                        ["--mode", "update"]
-                        if tool.endswith("plasma-discover")
-                        else ["--mode", "updates"]
-                        if tool.endswith("gnome-software")
-                        else []
-                    )
-                )
+                xdg.spawn([tool] + (["--mode", "update"] if tool.endswith("plasma-discover") else
+                                    ["--mode", "updates"] if tool.endswith("gnome-software") else []))
                 return
         if xdg.which("systemsettings"):
-            xdg.spawn(
-                ["systemsettings"] + ([KDE_PAGES[page]] if page in KDE_PAGES else [])
-            )
+            xdg.spawn(["systemsettings"] + ([KDE_PAGES[page]] if page in KDE_PAGES else []))
         elif xdg.which("gnome-control-center"):
-            xdg.spawn(
-                ["gnome-control-center"]
-                + ([GNOME_PAGES[page]] if page in GNOME_PAGES else [])
-            )
+            xdg.spawn(["gnome-control-center"] + ([GNOME_PAGES[page]] if page in GNOME_PAGES else []))
         else:
             raise RuntimeError(self.t("core.no_settings_app_found"))
 
-    @action(
-        "recycle",
-        "core.empty_recycle_bin",
-        icon="trash",
-        short="core.empty_recycle_bin",
-    )
+    @action("recycle", "core.empty_recycle_bin", icon="trash", short="core.empty_recycle_bin")
     async def recycle(self):
-        await _first(
-            lambda: xdg.arun("gio", "trash", "--empty"),
-            lambda: xdg.arun("ktrash6", "--empty"),
-            lambda: xdg.arun("ktrash5", "--empty"),
-        )
+        await _first(lambda: xdg.arun("gio", "trash", "--empty"), lambda: xdg.arun("ktrash6", "--empty"),
+                     lambda: xdg.arun("ktrash5", "--empty"))
 
-    @action(
-        "app",
-        "core.open_or_close_an_app",
-        icon="app",
-        active="windows.running.{process|lower}",
-        fields=[
-            field("path", "core.program", kind="app"),
-            field("args", "core.arguments", advanced=True),
-            field(
-                "process",
-                "core.process_name",
-                kind="process",
-                advanced=True,
-                help="core.used_to_tell_whether_the_app",
-            ),
-            field(
-                "mode",
-                "core.if_the_app_is_already_open",
-                kind="select",
-                default="toggle",
-                choices=[
-                    ["toggle", "core.close_it"],
-                    ["open", "core.leave_it_as_is_open_only"],
-                    ["close", "core.close_it_never_open_it"],
-                ],
-            ),
-        ],
-    )
+    @action("app", "core.open_or_close_an_app", icon="app", active="windows.running.{process|lower}", fields=[
+        field("path", "core.program", kind="app"),
+        field("args", "core.arguments", advanced=True),
+        field("process", "core.process_name", kind="process", advanced=True, help="core.used_to_tell_whether_the_app"),
+        field("mode", "core.if_the_app_is_already_open", kind="select", default="toggle",
+              choices=[["toggle", "core.close_it"], ["open", "core.leave_it_as_is_open_only"], ["close", "core.close_it_never_open_it"]]),
+    ])
     async def app(self, path="", args="", process="", mode="toggle"):
         name = await asyncio.to_thread(process_of, path, process)
         running = name in await asyncio.to_thread(running_processes)
@@ -530,36 +315,16 @@ class Linux(Plugin):
                 except psutil.Error:
                     pass
 
-    @action(
-        "open",
-        "core.open_a_file_folder_or_website",
-        icon="folder",
-        fields=[
-            field(
-                "target",
-                "core.path_or_address",
-                help="core.examples_c_games_https_twitch_tv",
-            ),
-        ],
-    )
+    @action("open", "core.open_a_file_folder_or_website", icon="folder", fields=[
+        field("target", "core.path_or_address", help="core.examples_c_games_https_twitch_tv"),
+    ])
     def open(self, target=""):
         _launch("xdg-open", os.path.expanduser(os.path.expandvars(target)))
 
-    @action(
-        "command",
-        "core.run_a_command",
-        icon="terminal",
-        fields=[
-            field("cmd", "core.command", kind="textarea"),
-            field(
-                "admin",
-                "core.run_as_administrator",
-                kind="bool",
-                default=False,
-                help="core.linux_asks_for_the_password_once",
-            ),
-        ],
-    )
+    @action("command", "core.run_a_command", icon="terminal", fields=[
+        field("cmd", "core.command", kind="textarea"),
+        field("admin", "core.run_as_administrator", kind="bool", default=False, help="core.linux_asks_for_the_password_once"),
+    ])
     async def command(self, cmd="", admin=False):
         if admin and not elevate.is_admin():
             return await elevate.run(cmd)
@@ -567,28 +332,10 @@ class Linux(Plugin):
 
     @action("lock", "core.lock_the_pc", icon="lock", short="core.lock")
     async def lock(self):
-        await _first(
-            lambda: dbus.call(
-                "org.freedesktop.ScreenSaver",
-                "/ScreenSaver",
-                "org.freedesktop.ScreenSaver",
-                "Lock",
-            ),
-            lambda: xdg.arun(
-                "loginctl",
-                "lock-session",
-                *(
-                    [os.environ["XDG_SESSION_ID"]]
-                    if os.environ.get("XDG_SESSION_ID")
-                    else []
-                ),
-            ),
-            lambda: xdg.arun("xdg-screensaver", "lock"),
-        )
+        await _first(lambda: dbus.call("org.freedesktop.ScreenSaver", "/ScreenSaver", "org.freedesktop.ScreenSaver", "Lock"),
+                     lambda: xdg.arun("loginctl", "lock-session", *([os.environ["XDG_SESSION_ID"]] if os.environ.get("XDG_SESSION_ID") else [])),
+                     lambda: xdg.arun("xdg-screensaver", "lock"))
 
     @action("sleep", "core.put_the_pc_to_sleep", icon="moon", short="core.sleep")
     async def sleep(self):
-        await _first(
-            lambda: dbus.call(*LOGIND, "Suspend", "b", [True], system=True),
-            lambda: xdg.arun("systemctl", "suspend"),
-        )
+        await _first(lambda: dbus.call(*LOGIND, "Suspend", "b", [True], system=True), lambda: xdg.arun("systemctl", "suspend"))

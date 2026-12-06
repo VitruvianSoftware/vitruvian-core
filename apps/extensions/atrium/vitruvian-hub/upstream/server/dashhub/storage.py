@@ -7,16 +7,7 @@ from types import SimpleNamespace
 
 LIMIT = 10 * 1024 * 1024
 KV = "dashhub_kv"
-PRAGMAS = {
-    "user_version",
-    "foreign_keys",
-    "foreign_key_list",
-    "table_info",
-    "table_xinfo",
-    "table_list",
-    "index_list",
-    "index_info",
-}
+PRAGMAS = {"user_version", "foreign_keys", "foreign_key_list", "table_info", "table_xinfo", "table_list", "index_list", "index_info"}
 
 
 def _authorize(action, arg1, arg2, db, source):
@@ -31,12 +22,8 @@ def _connect(path):
     db = sqlite3.connect(path, isolation_level=None)
     try:
         db.execute("PRAGMA journal_mode=WAL")
-        db.execute(
-            f"PRAGMA max_page_count={LIMIT // db.execute('PRAGMA page_size').fetchone()[0]}"
-        )
-        db.execute(
-            f"CREATE TABLE IF NOT EXISTS {KV} (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-        )
+        db.execute(f"PRAGMA max_page_count={LIMIT // db.execute('PRAGMA page_size').fetchone()[0]}")
+        db.execute(f"CREATE TABLE IF NOT EXISTS {KV} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     except sqlite3.DatabaseError:
         db.close()
         raise
@@ -81,31 +68,20 @@ class Storage:
         return await asyncio.get_running_loop().run_in_executor(self._pool, fn, *args)
 
     async def get(self, key, default=None):
-        rows = await self._run(
-            self._rows, f"SELECT value FROM {KV} WHERE key = ?", (key,)
-        )
+        rows = await self._run(self._rows, f"SELECT value FROM {KV} WHERE key = ?", (key,))
         return json.loads(rows[0]["value"]) if rows else default
 
     async def set(self, key, value):
         if not isinstance(key, str):
             raise TypeError("storage keys are strings")
         text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-        await self._run(
-            self._rows,
-            f"INSERT INTO {KV} VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (key, text),
-        )
+        await self._run(self._rows, f"INSERT INTO {KV} VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, text))
 
     async def delete(self, key):
         await self._run(self._rows, f"DELETE FROM {KV} WHERE key = ?", (key,))
 
     async def keys(self):
-        return [
-            row["key"]
-            for row in await self._run(
-                self._rows, f"SELECT key FROM {KV} ORDER BY rowid", ()
-            )
-        ]
+        return [row["key"] for row in await self._run(self._rows, f"SELECT key FROM {KV} ORDER BY rowid", ())]
 
     async def sql(self, query, params=()):
         return await self._run(self._rows, query, params)

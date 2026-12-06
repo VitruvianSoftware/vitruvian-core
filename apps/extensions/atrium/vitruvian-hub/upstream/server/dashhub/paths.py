@@ -9,11 +9,7 @@ FROZEN = getattr(sys, "frozen", False)
 BUNDLE = (
     Path(os.environ["DASHHUB_BUNDLE"])
     if os.environ.get("DASHHUB_BUNDLE")
-    else (
-        Path(getattr(sys, "_MEIPASS", ""))
-        if FROZEN
-        else Path(__file__).resolve().parents[2]
-    )
+    else (Path(getattr(sys, "_MEIPASS", "")) if FROZEN else Path(__file__).resolve().parents[2])
 )
 
 
@@ -36,9 +32,7 @@ def _data_dir():
         return Path(os.environ.get("APPDATA", Path.home())) / APP_ID
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / APP_ID
-    return (
-        Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_ID
-    )
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_ID
 
 
 DATA = _data_dir()
@@ -49,20 +43,8 @@ ICONS = DATA / "icons"
 SETTINGS = DATA / "settings.json"
 LOG = DATA / "dashhub.log"
 
-DEFAULTS = {
-    "hub_ip": "",
-    "pc_ip": "auto",
-    "port": 0,
-    "language": "en",
-    "onboarded": False,
-    "autostart": True,
-    "disabled": [],
-    "opted": [],
-    "clients": [],
-    "others": "none",
-    "casts": [],
-    "keyboard": "auto",
-}
+DEFAULTS = {"hub_ip": "", "pc_ip": "auto", "port": 0, "language": "en", "onboarded": False, "autostart": True, "disabled": [], "opted": [],
+            "clients": [], "others": "none", "casts": [], "keyboard": "auto"}
 KEYBOARDS = ("auto", "azerty", "qwerty", "qwertz")
 PORTS = range(40000, 49000)
 
@@ -87,11 +69,7 @@ def raw_settings():
     if stored is not None and "onboarded" not in stored:
         settings["onboarded"] = bool(stored.get("hub_ip"))
     if stored is not None and "casts" not in stored:
-        settings["casts"] = (
-            [{"ip": settings["hub_ip"], "name": "", "show": ""}]
-            if settings["hub_ip"]
-            else []
-        )
+        settings["casts"] = [{"ip": settings["hub_ip"], "name": "", "show": ""}] if settings["hub_ip"] else []
     if not settings["port"]:
         settings["port"] = free_port()
     if stored != settings:

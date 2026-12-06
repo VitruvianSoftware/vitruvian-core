@@ -8,14 +8,8 @@ class Updates:
     def __init__(self, managed, notify, write=None):
         self.managed = managed
         self.notify = notify
-        self.write = write or (
-            lambda line: print(line, file=sys.__stdout__, flush=True)
-        )
-        self.state = {
-            "supported": False,
-            "status": "unsupported",
-            "reason": "starting" if managed else "unmanaged",
-        }
+        self.write = write or (lambda line: print(line, file=sys.__stdout__, flush=True))
+        self.state = {"supported": False, "status": "unsupported", "reason": "starting" if managed else "unmanaged"}
 
     def snapshot(self):
         return self.state
