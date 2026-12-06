@@ -903,8 +903,9 @@ Parked questions use the v1.6 rules: the `--permission-wait` deadline, at most 6
 when the hook hangs up, and `{"decision":"ask"}` on timeout. For `permission`, `choice` and `plan`
 the Mac dialog stays open while the phone has the question; whichever answers first wins (v1.14
 clears the phone's copy when the Mac wins). **A `form` is different:** Claude Code shows the Mac
-form only after the hook replies, so the Mac waits until the phone answers or the deadline passes
-(measured on Claude Code 2.1.336). The ntfy title says what kind of question it
+form only after the hook replies (measured on Claude Code 2.1.336), so a form waits for the phone
+at most 20 seconds, or `--permission-wait` if that is shorter (v1.15). Its entry's `expires_at`
+says so. The ntfy title says what kind of question it
 is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
 
 Reply: `{"output": <hook output>}` or `{"decision":"ask"}`.
@@ -988,3 +989,11 @@ there. Reply: `{"dropped":0|1}`; `400` without `session_id` or `tool_name`.
 
 Forms are not affected: the Mac form only appears once the hook has replied, so there is nothing
 to race.
+
+# v1.15: a short phone window for MCP forms
+
+A `form` question now waits for the phone at most 20 seconds (or `--permission-wait` if
+shorter), then the agent answers `{"decision":"ask"}` and the Mac form shows. Claude Code does not
+show the Mac form until the hook replies, so the full two-minute window kept the Mac waiting.
+`permission`, `choice` and `plan` keep the full wait. `wait_seconds` in `GET /v1/claude/questions`
+is still the full wait; each entry's `expires_at` is its own deadline.

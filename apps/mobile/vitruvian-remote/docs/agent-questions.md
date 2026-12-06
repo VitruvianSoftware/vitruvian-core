@@ -258,11 +258,12 @@ What we learned:
   was on screen. So these never delay the Mac, and the `a2ui` capability is remembered after the
   phone's link drops on purpose: a phone that is away with the app closed still gets the
   notification and can answer.
-- **MCP forms do delay the Mac.** Measured afterwards (2026-12-04): for `Elicitation`, Claude Code
-  waits for the hook first and shows "running Elicitation hook"; the Mac form appears only once
-  the hook replies. With a phone that draws A2UI, a form waits for the phone's answer or the full
-  `--permission-wait` (two minutes by default) before the Mac shows it. No phone draws A2UI yet
-  (Phase 2), so nobody sees this today; it needs a decision before Phase 2 ships.
+- **MCP forms do delay the Mac, so their phone window is short.** Measured afterwards
+  (2026-12-04): for `Elicitation`, Claude Code waits for the hook first and shows "running
+  Elicitation hook"; the Mac form appears only once the hook replies. So a form now waits for the
+  phone at most 20 seconds (`FORM_PHONE_WAIT`, or `--permission-wait` if shorter); the other kinds
+  keep the full wait, because the Mac dialog is up anyway. Checked live: with a phone present that
+  did not answer, the Mac form appeared 20 seconds after the phone got it.
 - **Fixed: an answer given on the Mac now clears the phone's copy** (v1.14 of the helper API).
   Phase 1 first left it in `GET /v1/claude/questions` until the deadline, and an answer from the
   phone then did nothing; the old permission prompts had the same gap. Measured on Claude Code
