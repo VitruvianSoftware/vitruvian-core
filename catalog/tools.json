@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-05T23:13:41Z",
+  "generated": "2026-12-06T08:10:00Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -440,6 +440,59 @@
           "id": "muteTV",
           "title": {
             "en": "Mute or unmute the TV"
+          }
+        }
+      ],
+      "panels": ["island", "settings"]
+    },
+    {
+      "id": "dev.vitruvian.hub",
+      "name": {
+        "en": "Vitruvian Hub"
+      },
+      "publisher": "VitruvianSoftware",
+      "summary": {
+        "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
+      },
+      "version": "0.1.1",
+      "protocol": "2",
+      "minimumAppVersion": "3.58.0",
+      "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
+      "download": {
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.1/VitruvianHub-0.1.1-tool.zip",
+        "sha256": "a4b84743957b4cd5284524d9a4a61e778cbb86b34d5332d1a673ebf170d921ee",
+        "size": 4953090
+      },
+      "uses": ["notify", "open", "storage"],
+      "commands": [
+        {
+          "id": "openEditor",
+          "title": {
+            "en": "Open Dashboard Editor"
+          }
+        },
+        {
+          "id": "castDefault",
+          "title": {
+            "en": "Cast dashboard to Hub"
+          }
+        },
+        {
+          "id": "recastAll",
+          "title": {
+            "en": "Recast all displays"
+          }
+        },
+        {
+          "id": "stopCasting",
+          "title": {
+            "en": "Stop casting"
+          }
+        },
+        {
+          "id": "discoverDisplays",
+          "title": {
+            "en": "Discover Cast displays"
           }
         }
       ],

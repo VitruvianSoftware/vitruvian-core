@@ -116,6 +116,7 @@ on:
       - vitruvian-speaker-release
       - vitruvian-remote-release
       - vitruvian-tv-release
+      - vitruvian-hub-release
     types: [completed]
     branches: [main]
   # A merged bump, or any other change to the catalog: rebuild the bump pull
