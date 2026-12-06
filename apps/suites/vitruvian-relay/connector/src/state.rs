@@ -391,8 +391,12 @@ pub fn save_new_device(dir: &Path, d: &DeviceInfo) -> Result<()> {
 /// the same moment cannot write the token back. Any `token.json` or
 /// `device.key` left from before the Keychain goes too.
 pub fn clear_sign_in(dir: &Path) -> Result<bool> {
+    clear_sign_in_with(dir, &*secrets::for_dir(dir))
+}
+
+/// [`clear_sign_in`] with the secret store given.
+pub fn clear_sign_in_with(dir: &Path, store: &dyn SecretStore) -> Result<bool> {
     let _lock = sign_in_lock(dir)?;
-    let store = secrets::for_dir(dir);
     let files = secrets::FileSecrets::new(dir);
     let mut removed = false;
     for account in [secrets::TOKENS, secrets::DEVICE_KEY] {

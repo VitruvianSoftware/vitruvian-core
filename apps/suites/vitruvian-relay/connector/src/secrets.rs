@@ -39,6 +39,37 @@ pub const DEVICE_KEY: &str = "device_key";
 /// What to do about a Keychain that will not answer: appended to its errors.
 pub const KEYCHAIN_NEXT_STEP: &str = "unlock your login Keychain and restart vrelay";
 
+/// `errSecInteractionNotAllowed` (-25308): macOS refuses the login Keychain to
+/// a process that is not in a desktop (GUI) session, such as an SSH login,
+/// even when the same user is logged in at the desktop and the Keychain is
+/// unlocked.
+pub const INTERACTION_NOT_ALLOWED: i32 = -25308;
+
+/// What a Keychain error says when this session cannot use the login
+/// Keychain at all. It is not a locked Keychain, so it carries no
+/// [`KEYCHAIN_NEXT_STEP`]. Errors travel as plain messages here, so
+/// [`is_session_denied`] recognises it by this text.
+pub const KEYCHAIN_NOT_IN_SESSION: &str =
+    "this session can't use the login Keychain (an SSH session, for example)";
+
+/// Whether an error message says the Keychain refused because of the session
+/// (see [`KEYCHAIN_NOT_IN_SESSION`]) rather than because it is locked or
+/// broken.
+pub fn is_session_denied(message: &str) -> bool {
+    message.contains(KEYCHAIN_NOT_IN_SESSION)
+}
+
+/// A Keychain failure as a [`SecretError`]. `action` says what was being
+/// done ("read tokens from the Keychain"); `code` is the `OSStatus` and
+/// `detail` what the system said about it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn keychain_error(action: &str, code: i32, detail: &dyn std::fmt::Display) -> SecretError {
+    if code == INTERACTION_NOT_ALLOWED {
+        return SecretError(format!("{action}: {KEYCHAIN_NOT_IN_SESSION}"));
+    }
+    SecretError(format!("{action}: {detail}; {KEYCHAIN_NEXT_STEP}"))
+}
+
 /// A secret store that failed, as a message for the person at the terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretError(pub String);
@@ -60,6 +91,45 @@ impl From<SecretError> for String {
 impl From<String> for SecretError {
     fn from(s: String) -> SecretError {
         SecretError(s)
+    }
+}
+
+/// A Keychain that answers every call as macOS does to an SSH session
+/// (`errSecInteractionNotAllowed`), for tests of what vrelay does about it.
+#[cfg(test)]
+pub(crate) struct DeniedInSession;
+
+#[cfg(test)]
+impl DeniedInSession {
+    /// The error the refused Keychain gives for `action`, as a message.
+    pub(crate) fn get_error(action: &str) -> String {
+        DeniedInSession::error(action).0
+    }
+    fn error(action: &str) -> SecretError {
+        keychain_error(
+            action,
+            INTERACTION_NOT_ALLOWED,
+            &"User interaction is not allowed.",
+        )
+    }
+}
+
+#[cfg(test)]
+impl SecretStore for DeniedInSession {
+    fn get(&self, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
+        Err(DeniedInSession::error(&format!(
+            "read {account} from the Keychain"
+        )))
+    }
+    fn set(&self, account: &str, _: &[u8]) -> Result<(), SecretError> {
+        Err(DeniedInSession::error(&format!(
+            "save {account} in the Keychain"
+        )))
+    }
+    fn delete(&self, account: &str) -> Result<(), SecretError> {
+        Err(DeniedInSession::error(&format!(
+            "remove {account} from the Keychain"
+        )))
     }
 }
 
@@ -155,29 +225,28 @@ impl SecretStore for KeychainSecrets {
         match security_framework::passwords::get_generic_password(&self.service, account) {
             Ok(v) => Ok(Some(v)),
             Err(e) if e.code() == NOT_FOUND => Ok(None),
-            Err(e) => Err(SecretError(format!(
-                "read {account} from the Keychain: {e}; {KEYCHAIN_NEXT_STEP}"
-            ))),
+            Err(e) => Err(keychain_error(
+                &format!("read {account} from the Keychain"),
+                e.code(),
+                &e,
+            )),
         }
     }
 
     fn set(&self, account: &str, value: &[u8]) -> Result<(), SecretError> {
-        security_framework::passwords::set_generic_password(&self.service, account, value).map_err(
-            |e| {
-                SecretError(format!(
-                    "save {account} in the Keychain: {e}; {KEYCHAIN_NEXT_STEP}"
-                ))
-            },
-        )
+        security_framework::passwords::set_generic_password(&self.service, account, value)
+            .map_err(|e| keychain_error(&format!("save {account} in the Keychain"), e.code(), &e))
     }
 
     fn delete(&self, account: &str) -> Result<(), SecretError> {
         match security_framework::passwords::delete_generic_password(&self.service, account) {
             Ok(()) => Ok(()),
             Err(e) if e.code() == NOT_FOUND => Ok(()),
-            Err(e) => Err(SecretError(format!(
-                "remove {account} from the Keychain: {e}; {KEYCHAIN_NEXT_STEP}"
-            ))),
+            Err(e) => Err(keychain_error(
+                &format!("remove {account} from the Keychain"),
+                e.code(),
+                &e,
+            )),
         }
     }
 }
@@ -319,10 +388,16 @@ pub fn open_with(
             keychain
         }
         Err(e) => {
+            // A session that cannot use the Keychain (SSH) is not fixed by
+            // unlocking it; the move is tried again from a session that can.
+            let advice = if is_session_denied(&e.0) {
+                "It is tried again from a session that can use it."
+            } else {
+                "Unlock your login Keychain and restart vrelay to try again."
+            };
             log(&format!(
                 "could not move the sign-in and device key into the Keychain ({e}); \
-                 using the files in {} for now. Unlock your login Keychain and \
-                 restart vrelay to try again.",
+                 using the files in {} for now. {advice}",
                 dir.display()
             ));
             Arc::new(FileSecrets::new(dir))
@@ -736,5 +811,55 @@ mod tests {
         // No Keychain elsewhere.
         assert_eq!(backend(None, false), Backend::File);
         assert_eq!(backend(Some("keychain"), false), Backend::File);
+    }
+
+    /// An SSH session gets -25308 from the Keychain: that is its own error,
+    /// not the "unlock your Keychain" one (the Keychain is unlocked).
+    #[test]
+    fn a_session_the_keychain_refuses_is_told_apart_from_a_locked_keychain() {
+        let denied = keychain_error(
+            "read device_key from the Keychain",
+            INTERACTION_NOT_ALLOWED,
+            &"User interaction is not allowed.",
+        );
+        assert!(is_session_denied(&denied.0), "{denied}");
+        assert!(denied.0.contains("an SSH session, for example"), "{denied}");
+        assert!(
+            !denied.0.contains(KEYCHAIN_NEXT_STEP),
+            "wrong advice for a session that cannot use the Keychain: {denied}"
+        );
+        // Anything else keeps the old advice and is not the session case.
+        for code in [-25293, -25308 + 1, -128, 0] {
+            let other = keychain_error("read tokens from the Keychain", code, &"nope");
+            assert!(!is_session_denied(&other.0), "{code}: {other}");
+            assert!(other.0.contains(KEYCHAIN_NEXT_STEP), "{code}: {other}");
+            assert!(other.0.contains("nope"), "{code}: {other}");
+        }
+        assert!(!is_session_denied("the saved sign-in has no expiry"));
+    }
+
+    #[test]
+    fn the_test_keychain_answers_like_an_ssh_session_for_every_call() {
+        let s = DeniedInSession;
+        assert!(is_session_denied(&s.get(TOKENS).unwrap_err().0));
+        assert!(is_session_denied(&s.set(DEVICE_KEY, b"x").unwrap_err().0));
+        assert!(is_session_denied(&s.delete(TOKENS).unwrap_err().0));
+    }
+
+    /// The move of old files into a Keychain this session cannot use says so
+    /// rather than telling the person to unlock it.
+    #[test]
+    fn a_move_refused_for_the_session_does_not_say_to_unlock_the_keychain() {
+        let dir = test_dir("secrets-open-denied");
+        FileSecrets::new(&dir).set(TOKENS, b"old").unwrap();
+        let logged = Mutex::new(Vec::new());
+        let store = open_with(Arc::new(DeniedInSession), &dir, &|m| {
+            logged.lock().unwrap().push(m.to_string())
+        });
+        // The files stay the source of truth for this run.
+        assert_eq!(store.get(TOKENS).unwrap(), Some(b"old".to_vec()));
+        let logged = logged.lock().unwrap().join("\n");
+        assert!(is_session_denied(&logged), "{logged}");
+        assert!(!logged.contains("Unlock your login Keychain"), "{logged}");
     }
 }

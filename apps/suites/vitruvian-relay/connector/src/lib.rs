@@ -28,6 +28,7 @@ pub mod awake;
 pub mod bridge;
 pub mod config;
 pub mod control;
+pub mod desktop;
 pub mod jsonc;
 pub mod keys;
 pub mod link;

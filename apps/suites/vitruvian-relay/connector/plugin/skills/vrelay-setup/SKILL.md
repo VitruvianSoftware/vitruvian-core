@@ -54,6 +54,12 @@ should become "connected" within a minute.
 Do not run `login` or `logout` for them: the plugin deliberately has no tool
 for either.
 
+Over SSH this works too: macOS keeps the login Keychain from an SSH session, so
+`vrelay login`, `logout` and `status` run themselves in the person's desktop
+session (the same user, logged in at the Mac) and show the output as it comes.
+If nobody is logged in at the Mac's desktop they say so: the person logs in
+there (or with Screen Sharing) and runs the command again.
+
 ## Add the URL in Claude
 
 In Claude, add a custom connector with the MCP URL and client ID that `login`
@@ -80,6 +86,7 @@ it loaded, and `status` says when the file has changed since.
 | What `status` says | What to do |
 |---|---|
 | signed out | `vrelay login` in a terminal. |
+| Sign-in: unknown (this session can't read the login Keychain) | `status` ran in an SSH session with nobody logged in at the Mac's desktop. It is not signed out. Log in at the Mac, then run `vrelay status` again; "Link: connected" means the running vrelay is signed in. |
 | Link: waiting for sign-in, with a reason | The sign-in was revoked or expired: `vrelay login` again. |
 | Link: connecting, with "Refused" | The relay refused the link; the reason is shown. |
 | Link: stopped | The LaunchAgent is not running. Run the install again (`install --from`), or `launchctl print gui/$(id -u)/com.vitruvian.vrelay` to see why. |

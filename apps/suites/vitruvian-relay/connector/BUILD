@@ -62,6 +62,8 @@ rust_library(
         "src/bridge.rs",
         "src/config.rs",
         "src/control.rs",
+        "src/desktop.rs",
+        "src/desktop_tests.rs",
         "src/jsonc.rs",
         "src/jsonc_tests.rs",
         "src/keys.rs",

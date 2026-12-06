@@ -26,10 +26,11 @@ use vitruvian_relay_connector::auth::{
 use vitruvian_relay_connector::awake::Awake;
 use vitruvian_relay_connector::bridge::{Bridge, BridgeCommand};
 use vitruvian_relay_connector::config::Config;
+use vitruvian_relay_connector::desktop::{Desktop, Step, SystemLaunchctl};
 use vitruvian_relay_connector::keys::{load_or_create, public_key_b64};
 use vitruvian_relay_connector::link::{system_rng, Dialog, FileTokens, Link, Timing};
 use vitruvian_relay_connector::state::{clear_sign_in, ensure_dir, now_unix, save_new_sign_in};
-use vitruvian_relay_connector::{agents, control, mcp, rules, state, status, Result};
+use vitruvian_relay_connector::{agents, control, mcp, rules, secrets, state, status, Result};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -60,6 +61,60 @@ fn cmd_login(cfg: &Config, name: Option<String>) -> Result<()> {
         computer_name().as_deref(),
     )?;
     print!("{}", login_summary(&cfg.claude_client_id, &device));
+    Ok(())
+}
+
+/// Runs `command` (`login`, `logout`), and if the login Keychain refuses
+/// this session (SSH), runs it again in the desktop session instead and
+/// exits with its exit code. See `vitruvian_relay_connector::desktop`.
+fn in_desktop_if_refused(
+    cfg: &Config,
+    command: &str,
+    run: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let result = run();
+    if !matches!(&result, Err(e) if secrets::is_session_denied(e)) {
+        return result;
+    }
+    let launchctl = SystemLaunchctl;
+    let desktop = Desktop::system(&launchctl, &cfg.dir)?;
+    match desktop.step(
+        command,
+        result,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    ) {
+        Step::Done(r) => r,
+        Step::Relaunched(0) => Ok(()),
+        Step::Relaunched(code) => std::process::exit(code),
+        Step::Unavailable(why) => Err(why),
+    }
+}
+
+/// `vrelay status`. The sign-in is read from the Keychain; if that is
+/// refused for this session, the command runs in the desktop session
+/// instead, and failing that it says the sign-in is unknown.
+fn cmd_status(cfg: &Config) -> Result<()> {
+    let store = secrets::for_dir(&cfg.dir);
+    let probe = match status::sign_in_state(&*store) {
+        status::SignIn::Unknown(why) => Err(why),
+        _ => Ok(()),
+    };
+    if matches!(&probe, Err(e) if secrets::is_session_denied(e)) {
+        let launchctl = SystemLaunchctl;
+        let desktop = Desktop::system(&launchctl, &cfg.dir)?;
+        match desktop.step(
+            "status",
+            probe,
+            &mut std::io::stdout(),
+            &mut std::io::stderr(),
+        ) {
+            Step::Relaunched(code) => std::process::exit(code),
+            Step::Unavailable(why) => eprintln!("vrelay: {why}"),
+            Step::Done(_) => {}
+        }
+    }
+    print!("{}", status::render_with(&cfg.dir, now_unix(), &*store));
     Ok(())
 }
 
@@ -291,13 +346,11 @@ fn main() {
     let result = match std::env::args().nth(1).as_deref() {
         Some("login") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
-            parse_login_args(&rest).and_then(|name| cmd_login(&cfg, name))
+            parse_login_args(&rest)
+                .and_then(|name| in_desktop_if_refused(&cfg, "login", || cmd_login(&cfg, name)))
         }
-        Some("status") => {
-            print!("{}", status::render(&cfg.dir, now_unix()));
-            Ok(())
-        }
-        Some("logout") => cmd_logout(&cfg),
+        Some("status") => cmd_status(&cfg),
+        Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),
         Some("pause") => cmd_pause(&cfg, true),
         Some("resume") => cmd_pause(&cfg, false),
         Some("reload") => reload_agent(&cfg, "Reloaded rules.toml."),

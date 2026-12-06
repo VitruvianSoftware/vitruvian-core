@@ -33,7 +33,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::config::STATUS_STALE_SECS;
-use crate::state::{load_device, load_tokens, status_path};
+use crate::secrets::{self, SecretStore};
+use crate::state::{load_device, parse_tokens, status_path};
 
 /// A pong this recent, after the welcome, means the link is up.
 const PONG_FRESH_SECS: u64 = 60;
@@ -235,14 +236,57 @@ fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
     out
 }
 
-pub fn render(dir: &Path, now: u64) -> String {
-    let signed_in = matches!(load_tokens(dir), Ok(Some(_)));
-    let mut out = String::new();
-    out.push_str(if signed_in {
-        "Sign-in:  signed in\n"
+/// Whether anyone is signed in, as far as this process can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignIn {
+    SignedIn,
+    SignedOut,
+    /// The store would not answer (the message says why): not the same as
+    /// signed out, so it is never reported as that.
+    Unknown(String),
+}
+
+/// Reads the sign-in from `store`. A store that fails is [`SignIn::Unknown`];
+/// a saved sign-in that does not parse is as good as none.
+pub fn sign_in_state(store: &dyn SecretStore) -> SignIn {
+    match store.get(secrets::TOKENS) {
+        Ok(Some(bytes)) if parse_tokens(&bytes).is_ok() => SignIn::SignedIn,
+        Ok(_) => SignIn::SignedOut,
+        Err(e) => SignIn::Unknown(e.0),
+    }
+}
+
+/// What `Sign-in:` says when the store would not answer.
+fn unknown_sign_in(why: &str) -> String {
+    if secrets::is_session_denied(why) {
+        "unknown (this session can't read the login Keychain)".into()
     } else {
-        "Sign-in:  signed out (run `vrelay login`)\n"
-    });
+        format!("unknown ({why})")
+    }
+}
+
+pub fn render(dir: &Path, now: u64) -> String {
+    render_with(dir, now, &*secrets::for_dir(dir))
+}
+
+/// [`render`] with the secret store given.
+pub fn render_with(dir: &Path, now: u64, store: &dyn SecretStore) -> String {
+    let mut out = String::new();
+    match sign_in_state(store) {
+        SignIn::SignedIn => out.push_str("Sign-in:  signed in\n"),
+        SignIn::SignedOut => out.push_str("Sign-in:  signed out (run `vrelay login`)\n"),
+        SignIn::Unknown(why) => {
+            out.push_str(&format!("Sign-in:  {}\n", unknown_sign_in(&why)));
+            // The running vrelay reads the same Keychain from the desktop
+            // session, where it works: if its link is up, it is signed in.
+            if link_state(dir, now) == Link::Connected {
+                out.push_str(
+                    "          the running vrelay is connected, so as far as it is \
+                     concerned you are signed in\n",
+                );
+            }
+        }
+    }
     match load_device(dir) {
         Some(d) => {
             out.push_str(&format!("Device:   {}\n", d.device_id));
@@ -323,6 +367,87 @@ mod tests {
             r#"{"state":"connected","updated_unix":1,"keep_awake":true}"#,
         );
         assert!(render(&dir, 1000).contains("Keeping this Mac awake: no\n"));
+    }
+
+    /// An SSH session cannot read the login Keychain. Saying "signed out"
+    /// then is wrong (and sends the person to sign in again for nothing).
+    #[test]
+    fn a_keychain_this_session_cannot_read_is_unknown_never_signed_out() {
+        let dir = test_dir("status-denied");
+        let out = render_with(&dir, 1000, &crate::secrets::DeniedInSession);
+        assert!(
+            out.contains("Sign-in:  unknown (this session can't read the login Keychain)\n"),
+            "{out}"
+        );
+        assert!(!out.contains("signed out"), "{out}");
+        assert!(!out.contains("signed in"), "{out}");
+        // Nothing running: nothing to add about a running vrelay.
+        assert!(!out.contains("running vrelay"), "{out}");
+    }
+
+    #[test]
+    fn unknown_sign_in_adds_what_the_running_vrelay_says_when_it_is_connected() {
+        let dir = test_dir("status-denied-connected");
+        write_status(
+            &dir,
+            r#"{"state":"connected","updated_unix":999,"last_pong_unix":999}"#,
+        );
+        let out = render_with(&dir, 1000, &crate::secrets::DeniedInSession);
+        assert!(out.contains("Link:     connected\n"), "{out}");
+        assert!(
+            out.contains(
+                "Sign-in:  unknown (this session can't read the login Keychain)\n          \
+                 the running vrelay is connected, so as far as it is concerned you are signed in\n"
+            ),
+            "{out}"
+        );
+        // Not connected (connecting, or a status too old to trust): no claim.
+        for body in [
+            r#"{"state":"connecting","updated_unix":999}"#,
+            r#"{"state":"connected","updated_unix":1,"last_pong_unix":1}"#,
+            r#"{"state":"waiting_for_sign_in","updated_unix":999}"#,
+        ] {
+            write_status(&dir, body);
+            let out = render_with(&dir, 1000, &crate::secrets::DeniedInSession);
+            assert!(!out.contains("as far as it is concerned"), "{body}: {out}");
+            assert!(!out.contains("signed out"), "{body}: {out}");
+        }
+    }
+
+    #[test]
+    fn another_keychain_failure_is_unknown_with_its_reason() {
+        struct Locked;
+        impl SecretStore for Locked {
+            fn get(&self, _: &str) -> Result<Option<Vec<u8>>, secrets::SecretError> {
+                Err(secrets::SecretError(
+                    "read tokens from the Keychain: locked".into(),
+                ))
+            }
+            fn set(&self, _: &str, _: &[u8]) -> Result<(), secrets::SecretError> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), secrets::SecretError> {
+                unreachable!()
+            }
+        }
+        let out = render_with(&test_dir("status-locked"), 1000, &Locked);
+        assert!(
+            out.contains("Sign-in:  unknown (read tokens from the Keychain: locked)\n"),
+            "{out}"
+        );
+        assert!(!out.contains("signed out"), "{out}");
+    }
+
+    #[test]
+    fn a_readable_store_still_says_signed_in_or_out() {
+        let dir = test_dir("status-readable");
+        let files = secrets::FileSecrets::new(&dir);
+        assert_eq!(sign_in_state(&files), SignIn::SignedOut);
+        sign_in(&dir);
+        assert_eq!(sign_in_state(&files), SignIn::SignedIn);
+        // A saved sign-in that does not parse is as good as none.
+        files.set(secrets::TOKENS, b"not json").unwrap();
+        assert_eq!(sign_in_state(&files), SignIn::SignedOut);
     }
 
     #[test]
