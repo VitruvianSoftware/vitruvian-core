@@ -250,3 +250,47 @@ private func words(_ count: Int) -> String { Array(repeating: "word", count: cou
         #expect(entry.wordsPerSecond == 2.5)
     }
 }
+
+// How much audio the server may make for a text (`AIVoiceSpeed.allowance`):
+// the text's estimate made 30% long, plus 6 s, in the model's 12.5 frames a
+// second, never under 10 s nor over the model's own 8,192 frames. Without
+// it, a voice that never says it is done ran on for 655 s on 2026-12-06.
+@Suite struct AIVoiceAllowanceTests {
+    @Test func theAllowanceIsTheEstimateMadeLongPlusSlackInFrames() {
+        // 100 words at 2 words a second: a 50 s estimate, 71 s allowed.
+        let allowance = AIVoiceSpeed.allowance(for: words(100), wordsPerSecond: 2)
+        #expect(allowance.tokens == 888, "71 s at 12.5 frames a second, rounded up")
+        #expect(abs(allowance.seconds - 71.04) < 1e-9, "what 888 frames sound like")
+        #expect(AIVoiceSpeed.tokensPerSecond == 12.5)
+        #expect(AIVoiceSpeed.runOnMargin == 1.3)
+        #expect(AIVoiceSpeed.runOnSlack == 6)
+    }
+
+    @Test func aShortTextIsAllowedTenSeconds() {
+        let allowance = AIVoiceSpeed.allowance(for: "Done.", wordsPerSecond: 3.5)
+        #expect(allowance.tokens == AIVoiceSpeed.minimumTokens)
+        #expect(AIVoiceSpeed.minimumTokens == 125)
+        #expect(allowance.seconds == 10)
+    }
+
+    @Test func aHugeTextIsAllowedNoMoreThanTheModelWould() {
+        let allowance = AIVoiceSpeed.allowance(for: words(10_000), wordsPerSecond: 1.2)
+        #expect(allowance.tokens == 8192)
+        #expect(AIVoiceSpeed.maximumTokens == 8192)
+        #expect(abs(allowance.seconds - 655.36) < 1e-9)
+    }
+
+    /// The text that ran on (307 spoken words; Narrator Velvet, 2.19 words a
+    /// second as used) is now stopped near 3 minutes, not 11.
+    @Test func theTextThatRanOnIsCutNearThreeMinutes() {
+        let allowance = AIVoiceSpeed.allowance(for: words(307), wordsPerSecond: 2.19)
+        #expect(allowance.seconds > 180 && allowance.seconds < 195, "\(allowance.seconds)")
+    }
+
+    /// The slowest real speech kept on the dev Mac was 17 spoken words in
+    /// 8.6 s; the allowance leaves it far more than 30% room.
+    @Test func theSlowestRealSpeechHasRoom() {
+        let allowance = AIVoiceSpeed.allowance(for: words(17), wordsPerSecond: 2.19)
+        #expect(allowance.seconds >= 8.6 * 1.3, "\(allowance.seconds)")
+    }
+}

@@ -90,6 +90,9 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
         case cancelled
         /// Nothing was heard in the AI voice: the Mac voice said it.
         case fellBack = "fell_back"
+        /// The voice ran on past the text, to its allowance
+        /// (`AIVoiceSpeed.allowance`), and was cut there.
+        case ranOn = "ran_on"
     }
 
     /// The folder's name: `sequence`, zero-padded.
@@ -622,6 +625,7 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
     private var receivedBytes = 0
     private var playedFrames = 0
     private var timedOut = false
+    private var ranOnAt: Double?
     private var saved = false
 
     init(store: SpokenClipStore, text: String, voiceID: String, source: String?, clock: AIVoiceClock) {
@@ -681,6 +685,14 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
     /// The speech's time limit ended it.
     public func timedOutWhilePlaying() { lock.withLock { timedOut = true } }
 
+    /// The voice ran on past the text and was cut `seconds` in.
+    public func ranOn(cutAt seconds: Double) { lock.withLock { ranOnAt = seconds } }
+
+    /// The record's words for a voice cut where it ran on.
+    static func ranOnMessage(_ seconds: Double) -> String {
+        String(format: "ran on past the text; cut at %.1f s", seconds)
+    }
+
     public func bufferPlayed(frames: Int) {
         let at = clock.now()
         lock.withLock {
@@ -693,15 +705,24 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
 
     /// Writes the clip, once; a failure is logged, never thrown, so the
     /// announcement is not affected. An interruption by the time limit is
-    /// kept as timed out.
+    /// kept as timed out, and one that finished after being cut where it
+    /// ran on as ran on.
     public func finish(_ outcome: SpokenClipRecord.Outcome, message: String? = nil) {
         let now = clock.now()
         let snapshot: (SpokenClipRecord, Data)? = lock.withLock {
             guard !saved else { return nil }
             saved = true
             record.status = .done
-            record.outcome = outcome == .interrupted && timedOut ? .timedOut : outcome
-            record.message = message
+            if outcome == .interrupted && timedOut {
+                record.outcome = .timedOut
+                record.message = message
+            } else if outcome == .finished, let ranOnAt {
+                record.outcome = .ranOn
+                record.message = message ?? Self.ranOnMessage(ranOnAt)
+            } else {
+                record.outcome = outcome
+                record.message = message
+            }
             record.doneAfterSeconds = now.timeIntervalSince(record.started)
             record.receivedSeconds = AIVoiceAudio.seconds(ofPCMBytes: receivedBytes)
             let kept = received.count - received.count % AIVoiceAudio.bytesPerSample

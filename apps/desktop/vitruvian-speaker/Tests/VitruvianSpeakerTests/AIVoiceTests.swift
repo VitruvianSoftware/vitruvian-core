@@ -282,6 +282,23 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         #expect(AIVoiceRequest.speech("x", choice: missing, store: store) == nil)
     }
 
+    /// A streamed request says how much audio the text may take, so a voice
+    /// that never says it is done stops near there, not at the model's own
+    /// 655 s. A design (one short WAV, not streamed) is left as it was.
+    @Test func aStreamedRequestCarriesTheTextsAllowance() throws {
+        let root = try scratch()
+        let store = AIVoiceStore(root: root)
+        let saved = [AIVoiceEntry(id: "n-0001", name: "N", transcript: "Words.", source: .recorded, created: Date())]
+        let text = Array(repeating: "word", count: 120).joined(separator: " ")
+        for id in ["serena", "n-0001"] {
+            let choice = AIVoiceChoice.resolve(id, saved: saved)
+            let expected = AIVoiceSpeed.allowance(for: text, wordsPerSecond: AIVoiceSpeed.wordsPerSecond(for: choice, store: store))
+            #expect(AIVoiceRequest.speech(text, choice: choice, store: store)?["max_tokens"] as? Int == expected.tokens, "\(id)")
+        }
+        #expect(AIVoiceRequest.stock("Hi.", speaker: "Ryan", maxTokens: 300)["max_tokens"] as? Int == 300)
+        #expect(AIVoiceRequest.design("Hi.", description: "Warm.")["max_tokens"] == nil)
+    }
+
     @Test func theStreamIsTwentyFourKilohertzSixteenBitMono() {
         #expect(AIVoiceAudio.sampleRate == 24_000)
         #expect(AIVoiceAudio.seconds(ofPCMBytes: 48_000) == 1)

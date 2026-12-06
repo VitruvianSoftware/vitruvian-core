@@ -168,6 +168,9 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         // and the time limit alike.
         let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
         let limit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: speed)
+        // The most audio the request asked for (`max_tokens`); the player
+        // also stops there, in case a server makes more.
+        let allowance = AIVoiceSpeed.allowance(for: text, wordsPerSecond: speed).seconds
         let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
         log("Speaking on this Mac in the AI voice \(choice.displayName).")
         let streamer = self.streamer
@@ -183,7 +186,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 group.addTask {
                     try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
                                         started: started, log: log, progress: progress,
-                                        pacing: pacing, timeLimit: limit, wordsPerSecond: speed, clock: clock,
+                                        pacing: pacing, timeLimit: limit, wordsPerSecond: speed,
+                                        runOnLimit: allowance, clock: clock,
                                         recorder: recorder)
                 }
                 // A wedged server must not hold the speech lock: no audio
@@ -248,6 +252,12 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         case deadline(Int)
     }
 
+    /// One frame of the model's audio, in bytes: the server's own cut at
+    /// `max_tokens` lands within it of the allowance.
+    static var runOnTolerance: Int {
+        Int((Double(AIVoiceAudio.sampleRate) / AIVoiceSpeed.tokensPerSecond).rounded()) * AIVoiceAudio.bytesPerSample
+    }
+
     /// Plays `chunks` as they arrive and returns when all of it was heard.
     ///
     /// Playback does not start with the first piece. It starts once the
@@ -261,12 +271,16 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// even if no more audio comes (a timer on `clock`). `timeLimit` is the
     /// speech's own time limit; audio is never held back past the point
     /// where it could no longer be heard in full before it. Pieces are
-    /// played in whole samples: an odd byte waits for the next.
+    /// played in whole samples: an odd byte waits for the next. With
+    /// `runOnLimit`, no audio past that many seconds is played and no more
+    /// is read (which stops the server); audio that reaches it is a voice that
+    /// ran on past its text, which is logged and kept in the clip as such.
     static func play(
         _ chunks: AIVoiceAudioStream, makePlayer: () throws -> PCMStreamPlaying, text: String,
         started: @Sendable (Double) async -> Void, log: @Sendable (String) -> Void,
         progress: AudioProgress = AudioProgress(), pacing: AIVoicePacing = .standard,
         timeLimit: TimeInterval? = nil, wordsPerSecond: Double = LocalSpeaker.wordsPerSecond,
+        runOnLimit: TimeInterval? = nil,
         clock: AIVoiceClock = .system, recorder: SpokenClipRecorder? = nil
     ) async throws {
         let began = clock.now()
@@ -278,6 +292,12 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         var bytes = 0
         var pauses = 0
         var dry = false
+        // Whole-sample bytes let through, and the most that may be.
+        var passed = 0
+        let limitBytes = runOnLimit.map {
+            Int(($0 * Double(AIVoiceAudio.sampleRate)).rounded()) * AIVoiceAudio.bytesPerSample
+        }
+        var cut = false
 
         // The audio is read one piece at a time, each when asked for, in a
         // task of its own, so that the loop below can also be woken by the
@@ -357,15 +377,22 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
             try hand(held)
             held = Data()
         }
-        func handle(_ chunk: Data) async throws {
+        /// True when the audio ran past `runOnLimit`: read no more.
+        func handle(_ chunk: Data) async throws -> Bool {
             let now = clock.now()
             if !chunk.isEmpty { progress.markArrived() }
             recorder?.received(chunk)
             carry.append(chunk)
             let whole = carry.count - carry.count % AIVoiceAudio.bytesPerSample
-            guard whole > 0 else { return }
-            let piece = Data(carry.prefix(whole))
+            guard whole > 0 else { return false }
+            var piece = Data(carry.prefix(whole))
             carry = Data(carry.dropFirst(whole))
+            if let limitBytes, passed + piece.count > limitBytes {
+                piece = Data(piece.prefix(max(0, limitBytes - passed)))
+                cut = true
+            }
+            passed += piece.count
+            guard !piece.isEmpty else { return cut }
             // Whether the audio ran out before this piece came: that pause
             // has happened; hold what comes until it need not happen again.
             if box.player != nil, !dry, pacer.ranDry(at: now) {
@@ -379,14 +406,15 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
             pacer.arrive(AIVoiceAudio.seconds(ofPCMBytes: piece.count), at: now)
             if box.player != nil, !dry {
                 try hand(piece)
-                return
+                return cut
             }
             held.append(piece)
             guard pacer.mayPlay(held: AIVoiceAudio.seconds(ofPCMBytes: held.count), resuming: dry, at: now) else {
                 armTimer()
-                return
+                return cut
             }
             if dry { try resume() } else { try await begin() }
+            return cut
         }
 
         do {
@@ -409,12 +437,25 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                             try await begin(timedOut: true)
                         }
                     case .chunk(let chunk):
-                        try await handle(chunk)
+                        if try await handle(chunk) {
+                            // Ran past the allowance: ask for no more, so the
+                            // stream closes and the server stops making it.
+                            reader.cancel()
+                            wantMore.finish()
+                            break loop
+                        }
                         wantMore.yield(())
                     }
                 }
-                // The loop ends early only when this task was cancelled.
+                // Otherwise the loop ends early only when this task was cancelled.
                 try Task.checkCancellation()
+                // Audio that reached the allowance (less a frame, as the
+                // server's own cut lands on it) ran on past its text.
+                if let limitBytes, cut || passed + Self.runOnTolerance >= limitBytes {
+                    let at = AIVoiceAudio.seconds(ofPCMBytes: passed)
+                    log(String(format: "AI voice ran on past the text; cut at %.1f s.", at))
+                    recorder?.ranOn(cutAt: at)
+                }
                 if !held.isEmpty {
                     if box.player == nil { try await begin() } else { try resume() }
                 }

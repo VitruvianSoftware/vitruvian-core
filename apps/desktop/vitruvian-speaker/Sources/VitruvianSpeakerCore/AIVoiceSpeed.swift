@@ -113,6 +113,40 @@ public enum AIVoiceSpeed {
         max(1, Double(AnnouncementTiming.spokenWords(in: text)) / wordsPerSecond)
     }
 
+    // MARK: - How much audio a text may take
+
+    /// Qwen3-TTS makes 12.5 audio frames ("tokens") a second: its 8,192-frame
+    /// ceiling is exactly the 655.36 s a voice that ran on sent on 2026-12-06.
+    public static let tokensPerSecond = 12.5
+
+    /// How much longer than its estimate a text's audio may be. The estimate
+    /// is already 15% long (`safety`); on the dev Mac (19 kept clips, Narrator
+    /// Velvet) this left the slowest real speech at least 1.5x the room it
+    /// needed, slack included.
+    public static let runOnMargin = 1.3
+
+    /// Seconds added on top: the silence before and after the words, and
+    /// short texts, where that silence is most of the audio (17 spoken words
+    /// took 8.6 s).
+    public static let runOnSlack: TimeInterval = 6
+
+    /// Never fewer frames than 10 s: a one-word announcement is never cut.
+    public static let minimumTokens = 125
+
+    /// Never more than the model's own ceiling (`max_new_tokens`).
+    public static let maximumTokens = 8192
+
+    /// The most audio the server is asked to make for `text`, as frames to
+    /// send it (`max_tokens`) and the seconds they come to. Qwen3-TTS now and
+    /// then never says it is done and runs on past the text, babbling, until
+    /// its own ceiling: 655 s for a 95 s text. Past this it stops instead, and
+    /// the player cuts there if a server does not.
+    public static func allowance(for text: String, wordsPerSecond: Double) -> (tokens: Int, seconds: TimeInterval) {
+        let seconds = estimatedSeconds(for: text, wordsPerSecond: wordsPerSecond) * runOnMargin + runOnSlack
+        let tokens = min(maximumTokens, max(minimumTokens, Int((seconds * tokensPerSecond).rounded(.up))))
+        return (tokens, Double(tokens) / tokensPerSecond)
+    }
+
     /// The longest speech in `text` is allowed to take: as `LocalSpeaker.timeLimit`,
     /// from this voice's estimate.
     public static func timeLimit(for text: String, wordsPerSecond: Double) -> TimeInterval {

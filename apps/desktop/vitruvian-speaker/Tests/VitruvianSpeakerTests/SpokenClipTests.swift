@@ -440,6 +440,119 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
         #expect(raw.dropFirst(44) == pieces.reduce(Data(), { $0 + Data($1) }))
     }
 
+    /// Counts what is played and how many pieces were asked of the stream.
+    private final class Tally: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _played = 0
+        private var _pulled = 0
+        var played: Int { lock.withLock { _played } }
+        var pulled: Int { lock.withLock { _pulled } }
+        func play(_ bytes: Int) { lock.withLock { _played += bytes } }
+        func pull() { lock.withLock { _pulled += 1 } }
+    }
+
+    private final class TallyPlayer: PCMStreamPlaying, @unchecked Sendable {
+        let tally: Tally
+        init(_ tally: Tally) { self.tally = tally }
+        func enqueue(_ pcm: Data) throws { tally.play(pcm.count) }
+        func finish() async throws {}
+        func stop() {}
+    }
+
+    /// `seconds` of audio in 0.1 s pieces, made one at a time as asked for.
+    private func endless(_ tally: Tally, pieces: Int) -> AIVoiceAudioStream {
+        var made = 0
+        return AIVoiceAudioStream(AsyncThrowingStream(unfolding: {
+            guard made < pieces else { return nil }
+            made += 1
+            tally.pull()
+            return tone(2_400)
+        }))
+    }
+
+    private final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _all: [String] = []
+        var all: [String] { lock.withLock { _all } }
+        func add(_ line: String) { lock.withLock { _all.append(line) } }
+    }
+
+    /// The server honoured the allowance: the audio ends exactly there. That
+    /// is a voice that ran on past its text; it is said, and kept as such.
+    @Test func audioThatFillsTheAllowanceIsKeptAsRanOn() async throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let tally = Tally()
+        let lines = Lines()
+        let recorder = store.begin(text: "Ran on.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
+        try await AIVoiceSpeaker.play(
+            endless(tally, pieces: 5), makePlayer: { TallyPlayer(tally) }, text: "Ran on.", started: { _ in },
+            log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 0.5, clock: clock.clock, recorder: recorder)
+        recorder.finish(.finished)
+        #expect(lines.all.contains("AI voice ran on past the text; cut at 0.5 s."), "\(lines.all)")
+        let saved = try #require(store.list().first)
+        #expect(saved.outcome == .ranOn)
+        #expect(saved.message == "ran on past the text; cut at 0.5 s")
+        #expect(tally.played == 24_000, "all 0.5 s was played")
+    }
+
+    /// The server did not honour it: playback stops at the allowance, and no
+    /// more is asked of the stream, which stops the server making it.
+    @Test func audioPastTheAllowanceIsCutThereAndTheStreamLeftOff() async throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let tally = Tally()
+        let lines = Lines()
+        let recorder = store.begin(text: "Ran on.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
+        try await AIVoiceSpeaker.play(
+            endless(tally, pieces: 600), makePlayer: { TallyPlayer(tally) }, text: "Ran on.", started: { _ in },
+            log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 0.52, clock: clock.clock, recorder: recorder)
+        recorder.finish(.finished)
+        #expect(tally.played == 24_960, "0.52 s played, the rest of the piece that crossed it dropped")
+        #expect(tally.pulled < 10, "the stream was left off, not read to its end: \(tally.pulled)")
+        #expect(lines.all.contains("AI voice ran on past the text; cut at 0.5 s."), "\(lines.all)")
+        #expect(try #require(store.list().first).outcome == .ranOn)
+    }
+
+    /// Audio that ends short of the allowance is the text, said in full.
+    @Test func audioShortOfTheAllowanceIsNotRanOn() async throws {
+        let root = try scratch()
+        let store = SpokenClipStore(root: root, log: { _ in })
+        let clock = ManualClock(start)
+        let tally = Tally()
+        let lines = Lines()
+        let recorder = store.begin(text: "Fine.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
+        try await AIVoiceSpeaker.play(
+            endless(tally, pieces: 5), makePlayer: { TallyPlayer(tally) }, text: "Fine.", started: { _ in },
+            log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 10, clock: clock.clock, recorder: recorder)
+        recorder.finish(.finished)
+        #expect(!lines.all.contains { $0.contains("ran on") })
+        #expect(try #require(store.list().first).outcome == .finished)
+        #expect(tally.played == 24_000)
+    }
+
+    /// Speaking passes the text's allowance to the playback: a stream that
+    /// runs far past it is cut, and the clip says so.
+    @Test func speakingCutsAStreamThatRunsPastTheTextsAllowance() async throws {
+        let root = try scratch()
+        let (runtime, held) = try liveRuntime(root)
+        defer { held.release() }
+        let clips = SpokenClipStore(root: root.appendingPathComponent("spoken-clips"), log: { _ in })
+        // 30 s of audio for two words; their allowance is 10 s.
+        let ai = speaker(root, runtime: runtime, clips: clips,
+                         streamer: Streamer(pieces: Array(repeating: tone(24_000), count: 30)))
+        try await SpokenClipContext.$keep.withValue(true) {
+            try await ai.speak("Hello there.", voiceID: "aiden") { _ in }
+        }
+        let saved = try #require(clips.list().first)
+        #expect(saved.outcome == .ranOn)
+        #expect(saved.receivedSeconds <= 11, "\(saved.receivedSeconds)")
+        let heard = try #require(saved.timeline.last).audio
+        #expect(abs(heard - 10) < 1e-9, "\(heard)")
+    }
+
     private func speaker(_ root: URL, runtime: AIVoiceRuntime, clips: SpokenClipStore,
                          streamer: Streamer, pacing: AIVoicePacing = .standard) -> AIVoiceSpeaker {
         let clock = ManualClock(start)
