@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.63](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.62...vitruvian-remote-v0.1.63) (2026-12-06)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** let an MCP form wait for the phone at most 20 seconds ([#5934](https://github.com/VitruvianSoftware/vitruvian-core/issues/5934)) ([3b36c81](https://github.com/VitruvianSoftware/vitruvian-core/commit/3b36c811dc70fe1559f06a584b6cee8981a2375a))
+
 ## [0.1.62](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.61...vitruvian-remote-v0.1.62) (2026-12-05)
 
 
