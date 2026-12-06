@@ -436,17 +436,31 @@ impl Default for Limits {
     }
 }
 
-/// `(expires in 5 minutes)`, as `login` prints it.
+/// `(expires in 5 minutes)` or `(expires in 40 seconds)`, as `login` prints
+/// it (`auth::describe_expiry`: minutes rounded up, so never less than the
+/// time left).
 pub fn parse_expiry(text: &str) -> Option<Duration> {
     let rest = &text[text.find("(expires in ")? + "(expires in ".len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    if !rest[digits.len()..].starts_with(" minute") {
-        return None;
+    let n = digits.parse::<u64>().ok()?;
+    let unit = &rest[digits.len()..];
+    if unit.starts_with(" minute") {
+        Some(Duration::from_secs(n.saturating_mul(60)))
+    } else if unit.starts_with(" second") {
+        Some(Duration::from_secs(n))
+    } else {
+        None
     }
-    digits
-        .parse::<u64>()
-        .ok()
-        .map(|m| Duration::from_secs(m * 60))
+}
+
+/// Cuts `s` down to about its last `keep` bytes, starting on a character
+/// boundary (a cut inside a multi-byte character would panic).
+fn keep_tail(s: &mut String, keep: usize) {
+    let mut cut = s.len().saturating_sub(keep);
+    while !s.is_char_boundary(cut) {
+        cut += 1;
+    }
+    s.drain(..cut);
 }
 
 /// How to run a command in the desktop session, and whether this process is
@@ -668,6 +682,7 @@ impl<'a> Desktop<'a> {
         } else {
             self.limits.other
         };
+        let mut deadline = started + limit;
         let mut seen = String::new();
         let mut tails = [Tail::new(&out_log), Tail::new(&err_log)];
         let mut checks = 0u32;
@@ -679,11 +694,14 @@ impl<'a> Desktop<'a> {
                 // The code login prints expires; wait that long, no longer.
                 seen.push_str(&String::from_utf8_lossy(&shown));
                 if let Some(expires) = parse_expiry(&seen) {
-                    limit = expires + self.limits.grace;
+                    // From now: the code was made just before it was shown, so
+                    // this is the real time left, and the grace is margin.
+                    deadline = Instant::now() + expires + self.limits.grace;
+                    limit = deadline.saturating_duration_since(started);
                     seen.clear();
                 }
                 if seen.len() > 4096 {
-                    seen.drain(..seen.len() - 1024);
+                    keep_tail(&mut seen, 1024);
                 }
             }
             let sig = self.signal.load(Ordering::SeqCst);
@@ -712,7 +730,7 @@ impl<'a> Desktop<'a> {
                     };
                 }
             }
-            if started.elapsed() >= limit {
+            if Instant::now() >= deadline {
                 return Err(format!(
                     "it did not finish within {} and was stopped",
                     describe_duration(limit)

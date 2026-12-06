@@ -352,6 +352,15 @@ fn the_expiry_login_prints_is_read() {
         parse_expiry("(expires in 10 minutes)"),
         Some(Duration::from_secs(600))
     );
+    assert_eq!(
+        parse_expiry("(expires in 40 seconds)"),
+        Some(Duration::from_secs(40))
+    );
+    assert_eq!(
+        parse_expiry("(expires in 1 second)"),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(parse_expiry("(expires in 5 parsecs)"), None);
     assert_eq!(parse_expiry("(expires in soon)"), None);
     assert_eq!(parse_expiry("expires in 5 minutes"), None);
     assert_eq!(parse_expiry("nothing"), None);
@@ -577,6 +586,70 @@ fn logins_deadline_is_the_expiry_it_prints() {
     s.assert_clean();
 }
 
+/// The code lasts from when it was made, not from when the job started: the
+/// run waits the time left from when the code is shown (plus the margin).
+#[test]
+fn logins_deadline_counts_from_when_the_code_is_shown() {
+    let s = Setup::new("desk-login-from-shown");
+    let shown_at = Arc::new(Mutex::new(None));
+    let at = shown_at.clone();
+    let fake = Fake::new(move |p| {
+        let p = p.clone();
+        let at = at.clone();
+        std::thread::spawn(move || {
+            // Discovery and the code request take a while before it is shown.
+            std::thread::sleep(Duration::from_millis(600));
+            std::fs::write(&p.err_path, "  Code:  AB\n  (expires in 1 second)\n").unwrap();
+            *at.lock().unwrap() = Some(Instant::now());
+        });
+    });
+    let mut d = s.desktop(&fake, &["login"]);
+    d.limits.login = Duration::from_secs(30);
+    d.limits.grace = Duration::from_millis(100);
+    let (r, _, _) = run(&d, "login");
+    let ended = Instant::now();
+    assert!(
+        matches!(r, Relaunch::Unavailable(ref w) if w.contains("did not finish")),
+        "{r:?}"
+    );
+    let left = ended.duration_since(shown_at.lock().unwrap().unwrap());
+    // The code's whole second (and the margin) after it was shown: counted
+    // from the start of the job it would have been stopped 0.6 s too early.
+    assert!(
+        left >= Duration::from_millis(1100),
+        "stopped {left:?} after the code was shown"
+    );
+    assert_eq!(fake.bootouts(), 1);
+    s.assert_clean();
+}
+
+#[test]
+fn a_long_stderr_of_multi_byte_text_does_not_panic_the_watch_for_the_expiry() {
+    // Over 4 KiB of 3-byte characters, with no expiry text: the cut that keeps
+    // the tail falls inside a character unless it is moved to a boundary.
+    let s = Setup::new("desk-multibyte");
+    let noise = "日".repeat(2000);
+    let n = noise.clone();
+    let fake = Fake::new(move |p| write_job_result(p, "", &n, 0));
+    let d = s.desktop(&fake, &["login"]);
+    let (r, _, err) = run(&d, "login");
+    assert_eq!(r, Relaunch::Exit(0));
+    assert!(err.text().contains(&noise));
+    s.assert_clean();
+
+    let mut text = "日".repeat(2000);
+    assert_ne!(
+        (text.len() - 1024) % 3,
+        0,
+        "the cut would be on a boundary anyway"
+    );
+    keep_tail(&mut text, 1024);
+    assert!(text.len() <= 1024 && text.len() >= 1022 && text.chars().all(|c| c == '日'));
+    let mut short = String::from("ab");
+    keep_tail(&mut short, 1024);
+    assert_eq!(short, "ab");
+}
+
 #[test]
 fn the_folder_is_removed_only_after_launchd_has_let_go_of_the_job() {
     let s = Setup::new("desk-unload");
@@ -797,6 +870,29 @@ fn what_a_dead_run_left_behind_is_cleaned_up_by_the_next() {
         "{:?}",
         fake.calls()
     );
+    let _ = std::fs::remove_dir_all(&s.state);
+}
+
+/// The small window where the outer command is killed after the wrapper's last
+/// look at it and before the exit file: the job has finished but launchd still
+/// has it loaded. The next run boots it out.
+#[test]
+fn a_finished_job_launchd_still_has_is_booted_out_by_the_next_run() {
+    let s = Setup::new("desk-sweep-finished");
+    std::fs::create_dir_all(&s.state).unwrap();
+    let dead = s.state.join("oneoff-333-9-0");
+    std::fs::create_dir_all(&dead).unwrap();
+    let fake = Fake::new(|p| write_job_result(p, "", "", 0));
+    *fake.state.lock().unwrap() = JobState::Exited(Some(0));
+    let mut d = s.desktop(&fake, &["status"]);
+    d.pid_alive = |_| false;
+    // The first thing the run does is look for what an earlier one left.
+    d.sweep_dead_runs();
+    assert_eq!(
+        fake.calls(),
+        ["bootout gui/501/dev.vitruvian.vrelay.oneoff.333-9-0"]
+    );
+    assert!(!dead.exists());
     let _ = std::fs::remove_dir_all(&s.state);
 }
 
