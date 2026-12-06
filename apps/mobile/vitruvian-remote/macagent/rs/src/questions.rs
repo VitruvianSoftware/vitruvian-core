@@ -992,6 +992,21 @@ fn project_of(cwd: &str) -> String {
         .to_string()
 }
 
+/// How long an MCP form waits for the phone. Claude Code shows the Mac form
+/// only after the hook replies (measured on 2.1.336), so unlike the other
+/// kinds the Mac waits too; a short window keeps forms answerable from the
+/// phone without a two-minute stall at the Mac.
+pub const FORM_PHONE_WAIT: Duration = Duration::from_secs(20);
+
+/// The phone's window for a question: `--permission-wait`, or for a form at
+/// most `FORM_PHONE_WAIT`.
+pub fn phone_window(spec: &Spec, wait: Duration) -> Duration {
+    match spec {
+        Spec::Form { .. } => wait.min(FORM_PHONE_WAIT),
+        _ => wait,
+    }
+}
+
 pub struct AskDeps<'a> {
     pub store: &'a Store,
     pub perms: &'a PermissionBroker,
@@ -1037,7 +1052,8 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
 
     let cwd = parsed.get_str("cwd").to_string();
     let now_ts = Timestamp::now();
-    let expires_inst = Instant::now() + d.wait;
+    let wait = phone_window(&spec, d.wait);
+    let expires_inst = Instant::now() + wait;
     let q = Question {
         id: String::new(),
         session_id: parsed.get_str("session_id").to_string(),
@@ -1047,7 +1063,7 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
         tool: parsed.get_str("tool_name").to_string(),
         tool_input: parsed.get("tool_input").cloned().unwrap_or(JsonValue::Null),
         created_at: now_ts,
-        expires_at: Timestamp::from_unix_nanos(now_ts.unix_nanos() + d.wait.as_nanos() as i128),
+        expires_at: Timestamp::from_unix_nanos(now_ts.unix_nanos() + wait.as_nanos() as i128),
         expires_instant: expires_inst,
     };
     let Some((parked, rx)) = d.questions.add(q) else {
@@ -2189,5 +2205,33 @@ mod tests {
             assert!(Instant::now() < deadline, "the question outlived its hook");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn test_a_form_waits_for_the_phone_at_most_twenty_seconds() {
+        // The Mac form shows only once the hook replies, so a form's window is
+        // short; the others keep the full wait (the Mac dialog is up anyway).
+        let a = PermAgent::new(Duration::from_secs(120));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let _f = a.ask_at(ASK, FORM_IN);
+        let _c = a.ask_at(ASK, CHOICE_IN);
+        let pending = wait_questions(&a, 2);
+        let window = |kind: &str| {
+            let q = pending.iter().find(|q| q.get_str("kind") == kind).unwrap();
+            let c = Timestamp::parse_rfc3339(q.get_str("created_at")).unwrap();
+            let e = Timestamp::parse_rfc3339(q.get_str("expires_at")).unwrap();
+            e.unix_secs() - c.unix_secs()
+        };
+        assert_eq!(window("form"), 20);
+        assert_eq!(window("choice"), 120);
+        // A shorter --permission-wait still wins.
+        let form = match classify(&JsonValue::parse(FORM_IN).unwrap()) {
+            Classified::Question(s) => s,
+            _ => panic!("form did not classify"),
+        };
+        assert_eq!(
+            phone_window(&form, Duration::from_secs(8)),
+            Duration::from_secs(8)
+        );
     }
 }
