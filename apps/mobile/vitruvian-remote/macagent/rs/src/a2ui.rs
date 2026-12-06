@@ -34,10 +34,13 @@ use vitruvian_remote_macagent_metrics::json::{JsonMap, JsonValue};
 
 use crate::questions::{ChoiceQuestion, FieldType, FormField, Spec};
 
-/// A2UI protocol version written into every message envelope.
-pub const A2UI_VERSION: &str = "1.0";
-/// The v1.0 basic catalog. An identifier, not a URL anyone fetches.
-pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
+/// A2UI protocol version written into every message envelope. v0.9, because
+/// that is what the phone's renderer (androidx.a2ui 1.0.0-alpha03) reads; its
+/// v1.0 support is "planned". The components and buttons used here are the
+/// same in both; only the envelope differs (see `messages`).
+pub const A2UI_VERSION: &str = "v0.9";
+/// The v0.9 basic catalog. An identifier, not a URL anyone fetches.
+pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
 
 pub const ACTION_APPROVE: &str = "approve";
 pub const ACTION_DENY: &str = "deny";
@@ -71,7 +74,6 @@ pub fn permission_screen(h: &ScreenHeader, tool: &str, detail: &str) -> Vec<Json
         "Note for Claude if you deny (optional)",
         "/note",
         "longText",
-        None,
     ));
     let approve = c.button(
         "approve",
@@ -148,7 +150,6 @@ fn choice_screen(h: &ScreenHeader, questions: &[ChoiceQuestion]) -> Vec<JsonValu
             "Other…",
             &format!("/{p}/other"),
             "shortText",
-            None,
         ));
         let col_id = c.column(&format!("{p}_column"), col);
         root.push(c.card(&format!("{p}_card"), &col_id));
@@ -199,7 +200,7 @@ fn plan_screen(h: &ScreenHeader, plan: &str) -> Vec<JsonValue> {
         ACTION_APPROVE,
         manual_ctx,
     ));
-    root.push(c.text_field("note", "What should change?", "/note", "longText", None));
+    root.push(c.text_field("note", "What should change?", "/note", "longText"));
     let mut keep_ctx = JsonMap::new();
     keep_ctx.insert("note", bind("/note"));
     root.push(c.button(
@@ -250,19 +251,14 @@ fn form_screen(
         } else {
             base.clone()
         };
-        let placeholder = if f.description.is_empty() {
-            None
-        } else {
-            Some(f.description.as_str())
-        };
         match &f.ty {
             FieldType::Text { .. } => {
-                root.push(c.text_field(&key, &label, &path, "shortText", placeholder));
+                root.push(c.text_field(&key, &label, &path, "shortText"));
                 let d = f.default.as_ref().and_then(|v| v.as_str()).unwrap_or("");
                 values.insert(key.clone(), JsonValue::String(d.to_string()));
             }
             FieldType::Number { .. } => {
-                root.push(c.text_field(&key, &label, &path, "number", placeholder));
+                root.push(c.text_field(&key, &label, &path, "number"));
                 let d = match &f.default {
                     Some(JsonValue::Number(n)) => n.clone(),
                     _ => String::new(),
@@ -303,6 +299,11 @@ fn form_screen(
                 values.insert(key.clone(), JsonValue::Array(picked));
             }
         }
+        // The server's help for the field, under it. (A2UI v0.9's TextField has no placeholder,
+        // and a CheckBox or picker nowhere else to put it.)
+        if !f.description.is_empty() {
+            root.push(c.text(&format!("{key}_help"), &f.description, Some("caption")));
+        }
         submit_ctx.insert(key.clone(), bind(&path));
     }
     let submit = c.button("submit", "Submit", "primary", ACTION_SUBMIT, submit_ctx);
@@ -321,10 +322,10 @@ fn form_screen(
     messages(h.surface_id, model, c)
 }
 
-/// `{"@path": "/x"}`: a value the phone reads from the screen's data model.
+/// `{"path": "/x"}`: a value the phone reads from the screen's data model.
 fn bind(path: &str) -> JsonValue {
     let mut m = JsonMap::new();
-    m.insert("@path", JsonValue::String(path.to_string()));
+    m.insert("path", JsonValue::String(path.to_string()));
     JsonValue::Object(m)
 }
 
@@ -335,16 +336,22 @@ fn envelope(kind: &str, body: JsonMap) -> JsonValue {
     JsonValue::Object(m)
 }
 
+/// The three v0.9 messages for one screen: the surface, its starting data
+/// (v1.0 would carry it inside `createSurface`), then its components.
 fn messages(surface_id: &str, model: JsonMap, c: Components) -> Vec<JsonValue> {
     let mut create = JsonMap::new();
     create.insert("surfaceId", JsonValue::String(surface_id.to_string()));
     create.insert("catalogId", JsonValue::String(BASIC_CATALOG.to_string()));
-    create.insert("dataModel", JsonValue::Object(model));
+    let mut data = JsonMap::new();
+    data.insert("surfaceId", JsonValue::String(surface_id.to_string()));
+    data.insert("path", JsonValue::String("/".to_string()));
+    data.insert("value", JsonValue::Object(model));
     let mut update = JsonMap::new();
     update.insert("surfaceId", JsonValue::String(surface_id.to_string()));
     update.insert("components", JsonValue::Array(c.list));
     vec![
         envelope("createSurface", create),
+        envelope("updateDataModel", data),
         envelope("updateComponents", update),
     ]
 }
@@ -375,22 +382,12 @@ impl Components {
         self.push(id, "Text", props)
     }
 
-    fn text_field(
-        &mut self,
-        id: &str,
-        label: &str,
-        path: &str,
-        variant: &str,
-        placeholder: Option<&str>,
-    ) -> String {
-        let mut props = vec![
+    fn text_field(&mut self, id: &str, label: &str, path: &str, variant: &str) -> String {
+        let props = vec![
             ("label", JsonValue::String(label.to_string())),
             ("value", bind(path)),
             ("variant", JsonValue::String(variant.to_string())),
         ];
-        if let Some(p) = placeholder {
-            props.push(("placeholder", JsonValue::String(p.to_string())));
-        }
         self.push(id, "TextField", props)
     }
 

@@ -79,6 +79,18 @@ public object AppInfo {
   public val openSourceLicenses: List<OpenSourceLicense> =
       listOf(
           OpenSourceLicense(
+              name = "AndroidX A2UI",
+              detail = "a2ui-model, a2ui-engine, compose-runtime, compose-ui",
+              license = "Apache-2.0",
+              mavenTargets =
+                  setOf(
+                      "@maven//:androidx_a2ui_a2ui_engine",
+                      "@maven//:androidx_a2ui_a2ui_model",
+                      "@maven//:androidx_a2ui_compose_compose_runtime",
+                      "@maven//:androidx_a2ui_compose_compose_ui",
+                  ),
+          ),
+          OpenSourceLicense(
               name = "AndroidX Activity",
               detail = "androidx.activity:activity-compose",
               license = "Apache-2.0",

@@ -1191,6 +1191,20 @@ maven.install(
         "com.google.mlkit:common:18.11.0",
         "com.google.mlkit:genai-common:1.0.0-beta5",
         "com.google.mlkit:genai-text-to-speech:1.0.0-alpha1",
+        # A2UI: draws the Claude questions the Mac helper sends as screen
+        # descriptions (apps/mobile/vitruvian-remote/docs/agent-questions.md).
+        # The latest release is an alpha that reads A2UI v0.9 only, so the
+        # helper's screens are v0.9. The library parses and holds each screen;
+        # the controls are the design system's.
+        "androidx.a2ui:a2ui-engine:1.0.0-alpha03",
+        "androidx.a2ui:a2ui-model:1.0.0-alpha03",
+        "androidx.a2ui.compose:compose-runtime:1.0.0-alpha03",
+        "androidx.a2ui.compose:compose-ui:1.0.0-alpha03",
+        # Not used directly: A2UI asks for 1.7.3, and an older pull already
+        # brought kotlinx-serialization-core 1.7.3. Pinned at the latest stable
+        # so the family is current and on one version.
+        "org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0",
+        "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0",
         # The Compose compiler plugin ships with the Kotlin release from 2.0
         # on, and is compiled against that release's compiler internals, so it
         # MUST equal rules_kotlin's Kotlin version (2.4.21 for rules_kotlin

@@ -1,16 +1,23 @@
 [
   {
-    "version": "1.0",
+    "version": "v0.9",
     "createSurface": {
       "surfaceId": "p-1",
-      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-      "dataModel": {
+      "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "p-1",
+      "path": "/",
+      "value": {
         "note": ""
       }
     }
   },
   {
-    "version": "1.0",
+    "version": "v0.9",
     "updateComponents": {
       "surfaceId": "p-1",
       "components": [
@@ -35,7 +42,7 @@
           "component": "TextField",
           "label": "Note for Claude if you deny (optional)",
           "value": {
-            "@path": "/note"
+            "path": "/note"
           },
           "variant": "longText"
         },
@@ -71,7 +78,7 @@
               "name": "deny",
               "context": {
                 "note": {
-                  "@path": "/note"
+                  "path": "/note"
                 }
               }
             }

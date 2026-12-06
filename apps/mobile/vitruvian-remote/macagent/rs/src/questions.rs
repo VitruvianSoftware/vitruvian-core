@@ -870,10 +870,16 @@ impl Default for QuestionBroker {
 }
 
 impl QuestionBroker {
+    /// Ids start at [`crate::permission::id_base`], so they are not reused after a restart.
     pub fn new() -> Self {
+        Self::starting_at(crate::permission::id_base())
+    }
+
+    /// The first id will be `q-<last + 1>`. Tests use 0, for readable ids.
+    pub fn starting_at(last: i64) -> Self {
         Self {
             state: Arc::new(Mutex::new(State {
-                next_id: 0,
+                next_id: last,
                 order: Vec::new(),
                 pending: HashMap::new(),
             })),
@@ -1380,12 +1386,27 @@ mod tests {
             screens.push(a2ui::question_screen(&header, &spec_of(input)));
         }
         for screen in screens {
-            assert_eq!(screen.len(), 2);
-            assert_eq!(screen[0].get_str("version"), "1.0");
+            // v0.9, as the phone's renderer reads it: the surface, its data
+            // (the whole model at "/"), then the components.
+            assert_eq!(screen.len(), 3);
+            for m in &screen {
+                assert_eq!(m.get_str("version"), "v0.9");
+            }
             let create = screen[0].get("createSurface").unwrap();
             assert_eq!(create.get_str("surfaceId"), "q-1");
-            assert_eq!(create.get_str("catalogId"), a2ui::BASIC_CATALOG);
-            let comps = screen[1]
+            assert_eq!(
+                create.get_str("catalogId"),
+                "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+            );
+            let data = screen[1].get("updateDataModel").unwrap();
+            assert_eq!(data.get_str("surfaceId"), "q-1");
+            assert_eq!(data.get_str("path"), "/");
+            assert!(data.get("value").unwrap().as_object().is_some());
+            // Bindings are {"path": …}; v1.0's "@path" would bind nothing.
+            assert!(!JsonValue::Array(screen.clone())
+                .to_json_string()
+                .contains("@path"));
+            let comps = screen[2]
                 .get("updateComponents")
                 .unwrap()
                 .get("components")
@@ -1400,6 +1421,8 @@ mod tests {
             assert!(ids.contains(&"root"));
             for c in comps {
                 assert!(basic.contains(&c.get_str("component")), "{c:?}");
+                // Not a v0.9 property: the phone's renderer drops it, so its text is lost.
+                assert!(c.get("placeholder").is_none(), "{c:?}");
                 let mut refs: Vec<&str> = Vec::new();
                 if let Some(ch) = c.get("children").and_then(|v| v.as_array()) {
                     refs.extend(ch.iter().filter_map(|v| v.as_str()));
@@ -1833,7 +1856,7 @@ mod tests {
         assert_eq!(q.get_str("kind"), "choice");
         assert_eq!(q.get_str("project"), "acme");
         assert_eq!(q.get_str("summary"), "Which drinks should the menu offer?");
-        assert_eq!(q.get("a2ui").unwrap().as_array().unwrap().len(), 2);
+        assert_eq!(q.get("a2ui").unwrap().as_array().unwrap().len(), 3);
         let id = q.get_str("id").to_string();
 
         // A failed check is a 400 with a reason, and the question stays open.
@@ -2233,5 +2256,58 @@ mod tests {
             phone_window(&form, Duration::from_secs(8)),
             Duration::from_secs(8)
         );
+    }
+
+    #[test]
+    fn test_ids_are_not_reused_after_a_restart() {
+        // Each run numbers from the time it started, so a restarted helper never hands out an
+        // id the phone may still hold for an older question (it would show the old screen, and
+        // an Approve on it would approve the new request).
+        let base = crate::permission::id_base();
+        assert!(base > 1_700_000_000_000, "not a clock: {base}");
+        let perms = PermissionBroker::new();
+        let questions = QuestionBroker::new();
+        let req = |n: &str| PermissionRequest {
+            id: String::new(),
+            session_id: n.to_string(),
+            project: String::new(),
+            cwd: String::new(),
+            tool: "Bash".to_string(),
+            tool_input: JsonValue::Null,
+            summary: String::new(),
+            detail: String::new(),
+            created_at: Timestamp::now(),
+            expires_at: Timestamp::now(),
+            expires_instant: Instant::now() + Duration::from_secs(5),
+        };
+        let (p, _rx) = perms.add(req("s")).unwrap();
+        assert_eq!(p.id, format!("p-{}", base + 1));
+        let a = JsonValue::parse(PLAN_IN).unwrap();
+        let spec = match classify(&a) {
+            Classified::Question(s) => s,
+            _ => panic!("plan did not classify"),
+        };
+        let (q, _rx) = questions
+            .add(Question {
+                id: String::new(),
+                session_id: "s".into(),
+                project: String::new(),
+                cwd: String::new(),
+                spec,
+                tool: String::new(),
+                tool_input: JsonValue::Null,
+                created_at: Timestamp::now(),
+                expires_at: Timestamp::now(),
+                expires_instant: Instant::now() + Duration::from_secs(5),
+            })
+            .unwrap();
+        assert_eq!(q.id, format!("q-{}", base + 1));
+        // A run that starts later starts above every id this one gave out.
+        std::thread::sleep(Duration::from_millis(3));
+        let later = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        assert!(later > base + 1);
     }
 }

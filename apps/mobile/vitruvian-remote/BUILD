@@ -66,6 +66,7 @@ kt_android_library(
             "src/main/kotlin/dev/vitruvian/remote/state/AppInfo.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgePolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt",
+            "src/main/kotlin/dev/vitruvian/remote/state/ClaudeQuestions.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Derive.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Format.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Markdown.kt",
@@ -86,6 +87,7 @@ kt_android_library(
         ":app_info",
         ":bridge_policy",
         ":bridge_restart_policy",
+        ":claude_questions",
         ":derive",
         ":format",
         ":hid_codes",
@@ -95,6 +97,10 @@ kt_android_library(
         ":wire",
         "//packages/android-crash-privacy",
         "//packages/design-system/android:lib",
+        "@maven//:androidx_a2ui_a2ui_engine",
+        "@maven//:androidx_a2ui_a2ui_model",
+        "@maven//:androidx_a2ui_compose_compose_runtime",
+        "@maven//:androidx_a2ui_compose_compose_ui",
         "@maven//:androidx_activity_activity_compose",
         "@maven//:androidx_compose_animation_animation",
         "@maven//:androidx_compose_foundation_foundation",
@@ -452,6 +458,32 @@ kt_jvm_test(
     test_class = "dev.vitruvian.remote.state.WireTest",
     deps = [
         ":wire",
+        "@maven//:junit_junit",
+    ],
+)
+
+# Claude's questions (API v1.13): the list and the answer body, split out of :lib
+# for the same reason as :wire. The test runs the Mac helper's golden screens
+# through the phone's A2UI parser: a screen the renderer refuses fails silently
+# on a phone -- the card just draws nothing.
+kt_jvm_library(
+    name = "claude_questions",
+    srcs = ["src/main/kotlin/dev/vitruvian/remote/state/ClaudeQuestions.kt"],
+    deps = [":wire"],
+)
+
+kt_jvm_test(
+    name = "claude_questions_test",
+    size = "small",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/ClaudeQuestionsTest.kt"],
+    data = ["//apps/mobile/vitruvian-remote/macagent:golden_questions"],
+    test_class = "dev.vitruvian.remote.state.ClaudeQuestionsTest",
+    runtime_deps = [":android_sdk_stub_jar"],
+    deps = [
+        ":claude_questions",
+        ":wire",
+        "@maven//:androidx_a2ui_a2ui_model",
+        "@maven//:androidx_a2ui_compose_compose_runtime",
         "@maven//:junit_junit",
     ],
 )

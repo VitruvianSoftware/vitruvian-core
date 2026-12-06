@@ -27,7 +27,7 @@ no design value of its own.
   ephemeral ports use `bazel run //tools/adb-connect`.
 - **Tests.** `bazel test //apps/mobile/vitruvian-remote/...` runs the `kt_jvm_test` targets
   (`hid_codes_test`, `format_test`, `derive_test`, `wire_test`, `wake_on_lan_test`,
-  `bridge_policy_test`, `tuning_test`) and the `macagent` Rust tests (`:macagent_test`,
+  `bridge_policy_test`, `tuning_test`, `claude_questions_test`) and the `macagent` Rust tests (`:macagent_test`,
   `:macagent_scripts_lib_test`, `//apps/mobile/vitruvian-remote/macagent/metrics:metrics_test`).
   `:launch_test` installs the APK on an attached device or emulator and launches
   `MainActivity` (the shared `//packages/android-launch-test`); it is `manual` and

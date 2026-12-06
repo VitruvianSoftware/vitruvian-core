@@ -320,8 +320,18 @@ public object BridgePolicy {
     }
     append("},\"tools\":")
     append(encodeDescriptors(tools))
-    append('}')
+    // What this app can do beyond tools. "a2ui": it draws Claude's questions, plans and forms
+    // (API v1.13), so the Mac holds them for this phone instead of showing its own dialog at once.
+    append(",\"capabilities\":[")
+    LINK_CAPABILITIES.forEachIndexed { i, c ->
+      if (i > 0) append(',')
+      quote(c)
+    }
+    append("]}")
   }
+
+  /** The capabilities the link announces (`POST /v1/phone/link`, API v1.13). */
+  public val LINK_CAPABILITIES: List<String> = listOf("a2ui")
 
   /**
    * The `POST /v1/phone/result` body: a text content item, and an image one when there is a
