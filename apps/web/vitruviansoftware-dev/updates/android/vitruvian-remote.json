@@ -2,16 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.62",
-  "versionCode": 162,
+  "version": "0.1.63",
+  "versionCode": 163,
   "minSdk": 26,
-  "published": "2026-12-05",
+  "published": "2026-12-06",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.62/VitruvianRemote-0.1.62.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.63/VitruvianRemote-0.1.63.apk",
     "size": 16244509,
-    "sha256": "45fccea96b968d70d501134521b9608ec9f0e653fdebe13f325fc9d546ce2120"
+    "sha256": "f750e4088ee14cd436c6df6da588488da5b8fc42e88939e206fd49bfce3f6408"
   },
-  "notes": [
-    "keep the last 20 spoken AI-voice clips and let you flag one that sounded wrong"
-  ]
+  "notes": ["let an MCP form wait for the phone at most 20 seconds"]
 }
