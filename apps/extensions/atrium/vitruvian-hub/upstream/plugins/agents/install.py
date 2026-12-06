@@ -1,0 +1,395 @@
+"""Read and update the agent configuration files used by DashHub's hooks."""
+
+import argparse
+import base64
+import json
+import os
+import shlex
+import shutil
+import sys
+import time
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "server"))
+
+from dashhub import i18n, paths
+
+LOCALES = Path(__file__).parent / "locales"
+BRIDGES = Path(__file__).parent / "bridges"
+SCRIPT = "approval_hook.py"
+AGENTS = ("claude", "codex", "copilot", "gemini", "cursor", "muse", "antigravity", "opencode", "amp", "hermes")
+LOCK = Lock()
+CLAUDE_EVENTS = (
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+    "PermissionRequest", "PermissionDenied", "Notification", "SubagentStart", "SubagentStop", "Stop", "StopFailure",
+    "SessionEnd",
+)
+GEMINI_EVENTS = {"SessionStart": "SessionStart", "SessionEnd": "SessionEnd", "BeforeTool": "PreToolUse",
+                 "AfterTool": "PostToolUse", "BeforeAgent": "UserPromptSubmit", "AfterAgent": "Stop"}
+CURSOR_EVENTS = {"sessionStart": "SessionStart", "sessionEnd": "SessionEnd", "beforeSubmitPrompt": "UserPromptSubmit",
+                 "preToolUse": "PreToolUse", "postToolUse": "PostToolUse", "postToolUseFailure": "PostToolUseFailure",
+                 "stop": "Stop"}
+COPILOT_EVENTS = {"sessionStart": "SessionStart", "userPromptSubmitted": "UserPromptSubmit", "preToolUse": "PreToolUse",
+                  "permissionRequest": "PermissionRequest", "postToolUse": "PostToolUse", "agentStop": "Stop",
+                  "sessionEnd": "SessionEnd", "notification": "Notification"}
+MUSE_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop", "SessionEnd")
+MATCHER = {"gemini", "muse"}
+FLAT = {"cursor"}
+FILES = {"copilot", "opencode", "amp", "hermes"}
+KEY = "dashhub"
+
+
+def t(text, **values):
+    return i18n.t(text, LOCALES, **values)
+
+
+def config_path(agent):
+    home = Path.home()
+    return {
+        "claude": Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "settings.json",
+        "codex": Path(os.environ.get("CODEX_HOME") or home / ".codex") / "hooks.json",
+        "copilot": home / ".copilot" / "hooks" / "dashhub.json",
+        "gemini": home / ".gemini" / "settings.json",
+        "cursor": home / ".cursor" / "hooks.json",
+        "muse": home / ".config" / "muse" / "settings.json",
+        "antigravity": home / ".gemini" / "config" / "hooks.json",
+        "opencode": home / ".config" / "opencode" / "plugins" / "dashhub.js",
+        "amp": home / ".config" / "amp" / "plugins" / "dashhub.ts",
+        "hermes": home / ".hermes" / "plugins" / "dashhub" / "__init__.py",
+    }[agent]
+
+
+def light_python():
+    if not getattr(sys, "frozen", False) or not sys.platform.startswith("linux"):
+        return None
+    found = shutil.which("python3")
+    return os.path.abspath(found) if found else None
+
+
+def staged(script):
+    return paths.DATA / "hooks" / script
+
+
+def stage_scripts():
+    folder = paths.DATA / "hooks"
+    folder.mkdir(parents=True, exist_ok=True)
+    for script in (SCRIPT, "statusline.py"):
+        source = Path(__file__).with_name(script).read_bytes()
+        target = folder / script
+        if not target.exists() or target.read_bytes() != source:
+            write(target, source.decode("utf-8"))
+
+
+def relay(port, agent):
+    python = light_python()
+    if python:
+        return [python, "-I", staged(SCRIPT).as_posix(), agent, str(port)]
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--script", f"agents/{SCRIPT}", agent, str(port)]
+    return [sys.executable, "-I", Path(__file__).with_name(SCRIPT).resolve().as_posix(), agent, str(port)]
+
+
+def powershell(text):
+    return "'" + text.replace("'", "''") + "'"
+
+
+def command(shell, script, args):
+    exe = Path(sys.executable)
+    windows = sys.platform == "win32"
+    python = light_python()
+    if python:
+        return f"{shlex.quote(python)} -I {shlex.quote(staged(script).as_posix())} {args}"
+    if getattr(sys, "frozen", False):
+        executable = (f'"{exe}"' if windows and shell == "cmd" else f"& {powershell(str(exe))}" if windows and shell == "ps"
+                      else shlex.quote(exe.as_posix()))
+        return f"{executable} --script agents/{script} {args}"
+    file = Path(__file__).with_name(script).resolve().as_posix()
+    if windows and shell == "cmd":
+        return f'python -I "{file}" {args}'
+    if windows and shell == "ps":
+        return f"& {powershell(str(exe))} -I {powershell(file)} {args}"
+    return f"{shlex.quote(exe.as_posix())} -I {shlex.quote(file)} {args}"
+
+
+def desired_hooks(agent, port):
+    run = lambda shell, args: command(shell, SCRIPT, f"{agent} {port} {args}".strip())
+    if agent == "claude":
+        hooks = dict.fromkeys(CLAUDE_EVENTS, {"type": "command", "command": run("sh", ""), "async": True, "timeout": 5})
+        return {**hooks, "PermissionRequest": {"type": "command", "command": run("sh", ""), "timeout": 610}}
+    if agent == "codex":
+        return {"PermissionRequest": {"type": "command", "command": run("cmd", ""), "timeout": 55}}
+    if agent == "gemini":
+        return {event: {"type": "command", "command": run("ps", name), "timeout": 5000} for event, name in GEMINI_EVENTS.items()}
+    if agent == "muse":
+        return {event: {"type": "command", "command": run("cmd", event),
+                        "timeout": 55000 if event == "PermissionRequest" else 5000} for event in MUSE_EVENTS}
+    if agent == "cursor":
+        return {event: {"command": run("cmd", name)} for event, name in CURSOR_EVENTS.items()}
+    return {}
+
+
+def desired_key(port):
+    handler = lambda name: {"type": "command", "command": command("cmd", SCRIPT, f"antigravity {port} {name}"), "timeout": 10}
+    return {
+        "PreToolUse": [{"matcher": "*", "hooks": [handler("PreToolUse")]}],
+        "PostToolUse": [{"matcher": "*", "hooks": [handler("PostToolUse")]}],
+        "PreInvocation": [handler("UserPromptSubmit")],
+        "Stop": [handler("Stop")],
+    }
+
+
+def desired_files(agent, port):
+    path = config_path(agent)
+    if agent == "copilot":
+        def handler(event, name):
+            entry = {"type": "command", "bash": command("sh", SCRIPT, f"copilot {port} {name}")}
+            if sys.platform == "win32":
+                entry["powershell"] = command("ps", SCRIPT, f"copilot {port} {name}")
+            return {**entry, "timeoutSec": 55 if name == "PermissionRequest" else 10}
+        hooks = {event: [handler(event, name)] for event, name in COPILOT_EVENTS.items()}
+        return {path: json.dumps({"version": 1, "hooks": hooks}, indent=2, ensure_ascii=False) + "\n"}
+    source = {"opencode": "opencode.js", "amp": "amp.ts", "hermes": "hermes.py"}[agent]
+    files = {path: (BRIDGES / source).read_text("utf-8").replace("{RELAY}", json.dumps(relay(port, agent)))}
+    if agent == "hermes":
+        files[path.with_name("plugin.yaml")] = 'name: dashhub\nversion: "1.0"\ndescription: Sends Hermes sessions to DashHub\n'
+    return files
+
+
+def desired_statusline(port, original=None):
+    """Our status line. The user's own one, if any, rides along base64-encoded so ours can run it and uninstall can put it back."""
+    chained = f" {base64.urlsafe_b64encode(json.dumps(original).encode()).decode()}" if original else ""
+    return {"type": "command", "command": command("sh", "statusline.py", f"{port}{chained}")}
+
+
+def chained_statusline(line):
+    value = line.get("command", "") if isinstance(line, dict) else ""
+    words = str(value).split()
+    at = next((i for i, w in enumerate(words) if "statusline.py" in w), len(words))
+    try:
+        original = json.loads(base64.urlsafe_b64decode(words[at + 2])) if len(words) > at + 2 else None
+    except ValueError:
+        return None
+    return original if isinstance(original, dict) and original.get("command") else None
+
+
+def owned_command(entry, script):
+    value = entry.get("command", "") if isinstance(entry, dict) else ""
+    value = value.replace("\\", "/") if isinstance(value, str) else ""
+    return f"--script agents/{script} " in value or f"/plugins/agents/{script}" in value or f"/hooks/{script} " in value
+
+
+def owned_hook(entry):
+    value = entry.get("command", "") if isinstance(entry, dict) else ""
+    return owned_command(entry, SCRIPT) or (
+        isinstance(value, str) and value.startswith(("curl ", "curl.exe "))
+        and "http://127.0.0.1:" in value and value.endswith("/p/agents/claude")
+    )
+
+
+def read_settings(path):
+    try:
+        source = path.read_text("utf-8-sig").strip()
+    except FileNotFoundError:
+        return {}
+    settings = json.loads(source) if source else {}
+    if not isinstance(settings, dict):
+        raise ValueError(t("agents.the_settings_file_must_contain_a"))
+    return settings
+
+
+def groups_for(settings, event, flat=False):
+    hooks = settings.get("hooks", {})
+    groups = hooks.get(event, []) if isinstance(hooks, dict) else None
+    if not isinstance(groups, list) or any(
+        not isinstance(group, dict) or (not flat and (not isinstance(group.get("hooks"), list)
+                                                      or any(not isinstance(h, dict) for h in group["hooks"])))
+        for group in groups
+    ):
+        raise ValueError(t("agents.unexpected_hook_format_for_event", event=event))
+    return groups
+
+
+def statusline_state(settings):
+    line = settings.get("statusLine")
+    if not line:
+        return "none"
+    return "dashhub" if owned_command(line, "statusline.py") else "external"
+
+
+def own_key(settings):
+    group = settings.get(KEY)
+    if group is not None and SCRIPT not in json.dumps(group):
+        raise ValueError(t("agents.antigravity_already_has_a_hook_group", key=KEY))
+    return group
+
+
+def inspect(agent, port):
+    path = config_path(agent)
+    if agent in FILES:
+        files = desired_files(agent, port)
+        texts = {file: file.read_text("utf-8") if file.exists() else None for file in files}
+        installed = texts[path] is not None
+        current = all(text == files[file] for file, text in texts.items())
+        return {"state": "installed" if current else "outdated" if installed else "absent", "statusline": "none"}
+    settings = read_settings(path)
+    if agent == "antigravity":
+        group = own_key(settings)
+        state = "absent" if group is None else "installed" if group == desired_key(port) else "outdated"
+        return {"state": state, "statusline": "none"}
+    installed, current = False, True
+    for event, expected in desired_hooks(agent, port).items():
+        if agent in FLAT:
+            owned = [({}, hook) for hook in groups_for(settings, event, True) if owned_hook(hook)]
+        else:
+            owned = [(group, hook) for group in groups_for(settings, event)
+                     for hook in group["hooks"] if owned_hook(hook)]
+        installed |= bool(owned)
+        current &= len(owned) == 1 and owned[0][1] == expected and owned[0][0].get("matcher", "") in ("", "*")
+    line = statusline_state(settings) if agent == "claude" else "none"
+    if line == "dashhub":
+        current &= settings["statusLine"] == desired_statusline(port, chained_statusline(settings["statusLine"]))
+    return {"state": "installed" if current else "outdated" if installed else "absent", "statusline": line}
+
+
+def hook_status(port):
+    result = {}
+    with LOCK:
+        for agent in AGENTS:
+            path = config_path(agent)
+            try:
+                status = inspect(agent, port)
+            except (OSError, ValueError) as error:
+                status = {"state": "error", "statusline": "none", "error": str(error)}
+            result[agent] = {**status, "path": str(path)}
+    return result
+
+
+def update_hooks(settings, agent, desired, remove):
+    existing = settings.get("hooks", {})
+    if not isinstance(existing, dict):
+        raise ValueError(t("agents.the_hooks_field_must_contain_a"))
+    hooks = existing.copy()
+    flat = agent in FLAT
+    for event, expected in desired.items():
+        groups = []
+        for group in groups_for(settings, event, flat):
+            if flat:
+                if not owned_hook(group):
+                    groups.append(group)
+                continue
+            foreign = [handler for handler in group["hooks"] if not owned_hook(handler)]
+            if foreign:
+                groups.append({**group, "hooks": foreign})
+        if not remove:
+            groups.append(expected if flat else {**({"matcher": "*"} if agent in MATCHER else {}), "hooks": [expected]})
+        if groups:
+            hooks[event] = groups
+        else:
+            hooks.pop(event, None)
+    if hooks:
+        settings["hooks"] = hooks
+    else:
+        settings.pop("hooks", None)
+
+
+def save(path, settings):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backup = path.with_name(f"{path.name}.avant-dashhub-{time.time_ns()}")
+        shutil.copy2(path, backup)
+    write(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False, mode="w", encoding="utf-8")
+    temporary = Path(file.name)
+    try:
+        with file:
+            file.write(text)
+        if path.exists():
+            shutil.copymode(path, temporary)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def change_files(agent, port, remove, dry_run):
+    for file, text in desired_files(agent, port).items():
+        if dry_run:
+            continue
+        if not remove:
+            write(file, text)
+        elif file.exists():
+            file.unlink()
+    folder = config_path(agent).parent
+    if remove and not dry_run and agent == "hermes" and folder.exists() and not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def refresh(port):
+    stage_scripts()
+    stale = [agent for agent, status in hook_status(port).items() if status["state"] == "outdated"]
+    return change_hooks(stale, port) if stale else {}
+
+
+def change_hooks(agents, port, *, remove=False, statusline=None, dry_run=False):
+    errors = {}
+    if not remove and not dry_run and light_python():
+        stage_scripts()
+    with LOCK:
+        for agent in agents:
+            try:
+                if agent in FILES:
+                    change_files(agent, port, remove, dry_run)
+                    continue
+                path = config_path(agent).resolve()
+                settings = read_settings(path)
+                before = json.loads(json.dumps(settings))
+                if agent == "antigravity":
+                    own_key(settings)
+                    if remove:
+                        settings.pop(KEY, None)
+                    else:
+                        settings[KEY] = desired_key(port)
+                else:
+                    if agent == "muse" and not settings and not remove:
+                        settings["schema_version"] = 1
+                    update_hooks(settings, agent, desired_hooks(agent, port), remove)
+                    if agent == "cursor" and not remove:
+                        settings.setdefault("version", 1)
+                if agent == "claude":
+                    line = statusline_state(settings)
+                    original = chained_statusline(settings["statusLine"]) if line == "dashhub" else None
+                    if line == "dashhub" and (remove or statusline is False):
+                        if original:
+                            settings["statusLine"] = original
+                        else:
+                            settings.pop("statusLine", None)
+                    elif not remove and line == "dashhub":
+                        settings["statusLine"] = desired_statusline(port, original)
+                    elif not remove and statusline and line in ("none", "external"):
+                        settings["statusLine"] = desired_statusline(port, settings["statusLine"] if line == "external" else None)
+                if settings != before and not dry_run:
+                    save(path, settings)
+            except (OSError, ValueError, RuntimeError) as error:
+                errors[agent] = str(error)
+    return errors
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--agent", choices=(*AGENTS, "all"), default="all")
+    parser.add_argument("--remove", action="store_true")
+    parser.add_argument("--statusline", action="store_true", default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    local = paths.raw_settings()
+    i18n.set_language(local["language"])
+    agents = AGENTS if args.agent == "all" else (args.agent,)
+    errors = change_hooks(agents, local["port"], remove=args.remove, statusline=args.statusline, dry_run=args.dry_run)
+    print(json.dumps({"hooks": hook_status(local["port"]), "errors": errors}, ensure_ascii=False, indent=2))
+    sys.exit(bool(errors))

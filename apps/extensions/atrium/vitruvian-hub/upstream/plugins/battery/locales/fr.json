@@ -1,0 +1,16 @@
+{
+  "battery.batteries": "Batteries",
+  "battery.battery_level_of_wireless_mice_headsets": "Niveau de batterie des souris, casques, téléphones et manettes sans fil.",
+  "battery.warn_below_this_level": "Prévenir sous ce niveau, en %",
+  "battery.use_0_to_turn_warnings_off": "Mets 0 pour ne jamais prévenir.",
+  "battery.devices_to_show": "Appareils à afficher",
+  "battery.leave_empty_to_show_connected_devices": "Laisse vide pour afficher les appareils connectés. Un appareil Bluetooth choisi ici reste affiché déconnecté, avec son dernier niveau connu.",
+  "battery.bluetooth_device": "Appareil Bluetooth",
+  "battery.xbox_controller_n": "Manette Xbox {n}",
+  "battery.low_battery_name": "Batterie faible: {name}",
+  "battery.level_left": "Il reste {level} %.",
+  "battery.disconnected": "déconnecté, ",
+  "battery.level": "{level} %",
+  "battery.no_wireless_devices": "Aucun appareil sans fil",
+  "battery.connected_mice_headsets_and_controllers_show": "Souris, casques et manettes connectés apparaissent ici avec leur charge."
+}

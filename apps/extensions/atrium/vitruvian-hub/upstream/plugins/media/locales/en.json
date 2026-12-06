@@ -1,0 +1,23 @@
+{
+  "media.now_playing": "Now playing",
+  "media.title_cover_art_and_playback_controls": "Title, cover art and playback controls (Spotify, browser, Windows players).",
+  "media.preferred_app": "Preferred app",
+  "media.if_several_apps_are_playing_sound": "If several apps are playing sound, the one whose name contains this text comes first.",
+  "media.tint_the_whole_interface_to_match": "Tint the whole interface to match the cover",
+  "media.lyrics_lead_time": "Lyrics lead time",
+  "media.s_early": "s early",
+  "media.s_late": "s late",
+  "media.no_offset": "No offset",
+  "media.sound_takes_a_moment_to_come": "Sound takes a moment to come out, so DashHub shows the lyrics slightly early. If words light up after the voice, increase the lead. If they light up before it, lower it.",
+  "media.word_by_word_lyrics_when_available": "Word-by-word lyrics when available",
+  "media.only_the_title_and_artist_are": "Only the title and artist are sent to LRCLIB, Unison, lrc.red and lrcmux, and only when a screen shows the lyrics.",
+  "media.player_text": "Player",
+  "media.lyrics_text": "Lyrics",
+  "media.next_text": "Next",
+  "media.previous": "Previous",
+  "media.go_to_a_position": "Go to a position",
+  "media.position_in_seconds": "Position in seconds",
+  "media.play_something_on_spotify_or_in": "Play something on Spotify or in your browser. It will show up here, with its lyrics.",
+  "media.play_something_on_spotify_or_in_2": "Play something on Spotify or in your browser.",
+  "media.look_up_lyrics_online": "Look up lyrics online"
+}

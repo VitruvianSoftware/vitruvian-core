@@ -1,0 +1,40 @@
+# Vitruvian Hub Extension (`dev.vitruvian.hub`)
+
+A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github.com/alexistb2904/DashHub) (MIT) on macOS, letting users design touch widget dashboards in DashHub's editor and cast them to Google Nest Hub and Cast displays over their local network.
+
+## Overview
+
+- **Protocol 2 Rust supervisor (`bin/tool`):** Built on `vitruvian-tool-kit` without blocking Atrium's 2-second JSON-RPC reply limit.
+- **First-run Python 3.12 runtime:** Provisions a private `uv` environment inside `ToolData/dev.vitruvian.hub/runtime/` from SHA-256–pinned `uv` and hash-locked binary-only wheels (`python/requirements-{arm64,x86_64}.lock`).
+- **Dynamic Island & Command Bar:** Discovers Cast displays, casts/recasts/stops dashboards with 1 tap, shows closed-island status, and opens the browser dashboard editor (`http://127.0.0.1:<port>/edit`) protected by a per-launch admin token.
+
+## Interface
+
+- Manifest: [vitruvian-tool.json](./vitruvian-tool.json)
+- Supervisor & runtime: [src/](./src/README.md)
+- Upstream tracking & patches: [UPSTREAM.md](./UPSTREAM.md)
+
+## Invariants
+
+- Outside `Application Support` (or when `VITRUVIAN_HUB_DRY_RUN=1`), `bin/tool` runs in dry-run mode without downloading `uv` or spawning Python.
+- DashHub's marketplace installer and AI agent auto-hook rewriter remain disabled unless explicitly enabled (`VITRUVIAN_HUB_MARKETPLACE=1`, `VITRUVIAN_HUB_AUTO_HOOKS=1`).
+- `/api/admin/*` and `/edit`, `/setup`, `/app` require the per-launch `VITRUVIAN_HUB_ADMIN_TOKEN`.
+
+## Side Effects
+
+- Downloads pinned `uv` and Python 3.12 wheels into `ToolData/dev.vitruvian.hub/runtime/` on first live launch.
+- Starts `python -m dashhub --managed` listening on the local network (`0.0.0.0:<port>`) so configured Cast displays can load `/`.
+
+## Verification
+
+```sh
+# Build the self-contained extension folder
+bazel build //apps/extensions/atrium/vitruvian-hub:tool-folder
+
+# Run unit tests, SDK conformance suite, version_test, and minos_test
+bazel test //apps/extensions/atrium/vitruvian-hub/...
+
+# Validate the built folder with vitruvian-tool
+bazel run --config=macos-app //packages/vitruvian-sdk:vitruvian-tool -- \
+  validate bazel-bin/apps/extensions/atrium/vitruvian-hub/built/vitruvian-hub
+```

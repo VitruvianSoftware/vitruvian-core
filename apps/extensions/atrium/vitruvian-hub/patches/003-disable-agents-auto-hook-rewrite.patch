@@ -1,0 +1,11 @@
+--- a/plugins/agents/plugin.py
++++ b/plugins/agents/plugin.py
+@@ -121,6 +121,8 @@
+         asyncio.get_running_loop().run_in_executor(None, self._refresh_hooks)
+ 
+     def _refresh_hooks(self):
++        if os.environ.get("VITRUVIAN_HUB_AUTO_HOOKS") != "1":
++            return
+         try:
+             refresh(self.host.settings["port"])
+         except Exception as error:

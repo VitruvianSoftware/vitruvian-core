@@ -1,0 +1,267 @@
+import asyncio
+import json
+import math
+import re
+import socket
+
+import aiohttp
+from aiohttp import web
+
+from dashhub.api import Plugin, action, button, control, field, slider
+
+DISCOVERY = "https://discovery.meethue.com"
+PAIR_EVERY = 3
+PAIR_TRIES = 100
+TIMEOUT = aiohttp.ClientTimeout(total=3)
+UNAUTHORIZED = 1
+BAD = (aiohttp.ClientError, OSError, ValueError, LookupError, TypeError, AttributeError)
+MODES = [["toggle", "hue.toggle"], ["on", "hue.turn_on"], ["off", "hue.turn_off"]]
+LIGHT = field("light", "hue.light_or_room", kind="remote", url="/p/hue/lights")
+
+
+def xy(color):
+    color = str(color or "").strip().lower()
+    if m := re.fullmatch(r"#([0-9a-f]{3}|[0-9a-f]{6})", color):
+        digits = m[1] if len(m[1]) == 6 else "".join(c * 2 for c in m[1])
+        rgb = [int(digits[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        r, g, b = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    elif m := re.fullmatch(r"oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)", color):
+        lightness, chroma, hue = map(float, m.groups())
+        a, bb = chroma * math.cos(math.radians(hue)), chroma * math.sin(math.radians(hue))
+        lc = (lightness + 0.3963377774 * a + 0.2158037573 * bb) ** 3
+        mc = (lightness - 0.1055613458 * a - 0.0638541728 * bb) ** 3
+        sc = (lightness - 0.0894841775 * a - 1.2914855480 * bb) ** 3
+        r, g, b = [max(0.0, min(1.0, v)) for v in (
+            4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
+            -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
+            -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc,
+        )]
+    else:
+        return None
+    x = r * 0.664511 + g * 0.154324 + b * 0.162028
+    y = r * 0.283881 + g * 0.668433 + b * 0.047685
+    z = r * 0.000088 + g * 0.072310 + b * 0.986039
+    total = x + y + z
+    return [round(x / total, 4), round(y / total, 4)] if total else None
+
+
+class Hue(Plugin):
+    id = "hue"
+    opt_in = True
+    name = "hue.name"
+    description = "hue.description"
+    icon = "sun"
+    interval = 2
+    settings = [field("bridge", "hue.bridge_address", help="hue.bridge_address_help")]
+    presets = [
+        button("hue.light_action", "sun", "hue.light", mode="toggle"),
+        slider("hue.brightness", "sun", "hue.brightness"),
+    ]
+
+    async def start(self):
+        self.lights, self.groups = {}, {}
+        self.pairing = None
+        try:
+            self.saved = json.loads(self._token().read_text("utf-8"))
+        except (OSError, ValueError):
+            self.saved = {}
+        self.problem = "connecting"
+        if not self.saved.get("username"):
+            self._pair_again()
+        self.publish(self._state())
+
+    async def stop(self):
+        if self.pairing:
+            self.pairing.cancel()
+
+    async def configure(self):
+        if not self.saved.get("username"):
+            self._pair_again()
+
+    def status(self):
+        return None if self.problem == "ready" else self.t({
+            "connecting": "hue.connecting", "find": "hue.looking", "none": "hue.no_bridge_found",
+            "button": "hue.press_the_button", "late": "hue.too_late",
+        }.get(self.problem, "hue.isnt_answering"))
+
+    def routes(self):
+        return [("GET", "lights", self.lights_route), ("GET", "scenes", self.scenes_route)]
+
+    async def lights_route(self, _):
+        if not self.lights:
+            await self.poll()
+        items = [{"value": f"light-{k}", "label": v.get("name") or k, "group": self.t("hue.lights"), "icon": "sun"}
+                 for k, v in self.lights.items()]
+        items += [{"value": f"room-{k}", "label": v.get("name") or k, "group": self.t("hue.rooms"), "icon": "home"}
+                  for k, v in self.groups.items()]
+        return web.json_response(items)
+
+    async def scenes_route(self, _):
+        try:
+            scenes = await self._call("GET", "/scenes")
+        except BAD:
+            return web.json_response([])
+        rooms = {k: g.get("name") for k, g in self.groups.items()}
+        items = [{"value": k, "label": s.get("name") or k, "group": rooms.get(s.get("group")) or "", "icon": "star"}
+                 for k, s in scenes.items() if not s.get("recycle")]
+        return web.json_response(sorted(items, key=lambda i: (i["group"], i["label"])))
+
+    # Pairing
+
+    def _token(self):
+        return self.data_dir / "hue.token.json"
+
+    def _address(self):
+        return str(self.config.get("bridge") or "").strip() or self.saved.get("bridge", "")
+
+    def _pair_again(self):
+        if self.pairing:
+            self.pairing.cancel()
+        self.problem = "connecting"
+        self.pairing = asyncio.create_task(self._pair())
+
+    def _forget(self):
+        self.saved = {}
+        self._token().unlink(missing_ok=True)
+        self._pair_again()
+
+    async def _pair(self):
+        address = str(self.config.get("bridge") or "").strip()
+        if not address:
+            self.problem = "find"
+            try:
+                async with self.http.get(DISCOVERY, timeout=TIMEOUT) as r:
+                    address = (await r.json(content_type=None))[0]["internalipaddress"]
+            except BAD:
+                self.problem = "none"
+                return
+        for _ in range(PAIR_TRIES):
+            try:
+                async with self.http.post(f"http://{address}/api", timeout=TIMEOUT,
+                                          json={"devicetype": f"dashhub#{socket.gethostname()[:19]}"}) as r:
+                    answer = (await r.json(content_type=None))[0]
+                if "success" in answer:
+                    self.saved = {"bridge": address, "username": answer["success"]["username"]}
+                    self._token().write_text(json.dumps(self.saved), "utf-8")
+                    self.problem = "connecting"
+                    self.refresh()
+                    return
+                self.problem = "button"
+            except BAD:
+                self.problem = "off"
+            await asyncio.sleep(PAIR_EVERY)
+        self.problem = "late"
+
+    # Bridge
+
+    async def _call(self, method, path, body=None):
+        if not self.saved.get("username"):
+            raise ConnectionError(self.status())
+        url = f"http://{self._address()}/api/{self.saved['username']}{path}"
+        try:
+            async with self.http.request(method, url, json=body, timeout=TIMEOUT) as r:
+                data = await r.json(content_type=None)
+        except (aiohttp.ClientError, OSError) as e:
+            raise ConnectionError(self.t("hue.isnt_answering")) from e
+        errors = [item["error"] for item in data if "error" in item] if isinstance(data, list) else []
+        if any(e.get("type") == UNAUTHORIZED for e in errors):
+            self._forget()
+            raise ValueError(self.t("hue.press_the_button"))
+        if errors:
+            raise ValueError(self.t("hue.refused"))
+        return data
+
+    async def poll(self):
+        if not self.saved.get("username"):
+            return self._state()
+        try:
+            self.lights = await self._call("GET", "/lights")
+            groups = await self._call("GET", "/groups")
+            self.groups = {k: g for k, g in groups.items() if g.get("type") in ("Room", "Zone")}
+            self.problem = "ready"
+        except BAD:
+            if self.saved.get("username"):
+                self.problem = "off"
+        return self._state()
+
+    def _state(self):
+        ready = self.problem == "ready"
+        names, on, level, reachable = {}, {}, {}, {}
+        live = {}
+        for k, light in self.lights.items():
+            s = light.get("state") or {}
+            names[f"light-{k}"] = light.get("name") or k
+            reachable[f"light-{k}"] = bool(s.get("reachable", True)) if ready else None
+            if ready and s.get("reachable", True):
+                live[k] = s
+            on[f"light-{k}"] = s.get("on") if k in live else None
+            level[f"light-{k}"] = round(s["bri"] / 254, 3) if k in live and "bri" in s else None
+        for k, group in self.groups.items():
+            members = [live[i] for i in group.get("lights") or [] if i in live]
+            levels = [s["bri"] for s in members if s.get("on") and "bri" in s] or [s["bri"] for s in members if "bri" in s]
+            names[f"room-{k}"] = group.get("name") or k
+            on[f"room-{k}"] = (group.get("state") or {}).get("any_on") if ready else None
+            level[f"room-{k}"] = round(sum(levels) / len(levels) / 254, 3) if levels else None
+        return {"connected": ready, "names": names, "on": on, "brightness": level, "reachable": reachable}
+
+    def _target(self, light):
+        if self.problem != "ready":
+            raise ConnectionError(self.status())
+        kind, _, n = str(light or "").partition("-")
+        if kind == "light" and n in self.lights:
+            return f"/lights/{n}/state", [self.lights[n]]
+        if kind == "room" and n in self.groups:
+            return f"/groups/{n}/action", [self.lights[i] for i in self.groups[n].get("lights") or [] if i in self.lights]
+        raise ValueError(self.t("hue.pick_a_light_or_room"))
+
+    @staticmethod
+    def _can(members, key):
+        return any(key in (m.get("state") or {}) for m in members)
+
+    # Actions
+
+    @action("light", "hue.light_action", icon="sun", active="hue.on.{light}", fields=[
+        LIGHT, field("mode", "hue.what_to_do", kind="select", default="toggle", choices=MODES),
+    ])
+    async def light(self, light="", mode="toggle"):
+        path, _ = self._target(light)
+        on = mode == "on" or (mode == "toggle" and not self._state()["on"].get(light))
+        await self._call("PUT", path, {"on": on})
+
+    @control("brightness", "hue.brightness", icon="sun", value="hue.brightness.{light}", tap="hue.light", fields=[LIGHT])
+    async def brightness(self, value=0, light=""):
+        path, _ = self._target(light)
+        level = max(0.0, min(1.0, float(value or 0)))
+        await self._call("PUT", path, {"on": True, "bri": max(1, round(level * 254))} if level else {"on": False})
+
+    @action("set_brightness", "hue.brightness", icon="sun", fields=[
+        LIGHT, field("percent", "hue.percent", kind="number", default=50),
+    ])
+    async def set_brightness(self, light="", percent=50):
+        await self.brightness(float(percent or 0) / 100, light)
+
+    @action("color", "hue.color_action", icon="drop", fields=[LIGHT, field("color", "hue.color", kind="bgcolor", source="on")])
+    async def color(self, light="", color=""):
+        path, members = self._target(light)
+        if not self._can(members, "xy"):
+            raise ValueError(self.t("hue.no_colors"))
+        point = xy(color)
+        if point is None:
+            raise ValueError(self.t("hue.pick_a_color"))
+        await self._call("PUT", path, {"on": True, "xy": point})
+
+    @action("white", "hue.white_action", icon="sun", fields=[
+        LIGHT, field("kelvin", "hue.kelvin", kind="number", default=2700, help="hue.kelvin_help"),
+    ])
+    async def white(self, light="", kelvin=2700):
+        path, members = self._target(light)
+        if not self._can(members, "ct"):
+            raise ValueError(self.t("hue.no_white_temperature"))
+        await self._call("PUT", path, {"on": True, "ct": max(153, min(500, round(1e6 / max(float(kelvin or 2700), 1))))})
+
+    @action("scene", "hue.scene_action", icon="star", fields=[field("scene", "hue.scene", kind="remote", url="/p/hue/scenes")])
+    async def scene(self, scene=""):
+        if not re.fullmatch(r"[\w-]+", str(scene or "")):
+            raise ValueError(self.t("hue.pick_a_scene"))
+        found = await self._call("GET", f"/scenes/{scene}")
+        await self._call("PUT", f"/groups/{found.get('group') or 0}/action", {"scene": scene})

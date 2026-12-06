@@ -1,0 +1,18 @@
+{
+  "notifications.notifications": "Notifications",
+  "notifications.shows_windows_and_extension_notifications_as": "Shows Windows and extension notifications, as banners and in a list.",
+  "notifications.show_a_banner_when_one_arrives": "Show a banner when one arrives",
+  "notifications.banner_duration_in_seconds": "Banner duration in seconds",
+  "notifications.tap_opens_the_app_on_the_pc": "Tapping a notification opens its app on the PC",
+  "notifications.tap_opens_the_app_hint": "Windows only. The app opens or comes to the front, but not on the exact message: Windows doesn't let DashHub click the notification itself. Agent notifications always open their session on the screen.",
+  "notifications.open_its_app_on_the_pc": "Open its app on the PC",
+  "notifications.apps_text": "Apps",
+  "notifications.all": "All",
+  "notifications.only_those_in_the_list": "Only those in the list",
+  "notifications.all_except_those_in_the_list": "All except those in the list",
+  "notifications.app_list": "App list",
+  "notifications.dismiss_a_notification": "Dismiss a notification",
+  "notifications.notification": "Notification",
+  "notifications.nothing_new": "Nothing new",
+  "notifications.notifications_from_windows_and_your_extensions": "Notifications from Windows and your extensions show up here."
+}

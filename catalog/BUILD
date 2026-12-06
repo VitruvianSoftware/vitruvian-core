@@ -35,7 +35,10 @@ exports_files([
 filegroup(
     name = "app_info_plist",
     srcs = ["//apps/desktop/vitruvian-atrium:Resources/Info.plist"],
-    visibility = ["//apps/extensions/atrium/vitruvian-tv:__pkg__"],
+    visibility = [
+        "//apps/extensions/atrium/vitruvian-hub:__pkg__",
+        "//apps/extensions/atrium/vitruvian-tv:__pkg__",
+    ],
 )
 
 # Compiled directly by bare rustc in catalog-check / catalog-bump workflows

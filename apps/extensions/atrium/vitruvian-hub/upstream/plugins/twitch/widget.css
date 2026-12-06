@@ -1,0 +1,49 @@
+.twc {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  padding: 8px 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.twc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.twc-line {
+  padding: 4px 0;
+  font-size: calc(17px * var(--ts, 1));
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.twc-name {
+  color: var(--c, var(--accent-hi));
+  color: color-mix(in oklab, var(--c, var(--accent-hi)) 65%, var(--text));
+  font-weight: 600;
+}
+
+.twc-text {
+  color: var(--text);
+}
+
+@container (max-width: 260px) {
+  .twc {
+    padding: 6px 10px;
+  }
+
+  .twc-line {
+    font-size: calc(14px * var(--ts, 1));
+  }
+}
+
+@container (min-width: 520px) {
+  .twc-line {
+    font-size: calc(19px * var(--ts, 1));
+  }
+}

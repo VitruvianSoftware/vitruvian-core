@@ -1,0 +1,23 @@
+{
+  "media.now_playing": "Lecture en cours",
+  "media.title_cover_art_and_playback_controls": "Titre, pochette et commandes de lecture (Spotify, navigateur, lecteurs Windows).",
+  "media.preferred_app": "Appli prioritaire",
+  "media.if_several_apps_are_playing_sound": "Si plusieurs applis lisent du son, celle dont le nom contient ce texte passe devant.",
+  "media.tint_the_whole_interface_to_match": "Teinter toute l'interface selon la pochette",
+  "media.lyrics_lead_time": "Avance des paroles",
+  "media.s_early": "s d'avance",
+  "media.s_late": "s de retard",
+  "media.no_offset": "Aucun décalage",
+  "media.sound_takes_a_moment_to_come": "Le son met un instant à sortir, donc DashHub affiche les paroles un peu en avance. Si les mots s'allument après la voix, augmente l'avance. S'ils s'allument avant, baisse-la.",
+  "media.word_by_word_lyrics_when_available": "Paroles mot par mot quand elles existent",
+  "media.only_the_title_and_artist_are": "Seuls le titre et l'artiste sont envoyés à LRCLIB, Unison, lrc.red et lrcmux, et seulement quand un écran affiche les paroles.",
+  "media.player_text": "Lecteur",
+  "media.lyrics_text": "Paroles",
+  "media.next_text": "Suivant",
+  "media.previous": "Précédent",
+  "media.go_to_a_position": "Aller à une position",
+  "media.position_in_seconds": "Position en secondes",
+  "media.play_something_on_spotify_or_in": "Lance un titre sur Spotify ou dans ton navigateur: il s'affichera ici, avec ses paroles.",
+  "media.play_something_on_spotify_or_in_2": "Lance un titre sur Spotify ou dans ton navigateur.",
+  "media.look_up_lyrics_online": "Chercher les paroles en ligne"
+}

@@ -1,0 +1,214 @@
+.bt-box {
+  position: absolute;
+  inset: 0;
+  padding: 10px 12px;
+}
+
+.bt {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  gap: 8px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bt-item {
+  position: relative;
+  container-type: size;
+  min-width: 0;
+  min-height: 0;
+  color: var(--text-2);
+}
+
+.bt-icon,
+.bt-bolt {
+  display: grid;
+}
+
+.bt-name {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-level {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bt-off,
+.bt-track,
+.bt-arc {
+  display: none;
+}
+
+.bt-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-2);
+  transition: width 600ms var(--ease);
+}
+
+.bt-arc {
+  fill: none;
+  stroke: var(--raise);
+  stroke-linecap: round;
+  stroke-width: 8;
+}
+
+.bt-arc-fill {
+  stroke: var(--text-2);
+  transition: stroke-dasharray 600ms var(--ease);
+}
+
+.bt-item.low .bt-level {
+  color: var(--accent-hi);
+}
+
+.bt-item.low .bt-fill {
+  background: var(--accent-hi);
+}
+
+.bt-item.low .bt-arc-fill {
+  stroke: var(--accent-hi);
+}
+
+.bt-item.off {
+  opacity: 0.55;
+}
+
+.bt-more {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--raise);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+/* Row: icon, name and level over a bar. */
+
+.bt-row .bt-item {
+  display: grid;
+  grid-template: "icon name level" auto "bar bar bar" auto / auto minmax(0, 1fr) auto;
+  align-content: center;
+  gap: clamp(4px, 10cqh, 10px) 8px;
+}
+
+.bt-row .bt-icon {
+  grid-area: icon;
+}
+
+.bt-row .bt-name {
+  grid-area: name;
+  font-size: calc(clamp(13px, 24cqh, 17px) * var(--ts, 1));
+}
+
+.bt-row .bt-level {
+  grid-area: level;
+  font-size: calc(clamp(13px, 30cqh, 24px) * var(--ts, 1));
+}
+
+.bt-row .bt-track {
+  grid-area: bar;
+  display: block;
+  height: clamp(3px, 8cqh, 6px);
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--raise);
+}
+
+@container (min-width: 300px) {
+  .bt-row .bt-off {
+    display: inline;
+    color: var(--text-2);
+    font-size: 0.6em;
+    font-weight: 400;
+  }
+}
+
+@container (max-width: 150px) {
+  .bt-row .bt-item {
+    grid-template-areas: "icon level level" "bar bar bar";
+  }
+
+  .bt-row .bt-name {
+    display: none;
+  }
+
+  .bt-row .bt-level {
+    justify-self: end;
+  }
+}
+
+/* Ring: name above an arc with the level inside. */
+
+.bt-ring .bt-item {
+  display: grid;
+  grid-template: "name" auto "arc" auto / minmax(0, 1fr);
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+}
+
+.bt-ring .bt-icon {
+  display: none;
+}
+
+.bt-ring .bt-name {
+  grid-area: name;
+  max-width: 100%;
+  color: var(--text-2);
+  font-size: calc(clamp(11px, 9cqmin, 15px) * var(--ts, 1));
+}
+
+.bt-ring .bt-arc {
+  grid-area: arc;
+  display: block;
+  width: min(100%, 118cqh - 26px, 240px);
+  height: auto;
+  align-self: center;
+}
+
+.bt-ring .bt-level {
+  grid-area: arc;
+  align-self: center;
+  margin-top: 8%;
+  font-size: calc(clamp(15px, 18cqmin, 44px) * var(--ts, 1));
+  letter-spacing: -0.01em;
+}
+
+.bt-ring .bt-bolt {
+  color: var(--text-2);
+}
+
+/* Chip: the device icon over its level. */
+
+.bt-chip .bt-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.bt-chip .bt-name,
+.bt-chip .bt-bolt {
+  display: none;
+}
+
+.bt-chip .bt-level {
+  font-size: calc(clamp(12px, 26cqmin, 18px) * var(--ts, 1));
+}

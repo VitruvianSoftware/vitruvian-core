@@ -56,6 +56,7 @@ package_group(
         "//apps/desktop/vitruvian-code/macos",
         "//apps/desktop/vitruvian-speaker",
         "//apps/extensions/atrium/vitruvian-github",
+        "//apps/extensions/atrium/vitruvian-hub",
         "//apps/extensions/atrium/vitruvian-tv",
         "//apps/mobile/vitruvian-remote/macmenu",
     ],

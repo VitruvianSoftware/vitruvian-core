@@ -1,0 +1,15 @@
+--- a/server/dashhub/paths.py
++++ b/server/dashhub/paths.py
+@@ -6,7 +6,11 @@
+ from pathlib import Path
+ 
+ FROZEN = getattr(sys, "frozen", False)
+-BUNDLE = Path(getattr(sys, "_MEIPASS", "")) if FROZEN else Path(__file__).resolve().parents[2]
++BUNDLE = (
++    Path(os.environ["DASHHUB_BUNDLE"])
++    if os.environ.get("DASHHUB_BUNDLE")
++    else (Path(getattr(sys, "_MEIPASS", "")) if FROZEN else Path(__file__).resolve().parents[2])
++)
+ 
+ 
+ APP_ID = "com.dashhub.desktop"
