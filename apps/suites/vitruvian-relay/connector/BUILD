@@ -74,6 +74,8 @@ rust_library(
         "src/mcp_tests.rs",
         "src/proc.rs",
         "src/prompt.rs",
+        "src/relaunch.rs",
+        "src/relaunch_tests.rs",
         "src/rules.rs",
         "src/secrets.rs",
         "src/state.rs",

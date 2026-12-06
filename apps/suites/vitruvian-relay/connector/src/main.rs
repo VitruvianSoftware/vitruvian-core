@@ -26,9 +26,10 @@ use vitruvian_relay_connector::auth::{
 use vitruvian_relay_connector::awake::Awake;
 use vitruvian_relay_connector::bridge::{Bridge, BridgeCommand};
 use vitruvian_relay_connector::config::Config;
-use vitruvian_relay_connector::desktop::{Desktop, Step, SystemLaunchctl};
+use vitruvian_relay_connector::desktop::{Desktop, SystemLaunchctl};
 use vitruvian_relay_connector::keys::{load_or_create, public_key_b64};
 use vitruvian_relay_connector::link::{system_rng, Dialog, FileTokens, Link, Timing};
+use vitruvian_relay_connector::relaunch::{self, Outcome};
 use vitruvian_relay_connector::state::{clear_sign_in, ensure_dir, now_unix, save_new_sign_in};
 use vitruvian_relay_connector::{agents, control, mcp, rules, secrets, state, status, Result};
 
@@ -66,55 +67,43 @@ fn cmd_login(cfg: &Config, name: Option<String>) -> Result<()> {
 
 /// Runs `command` (`login`, `logout`), and if the login Keychain refuses
 /// this session (SSH), runs it again in the desktop session instead and
-/// exits with its exit code. See `vitruvian_relay_connector::desktop`.
+/// exits with its exit code. See `vitruvian_relay_connector::relaunch`.
 fn in_desktop_if_refused(
     cfg: &Config,
     command: &str,
     run: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let result = run();
-    if !matches!(&result, Err(e) if secrets::is_session_denied(e)) {
-        return result;
-    }
+    let store = secrets::for_dir(&cfg.dir);
     let launchctl = SystemLaunchctl;
-    let desktop = Desktop::system(&launchctl, &cfg.dir)?;
-    match desktop.step(
+    match relaunch::run_command(
         command,
-        result,
+        &*store,
+        || Desktop::system(&launchctl, &cfg.dir),
+        run,
         &mut std::io::stdout(),
         &mut std::io::stderr(),
     ) {
-        Step::Done(r) => r,
-        Step::Relaunched(0) => Ok(()),
-        Step::Relaunched(code) => std::process::exit(code),
-        Step::Unavailable(why) => Err(why),
+        Outcome::Result(r) => r,
+        Outcome::Exit(0) => Ok(()),
+        Outcome::Exit(code) => std::process::exit(code),
     }
 }
 
-/// `vrelay status`. The sign-in is read from the Keychain; if that is
-/// refused for this session, the command runs in the desktop session
-/// instead, and failing that it says the sign-in is unknown.
+/// `vrelay status`: in the desktop session if this one cannot read the
+/// Keychain, and failing that "unknown", with a non-zero exit.
 fn cmd_status(cfg: &Config) -> Result<()> {
-    let store = secrets::for_dir(&cfg.dir);
-    let probe = match status::sign_in_state(&*store) {
-        status::SignIn::Unknown(why) => Err(why),
-        _ => Ok(()),
-    };
-    if matches!(&probe, Err(e) if secrets::is_session_denied(e)) {
-        let launchctl = SystemLaunchctl;
-        let desktop = Desktop::system(&launchctl, &cfg.dir)?;
-        match desktop.step(
-            "status",
-            probe,
-            &mut std::io::stdout(),
-            &mut std::io::stderr(),
-        ) {
-            Step::Relaunched(code) => std::process::exit(code),
-            Step::Unavailable(why) => eprintln!("vrelay: {why}"),
-            Step::Done(_) => {}
-        }
+    let launchctl = SystemLaunchctl;
+    let code = relaunch::status(
+        &cfg.dir,
+        now_unix(),
+        &*secrets::for_dir(&cfg.dir),
+        || Desktop::system(&launchctl, &cfg.dir),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    );
+    if code != 0 {
+        std::process::exit(code);
     }
-    print!("{}", status::render_with(&cfg.dir, now_unix(), &*store));
     Ok(())
 }
 

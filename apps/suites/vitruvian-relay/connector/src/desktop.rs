@@ -25,34 +25,96 @@
 //! even when the same user is logged in at the desktop and the Keychain is
 //! unlocked. A job that launchd starts in the user's `gui/<uid>` domain can
 //! use it. So when `vrelay login`, `logout` or `status` is refused for that
-//! reason, [`Desktop::step`] runs the same command, with the same arguments,
-//! as a one-off launchd job there, shows its output as it arrives, and
-//! exits with its exit code.
+//! reason (see `relaunch.rs`), [`Desktop::relaunch`] runs the same command,
+//! with the same arguments, as a one-off launchd job there, shows its output
+//! as it arrives, and gives back its exit code.
 //!
-//! The job is a small `/bin/sh` wrapper around vrelay (see [`SCRIPT`]): it
-//! writes the exit code to a file, and stops vrelay and removes the job if
-//! the command that started it is killed (SIGKILL cannot be caught, so the
-//! job watches for it). Everything the run makes (plist, logs, exit file) is
-//! in one private folder under the state folder, and goes when the run ends:
-//! also on Ctrl-C, SIGTERM and SIGHUP.
+//! How the run knows the job is over: the job is a small `/bin/sh` wrapper
+//! around vrelay ([`SCRIPT`]) that writes the exit code to a file, but the
+//! file is only the fast path. A `RunAtLoad` job stays loaded after it
+//! exits (`state = not running`, `last exit code = N` in `launchctl print`),
+//! so launchd's own account of the job ([`parse_job_state`]) is what is
+//! waited on, and an overall deadline ends a run that never finishes.
+//!
+//! How the job ends if the command that started it does not: the wrapper
+//! watches that command's pid, and when it is gone stops vrelay, removes the
+//! run's folder and boots itself out. Everything the run makes is in one
+//! private folder under the state folder; a run that finds the folder of a
+//! dead one (the wrapper was killed too) cleans it up.
 //!
 //! `launchctl` is behind [`Launchctl`], so tests never run the real one.
 
+use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::secrets;
+use crate::proc::output_within;
 use crate::state::ensure_dir;
 use crate::Result;
 
 /// Set in the job's environment, so the vrelay it runs never relaunches
 /// itself.
 pub const MARKER_ENV: &str = "VRELAY_DESKTOP_SESSION";
-/// The one-off job's label is this, a dot, and the pid of the command that
-/// started it.
+/// The one-off job's label is this, a dot, and the run's token (the pid of
+/// the command that started it, the time in nanoseconds, a counter).
 pub const LABEL_PREFIX: &str = "dev.vitruvian.vrelay.oneoff";
+/// The run's folder is this, a dash, and the same token.
+const FOLDER_PREFIX: &str = "oneoff-";
+
+/// What `launchctl print <target>` says about a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobState {
+    /// launchd does not know it (`print` exits 113): booted out, or never loaded.
+    Missing,
+    /// Starting or running.
+    Running,
+    /// Over. `Some(code)` is its exit code (128 plus the signal, if a signal
+    /// ended it); `None` that launchd says it ended but not how.
+    Exited(Option<i32>),
+    /// Could not be asked, or the answer is not understood.
+    Unknown,
+}
+
+/// Reads the text of `launchctl print gui/<uid>/<label>`. Measured on
+/// macOS 27.2: while it runs there is `state = running`, `pid = N` and
+/// `last exit code = (never exited)`; once it has exited, which a job
+/// without `KeepAlive` does and stays loaded, `state = not running` and
+/// `last exit code = 7`. A job that was killed may say `last terminating
+/// signal = Terminated: 15` instead of a code. Anything about an ended job
+/// that is not a number is `Exited(None)`, a failure, never a success.
+pub fn parse_job_state(print: &str) -> JobState {
+    let field = |name: &str| {
+        print
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(name))
+            .map(str::trim)
+    };
+    match field("state = ") {
+        None => JobState::Unknown,
+        Some("running") => JobState::Running,
+        Some(_) => {
+            if let Some(code) = field("last exit code = ") {
+                if let Ok(n) = code.parse::<i32>() {
+                    return JobState::Exited(Some(n));
+                }
+            }
+            // No number: killed by a signal, not started yet, or not understood.
+            if let Some(sig) = field("last terminating signal = ") {
+                let n = sig
+                    .rsplit(|c: char| !c.is_ascii_digit())
+                    .find(|d| !d.is_empty())
+                    .and_then(|d| d.parse::<i32>().ok());
+                return JobState::Exited(n.map(|n| 128 + n));
+            }
+            match field("last exit code = ") {
+                Some(c) if c.contains("never exited") => JobState::Running,
+                _ => JobState::Exited(None),
+            }
+        }
+    }
+}
 
 /// The part of launchd this module uses. [`SystemLaunchctl`] is the real one.
 pub trait Launchctl {
@@ -63,86 +125,111 @@ pub trait Launchctl {
     fn bootstrap(&self, domain: &str, plist: &Path) -> Result<()>;
     /// `launchctl bootout <target>` (`gui/<uid>/<label>`).
     fn bootout(&self, target: &str) -> Result<()>;
-    /// Whether `launchctl print <target>` finds the job.
-    fn is_loaded(&self, target: &str) -> bool;
+    /// What `launchctl print <target>` says about the job.
+    fn job_state(&self, target: &str) -> JobState;
 }
 
-/// The real `/bin/launchctl`.
+/// The real `/bin/launchctl`. Every call has a time limit.
 pub struct SystemLaunchctl;
 
+const LAUNCHCTL: &str = "/bin/launchctl";
+const CALL_LIMIT: Duration = Duration::from_secs(20);
+/// `launchctl print`'s exit status for a service launchd does not know.
+const PRINT_NOT_FOUND: i32 = 113;
+
 impl SystemLaunchctl {
-    fn run(args: &[&str]) -> std::io::Result<std::process::Output> {
-        std::process::Command::new(LAUNCHCTL)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
+    fn run(args: &[&str]) -> std::io::Result<Option<std::process::Output>> {
+        output_within(
+            std::process::Command::new(LAUNCHCTL).args(args),
+            CALL_LIMIT,
+            1 << 20,
+        )
     }
 
-    fn failure(what: &str, o: &std::process::Output) -> String {
-        let said = String::from_utf8_lossy(&o.stderr);
-        let said = said.trim();
-        if said.is_empty() {
-            format!("{what} failed ({})", o.status)
-        } else {
-            format!("{what} failed ({}): {said}", o.status)
+    fn checked(what: &str, args: &[&str]) -> Result<()> {
+        match Self::run(args) {
+            Err(e) => Err(format!("run launchctl: {e}")),
+            Ok(None) => Err(format!("{what} did not answer within {CALL_LIMIT:?}")),
+            Ok(Some(o)) if o.status.success() => Ok(()),
+            Ok(Some(o)) => {
+                let said = String::from_utf8_lossy(&o.stderr);
+                let said = said.trim();
+                Err(if said.is_empty() {
+                    format!("{what} failed ({})", o.status)
+                } else {
+                    format!("{what} failed ({}): {said}", o.status)
+                })
+            }
         }
     }
 }
-
-const LAUNCHCTL: &str = "/bin/launchctl";
 
 impl Launchctl for SystemLaunchctl {
     fn has_gui_session(&self, uid: u32) -> bool {
-        Self::run(&["print", &format!("gui/{uid}")]).is_ok_and(|o| o.status.success())
+        matches!(Self::run(&["print", &format!("gui/{uid}")]), Ok(Some(o)) if o.status.success())
     }
 
     fn bootstrap(&self, domain: &str, plist: &Path) -> Result<()> {
-        let o = Self::run(&["bootstrap", domain, &plist.display().to_string()])
-            .map_err(|e| format!("run launchctl: {e}"))?;
-        if o.status.success() {
-            Ok(())
-        } else {
-            Err(Self::failure("launchctl bootstrap", &o))
-        }
+        Self::checked(
+            "launchctl bootstrap",
+            &["bootstrap", domain, &plist.display().to_string()],
+        )
     }
 
     fn bootout(&self, target: &str) -> Result<()> {
-        let o = Self::run(&["bootout", target]).map_err(|e| format!("run launchctl: {e}"))?;
-        if o.status.success() {
-            Ok(())
-        } else {
-            Err(Self::failure("launchctl bootout", &o))
-        }
+        Self::checked("launchctl bootout", &["bootout", target])
     }
 
-    fn is_loaded(&self, target: &str) -> bool {
-        Self::run(&["print", target]).is_ok_and(|o| o.status.success())
+    fn job_state(&self, target: &str) -> JobState {
+        match Self::run(&["print", target]) {
+            Ok(Some(o)) if o.status.success() => {
+                parse_job_state(&String::from_utf8_lossy(&o.stdout))
+            }
+            Ok(Some(o)) if o.status.code() == Some(PRINT_NOT_FOUND) => JobState::Missing,
+            _ => JobState::Unknown,
+        }
     }
 }
 
 /// What the job runs, as `sh -c`: its positional parameters are the job's
-/// name (`$0`), then the exit-code file, the pid of the command that
-/// started it, `launchctl`, the job's target, its folder, and finally the
-/// command to run (vrelay and its arguments, passed as they are, never
-/// through the shell's parsing).
+/// name (`$0`), then the exit-code file, the pid of the command that started
+/// it, `launchctl`, the job's target, its folder, and finally the command to
+/// run (vrelay and its arguments, passed as they are, never through the
+/// shell's parsing).
 ///
-/// It runs the command, and writes the exit code to the file (written whole
-/// and renamed, so a reader never sees half of it). A second, background
-/// watcher waits for the starting command to disappear (killed, say): then
-/// it removes the folder, boots the job out, and stops the command.
+/// It runs the command in the background and waits for it. A ticker (a
+/// background subshell) polls the starting command's pid every second and,
+/// once it is gone, signals the wrapper with USR1. launchd's SIGTERM (a
+/// `bootout`), SIGHUP and SIGINT stop the command, too.
+///
+/// - Normal end, starting command still there: the exit code is written to
+///   the file (whole, then renamed, so a reader never sees half of it), and
+///   the wrapper exits with it.
+/// - The starting command is gone (killed, a dropped connection), whether
+///   noticed by the ticker or only after the command ended: the command is
+///   stopped first and waited for, then the run's folder is removed (nothing
+///   of ours writes to it any more), and last the wrapper replaces itself
+///   with `launchctl bootout`, which ends the job.
 const SCRIPT: &str = r#"exitfile=$1; outer=$2; launchctl=$3; target=$4; dir=$5; shift 5
+me=$$
+orphaned=
+child=
+trap 'orphaned=1; kill "$child" 2>/dev/null' USR1
+trap 'kill "$child" 2>/dev/null' TERM HUP INT
 "$@" &
 child=$!
-(
-  while kill -0 "$outer" 2>/dev/null; do /bin/sleep 1; done
-  /bin/rm -rf "$dir"
-  "$launchctl" bootout "$target"
-  kill "$child" 2>/dev/null
-) &
-watcher=$!
+( while kill -0 "$outer" 2>/dev/null; do /bin/sleep 1; done; kill -USR1 "$me" 2>/dev/null ) &
+ticker=$!
 wait "$child"
 status=$?
-{ kill "$watcher"; wait "$watcher"; } 2>/dev/null
+wait "$child" 2>/dev/null
+again=$?
+[ "$again" -ne 127 ] && status=$again
+{ kill "$ticker"; wait "$ticker"; } 2>/dev/null
+if [ -n "$orphaned" ] || ! kill -0 "$outer" 2>/dev/null; then
+  /bin/rm -rf "$dir"
+  exec "$launchctl" bootout "$target"
+fi
 { echo "$status" > "$exitfile.tmp"; } 2>/dev/null && /bin/mv "$exitfile.tmp" "$exitfile" 2>/dev/null
 exit "$status"
 "#;
@@ -183,6 +270,9 @@ struct JobSpec<'a> {
     exe: &'a Path,
     args: &'a [String],
     env: &'a [(String, String)],
+    /// The folder the command was started in, which a relative path in an
+    /// argument means (launchd would start the job in `/`).
+    cwd: Option<&'a Path>,
 }
 
 fn path_str(p: &Path) -> Result<&str> {
@@ -229,6 +319,12 @@ fn job_plist(j: &JobSpec) -> Result<String> {
         ));
     }
     x.push_str("  </dict>\n  <key>RunAtLoad</key>\n  <true/>\n");
+    if let Some(cwd) = j.cwd {
+        x.push_str(&format!(
+            "  <key>WorkingDirectory</key>\n  <string>{}</string>\n",
+            xml_escape(path_str(cwd)?)?
+        ));
+    }
     x.push_str(&format!(
         "  <key>StandardOutPath</key>\n  <string>{}</string>\n  \
          <key>StandardErrorPath</key>\n  <string>{}</string>\n",
@@ -239,16 +335,16 @@ fn job_plist(j: &JobSpec) -> Result<String> {
     Ok(x)
 }
 
-/// What [`Desktop::step`] did with a result.
-#[derive(Debug)]
-pub enum Step<T> {
-    /// Nothing to relaunch: the result as it was.
-    Done(Result<T>),
+/// What [`Desktop::relaunch`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Relaunch {
+    /// This process is the job: nothing was started.
+    Inside,
     /// The command ran in the desktop session and ended with this exit code;
     /// its output has been shown. The caller exits with it.
-    Relaunched(i32),
-    /// The Keychain refused this session and the command could not be run
-    /// in the desktop session; the message says why.
+    Exit(i32),
+    /// It could not be run there (nobody is logged in at the desktop, launchd
+    /// refused it, it ran out of time); the message says why.
     Unavailable(String),
 }
 
@@ -280,6 +376,79 @@ pub fn is_inside(marker: Option<&str>) -> bool {
     marker.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
 }
 
+/// `path` as an absolute path: a relative one is taken from `cwd`.
+fn absolute(path: &str, cwd: Option<&Path>) -> String {
+    let p = Path::new(path);
+    match cwd {
+        Some(cwd) if !path.is_empty() && p.is_relative() => cwd.join(p).display().to_string(),
+        _ => path.to_string(),
+    }
+}
+
+/// What the job needs of this process's environment: `HOME` and the
+/// `VRELAY_*` settings (not [`MARKER_ENV`], which is set last, to `1`). A
+/// variable that is not UTF-8 cannot go in a plist and is left out. The
+/// ones that name a folder are made absolute: the job does not start in this
+/// process's folder.
+pub fn forwarded_env(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+    cwd: Option<&Path>,
+) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = vars
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter(|(k, _)| (k == "HOME" || k.starts_with("VRELAY_")) && k != MARKER_ENV)
+        .map(|(k, v)| match k.as_str() {
+            "HOME" | "VRELAY_HOME" | "VRELAY_LOG_DIR" => {
+                let v = absolute(&v, cwd);
+                (k, v)
+            }
+            _ => (k, v),
+        })
+        .collect();
+    env.sort();
+    env.push((MARKER_ENV.into(), "1".into()));
+    env
+}
+
+/// How long a run may take before it is stopped.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// `login` waits for the person to approve a code, which expires: this
+    /// long if it does not print when, else that long (and [`Limits::grace`]).
+    pub login: Duration,
+    /// Every other command.
+    pub other: Duration,
+    pub grace: Duration,
+    /// After booting a job out: how long to wait for launchd to let go of it
+    /// before its folder is removed anyway.
+    pub unload: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            login: Duration::from_secs(10 * 60),
+            other: Duration::from_secs(60),
+            grace: Duration::from_secs(30),
+            unload: Duration::from_secs(5),
+        }
+    }
+}
+
+/// `(expires in 5 minutes)`, as `login` prints it.
+pub fn parse_expiry(text: &str) -> Option<Duration> {
+    let rest = &text[text.find("(expires in ")? + "(expires in ".len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if !rest[digits.len()..].starts_with(" minute") {
+        return None;
+    }
+    digits
+        .parse::<u64>()
+        .ok()
+        .map(|m| Duration::from_secs(m * 60))
+}
+
 /// How to run a command in the desktop session, and whether this process is
 /// already there.
 pub struct Desktop<'a> {
@@ -292,62 +461,97 @@ pub struct Desktop<'a> {
     pub args: Vec<String>,
     /// The job's environment, [`MARKER_ENV`] among it.
     pub env: Vec<(String, String)>,
-    /// The state folder: the run's private folder is made in it.
+    /// The state folder (absolute): the run's private folder is made in it.
     pub state_dir: PathBuf,
+    /// Where this process was started.
+    pub cwd: Option<PathBuf>,
     /// This process is itself the job: never relaunch.
     pub inside: bool,
     pub signal: &'a AtomicI32,
     /// Run just before the job starts (the real one starts [`watch_signals`]).
     pub before_launch: fn(),
-    /// How often the job's output and exit are looked at.
+    /// How often the job's output and exit file are looked at.
     pub poll: Duration,
+    /// How often launchd is asked how the job is doing.
+    pub check: Duration,
+    pub limits: Limits,
+    /// Whether a process exists (for finding the leftovers of a dead run).
+    pub pid_alive: fn(u32) -> bool,
+}
+
+fn process_exists(pid: u32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists.
+    let found = unsafe { libc::kill(pid as i32, 0) } == 0;
+    found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 impl<'a> Desktop<'a> {
-    /// The real thing, for the current process: `vrelay` with the arguments it
-    /// was started with, and what it needs of its environment (`HOME`, and the
-    /// `VRELAY_*` settings).
+    /// For the current process: `vrelay` with the arguments it was started
+    /// with, and what it needs of its environment.
     pub fn system(launchctl: &'a dyn Launchctl, state_dir: &Path) -> Result<Desktop<'a>> {
-        let mut env: Vec<(String, String)> = std::env::vars()
-            .filter(|(k, _)| (k == "HOME" || k.starts_with("VRELAY_")) && k != MARKER_ENV)
-            .collect();
-        env.sort();
-        env.push((MARKER_ENV.into(), "1".into()));
-        Ok(Desktop {
+        Ok(Desktop::from_process(
             launchctl,
             // SAFETY: getuid cannot fail.
-            uid: unsafe { libc::getuid() },
-            pid: std::process::id(),
-            exe: std::env::current_exe().map_err(|e| format!("find vrelay's own path: {e}"))?,
-            args: std::env::args().skip(1).collect(),
-            env,
-            state_dir: state_dir.to_path_buf(),
-            inside: is_inside(std::env::var(MARKER_ENV).ok().as_deref()),
+            unsafe { libc::getuid() },
+            std::process::id(),
+            std::env::current_exe().map_err(|e| format!("find vrelay's own path: {e}"))?,
+            std::env::args().skip(1).collect(),
+            std::env::vars_os(),
+            std::env::var(MARKER_ENV).ok().as_deref(),
+            std::env::current_dir().ok(),
+            state_dir,
+        ))
+    }
+
+    /// [`Desktop::system`] with what it reads from the process given.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_process(
+        launchctl: &'a dyn Launchctl,
+        uid: u32,
+        pid: u32,
+        exe: PathBuf,
+        args: Vec<String>,
+        vars: impl IntoIterator<Item = (OsString, OsString)>,
+        marker: Option<&str>,
+        cwd: Option<PathBuf>,
+        state_dir: &Path,
+    ) -> Desktop<'a> {
+        let state_dir = if state_dir.is_relative() {
+            cwd.as_ref()
+                .map_or(state_dir.to_path_buf(), |c| c.join(state_dir))
+        } else {
+            state_dir.to_path_buf()
+        };
+        Desktop {
+            launchctl,
+            uid,
+            pid,
+            exe,
+            args,
+            env: forwarded_env(vars, cwd.as_deref()),
+            state_dir,
+            cwd,
+            inside: is_inside(marker),
             signal: &SIGNAL,
             before_launch: watch_signals,
             poll: Duration::from_millis(100),
-        })
+            check: Duration::from_secs(1),
+            limits: Limits::default(),
+            pid_alive: process_exists,
+        }
     }
 
-    /// `result`, unless it is the Keychain refusing this session: then
-    /// `command` (`login`, `logout`, `status`) runs in the desktop session
-    /// instead, with `out` and `err` getting its output as it comes.
-    pub fn step<T>(
-        &self,
-        command: &str,
-        result: Result<T>,
-        out: &mut dyn Write,
-        err: &mut dyn Write,
-    ) -> Step<T> {
-        match result {
-            Err(e) if !self.inside && secrets::is_session_denied(&e) => {}
-            other => return Step::Done(other),
+    /// Runs `command` (`login`, `logout`, `status`) in the desktop session,
+    /// with `out` and `err` getting its output as it comes.
+    pub fn relaunch(&self, command: &str, out: &mut dyn Write, err: &mut dyn Write) -> Relaunch {
+        if self.inside {
+            return Relaunch::Inside;
         }
         if !self.launchctl.has_gui_session(self.uid) {
-            return Step::Unavailable(format!(
+            return Relaunch::Unavailable(format!(
                 "nobody is logged in at this Mac's desktop, and this session can't use the \
-                 login Keychain (an SSH session, for example). Log in at the Mac (or with \
-                 Screen Sharing), then run `vrelay {command}` again."
+                 login Keychain (an SSH session, or a locked Keychain). Log in at the Mac \
+                 (or with Screen Sharing), then run `vrelay {command}` again."
             ));
         }
         let _ = writeln!(
@@ -355,29 +559,28 @@ impl<'a> Desktop<'a> {
             "This session can't use the login Keychain, so vrelay is running `{command}` in \
              your desktop session."
         );
-        match self.run_job(out, err) {
-            Ok(code) => Step::Relaunched(code),
-            Err(e) => Step::Unavailable(format!(
+        match self.run_job(command, out, err) {
+            Ok(code) => Relaunch::Exit(code),
+            Err(e) => Relaunch::Unavailable(format!(
                 "could not run `{command}` in your desktop session: {e}"
             )),
         }
     }
 
-    /// Makes the run's private folder, new and mode 0700: a folder that
-    /// exists already is never used.
-    fn make_folder(&self) -> Result<PathBuf> {
+    /// Makes the run's private folder, new and mode 0700 (a folder that
+    /// exists already is never used), and returns it with the run's token.
+    fn make_folder(&self) -> Result<(PathBuf, String)> {
         use std::os::unix::fs::DirBuilderExt;
         ensure_dir(&self.state_dir)?;
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
+            .map(|d| d.as_nanos())
             .unwrap_or(0);
         for attempt in 0..100u32 {
-            let path = self
-                .state_dir
-                .join(format!("oneoff-{}-{nanos}-{attempt}", self.pid));
+            let token = format!("{}-{nanos}-{attempt}", self.pid);
+            let path = self.state_dir.join(format!("{FOLDER_PREFIX}{token}"));
             match std::fs::DirBuilder::new().mode(0o700).create(&path) {
-                Ok(()) => return Ok(path),
+                Ok(()) => return Ok((path, token)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(format!("create {}: {e}", path.display())),
             }
@@ -388,15 +591,45 @@ impl<'a> Desktop<'a> {
         ))
     }
 
-    fn run_job(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
-        let label = format!("{LABEL_PREFIX}.{}", self.pid);
+    /// Cleans up after runs that died without doing it themselves (their
+    /// wrapper killed too): the folder of one whose command is gone, and its
+    /// job if launchd still has it.
+    fn sweep_dead_runs(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.state_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(token) = name.strip_prefix(FOLDER_PREFIX) else {
+                continue;
+            };
+            let Some(pid) = token.split('-').next().and_then(|p| p.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid == self.pid || (self.pid_alive)(pid) {
+                continue;
+            }
+            let target = format!("gui/{}/{LABEL_PREFIX}.{token}", self.uid);
+            if self.launchctl.job_state(&target) != JobState::Missing {
+                let _ = self.launchctl.bootout(&target);
+            }
+            let _ = remove_folder(&entry.path(), |p| std::fs::remove_dir_all(p));
+        }
+    }
+
+    fn run_job(&self, command: &str, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32> {
         let domain = format!("gui/{}", self.uid);
+        let (folder, token) = {
+            ensure_dir(&self.state_dir)?;
+            self.sweep_dead_runs();
+            self.make_folder()?
+        };
+        let label = format!("{LABEL_PREFIX}.{token}");
         let target = format!("{domain}/{label}");
-        let folder = self.make_folder()?;
-        // Removes the folder (and boots the job out, once it is loaded) on
-        // every way out of here.
+        // Boots the job out (once it is loaded), waits for launchd to let go
+        // of it, and removes the folder, on every way out of here.
         let mut job = Running {
-            launchctl: self.launchctl,
+            desktop: self,
             target: &target,
             folder: &folder,
             loaded: false,
@@ -420,6 +653,7 @@ impl<'a> Desktop<'a> {
             exe: &self.exe,
             args: &self.args,
             env: &self.env,
+            cwd: self.cwd.as_deref().filter(|c| c.is_dir()),
         })?;
         create_new_private(&plist, body.as_bytes())?;
         (self.before_launch)();
@@ -428,13 +662,30 @@ impl<'a> Desktop<'a> {
             job.loaded = false;
             return Err(e);
         }
+        let started = Instant::now();
+        let mut limit = if command == "login" {
+            self.limits.login
+        } else {
+            self.limits.other
+        };
+        let mut seen = String::new();
         let mut tails = [Tail::new(&out_log), Tail::new(&err_log)];
         let mut checks = 0u32;
-        let every =
-            (Duration::from_secs(1).as_millis() / self.poll.as_millis().max(1)).max(1) as u32;
+        let every = (self.check.as_millis() / self.poll.as_millis().max(1)).max(1) as u32;
         loop {
             tails[0].drain(out)?;
-            tails[1].drain(err)?;
+            let shown = tails[1].drain(err)?;
+            if command == "login" && !shown.is_empty() {
+                // The code login prints expires; wait that long, no longer.
+                seen.push_str(&String::from_utf8_lossy(&shown));
+                if let Some(expires) = parse_expiry(&seen) {
+                    limit = expires + self.limits.grace;
+                    seen.clear();
+                }
+                if seen.len() > 4096 {
+                    seen.drain(..seen.len() - 1024);
+                }
+            }
             let sig = self.signal.load(Ordering::SeqCst);
             if sig != 0 {
                 return Ok(128 + sig);
@@ -445,39 +696,86 @@ impl<'a> Desktop<'a> {
                 return Ok(code);
             }
             checks += 1;
-            if checks.is_multiple_of(every) && !self.launchctl.is_loaded(&target) {
-                tails[0].drain(out)?;
-                tails[1].drain(err)?;
-                return match read_exit(&exit_file) {
-                    Some(code) => Ok(code),
-                    None => Err("the job ended without saying how".into()),
-                };
+            if checks.is_multiple_of(every) {
+                let state = self.launchctl.job_state(&target);
+                if matches!(state, JobState::Exited(_) | JobState::Missing) {
+                    tails[0].drain(out)?;
+                    tails[1].drain(err)?;
+                    // The exit file is the wrapper's own word, if it got to say it.
+                    return match (read_exit(&exit_file), state) {
+                        (Some(code), _) => Ok(code),
+                        (None, JobState::Exited(Some(code))) => Ok(code),
+                        (None, JobState::Exited(None)) => {
+                            Err("the job ended and launchd did not say how".into())
+                        }
+                        (None, _) => Err("the job is gone and did not say how it ended".into()),
+                    };
+                }
+            }
+            if started.elapsed() >= limit {
+                return Err(format!(
+                    "it did not finish within {} and was stopped",
+                    describe_duration(limit)
+                ));
             }
             std::thread::sleep(self.poll);
         }
     }
 }
 
+fn describe_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 120 && s.is_multiple_of(60) {
+        format!("{} minutes", s / 60)
+    } else {
+        format!("{s} seconds")
+    }
+}
+
 /// The job as far as it has got; dropping it boots the job out (if it was
-/// loaded) and removes its folder.
-struct Running<'a> {
-    launchctl: &'a dyn Launchctl,
-    target: &'a str,
-    folder: &'a Path,
+/// loaded), waits for launchd to let go of it, and removes its folder.
+struct Running<'a, 'b> {
+    desktop: &'b Desktop<'a>,
+    target: &'b str,
+    folder: &'b Path,
     loaded: bool,
 }
 
-impl Drop for Running<'_> {
+impl Drop for Running<'_, '_> {
     fn drop(&mut self) {
+        let d = self.desktop;
         if self.loaded {
-            if let Err(e) = self.launchctl.bootout(self.target) {
+            if let Err(e) = d.launchctl.bootout(self.target) {
                 eprintln!("vrelay: could not stop the job {}: {e}", self.target);
             }
-        }
-        if let Err(e) = std::fs::remove_dir_all(self.folder) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("vrelay: could not remove {}: {e}", self.folder.display());
+            // Until launchd has let go, the job (its dying shell) may still
+            // write into the folder, and the removal would race it.
+            let end = Instant::now() + d.limits.unload;
+            while d.launchctl.job_state(self.target) != JobState::Missing && Instant::now() < end {
+                std::thread::sleep(d.poll.min(Duration::from_millis(100)));
             }
+        }
+        if let Err(e) = remove_folder(self.folder, |p| std::fs::remove_dir_all(p)) {
+            eprintln!("vrelay: could not remove {}: {e}", self.folder.display());
+        }
+    }
+}
+
+/// Removes `folder`; if that fails (a late write into it, say), once more.
+/// A folder that is already gone is fine.
+fn remove_folder(
+    folder: &Path,
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let tried = |r: std::io::Result<()>| match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    match tried(remove(folder)) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            std::thread::sleep(Duration::from_millis(100));
+            tried(remove(folder))
         }
     }
 }
@@ -512,24 +810,28 @@ impl Tail {
         }
     }
 
-    fn drain(&mut self, to: &mut dyn Write) -> Result<()> {
+    /// Writes what is new to `to` and returns it. An error only if `to` does
+    /// not take it (the terminal went away): there is no one to show the job
+    /// to, so the run stops, and the job with it.
+    fn drain(&mut self, to: &mut dyn Write) -> Result<Vec<u8>> {
         let Ok(mut f) = std::fs::File::open(&self.path) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         if f.seek(SeekFrom::Start(self.offset)).is_err() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut buf = Vec::new();
         if f.read_to_end(&mut buf).is_err() || buf.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.offset += buf.len() as u64;
-        // A closed pipe (the person's terminal went away) is not worth stopping for.
-        let _ = to.write_all(&buf).and_then(|()| to.flush());
-        Ok(())
+        to.write_all(&buf)
+            .and_then(|()| to.flush())
+            .map_err(|e| format!("the output could not be shown ({e})"))?;
+        Ok(buf)
     }
 }
 
 #[cfg(test)]
 #[path = "desktop_tests.rs"]
-mod tests;
+pub(crate) mod tests;

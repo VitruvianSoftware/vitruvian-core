@@ -33,7 +33,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::config::STATUS_STALE_SECS;
-use crate::secrets::{self, SecretStore};
+use crate::secrets::{self, SecretError, SecretStore};
 use crate::state::{load_device, parse_tokens, status_path};
 
 /// A pong this recent, after the welcome, means the link is up.
@@ -241,9 +241,9 @@ fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
 pub enum SignIn {
     SignedIn,
     SignedOut,
-    /// The store would not answer (the message says why): not the same as
+    /// The store would not answer (the error says why): not the same as
     /// signed out, so it is never reported as that.
-    Unknown(String),
+    Unknown(SecretError),
 }
 
 /// Reads the sign-in from `store`. A store that fails is [`SignIn::Unknown`];
@@ -252,13 +252,13 @@ pub fn sign_in_state(store: &dyn SecretStore) -> SignIn {
     match store.get(secrets::TOKENS) {
         Ok(Some(bytes)) if parse_tokens(&bytes).is_ok() => SignIn::SignedIn,
         Ok(_) => SignIn::SignedOut,
-        Err(e) => SignIn::Unknown(e.0),
+        Err(e) => SignIn::Unknown(e),
     }
 }
 
 /// What `Sign-in:` says when the store would not answer.
-fn unknown_sign_in(why: &str) -> String {
-    if secrets::is_session_denied(why) {
+fn unknown_sign_in(why: &SecretError) -> String {
+    if why.is_session_refused() {
         "unknown (this session can't read the login Keychain)".into()
     } else {
         format!("unknown ({why})")
@@ -271,12 +271,17 @@ pub fn render(dir: &Path, now: u64) -> String {
 
 /// [`render`] with the secret store given.
 pub fn render_with(dir: &Path, now: u64, store: &dyn SecretStore) -> String {
+    render_for(dir, now, &sign_in_state(store))
+}
+
+/// [`render`] with the sign-in already read.
+pub fn render_for(dir: &Path, now: u64, sign_in: &SignIn) -> String {
     let mut out = String::new();
-    match sign_in_state(store) {
+    match sign_in {
         SignIn::SignedIn => out.push_str("Sign-in:  signed in\n"),
         SignIn::SignedOut => out.push_str("Sign-in:  signed out (run `vrelay login`)\n"),
         SignIn::Unknown(why) => {
-            out.push_str(&format!("Sign-in:  {}\n", unknown_sign_in(&why)));
+            out.push_str(&format!("Sign-in:  {}\n", unknown_sign_in(why)));
             // The running vrelay reads the same Keychain from the desktop
             // session, where it works: if its link is up, it is signed in.
             if link_state(dir, now) == Link::Connected {
@@ -419,8 +424,8 @@ mod tests {
         struct Locked;
         impl SecretStore for Locked {
             fn get(&self, _: &str) -> Result<Option<Vec<u8>>, secrets::SecretError> {
-                Err(secrets::SecretError(
-                    "read tokens from the Keychain: locked".into(),
+                Err(secrets::SecretError::new(
+                    "read tokens from the Keychain: locked",
                 ))
             }
             fn set(&self, _: &str, _: &[u8]) -> Result<(), secrets::SecretError> {

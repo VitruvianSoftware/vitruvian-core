@@ -35,6 +35,7 @@ pub mod link;
 pub mod mcp;
 pub mod proc;
 pub mod prompt;
+pub mod relaunch;
 pub mod rules;
 pub mod secrets;
 pub mod state;
