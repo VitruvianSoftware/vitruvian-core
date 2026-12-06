@@ -6,6 +6,8 @@ from dashhub.api import Plugin, action, button, control, field, slider
 
 if sys.platform == "win32":
     from .gg import Backend
+elif sys.platform == "darwin":
+    from .macos import Backend
 else:
     from .linux import Backend
 

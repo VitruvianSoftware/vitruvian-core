@@ -35,6 +35,11 @@ elif sys.platform.startswith("linux"):
 
     def process_for(path):
         return process_of(path) if path else ""
+elif sys.platform == "darwin":
+    from .builtin.macos import app_icon, browse_program, installed_apps, process_list, process_of, running_apps
+
+    def process_for(path):
+        return process_of(path) if path else ""
 else:
     def process_for(_):
         return ""
