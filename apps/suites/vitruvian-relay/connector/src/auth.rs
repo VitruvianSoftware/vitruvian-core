@@ -167,6 +167,18 @@ fn discover(agent: &ureq::Agent, issuer: &str) -> Result<Endpoints> {
     })
 }
 
+/// How long the code lasts, as login prints it: whole minutes rounded up
+/// (never less than what is left), or seconds when under a minute. Whatever
+/// reads it (`desktop::parse_expiry`) relies on that.
+pub fn describe_expiry(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs} second{}", if secs == 1 { "" } else { "s" })
+    } else {
+        let m = secs.div_ceil(60);
+        format!("{m} minute{}", if m == 1 { "" } else { "s" })
+    }
+}
+
 /// Device-flow sign-in: prints a code, waits while the person approves it in a
 /// browser, returns the tokens. The caller saves them.
 pub fn login(cfg: &Config) -> Result<Tokens> {
@@ -191,7 +203,7 @@ pub fn login(cfg: &Config) -> Result<Tokens> {
             .unwrap_or(&start.verification_uri)
     );
     eprintln!("  Code:  {}", start.user_code);
-    eprintln!("  (expires in {} minutes)", start.expires_in_secs / 60);
+    eprintln!("  (expires in {})", describe_expiry(start.expires_in_secs));
     eprintln!();
 
     let began = Instant::now();
@@ -623,6 +635,28 @@ pub fn parse_login_args(args: &[String]) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_printed_expiry_never_undercounts() {
+        assert_eq!(describe_expiry(300), "5 minutes");
+        assert_eq!(describe_expiry(299), "5 minutes", "299 s is not 4 minutes");
+        assert_eq!(describe_expiry(301), "6 minutes");
+        assert_eq!(describe_expiry(60), "1 minute");
+        assert_eq!(describe_expiry(59), "59 seconds");
+        assert_eq!(describe_expiry(1), "1 second");
+        assert_eq!(describe_expiry(0), "0 seconds");
+        // And what reads it never gets less than there is.
+        for secs in [0, 1, 30, 59, 60, 61, 299, 300, 301, 600, 1799] {
+            let text = format!("  (expires in {})", describe_expiry(secs));
+            let read = crate::desktop::parse_expiry(&text).unwrap();
+            assert!(
+                read.as_secs() >= secs,
+                "{secs} s printed as {text}, read as {read:?}"
+            );
+            assert!(read.as_secs() < secs + 60, "{secs} s: {read:?}");
+        }
+    }
+
     use crate::state::{load_tokens, test_dir, token_path};
     use std::io::{Read, Write};
     use std::net::TcpListener;

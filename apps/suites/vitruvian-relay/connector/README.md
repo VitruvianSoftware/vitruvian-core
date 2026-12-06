@@ -295,6 +295,30 @@ codex-cli 0.174.0 in a scratch `CODEX_HOME`, installing 0.1.1.)
 | `vrelay agents install\|uninstall [--agents <list>] [--command <path>]` | Sets the plugin up in, or takes it out of, Claude Code, Claude Desktop, Codex, Antigravity and OpenCode (and removes what an earlier vrelay put in Gemini CLI) |
 | `vrelay run` | The agent itself (launchd runs it) |
 
+### Over SSH
+
+macOS does not let a process in an SSH session use the login Keychain, even
+when you are also logged in at the Mac's desktop and the Keychain is unlocked
+(it answers "User interaction is not allowed", error -25308; a locked Keychain
+with nobody to ask gives the same answer). When that happens, `vrelay login`,
+`logout` and `status` run themselves again as a one-off launchd job in your
+desktop session, where the Keychain answers, and show you its output as it
+arrives (so the URL and code from `login` appear at once). The exit code is
+the job's. The job's files are removed when it ends, also on Ctrl-C and when
+the SSH connection drops (if vrelay itself is killed, the job notices within a
+second, stops, and removes them). A run that takes too long is stopped: `login`
+after the code it printed has expired (10 minutes if it printed none), the
+others after 60 seconds. No password is asked and nothing appears on the screen.
+
+If nobody is logged in at the Mac's desktop there is nothing to run it in:
+`login` and `logout` say so and fail; log in at the Mac (or with Screen
+Sharing) and run the command again. `status` then prints `Sign-in:  unknown`
+(never "signed out", which it cannot know) and **exits 1**, so a script can tell
+"signed in or out" (0) from "could not tell" (1); if the running vrelay's link
+is connected it adds that you are signed in as far as that vrelay is concerned.
+The LaunchAgent (`vrelay run`) is not affected: it already runs in the desktop
+session.
+
 ## Files
 
 | Where | What |
