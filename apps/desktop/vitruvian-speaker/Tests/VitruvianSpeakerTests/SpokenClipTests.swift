@@ -440,34 +440,43 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
         #expect(raw.dropFirst(44) == pieces.reduce(Data(), { $0 + Data($1) }))
     }
 
-    /// Counts what is played and how many pieces were asked of the stream.
+    /// Counts what is played, and whether the stream had been closed by the
+    /// time playback was told to finish.
     private final class Tally: @unchecked Sendable {
         private let lock = NSLock()
         private var _played = 0
-        private var _pulled = 0
+        private var _terminated = false
+        private var _terminatedAtFinish: Bool?
         var played: Int { lock.withLock { _played } }
-        var pulled: Int { lock.withLock { _pulled } }
+        var terminated: Bool { lock.withLock { _terminated } }
+        var terminatedAtFinish: Bool? { lock.withLock { _terminatedAtFinish } }
         func play(_ bytes: Int) { lock.withLock { _played += bytes } }
-        func pull() { lock.withLock { _pulled += 1 } }
+        func terminate() { lock.withLock { _terminated = true } }
+        func finishing() { lock.withLock { _terminatedAtFinish = _terminated } }
     }
 
     private final class TallyPlayer: PCMStreamPlaying, @unchecked Sendable {
         let tally: Tally
         init(_ tally: Tally) { self.tally = tally }
         func enqueue(_ pcm: Data) throws { tally.play(pcm.count) }
-        func finish() async throws {}
+        func finish() async throws { tally.finishing() }
         func stop() {}
     }
 
-    /// `seconds` of audio in 0.1 s pieces, made one at a time as asked for.
-    private func endless(_ tally: Tally, pieces: Int) -> AIVoiceAudioStream {
-        var made = 0
-        return AIVoiceAudioStream(AsyncThrowingStream(unfolding: {
-            guard made < pieces else { return nil }
-            made += 1
-            tally.pull()
-            return tone(2_400)
-        }))
+    /// Like the server's stream: 0.1 s pieces made by a producer of its own
+    /// for as long as the stream is open (up to `pieces`, then it ends), and
+    /// an `onTermination` that says when it was closed.
+    private func producing(_ tally: Tally, pieces: Int) -> AIVoiceAudioStream {
+        AIVoiceAudioStream.make { c in
+            c.onTermination = { _ in tally.terminate() }
+            Thread {
+                for _ in 0..<pieces {
+                    guard case .enqueued = c.yield(tone(2_400)) else { return }
+                    usleep(2_000)
+                }
+                c.finish()
+            }.start()
+        }
     }
 
     private final class Lines: @unchecked Sendable {
@@ -477,47 +486,54 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
         func add(_ line: String) { lock.withLock { _all.append(line) } }
     }
 
-    /// The server honoured the allowance: the audio ends exactly there. That
-    /// is a voice that ran on past its text; it is said, and kept as such.
-    @Test func audioThatFillsTheAllowanceIsKeptAsRanOn() async throws {
+    /// Audio that ends exactly at the limit may be the server's own stop at
+    /// `max_tokens`, or the end of the words: it is said to have reached the
+    /// limit, and kept as finished, not as having run on.
+    @Test func audioThatEndsAtTheLimitIsAFinishThatReachedIt() async throws {
         let root = try scratch()
         let store = SpokenClipStore(root: root, log: { _ in })
         let clock = ManualClock(start)
         let tally = Tally()
         let lines = Lines()
-        let recorder = store.begin(text: "Ran on.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
+        let recorder = store.begin(text: "Full.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
         try await AIVoiceSpeaker.play(
-            endless(tally, pieces: 5), makePlayer: { TallyPlayer(tally) }, text: "Ran on.", started: { _ in },
+            producing(tally, pieces: 5), makePlayer: { TallyPlayer(tally) }, text: "Full.", started: { _ in },
             log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 0.5, clock: clock.clock, recorder: recorder)
         recorder.finish(.finished)
-        #expect(lines.all.contains("AI voice ran on past the text; cut at 0.5 s."), "\(lines.all)")
+        #expect(lines.all.contains("AI voice: reached its length limit at 0.5 s."), "\(lines.all)")
+        #expect(!lines.all.contains { $0.contains("more audio came") })
         let saved = try #require(store.list().first)
-        #expect(saved.outcome == .ranOn)
-        #expect(saved.message == "ran on past the text; cut at 0.5 s")
+        #expect(saved.outcome == .finished)
+        #expect(saved.message == nil)
         #expect(tally.played == 24_000, "all 0.5 s was played")
     }
 
-    /// The server did not honour it: playback stops at the allowance, and no
-    /// more is asked of the stream, which stops the server making it.
-    @Test func audioPastTheAllowanceIsCutThereAndTheStreamLeftOff() async throws {
+    /// More audio than the limit: playback stops there, and the stream is
+    /// closed then (its `onTermination` runs before playback finishes), which
+    /// for the server's stream hangs up so it stops making audio.
+    @Test func audioPastTheLimitIsCutThereAndTheStreamClosed() async throws {
         let root = try scratch()
         let store = SpokenClipStore(root: root, log: { _ in })
         let clock = ManualClock(start)
         let tally = Tally()
         let lines = Lines()
         let recorder = store.begin(text: "Ran on.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
+        let stream = producing(tally, pieces: 100_000)
         try await AIVoiceSpeaker.play(
-            endless(tally, pieces: 600), makePlayer: { TallyPlayer(tally) }, text: "Ran on.", started: { _ in },
+            stream, makePlayer: { TallyPlayer(tally) }, text: "Ran on.", started: { _ in },
             log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 0.52, clock: clock.clock, recorder: recorder)
         recorder.finish(.finished)
         #expect(tally.played == 24_960, "0.52 s played, the rest of the piece that crossed it dropped")
-        #expect(tally.pulled < 10, "the stream was left off, not read to its end: \(tally.pulled)")
-        #expect(lines.all.contains("AI voice ran on past the text; cut at 0.5 s."), "\(lines.all)")
-        #expect(try #require(store.list().first).outcome == .ranOn)
+        #expect(tally.terminatedAtFinish == true, "the stream was closed at the cut, not left to its producer")
+        #expect(lines.all.contains("AI voice: more audio came past its length limit; cut at 0.5 s."), "\(lines.all)")
+        let saved = try #require(store.list().first)
+        #expect(saved.outcome == .ranOn)
+        #expect(saved.message == "more audio came past its length limit; cut at 0.5 s")
+        withExtendedLifetime(stream) {}
     }
 
-    /// Audio that ends short of the allowance is the text, said in full.
-    @Test func audioShortOfTheAllowanceIsNotRanOn() async throws {
+    /// Audio that ends short of the limit is the text, said in full.
+    @Test func audioShortOfTheLimitIsAPlainFinish() async throws {
         let root = try scratch()
         let store = SpokenClipStore(root: root, log: { _ in })
         let clock = ManualClock(start)
@@ -525,10 +541,10 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
         let lines = Lines()
         let recorder = store.begin(text: "Fine.", voiceID: "aiden", source: "Claude Code", clock: clock.clock)
         try await AIVoiceSpeaker.play(
-            endless(tally, pieces: 5), makePlayer: { TallyPlayer(tally) }, text: "Fine.", started: { _ in },
-            log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 10, clock: clock.clock, recorder: recorder)
+            producing(tally, pieces: 5), makePlayer: { TallyPlayer(tally) }, text: "Fine.", started: { _ in },
+            log: { lines.add($0) }, pacing: .fixedPrebuffer, runOnLimit: 0.54, clock: clock.clock, recorder: recorder)
         recorder.finish(.finished)
-        #expect(!lines.all.contains { $0.contains("ran on") })
+        #expect(!lines.all.contains { $0.contains("length limit") }, "\(lines.all)")
         #expect(try #require(store.list().first).outcome == .finished)
         #expect(tally.played == 24_000)
     }

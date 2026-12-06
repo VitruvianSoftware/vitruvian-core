@@ -120,9 +120,10 @@ public enum AIVoiceSpeed {
     public static let tokensPerSecond = 12.5
 
     /// How much longer than its estimate a text's audio may be. The estimate
-    /// is already 15% long (`safety`); on the dev Mac (19 kept clips, Narrator
-    /// Velvet) this left the slowest real speech at least 1.5x the room it
-    /// needed, slack included.
+    /// already takes the voice as 15% slower than measured (`safety`); on the
+    /// dev Mac (19 kept clips, Narrator Velvet, measured 2.58 words a second)
+    /// this left the slowest real speech 1.51x the room it needed, slack
+    /// included.
     public static let runOnMargin = 1.3
 
     /// Seconds added on top: the silence before and after the words, and
@@ -130,26 +131,63 @@ public enum AIVoiceSpeed {
     /// took 8.6 s).
     public static let runOnSlack: TimeInterval = 6
 
+    /// The speed the allowance takes for a voice with no measurement, or one
+    /// whose measurement says it is slower than `bounds` allows (the estimate
+    /// would clamp it up, and cut it short): 1 word a second. Every voice
+    /// measured so far speaks at 2.30 to 3.04 (saved voices' clips, stock
+    /// voices), and the slowest real announcement kept was 1.99; this is
+    /// half that, and under the slowest speed the estimate ever takes (1.2).
+    public static let allowanceFloorWordsPerSecond = 1.0
+
     /// Never fewer frames than 10 s: a one-word announcement is never cut.
     public static let minimumTokens = 125
 
     /// Never more than the model's own ceiling (`max_new_tokens`).
     public static let maximumTokens = 8192
 
+    /// The speed the allowance is sized from: `measured` less the safety, not
+    /// clamped up. A voice measured slower than `bounds` is taken at no more
+    /// than `allowanceFloorWordsPerSecond`, and one with no measurement at
+    /// that floor, where the estimate would take 1.2 or the Mac voice's 2.5
+    /// and cut a slow voice mid-sentence. Clamping down is kept: a slower
+    /// speed only allows more.
+    public static func allowanceWordsPerSecond(measured: Double?) -> Double {
+        guard let measured, measured.isFinite, measured > 0 else { return allowanceFloorWordsPerSecond }
+        let speed = measured * safety
+        if speed < bounds.lowerBound { return min(speed, allowanceFloorWordsPerSecond) }
+        return min(speed, bounds.upperBound)
+    }
+
     /// The most audio the server is asked to make for `text`, as frames to
-    /// send it (`max_tokens`) and the seconds they come to. Qwen3-TTS now and
-    /// then never says it is done and runs on past the text, babbling, until
-    /// its own ceiling: 655 s for a 95 s text. Past this it stops instead, and
-    /// the player cuts there if a server does not.
-    public static func allowance(for text: String, wordsPerSecond: Double) -> (tokens: Int, seconds: TimeInterval) {
-        let seconds = estimatedSeconds(for: text, wordsPerSecond: wordsPerSecond) * runOnMargin + runOnSlack
+    /// send it (`max_tokens`) and the seconds they come to, for a voice
+    /// measured at `measuredWordsPerSecond` (nil: not measured). Qwen3-TTS now
+    /// and then never says it is done and runs on past the text until its own
+    /// ceiling: 655 s for a 95 s text. Past this it stops instead, and the
+    /// player cuts there if a server does not.
+    public static func allowance(for text: String, measuredWordsPerSecond: Double?) -> (tokens: Int, seconds: TimeInterval) {
+        let speed = allowanceWordsPerSecond(measured: measuredWordsPerSecond)
+        let seconds = estimatedSeconds(for: text, wordsPerSecond: speed) * runOnMargin + runOnSlack
         let tokens = min(maximumTokens, max(minimumTokens, Int((seconds * tokensPerSecond).rounded(.up))))
         return (tokens, Double(tokens) / tokensPerSecond)
+    }
+
+    /// The same for `choice`, measured as `measuredWordsPerSecond(of:store:)` has it.
+    public static func allowance(for text: String, choice: AIVoiceChoice, store: AIVoiceStore) -> (tokens: Int, seconds: TimeInterval) {
+        allowance(for: text, measuredWordsPerSecond: measuredWordsPerSecond(of: choice, store: store))
     }
 
     /// The longest speech in `text` is allowed to take: as `LocalSpeaker.timeLimit`,
     /// from this voice's estimate.
     public static func timeLimit(for text: String, wordsPerSecond: Double) -> TimeInterval {
         min(estimatedSeconds(for: text, wordsPerSecond: wordsPerSecond) * 3 + 15, 280)
+    }
+
+    /// The same, but never shorter than `allowance` plus `runOnSlack` (time
+    /// for the first audio), up to the same 280: a voice slower than the
+    /// estimate takes it (its allowance is sized from the unclamped speed) is
+    /// not cut by the time limit before its allowance. For a measured voice
+    /// the plain limit is always the longer, so nothing changes for it.
+    public static func timeLimit(for text: String, wordsPerSecond: Double, allowance: TimeInterval) -> TimeInterval {
+        max(timeLimit(for: text, wordsPerSecond: wordsPerSecond), min(allowance + runOnSlack, 280))
     }
 }

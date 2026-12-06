@@ -290,11 +290,12 @@ private func toneFile(seconds: Double, rate: Double = 44_100, channels: AVAudioC
         let store = AIVoiceStore(root: root)
         let saved = [AIVoiceEntry(id: "n-0001", name: "N", transcript: "Words.", source: .recorded, created: Date())]
         let text = Array(repeating: "word", count: 120).joined(separator: " ")
-        for id in ["serena", "n-0001"] {
-            let choice = AIVoiceChoice.resolve(id, saved: saved)
-            let expected = AIVoiceSpeed.allowance(for: text, wordsPerSecond: AIVoiceSpeed.wordsPerSecond(for: choice, store: store))
-            #expect(AIVoiceRequest.speech(text, choice: choice, store: store)?["max_tokens"] as? Int == expected.tokens, "\(id)")
-        }
+        // Serena is measured at 2.54 words a second: 979 frames (78.3 s).
+        let serena = AIVoiceRequest.speech(text, choice: AIVoiceChoice.resolve("serena", saved: saved), store: store)
+        #expect(serena?["max_tokens"] as? Int == 979)
+        // A saved voice with no clip to measure is taken at 1 word a second: 162 s.
+        let mine = AIVoiceRequest.speech(text, choice: AIVoiceChoice.resolve("n-0001", saved: saved), store: store)
+        #expect(mine?["max_tokens"] as? Int == 2025)
         #expect(AIVoiceRequest.stock("Hi.", speaker: "Ryan", maxTokens: 300)["max_tokens"] as? Int == 300)
         #expect(AIVoiceRequest.design("Hi.", description: "Warm.")["max_tokens"] == nil)
     }

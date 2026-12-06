@@ -219,8 +219,7 @@ public enum AIVoiceRequest {
     /// The body for `text` in `choice`, asking for no more audio than the
     /// text's allowance (`AIVoiceSpeed.allowance`); nil for a missing voice.
     public static func speech(_ text: String, choice: AIVoiceChoice, store: AIVoiceStore) -> [String: Any]? {
-        let tokens = AIVoiceSpeed.allowance(
-            for: text, wordsPerSecond: AIVoiceSpeed.wordsPerSecond(for: choice, store: store)).tokens
+        let tokens = AIVoiceSpeed.allowance(for: text, choice: choice, store: store).tokens
         switch choice {
         case .stock(let stock):
             return Self.stock(text, speaker: stock.speaker, maxTokens: tokens)

@@ -90,8 +90,8 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
         case cancelled
         /// Nothing was heard in the AI voice: the Mac voice said it.
         case fellBack = "fell_back"
-        /// The voice ran on past the text, to its allowance
-        /// (`AIVoiceSpeed.allowance`), and was cut there.
+        /// More audio came than the text's length limit
+        /// (`AIVoiceSpeed.allowance`): it was cut there and the rest dropped.
         case ranOn = "ran_on"
     }
 
@@ -685,12 +685,12 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
     /// The speech's time limit ended it.
     public func timedOutWhilePlaying() { lock.withLock { timedOut = true } }
 
-    /// The voice ran on past the text and was cut `seconds` in.
+    /// More audio came than the length limit; it was cut `seconds` in.
     public func ranOn(cutAt seconds: Double) { lock.withLock { ranOnAt = seconds } }
 
-    /// The record's words for a voice cut where it ran on.
+    /// The record's words for audio cut at the length limit.
     static func ranOnMessage(_ seconds: Double) -> String {
-        String(format: "ran on past the text; cut at %.1f s", seconds)
+        String(format: "more audio came past its length limit; cut at %.1f s", seconds)
     }
 
     public func bufferPlayed(frames: Int) {
@@ -705,8 +705,8 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
 
     /// Writes the clip, once; a failure is logged, never thrown, so the
     /// announcement is not affected. An interruption by the time limit is
-    /// kept as timed out, and one that finished after being cut where it
-    /// ran on as ran on.
+    /// kept as timed out, and one that finished after more audio came past
+    /// its length limit as ran on.
     public func finish(_ outcome: SpokenClipRecord.Outcome, message: String? = nil) {
         let now = clock.now()
         let snapshot: (SpokenClipRecord, Data)? = lock.withLock {
