@@ -178,12 +178,35 @@ public struct AIVoiceHTTPParser: Sendable {
 /// wraps, whose loop simply ends when the task reading it is cancelled,
 /// its loop throws `CancellationError` then: a cancelled request is never
 /// taken for one that finished.
+///
+/// `cancel()` closes it from the reading side, whether or not anything is
+/// waiting on it: for the server's stream that hangs up the socket, so the
+/// server stops making audio. Dropping a reader that is not waiting does
+/// not; the stream lives on with its producer.
 public struct AIVoiceAudioStream: AsyncSequence, Sendable {
     public typealias Element = Data
 
     let base: AsyncThrowingStream<Data, Error>
+    private let onCancel: @Sendable () -> Void
 
-    public init(_ base: AsyncThrowingStream<Data, Error>) { self.base = base }
+    /// `onCancel` is what `cancel()` does; by default, nothing.
+    public init(_ base: AsyncThrowingStream<Data, Error>, onCancel: @escaping @Sendable () -> Void = {}) {
+        self.base = base
+        self.onCancel = onCancel
+    }
+
+    /// A stream fed through `build`'s continuation, whose `cancel()`
+    /// finishes it, so its `onTermination` runs.
+    public static func make(
+        _ build: (AsyncThrowingStream<Data, Error>.Continuation) -> Void
+    ) -> AIVoiceAudioStream {
+        let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+        build(continuation)
+        return AIVoiceAudioStream(stream, onCancel: { continuation.finish() })
+    }
+
+    /// Stops it: no more is made or read.
+    public func cancel() { onCancel() }
 
     public struct AsyncIterator: AsyncIteratorProtocol {
         var base: AsyncThrowingStream<Data, Error>.AsyncIterator
@@ -229,7 +252,7 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
     public func send(_ request: URLRequest) async throws -> (Data, Int) {
         var body = Data()
         let status = StatusBox()
-        for try await part in AIVoiceAudioStream(run(request, failOnError: false, status: { status.set($0) })) {
+        for try await part in run(request, failOnError: false, status: { status.set($0) }) {
             body.append(part)
         }
         return (body, status.value)
@@ -239,18 +262,19 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
     /// from the loop reading it, so a cancelled announcement is never taken
     /// for one that finished.
     public func stream(_ request: URLRequest) -> AIVoiceAudioStream {
-        AIVoiceAudioStream(run(request, failOnError: true, status: { _ in }))
+        run(request, failOnError: true, status: { _ in })
     }
 
     /// The response body, piece by piece. With `failOnError`, an answer
-    /// other than 200 throws with what the server said.
+    /// other than 200 throws with what the server said. Its `cancel()`
+    /// hangs up the socket.
     private func run(_ request: URLRequest, failOnError: Bool,
-                     status: @escaping @Sendable (Int) -> Void) -> AsyncThrowingStream<Data, Error> {
+                     status: @escaping @Sendable (Int) -> Void) -> AIVoiceAudioStream {
         let folder = self.folder
         let name = self.name
         let timeout = idleLimit ?? request.timeoutInterval
-        return AsyncThrowingStream { continuation in
-            let connection = Connection()
+        let connection = Connection()
+        let body = AsyncThrowingStream<Data, Error> { continuation in
             let thread = Thread {
                 do {
                     let fd = try Self.connect(folder: folder, name: name, timeout: timeout)
@@ -293,6 +317,7 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
             continuation.onTermination = { _ in connection.cancel() }
             thread.start()
         }
+        return AIVoiceAudioStream(body, onCancel: { connection.cancel() })
     }
 
     /// `sun_path` holds 104 bytes. A socket whose full path is longer

@@ -938,6 +938,7 @@ private final class HoldingServer: @unchecked Sendable {
                 answer.withUnsafeBytes { raw in _ = write(client, raw.baseAddress, raw.count) }
                 // Held open until the client hangs up.
                 while read(client, &buffer, buffer.count) > 0 {}
+                accepted.add("hung up")
                 Darwin.close(client)
             }
         }.start()
@@ -960,6 +961,24 @@ private final class RecordingPlayer: PCMStreamPlaying, @unchecked Sendable {
     func stop() {}
 }
 
+/// Waits, when told to finish, for the server to see the hang-up.
+private final class HangUpPlayer: PCMStreamPlaying, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes = 0
+    private var hungUp = false
+    let server: HoldingServer
+    init(server: HoldingServer) { self.server = server }
+    var received: Int { lock.withLock { bytes } }
+    var hungUpAtFinish: Bool { lock.withLock { hungUp } }
+    func enqueue(_ pcm: Data) throws { lock.withLock { bytes += pcm.count } }
+    func finish() async throws {
+        await until({ server.accepted.has("hung up") }, within: .seconds(60))
+        let seen = server.accepted.has("hung up")
+        lock.withLock { hungUp = seen }
+    }
+    func stop() {}
+}
+
 @Suite struct AIVoiceCancelTests {
     let request: URLRequest = {
         var r = URLRequest(url: URL(string: "http://localhost/v1/audio/speech")!, timeoutInterval: 60)
@@ -978,6 +997,21 @@ private final class RecordingPlayer: PCMStreamPlaying, @unchecked Sendable {
         await until { pieces.has("piece") }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    /// Audio past the text's length limit closes the server's stream at the
+    /// cut: the server sees the hang-up while the speech is still finishing,
+    /// so it stops making audio. Dropping the reader alone does not hang up.
+    @Test func audioPastTheLengthLimitHangsUpOnTheServer() async throws {
+        // 0.2 s of audio, then held open like a server still generating.
+        let server = try HoldingServer(answer: Data("HTTP/1.1 200 OK\r\n\r\n".utf8) + Data(count: 9_600))
+        defer { server.close() }
+        let player = HangUpPlayer(server: server)
+        try await AIVoiceSpeaker.play(
+            server.http.stream(request), makePlayer: { player }, text: "Ran on.", started: { _ in },
+            log: { _ in }, pacing: .fixedPrebuffer, runOnLimit: 0.1)
+        #expect(player.hungUpAtFinish, "the server saw the hang-up before the speech finished")
+        #expect(player.received == 4_800, "0.1 s played")
     }
 
     @Test func cancellingASendThrowsCancellation() async throws {

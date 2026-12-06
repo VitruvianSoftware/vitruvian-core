@@ -250,3 +250,101 @@ private func words(_ count: Int) -> String { Array(repeating: "word", count: cou
         #expect(entry.wordsPerSecond == 2.5)
     }
 }
+
+// How much audio the server may make for a text (`AIVoiceSpeed.allowance`):
+// the text's estimate made 30% long, plus 6 s, in the model's 12.5 frames a
+// second, never under 10 s nor over the model's own 8,192 frames. The speed is
+// the voice's measured one less the 15% safety, never clamped up: a voice
+// with no measurement, or one measured slower than the estimate allows, is
+// taken at 1 word a second. Without a limit, a voice that never said it was
+// done ran on for 655 s on 2026-12-06.
+@Suite struct AIVoiceAllowanceTests {
+    @Test func theAllowanceIsTheEstimateMadeLongPlusSlackInFrames() {
+        // Measured at 2 words a second: 1.7 after the safety, 100 words take
+        // 58.8 s, and 58.8 x 1.3 + 6 = 82.5 s.
+        let allowance = AIVoiceSpeed.allowance(for: words(100), measuredWordsPerSecond: 2)
+        #expect(allowance.tokens == 1031, "82.5 s at 12.5 frames a second, rounded up")
+        #expect(abs(allowance.seconds - 82.48) < 1e-9, "what 1031 frames sound like")
+        #expect(AIVoiceSpeed.tokensPerSecond == 12.5)
+        #expect(AIVoiceSpeed.runOnMargin == 1.3)
+        #expect(AIVoiceSpeed.runOnSlack == 6)
+    }
+
+    @Test func aShortTextIsAllowedTenSeconds() {
+        let allowance = AIVoiceSpeed.allowance(for: "Done.", measuredWordsPerSecond: 4)
+        #expect(allowance.tokens == AIVoiceSpeed.minimumTokens)
+        #expect(AIVoiceSpeed.minimumTokens == 125)
+        #expect(allowance.seconds == 10)
+    }
+
+    @Test func aHugeTextIsAllowedNoMoreThanTheModelWould() {
+        let allowance = AIVoiceSpeed.allowance(for: words(10_000), measuredWordsPerSecond: nil)
+        #expect(allowance.tokens == 8192)
+        #expect(AIVoiceSpeed.maximumTokens == 8192)
+        #expect(abs(allowance.seconds - 655.36) < 1e-9)
+    }
+
+    /// Narrator Velvet's reference clip measures 2.58 words a second. The
+    /// text that ran on (307 spoken words) is now stopped at 188 s, not 655.
+    @Test func theTextThatRanOnIsCutNearThreeMinutes() {
+        let allowance = AIVoiceSpeed.allowance(for: words(307), measuredWordsPerSecond: 2.58)
+        #expect(allowance.tokens == 2350)
+        #expect(abs(allowance.seconds - 188) < 1e-9, "\(allowance.seconds)")
+    }
+
+    /// The slowest real speech kept on the dev Mac, in that same voice
+    /// (measured 2.58), was 17 spoken words in 8.6 s: it has more than 30%
+    /// room.
+    @Test func theSlowestRealSpeechHasRoom() {
+        let allowance = AIVoiceSpeed.allowance(for: words(17), measuredWordsPerSecond: 2.58)
+        #expect(allowance.seconds >= 8.6 * 1.3, "\(allowance.seconds)")
+    }
+
+    /// No measurement: 1 word a second, not the 2.5 the estimate assumes.
+    /// A voice that really speaks at 1 word a second says 60 words in 60 s,
+    /// and has 30% room over that.
+    @Test func anUnmeasuredVoiceIsTakenAtOneWordASecond() {
+        #expect(AIVoiceSpeed.allowanceFloorWordsPerSecond == 1)
+        #expect(AIVoiceSpeed.allowanceWordsPerSecond(measured: nil) == 1)
+        #expect(AIVoiceSpeed.allowanceWordsPerSecond(measured: .nan) == 1)
+        let allowance = AIVoiceSpeed.allowance(for: words(60), measuredWordsPerSecond: nil)
+        #expect(allowance.tokens == 1050)
+        #expect(allowance.seconds >= 60 * 1.3, "\(allowance.seconds)")
+    }
+
+    /// A voice measured slower than the estimate's 1.2 floor is taken at its
+    /// own speed, not clamped up to 1.2, which would cut it mid-sentence.
+    @Test func aSlowVoiceIsTakenAtItsOwnSpeed() {
+        #expect(abs(AIVoiceSpeed.allowanceWordsPerSecond(measured: 1.1) - 0.935) < 1e-9)
+        let allowance = AIVoiceSpeed.allowance(for: words(60), measuredWordsPerSecond: 1.1)
+        #expect(allowance.tokens == 1118)
+        // It really says 60 words in 60 / 0.935 = 64 s.
+        #expect(allowance.seconds >= 60 / 0.935 * 1.3, "\(allowance.seconds)")
+    }
+
+    /// One the estimate would clamp up to 1.2 (1.3 x 0.85 = 1.1) is taken
+    /// at the 1 word a second floor instead.
+    @Test func aVoiceTheEstimateClampsUpIsTakenAtTheFloor() {
+        #expect(AIVoiceSpeed.wordsPerSecond(measured: 1.3) == 1.2, "the estimate clamps it up")
+        #expect(AIVoiceSpeed.allowanceWordsPerSecond(measured: 1.3) == 1)
+        let allowance = AIVoiceSpeed.allowance(for: words(60), measuredWordsPerSecond: 1.3)
+        #expect(allowance.tokens == 1050)
+        #expect(allowance.seconds >= 60 / 1.105 * 1.3, "\(allowance.seconds)")
+    }
+
+    /// Clamping down is kept: a slower speed only allows more.
+    @Test func aVeryFastVoiceIsTakenAtTheUpperBound() {
+        #expect(AIVoiceSpeed.allowanceWordsPerSecond(measured: 5) == 3.5)
+    }
+
+    /// The speech's time limit never ends a voice before its allowance and
+    /// 6 s more (up to the 280 s cap): a slow voice's allowance can pass the
+    /// estimate's limit. A one-word text keeps its 18 s.
+    @Test func theTimeLimitLeavesRoomForTheAllowance() {
+        #expect(abs(AIVoiceSpeed.timeLimit(for: words(100), wordsPerSecond: 1.2) - 265) < 1e-9)
+        #expect(abs(AIVoiceSpeed.timeLimit(for: words(100), wordsPerSecond: 1.2, allowance: 100) - 265) < 1e-9)
+        #expect(AIVoiceSpeed.timeLimit(for: words(100), wordsPerSecond: 1.2, allowance: 265) == 271)
+        #expect(AIVoiceSpeed.timeLimit(for: words(100), wordsPerSecond: 1.2, allowance: 600) == 280)
+        #expect(AIVoiceSpeed.timeLimit(for: "x", wordsPerSecond: 2.584, allowance: 10) == 18)
+    }
+}

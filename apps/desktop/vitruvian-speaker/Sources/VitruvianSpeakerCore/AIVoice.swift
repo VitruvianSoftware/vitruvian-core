@@ -190,15 +190,17 @@ public enum AIVoiceRequest {
     /// American English) means nothing to Qwen3-TTS.
     public static let language = "english"
 
-    /// A stock speaker, streamed as PCM.
-    public static func stock(_ text: String, speaker: String) -> [String: Any] {
-        streaming(text, model: .stock, extra: ["voice": speaker])
+    /// A stock speaker, streamed as PCM; at most `maxTokens` frames when given.
+    public static func stock(_ text: String, speaker: String, maxTokens: Int? = nil) -> [String: Any] {
+        streaming(text, model: .stock, maxTokens: maxTokens, extra: ["voice": speaker])
     }
 
     /// A saved voice, copied from its reference clip, streamed as PCM. The
     /// Base model must not be sent a `voice`.
-    public static func clone(_ text: String, referenceAudio: URL, referenceText: String) -> [String: Any] {
-        streaming(text, model: .clone, extra: ["ref_audio": referenceAudio.path, "ref_text": referenceText])
+    public static func clone(_ text: String, referenceAudio: URL, referenceText: String,
+                             maxTokens: Int? = nil) -> [String: Any] {
+        streaming(text, model: .clone, maxTokens: maxTokens,
+                  extra: ["ref_audio": referenceAudio.path, "ref_text": referenceText])
     }
 
     /// A designed voice reading `text`, as one WAV: the reference clip that
@@ -214,19 +216,23 @@ public enum AIVoiceRequest {
         ]
     }
 
-    /// The body for `text` in `choice`; nil for a missing voice.
+    /// The body for `text` in `choice`, asking for no more audio than the
+    /// text's allowance (`AIVoiceSpeed.allowance`); nil for a missing voice.
     public static func speech(_ text: String, choice: AIVoiceChoice, store: AIVoiceStore) -> [String: Any]? {
+        let tokens = AIVoiceSpeed.allowance(for: text, choice: choice, store: store).tokens
         switch choice {
         case .stock(let stock):
-            return Self.stock(text, speaker: stock.speaker)
+            return Self.stock(text, speaker: stock.speaker, maxTokens: tokens)
         case .saved(let entry):
-            return clone(text, referenceAudio: store.referenceURL(entry.id), referenceText: entry.transcript)
+            return clone(text, referenceAudio: store.referenceURL(entry.id), referenceText: entry.transcript,
+                         maxTokens: tokens)
         case .missing:
             return nil
         }
     }
 
-    private static func streaming(_ text: String, model: AIVoiceModel, extra: [String: Any]) -> [String: Any] {
+    private static func streaming(_ text: String, model: AIVoiceModel, maxTokens: Int?,
+                                  extra: [String: Any]) -> [String: Any] {
         var body: [String: Any] = [
             "model": model.id,
             "input": text,
@@ -235,6 +241,7 @@ public enum AIVoiceRequest {
             "stream": true,
             "streaming_interval": streamingInterval,
         ]
+        if let maxTokens { body["max_tokens"] = maxTokens }
         for (key, value) in extra { body[key] = value }
         return body
     }
