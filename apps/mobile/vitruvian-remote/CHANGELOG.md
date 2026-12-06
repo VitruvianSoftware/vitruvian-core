@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.64](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.63...vitruvian-remote-v0.1.64) (2026-12-06)
+
+
+### Features
+
+* **vitruvian-remote:** answer Claude's questions, plans and forms on the phone ([#5945](https://github.com/VitruvianSoftware/vitruvian-core/issues/5945)) ([5d76415](https://github.com/VitruvianSoftware/vitruvian-core/commit/5d7641554552b1f3c66d28512e72ed211cb3a109))
+
 ## [0.1.63](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.62...vitruvian-remote-v0.1.63) (2026-12-06)
 
 
