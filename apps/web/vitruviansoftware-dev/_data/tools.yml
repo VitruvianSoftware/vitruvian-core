@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-05T23:13:41Z"
+generated: "2026-12-06T08:10:00Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -89,4 +89,17 @@ tools:
     uses:
       - "Show messages and play the alert sound"
       - "Read the clipboard"
+      - "Save its own settings"
+  - id: "dev.vitruvian.hub"
+    name: "Vitruvian Hub"
+    publisher: "VitruvianSoftware"
+    summary: "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
+    version: "0.1.1"
+    source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.1/VitruvianHub-0.1.1-tool.zip"
+    size: "4.7 MB"
+    sha256: "a4b84743957b4cd5284524d9a4a61e778cbb86b34d5332d1a673ebf170d921ee"
+    uses:
+      - "Show messages and play the alert sound"
+      - "Open links"
       - "Save its own settings"

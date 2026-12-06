@@ -73,6 +73,15 @@
       "uploader": "github-actions[bot]",
       "universal": false,
       "releaseWorkflow": "vitruvian-tv-release"
+    },
+    {
+      "id": "dev.vitruvian.hub",
+      "repo": "VitruvianSoftware/vitruvian-core",
+      "tagPrefix": "vitruvian-hub-v",
+      "asset": "VitruvianHub-{version}-tool.zip",
+      "uploader": "github-actions[bot]",
+      "universal": false,
+      "releaseWorkflow": "vitruvian-hub-release"
     }
   ],
   "manual": {
