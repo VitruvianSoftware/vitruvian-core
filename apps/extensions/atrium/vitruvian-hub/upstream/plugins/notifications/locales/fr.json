@@ -1,0 +1,18 @@
+{
+  "notifications.notifications": "Notifications",
+  "notifications.shows_windows_and_extension_notifications_as": "Affiche les notifications de Windows et des extensions, en bandeau et en liste.",
+  "notifications.show_a_banner_when_one_arrives": "Afficher un bandeau à l'arrivée",
+  "notifications.banner_duration_in_seconds": "Durée du bandeau en secondes",
+  "notifications.tap_opens_the_app_on_the_pc": "Toucher une notification ouvre son application sur le PC",
+  "notifications.tap_opens_the_app_hint": "Windows seulement. L'application s'ouvre ou passe au premier plan, mais pas sur le message précis : Windows ne laisse pas DashHub cliquer la notification elle-même. Les notifications des agents ouvrent toujours leur session sur l'écran.",
+  "notifications.open_its_app_on_the_pc": "Ouvrir son application sur le PC",
+  "notifications.apps_text": "Applis",
+  "notifications.all": "Toutes",
+  "notifications.only_those_in_the_list": "Seulement celles de la liste",
+  "notifications.all_except_those_in_the_list": "Toutes sauf celles de la liste",
+  "notifications.app_list": "Liste d'applis",
+  "notifications.dismiss_a_notification": "Retirer une notification",
+  "notifications.notification": "Notification",
+  "notifications.nothing_new": "Rien de neuf",
+  "notifications.notifications_from_windows_and_your_extensions": "Les notifications de Windows et des extensions s'affichent ici."
+}

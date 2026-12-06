@@ -1,0 +1,60 @@
+--- a/server/dashhub/web.py
++++ b/server/dashhub/web.py
+@@ -1,6 +1,7 @@
+ import asyncio
+ import copy
+ import hashlib
++import hmac
+ import ipaddress
+ import json
+ import os
+@@ -8,7 +9,7 @@
+ import sys
+ import threading
+ import time
+-from urllib.parse import quote
++from urllib.parse import quote, urlencode
+ 
+ import aiohttp
+ import psutil
+@@ -123,6 +124,22 @@
+             raise web.HTTPForbidden()
+         if role != "admin" and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
+             raise web.HTTPForbidden()
++        admin_token = os.environ.get("VITRUVIAN_HUB_ADMIN_TOKEN", "")
++        if admin_token and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
++            auth = req.headers.get("Authorization", "")
++            bearer = auth[7:] if auth.startswith("Bearer ") else ""
++            cookie = req.cookies.get("vhub_admin", "")
++            query_token = req.query.get("token", "") if req.method == "GET" and req.path in PC_ONLY else ""
++            if hmac.compare_digest(bearer, admin_token) or hmac.compare_digest(cookie, admin_token):
++                pass
++            elif query_token and hmac.compare_digest(query_token, admin_token):
++                kept = [(k, v) for k, v in req.query.items() if k != "token"]
++                target = req.path + (f"?{urlencode(kept)}" if kept else "")
++                resp = web.HTTPFound(target)
++                resp.set_cookie("vhub_admin", admin_token, httponly=True, samesite="Strict", path="/")
++                return resp
++            else:
++                raise web.HTTPForbidden()
+         if role == "view" and req.method not in READ_ONLY:
+             raise web.HTTPForbidden()
+         req["role"] = role
+@@ -609,6 +626,8 @@
+ 
+ @routes.post("/api/admin/market/install")
+ async def market_install(req):
++    if os.environ.get("VITRUVIAN_HUB_MARKETPLACE") != "1":
++        return web.json_response({"error": "Marketplace plugin installation is disabled in Vitruvian Hub settings."}, status=403)
+     try:
+         body = await req.json()
+         slug, tag = market.check_slug(body.get("slug")), body.get("tag")
+@@ -633,6 +652,8 @@
+ 
+ @routes.post("/api/admin/market/manual")
+ async def market_manual(req):
++    if os.environ.get("VITRUVIAN_HUB_MARKETPLACE") != "1":
++        return web.json_response({"error": "Marketplace plugin installation is disabled in Vitruvian Hub settings."}, status=403)
+     try:
+         if req.content_type == "application/json":
+             url = URL((await req.json()).get("url", "").strip())

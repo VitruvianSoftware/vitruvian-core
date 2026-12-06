@@ -62,6 +62,8 @@ const EXEMPT_PREFIXES: &[&str] = &[
     "apps/desktop/vitruvian-code/macos/claude-helper/bundle/",
     // AGPL-3.0-or-later, with SPDX AGPL headers
     "apps/desktop/vitruvian-courier/",
+    // Vendored MIT upstream DashHub core (Copyright 2026 Alexis Thierry-Bellefond)
+    "apps/extensions/atrium/vitruvian-hub/upstream/",
 ];
 
 /// Whether verify.sh's filters drop this `git ls-files` line.

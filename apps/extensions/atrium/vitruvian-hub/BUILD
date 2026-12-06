@@ -1,0 +1,149 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Vitruvian Hub extension (dev.vitruvian.hub) powered by DashHub (MIT).
+
+Hand-written: Gazelle has no Rust here. Uses the repository's existing crate
+universe (@crates) with no new Cargo dependencies.
+"""
+
+# gazelle:ignore
+
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load(":tool_folder.bzl", "vitruvian_hub_folder")
+
+package(default_visibility = ["//apps/extensions/atrium/vitruvian-hub:__subpackages__"])
+
+rust_binary(
+    name = "vitruvian_hub",
+    srcs = [
+        "src/http_local.rs",
+        "src/main.rs",
+        "src/runtime.rs",
+        "src/sha256.rs",
+        "src/supervisor.rs",
+    ],
+    compile_data = [
+        "python/requirements-arm64.lock",
+        "python/requirements-x86_64.lock",
+    ],
+    edition = "2021",
+    deps = [
+        "//packages/vitruvian-sdk/kits/rust:vitruvian_tool_kit",
+        "@crates//:sentry",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "vitruvian_hub_unit_test",
+    size = "small",
+    crate = ":vitruvian_hub",
+)
+
+filegroup(
+    name = "upstream_files",
+    srcs = glob(["upstream/**"]),
+)
+
+vitruvian_hub_folder(
+    name = "tool-folder",
+    binary = ":vitruvian_hub",
+    license_file = "LICENSE",
+    manifest = "vitruvian-tool.json",
+    notices_file = "THIRD_PARTY_NOTICES.md",
+    out_name = "built/vitruvian-hub",
+    upstream = [":upstream_files"],
+    visibility = ["//visibility:public"],
+)
+
+rust_test(
+    name = "vitruvian_hub_test",
+    size = "small",
+    srcs = ["scripts/src/vitruvian_hub_test.rs"],
+    data = [
+        ":tool-folder",
+        "//packages/vitruvian-sdk:conformance",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_FOLDER": "$(rootpath :tool-folder)",
+        "CONFORMANCE_BIN": "$(rootpath //packages/vitruvian-sdk:conformance)",
+    },
+)
+
+rust_library(
+    name = "publish_tool_lib",
+    srcs = ["scripts/src/publish_tool/lib.rs"],
+    crate_name = "publish_tool_lib",
+    edition = "2021",
+    deps = ["@crates//:serde_json"],
+)
+
+rust_binary(
+    name = "publish-tool",
+    srcs = ["scripts/src/publish_tool/main.rs"],
+    edition = "2021",
+    deps = [":publish_tool_lib"],
+)
+
+rust_test(
+    name = "publish_tool_lib_test",
+    size = "small",
+    crate = ":publish_tool_lib",
+)
+
+rust_test(
+    name = "version_test",
+    size = "small",
+    srcs = ["scripts/src/version_test.rs"],
+    data = [
+        ".release-please-manifest.json",
+        "release-please-config.json",
+        "vitruvian-tool.json",
+    ],
+    edition = "2021",
+    env = {
+        "MANIFEST_PATH": "$(rootpath vitruvian-tool.json)",
+        "RP_CONFIG_PATH": "$(rootpath release-please-config.json)",
+        "RP_MANIFEST_PATH": "$(rootpath .release-please-manifest.json)",
+    },
+    deps = [
+        "//packages/vitruvian-sdk:conformance_lib",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "minos_test",
+    size = "small",
+    srcs = ["scripts/src/minos_test.rs"],
+    data = [
+        ":vitruvian_hub",
+        "//catalog:app_info_plist",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_PATH": "$(rootpath :vitruvian_hub)",
+        "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
+    },
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = ["//catalog:catalog_lib"],
+)

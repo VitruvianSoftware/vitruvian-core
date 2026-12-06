@@ -1,0 +1,165 @@
+.ha-round {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 48px;
+  border-radius: var(--r);
+  background: var(--raise);
+  transition: background 180ms var(--ease), transform 120ms var(--ease);
+}
+
+.ha-round:active {
+  transform: scale(0.96);
+}
+
+.ha-round {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+}
+
+.ha-camera {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.ha-cam {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--tile);
+  color: var(--text-2);
+}
+
+.ha-cam img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ha-camera-name {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  padding: 3px 9px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--tile) 78%, transparent);
+  font-size: calc(12px * var(--ts, 1));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ha-todo {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+.ha-todo .value-head {
+  order: 0;
+  flex: none;
+  padding: 0 4px;
+}
+
+.ha-todo-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.ha-todo-list li {
+  border-bottom: 1px solid var(--line);
+}
+
+.ha-todo-list li:last-child {
+  border-bottom: 0;
+}
+
+.ha-todo-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px;
+  font-size: calc(14px * var(--ts, 1));
+  text-align: left;
+}
+
+.ha-todo-item.done {
+  color: var(--text-2);
+  text-decoration: line-through;
+}
+
+.ha-tick {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+}
+
+.ha-todo-item.done .ha-tick {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.ha-todo-none {
+  padding: 12px 4px;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+}
+
+.ha-todo-add {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.ha-todo-add input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--raise);
+  color: var(--text);
+  font: inherit;
+}
+
+.ha-todo-add input::placeholder {
+  color: var(--text-2);
+}
+
+@container (max-height: 150px) {
+  .ha-todo-add {
+    display: none;
+  }
+}
+
+.hm-controls .ha-cam {
+  height: auto;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--r);
+}

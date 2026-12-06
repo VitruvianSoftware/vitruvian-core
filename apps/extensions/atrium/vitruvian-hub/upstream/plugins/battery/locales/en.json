@@ -1,0 +1,16 @@
+{
+  "battery.batteries": "Batteries",
+  "battery.battery_level_of_wireless_mice_headsets": "Battery level of wireless mice, headsets, phones and controllers.",
+  "battery.warn_below_this_level": "Warn below this level (%)",
+  "battery.use_0_to_turn_warnings_off": "Use 0 to turn warnings off.",
+  "battery.devices_to_show": "Devices to show",
+  "battery.leave_empty_to_show_connected_devices": "Leave empty to show connected devices. A Bluetooth device picked here stays on screen when disconnected, with its last known level.",
+  "battery.bluetooth_device": "Bluetooth device",
+  "battery.xbox_controller_n": "Xbox controller {n}",
+  "battery.low_battery_name": "Low battery: {name}",
+  "battery.level_left": "{level}% left.",
+  "battery.disconnected": "disconnected, ",
+  "battery.level": "{level}%",
+  "battery.no_wireless_devices": "No wireless devices",
+  "battery.connected_mice_headsets_and_controllers_show": "Connected mice, headsets and controllers show up here with their charge."
+}

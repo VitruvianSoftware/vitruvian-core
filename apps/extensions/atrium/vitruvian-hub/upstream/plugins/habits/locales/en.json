@@ -1,0 +1,20 @@
+{
+  "habits.name": "Habit Streaks",
+  "habits.description": "Tick off your habits with a tap and keep your streaks going.",
+  "habits.habits": "Habits",
+  "habits.habits_help": "One per line. Renaming a habit starts its history over.",
+  "habits.streaks": "Streaks",
+  "habits.today": "Today",
+  "habits.habit": "Habit",
+  "habits.icon": "Icon",
+  "habits.tick_off_a_habit": "Tick off a habit",
+  "habits.unknown_habit": "This habit isn't in your list anymore.",
+  "habits.best_run": "Best run",
+  "habits.one_day": "1 day",
+  "habits.n_days": "{n} days",
+  "habits.of_n": "of {n}",
+  "habits.done_today": "Done today",
+  "habits.all_done_today": "All done today",
+  "habits.no_habits": "No habits yet",
+  "habits.no_habits_hint": "Add your habits under Extensions."
+}

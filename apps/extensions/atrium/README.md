@@ -5,4 +5,5 @@ Subsystem blueprint grouping the extensions that live only inside Vitruvian Atri
 
 ## Subdirectories & Boundaries
 - [vitruvian-github](./vitruvian-github/README.md): Contract for apps/extensions/atrium/vitruvian-github
+- [vitruvian-hub](./vitruvian-hub/README.md): Contract for apps/extensions/atrium/vitruvian-hub
 - [vitruvian-tv](./vitruvian-tv/README.md): Contract for apps/extensions/atrium/vitruvian-tv

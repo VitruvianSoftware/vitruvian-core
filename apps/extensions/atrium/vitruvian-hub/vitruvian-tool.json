@@ -1,0 +1,170 @@
+{
+  "id": "dev.vitruvian.hub",
+  "name": {
+    "en": "Vitruvian Hub"
+  },
+  "description": {
+    "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
+  },
+  "version": "0.1.0",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "MIT",
+  "icon": "rectangle.3.group",
+  "uses": [
+    "notify",
+    "open",
+    "storage"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "openEditor",
+        "title": {
+          "en": "Open Dashboard Editor"
+        },
+        "icon": "slider.horizontal.3",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "castDefault",
+        "title": {
+          "en": "Cast dashboard to Hub"
+        },
+        "icon": "tv.and.hifispeaker.fill",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "recastAll",
+        "title": {
+          "en": "Recast all displays"
+        },
+        "icon": "arrow.clockwise",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "stopCasting",
+        "title": {
+          "en": "Stop casting"
+        },
+        "icon": "stop.circle",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "discoverDisplays",
+        "title": {
+          "en": "Discover Cast displays"
+        },
+        "icon": "dot.radiowaves.left.and.right",
+        "surfaces": [
+          "commandBar"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "hub",
+        "title": {
+          "en": "Vitruvian Hub"
+        },
+        "placement": "island",
+        "icon": "rectangle.3.group"
+      },
+      {
+        "id": "settings",
+        "title": {
+          "en": "Vitruvian Hub"
+        },
+        "placement": "settings"
+      }
+    ],
+    "status": {
+      "placement": "island",
+      "activity": true
+    }
+  },
+  "preferences": [
+    {
+      "id": "defaultDisplayIp",
+      "title": {
+        "en": "Default Cast display IP"
+      },
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "autoCast",
+      "title": {
+        "en": "Auto-cast on launch"
+      },
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "lanAccess",
+      "title": {
+        "en": "Local network access"
+      },
+      "type": "string",
+      "default": "none",
+      "options": [
+        {
+          "value": "none",
+          "title": {
+            "en": "Configured displays only"
+          }
+        },
+        {
+          "value": "view",
+          "title": {
+            "en": "LAN view-only"
+          }
+        },
+        {
+          "value": "control",
+          "title": {
+            "en": "LAN full control"
+          }
+        }
+      ]
+    },
+    {
+      "id": "allowMarketplace",
+      "title": {
+        "en": "Allow DashHub Marketplace plugins"
+      },
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "showIslandStatus",
+      "title": {
+        "en": "Show Hub status on closed island"
+      },
+      "type": "boolean",
+      "default": true
+    }
+  ],
+  "activation": [
+    "onLaunch"
+  ],
+  "runtime": {
+    "kind": "external",
+    "exec": "bin/tool"
+  }
+}

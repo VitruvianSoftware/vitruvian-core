@@ -1,0 +1,79 @@
+.nl {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 6px 14px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+
+.nl-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+  text-align: center;
+}
+
+.nl-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.nl-open {
+  cursor: pointer;
+}
+
+.nl-open:active {
+  background: var(--raise);
+}
+
+.nl-item:last-child {
+  border-bottom: 0;
+}
+
+.nl-app {
+  overflow: hidden;
+  color: var(--accent-hi);
+  font-size: calc(12px * var(--ts, 1));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-time {
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+}
+
+.nl-title,
+.nl-body {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nl-title {
+  font-size: calc(14px * var(--ts, 1));
+}
+
+.nl-body {
+  color: var(--text-2);
+  font-size: calc(13px * var(--ts, 1));
+}
+
+.nl-item {
+  touch-action: pan-y;
+  transition: transform 260ms var(--ease), opacity 260ms var(--ease);
+}
+.nl-item > :is(.approval-controls, .approval-ended) {
+  grid-column: 1 / -1;
+}

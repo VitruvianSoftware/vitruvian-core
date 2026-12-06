@@ -1,0 +1,20 @@
+{
+  "habits.name": "Habit Streaks",
+  "habits.description": "Coche tes habitudes d'un geste et garde tes séries.",
+  "habits.habits": "Habitudes",
+  "habits.habits_help": "Une par ligne. Renommer une habitude repart de zéro.",
+  "habits.streaks": "Séries",
+  "habits.today": "Aujourd'hui",
+  "habits.habit": "Habitude",
+  "habits.icon": "Icône",
+  "habits.tick_off_a_habit": "Cocher une habitude",
+  "habits.unknown_habit": "Cette habitude n'est plus dans ta liste.",
+  "habits.best_run": "Record",
+  "habits.one_day": "1 jour",
+  "habits.n_days": "{n} jours",
+  "habits.of_n": "sur {n}",
+  "habits.done_today": "Faites aujourd'hui",
+  "habits.all_done_today": "Tout est fait",
+  "habits.no_habits": "Aucune habitude",
+  "habits.no_habits_hint": "Ajoute tes habitudes dans Extensions."
+}

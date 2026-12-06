@@ -121,6 +121,9 @@ _IGNORE_GLOBS = [
     # UPSTREAM.md). Its upstream SPDX headers must stay verbatim and :add must
     # never write an MIT header into it.
     "apps/desktop/vitruvian-atrium/**",
+    # Vendored MIT upstream DashHub core (Copyright 2026 Alexis Thierry-Bellefond);
+    # keep upstream copyright intact without overwriting headers.
+    "apps/extensions/atrium/vitruvian-hub/upstream/**",
 ]
 
 _LICENSE_FLAG = "mit"
