@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.63",
-  "versionCode": 163,
+  "version": "0.1.64",
+  "versionCode": 164,
   "minSdk": 26,
   "published": "2026-12-06",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.63/VitruvianRemote-0.1.63.apk",
-    "size": 16244509,
-    "sha256": "f750e4088ee14cd436c6df6da588488da5b8fc42e88939e206fd49bfce3f6408"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.64/VitruvianRemote-0.1.64.apk",
+    "size": 16754922,
+    "sha256": "4ad2698a42554aa83f609a281a522174bc4b076ca1e51fb11e3ba92024349a89"
   },
-  "notes": ["let an MCP form wait for the phone at most 20 seconds"]
+  "notes": ["answer Claude's questions, plans and forms on the phone"]
 }
