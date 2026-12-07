@@ -191,8 +191,9 @@ public enum SpeakableNames {
 
     /// How far one path start is followed. Longer paths without spaces are
     /// still said by their file name, word by word (`absolutePathLastPart`).
-    static let pathLimit = 1024
-    private static let folderLimit = 80
+    static let pathLimit = 2048
+    /// In bytes: 80 letters of four bytes each ("日" takes three, "é" two).
+    private static let folderLimit = 320
     /// No real path is this deep; a text full of path starts must not have
     /// each one followed the whole `pathLimit`.
     private static let folderCountLimit = 32
@@ -213,6 +214,16 @@ public enum SpeakableNames {
     private static func closingBefore(_ b: [UInt8], _ end: Int, after low: Int) -> Int {
         if end - 1 >= low, closingBytes.contains(b[end - 1]) { return 1 }
         return end - 3 >= low && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && (b[end - 1] == 0x9D || b[end - 1] == 0x99) ? 3 : 0
+    }
+
+    /// Whether the mark before a space at `end` ends what came before it: a
+    /// full stop, comma or closing bracket or double quote. Not an
+    /// apostrophe: "Parents’ Files" is one folder.
+    private static func endsSentence(_ b: [UInt8], _ end: Int, after low: Int) -> Bool {
+        let length = closingBefore(b, end, after: low)
+        if length == 0 { return false }
+        if length == 3 { return b[end - 1] == 0x9D }
+        return b[end - 1] != UInt8(ascii: "'")
     }
 
     /// Whether a path may start at `start`: the text starts, or a space,
@@ -275,7 +286,7 @@ public enum SpeakableNames {
                 if x == slash { found = true; break }
                 if x == 0x0A || x == 0x0D || x == 0x09 || x == UInt8(ascii: "`") { break }
                 if x == space {
-                    if spaces == 5 || j == i || closingBefore(b, j, after: i) > 0 || endsInExtension(b, from: i, to: j) { break }
+                    if spaces == 5 || j == i || endsSentence(b, j, after: i) || endsInExtension(b, from: i, to: j) { break }
                     spaces += 1
                 }
                 j += 1

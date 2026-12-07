@@ -97,6 +97,12 @@ import Testing
         #expect(said("x /Users/me/Dev/.config/settings.json now") == "x settings.json now")
         #expect(said("see ~/Workspace/my app/.github/workflows/ci.yaml.") == "see ci.yaml.")
         #expect(said("open /Users/me/Stuff/. now") == "open Stuff. now")
+        // Found in the fourth review: possessive folders and long names
+        // in letters that take more than one byte.
+        #expect(said("see /Users/me/Dev/Parents’ Files/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/Dev/Dogs' Photos/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/\(String(repeating: "é", count: 70)) b/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/\(String(repeating: "日", count: 60)) b/x.md now") == "see x.md now")
         // The words after a path stay out of it.
         #expect(said("see /Users/me/x.json and a/b.md") == "see x.json and a/b.md")
         #expect(said("at /Users/me, and then go to a/b.json") == "at /Users/me, and then go to a/b.json")
