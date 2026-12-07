@@ -1,0 +1,84 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  fireAt,
+  snapshot,
+  harness,
+} from '../../testSupport/perimeterLayerHarness.mjs';
+import { PERIMETER_LABEL_SOURCE_ID } from './index.js';
+import { formatNumber, setLocale } from '../../i18n/index.js';
+
+function withOverlay(read, host) {
+  const published = host?.published ?? new Map();
+  let onClick = null;
+  let cardHit = null;
+  const overlayHost = host?.overlayHost ?? {
+    setEntries: (sourceId, list) => published.set(sourceId, list),
+    setVisible() {},
+    clearSource: (sourceId) => published.delete(sourceId),
+  };
+  const h = harness(read, {
+    overlayHost,
+    inputFor: () => ({
+      onClick(handler) {
+        onClick = handler;
+        return () => {};
+      },
+    }),
+    picking: {
+      clickCard: () => cardHit,
+      resolvePickId: (p) => p?.id ?? null,
+      isOwnedByOtherLayer: () => false,
+    },
+  });
+  return {
+    ...h,
+    published,
+    labels: () => published.get(PERIMETER_LABEL_SOURCE_ID) ?? [],
+    card: () => published.get('fire-perimeters')?.[0] ?? null,
+    clickLabel(entryId) {
+      cardHit = { sourceId: PERIMETER_LABEL_SOURCE_ID, entryId };
+      onClick({ topHit: null, drawHit: null });
+      cardHit = null;
+    },
+  };
+}
+
+test('labels follow a locale switch without another read', async () => {
+  await setLocale('en');
+  const fires = [{ ...fireAt('a', -120, 38), name: 'Alder', acres: 12345 }];
+  let reads = 0;
+  const h = withOverlay(() => (reads++, snapshot(fires, [])));
+  try {
+    await h.layer.update();
+    await setLocale('ru');
+    assert.equal(reads, 1);
+    assert.equal(h.labels()[0].accessibilityLabel, 'Выбрать пожар Alder');
+    assert.equal(h.labels()[0].title, `Alder · ${formatNumber(12345)} акров`);
+  } finally {
+    await setLocale('en');
+    h.layer.destroy();
+  }
+});

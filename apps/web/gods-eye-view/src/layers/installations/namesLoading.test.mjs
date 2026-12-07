@@ -89,7 +89,6 @@ for (const stale of [false, true])
       enabled: true,
       viewer: {},
       records: [],
-      googleSearchRequested: false,
     };
     const ingestion = createIngestion({
       state,
@@ -104,7 +103,6 @@ for (const stale of [false, true])
           clearUnavailableRetry() {},
           scheduleUnavailableRetry() {},
         },
-        model: { installationWithinViewport: () => true },
         rendering: {
           renderRecords: () => publications.push(state.records),
           warmInstallationFloors() {},

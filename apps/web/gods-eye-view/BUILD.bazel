@@ -60,8 +60,11 @@ vite.vite(
 
 js_test(
     name = "unit_tests",
-    # Upstream's suite is ~6000 subtests: past 300 s under the sandbox.
+    # Upstream's suite is ~19000 subtests: past 300 s under the sandbox, and
+    # past a large test's 900 s on four cores. Not sharded: its GC-bracketed
+    # allocation probes need the machine to themselves.
     size = "large",
+    timeout = "eternal",
     chdir = package_name(),
     data = glob(
         [

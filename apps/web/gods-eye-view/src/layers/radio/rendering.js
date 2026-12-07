@@ -322,11 +322,6 @@ export function createRendering({
     };
   }
 
-  /** The clusters drawn now: `{position, stationIds}`, seed first. */
-  function stationClusters() {
-    return clusters;
-  }
-
   function publishRadioOverlayEntries() {
     layerState._overlayPublishTimer = null;
     if (!parts.interaction.radioPresentationAllowed()) {
@@ -642,10 +637,7 @@ export function createRendering({
     setStationsShown,
     removeSelectionEntity,
     reclusterStations,
-    markerPosition,
     updateSelectionEntity,
-    stationClusters,
-    publishRadioOverlayEntries,
     scheduleRadioOverlayPublish,
     updateRenderVisibility,
     reconcileStations,

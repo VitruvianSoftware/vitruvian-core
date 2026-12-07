@@ -557,12 +557,12 @@ test('the rubber band follows the pointer, closes an area and takes the chosen c
     h.tool.setColor('red');
     assert.deepEqual(
       band().style.color,
-      [1, 107 / 255, 107 / 255, 0.9],
+      [239 / 255, 68 / 255, 68 / 255, 0.9],
       'the band takes the colour',
     );
     assert.deepEqual(
       band().depthFail,
-      { kind: 'dash', color: [139 / 255, 233 / 255, 1, 0.35], length: 16 },
+      { kind: 'dash', color: [230 / 255, 241 / 255, 250 / 255, 0.35], length: 16 },
       'behind the surface it stays the primary colour, dashed, as before',
     );
     assert.equal(band().style.kind, 'dash');
@@ -670,6 +670,7 @@ test('the controls choose the shape and colour the next shape is drawn with; it 
         shape: 'line',
         color: 'amber',
         hint: undefined,
+        totalCount: 0,
         marks: [],
       },
       'the view shows what the controls chose',
@@ -736,8 +737,8 @@ test('each drawn shape is a row whose actions reach the board, and fly-to is a n
         placeholder,
         hidden,
       })),
-      [{ id: 'a1', placeholder: 'Line · 950 m', hidden: false }],
-      'only hand-drawn marks are listed, an unnamed line by its length',
+      [{ id: 'a1', placeholder: 'Line', hidden: false }],
+      'only hand-drawn marks are listed, an unnamed one by its kind',
     );
     h.act('renameDrawMark', 'a1', 'Ridge walk');
     h.act('recolorDrawMark', 'a1', 'green');
@@ -832,7 +833,7 @@ test("row actions given to the tool show on the shapes they are for and run with
             { id: 'measure', icon: 'straighten', label: 'Measure Strait' },
           ],
         ],
-        ['l1', [{ id: 'tag', icon: 'sell', label: 'Tag Line · 9 km' }]],
+        ['l1', [{ id: 'tag', icon: 'sell', label: 'Tag Line' }]],
         ['p1', []],
       ],
     );
@@ -852,7 +853,7 @@ test("row actions given to the tool show on the shapes they are for and run with
           id: 'l1',
           shape: 'line',
           name: '',
-          title: 'Line · 9 km',
+          title: 'Line',
           geometry: {
             type: 'LineString',
             coordinates: [
@@ -1050,7 +1051,7 @@ test("keys on the shape list are the list's, not the drawing's", async () => {
     const listButton = new FakeElement('BUTTON');
     listButton.closest = (selector) =>
       selector === '#draw-mark-list' ? {} : null;
-    const elsewhere = new FakeElement('INPUT', 'location-search');
+    const elsewhere = new FakeElement('INPUT', 'gev-omnibar-input');
     h.act('toggleDraw');
     h.tool.addVertex(-97.75, 30.26);
     h.tool.addVertex(-97.74, 30.26);

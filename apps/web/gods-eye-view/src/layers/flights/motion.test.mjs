@@ -24,6 +24,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as Cesium from 'cesium';
 import { createMotion } from './motion.js';
+import { createFlightState } from './state.js';
+import { createFlightState as createMilitaryFlightState } from '../military/state.js';
 import { arcOffsetEnu } from '../../data/motionModel.js';
 import { createMotion as createMilitaryMotion } from '../military/motion.js';
 import { createQueries } from './queries.js';
@@ -132,7 +134,8 @@ test('fleet render time is shared without resampling or mutating the supplied in
     },
     {
       time: end,
-      position: Cesium.Cartesian3.fromDegrees(-96.99, 30, 1000),
+      // 480 m in 60 s: slower than any curve (data/fixCurve), so straight.
+      position: Cesium.Cartesian3.fromDegrees(-96.995, 30, 1000),
       track: 90,
     },
   ];
@@ -168,7 +171,8 @@ test('tracked callers still sample a fresh delayed time without a fleet epoch', 
     },
     {
       time: Cesium.JulianDate.addSeconds(start, 60, new Cesium.JulianDate()),
-      position: Cesium.Cartesian3.fromDegrees(-96.99, 30, 1000),
+      // 480 m in 60 s: slower than any curve (data/fixCurve), so straight.
+      position: Cesium.Cartesian3.fromDegrees(-96.995, 30, 1000),
       track: 90,
     },
   ];
@@ -462,4 +466,92 @@ test('an aircraft fix is told to the placement live, with its drawn height', () 
   assert.ok(Number.isNaN(told[1][1].speedMps));
   assert.ok(Number.isNaN(told[1][1].courseDeg));
   assert.equal(told[1][1].onGround, true);
+});
+
+test('the tracked aircraft is known to be past its newest fix only while a placement says so', () => {
+  for (const [create, createState] of [
+    [createMotion, createFlightState],
+    [createMilitaryMotion, createMilitaryFlightState],
+  ]) {
+    let answer = null;
+    const placement = layerPlacement(
+      { layer: () => ({ place: () => answer }) },
+      'aircraft',
+    );
+    const services = {
+      groundFloor: {},
+      geoid: {},
+      camera: {},
+      focus: { publishFocusTargetAt() {}, clearFocusTarget() {} },
+      groundSnap: { createGroundSnap: () => ({ clear() {} }) },
+      placement,
+    };
+    const flightState = createState({ services });
+    const motion = create({
+      flightState,
+      services,
+      parts: { rendering: { _modelOwnsVisual: () => false } },
+    });
+    const start = Date.parse('2026-10-24T12:00:00Z');
+    flightState.records.data.set('abc123', {
+      icao24: 'abc123',
+      velocity: 100,
+      true_track: 90,
+    });
+    flightState._positionHistory.set(
+      'abc123',
+      [0, 60].map((seconds, i) => ({
+        time: Cesium.JulianDate.fromDate(new Date(start + seconds * 1000)),
+        position: Cesium.Cartesian3.fromDegrees(-97 + i * 0.01, 30, 1000),
+        track: 90,
+        velocity: 100,
+      })),
+    );
+    flightState._trackedIcao = 'abc123';
+    flightState.now = () => start + 61_000;
+    const drawnPast = (placed) => {
+      answer = placed;
+      // A new frame each time: the cached position is worked out again.
+      flightState._cachedDRFrame = -2;
+      motion._trackedDisplayPosition('abc123');
+      return motion._trackedPlacedPast();
+    };
+    const placed = { lat: 30, lon: -96.98, altitudeM: 1000 };
+    assert.equal(drawnPast({ ...placed, extrapolating: true }), true);
+    assert.equal(drawnPast({ ...placed, extrapolating: false }), false);
+    // The layer's own motion, past its newest fix or not, is not a placement.
+    assert.equal(drawnPast(null), false);
+    assert.equal(drawnPast({ ...placed, extrapolating: true }), true);
+    // Following the world clock the placement is never asked.
+    flightState.timeline = { active: () => true };
+    assert.equal(drawnPast({ ...placed, extrapolating: true }), false);
+  }
+});
+
+test('the trail head reads the tracked position only from the frame it is drawn in', () => {
+  for (const create of [createMotion, createMilitaryMotion]) {
+    const position = { x: 1, y: 2, z: 3 };
+    const flightState = {
+      records: { data: new Map() },
+      _positionHistory: new Map(),
+      _focusEvidenceIds: new Set(),
+      _trackedIcao: 'abc123',
+      // No viewer: the drawn-frame count reads -1.
+      _viewer: null,
+      _drReconcileValid: true,
+      _drReconcileIcao: 'abc123',
+      _cachedDRPosition: position,
+      _cachedDRFrame: -1,
+      now: Date.now,
+    };
+    const motion = create({
+      flightState,
+      services: { groundFloor: {}, camera: {}, focus: {}, placement: null },
+      parts: { rendering: { _modelOwnsVisual: () => false } },
+    });
+    assert.equal(motion._trackedTrailCached(), position, 'this frame');
+    // Kept from a frame before: the head works it out for its own frame.
+    flightState._cachedDRFrame = -2;
+    assert.equal(motion._trackedTrailCached(), null, 'a frame before');
+  }
 });

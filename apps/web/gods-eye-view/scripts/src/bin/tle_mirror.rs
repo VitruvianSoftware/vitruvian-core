@@ -42,7 +42,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
     use crate::tle_mirror::{
-        celestrak_group_url, curl_args, has_tle, mirror_with_fetcher, server_group_url,
+        celestrak_group_url, curl_args, has_omm, mirror_with_fetcher, server_group_url, server_omm_url,
         verify_client_groups_mirrored, HttpResponse, CURL_ARGS, MIRRORED_GROUPS,
     };
 
@@ -110,7 +110,7 @@ mod tests {
         for group in MIRRORED_GROUPS {
             assert_eq!(
                 celestrak_group_url(group),
-                server_group_url(&source, group).unwrap(),
+                server_omm_url(&source, group).unwrap(),
                 "{group}"
             );
         }
@@ -120,9 +120,37 @@ mod tests {
             "https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=tle"
         );
         assert_eq!(
-            celestrak_group_url("gps-ops"),
-            "https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=tle"
+            server_omm_url(&source, "gps-ops").unwrap(),
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=json"
         );
+        assert_eq!(
+            celestrak_group_url("gps-ops"),
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=json"
+        );
+    }
+
+    /// celestrakOmmUrl's reader, like celestrakTleUrl's, errs on what it does
+    /// not understand.
+    #[test]
+    fn server_omm_url_reader_rejects_what_it_does_not_understand() {
+        let tle = "export function celestrakTleUrl(group) {\n  const url = new URL('https://celestrak.org/NORAD/elements/gp.php');\n  url.searchParams.set('GROUP', group);\n  url.searchParams.set('FORMAT', 'tle');\n  return url;\n}\n";
+        let omm = "export function celestrakOmmUrl(group) {\n  const url = celestrakTleUrl(group);\n  url.searchParams.set('FORMAT', 'json');\n  return url;\n}\n";
+        let good = format!("{tle}{omm}");
+        assert_eq!(
+            server_omm_url(&good, "stations").unwrap(),
+            "https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=json"
+        );
+        for (from, to) in [
+            ("  return url;\n}\n", "  url.hash = 'x';\n  return url;\n}\n"),
+            ("celestrakTleUrl(group);", "celestrakTleUrl('active');"),
+            ("'json');", "format);"),
+            ("  return url;\n}\n", "  return new URL(url);\n}\n"),
+        ] {
+            let mutant = format!("{tle}{}", omm.replacen(from, to, 1));
+            assert_ne!(mutant, good, "{from}");
+            assert!(server_omm_url(&mutant, "stations").is_err(), "accepted:\n{mutant}");
+        }
+        assert!(server_omm_url(tle, "stations").is_err());
     }
 
     /// Any change to celestrakTleUrl the reader does not understand is an
@@ -167,9 +195,9 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("gev_tle_mirror_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
-        std::fs::write(tmp.join("visual.txt"), "previous visual\n").unwrap();
+        std::fs::write(tmp.join("visual.json"), "previous visual\n").unwrap();
 
-        let tle = "ISS (ZARYA)\n1 25544U 98067A   26280.50000000  .00010000  00000-0  18000-3 0  9990\n2 25544  51.6400 100.0000 0005000 100.0000 260.0000 15.50000000400000\n";
+        let tle = r#"[{"OBJECT_NAME":"ISS (ZARYA)","NORAD_CAT_ID":25544,"EPOCH":"2026-10-07T12:00:00.000000"}]"#;
         let mut calls: Vec<String> = Vec::new();
         let ok = |body: &str| {
             Ok(HttpResponse {
@@ -211,17 +239,17 @@ mod tests {
         let read = |name: &str| std::fs::read_to_string(tmp.join(name)).unwrap();
         assert_eq!(
             failed,
-            vec!["visual: no TLE lines in the response", "geo: HTTP 403"]
+            vec!["visual: no OMM records in the response", "geo: HTTP 403"]
         );
-        assert_eq!(read("stations.txt"), tle);
-        assert_eq!(read("galileo.txt"), tle);
+        assert_eq!(read("stations.json"), tle);
+        assert_eq!(read("galileo.json"), tle);
         assert_eq!(
             calls,
             vec!["stations", "visual", "visual", "geo", "geo", "galileo", "galileo"]
         );
-        assert_eq!(read("visual.txt"), "previous visual\n");
-        assert!(!tmp.join("geo.txt").exists());
-        assert!(has_tle(tle) && !has_tle("<html>error</html>"));
+        assert_eq!(read("visual.json"), "previous visual\n");
+        assert!(!tmp.join("geo.json").exists());
+        assert!(has_omm(tle) && !has_omm("<html>error</html>") && !has_omm("[]"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

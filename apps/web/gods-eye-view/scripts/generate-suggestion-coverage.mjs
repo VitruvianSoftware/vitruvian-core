@@ -1,0 +1,64 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { coverageCell } from '../src/ui/suggestionCoverage.js';
+
+const root = new URL('../', import.meta.url);
+const cameras = readdirSync(new URL('config/', root))
+  .filter((name) => /^cctv_sources\..+\.json$/.test(name))
+  .map((name) => `config/${name}`);
+const read = (path) => JSON.parse(readFileSync(new URL(path, root), 'utf8'));
+const cells = (points) =>
+  [...new Set(points.map(coverageCell).filter(Boolean))].sort();
+const coverage = {
+  global: [
+    'ais-live-vessels',
+    'flights',
+    'local-firms',
+    'recent-imagery',
+    'satellites',
+    'wind',
+  ],
+  cctv: cells([
+    ...cameras.flatMap(read),
+    ...read('public/quebec-cameras.json').cameras,
+  ]),
+  'street-level': [
+    ...new Set(
+      Object.values(
+        read('config/street-level-suggestion-coverage.json').cities,
+      ).flat(),
+    ),
+  ].sort(),
+};
+const output = JSON.stringify(coverage) + '\n';
+if (gzipSync(output).length >= 30_000)
+  throw new Error('Suggestion coverage exceeds 30 kB gzipped');
+const generated = new URL('src/ui/suggestionCoverage.json', root);
+if (process.argv.includes('--check')) {
+  if (readFileSync(generated, 'utf8') !== output)
+    throw new Error(
+      'Run node scripts/generate-suggestion-coverage.mjs to update the bundled coverage',
+    );
+} else writeFileSync(generated, output);

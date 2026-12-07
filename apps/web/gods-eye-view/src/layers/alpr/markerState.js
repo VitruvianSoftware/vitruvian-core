@@ -35,6 +35,8 @@
  * - `canvasOwned`: the overlay canvas draws the badge; the icon stays as a
  *   faint pick target at the canvas anchor.
  * - `shown`, `surfaceCheckedFor`: whether the icon shows and the anchor last checked.
+ * - `sampledBeforeFloor`: a checked depth sample taken before the floor
+ *   resolved; the floor window applies to it once it does.
  */
 import { createEntityStore } from '../../data/entityRecords.js';
 import {
@@ -76,7 +78,7 @@ export function alprIconPosition(carrier) {
  * @param {{id: string}} carrier
  * @returns {import('../../render/contract/draw').IconItem}
  */
-export function alprIconItem(carrier) {
+function alprIconItem(carrier) {
   const marker = alprMarkers.read(carrier) ?? {};
   const canvas = Boolean(marker.canvasOwned && marker.canvasPosition);
   const size = marker.selected ? SELECTED_MARKER_ICON_SIZE : MARKER_ICON_SIZE;

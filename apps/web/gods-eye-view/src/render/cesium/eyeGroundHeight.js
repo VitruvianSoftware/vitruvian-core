@@ -1,0 +1,83 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/**
+ * @module render/cesium/eyeGroundHeight
+ * @description How often Cesium reads the ground under its camera, while a
+ * camera controller of the application's drives it.
+ *
+ * Cesium reads that height at the start of every frame the camera has moved
+ * in (`Scene.initializeFrame`). Over 3D tiles the read copies a tile's
+ * vertices back from the GPU and waits for them, on every frame of a follow.
+ * Cesium's own collision is off under a controller, which leaves the height
+ * one use: whether the camera is underground (the sky and the fog are hidden
+ * there). So the last height is kept while the eye is above that ground and
+ * has moved less than `REUSE_SHARE` of its height over it, for at most
+ * `REUSE_MS`: an eye flown into a cliff or a tower is told it is inside that
+ * much later. Near the ground, or under it, the ground is read on every
+ * frame the camera moves, as Cesium does. Where a read finds no ground (a
+ * camera following an aircraft up close has no tile loaded under itself) that
+ * answer is kept for `REUSE_MS` too: the eye is not underground there.
+ */
+import * as Cesium from 'cesium';
+import {
+  answerGroundHeightStale,
+  groundHeightUnderCamera,
+} from './internals.js';
+
+/** The share of its height above the ground the eye may move on one read. */
+const REUSE_SHARE = 0.1;
+/** The longest one read is kept, ms: tiles refine and maps are switched. */
+const REUSE_MS = 500;
+
+/**
+ * Keep the ground height under the camera for as long as the module says.
+ * @param {object} scene
+ * @param {() => number} [now] Milliseconds, never going back.
+ * @returns {() => void} Let Cesium read it on every move again.
+ */
+export function reuseEyeGroundHeight(scene, now = () => performance.now()) {
+  /** Where and when the height was last read; `readAt` NaN before any. */
+  const readFrom = new Cesium.Cartesian3();
+  let readAt = NaN;
+
+  function usable() {
+    if (!(now() - readAt < REUSE_MS)) return false;
+    const ground = groundHeightUnderCamera(scene);
+    if (ground === undefined) return true;
+    const { positionCartographic, positionWC } = scene.camera;
+    const clearance = positionCartographic.height - ground;
+    return (
+      clearance > 0 &&
+      Cesium.Cartesian3.distance(readFrom, positionWC) <=
+        clearance * REUSE_SHARE
+    );
+  }
+
+  return answerGroundHeightStale(scene, {
+    get: (stale) => stale && !usable(),
+    cleared() {
+      Cesium.Cartesian3.clone(scene.camera.positionWC, readFrom);
+      readAt = now();
+    },
+  });
+}

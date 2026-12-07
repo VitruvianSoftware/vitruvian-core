@@ -20,8 +20,11 @@
  * SOFTWARE.
  */
 
-import { t } from '../../i18n/index.js';
-import { UNNAMED_PLACE_NAMES } from '../../data/installationNames.js';
+import { getLocale, t } from '../../i18n/index.js';
+import {
+  UNNAMED_PLACE_NAMES,
+  installationShownName,
+} from '../../data/installationNames.js';
 
 const UNNAMED_NAMES = new Set(UNNAMED_PLACE_NAMES);
 
@@ -35,6 +38,11 @@ const UNNAMED_NAMES = new Set(UNNAMED_PLACE_NAMES);
 export function installationTitle(name) {
   const text = String(name ?? '');
   return UNNAMED_NAMES.has(text.trim()) ? t(text.trim()) : text;
+}
+
+/** installationTitle of the site's name in the UI language (installationShownName). */
+export function installationDisplayName(record) {
+  return installationTitle(installationShownName(record, getLocale()));
 }
 
 /**

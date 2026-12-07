@@ -27,6 +27,7 @@ import {
   layerSnapshots,
 } from '../data/layerSnapshot.js';
 import { contextModeWord } from '../contextModePolicy.js';
+import { contactsWindowFromSnapshot } from '../layers/awareness/policy.js';
 
 export const TRACKABLE_FAMILIES = Object.freeze([
   { layerId: 'flights', kind: 'aircraft' },
@@ -101,9 +102,7 @@ export function collectTrackedEntities(dataManager) {
 export function activeContactsWindow(dataManager) {
   try {
     const layer = dataManager?.layers?.get('military-awareness')?.module;
-    return (
-      layer?.contactsWindowFromSnapshot?.(layer.getContextSnapshot?.()) ?? null
-    );
+    return contactsWindowFromSnapshot(layer?.getContextSnapshot?.()) ?? null;
   } catch {
     return null;
   }

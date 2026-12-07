@@ -20,6 +20,7 @@
  * SOFTWARE.
  */
 
+import { greatCircleKm } from '../../geoDistance.js';
 import { findFrame } from '../../render/rendererOf.js';
 import {
   createFrameSlot,
@@ -62,8 +63,7 @@ export function createCards({ state: layerState, services, parts, source }) {
   }
 
   // ---------------------------------------------------------------------------
-  // Ambient card tier (2026-07-29 design — spec:
-  // docs/superpowers/specs/2026-07-29-cctv-ambient-cards-design.md)
+  // Ambient card tier
   // ---------------------------------------------------------------------------
 
   /** Returns (creating on demand) the stable frame slot for a camera id. */
@@ -143,11 +143,9 @@ export function createCards({ state: layerState, services, parts, source }) {
       }
       candidates.push({
         id,
-        distanceKm: parts.model.haversineKm(
-          viewerLat,
-          viewerLon,
-          record.camera.lat,
-          record.camera.lon,
+        distanceKm: greatCircleKm(
+          { lat: viewerLat, lon: viewerLon },
+          { lat: record.camera.lat, lon: record.camera.lon },
         ),
         inView,
         // Québec's browser-only sources have no registered frame endpoint;
@@ -425,7 +423,6 @@ export function createCards({ state: layerState, services, parts, source }) {
     pushAmbientCardEntries,
     fetchCardFrame,
     startCardFrameLoop,
-    stopCardFrameLoop,
     teardownAmbientCards,
   };
 }
