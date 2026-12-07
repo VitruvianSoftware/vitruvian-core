@@ -16,7 +16,6 @@ elif sys.platform == "darwin":
 else:
     from .mpris import Backend
 
-
 HEADERS = {"User-Agent": "DashHub (https://github.com/alexistb2904/DashHub; contact@alexitb.com)"}
 LOOKUP_TIMEOUT = 8
 
@@ -25,6 +24,7 @@ PLAIN, LINE_SYNC, WORD_SYNC = 0, 1, 2
 TTML = "{http://www.w3.org/ns/ttml}"
 TTML_META = "{http://www.w3.org/ns/ttml#metadata}"
 EVERYONE_SINGS = "v1000"
+BACKGROUND_ROLES = {"x-bg", "background", "backing", "x-backing"}
 
 LRC_LINE = r"^((?:\[\d+:\d+(?:[.:]\d+)?\])+)(.*)$"
 LRC_STAMP = r"\[(\d+):(\d+(?:[.:]\d+)?)\]"
@@ -35,26 +35,21 @@ LRC_WORD_TAG = r"<\d+:\d+(?:[.:]\d+)?>"
 #   word = [start, end, text] + [1] when it is a background vocal
 # Times are in seconds. A word's text keeps the space that follows it.
 
-
 def _line(start, text, words=(), duet=False):
     line = [start, text, list(words)]
     return line + [1] if duet else line
 
-
 def _word(start, end, text, background=False):
     word = [start, end, text]
     return word + [1] if background else word
-
 
 def _lyrics(lines, synced, credit=None):
     """`credit` is shown under the lyrics, for the sources whose terms ask for it (Unison, lrc.red)."""
     lyrics = {"lines": lines, "synced": synced}
     return {**lyrics, "credit": credit} if credit else lyrics
 
-
 def _plain(text, credit=None):
     return _lyrics([_line(None, line.strip()) for line in (text or "").splitlines()], False, credit)
-
 
 def _unquote(value):
     value = value.strip()
@@ -66,7 +61,6 @@ def _unquote(value):
     if value.startswith("'") and value.endswith("'"):
         return value[1:-1].replace("''", "'")
     return value
-
 
 def parse_lyricsfile(text):
     """Read the timed lines of a Lyricsfile (YAML), indented or not under "lines:"."""
@@ -108,7 +102,6 @@ def parse_lyricsfile(text):
         out.append(_line(line["start_ms"] / 1000, line["text"].strip(), words))
     return out
 
-
 def _words_with_ends(words, line_end):
     """LRCLIB rarely gives end_ms: a word then lasts until the next one starts, and the last one until the line ends."""
     timed = [word for word in words if "start_ms" in word]
@@ -118,7 +111,6 @@ def _words_with_ends(words, line_end):
         end = max(word["start_ms"], word.get("end_ms") or next_start)
         out.append(_word(word["start_ms"] / 1000, end / 1000, word["text"]))
     return out
-
 
 def parse_lrc(text):
     """Read LRC lines. A line sung several times has several stamps."""
@@ -133,7 +125,6 @@ def parse_lrc(text):
             out.append(_line(int(minutes) * 60 + float(seconds.replace(":", ".")), words))
     return sorted(out, key=lambda line: line[0])
 
-
 def _seconds(clock):
     """A TTML time: "1:02.5", "62.5", "62.5s" or "62500ms"."""
     clock = clock.strip()
@@ -146,12 +137,15 @@ def _seconds(clock):
         seconds = seconds * 60 + float(part)
     return seconds
 
-
-def parse_ttml(text):
+def parse_ttml(text, voices=None):
     """Read Apple Music style TTML, as lrc.red and Unison send it."""
     out = []
     lead_singer = None
-    for paragraph in ET.fromstring(text).iter(TTML + "p"):
+    paragraphs = list(ET.fromstring(text).iter(TTML + "p"))
+    dynamic_lead = next((p.get(TTML_META + "agent") for p in paragraphs
+                         if p.get(TTML_META + "agent") not in (None, EVERYONE_SINGS)
+                         and not BACKGROUND_ROLES.intersection(p.get(TTML_META + "role", "").split())), None)
+    for paragraph in paragraphs:
         if paragraph.get("begin") is None:
             continue
         words = []
@@ -164,8 +158,55 @@ def parse_ttml(text):
         lead_singer = lead_singer or singer
         duet = singer not in (None, lead_singer, EVERYONE_SINGS)
         out.append(_line(_seconds(paragraph.get("begin")), line_text.strip(), words, duet))
+        if voices is not None:
+            _ttml_voices(paragraph, dynamic_lead, voices)
+    if voices is not None:
+        voices.sort(key=lambda voice: voice[0])
     return sorted(out, key=lambda line: line[0])
 
+def _ttml_voices(paragraph, lead_singer, voices):
+    groups = []
+
+    def visit(node, parent=None, start=None, end=None):
+        begin, finish = node.get("begin"), node.get("end")
+        start = _seconds(begin) if begin is not None else start
+        end = _seconds(finish) if finish is not None else end
+        agent = node.get(TTML_META + "agent") or (parent["agent"] if parent else lead_singer)
+        role = node.get(TTML_META + "role")
+        background = bool(BACKGROUND_ROLES.intersection((role or "").split())) or bool(
+            not role and parent and parent["role"] == "back")
+        voice = "back" if background else "duet" if agent not in (None, lead_singer, EVERYONE_SINGS) else "lead"
+        group = parent
+        if not parent or voice != parent["role"] or agent != parent["agent"] or background and role:
+            group = {"role": voice, "agent": agent, "end": end, "parts": [], "precise": False, "declared": False}
+            groups.append(group)
+        group["declared"] |= bool(role)
+
+        def append(text, timed=False):
+            part = re.sub(r"\s+", " ", text or "")
+            if not part.strip():
+                if part and group["parts"]:
+                    group["parts"][-1][2] += part
+                return
+            group["parts"].append([start, end, part])
+            group["precise"] |= timed
+
+        append(node.text, begin is not None and node.tag == TTML + "span")
+        for child in node:
+            if child.tag == TTML + "span":
+                visit(child, group, start, end)
+            append(child.tail)
+
+    visit(paragraph)
+    for group in groups:
+        parts = group["parts"]
+        if not parts:
+            continue
+        start = min(part[0] for part in parts)
+        end = max((part[1] for part in parts if part[1] is not None), default=group["end"])
+        words = [[first, last if last is not None else first, text] for first, last, text in parts] if group["precise"] else []
+        text = "".join(part[2] for part in parts).strip()
+        voices.append([start, end, text, words, group["role"], group["agent"], group["declared"]])
 
 def _read_spans(element, words, background):
     for span in element.findall(TTML + "span"):
@@ -180,33 +221,28 @@ def _read_spans(element, words, background):
         if gap and words:
             words[-1][2] += gap
 
-
 def _simplify(text):
     """Lowercase, without punctuation or a " - Remastered" / " (Live)" suffix."""
     text = re.split(r" [-(\[]", (text or "").lower())[0]
     return re.sub(r"\W+", " ", text).strip()
 
-
 def _main_artist(artist):
     return _simplify(re.split(r",|&| feat\.? | ft\.? | x ", artist or "", flags=re.I)[0])
-
 
 def _same_track(hit, title, artist):
     hit_artist = _simplify(hit.get("artist"))
     same_artist = bool(hit_artist) and (_main_artist(artist) in hit_artist or hit_artist in _simplify(artist))
     return same_artist and _simplify(hit.get("title")) == _simplify(title)
 
-
 def _with_duration(params, duration):
     return {**params, "duration": round(duration)} if duration else params
-
 
 def _first(items, key):
     return next((item for item in items if item.get(key)), None)
 
-
 class Media(Plugin):
     id = "media"
+    opt_in = sys.platform == "darwin"
     name = "media.now_playing"
     icon = "music"
     description = "media.title_cover_art_and_playback_controls"
@@ -218,7 +254,7 @@ class Media(Plugin):
         ("lrcmux", "https://lrcmux.dev"),
     ]
     settings = [
-        field("prefer", "media.preferred_app", default="Spotify", help="media.if_several_apps_are_playing_sound"),
+        field("prefer", "media.preferred_app", default="Music", kind="select", choices=[["Music", "Apple Music"], ["Spotify", "Spotify"]], help="media.if_several_apps_are_playing_sound") if sys.platform == "darwin" else field("prefer", "media.preferred_app", default="Spotify", help="media.if_several_apps_are_playing_sound"),
         field("ambient", "media.tint_the_whole_interface_to_match", kind="bool", default=False, quick=True),
         field(
             "offset",
@@ -307,7 +343,9 @@ class Media(Plugin):
         key = f"{m['title']}|{m.get('artist')}"
         if key not in self.lyrics_cache:
             self.lyrics_cache = {key: await self._find_lyrics(m["title"], m.get("artist") or "", float(m.get("dur") or 0))}
-        return web.json_response({**self.lyrics_cache[key], "key": key})
+        answer = self.lyrics_cache[key]
+        selected = answer.get("dynamic", answer) if req.query.get("style") == "dynamic" else answer
+        return web.json_response({**{k: v for k, v in selected.items() if k != "dynamic"}, "key": key})
 
     async def _find_lyrics(self, title, artist, duration):
         sources = (self._from_lrclib, self._from_unison, self._from_lrcred, self._from_lrcmux)
@@ -320,10 +358,25 @@ class Media(Plugin):
             return _lyrics([], synced=False)
         # max() keeps the first of equal levels, and sources are listed by reputation.
         best = max(found, key=self._sync_level)
-        word_sync = self._sync_level(best) == WORD_SYNC
-        if not word_sync:
-            best["lines"] = [[start, text, [], *duet] for start, text, _words, *duet in best["lines"]]
-        return {**best, "words": word_sync}
+        dynamic = max(found, key=lambda answer: (
+            self._sync_level(answer) > PLAIN,
+            any(voice[4] != "lead" for voice in answer.get("voices", ())),
+            self._sync_level(answer),
+            bool(answer.get("voices")),
+        ))
+
+        def playback(answer):
+            word_sync = self._sync_level(answer) == WORD_SYNC
+            lines = answer["lines"] if word_sync else [[start, text, [], *duet] for start, text, _words, *duet in answer["lines"]]
+            return {**{k: v for k, v in answer.items() if k != "voices"}, "lines": lines, "words": word_sync}
+
+        result = playback(best)
+        if dynamic.get("voices"):
+            voices = dynamic["voices"]
+            if not self.config.get("words", True):
+                voices = [[start, end, text, [], *voice] for start, end, text, _, *voice in voices]
+            result["dynamic"] = {**playback(dynamic), "voices": voices}
+        return result
 
     def _sync_level(self, lyrics):
         if self.config.get("words", True) and any(line[2] for line in lyrics["lines"]):
@@ -351,13 +404,14 @@ class Media(Plugin):
             track = _first(same_length, "hasWordSync") or track
         if not track:
             return None
+        credit = {"name": "LRCLIB", "url": "https://lrclib.net"}
         if track.get("hasWordSync") and track.get("lyricsfile"):
             lines = parse_lyricsfile(track["lyricsfile"])
             if lines:
-                return _lyrics(lines, synced=True)
+                return _lyrics(lines, True, credit)
         if track.get("syncedLyrics"):
-            return _lyrics(parse_lrc(track["syncedLyrics"]), synced=True)
-        return _plain(track.get("plainLyrics"))
+            return _lyrics(parse_lrc(track["syncedLyrics"]), True, credit)
+        return _plain(track.get("plainLyrics"), credit)
 
     async def _from_unison(self, title, artist, duration):
         answer = await self._get(
@@ -375,7 +429,7 @@ class Media(Plugin):
             "by_url": f"https://unison.betterlyrics.org/curator/{submitter.get('keyId', '')}",
         }
         if track.get("format") == "ttml":
-            return _lyrics(parse_ttml(text), True, credit)
+            return self._ttml(text, credit)
         if track.get("format") == "lrc":
             return _lyrics(parse_lrc(text), True, credit)
         return _plain(text, credit)
@@ -392,7 +446,12 @@ class Media(Plugin):
         ttml = await self._get(f"https://lrc.red/s/{isrc}.ttml", as_text=True)
         if not ttml:
             return None
-        return _lyrics(parse_ttml(ttml), True, {"name": "lrc.red", "url": f"https://lrc.red/s/{isrc}"})
+        return self._ttml(ttml, {"name": "lrc.red", "url": f"https://lrc.red/s/{isrc}"})
+
+    @staticmethod
+    def _ttml(text, credit):
+        voices = []
+        return {**_lyrics(parse_ttml(text, voices), True, credit), "voices": voices}
 
     async def _from_lrcmux(self, title, artist, duration):
         answer = await self._get(
@@ -400,15 +459,16 @@ class Media(Plugin):
         )
         if not answer or not answer.get("lines"):
             return None
+        credit = {"name": "lrcmux", "url": "https://lrcmux.dev"}
         if (answer.get("meta") or {}).get("level") == "none":
-            return _plain("\n".join(line.get("text", "") for line in answer["lines"]))
+            return _plain("\n".join(line.get("text", "") for line in answer["lines"]), credit)
         lines = []
         for line in answer["lines"]:
             if "start" not in line:
                 continue
             words = [_word(w["start"] / 1000, w["end"] / 1000, w["text"]) for w in line.get("words") or []]
             lines.append(_line(line["start"] / 1000, line.get("text", ""), words))
-        return _lyrics(lines, synced=True)
+        return _lyrics(lines, True, credit)
 
     def routes(self):
         return [("GET", "art", self.art), ("GET", "lyrics", self.lyrics)]

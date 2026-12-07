@@ -1161,16 +1161,19 @@ def git_check(cwd, files, others):
     for line in numstat.splitlines():
         added, removed, name = (line.split("\t", 2) + ["", ""])[:3]
         counts[name] = {"add": int(added) if added.isdigit() else 0, "del": int(removed) if removed.isdigit() else 0}
+    # Git returns a canonical worktree root; callers may use /var symlinks on
+    # macOS or DOS short paths on Windows. Resolve absolute paths consistently.
     norm = lambda path: os.path.normcase(os.path.normpath(path))
-    base = norm(root)
+    canonical = lambda path: norm(os.path.realpath(path))
+    base = canonical(root)
     result, mine = {}, set()
     for file in files:
-        full = norm(file if os.path.isabs(file) else os.path.join(cwd, file))
+        full = canonical(file if os.path.isabs(file) else os.path.join(cwd, file))
         if not full.startswith(base + os.sep):
             continue
         rel = os.path.relpath(full, base).replace(os.sep, "/")
         match = next((c for c in changed if norm(c) == norm(rel)), None)
         mine.add(match or rel)
         result[file] = {"state": "modified" if match else "clean", **counts.get(match or rel, {})}
-    shared = any(norm(o).startswith(base) for o in others if o)
+    shared = any((other := canonical(o)) == base or other.startswith(base + os.sep) for o in others if o)
     return {"root": root, "files": result, "outside": None if shared else sorted(changed - mine)[:30], "shared": shared}

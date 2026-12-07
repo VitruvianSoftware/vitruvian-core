@@ -15,8 +15,12 @@ function spark(history) {
   return d;
 }
 
-function Monitor() {
-  const targets = Object.values(state.value.network?.targets ?? {});
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+
+function Monitor({ w }) {
+  const all = state.value.network?.targets ?? {};
+  const picked = (w.targets ?? []).map((x) => all[slug(x)]).filter(Boolean);
+  const targets = w.targets?.length ? picked : Object.values(all);
   if (!targets.length) {
     return html`<${Empty} icon="wifi" title=${t("network.no_targets")} hint=${t("network.no_targets_hint")} />`;
   }
@@ -37,4 +41,24 @@ function Monitor() {
     </ul>`;
 }
 
+function Stat({ w, text, bad }) {
+  const x = state.value.network?.targets?.[slug(w.target ?? "")];
+  if (!w.target) {
+    return html`<${Empty} icon="wifi" title=${t("network.no_address")} hint=${t("network.no_address_hint")} />`;
+  }
+  return html`
+    <div class=${`net-stat ${x?.status ?? "unknown"}`}>
+      <span class=${`net-big${x && bad(x) ? " bad" : ""}`}>${x ? text(x) : "-"}</span>
+      <span class="net-name">${w.target}</span>
+    </div>`;
+}
+
+const Latency = ({ w }) => html`<${Stat} w=${w} bad=${(x) => x.status === "down"}
+  text=${(x) => (x.latency == null ? "-" : t("network.ms", { ms: Math.round(x.latency) }))} />`;
+
+const Loss = ({ w }) => html`<${Stat} w=${w} bad=${(x) => (x.loss ?? x.failed) > 0}
+  text=${(x) => (x.kind === "icmp" ? `${Math.round(x.loss ?? 0)}%` : t("network.failed", { count: x.failed }))} />`;
+
 registerWidget("network.monitor", Monitor);
+registerWidget("network.latency", Latency);
+registerWidget("network.loss", Loss);

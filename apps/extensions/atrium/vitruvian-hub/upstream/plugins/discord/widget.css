@@ -306,7 +306,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   border-right: 2px solid var(--accent-hi);
-  background: color-mix(in oklab, var(--accent) 62%, var(--tile));
+  background: color-mix(in oklab, var(--tint) 62%, var(--tile));
 }
 
 .dm-mark {

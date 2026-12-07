@@ -1,4 +1,4 @@
-const { html, state, registerWidget, run, Key, Icon, Empty, t } = window.DashHub;
+const { html, state, registerWidget, run, guess, Key, Icon, Empty, t } = window.DashHub;
 
 const data = () => state.value.habits ?? { list: [], calendar: [], best: 0 };
 const days = (n) => t(n === 1 ? "habits.one_day" : "habits.n_days", { n });
@@ -40,7 +40,7 @@ function Habit({ w }) {
   const x = list.find((h) => h.id === w.habit) ?? (!w.habit && list[0]);
   if (!x) return none();
   return html`
-    <${Key} class="hb-key" label=${x.label} active=${x.done} onPress=${() => run(w, "habits.tick", { habit: x.id })}>
+    <${Key} class="hb-key" label=${x.label} active=${x.done} onPress=${() => guess(["habits", "list", list.indexOf(x), "done"], !x.done, run(w, "habits.tick", { habit: x.id }))}>
       <${Icon} name=${x.done ? "check" : w.icon || "check"} size=${34} />
       <span class="hb-name">${x.label}</span>
       <span class="hb-streak"><${Icon} name="fire" size=${14} />${days(x.streak)}</span>

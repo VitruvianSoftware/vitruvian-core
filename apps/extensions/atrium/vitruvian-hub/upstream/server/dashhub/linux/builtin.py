@@ -4,9 +4,10 @@ import shlex
 
 import psutil
 
-from .. import elevate, i18n, linput, pulse, xdg
+from .. import elevate, i18n, pulse, xdg
+from . import input as linput
 from .. import dbus
-from .apps import AppWatch
+from ..appwatch import AppWatch
 from ..api import Plugin, action, button, control, field, slider
 
 SETTINGS_PAGES = [["", "core.home"], ["sound", "core.sound"], ["display", "core.display"], ["bluetooth", "core.bluetooth_devices"],

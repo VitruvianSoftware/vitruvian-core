@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .paths import BUNDLE, FROZEN
+from ..paths import BUNDLE, FROZEN
 
 RULES = BUNDLE / ("linux" if FROZEN else "packaging/linux") / "70-dashhub.rules"
 RULES_TARGET = "/etc/udev/rules.d/70-dashhub.rules"
@@ -98,7 +98,7 @@ def status():
 
 
 async def install():
-    from .xdg import clean_env
+    from ..xdg import clean_env
 
     script = status()["script"] if sys.platform.startswith("linux") else ""
     if not script:

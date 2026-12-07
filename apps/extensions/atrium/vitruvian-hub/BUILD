@@ -158,13 +158,21 @@ py_test(
     main = "scripts/power_test.py",
 )
 
+py_test(
+    name = "security_test",
+    size = "small",
+    srcs = ["scripts/security_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/security_test.py",
+)
+
 upstream_tracking(
     required_paths = [
         "plugins/agents/plugin.py",
-        "server/dashhub/builtin/macos.py",
         "server/dashhub/paths.py",
         "server/dashhub/power.py",
-        "server/dashhub/web.py",
+        "server/dashhub/routes/base.py",
+        "server/dashhub/routes/extensions.py",
         "web/dist/index.html",
     ],
     upstream_branch = "main",

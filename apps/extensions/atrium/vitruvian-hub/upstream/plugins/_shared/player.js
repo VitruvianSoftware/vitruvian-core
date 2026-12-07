@@ -1,4 +1,4 @@
-const { html, hooks, state, editing, now, registerWidget, Icon, run, openSheet, t, Empty } = window.DashHub;
+const { html, hooks, state, editing, now, registerWidget, Icon, run, guess, openSheet, t, Empty } = window.DashHub;
 
 const clock = (s) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, "0")}`;
 
@@ -6,293 +6,367 @@ const extras = [];
 let override = null;
 
 function positionNow(m) {
-  const base = override && override.key === `${m.title}|${m.at}` ? override : { pos: m.pos ?? 0, at: m.at ?? now() };
-  const pos = m.playing ? base.pos + (now() - base.at) : base.pos;
-  return Math.max(0, m.dur ? Math.min(m.dur, pos) : pos);
+	const base = override && override.key === `${m.title}|${m.at}` ? override : { pos: m.pos ?? 0, at: m.at ?? now() };
+	const pos = m.playing ? base.pos + (now() - base.at) : base.pos;
+	return Math.max(0, m.dur ? Math.min(m.dur, pos) : pos);
+}
+
+const pin = (m, pos) => (override = { key: `${m.title}|${m.at}`, pos, at: now() });
+
+function toggle(w, m, source) {
+	if (editing.value) return;
+	const done = run(w, source.actions.toggle, source.params?.(w, "toggle"));
+	pin(m, positionNow(m));
+	const path = source.path?.(w);
+	if (path) guess([...path, "playing"], !m.playing, done);
 }
 
 function usePosition(m, every = 1000) {
-  const [, tick] = hooks.useState(0);
-  hooks.useEffect(() => {
-    if (!m.playing) return;
-    let id = 0;
-    const arm = () => {
-      id = setTimeout(() => { tick((n) => n + 1); arm(); }, every >= 1000 ? (1 - (positionNow(m) % 1)) * 1000 + 15 : every);
-    };
-    arm();
-    return () => clearTimeout(id);
-  }, [m.playing, m.at, m.title, every]);
-  const jump = (target) => {
-    override = { key: `${m.title}|${m.at}`, pos: target, at: now() };
-    tick((n) => n + 1);
-  };
-  return [positionNow(m), jump];
+	const [, tick] = hooks.useState(0);
+	hooks.useEffect(() => {
+		if (!m.playing) return;
+		let id = 0;
+		const arm = () => {
+			id = setTimeout(
+				() => {
+					tick((n) => n + 1);
+					arm();
+				},
+				every >= 1000 ? (1 - (positionNow(m) % 1)) * 1000 + 15 : every
+			);
+		};
+		arm();
+		return () => clearTimeout(id);
+	}, [m.playing, m.at, m.title, every]);
+	const jump = (target) => {
+		pin(m, target);
+		tick((n) => n + 1);
+	};
+	return [positionNow(m), jump];
 }
 
 // Controls
 
 function Buttons({ w, m, source }) {
-  const go = (action, params) => !editing.value && run(w, action, params);
-  const button = (name, action, label, cls = "") => html`
-    <button class="mp-btn ${cls}" aria-label=${label} onClick=${() => go(source.actions[action], source.params?.(w, action))}>
-      <${Icon} name=${name} size=${cls ? 28 : 24} />
-    </button>`;
-  const more = extras.flatMap((buttons) => buttons(m, w) ?? []);
-  return html`
-    <div class="mp-ctrl">
-      ${button("prev", "prev", t("shared.player_previous_track"))}
-      ${button(m.playing ? "pause" : "play", "toggle", t(m.playing ? "shared.player_pause" : "shared.player_play"), "mp-main")}
-      ${button("next", "next", t("shared.player_next_track"))}
-      ${more.length > 0 && html`
-        <span class="mp-more">
-          ${more.map((b) => html`
-            <button class=${`mp-btn mp-extra${b.active ? " on" : ""}`} aria-label=${b.label} aria-pressed=${!!b.active}
-              data-badge=${b.badge} onClick=${() => go(b.action, b.params)}>
-              <${Icon} name=${b.icon} size=${20} />
-            </button>`)}
-        </span>`}
-    </div>`;
+	const go = (action, params) => !editing.value && run(w, action, params);
+	const button = (name, action, label, cls = "") =>
+		html` <button
+			class="mp-btn ${cls}"
+			aria-label=${label}
+			onClick=${() => (action === "toggle" ? toggle(w, m, source) : go(source.actions[action], source.params?.(w, action)))}>
+			<${Icon} name=${name} size=${cls ? 28 : 24} />
+		</button>`;
+	const more = extras.flatMap((buttons) => buttons(m, w) ?? []);
+	return html` <div class="mp-ctrl">
+		${button("prev", "prev", t("shared.player_previous_track"))}
+		${button(m.playing ? "pause" : "play", "toggle", t(m.playing ? "shared.player_pause" : "shared.player_play"), "mp-main")}
+		${button("next", "next", t("shared.player_next_track"))}
+		${more.length > 0 &&
+		html` <span class="mp-more">
+			${more.map(
+				(b) =>
+					html` <button
+						class=${`mp-btn mp-extra${b.active ? " on" : ""}`}
+						aria-label=${b.label}
+						aria-pressed=${!!b.active}
+						data-badge=${b.badge}
+						onClick=${() => {
+							const done = go(b.action, b.params);
+							if (done && b.path) guess(b.path, !b.active, done);
+						}}>
+						<${Icon} name=${b.icon} size=${20} />
+					</button>`
+			)}
+		</span>`}
+	</div>`;
 }
 
 function Seek({ w, m, source, pos, jump }) {
-  const [scrub, setScrub] = hooks.useState(null);
-  const shown = scrub ?? pos;
-  const at = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (m.dur || 0);
-  };
-  const release = (e) => {
-    if (scrub === null) return;
-    const target = at(e);
-    jump(target);
-    setScrub(null);
-    run(w, source.actions.seek, { ...source.params?.(w, "seek"), pos: target });
-  };
-  return html`
-    <div class="mp-seek" data-noswipe role="slider" aria-label=${t("shared.player_position")} aria-valuemin="0"
-      aria-valuemax=${Math.round(m.dur || 0)} aria-valuenow=${Math.round(shown)}
-      onPointerDown=${(e) => { if (editing.value) return; e.currentTarget.setPointerCapture(e.pointerId); setScrub(at(e)); }}
-      onPointerMove=${(e) => scrub !== null && setScrub(at(e))}
-      onPointerUp=${release}
-      onPointerCancel=${() => setScrub(null)}>
-      <span class="mp-time">${clock(shown)}</span>
-      <span class="mp-track"><span class="mp-fill" style=${{ width: `${m.dur ? Math.min(100, (shown / m.dur) * 100) : 0}%` }} /></span>
-      <span class="mp-time">${clock(m.dur || 0)}</span>
-    </div>`;
+	const [scrub, setScrub] = hooks.useState(null);
+	const shown = scrub ?? pos;
+	const at = (e) => {
+		const r = e.currentTarget.getBoundingClientRect();
+		return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (m.dur || 0);
+	};
+	const release = (e) => {
+		if (scrub === null) return;
+		const target = at(e);
+		jump(target);
+		setScrub(null);
+		run(w, source.actions.seek, { ...source.params?.(w, "seek"), pos: target });
+	};
+	return html` <div
+		class="mp-seek"
+		data-noswipe
+		role="slider"
+		aria-label=${t("shared.player_position")}
+		aria-valuemin="0"
+		aria-valuemax=${Math.round(m.dur || 0)}
+		aria-valuenow=${Math.round(shown)}
+		onPointerDown=${(e) => {
+			if (editing.value) return;
+			e.currentTarget.setPointerCapture(e.pointerId);
+			setScrub(at(e));
+		}}
+		onPointerMove=${(e) => scrub !== null && setScrub(at(e))}
+		onPointerUp=${release}
+		onPointerCancel=${() => setScrub(null)}>
+		<span class="mp-time">${clock(shown)}</span>
+		<span class="mp-track"><span class="mp-fill" style=${{ width: `${m.dur ? Math.min(100, (shown / m.dur) * 100) : 0}%` }} /></span>
+		<span class="mp-time">${clock(m.dur || 0)}</span>
+	</div>`;
 }
 
 function Art({ src, onClick, label }) {
-  const img = html`<img class="mp-art" alt="" src=${src}
-    onError=${(e) => (e.currentTarget.style.visibility = "hidden")} onLoad=${(e) => (e.currentTarget.style.visibility = "")} />`;
-  return onClick ? html`<button class="mp-artbtn" aria-label=${label} onClick=${onClick}>${img}</button>` : img;
+	const img = html`<img
+		class="mp-art"
+		alt=""
+		src=${src}
+		onError=${(e) => (e.currentTarget.style.visibility = "hidden")}
+		onLoad=${(e) => (e.currentTarget.style.visibility = "")} />`;
+	return onClick ? html`<button class="mp-artbtn" aria-label=${label} onClick=${onClick}>${img}</button>` : img;
 }
 
 function Info({ m }) {
-  return html`
-    <div class="mp-info">
-      <span class="mp-title">${m.title || t("shared.player_untitled")}</span>
-      <span class="mp-artist">${m.artist}</span>
-    </div>`;
+	return html` <div class="mp-info">
+		<span class="mp-title">${m.title || t("shared.player_untitled")}</span>
+		<span class="mp-artist">${m.artist}</span>
+	</div>`;
 }
 
 // Lyrics
 
-function useLyrics(m, url) {
-  const key = m.has && url ? `${m.title}|${m.artist}` : "";
-  const [data, setData] = hooks.useState({ lines: [], synced: false, key: "" });
-  hooks.useEffect(() => {
-    if (!key) return setData({ lines: [], synced: false, key: "" });
-    let alive = true;
-    setData({ lines: [], synced: false, key: "", loading: true });
-    fetch(url).then((r) => r.json()).then((d) => alive && setData(d)).catch(() => alive && setData({ lines: [], synced: false, key }));
-    return () => { alive = false; };
-  }, [key]);
-  return data;
+const dynamicLookups = new Map();
+
+function useLyrics(m, url, dynamic) {
+	const key = m.has && url ? `${m.title}|${m.artist}` : "";
+	const request = dynamic && key ? JSON.stringify([key, url, m.dur ?? 0]) : key;
+	const [data, setData] = hooks.useState({ lines: [], synced: false, key: "" });
+	hooks.useEffect(() => {
+		if (!key) return setData({ lines: [], synced: false, key: "" });
+		let alive = true;
+		setData({ lines: [], synced: false, key: "", loading: true, request });
+		const fetchLyrics = () => fetch(url).then((r) => r.json());
+		let pending = dynamic ? dynamicLookups.get(request) : null;
+		if (!pending) {
+			pending = fetchLyrics();
+			if (dynamic) {
+				dynamicLookups.set(request, pending);
+				pending.then(
+					(d) => {
+						if (!d.lines?.length) dynamicLookups.delete(request);
+					},
+					() => dynamicLookups.delete(request)
+				);
+				if (dynamicLookups.size > 4) dynamicLookups.delete(dynamicLookups.keys().next().value);
+			}
+		}
+		pending.then((d) => alive && setData(dynamic ? { ...d, request } : d)).catch(() => alive && setData({ lines: [], synced: false, key, request }));
+		return () => {
+			alive = false;
+		};
+	}, [request]);
+	if (dynamic && key && data.request !== request) return { lines: [], loading: true };
+	return data;
 }
 
 function Credit({ c }) {
-  if (!c) return null;
-  const link = (url, text) => html`<a href=${url} target="_blank" rel="noopener noreferrer">${text}</a>`;
-  return html`
-    <div class="ly-credit">
-      ${link(c.url, t("shared.lyrics_from", { name: c.name }))}${c.by && html` · ${link(c.by_url, t("shared.lyrics_submitted_by", { name: c.by }))}`}
-    </div>`;
+	if (!c) return null;
+	const link = (url, text) => html`<a href=${url} target="_blank" rel="noopener noreferrer">${text}</a>`;
+	return html` <div class="ly-credit">
+		${link(c.url, t("shared.lyrics_from", { name: c.name }))}${c.by && html` · ${link(c.by_url, t("shared.lyrics_submitted_by", { name: c.by }))}`}
+	</div>`;
 }
 
 function Lines({ m, source, style }) {
-  const data = useLyrics(m, source.lyrics?.(m));
-  const box = hooks.useRef(null);
-  const inner = hooks.useRef(null);
-  const [, tick] = hooks.useState(0);
-  let current = -1;
-  const lead = (m.offset ?? 0) + (data.words ? 0 : 0.3);
-  const pos = positionNow(m) + lead;
-  if (data.synced) for (let i = 0; i < data.lines.length; i++) if (data.lines[i][0] <= pos) current = i;
-  const next = data.synced ? data.lines[current + 1]?.[0] : undefined;
-  // The next line comes on the same frame clock as the words: a timer lags, and browsers slow timers down to 1 s.
-  hooks.useEffect(() => {
-    if (!m.playing || next === undefined) return;
-    let frame = 0;
-    const check = () => (positionNow(m) + lead >= next ? tick((n) => n + 1) : (frame = requestAnimationFrame(check)));
-    check();
-    return () => cancelAnimationFrame(frame);
-  }, [next, lead, m.at, m.playing, m.title]);
-  hooks.useEffect(() => {
-    const line = inner.current?.children[Math.max(0, current)];
-    if (!data.synced || !line || !box.current) return;
-    inner.current.style.transform = `translateY(${box.current.clientHeight / 2 - line.offsetTop - line.offsetHeight / 2}px)`;
-  }, [current, data.key, data.synced, style]);
-  const sung = hooks.useMemo(() => (data.synced && current >= 0 ? karaoke(data.lines, current) : null), [data.key, data.synced, current]);
-  if (data.loading) return html`<${Empty} icon="music" title=${t("shared.lyrics_looking")} />`;
-  if (!data.lines.length) return html`<${Empty} icon="music" title=${t("shared.lyrics_none")} hint=${t("shared.lyrics_none_hint")} />`;
-  return html`
-    <div class=${`ly s-${style || "fill"}${data.synced ? " synced" : ""}`} ref=${box}>
-      <div class="ly-inner" ref=${inner}>
-        ${data.lines.map((line, i) => i === current && sung
-          ? html`<${Words} key=${i} m=${m} line=${sung} />`
-          : html`<p key=${i} class=${`${i === current ? "now" : i < current ? "past" : ""}${line[3] ? " alt" : ""}`}>${line[1] ? backing(line[1]) : "♪"}</p>`)}
-        <${Credit} c=${data.credit} />
-      </div>
-    </div>`;
+	const Dynamic = window.DashHub.dynamicLyrics;
+	const dynamic = style === "dynamic" && Boolean(Dynamic);
+	const url = source.lyrics?.(m);
+	const data = useLyrics(m, dynamic && url ? url + (url.includes("?") ? "&" : "?") + "style=dynamic" : url, dynamic);
+	if (dynamic && data.synced && data.lines.length) {
+		const track = (m.title || "") + "|" + (m.artist || "");
+		const local = state.value.media;
+		const withAudio =
+			source.localAudio && local?.playing && local.title === m.title && (local.artist || "") === (m.artist || "") && Math.abs(positionNow(local) - positionNow(m)) < 2.5;
+		return html`<${Dynamic}
+			data=${data}
+			position=${() => positionNow(m) + (m.offset ?? 0)}
+			playing=${m.playing}
+			withAudio=${withAudio}
+			track=${track}
+			credit=${html`<${Credit} c=${data.credit} />`} />`;
+	}
+	return html`<${ClassicLines} m=${m} data=${data} style=${style} />`;
+}
+
+function ClassicLines({ m, data, style }) {
+	const box = hooks.useRef(null);
+	const inner = hooks.useRef(null);
+	const [, tick] = hooks.useState(0);
+	let current = -1;
+	const lead = (m.offset ?? 0) + (data.words ? 0 : 0.3);
+	const pos = positionNow(m) + lead;
+	if (data.synced) for (let i = 0; i < data.lines.length; i++) if (data.lines[i][0] <= pos) current = i;
+	const next = data.synced ? data.lines[current + 1]?.[0] : undefined;
+	hooks.useEffect(() => {
+		if (!m.playing || next === undefined) return;
+		let frame = 0;
+		const check = () => (positionNow(m) + lead >= next ? tick((n) => n + 1) : (frame = requestAnimationFrame(check)));
+		check();
+		return () => cancelAnimationFrame(frame);
+	}, [next, lead, m.at, m.playing, m.title]);
+	hooks.useEffect(() => {
+		const line = inner.current?.children[Math.max(0, current)];
+		if (!data.synced || !line || !box.current) return;
+		inner.current.style.transform = `translateY(${box.current.clientHeight / 2 - line.offsetTop - line.offsetHeight / 2}px)`;
+	}, [current, data.key, data.synced, style]);
+	const sung = hooks.useMemo(() => (data.synced && current >= 0 ? karaoke(data.lines, current) : null), [data.key, data.synced, current]);
+	if (data.loading) return html`<${Empty} icon="music" title=${t("shared.lyrics_looking")} />`;
+	if (!data.lines.length) return html`<${Empty} icon="music" title=${t("shared.lyrics_none")} hint=${t("shared.lyrics_none_hint")} />`;
+	return html` <div class=${`ly s-${style || "fill"}${data.synced ? " synced" : ""}`} ref=${box}>
+			<div class="ly-inner" ref=${inner}>
+				${data.lines.map((line, i) =>
+					i === current && sung
+						? html`<${Words} key=${i} m=${m} line=${sung} />`
+						: html`<p key=${i} class=${`${i === current ? "now" : i < current ? "past" : ""}${line[3] ? " alt" : ""}`}>${line[1] ? backing(line[1]) : "♪"}</p>`
+				)}
+			</div>
+		</div>
+		<${Credit} c=${data.credit} />`;
 }
 
 // Background vocals are usually written in parentheses: "(Oh, baby)".
 const backing = (text) => text.split(/(\([^)]*\)?)/).map((part, i) => (i % 2 ? html`<span class="bg">${part}</span>` : part));
 
 function backingWords(words) {
-  let depth = 0;
-  return words.map((word) => {
-    const text = word[2];
-    const background = word[3] || depth > 0 || text.includes("(");
-    depth = Math.max(0, depth + (text.split("(").length - 1) - (text.split(")").length - 1));
-    return background ? [word[0], word[1], text, 1] : word;
-  });
+	let depth = 0;
+	return words.map((word) => {
+		const text = word[2];
+		const background = word[3] || depth > 0 || text.includes("(");
+		depth = Math.max(0, depth + (text.split("(").length - 1) - (text.split(")").length - 1));
+		return background ? [word[0], word[1], text, 1] : word;
+	});
 }
 
 function karaoke(lines, i) {
-  const [start, text, words] = lines[i];
-  if (words?.length) return [start, text, backingWords(words), ...lines[i].slice(3)];
-  const parts = String(text || "").split(/\s+/).filter(Boolean);
-  if (!parts.length) return null;
-  const letters = parts.reduce((n, w) => n + w.length, 0);
-  const gap = (lines[i + 1]?.[0] ?? start + 6) - start;
-  const span = Math.max(0.6, Math.min(gap * 0.85, 0.5 + letters * 0.075));
-  let at = start;
-  const timed = parts.map((w) => {
-    const d = (span * w.length) / letters;
-    const word = [at, at + d, `${w} `];
-    at += d;
-    return word;
-  });
-  return [start, text, backingWords(timed), ...lines[i].slice(3)];
+	const [start, text, words] = lines[i];
+	if (words?.length) return [start, text, backingWords(words), ...lines[i].slice(3)];
+	const parts = String(text || "")
+		.split(/\s+/)
+		.filter(Boolean);
+	if (!parts.length) return null;
+	const letters = parts.reduce((n, w) => n + w.length, 0);
+	const gap = (lines[i + 1]?.[0] ?? start + 6) - start;
+	const span = Math.max(0.6, Math.min(gap * 0.85, 0.5 + letters * 0.075));
+	let at = start;
+	const timed = parts.map((w) => {
+		const d = (span * w.length) / letters;
+		const word = [at, at + d, `${w} `];
+		at += d;
+		return word;
+	});
+	return [start, text, backingWords(timed), ...lines[i].slice(3)];
 }
 
 function Words({ m, line }) {
-  const ref = hooks.useRef(null);
-  hooks.useEffect(() => {
-    let frame = 0;
-    const lit = [];
-    const spread = new Map();
-    const words = ref.current?.querySelectorAll(".w") ?? [];
-    const paint = () => {
-      const pos = positionNow(m) + (m.offset ?? 0);
-      const groups = new Map();
-      line[2].forEach(([start, end], i) => {
-        const p = Math.round((pos >= end ? 1 : pos <= start ? 0 : (pos - start) / Math.max(0.05, end - start)) * 200) / 200;
-        if (!words[i]) return;
-        // Held syllables spread the letters of their whole word, so a long note visibly lasts without splitting it.
-        const group = words[i].parentNode;
-        groups.set(group, (groups.get(group) ?? 0) + p * Math.max(0, Math.min(end - start, 3) - 0.4) * 0.06);
-        if (lit[i] === p) return;
-        lit[i] = p;
-        const el = words[i];
-        el.style.setProperty("--ly-fill", p);
-        el.style.setProperty("--ly-glow", end - start >= 1 ? Math.sin(p * Math.PI).toFixed(3) : 0);
-        el.classList.toggle("on", p > 0);
-        el.classList.toggle("cur", p > 0 && p < 1);
-      });
-      groups.forEach((value, group) => {
-        const em = `${value.toFixed(3)}em`;
-        if (spread.get(group) !== em) group.style.setProperty("--ly-spread", em);
-        spread.set(group, em);
-      });
-      if (m.playing) frame = requestAnimationFrame(paint);
-    };
-    paint();
-    return () => cancelAnimationFrame(frame);
-  }, [line, m.at, m.playing, m.title, m.offset]);
-  const groups = [];
-  line[2].forEach(([, , text], i) => (i === 0 || /\s$/.test(line[2][i - 1][2]) ? groups.push([i]) : groups.at(-1).push(i)));
-  const word = ([, , text, background]) => html`<span class=${`w${background ? " bg" : ""}`}>${text.trimEnd()}</span>`;
-  return html`
-    <p class=${`now words${line[3] ? " alt" : ""}`} ref=${ref} style=${placement(line[0])}>
-      ${groups.map((g) => html`<span class="wg">${g.map((i) => word(line[2][i]))}</span>${" "}`)}
-    </p>`;
+	const ref = hooks.useRef(null);
+	hooks.useEffect(() => {
+		let frame = 0;
+		const lit = [];
+		const spread = new Map();
+		const words = ref.current?.querySelectorAll(".w") ?? [];
+		const paint = () => {
+			const pos = positionNow(m) + (m.offset ?? 0);
+			const groups = new Map();
+			line[2].forEach(([start, end], i) => {
+				const p = Math.round((pos >= end ? 1 : pos <= start ? 0 : (pos - start) / Math.max(0.05, end - start)) * 200) / 200;
+				if (!words[i]) return;
+				const group = words[i].parentNode;
+				groups.set(group, (groups.get(group) ?? 0) + p * Math.max(0, Math.min(end - start, 3) - 0.4) * 0.06);
+				if (lit[i] === p) return;
+				lit[i] = p;
+				const el = words[i];
+				el.style.setProperty("--ly-fill", p);
+				el.style.setProperty("--ly-glow", end - start >= 1 ? Math.sin(p * Math.PI).toFixed(3) : 0);
+				el.classList.toggle("on", p > 0);
+				el.classList.toggle("cur", p > 0 && p < 1);
+			});
+			groups.forEach((value, group) => {
+				const em = `${value.toFixed(3)}em`;
+				if (spread.get(group) !== em) group.style.setProperty("--ly-spread", em);
+				spread.set(group, em);
+			});
+			if (m.playing) frame = requestAnimationFrame(paint);
+		};
+		paint();
+		return () => cancelAnimationFrame(frame);
+	}, [line, m.at, m.playing, m.title, m.offset]);
+	const groups = [];
+	line[2].forEach(([, , text], i) => (i === 0 || /\s$/.test(line[2][i - 1][2]) ? groups.push([i]) : groups.at(-1).push(i)));
+	const word = ([, , text, background]) => html`<span class=${`w${background ? " bg" : ""}`}>${text.trimEnd()}</span>`;
+	return html` <p class=${`now words${line[3] ? " alt" : ""}`} ref=${ref} style=${placement(line[0])}>
+		${groups.map((g) => html`<span class="wg">${g.map((i) => word(line[2][i]))}</span>${" "}`)}
+	</p>`;
 }
 
 function placement(start) {
-  const random = (k) => {
-    const x = Math.sin((start + 1) * (12.9898 + k * 78.233)) * 43758.5453;
-    return x - Math.floor(x);
-  };
-  return {
-    "--ly-align": ["left", "center", "right"][Math.floor(random(1) * 3)],
-    "--ly-lift": `${(random(3) - 0.5).toFixed(2)}em`,
-  };
+	const random = (k) => {
+		const x = Math.sin((start + 1) * (12.9898 + k * 78.233)) * 43758.5453;
+		return x - Math.floor(x);
+	};
+	return {
+		"--ly-align": ["left", "center", "right"][Math.floor(random(1) * 3)],
+		"--ly-lift": `${(random(3) - 0.5).toFixed(2)}em`,
+	};
 }
 
 // Widgets
 
 function Nothing({ source, big }) {
-  return html`<${Empty} icon="music" title=${t("shared.player_nothing_playing")} hint=${source.hint?.(big)} />`;
+	return html`<${Empty} icon="music" title=${t("shared.player_nothing_playing")} hint=${source.hint?.(big)} />`;
 }
 
 function PlayerSheet({ w, source }) {
-  const m = source.read(w) ?? {};
-  const [pos, jump] = usePosition(m, 250);
-  if (!m.has) return html`<${Nothing} source=${source} big />`;
-  const immersive = w.immersive !== false;
-  return html`
-    <div class=${`ps${immersive ? " immersive" : ""}`}>
-      ${immersive && html`<img class="ps-bg" src=${source.art(m, w)} alt="" />`}
-      <div class="ps-side">
-        <${Art} src=${source.art(m, w)} />
-        <${Info} m=${m} />
-        <${Buttons} w=${w} m=${m} source=${source} />
-        <${Seek} w=${w} m=${m} source=${source} pos=${pos} jump=${jump} />
-      </div>
-      <${Lines} m=${m} source=${source} style=${w.style} />
-    </div>`;
+	const m = source.read(w) ?? {};
+	const [pos, jump] = usePosition(m, 250);
+	if (!m.has) return html`<${Nothing} source=${source} big />`;
+	const immersive = w.immersive !== false;
+	return html` <div class=${`ps${immersive ? " immersive" : ""}`}>
+		${immersive && html`<img class="ps-bg" src=${source.art(m, w)} alt="" />`}
+		<div class="ps-side">
+			<${Art} src=${source.art(m, w)} />
+			<${Info} m=${m} />
+			<${Buttons} w=${w} m=${m} source=${source} />
+			<${Seek} w=${w} m=${m} source=${source} pos=${pos} jump=${jump} />
+		</div>
+		<${Lines} m=${m} source=${source} style=${w.style} />
+	</div>`;
 }
 
 function Player({ w, source }) {
-  const m = source.read(w) ?? {};
-  const [pos, jump] = usePosition(m);
-  if (!m.has) return html`<${Nothing} source=${source} />`;
-  const design = w.design || "ambient";
-  const tap = w.expand === false
-    ? () => !editing.value && run(w, source.actions.toggle, source.params?.(w, "toggle"))
-    : () => openSheet(PlayerSheet, { w, source });
-  const seek = w.seek !== false && design !== "minimal" && design !== "art";
-  return html`
-    <div class=${`mp d-${design}${seek ? "" : " no-seek"}${m.playing ? " playing" : ""}`}>
-      ${design === "ambient" && html`<img class="mp-bg" alt="" src=${source.art(m, w)} onError=${(e) => (e.currentTarget.style.visibility = "hidden")} />`}
-      ${design !== "bar" && html`<${Art} src=${source.art(m, w)} onClick=${tap}
-        label=${t(w.expand === false ? "shared.player_play_or_pause" : "shared.player_open_full_screen")} />`}
-      ${design !== "art" && html`<${Info} m=${m} />`}
-      ${design !== "minimal" && design !== "art" && html`<${Buttons} w=${w} m=${m} source=${source} />`}
-      ${seek && html`<${Seek} w=${w} m=${m} source=${source} pos=${pos} jump=${jump} />`}
-    </div>`;
+	const m = source.read(w) ?? {};
+	const [pos, jump] = usePosition(m);
+	if (!m.has) return html`<${Nothing} source=${source} />`;
+	const design = w.design || "ambient";
+	const tap = w.expand === false ? () => toggle(w, m, source) : () => openSheet(PlayerSheet, { w, source });
+	const seek = w.seek !== false && design !== "minimal" && design !== "art";
+	return html` <div class=${`mp d-${design}${seek ? "" : " no-seek"}${m.playing ? " playing" : ""}`}>
+		${design === "ambient" && html`<img class="mp-bg" alt="" src=${source.art(m, w)} onError=${(e) => (e.currentTarget.style.visibility = "hidden")} />`}
+		${design !== "bar" &&
+		html`<${Art} src=${source.art(m, w)} onClick=${tap} label=${t(w.expand === false ? "shared.player_play_or_pause" : "shared.player_open_full_screen")} />`}
+		${design !== "art" && html`<${Info} m=${m} />`} ${design !== "minimal" && design !== "art" && html`<${Buttons} w=${w} m=${m} source=${source} />`}
+		${seek && html`<${Seek} w=${w} m=${m} source=${source} pos=${pos} jump=${jump} />`}
+	</div>`;
 }
 
 function Lyrics({ w, source }) {
-  const m = source.read(w) ?? {};
-  if (!m.has) return html`<${Empty} icon="music" title=${t("shared.lyrics_soon")} hint=${t("shared.lyrics_soon_hint")} />`;
-  return html`<${Lines} m=${m} source=${source} style=${w?.style} />`;
+	const m = source.read(w) ?? {};
+	if (!m.has) return html`<${Empty} icon="music" title=${t("shared.lyrics_soon")} hint=${t("shared.lyrics_soon_hint")} />`;
+	return html`<${Lines} m=${m} source=${source} style=${w?.style} />`;
 }
 
 window.DashHub.player = {
-  extend: (buttons) => extras.push(buttons),
-  register: (type, source) => registerWidget(type, ({ w }) => html`<${Player} w=${w} source=${source} />`),
-  registerLyrics: (type, source) => registerWidget(type, ({ w }) => html`<${Lyrics} w=${w} source=${source} />`),
+	extend: (buttons) => extras.push(buttons),
+	register: (type, source) => registerWidget(type, ({ w }) => html`<${Player} w=${w} source=${source} />`),
+	registerLyrics: (type, source) => registerWidget(type, ({ w }) => html`<${Lyrics} w=${w} source=${source} />`),
 };

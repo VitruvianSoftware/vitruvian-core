@@ -41,7 +41,7 @@ def ipc_paths():
         return [rf"\\.\pipe\discord-ipc-{i}" for i in range(10)]
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     candidates = [xdg] + [os.environ.get(k) for k in ("TMPDIR", "TMP", "TEMP")] + ["/tmp"]
-    folders = [next((d for d in candidates if d and os.path.isdir(d)), "/tmp")]
+    folders = list(dict.fromkeys(d for d in candidates if d and os.path.isdir(d))) if sys.platform == "darwin" else [next((d for d in candidates if d and os.path.isdir(d)), "/tmp")]
     if xdg:
         folders += [os.path.join(xdg, "snap.discord"), os.path.join(xdg, "app", "com.discordapp.Discord")]
     return [os.path.join(folder, f"discord-ipc-{i}") for folder in folders for i in range(10)]

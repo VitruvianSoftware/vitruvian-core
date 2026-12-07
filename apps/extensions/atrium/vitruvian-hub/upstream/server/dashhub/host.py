@@ -11,6 +11,7 @@ import aiohttp
 
 from . import deck, i18n, market
 from .api import Plugin
+from .audio import AudioFeatures
 from .logic import OPS
 from .paths import DATA, PLUGINS, USER_PLUGINS, raw_settings, read_json, save_disabled, write_json
 
@@ -20,6 +21,8 @@ MAX_ACTIONS = 500
 VARS = DATA / "vars.json"
 STATES = DATA / "states.json"
 
+# Bundled extensions DashHub no longer ships. An update can leave their folder behind.
+RETIRED = {"http"}
 
 class Host:
     def __init__(self, settings):
@@ -39,14 +42,18 @@ class Host:
         self.http = None
         self.taps = OrderedDict()
         self.chimes = set()
+        self.audio = AudioFeatures(self._audio_track)
 
+    def _audio_track(self):
+        media = self.state.get("media") or {}
+        return f"{media.get('title') or ''}|{media.get('artist') or ''}", bool(media.get("has") and media.get("playing"))
 
     def discover(self):
         from .builtin import BUILTIN
 
         for cls in BUILTIN:
             self._add(cls, None)
-        folders = [f for root in (PLUGINS, USER_PLUGINS) if root.exists() for f in sorted(root.iterdir())]
+        folders = [f for root in (PLUGINS, USER_PLUGINS) if root.exists() for f in sorted(root.iterdir()) if not (root == PLUGINS and f.name in RETIRED)]
         for folder in folders:
             file = folder / "plugin.py"
             if folder.name.startswith(("_", ".")) or not file.exists() or any(p.folder and p.folder.name == folder.name for p in self.plugins.values()):
@@ -125,10 +132,13 @@ class Host:
 
     async def _poll(self, plugin):
         kick = self.kicks[plugin.id]
+        task = asyncio.current_task()
         while True:
             if plugin.always or self.clients:
                 try:
                     state = await plugin.poll()
+                    if task.cancelling():
+                        return
                     plugin.error = None
                     if state is not None:
                         self.set_state(plugin.id, state)
@@ -136,8 +146,12 @@ class Host:
                     if plugin.error is None:
                         print(f"{plugin.id}: {e!r}", flush=True)
                     plugin.error = str(e) or type(e).__name__
+            if task.cancelling():
+                return
             try:
-                await asyncio.wait_for(kick.wait(), plugin.interval if plugin.id == "system" else deck.poll_every(self.deck, plugin.interval))
+                interval = plugin.interval if plugin.id == "system" else deck.poll_every(self.deck, plugin.interval)
+                async with asyncio.timeout(interval):
+                    await kick.wait()
             except asyncio.TimeoutError:
                 pass
             kick.clear()

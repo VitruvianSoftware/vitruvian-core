@@ -1,4 +1,4 @@
-const { html, hooks, state, editing, registerWidget, Icon, run, openSheet, t, locale, Empty } = window.DashHub;
+const { html, hooks, state, editing, registerWidget, Icon, run, guess, openSheet, t, locale, Empty } = window.DashHub;
 
 const MESSAGES = {
   no_app: ["discord.discord_isnt_connected", "discord.connect_it_from_the_editor_on"],
@@ -59,15 +59,15 @@ function MemberSheet({ w, id }) {
       ${self
         ? html`
           <div class="dm-pair">
-            <${Toggle} on=${d.mute} icon="mic" iconOn="mic-off" label=${t(d.mute ? "discord.mic_muted" : "discord.mute_my_mic")} onClick=${() => run(w, "discord.mute")} />
-            <${Toggle} on=${d.deaf} icon="headphones" iconOn="headphones-off" label=${t(d.deaf ? "discord.deafened" : "discord.deafen_me")} onClick=${() => run(w, "discord.deafen")} />
+            <${Toggle} on=${d.mute} icon="mic" iconOn="mic-off" label=${t(d.mute ? "discord.mic_muted" : "discord.mute_my_mic")} onClick=${() => guess(["discord", "mute"], !d.mute, run(w, "discord.mute"))} />
+            <${Toggle} on=${d.deaf} icon="headphones" iconOn="headphones-off" label=${t(d.deaf ? "discord.deafened" : "discord.deafen_me")} onClick=${() => guess(["discord", "deaf"], !d.deaf, run(w, "discord.deafen"))} />
           </div>
           <${Level} label=${t("discord.my_mic_volume")} value=${d.input ?? 100} max=${100} onSet=${(v) => run(w, "discord.set_volume", { side: "input", value: v })} />
           <${Level} label=${t("discord.volume_of_what_i_hear")} value=${d.output ?? 100} max=${100} onSet=${(v) => run(w, "discord.set_volume", { side: "output", value: v })} />`
         : html`
           <${Level} label=${t("discord.their_volume_for_you")} value=${m.volume} max=${200} snap=${100} onSet=${(v) => run(w, "discord.user_volume", { user: m.id, volume: v })} />
           <${Toggle} on=${m.local_mute} icon="volume" iconOn="volume-off" label=${t(m.local_mute ? "discord.muted_for_you_tap_to_unmute" : "discord.mute_this_person_for_you")}
-            onClick=${() => run(w, "discord.user_mute", { user: m.id, mute: !m.local_mute })} />`}
+            onClick=${() => guess(["discord", "members", d.members.indexOf(m), "local_mute"], !m.local_mute, run(w, "discord.user_mute", { user: m.id, mute: !m.local_mute }))} />`}
       <button class="dm-mute" onClick=${() => run(w, "discord.open_call")}>
         <${Icon} name="discord" size=${24} />${t("discord.open_the_call_in_discord")}
       </button>

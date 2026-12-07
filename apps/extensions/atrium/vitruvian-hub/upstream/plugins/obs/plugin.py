@@ -691,7 +691,7 @@ class Obs(Plugin):
 
     # Actions
 
-    @action("scene", "obs.switch_scene", icon="video", active="obs.current.{scene}", fields=[
+    @action("scene", "obs.switch_scene", icon="video", active="obs.current.{scene}", select=True, fields=[
         field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
     ])
     async def scene(self, scene=""):
@@ -871,7 +871,7 @@ class Obs(Plugin):
             raise ValueError(self.t("obs.pick_a_browser_source"))
         await self.call("PressInputPropertiesButton", inputName=input, propertyName="refreshnocache")
 
-    @action("set_transition", "obs.set_the_transition", icon="swap", active="obs.transition_on.{transition}", fields=[
+    @action("set_transition", "obs.set_the_transition", icon="swap", active="obs.transition_on.{transition}", select=True, fields=[
         field("transition", "obs.transition_name", kind="remote", url="/p/obs/transitions"),
         field("duration", "obs.duration", kind="number", help="obs.duration_help"),
     ])
@@ -883,7 +883,7 @@ class Obs(Plugin):
         if duration and not self.transitions.get(transition or self.live["transition"]):
             await self.call("SetCurrentSceneTransitionDuration", transitionDuration=max(50, min(20000, int(duration))))
 
-    @action("profile", "obs.switch_profile", icon="user", active="obs.profile_on.{profile}", fields=[
+    @action("profile", "obs.switch_profile", icon="user", active="obs.profile_on.{profile}", select=True, fields=[
         field("profile", "obs.profile", kind="remote", url="/p/obs/profiles"),
     ])
     async def profile(self, profile=""):
@@ -892,7 +892,7 @@ class Obs(Plugin):
         self._idle()
         await self.call("SetCurrentProfile", profileName=profile)
 
-    @action("collection", "obs.switch_scene_collection", icon="folder", active="obs.collection_on.{collection}", fields=[
+    @action("collection", "obs.switch_scene_collection", icon="folder", active="obs.collection_on.{collection}", select=True, fields=[
         field("collection", "obs.scene_collection", kind="remote", url="/p/obs/collections"),
     ])
     async def collection(self, collection=""):
@@ -940,7 +940,7 @@ class Obs(Plugin):
             raise RuntimeError(self.t("obs.obs_isnt_connected"))
         await self.call("SetStudioModeEnabled", studioModeEnabled=not self.live["studio"])
 
-    @action("preview", "obs.preview_a_scene", icon="video", active="obs.previewing.{scene}", fields=[
+    @action("preview", "obs.preview_a_scene", icon="video", active="obs.previewing.{scene}", select=True, fields=[
         field("scene", "obs.scene", kind="remote", url="/p/obs/scenes"),
     ])
     async def preview(self, scene=""):

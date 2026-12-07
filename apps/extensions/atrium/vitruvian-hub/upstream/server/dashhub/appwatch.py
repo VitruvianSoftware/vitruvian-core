@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-from .. import deck
+from . import deck
 
 SCAN_EVERY = 5
 

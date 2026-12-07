@@ -1,6 +1,26 @@
+import faulthandler
+import os
 import sys
+import time
 
 from .paths import LOG
+
+
+class Stamped:
+    def __init__(self, file):
+        self.file = file
+        self.fresh = True
+
+    def write(self, text):
+        for line in text.splitlines(keepends=True):
+            if self.fresh:
+                self.file.write(time.strftime("%Y-%m-%d %H:%M:%S "))
+            self.file.write(line)
+            self.fresh = line.endswith("\n")
+        return len(text)
+
+    def __getattr__(self, name):
+        return getattr(self.file, name)
 
 
 def run_script():
@@ -24,7 +44,11 @@ def main():
         LOG.parent.mkdir(parents=True, exist_ok=True)
         if LOG.exists() and LOG.stat().st_size > 1_000_000:
             LOG.replace(LOG.with_suffix(".old.log"))
-        sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
+        log = open(LOG, "a", encoding="utf-8", buffering=1)
+        faulthandler.enable(log)
+        sys.stdout = sys.stderr = Stamped(log)
+        if os.environ.get("DASHHUB_LAST_EXIT"):
+            print(f"The previous server stopped: {os.environ.pop('DASHHUB_LAST_EXIT')}.")
     from .web import serve
 
     serve(managed)

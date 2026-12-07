@@ -563,7 +563,7 @@ class Streamlabs(Plugin):
 
     # Actions
 
-    @action("scene", "streamlabs.switch_scene", icon="video", active="streamlabs.current.{scene}", fields=[
+    @action("scene", "streamlabs.switch_scene", icon="video", active="streamlabs.current.{scene}", select=True, fields=[
         field("scene", "streamlabs.scene", kind="remote", url="/p/streamlabs/scenes"),
     ])
     async def scene(self, scene=""):
@@ -581,7 +581,7 @@ class Streamlabs(Plugin):
             raise RuntimeError(self.t("streamlabs.no_previous_scene"))
         await self.call("makeSceneActive", "ScenesService", self.ids[self.live["previous"]])
 
-    @action("collection", "streamlabs.switch_scene_collection", icon="folder", active="streamlabs.collection_on.{collection}", fields=[
+    @action("collection", "streamlabs.switch_scene_collection", icon="folder", active="streamlabs.collection_on.{collection}", select=True, fields=[
         field("collection", "streamlabs.scene_collection", kind="remote", url="/p/streamlabs/collections"),
     ])
     async def collection(self, collection=""):

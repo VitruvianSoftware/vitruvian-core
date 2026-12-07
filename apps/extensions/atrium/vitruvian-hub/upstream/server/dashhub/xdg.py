@@ -26,12 +26,19 @@ def clean_env():
             del env[key]
     for key in ("PYTHONHOME", "PYTHONPATH", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL"):
         env.pop(key, None)
+    if sys.platform == "darwin":
+        # Finder/LaunchAgent launches do not inherit an interactive shell PATH.
+        paths = env.get("PATH", "").split(os.pathsep)
+        for path in ("/opt/homebrew/bin", "/usr/local/bin", str(HOME / ".local" / "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+            if path not in paths:
+                paths.append(path)
+        env["PATH"] = os.pathsep.join(p for p in paths if p)
     return env
 
 
 def which(*names):
     for name in names:
-        found = shutil.which(name)
+        found = shutil.which(name, path=clean_env().get("PATH")) if sys.platform == "darwin" else shutil.which(name)
         if found:
             return found
     return None

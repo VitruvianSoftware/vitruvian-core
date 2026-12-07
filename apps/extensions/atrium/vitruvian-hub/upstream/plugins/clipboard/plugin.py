@@ -167,80 +167,69 @@ class Linux:
 
 # ---- macOS ----
 
-
 class MacOS:
-    @staticmethod
-    def _run_pb(cmd, *, data=None):
-        done = subprocess.run(
-            cmd,
-            input=data,
-            stdout=subprocess.PIPE if data is None else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-        )
-        if done.returncode and data is not None:
-            raise RuntimeError(cmd[0])
-        return None if done.returncode else done.stdout
+    """Use the native pasteboard; normalize types to the existing widget contract."""
 
-    @staticmethod
-    def _osascript(script, *args):
-        done = subprocess.run(
-            ["/usr/bin/osascript", "-e", script, *args],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if done.returncode:
-            raise RuntimeError((done.stderr or "osascript").strip())
-        return done.stdout or ""
+    def __init__(self):
+        import objc
+        from AppKit import NSPasteboard, NSPasteboardURLReadingFileURLsOnlyKey
+        from Foundation import NSURL, NSData
 
-    def formats(self):
-        try:
-            raw = self._osascript("clipboard info")
-        except Exception:
-            return []
-        found = []
-        lower = raw.lower()
-        if "utf8" in lower or "unicode text" in lower or "string" in lower:
-            found.append("text/plain")
-        if "tiff picture" in lower or "pngf" in lower or "picture" in lower:
-            found.append("image/png")
-        if "file url" in lower or "«class furl»" in lower:
-            found.append("text/uri-list")
-        return found
+        self.objc, self.NSURL, self.NSData = objc, NSURL, NSData
+        self.board = NSPasteboard
+        self.file_urls_only = NSPasteboardURLReadingFileURLsOnlyKey
 
     def seq(self):
-        formats = self.formats()
-        return hash((tuple(formats), self.text() if "text/plain" in formats else None))
+        with self.objc.autorelease_pool():
+            return int(self.board.generalPasteboard().changeCount())
+
+    def formats(self):
+        with self.objc.autorelease_pool():
+            native = set(self.board.generalPasteboard().types() or [])
+            formats = []
+            if "public.file-url" in native or "NSFilenamesPboardType" in native:
+                formats.append(FILES[0])
+            if "public.utf8-plain-text" in native or "public.utf16-plain-text" in native:
+                formats.append(TEXT[0])
+            if native.intersection({"public.png", "public.tiff", "public.jpeg"}):
+                formats.append("image/png")
+            return formats or (["application/octet-stream"] if native else [])
 
     def text(self):
-        data = self._run_pb(["/usr/bin/pbpaste"])
-        return None if data is None else data.decode("utf-8", errors="replace")
+        with self.objc.autorelease_pool():
+            text = self.board.generalPasteboard().stringForType_("public.utf8-plain-text")
+            return str(text) if text is not None else None
 
     def files(self):
-        try:
-            raw = self._osascript("POSIX path of (the clipboard as «class furl»)")
-            p = raw.strip()
-            return [Path(p).as_uri()] if p else []
-        except Exception:
-            return []
+        with self.objc.autorelease_pool():
+            urls = self.board.generalPasteboard().readObjectsForClasses_options_([self.NSURL], {self.file_urls_only: True}) or []
+            return [str(url.path()) for url in urls if url.isFileURL()]
 
     def set_text(self, text):
-        self._run_pb(["/usr/bin/pbcopy"], data=text.encode("utf-8"))
+        with self.objc.autorelease_pool():
+            board = self.board.generalPasteboard()
+            board.clearContents()
+            if not board.setString_forType_(text, "public.utf8-plain-text"):
+                raise RuntimeError("Unable to write clipboard text")
 
     def clear(self):
-        self.set_text("")
+        with self.objc.autorelease_pool():
+            self.board.generalPasteboard().clearContents()
 
     def set_image(self, path):
-        resolved = _path(path)
-        self._osascript(
-            "on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run",
-            resolved,
-        )
+        data = _image(path, "PNG")
+        with self.objc.autorelease_pool():
+            board = self.board.generalPasteboard()
+            board.clearContents()
+            if not board.setData_forType_(self.NSData.dataWithBytes_length_(data, len(data)), "public.png"):
+                raise RuntimeError("Unable to write clipboard image")
 
     def set_files(self, paths):
-        items = ", ".join(f'(POSIX file "{p.replace(chr(34), "")}")' for p in paths)
-        self._osascript(f"set the clipboard to {{{items}}}")
+        with self.objc.autorelease_pool():
+            board = self.board.generalPasteboard()
+            board.clearContents()
+            if not board.writeObjects_([self.NSURL.fileURLWithPath_(path) for path in paths]):
+                raise RuntimeError("Unable to write clipboard files")
 
 
 # ---- Plugin ----

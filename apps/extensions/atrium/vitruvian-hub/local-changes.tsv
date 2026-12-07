@@ -7,7 +7,7 @@
 # prefix (exact match beats prefix, longest prefix wins). See UPSTREAM.md and SYNC.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	848dd05862c9936e0b309eb26ef00a04b52bb7dd	tree	b7aa692aa1690850477bfe30096e2204028e663d
+# base	41c1374341a597228b01c64768ca0685b4ff472b	tree	cef0cf260b0388e3cedb5ed9becc357c40f10855
 # path	change	why
 .github/	deleted	Upstream CI workflows are not shipped in the Atrium extension runtime bundle.
 .gitignore	deleted	Repository ignore file not needed in the vendored runtime bundle.
@@ -26,8 +26,6 @@ plugins/_template/	deleted	Upstream plugin template omitted from the shipped run
 plugins/agents/plugin.py	modified	Patch 003: prevents _refresh_hooks from rewriting ~/.claude, ~/.codex, or ~/.gemini hooks unless VITRUVIAN_HUB_AUTO_HOOKS=1.
 plugins/agents/test_approvals.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/agents/test_hooks.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
-plugins/battery/plugin.py	modified	Patch 004: adds native macOS (darwin) battery polling adapter.
-plugins/clipboard/plugin.py	modified	Patch 004: adds native macOS (darwin) clipboard adapter.
 plugins/clipboard/test_clipboard.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/discord/test_discord.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/elgato/test_elgato.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
@@ -35,11 +33,8 @@ plugins/googlehome/test_googlehome.py	deleted	Upstream plugin test omitted from 
 plugins/habits/test_habits.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/homeassistant/test_homeassistant.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/hue/test_hue.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
-plugins/media/macos.py	added	Patch 004: native macOS Spotify/Apple Music playback adapter.
-plugins/media/plugin.py	modified	Patch 004: wires native macOS (darwin) media playback adapter.
 plugins/media/test_lyrics.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/network/test_network.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
-plugins/notifications/plugin.py	modified	Patch 004: adds native macOS (darwin) internal notification handling.
 plugins/notifications/test_notifications.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/obs/test_obs.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/sonar/macos.py	added	Patch 004: direct macOS SteelSeries HID / offline status adapter.
@@ -50,18 +45,21 @@ plugins/twitch/test_twitch.py	deleted	Upstream plugin test omitted from the ship
 plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 promo/	deleted	109 MB upstream promotional media excluded to stay well below Atrium's extension bundle size limit.
-server/dashhub/builtin/__init__.py	modified	Patch 004: registers native macOS (darwin) builtin system controls plugin.
-server/dashhub/builtin/macos.py	added	Patch 004: native macOS (darwin) system, volume, app metadata, and icon controls.
 server/dashhub/paths.py	modified	Patch 001: honors DASHHUB_BUNDLE so bin/tool runs DashHub directly against the bundled upstream/ folder.
 server/dashhub/power.py	modified	Patch 005: adds stdlib ctypes macOS (darwin) IOKit sleep/wake watcher (IORegisterForSystemPower + CFRunLoop) so sleep notifies Cast screens and wake triggers CastKeeper immediately.
-server/dashhub/web.py	modified	Patches 002 & 004: enforces VITRUVIAN_HUB_ADMIN_TOKEN on admin/PC routes, gates marketplace installs behind VITRUVIAN_HUB_MARKETPLACE=1, and imports macOS app metadata/icon helpers.
+server/dashhub/routes/base.py	modified	Patch 002: enforces VITRUVIAN_HUB_ADMIN_TOKEN on admin/PC routes.
+server/dashhub/routes/extensions.py	modified	Patch 002: gates marketplace installs behind VITRUVIAN_HUB_MARKETPLACE=1.
 server/requirements.txt	deleted	Upstream loose requirements file replaced by hash-locked binary wheel locks in python/requirements-{arm64,x86_64}.lock.
+server/test_audio_features.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_core.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_event_clock.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_feeds.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_focus.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_i18n.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_linuxdeps.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_macos.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_market.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_platform_contract.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_storage.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 web/	deleted	Upstream Preact/TypeScript 7 frontend source excluded so it does not conflict with vitruvian-core's TypeScript 6 pnpm workspace; rebuilt into web/dist/ during upstream syncs.
 web/dist/	added	Production Preact/Vite SPA bundle rebuilt from upstream web/ at the pinned commit.

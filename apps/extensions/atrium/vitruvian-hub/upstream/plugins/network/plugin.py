@@ -10,7 +10,8 @@ import time
 import aiohttp
 from aiohttp import web
 
-from dashhub.api import Plugin, action, field
+from dashhub.api import Plugin, action, field, preset
+from dashhub.deck import all_actions
 from dashhub.xdg import clean_env
 
 FLAGS = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -83,7 +84,7 @@ def observe(t, latency, window, down_after, up_after, error=None):
     return None
 
 
-def device(line):
+def parse_device(line):
     words = line.split()
     if len(words) < 2 or len(words) > 5:
         raise ValueError("network.bad_device")
@@ -100,6 +101,11 @@ def device(line):
             "port": int(port), "host": host}
 
 
+def deck_line(name, mac, host):
+    line = f"{'-'.join(name.split())} {mac.strip()}"
+    return f"{line} 255.255.255.255 9 {host.strip()}" if host and host.strip() else line
+
+
 def magic(mac):
     return b"\xff" * 6 + mac * 16
 
@@ -108,6 +114,9 @@ def send_magic(d):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         s.sendto(magic(d["mac"]), (d["broadcast"], d["port"]))
+
+
+ADDRESS = field("target", "network.address", kind="remote", url="/p/network/targets", custom=True)
 
 
 class Network(Plugin):
@@ -124,10 +133,20 @@ class Network(Plugin):
         field("up_after", "network.up_after", kind="number", default=2, advanced=True),
         field("devices", "network.devices", kind="list", default=[], help="network.devices_help"),
     ]
-    widgets = [dict(type="network.monitor", may=[], label="network.monitor", icon="pulse", w=4, h=4)]
+    interval = 30
+    presets = [
+        preset("network.download_speed", "download", "value", label="network.download", icon="download", text="{system.net_down} Mb/s"),
+        preset("network.upload_speed", "upload", "value", label="network.upload", icon="upload", text="{system.net_up} Mb/s"),
+    ]
+    widgets = [
+        dict(type="network.monitor", may=[], label="network.monitor", icon="pulse", w=4, h=4, fields=[
+            field("targets", "network.addresses", kind="list", source="network.names", help="network.addresses_help")]),
+        dict(type="network.latency", may=[], label="network.latency", icon="pulse", w=2, h=2, fields=[ADDRESS]),
+        dict(type="network.loss", may=[], label="network.packet_loss", icon="wifi", w=2, h=2, fields=[ADDRESS]),
+    ]
 
     async def start(self):
-        self.targets, self.devices, self.wol, self.waits = {}, {}, {}, {}
+        self.targets, self.devices, self.wol, self.waits, self.lines = {}, {}, {}, {}, []
         await self.configure()
         self.task = asyncio.create_task(self._monitor())
 
@@ -144,10 +163,17 @@ class Network(Plugin):
                 self.problems.append(self.t(e.args[0], line=entry))
         for line in filter(None, map(str.strip, self.config.get("devices") or [])):
             try:
-                d = device(line)
+                d = parse_device(line)
                 devices[slug(d["name"])] = d
             except ValueError as e:
                 self.problems.append(self.t(e.args[0], line=line))
+        self.lines = self._wanted()[1]
+        for line in self.lines:
+            try:
+                d = parse_device(line)
+            except ValueError:
+                continue
+            devices.setdefault(slug(d["name"]), d)
         self.targets, self.devices = targets, devices
         self.wol = {k: self.wol.get(k) or {"name": d["name"], "phase": None, "waiting": False, "since": None}
                     for k, d in devices.items()}
@@ -157,7 +183,40 @@ class Network(Plugin):
         return (self.problems or [self.error])[0]
 
     def routes(self):
-        return [("GET", "devices", self.devices_route)]
+        return [("GET", "devices", self.devices_route), ("GET", "targets", self.targets_route)]
+
+    async def targets_route(self, _):
+        return web.json_response([{"value": t["name"], "label": t["name"], "icon": "wifi"} for t in self.targets.values()])
+
+    # Deck-driven config
+
+    def _wanted(self):
+        cfg, found, lines = self.host.deck or {"pages": []}, [], []
+        for page in cfg.get("pages", []):
+            for w in page.get("widgets", []):
+                if str(w.get("type", "")).startswith("network."):
+                    found += [w.get("target"), *(w.get("targets") or [])]
+        for a in all_actions(cfg):
+            if a.get("do") == "network.wake" and a.get("device") and a.get("mac"):
+                lines.append(deck_line(a["device"], a["mac"], a.get("host")))
+        return [x.strip() for x in dict.fromkeys(found) if isinstance(x, str) and x.strip()], sorted(set(lines))
+
+    async def poll(self):
+        found, lines = self._wanted()
+        known = {slug(e) for e in self.config.get("targets") or []}
+        new = []
+        for x in found:
+            try:
+                target(x)
+            except ValueError:
+                continue
+            if slug(x) not in known:
+                known.add(slug(x))
+                new.append(x)
+        if new:
+            await self.host.set_config(self.id, {"targets": [*(self.config.get("targets") or []), *new]})
+        elif lines != self.lines:
+            await self.configure()
 
     async def devices_route(self, _):
         return web.json_response([{"value": k, "label": d["name"], "icon": "power"} for k, d in self.devices.items()])
@@ -166,7 +225,7 @@ class Network(Plugin):
         return max(1, int(self.config.get(key) or default))
 
     def _publish(self):
-        self.publish(copy.deepcopy({"targets": self.targets, "wol": self.wol}))
+        self.publish(copy.deepcopy({"targets": self.targets, "wol": self.wol, "names": [t["name"] for t in self.targets.values()]}))
 
     # Monitor
 
@@ -205,19 +264,30 @@ class Network(Plugin):
 
     # Wake-on-LAN
 
-    @action("wake", "network.wake_a_device", icon="power", short="network.wake", active="network.wol.{device}.waiting",
-            fields=[field("device", "network.device", kind="remote", url="/p/network/devices", help="network.device_help")])
-    async def wake(self, device=None):
-        d = self.devices.get(device)
+    @action("wake", "network.wake_a_device", icon="power", short="network.wake", active="network.wol.{device|lower}.waiting",
+            fields=[field("device", "network.device", kind="remote", url="/p/network/devices", custom=True, help="network.device_help"),
+                    field("mac", "network.mac", help="network.mac_help"),
+                    field("host", "network.host", help="network.host_help")])
+    async def wake(self, device=None, mac=None, host=None):
+        key = slug(device or "")
+        if key not in self.devices:
+            await self.configure()
+        d = self.devices.get(key)
         if not d:
+            if mac:
+                line = deck_line(key, mac, host)
+                try:
+                    parse_device(line)
+                except ValueError as e:
+                    raise ValueError(self.t(e.args[0], line=line)) from None
             raise ValueError(self.t("network.pick_a_device"))
-        if task := self.waits.pop(device, None):
+        if task := self.waits.pop(key, None):
             task.cancel()
         send_magic(d)
-        self._phase(device, "sent")
+        self._phase(key, "sent")
         if d["host"]:
-            self._phase(device, "waiting")
-            self.waits[device] = asyncio.create_task(self._confirm(device, d))
+            self._phase(key, "waiting")
+            self.waits[key] = asyncio.create_task(self._confirm(key, d))
         else:
             self.record("power", self.t("network.packet_sent", name=d["name"]))
 

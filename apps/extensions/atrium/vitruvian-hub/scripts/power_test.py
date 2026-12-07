@@ -52,6 +52,11 @@ def _load_web_on_power():
         "aiohttp.web",
         "psutil",
         "yarl",
+        "quickjs",
+        "objc",
+        "AppKit",
+        "Quartz",
+        "ApplicationServices",
         "pychromecast",
         "pychromecast.config",
         "pychromecast.controllers",
@@ -79,6 +84,20 @@ def _load_web_on_power():
     yarl_mod = types.ModuleType("yarl")
     yarl_mod.URL = str
 
+    quickjs_mod = types.ModuleType("quickjs")
+    objc_mod = types.ModuleType("objc")
+    appkit_mod = types.ModuleType("AppKit")
+    appkit_mod.NSWorkspace = object
+    appkit_mod.NSBitmapImageRep = object
+    appkit_mod.NSPNGFileType = 0
+    quartz_mod = types.ModuleType("Quartz")
+    quartz_mod.kCGEventFlagMaskControl = 0x40000
+    quartz_mod.kCGEventFlagMaskShift = 0x20000
+    quartz_mod.kCGEventFlagMaskAlternate = 0x80000
+    quartz_mod.kCGEventFlagMaskCommand = 0x100000
+    appservices_mod = types.ModuleType("ApplicationServices")
+    appservices_mod.AXIsProcessTrusted = lambda: False
+
     pychromecast_mod = types.ModuleType("pychromecast")
     pychromecast_config = types.ModuleType("pychromecast.config")
     pychromecast_config.APP_BACKDROP = "E8C28D3C"
@@ -93,6 +112,11 @@ def _load_web_on_power():
         "aiohttp.web": aiohttp_web,
         "psutil": psutil_mod,
         "yarl": yarl_mod,
+        "quickjs": quickjs_mod,
+        "objc": objc_mod,
+        "AppKit": appkit_mod,
+        "Quartz": quartz_mod,
+        "ApplicationServices": appservices_mod,
         "pychromecast": pychromecast_mod,
         "pychromecast.config": pychromecast_config,
         "pychromecast.controllers": pychromecast_controllers,
@@ -408,8 +432,8 @@ class PowerWatchTest(unittest.TestCase):
             self.power._darwin_handle_message(
                 self.power.K_IO_MESSAGE_SYSTEM_HAS_POWERED_ON, 0, 7, allow
             )
-            self.assertTrue(keeper_a.wake.is_set())
-            self.assertTrue(keeper_b.wake.is_set())
+            self.assertTrue(keeper_a.wake.wait(timeout=2.0))
+            self.assertTrue(keeper_b.wake.wait(timeout=2.0))
             self.assertTrue(queue_holder["q"].empty())
         finally:
             loop.call_soon_threadsafe(loop.stop)

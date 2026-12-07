@@ -159,9 +159,26 @@ function OnOff({ go, on = "shared.home_turn_on", off = "shared.home_turn_off" })
 
 function Controls({ p, w, k, th }) {
   const go = live(p, w);
-  const run = (intent, value) => go(intent, k, value);
+  // Optimistic: play, mute and power flip at once, the next report from the home (or 5 s) replaces the guess.
+  const [flip, setFlip] = useState({});
+  const real = [th.media?.playing, th.media?.muted, th.on];
+  useEffect(() => setFlip({}), real);
+  useEffect(() => {
+    const id = setTimeout(() => setFlip({}), 5000);
+    return () => clearTimeout(id);
+  }, [flip]);
+  const run = (intent, value) => {
+    const done = go(intent, k, value);
+    const was = { play_pause: th.media?.playing, mute: th.media?.muted, toggle: th.on };
+    if (intent in was) {
+      setFlip((f) => ({ ...f, [intent]: !(f[intent] ?? was[intent]) }));
+      done?.then?.((ok) => ok === false && setFlip({}));
+    }
+    return done;
+  };
   const c = th.climate;
-  const m = th.media;
+  const m = th.media && { ...th.media, playing: flip.play_pause ?? th.media.playing, muted: flip.mute ?? th.media.muted };
+  const on = flip.toggle ?? th.on;
   const lv = th.level;
   return html`
     <${Facts} facts=${th.facts} />
@@ -180,7 +197,7 @@ function Controls({ p, w, k, th }) {
       ${m.tv && html`<div class="hm-row"><${Button} icon="chevron-down" text=${t("shared.home_channel_down")} onClick=${() => run("channel_down")} />
         <${Button} icon="chevron-up" text=${t("shared.home_channel_up")} onClick=${() => run("channel_up")} /></div>`}`}
     ${th.power && (th.assumed ? html`<${OnOff} go=${run} />`
-      : html`<${Button} wide icon="power" text=${t(th.on ? "shared.home_turn_off" : "shared.home_turn_on")} on=${th.on} onClick=${() => run("toggle")} />`)}
+      : html`<${Button} wide icon="power" text=${t(on ? "shared.home_turn_off" : "shared.home_turn_on")} on=${on} onClick=${() => run("toggle")} />`)}
     ${lv && html`<${Range} label=${levelWord(lv.name)} value=${lv.value} min=${lv.min ?? 0} max=${lv.max ?? 100} step=${lv.step ?? 1}
       show=${lv.show ?? pct} onSet=${(v) => run("level", v)} />`}
     ${th.white && html`<${Range} label=${t("shared.home_white")} value=${th.white.value} min=${th.white.min} max=${th.white.max} step=${100}

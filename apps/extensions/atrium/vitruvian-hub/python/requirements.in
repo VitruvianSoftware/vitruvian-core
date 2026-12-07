@@ -6,3 +6,9 @@ h2
 Pillow
 segno
 hidapi
+quickjs
+pyobjc-framework-Cocoa
+pyobjc-framework-Quartz
+pyobjc-framework-ApplicationServices
+pyobjc-framework-GameController
+pyobjc-framework-ScreenCaptureKit
