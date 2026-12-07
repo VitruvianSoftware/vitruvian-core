@@ -1304,7 +1304,7 @@ pub fn run(ctx: &mut TestContext) {
     }
 
     // B093: AIS watchdog settles on fixed retry
-    if let Some(content) = ctx.read_file("apps/web/gods-eye-view/src/data/aisWatchdog.js") {
+    if let Some(content) = ctx.read_file("apps/web/gods-eye-view/server/providers/vessels/ais-watchdog.js") {
         if content.contains("isExhausted") && content.contains("downRetryMs") {
             ctx.pass(
                 "B093",
@@ -1314,7 +1314,7 @@ pub fn run(ctx: &mut TestContext) {
             ctx.fail("B093", "Backoff saturation check failed");
         }
     } else {
-        ctx.fail("B093", "aisWatchdog.js not found");
+        ctx.fail("B093", "ais-watchdog.js not found");
     }
 
     // B094: Payload size limit
