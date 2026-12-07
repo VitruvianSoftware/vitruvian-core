@@ -80,6 +80,7 @@ enum TestGroups {
             }),
             ("metrics", {
                 MetricsFeatureTests.run(suite)
+                DiskAlertGateTests.run(suite)
                 ProcessNameContract.run(suite)
                 SystemMonitorCPUTests.run(suite)
                 SystemMonitorPlanTests.run(suite)

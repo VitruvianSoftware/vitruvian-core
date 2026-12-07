@@ -30,8 +30,9 @@ package enum Notifier {
         }
     }
 
-    package static func post(title: String, body: String) {
-        post(title: title, body: body, categoryIdentifier: nil, userInfo: [:])
+    /// Reports on the main queue whether Notification Center accepted the request.
+    package static func post(title: String, body: String, completion: ((Bool) -> Void)? = nil) {
+        post(title: title, body: body, categoryIdentifier: nil, userInfo: [:], completion: completion)
     }
 
     package static func postWhatsAppOrganization(title: String,
@@ -62,12 +63,19 @@ package enum Notifier {
     private static func post(title: String,
                              body: String,
                              categoryIdentifier: String?,
-                             userInfo: [AnyHashable: Any]) {
+                             userInfo: [AnyHashable: Any],
+                             completion: ((Bool) -> Void)? = nil) {
+        func finish(accepted: Bool) {
+            guard let completion else { return }
+            DispatchQueue.main.async { completion(accepted) }
+        }
+
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized
                 || settings.authorizationStatus == .provisional else {
                 log.notice("notification dropped: authorization status \(settings.authorizationStatus.rawValue)")
+                finish(accepted: false)
                 return
             }
             let content = UNMutableNotificationContent()
@@ -80,6 +88,7 @@ package enum Notifier {
                 if let error {
                     log.error("notification delivery failed: \(error.localizedDescription, privacy: .public)")
                 }
+                finish(accepted: error == nil)
             }
         }
     }
