@@ -42,8 +42,10 @@ const SETTLE_MS = 800;
 // touching the screen, the helper is told so (at most this often) and holds them.
 const BUSY_EVERY_MS = 15000;
 const BUSY_KINDS = new Set(["form", "link"]);
-// How long "moved to the Mac" stays up after a question leaves the screen.
-const NOTICE_MS = 8000;
+// "Moved to the Mac" stays up until someone touches the screen or another
+// question arrives, so it is still there when someone walks over (on a real Nest
+// Hub an 8-second notice was gone before anyone looked), but never past this.
+const NOTICE_MAX_MS = 30 * 60 * 1000;
 
 // The value inside a resolved A2UI prop: a binding carries `.value`, a literal is itself.
 const val = (p) => (p && typeof p === "object" && "value" in p ? p.value : p);
@@ -248,9 +250,17 @@ function useGoneNotice(first) {
     shown.current = first ? { id: first.id, expires_at: first.expires_at } : null;
   }, [first?.id, first?.expires_at]);
   hooks.useEffect(() => {
+    if (first) setNotice(null);
+  }, [first?.id]);
+  hooks.useEffect(() => {
     if (!notice) return undefined;
-    const id = setTimeout(() => setNotice(null), NOTICE_MS);
-    return () => clearTimeout(id);
+    const clear = () => setNotice(null);
+    const id = setTimeout(clear, NOTICE_MAX_MS);
+    document.addEventListener("pointerdown", clear, true);
+    return () => {
+      clearTimeout(id);
+      document.removeEventListener("pointerdown", clear, true);
+    };
   }, [notice]);
   return [notice, (id) => answered.current.add(id)];
 }

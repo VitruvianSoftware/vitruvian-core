@@ -67,13 +67,33 @@ the display:
      change in #6014; with an older helper the window is simply 45 seconds, as before.
    - **The card shows the time left** ("Moves to the Mac in 35 s unless you keep going"), in red in
      the last 15 seconds.
-   - **When a question leaves without this screen answering it, the display says why** for
-     8 seconds: "Time ran out on this screen, so that question moved to the Mac", or "That question
+   - **When a question leaves without this screen answering it, the display says why** until
+     someone touches the screen: "Time ran out on this screen, so that question moved to the Mac", or "That question
      was answered somewhere else".
    - Checked in the browser against the updated helper: with a touch every 5 seconds a form lasted
      114 seconds instead of 45, then moved to the Mac about 45 seconds after the last touch, and
      the display said so. A prompt answered through the helper (as the phone would) showed
      "answered somewhere else".
+
+### Second run on the real Nest Hub, with the fixes
+
+Same setup (the helper built from #6014's branch). What it showed:
+
+- **One tap on Approve sends nothing.** James tapped Approve exactly once; the helper received
+  nothing, and the prompt later expired to the Mac (`ask`). Not a single `allow` came from a single
+  tap. The first prompt of the run *was* approved, which takes two taps within 4 seconds, and the
+  armed "Tap again" label was not noticed. So the second tap is a real safeguard against a stray or
+  waking tap, but someone tapping twice on purpose gets through by design.
+- **A full form typed by touch went through:** `accept` with every value, 28 seconds after it was
+  sent. That is inside the original 45 seconds, so this run does not prove the hold on the device;
+  the browser run (114 seconds) does.
+- **New finding: the first 45 seconds also have to cover noticing the question and walking over.**
+  One form ran out before James reached the display. The hold starts only at the first touch.
+  Choices: a longer first window for displays (the helper's `FORM_PHONE_WAIT`), or a sound or
+  notification when a question appears. Left open.
+- **New finding: an 8-second "moved to the Mac" notice was gone before anyone looked.** Fixed: it
+  now stays until someone touches the screen or another question arrives (at most 30 minutes).
+  Checked in the browser: still showing 15 seconds after a link expired, cleared by one tap.
 
 ## The three questions
 
@@ -171,7 +191,7 @@ DashHub's display page, and the reply Claude Code would get was read back:
 
 ## Not done
 
-- **A second real Nest Hub run** with the two fixes (they were checked in the browser).
+- **The first-45-seconds question** (walking over to the display; see the second run).
 - **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
 - **The per-display token** (see question 1).
