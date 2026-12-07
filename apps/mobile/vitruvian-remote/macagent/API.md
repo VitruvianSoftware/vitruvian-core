@@ -904,7 +904,7 @@ when the hook hangs up, and `{"decision":"ask"}` on timeout. For `permission`, `
 the Mac dialog stays open while the phone has the question; whichever answers first wins (v1.14
 clears the phone's copy when the Mac wins). **A `form` is different:** Claude Code shows the Mac
 form only after the hook replies (measured on Claude Code 2.1.336), so a form waits for the phone
-at most 20 seconds, or `--permission-wait` if that is shorter (v1.15). Its entry's `expires_at`
+at most 45 seconds, or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18). Its entry's `expires_at`
 says so. The ntfy title says what kind of question it
 is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
 
@@ -998,6 +998,8 @@ show the Mac form until the hook replies, so the full two-minute window kept the
 `permission`, `choice` and `plan` keep the full wait. `wait_seconds` in `GET /v1/claude/questions`
 is still the full wait; each entry's `expires_at` is its own deadline.
 
+v1.18 raises the window to 45 seconds; see below.
+
 # v1.16: the screens are A2UI v0.9
 
 The phone's renderer (`androidx.a2ui` 1.0.0-alpha03, the latest) reads A2UI v0.9 only, so every
@@ -1042,3 +1044,8 @@ The phone reads only `GET /v1/claude/questions` and answers through `POST
 `/v1/claude/permissions/decide`. Those stay, unchanged, for older phones. `POST
 /v1/claude/permissions/enabled` is still how the phone turns the feature on and off.
 
+# v1.18: a 45-second phone window for forms and links
+
+A `form` or `link` question now waits for the phone at most 45 seconds (was 20), or
+`--permission-wait` if shorter. Twenty seconds left too little time for a person to notice the
+notification and fill the form. Nothing else changes; `expires_at` still carries each deadline.

@@ -1080,9 +1080,10 @@ fn project_of(cwd: &str) -> String {
 
 /// How long an MCP form waits for the phone. Claude Code shows the Mac form
 /// only after the hook replies (measured on 2.1.336), so unlike the other
-/// kinds the Mac waits too; a short window keeps forms answerable from the
-/// phone without a two-minute stall at the Mac.
-pub const FORM_PHONE_WAIT: Duration = Duration::from_secs(20);
+/// kinds the Mac waits too; a shorter window keeps forms answerable from the
+/// phone without a two-minute stall at the Mac. 45 s leaves a person time to
+/// notice the notification and fill the form (a script alone took 6–13 s).
+pub const FORM_PHONE_WAIT: Duration = Duration::from_secs(45);
 
 /// The phone's window for a question: `--permission-wait`, or for a form at
 /// most `FORM_PHONE_WAIT`.
@@ -2324,7 +2325,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_form_waits_for_the_phone_at_most_twenty_seconds() {
+    fn test_a_form_waits_for_the_phone_at_most_forty_five_seconds() {
         // The Mac form shows only once the hook replies, so a form's window is
         // short; the others keep the full wait (the Mac dialog is up anyway).
         let a = PermAgent::new(Duration::from_secs(120));
@@ -2338,7 +2339,7 @@ mod tests {
             let e = Timestamp::parse_rfc3339(q.get_str("expires_at")).unwrap();
             e.unix_secs() - c.unix_secs()
         };
-        assert_eq!(window("form"), 20);
+        assert_eq!(window("form"), 45);
         assert_eq!(window("choice"), 120);
         // A shorter --permission-wait still wins.
         let form = match classify(&JsonValue::parse(FORM_IN).unwrap()) {

@@ -262,7 +262,8 @@ What we learned:
 - **MCP forms do delay the Mac, so their phone window is short.** Measured afterwards
   (2026-12-04): for `Elicitation`, Claude Code waits for the hook first and shows "running
   Elicitation hook"; the Mac form appears only once the hook replies. So a form now waits for the
-  phone at most 20 seconds (`FORM_PHONE_WAIT`, or `--permission-wait` if shorter); the other kinds
+  phone at most 20 seconds (`FORM_PHONE_WAIT`, or `--permission-wait` if shorter; raised to 45
+  seconds on 2026-12-07); the other kinds
   keep the full wait, because the Mac dialog is up anyway. Checked live: with a phone present that
   did not answer, the Mac form appeared 20 seconds after the phone got it.
 - **Fixed: an answer given on the Mac now clears the phone's copy** (v1.14 of the helper API).
@@ -334,9 +335,10 @@ What we learned:
 - **The off-device JSON reader is a stub.** The library's ready-made parser uses
   `android.util.JsonReader`; the JVM test plugs a small reader into the library's own parser,
   so the goldens are checked by the library's real parsing and version check.
-- **20 seconds is tight for a form on a phone.** A script filling three controls took 6–13
-  seconds of the 20; a person who also has to notice the notification will often miss it, and
-  the Mac form then shows. Worth revisiting once forms are used.
+- **20 seconds was tight for a form on a phone, so it is now 45.** A script filling three
+  controls took 6–13 seconds of the 20; a person who also has to notice the notification would
+  often miss it. Raised to 45 seconds on 2026-12-07 (helper API v1.18); the Mac form waits that
+  long when the phone doesn't answer.
 - **The repo's vulnerability scan does not read `maven_install.json`.** The seven new artifacts
   were checked against OSV directly (no advisories).
 
