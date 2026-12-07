@@ -305,6 +305,14 @@ mlx-audio. Nothing you hear is sent anywhere.
   when it became ready, so a long first download never cuts it off), when the app
   quits, and when you switch between the app and the extension. The next
   announcement starts it again within seconds.
+- **Runs on the Apple silicon GPU (Metal), not the Neural Engine.** MLX executes
+  Qwen3-TTS on the GPU (`Device(gpu, 0)`) because autoregressive 1.7B
+  token-by-token generation is memory-bandwidth-bound and relies on dynamic
+  sequence lengths and 4-bit quantization—where the GPU has higher throughput
+  and flexibility than CoreML/ANE (the Neural Engine shines on smaller,
+  fixed-shape models). Brief CPU spikes during synthesis are expected from
+  Python's token loop, Metal command dispatch, and audio encoding, and drop
+  back to 0% once a clip finishes.
 - **Only you can reach it.** The server listens on a socket file in a folder
   only your account can open, not on a network port, so web pages and other
   users on the Mac cannot use it.
