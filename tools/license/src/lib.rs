@@ -64,6 +64,9 @@ const EXEMPT_PREFIXES: &[&str] = &[
     "apps/desktop/vitruvian-courier/",
     // Vendored MIT upstream DashHub core (Copyright 2026 Alexis Thierry-Bellefond)
     "apps/extensions/atrium/vitruvian-hub/upstream/",
+    // Vendored MIT upstream Handy assets and transcribe.cpp headers
+    "apps/extensions/atrium/vitruvian-scribe/upstream/",
+    "apps/extensions/atrium/vitruvian-scribe/third_party/",
 ];
 
 /// Whether verify.sh's filters drop this `git ls-files` line.

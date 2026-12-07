@@ -1,0 +1,168 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# release-please and asset publisher for Vitruvian Scribe (dev.vitruvian.scribe):
+# 1. Authors release PRs from conventional commits under apps/extensions/atrium/vitruvian-scribe/.
+# 2. When the release PR merges, cuts the GitHub Release (tag: vitruvian-scribe-vX.Y.Z).
+# 3. Builds the self-contained Protocol 2 extension folder (bin/tool + upstream/),
+#    zips it as VitruvianScribe-X.Y.Z-tool.zip with a SHA-256 sidecar, and attaches both
+#    to the release so catalog/tools.json and catalog-bump can pin and update it.
+name: vitruvian-scribe-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/extensions/atrium/vitruvian-scribe/**"
+      - ".github/workflows/vitruvian-scribe-release.yaml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package and upload (e.g. vitruvian-scribe-v0.1.0). Empty runs release-please."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    concurrency:
+      group: vitruvian-scribe-release-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      release_created: ${{ steps.release.outputs['apps/extensions/atrium/vitruvian-scribe--release_created'] }}
+      tag_name: ${{ steps.release.outputs['apps/extensions/atrium/vitruvian-scribe--tag_name'] }}
+      version: ${{ steps.release.outputs['apps/extensions/atrium/vitruvian-scribe--version'] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mint App token for the release PR
+        id: app-token
+        uses: ./.github/actions/mint-sync-app-token
+        with:
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+
+      - name: Build //tools/ci:release_pr_dequeue (no Bazel on this job)
+        id: dequeue-bin
+        if: ${{ inputs.tag == '' }}
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: release_pr_dequeue
+
+      - name: Take a stale release PR out of the merge queue
+        if: ${{ inputs.tag == '' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMPONENT: vitruvian-scribe
+          CODE_PATH: apps/extensions/atrium/vitruvian-scribe
+          MAIN_SHA: ${{ github.sha }}
+          DEQUEUE_BIN: ${{ steps.dequeue-bin.outputs.path }}
+        run: '"$DEQUEUE_BIN"'
+
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        if: ${{ inputs.tag == '' }}
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: apps/extensions/atrium/vitruvian-scribe/release-please-config.json
+          manifest-file: apps/extensions/atrium/vitruvian-scribe/.release-please-manifest.json
+          target-branch: main
+
+      - name: Put the release PR back in the merge queue
+        if: ${{ !cancelled() && steps.dequeue-bin.outcome == 'success' && (inputs.tag == '') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMPONENT: vitruvian-scribe
+          DEQUEUE_BIN: ${{ steps.dequeue-bin.outputs.path }}
+        run: '"$DEQUEUE_BIN" rearm'
+
+  publish-tool:
+    needs: release-please
+    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    concurrency:
+      group: vitruvian-scribe-publish-tool-${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      cancel-in-progress: false
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Select the pinned Xcode
+        uses: ./.github/actions/select-xcode
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Publish the Vitruvian Scribe extension zip
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version || '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ROOT="$GITHUB_WORKSPACE" TOOL_DIR="$GITHUB_WORKSPACE/apps/extensions/atrium/vitruvian-scribe" bazel run //apps/extensions/atrium/vitruvian-scribe:publish-tool
+
+  check-release:
+    needs: [release-please, publish-tool]
+    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the release has every file
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#vitruvian-scribe-v}"
+          listing="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq '.assets[] | "\(.name)\t\(.size)"')"
+          printf '%s\n' "${listing}"
+          missing=0
+          for file in \
+            "VitruvianScribe-${version}-tool.zip" \
+            "VitruvianScribe-${version}-tool.zip.sha256"; do
+            size="$(awk -F '\t' -v f="${file}" '$1 == f { print $2 }' <<<"${listing}")"
+            if [[ -z "${size}" || "${size}" == "0" ]]; then
+              echo "::error::${TAG} has no ${file}"
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+          dir="$(mktemp -d)"
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${dir}" \
+            --pattern "VitruvianScribe-${version}-tool.zip" \
+            --pattern "VitruvianScribe-${version}-tool.zip.sha256"
+          (cd "${dir}" && sha256sum -c "VitruvianScribe-${version}-tool.zip.sha256")
+          echo "For the catalog entry: size $(stat -c %s "${dir}/VitruvianScribe-${version}-tool.zip"), sha256 $(cut -d' ' -f1 "${dir}/VitruvianScribe-${version}-tool.zip.sha256")"

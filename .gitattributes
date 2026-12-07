@@ -88,3 +88,8 @@ apps/web/vitruviansoftware-dev/ai/catalog.json                  rules-lint-ignor
 # prebuilt Vite web bundle stay untouched by //tools/format / //:tidy so upstream
 # patches apply cleanly and minified web assets are never reformatted.
 apps/extensions/atrium/vitruvian-hub/upstream/** rules-lint-ignored=true
+
+# Vendored MIT upstream Handy catalog/VAD and transcribe.cpp C ABI headers stay
+# byte-identical to upstream so syncs diff cleanly.
+apps/extensions/atrium/vitruvian-scribe/upstream/**    rules-lint-ignored=true
+apps/extensions/atrium/vitruvian-scribe/third_party/** rules-lint-ignored=true

@@ -37,6 +37,7 @@ filegroup(
     srcs = ["//apps/desktop/vitruvian-atrium:Resources/Info.plist"],
     visibility = [
         "//apps/extensions/atrium/vitruvian-hub:__pkg__",
+        "//apps/extensions/atrium/vitruvian-scribe:__pkg__",
         "//apps/extensions/atrium/vitruvian-tv:__pkg__",
     ],
 )
