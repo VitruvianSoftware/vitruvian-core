@@ -1,5 +1,6 @@
 {
   "notifications.notifications": "Notifications",
+  "notifications.mac_extension_only": "Affiche les notifications des extensions DashHub. Les notifications système des autres applications macOS ne sont pas disponibles.",
   "notifications.shows_windows_and_extension_notifications_as": "Affiche les notifications de Windows et des extensions, en bandeau et en liste.",
   "notifications.show_a_banner_when_one_arrives": "Afficher un bandeau à l'arrivée",
   "notifications.banner_duration_in_seconds": "Durée du bandeau en secondes",

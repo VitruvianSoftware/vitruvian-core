@@ -179,102 +179,6 @@ def kind_of(name, source=""):
     return "bluetooth" if source == "Bluetooth" else "battery"
 
 
-def _pmset_battery():
-    import subprocess
-
-    try:
-        raw = subprocess.check_output(["/usr/bin/pmset", "-g", "batt"], text=True, timeout=4)
-    except Exception:
-        return []
-    out = []
-    for line in raw.splitlines():
-        if "%" not in line or "InternalBattery" not in line:
-            continue
-        m = re.search(r"(\d{1,3})%", line)
-        if not m:
-            continue
-        lower = line.lower()
-        out.append({
-            "name": "Mac Battery",
-            "level": max(0, min(100, int(m.group(1)))),
-            "charging": "charging;" in lower or "finishing charge" in lower or ("charged;" in lower and "discharging" not in lower),
-            "source": "Apple",
-            "kind": "battery",
-        })
-    return out
-
-
-def _ioreg_hid_batteries():
-    import subprocess
-
-    try:
-        raw = subprocess.check_output(
-            ["/usr/sbin/ioreg", "-r", "-c", "AppleDeviceManagementHIDEventService", "-l"],
-            text=True,
-            timeout=5,
-        )
-    except Exception:
-        return []
-    out = []
-    block_name, block_level = None, None
-    for line in raw.splitlines():
-        if "+-o " in line:
-            if block_name and block_level is not None:
-                out.append({"name": block_name, "level": block_level, "charging": False, "source": "Bluetooth"})
-            block_name, block_level = None, None
-        pm = re.search(r'"Product"\s*=\s*"([^"]+)"', line)
-        if pm:
-            block_name = pm.group(1)
-        bm = re.search(r'"BatteryPercent"\s*=\s*(\d+)', line)
-        if bm:
-            block_level = max(0, min(100, int(bm.group(1))))
-    if block_name and block_level is not None:
-        out.append({"name": block_name, "level": block_level, "charging": False, "source": "Bluetooth"})
-    return out
-
-
-def _sp_bluetooth_batteries():
-    import json
-    import subprocess
-
-    try:
-        raw = subprocess.check_output(
-            ["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
-            text=True,
-            timeout=6,
-        )
-        data = json.loads(raw)
-    except Exception:
-        return []
-    out = []
-    for ctrl in data.get("SPBluetoothDataType") or []:
-        for key in ("device_connected", "devices_list"):
-            for entry in ctrl.get(key) or []:
-                if not isinstance(entry, dict):
-                    continue
-                for name, meta in entry.items():
-                    if not isinstance(meta, dict):
-                        continue
-                    for bkey in ("device_batteryLevelMain", "device_batteryLevelLeft", "device_batteryLevelRight", "device_batteryLevelCase"):
-                        val = str(meta.get(bkey) or "").strip()
-                        m = re.match(r"^(\d{1,3})\s*%$", val)
-                        if not m:
-                            continue
-                        suffix = {"device_batteryLevelLeft": " (L)", "device_batteryLevelRight": " (R)", "device_batteryLevelCase": " (Case)"}.get(bkey, "")
-                        out.append({
-                            "name": f"{name}{suffix}",
-                            "level": max(0, min(100, int(m.group(1)))),
-                            "charging": False,
-                            "source": "Bluetooth",
-                        })
-    return out
-
-
-def macos_batteries():
-    found = _pmset_battery() + _ioreg_hid_batteries() + _sp_bluetooth_batteries() + dualsense()
-    return found
-
-
 class Battery(Plugin):
     id = "battery"
     name = "battery.batteries"
@@ -321,7 +225,29 @@ class Battery(Plugin):
 
     async def poll(self):
         if sys.platform == "darwin":
-            found = headset(self.host.state.get("sonar")) + await asyncio.to_thread(macos_batteries)
+            import psutil
+            from dashhub.macos import hardware as machardware
+            found = await asyncio.to_thread(machardware.bluetooth)
+            # Prefer the OS controller API. The existing HID path is only a fallback.
+            try:
+                controllers = machardware.controllers()
+                found += controllers
+            except Exception:
+                controllers = []
+            battery = await asyncio.to_thread(psutil.sensors_battery)
+            if battery is not None:
+                found.append({"name": "MacBook", "level": round(battery.percent),
+                              "charging": bool(battery.power_plugged), "source": "macOS"})
+            for source in (self._logitech,):
+                try:
+                    found += await source()
+                except Exception:
+                    pass
+            if not any("dualsense" in d["name"].lower() for d in controllers):
+                try:
+                    found += await asyncio.to_thread(dualsense)
+                except Exception:
+                    pass
             return self._publish(found)
         if sys.platform != "win32":
             found = headset(self.host.state.get("sonar"))

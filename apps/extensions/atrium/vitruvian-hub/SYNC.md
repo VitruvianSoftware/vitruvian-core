@@ -78,7 +78,7 @@ If the sync report flags changes under `web/` (DashHub's Preact/Vite SPA):
    TypeScript 7 frontend never touches the monorepo's pnpm workspace):
    ```sh
    TMP_WEB="$(mktemp -d)"
-   CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/vitruvian-upstream-apps-extensions-atrium-vitruvian-hub"
+   CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/vitruvian-upstream-apps-extensions-atrium-vitruvian-hub/upstream.git"
    # Export web/ from the upstream cache at <new-sha> into "$TMP_WEB"
    git -C "$CACHE_DIR" archive <new-sha> web | tar -x -C "$TMP_WEB"
    ```

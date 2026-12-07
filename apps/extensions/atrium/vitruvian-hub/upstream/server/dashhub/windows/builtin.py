@@ -7,8 +7,9 @@ import subprocess
 import psutil
 
 from .. import i18n
-from .. import elevate, winput
-from .apps import AppWatch
+from .. import elevate
+from . import input as winput
+from ..appwatch import AppWatch
 from ..api import Plugin, action, button, control, field, slider
 
 

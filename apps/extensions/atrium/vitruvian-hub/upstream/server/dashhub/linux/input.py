@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from .xdg import clean_env, run, which
+from ..xdg import clean_env, run, which
 
 EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 REL_X, REL_Y, REL_WHEEL = 0, 1, 8

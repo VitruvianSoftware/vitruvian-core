@@ -164,7 +164,7 @@ aiohttp==3.14.5 \
     --hash=sha256:fbdc5ec49f9ca3cd24955cf3520b10a4d4c901ba2572094c84274e9e7eb30534 \
     --hash=sha256:fce9523df31cea6284f3e2c479876750d7687cf671d7b25d32b19effc0e86441 \
     --hash=sha256:ff75a7537413a86e7cafe98e0e1d6e3dc4b15c6349896e7d5c6b881bfdb6d550
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 aiosignal==1.4.0 \
     --hash=sha256:053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e \
     --hash=sha256:f47eecd9468083c2029cc99945502cb7708b082c232f9aca65da147157b251c7
@@ -181,7 +181,7 @@ certifi==2026.11.20 \
     --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
     --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
     # via
-    #   -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    #   -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
     #   requests
 charset-normalizer==3.5.3 \
     --hash=sha256:00edb7682962c596f774bfa126e6b6f885b7af2319f448d327591c284a482de8 \
@@ -494,7 +494,7 @@ frozenlist==1.8.0 \
 h2==4.4.1 \
     --hash=sha256:0e25f1462b23c9cb82d9eb02e28bc706dac2a68cb457c6a0d74d63c8a2a5d0e6 \
     --hash=sha256:4e866ffb1a869ae14dd9b5e6beb5c24a13da0495ad72b65925ded182521c1516
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 hidapi==0.15.0 \
     --hash=sha256:005c84c74c940a314b211674edc763a931ace0b63685ace88148496f563e25f9 \
     --hash=sha256:04e0c1ed6d742bc6e1d00599394bec6b2afb8ee2fc5a0a183d3c4c2d4e315c34 \
@@ -577,7 +577,7 @@ hidapi==0.15.0 \
     --hash=sha256:f9356fffebf723ccfbf0f9370d3725de37b3e2f1f6bffc40c3466f854542861c \
     --hash=sha256:fd082e13ca92bbd7a4ec65d9fbd9ef06ecd71798ce9f036b7144b3d498623a7e \
     --hash=sha256:fd32f311633fad21a52e750775cd4ea23da912199c63d1331f4d8ae00ab0874b
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 hpack==4.2.0 \
     --hash=sha256:0895cfa3b5531fc65fe439c05eb65144f123bf7a394fcaa56aa423548d8e45c0 \
     --hash=sha256:858ac0b02280fa582b5080d68db0899c62a80375e0e5413a74970c5e518b6986
@@ -835,7 +835,7 @@ pillow==13.0.0 \
     --hash=sha256:fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52 \
     --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b \
     --hash=sha256:ffea6b2986a797c84b6d1d27d4f43e0b83c73fc16281a930891cd237cf0d08fe
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 propcache==0.5.4 \
     --hash=sha256:004e685b315646c410771836e72a44f143bbe624f29653a42687815069a303d5 \
     --hash=sha256:02c0a34f16889cf800f10f0247a564d8ce6eeab6ffcd7c87198f769067eb8432 \
@@ -1010,11 +1010,139 @@ psutil==7.2.2 \
     --hash=sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486 \
     --hash=sha256:eed63d3b4d62449571547b60578c5b2c4bcccc5387148db46e0c2313dad0ee00 \
     --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 pychromecast==14.1.1 \
     --hash=sha256:9b75553770c8007bc146ca7b5ad30dd165c71bb1335a0ea6659a514087a63c67 \
     --hash=sha256:c7a4f56790b3b4c3790baf7426a0ee9345a0bf082effe485b1f23eb049f1ca54
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+pyobjc-core==13.1 \
+    --hash=sha256:0882594c79adee620a30dcb9ef370dcc2d40c43d5039aa44432b2d36b5af00ff \
+    --hash=sha256:1afdf8c1b153c34f21fe1ec55638752bc319e44cc323b56c3ff330e8e2b4b80c \
+    --hash=sha256:3eaf6cff348f9237ab6a8052aaae028390283ef9f5832edd3d69ef474b5de73a \
+    --hash=sha256:46f7e1cbc9280c2ec6affb8d7ff463912c8f19b4718ae94add0f392340180125 \
+    --hash=sha256:5ac9595e3025dbcd6a048ea8e96719c0aee409afb16be48ac40e15e8fdabb438 \
+    --hash=sha256:91dfc1f50fa16753817eeb6b7fbd5de1290e3ebfe1bbfce677fe914de8365122 \
+    --hash=sha256:b622a421f9a0b8d892dc38209e7ef590d2b4a9661885c7641486c71432df6a50 \
+    --hash=sha256:cdcabc26fbffa9b2266b52f451e87afff385171a9a164d6c6d7e3ab6390dcd5c \
+    --hash=sha256:fd73c9020389c325d2045992134a8d89f8f554b46084c8ff36fe05a54bc9996e
+    # via
+    #   pyobjc-framework-applicationservices
+    #   pyobjc-framework-cocoa
+    #   pyobjc-framework-coremedia
+    #   pyobjc-framework-coretext
+    #   pyobjc-framework-gamecontroller
+    #   pyobjc-framework-quartz
+    #   pyobjc-framework-screencapturekit
+pyobjc-framework-applicationservices==13.1 \
+    --hash=sha256:01cd4e8a3108171b3b97c21f49b5cd5c0276d622a2cef1ade7ef6a01dcd10355 \
+    --hash=sha256:2b71665ae2f5161b913f9706d881371ec95b610a7654a5078264ea05c76ba56d \
+    --hash=sha256:670479c16afc7697391f1d33b16a3e65054524a588530b21144a76bab9ddd26f \
+    --hash=sha256:a579c59bebfb08c18fca0f315e46b7808f75f08cd8a971374535962f26f6d831 \
+    --hash=sha256:bbc5985334b29f36668b5debdd0c97a4d121834c19330aab19a9c5f60a8e6843 \
+    --hash=sha256:c74c5422f8511e8d0bc0d0339874c638ba006916f8741111985fbcc34ea8c1fd \
+    --hash=sha256:db4fd4c6f1eb05a33aa0c19df7657b4e2694dfb915952661a1a5fe46874b9f47 \
+    --hash=sha256:efb69395fafc2014602ffc76f942625d473e685d7f7cc2e38a800e5bcbff5169 \
+    --hash=sha256:f1d9658388229fe5f912d182d4b8e864058d67363cb2102957fe364a96981671
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+pyobjc-framework-cocoa==13.1 \
+    --hash=sha256:1316e2863994355be6d57cf63a7f370484adcfb068610e69d1c3d2640d6c5e66 \
+    --hash=sha256:18d3e550dcffd708169edc127d781e62957d5f02f6d3dde7759e9fd4ad5c7812 \
+    --hash=sha256:2f373dedbfffc236ed2f6278b45ea5f053940e621a486b2e9f4d23a06b06ba22 \
+    --hash=sha256:4af70d588f5b49bec29ee4b5252d14e401289d5d9928821c6fc387a108830f9a \
+    --hash=sha256:4c30986901fa658a1160343993520a010dfbc44e35ab53ebb7852379d8c14ff1 \
+    --hash=sha256:62094842ff8c139d9468b7278c8e49659beffd8b24f7743c542913b5222d45d0 \
+    --hash=sha256:72f64c1990c424ccaa5ebc3014860220003b28269c41e35b0ad9f104e84baa43 \
+    --hash=sha256:97c0be3d7142597a7d895fe5e79721e9d2500a472136c017f0cbf27b18d3dda1 \
+    --hash=sha256:a1c1de3cdb469d66a7514a4c038f41eb8410f8ae1bbaf5fc56a297cd1607bf7a
+    # via
+    #   -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    #   pyobjc-framework-applicationservices
+    #   pyobjc-framework-coremedia
+    #   pyobjc-framework-coretext
+    #   pyobjc-framework-gamecontroller
+    #   pyobjc-framework-quartz
+    #   pyobjc-framework-screencapturekit
+pyobjc-framework-coremedia==13.1 \
+    --hash=sha256:3a18be20f8ef2b87a64021d66d89c0bcd429a22623098c28ca7cdefb2db38a5f \
+    --hash=sha256:52ef0908f163a9e9b832b480b8637dd58a9a22bdf0cf05d8d295a585dddae2cc \
+    --hash=sha256:8fba97248a6cf7b7e061f9d788be506675cd4d90fc9eee1fdbfaa4f4455c42f6 \
+    --hash=sha256:9f8a34f99de5b1e24224b45221bcfd7159e746aaef739477864239f875f92e9d \
+    --hash=sha256:a1030ef92817a6ee8ded1e36db23ad342f0115beb736c6af88c44cf3400117d6 \
+    --hash=sha256:b0d382981cf91cd0e1ecba04f8a28136f3e3bc85aa29a76ce65a5e6f2ff51a3f \
+    --hash=sha256:bdfe430324b55c2e99455847261836d9e5086e42156530c0b1bb5009ea83fb08 \
+    --hash=sha256:f6988a4ca64eadc192a2eafbb008364d5fefa4244572c5c24f0108b34991dffa \
+    --hash=sha256:fe4b866b389854b027af2f21ca1a887672c00da2b845dbef3c407e9ab643715b
+    # via pyobjc-framework-screencapturekit
+pyobjc-framework-coretext==13.1 \
+    --hash=sha256:1756608c410924189465f8ed6224f86ae7c9a44179d4bdb22f3ba80da2c0601f \
+    --hash=sha256:2e370692b50d2dfe4f6e0cee0bc2cc5ca5b84cc71a3db4e3df786af23d61253f \
+    --hash=sha256:556657cee64430af4ec86ebecda12f1b0f2c312f91818e88c20b6dbc14a306cd \
+    --hash=sha256:5a98448efb769955b42ebaa50ad44d98312ea9473615b3d9fd5ed16e60d532b2 \
+    --hash=sha256:61c444b4be44931e853d63b930daf4b7cfb2d9dabe3a6305f9c258df34bc9ec7 \
+    --hash=sha256:63bda013ec5e4756e5538b9dd7fa8692a8852f2d579d320d99c57f79c1f07e80 \
+    --hash=sha256:8f05dc4b00bc325a20dc50f0f446b44c4ac11d84ba1927452e8fc5fd14844587 \
+    --hash=sha256:9b44cae229c03e70c995fb589bedc16b5711864259ef7d90870eefd6091be28a \
+    --hash=sha256:9f5fbf067ad6990c178d79b888ed6da0ed7547c428f589ab3d905e1bca1f5d09
+    # via pyobjc-framework-applicationservices
+pyobjc-framework-gamecontroller==13.1 \
+    --hash=sha256:0657bae1fc066ba5c722b8f76a3e0b8508f9e14ff015d341ca935760f9bfc562 \
+    --hash=sha256:1252d110cbf68eeb132ba0f871fe6fd798a756f4462ba7479ca97996e419efcb \
+    --hash=sha256:24b7f1d87fd14b7c2a9ca8d3025791d0c22afe4887624cfb619465d66e02ceb4 \
+    --hash=sha256:51a30150deca84e35bf113859fe99e6e18fea4d245e36acc5b26ce79309542a7 \
+    --hash=sha256:9c1e6d2ce33afcc9e19e129dfdb9d8f5ac74df3fef7636deaaf986438d6aeb1e \
+    --hash=sha256:a4e8d58e3570463fbfde5dda892c2c862569f729f1fe47fa88446db55f2592ea \
+    --hash=sha256:c074faae47858729834a664dd931d70c1bf21d96dfffdff17bd78bd562c2be75 \
+    --hash=sha256:c9d3320bc53e6275ebdb02aee0f2333721aa9a5f96ac42f793ff7964403595d7 \
+    --hash=sha256:ca233654feb411be4a325ce14a59a46d6a3985ffcc54163ee87df86ba76eddc9
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+pyobjc-framework-quartz==13.1 \
+    --hash=sha256:00c8a1d2b3927b6cdff43af3cbbe1e19cb78c8eefd277f66ec9b35cfd575537a \
+    --hash=sha256:08ac31f4193e8f433cadc53d4e3681cc39021c5846de75424a317e51d20885b1 \
+    --hash=sha256:3c7fc8e00b447f301eb9cd8162e51baaf49c3aa47e70420fed4630eee5812d1f \
+    --hash=sha256:41aefcddb9db7c8247c6a71c77d01906b21ca2245fdf1638361b03b3e1df6b1f \
+    --hash=sha256:48d197fa1ae5c277c0339a922f35155bf64cffe834892dbdecf724e21e613125 \
+    --hash=sha256:65dd5606ca56b5b3fec2b5dff88df24fc4cd937da22eb0b3b18df9868e39459e \
+    --hash=sha256:9f863103b14b05e59ea6de90b598c71f2c61edf7e8c6cd9160ca109789f6a2bd \
+    --hash=sha256:a0cedaea6c500fa991c99153a8e6ff6ac9e5ca74269dbda980c81a6216c6461f \
+    --hash=sha256:c7806ed9f79778b2668c79ce8dc1bc540bfc1de0f77a143eea289dcc078ffb77
+    # via
+    #   -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    #   pyobjc-framework-applicationservices
+    #   pyobjc-framework-coretext
+pyobjc-framework-screencapturekit==13.1 \
+    --hash=sha256:29064ed8b913763429f0f028379335c824d48ea657e89a4225b639c14aa7d2ac \
+    --hash=sha256:7a810f614b879eb314dd5947b166a2ed908610dc669fc2451112ce846fee07d2 \
+    --hash=sha256:8eca6d89a5544f4710c9ffa4bb4db6e3b0251ab811ef0d5a69ec555e3a6e2320 \
+    --hash=sha256:9923e08863fcfae4a860a47285250b55dbfc7b2efd584fd92766a7ed7ca9d852 \
+    --hash=sha256:99ab8684a9c54e4b7891d96714e1a4bf357a0bae841b3397bd965d07f4dfaeec \
+    --hash=sha256:99deee0170548ccabde361872569e866ea3e2c80890798c4cc946a274ad7a4a7 \
+    --hash=sha256:c6a511318d1cdacb03dfcd617a4c54e04b3ee6f84c3ef77b983741568cb4ab02 \
+    --hash=sha256:ce874577b50ea3e356448e688ad4dc844fff8be4530645212c76785ccf78a4ef \
+    --hash=sha256:f8ac6398261198f793998dfe059740a33d444d4410a2ad1b4734af578f42857e
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+quickjs==1.19.4 \
+    --hash=sha256:1205953abc24ff757f4a795304d5d61e4bf1e555c9ef6ec96a132d4b95535484 \
+    --hash=sha256:16d742118a59c84650b0348a749f5fb55fa5ff7668d3b66ca6d39e052a46dfbb \
+    --hash=sha256:19520c326e840ef4aa72298e49f60c8feffeaf33ac62fac74ed9130ed46e7cb6 \
+    --hash=sha256:1bc38a840144a54e90668fb1f99441148429ab1d1b1355ecafbbe656eaeff788 \
+    --hash=sha256:2272597b5fbe468a11803a700b1fc345df65d1bdba27dcde929c7d905e67e1e8 \
+    --hash=sha256:2893d37816871b7ab7327423912c4440555d1d4decee01890ed32e583d8a7cc2 \
+    --hash=sha256:3ebe018eaef1957a21264b98877c6217d7bfc4e28cbc5d87e75f879e1f45fc85 \
+    --hash=sha256:45d0e68570425d8322c48fb8989865df9b8c3e3ad3a01726151e0451d3c637eb \
+    --hash=sha256:4bf4a6596dbc49dfc79ab15ca38bf2c300fbde7e45f5f63ba836d841e79df3e9 \
+    --hash=sha256:54b25b8ca9cf70add6ac11fc47aa6f3a9b6b6e61eb3bb3bd9585bd6f620addce \
+    --hash=sha256:7edf97d253af374469611e5bca9995a2b11816d37abda13fe0c28fa22ebe0103 \
+    --hash=sha256:845d0635f86b6168d819ef13d820dec07453e07b1ac735e0738d889c66762788 \
+    --hash=sha256:93c32e0f55c9871beff92a020b852e9addc59480b596955a9d1d40f5cbde8c5a \
+    --hash=sha256:9d579851d2a34be57b8adcc48e2b30d3f2e8b87a30898c90ebad440cefbda6f1 \
+    --hash=sha256:ab85bba80226a37f34017ea19e931b3c9d32b6b768853709f9c41e1998525b0e \
+    --hash=sha256:ac4b6d40b90553e9b135b35b3eaca264d10cdf92bfafce36ed9fb9acfdc5b420 \
+    --hash=sha256:b5edc90a1253a0a17ba3391a88339b2f9c5114121643b9980f5bcd48e900368b \
+    --hash=sha256:be7424b9af7853aaff930e3af2d1f2ebd83241cd2764abcea66247476a6d56d5 \
+    --hash=sha256:d730ccbf65040a246105cceaafff7da9c67fe7c4a0832489c0982c153161b83c \
+    --hash=sha256:f9e84d8101dc6025e0b8e8a11ef9c1b0c7817919d71cda911bc2c34f27f6cb5b \
+    --hash=sha256:fdb9ff6741b6f25b7f229a16fc9fc1247345e077ec561063658c2211b58542e1
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
@@ -1022,7 +1150,7 @@ requests==2.34.2 \
 segno==1.6.6 \
     --hash=sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7 \
     --hash=sha256:e60933afc4b52137d323a4434c8340e0ce1e58cec71439e46680d4db188f11b3
-    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-mvp/apps/extensions/atrium/vitruvian-hub/python/requirements.in
+    # via -r /Users/james/Workspace/gh/application/vitruvian/vitruvian-core-worktrees/feat-vitruvian-hub-sync-20261207/apps/extensions/atrium/vitruvian-hub/python/requirements.in
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5

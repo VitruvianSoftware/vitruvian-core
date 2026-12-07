@@ -1,23 +1,19 @@
---- a/server/dashhub/web.py
-+++ b/server/dashhub/web.py
-@@ -1,6 +1,7 @@
+--- a/server/dashhub/routes/base.py
++++ b/server/dashhub/routes/base.py
+@@ -1,9 +1,12 @@
  import asyncio
- import copy
- import hashlib
 +import hmac
  import ipaddress
  import json
- import os
-@@ -8,7 +9,7 @@
++import os
+ import re
  import sys
- import threading
  import time
--from urllib.parse import quote
-+from urllib.parse import quote, urlencode
++from urllib.parse import urlencode
  
- import aiohttp
- import psutil
-@@ -123,6 +124,22 @@
+ from aiohttp import web
+ 
+@@ -76,6 +79,22 @@
              raise web.HTTPForbidden()
          if role != "admin" and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
              raise web.HTTPForbidden()
@@ -40,7 +36,17 @@
          if role == "view" and req.method not in READ_ONLY:
              raise web.HTTPForbidden()
          req["role"] = role
-@@ -609,6 +626,8 @@
+--- a/server/dashhub/routes/extensions.py
++++ b/server/dashhub/routes/extensions.py
+@@ -1,6 +1,7 @@
+ import asyncio
+ import copy
+ import json
++import os
+ import time
+ from urllib.parse import quote
+ 
+@@ -143,6 +144,8 @@
  
  @routes.post("/api/admin/market/install")
  async def market_install(req):
@@ -49,7 +55,7 @@
      try:
          body = await req.json()
          slug, tag = market.check_slug(body.get("slug")), body.get("tag")
-@@ -633,6 +652,8 @@
+@@ -167,6 +170,8 @@
  
  @routes.post("/api/admin/market/manual")
  async def market_manual(req):

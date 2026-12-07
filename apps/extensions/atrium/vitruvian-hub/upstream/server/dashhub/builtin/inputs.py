@@ -2,9 +2,11 @@ import asyncio
 import sys
 
 if sys.platform == "win32":
-    from .. import winput
+    from ..windows import input as winput
+elif sys.platform == "darwin":
+    from ..macos import input as winput
 else:
-    from .. import linput as winput
+    from ..linux import input as winput
 from ..api import Plugin, action, button, field
 
 
@@ -18,16 +20,30 @@ class Keyboard(Plugin):
         button("core.text", "type", "keyboard.text", text=""),
         button("core.volume", "volume", "keyboard.hotkey", keys="volumeup"),
         button("core.volume_2", "volume", "keyboard.hotkey", keys="volumedown"),
-        button("core.screenshot", "camera", "keyboard.hotkey", keys="win+shift+s"),
-        button("core.desktop", "monitor", "keyboard.hotkey", keys="win+d"),
-        button("core.copy", "copy", "keyboard.hotkey", keys="ctrl+c"),
-        button("core.paste", "layers", "keyboard.hotkey", keys="ctrl+v"),
+        button("core.screenshot", "camera", "keyboard.hotkey", keys="cmd+shift+4" if sys.platform == "darwin" else "win+shift+s"),
+        button("core.desktop", "monitor", "keyboard.hotkey", keys="f11" if sys.platform == "darwin" else "win+d"),
+        button("core.copy", "copy", "keyboard.hotkey", keys="cmd+c" if sys.platform == "darwin" else "ctrl+c"),
+        button("core.paste", "layers", "keyboard.hotkey", keys="cmd+v" if sys.platform == "darwin" else "ctrl+v"),
     ]
+
+    def status(self):
+        if sys.platform == "darwin" and not winput.AXIsProcessTrusted():
+            return self.t("core.mac_accessibility_required")
+        return self.error
 
     @action("hotkey", "core.send_a_shortcut", icon="keyboard", fields=[
         field("keys", "core.shortcut", kind="keys", help="core.examples_ctrl_shift_m_alt_f4"),
     ])
     async def hotkey(self, keys=""):
+        if sys.platform == "darwin" and keys.strip().lower() in ("mediaplay", "medianext", "mediaprev", "mediastop"):
+            # Native media controls use the opt-in player integration, not private MediaRemote APIs.
+            media = self.host.plugins.get("media")
+            if not media or not self.host.enabled(media) or not hasattr(media, "backend"):
+                raise RuntimeError(self.t("core.mac_enable_media_first"))
+            operation = {"mediaplay": "toggle", "medianext": "next", "mediaprev": "prev", "mediastop": "stop"}[keys.strip().lower()]
+            await getattr(media.backend, operation)(media.prefer)
+            media.refresh()
+            return
         await asyncio.to_thread(winput.hotkey, keys)
 
     @action("text", "core.type_text", icon="type", fields=[field("text", "core.text", kind="textarea")])
@@ -44,6 +60,11 @@ class Mouse(Plugin):
         button("core.click", "mouse", "mouse.click", button="left", double=False),
         button("core.scroll", "chevron-down", "mouse.scroll", notches=-3),
     ]
+
+    def status(self):
+        if sys.platform == "darwin" and not winput.AXIsProcessTrusted():
+            return self.t("core.mac_accessibility_required")
+        return self.error
 
     @action("click", "core.click_2", icon="mouse", fields=[
         field("button", "core.button", kind="select", choices=[["left", "core.left"], ["right", "core.right"], ["middle", "core.middle"]], default="left"),

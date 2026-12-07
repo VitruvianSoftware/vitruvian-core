@@ -237,7 +237,7 @@
   inset: 0 auto 0 0;
   width: var(--v);
   border-right: 2px solid var(--accent-hi);
-  background: color-mix(in oklab, var(--accent) 62%, var(--tile));
+  background: color-mix(in oklab, var(--tint) 62%, var(--tile));
   transition: width 90ms var(--ease), background 180ms var(--ease);
 }
 

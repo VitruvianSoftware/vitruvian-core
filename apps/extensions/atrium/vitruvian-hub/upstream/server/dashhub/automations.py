@@ -106,7 +106,7 @@ class Automations:
                 self.armed[aid] = False
                 self.launch(auto)
         elif kind == "change":
-            # shortcut: polled at the check speed (every 0.5 to 3 s), so a value that flips and flips back in between is missed. Hook set_state if that matters.
+            # shortcut: polled at the check speed (every 0.25 to 3 s), so a value that flips and flips back in between is missed. Hook set_state if that matters.
             value = resolve(self.host.state, trigger.get("path", "")) if trigger.get("path") else None
             key = (trigger.get("path"), value)
             before = self.seen.get(aid)

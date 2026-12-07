@@ -13,6 +13,8 @@ from ..api import Plugin, field, preset
 
 METRICS = [["cpu", "core.cpu"], ["ram", "core.memory"], ["gpu", "core.gpu"], ["vram", "core.video_memory"],
            ["disk", "core.system_disk"], ["net", "core.network"], ["swap", "core.page_file"]]
+if sys.platform == "darwin":
+    METRICS = [metric for metric in METRICS if metric[0] != "vram"]
 GB = 2 ** 30
 
 
@@ -58,6 +60,16 @@ def adapter(luid):
 SYSTEM_DISK = os.environ.get("SystemDrive", "C:") + "\\" if sys.platform == "win32" else "/"
 HIDDEN_FS = {"squashfs", "overlay", "tmpfs", "devtmpfs", "efivarfs", "vfat", "iso9660"}
 HIDDEN_MOUNTS = ("/boot", "/efi", "/snap/", "/var/lib/snapd", "/var/lib/docker")
+
+
+def slug(name):
+    # ASCII only, because templates read {system.drive.d.percent} with a [\w.] pattern.
+    return re.sub(r"\W+", "_", name, flags=re.ASCII).strip("_").lower() or "root"
+
+
+def nics():
+    up = {name for name, stat in psutil.net_if_stats().items() if stat.isup and "loopback" not in name.lower() and name != "lo"}
+    return {name: c for name, c in psutil.net_io_counters(pernic=True).items() if name in up and (c.bytes_recv or c.bytes_sent)}
 
 
 def disks():
@@ -142,13 +154,13 @@ class System(Plugin):
         preset("core.video_memory", "monitor", "gauge", w=4, h=2, label="core.video_memory", path="system.vram", max=100, unit="%"),
         preset("core.cpu_graph", "sliders", "graph", w=4, h=2, label="core.cpu", path="system.cpu", max=100, unit="%"),
         preset("core.gpu_graph", "sliders", "graph", w=4, h=2, label="core.gpu", path="system.gpu", max=100, unit="%"),
-        preset("core.download_speed", "download", "value", label="core.download", icon="download", text="{system.net_down} Mb/s"),
-        preset("core.upload_speed", "upload", "value", label="core.upload", icon="upload", text="{system.net_up} Mb/s"),
         preset("core.uptime", "clock", "value", label="core.uptime", icon="clock", text="{system.uptime}"),
         preset("core.processes", "app", "value", label="core.processes", icon="app", text="{system.processes}"),
     ]
+    if sys.platform == "darwin":
+        presets = [p for p in presets if p["widget"].get("path") != "system.vram"]
     widgets = [dict(type="system.stats", label="core.pc_load", icon="cpu", w=4, h=2, fields=[
-        field("metrics", "core.metrics_shown", kind="multi", choices=METRICS, default=["cpu", "ram", "vram"]),
+        field("metrics", "core.metrics_shown", kind="multi", choices=METRICS, default=["cpu", "ram", "disk"] if sys.platform == "darwin" else ["cpu", "ram", "vram"]),
     ])]
 
     @property
@@ -157,11 +169,13 @@ class System(Plugin):
 
     async def start(self):
         self.launches = focus.LaunchWatch()
+        self.front = {}
         self.gpu = None
         self.cards = {}
         self.sizes = vram_sizes()
-        self.net = (time.time(), psutil.net_io_counters())
+        self.net = (time.time(), psutil.net_io_counters(), nics())
         self.speed = (0.0, 0.0)
+        self.nic_speed = {}
         psutil.cpu_percent(None)
         try:
             import win32pdh
@@ -175,6 +189,18 @@ class System(Plugin):
         except Exception:
             self.gpu = None
         self.linux_gpu = LinuxGpus() if sys.platform.startswith("linux") else None
+        self.mac_gpu = None
+        if sys.platform == "darwin":
+            from ..macos.hardware import MacGpus
+            self.mac_gpu = MacGpus()
+        loop, wake = asyncio.get_running_loop(), asyncio.Event()
+
+        def woken():
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(wake.set)
+
+        self.watcher = asyncio.create_task(focus.watch(woken))
+        self.follower = asyncio.create_task(self._follow(wake))
 
     def _since(self, seconds):
         hours, minutes = int(seconds // 3600), int(seconds % 3600 // 60)
@@ -184,13 +210,19 @@ class System(Plugin):
 
     async def poll(self):
         mem = psutil.virtual_memory()
-        now, counters = time.time(), psutil.net_io_counters()
-        then, old = self.net
+        now, counters, cards = time.time(), psutil.net_io_counters(), nics()
+        then, old, old_cards = self.net
         if now - then >= 0.5:
             span = now - then
-            self.speed = tuple(round(max(0, new - before) * 8 / span / 1e6, 1) for new, before in
-                               ((counters.bytes_recv, old.bytes_recv), (counters.bytes_sent, old.bytes_sent)))
-            self.net = (now, counters)
+
+            def rate(new, before):
+                return tuple(round(max(0, a - b) * 8 / span / 1e6, 1) for a, b in
+                             ((new.bytes_recv, before.bytes_recv), (new.bytes_sent, before.bytes_sent)))
+
+            self.speed = rate(counters, old)
+            self.nic_speed = {name: rate(c, old_cards[name]) for name, c in cards.items() if name in old_cards}
+            self.net = (now, counters, cards)
+        drives = disks()
         out = {
             "cpu": round(psutil.cpu_percent(None)),
             "ram": round(mem.percent),
@@ -199,7 +231,9 @@ class System(Plugin):
             "disk": round(psutil.disk_usage(SYSTEM_DISK).percent),
             "net_down": self.speed[0],
             "net_up": self.speed[1],
-            "disks": disks(),
+            "disks": drives,
+            "drive": {slug(d["name"]): {k: d[k] for k in ("percent", "used", "total")} for d in drives},
+            "nic": {slug(name): {"name": name, "down": down, "up": up} for name, (down, up) in self.nic_speed.items()},
             "swap": round(psutil.swap_memory().percent),
             "processes": len(psutil.pids()),
             "cores": psutil.cpu_count(),
@@ -242,16 +276,41 @@ class System(Plugin):
                     out.update({k: v for k, v in gpus[0].items() if k != "name"})
             except Exception:
                 pass
+        if self.mac_gpu:
+            try:
+                gpus = await asyncio.to_thread(self.mac_gpu.read)
+                if gpus:
+                    out["gpus"] = gpus
+                    out.update({k: v for k, v in gpus[0].items() if k != "name"})
+            except Exception:
+                pass
+        if "gpus" in out:
+            out["card"] = {str(i + 1): card for i, card in enumerate(out["gpus"])}
         profiles = self.host.deck.get("profiles") or []
-        modes = {deck.profile_trigger(p) for p in profiles if p.get("apps")}
-        modes |= {"fullscreen" for p in profiles if p.get("anyFullscreen")}
-        if modes & {"foreground", "fullscreen"}:
-            front = await focus.foreground(fullscreen="fullscreen" in modes)
-            if front is not None:
-                out["focus"] = front.app
-                if front.fullscreen is not None:
-                    out["fullscreen"] = front.fullscreen
         watched = {focus.app_name(app) for p in profiles if deck.profile_trigger(p) == "launch" for app in p["apps"]} - {""}
         running = await asyncio.to_thread(focus.running_names) if watched else set()
         out["profile_launches"] = self.launches.update(watched, running)
-        return out
+        return {**out, **self.front}
+
+    async def stop(self):
+        for task in (self.follower, self.watcher):
+            task.cancel()
+
+    async def _follow(self, wake):
+        while True:
+            profiles = self.host.deck.get("profiles") or []
+            modes = {deck.profile_trigger(p) for p in profiles if p.get("apps")}
+            modes |= {"fullscreen" for p in profiles if p.get("anyFullscreen")}
+            if self.host.clients:
+                front = await focus.foreground(fullscreen="fullscreen" in modes) if modes & {"foreground", "fullscreen"} else None
+                found = {} if front is None else {"focus": front.app, **({} if front.fullscreen is None else {"fullscreen": front.fullscreen})}
+                if found != self.front:
+                    self.front = found
+                    current = self.host.state.get("system")
+                    if current is not None:
+                        self.host.set_state("system", {**{k: v for k, v in current.items() if k not in ("focus", "fullscreen")}, **found})
+            try:
+                await asyncio.wait_for(wake.wait(), focus.poll_every(deck.checks(self.host.deck)["focus"]))
+            except asyncio.TimeoutError:
+                pass
+            wake.clear()

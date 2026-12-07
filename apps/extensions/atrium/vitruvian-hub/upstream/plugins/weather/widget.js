@@ -112,10 +112,12 @@ function Hours({ w: widget }) {
   const y = (temp) => (hi === lo ? 62 : 90 - ((temp - lo) / (hi - lo)) * 56);
   const showRain = widget.rain !== false;
   // Each hour draws its own piece of the curve, from the middle of the gap with the hour before to the one after.
+  // The last hour runs past its column, out to the tile's edge, which clips it.
+  const right = (i) => (i === hours.length - 1 ? 1000 : 100);
   const piece = (i) => {
     const at = y(hours[i].temp);
     const side = (j) => (hours[j] ? (at + y(hours[j].temp)) / 2 : at);
-    return `0,${side(i - 1)} 50,${at} 100,${side(i + 1)}`;
+    return `0,${side(i - 1)} 50,${at} ${right(i)},${side(i + 1)}`;
   };
   return frame(widget, "hours", t("weather.next_hours_in_city", { city: w.city }), html`
     <ol ref=${ref} class="wh" style=${{ "--n": count }}>
@@ -125,7 +127,7 @@ function Hours({ w: widget }) {
           <${Icon} name=${h.icon} size=${22} />
           <span class="wh-plot">
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-              <polygon points=${`0,100 ${piece(i)} 100,100`} />
+              <polygon points=${`0,100 ${piece(i)} ${right(i)},100`} />
               <polyline points=${piece(i)} vector-effect="non-scaling-stroke" />
             </svg>
             <span class="wh-temp" style=${{ top: `${y(h.temp)}%` }}>${h.temp}°</span>

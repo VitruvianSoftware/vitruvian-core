@@ -2,8 +2,8 @@
 
 - **Upstream repository:** https://github.com/alexistb2904/DashHub
 - **License:** MIT (Copyright (c) 2026 Alexis Thierry-Bellefond)
-- **Pinned commit:** `848dd05862c9936e0b309eb26ef00a04b52bb7dd` (2026-12-05)
-- **Last synced:** `2026-12-05`
+- **Pinned commit:** `41c1374341a597228b01c64768ca0685b4ff472b` (2026-12-06)
+- **Last synced:** `2026-12-07`
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
 - **Daily watch workflow:** [`.github/workflows/vitruvian-hub-upstream-watch.yaml`](../../../../.github/workflows/vitruvian-hub-upstream-watch.yaml)
@@ -30,7 +30,7 @@ Only the runtime-required DashHub components live in `upstream/`:
 All patches are env-gated so upstream semantics stay intact when env vars are unset:
 
 1. [`patches/001-paths-bundle-env.patch`](./patches/001-paths-bundle-env.patch) — honors `DASHHUB_BUNDLE` in `server/dashhub/paths.py` so `bin/tool` can launch DashHub against the bundled `upstream/` folder directly.
-2. [`patches/002-admin-token-and-marketplace-gate.patch`](./patches/002-admin-token-and-marketplace-gate.patch) — enforces `VITRUVIAN_HUB_ADMIN_TOKEN` (via `Authorization: Bearer`, `HttpOnly; SameSite=Strict` `vhub_admin` cookie, or one-time `?token=` redirect on `GET` `/app`, `/edit`, `/setup`) on `/api/admin/*` and PC-only routes in `server/dashhub/web.py`, and gates `/api/admin/market/{install,manual}` behind `VITRUVIAN_HUB_MARKETPLACE=1`.
+2. [`patches/002-admin-token-and-marketplace-gate.patch`](./patches/002-admin-token-and-marketplace-gate.patch) — enforces `VITRUVIAN_HUB_ADMIN_TOKEN` (via `Authorization: Bearer`, `HttpOnly; SameSite=Strict` `vhub_admin` cookie, or one-time `?token=` redirect on `GET` `/app`, `/edit`, `/setup`) on `/api/admin/*` and PC-only routes in `server/dashhub/routes/base.py`, and gates `/api/admin/market/{install,manual}` behind `VITRUVIAN_HUB_MARKETPLACE=1` in `server/dashhub/routes/extensions.py`.
 3. [`patches/003-disable-agents-auto-hook-rewrite.patch`](./patches/003-disable-agents-auto-hook-rewrite.patch) — prevents `plugins/agents/plugin.py` (`_refresh_hooks`) from modifying `~/.claude/settings.json`, `~/.codex/hooks.json`, or `~/.gemini/config/hooks.json` on startup unless `VITRUVIAN_HUB_AUTO_HOOKS=1`.
-4. [`patches/004-macos-native-adapters.patch`](./patches/004-macos-native-adapters.patch) — adds native macOS (`darwin`) adapters for system/volume/app controls (`server/dashhub/builtin/macos.py`), app metadata/icons (`server/dashhub/web.py`), clipboard (`plugins/clipboard`), batteries (`plugins/battery`), Spotify/Music playback (`plugins/media/macos.py`), internal notifications (`plugins/notifications`), and direct SteelSeries HID / offline status handling (`plugins/sonar/macos.py`).
+4. [`patches/004-macos-native-adapters.patch`](./patches/004-macos-native-adapters.patch) — keeps direct SteelSeries HID / offline status handling on macOS (`plugins/sonar/plugin.py` and `plugins/sonar/macos.py`); all other macOS adapters (system controls, app metadata/icons, clipboard, batteries, Spotify/Music playback, internal notifications) now come directly from upstream DashHub's native macOS support (`server/dashhub/macos/` and plugin modules).
 5. [`patches/005-macos-power-watch.patch`](./patches/005-macos-power-watch.patch) — adds a stdlib `ctypes` macOS (`darwin`) IOKit power watcher (`IORegisterForSystemPower` + `CFRunLoop`) in `server/dashhub/power.py` that acknowledges `kIOMessageCanSystemSleep` / `kIOMessageSystemWillSleep` via `IOAllowPowerChange`, emits `"sleep"` on `kIOMessageSystemWillSleep` (so DashHub publishes SSE `power: {"state": "sleep"}` to Cast displays), and emits `"wake"` on `kIOMessageSystemHasPoweredOn` (waking `CastKeeper` instances immediately).

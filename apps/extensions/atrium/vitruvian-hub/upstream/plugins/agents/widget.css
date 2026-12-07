@@ -338,7 +338,7 @@
   margin: auto 0 0;
   padding: 10px 14px;
   border-radius: 10px;
-  background: color-mix(in oklab, var(--accent) 22%, var(--ground));
+  background: color-mix(in oklab, var(--tint) 22%, var(--ground));
   color: var(--text);
   font-size: 14px;
 }

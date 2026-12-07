@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 
@@ -13,6 +14,8 @@ import psutil
 HOSTS = {"applicationframehost.exe"}
 SHELL = {"progman", "workerw", "shell_traywnd", "shell_secondarytraywnd", "windows.ui.core.corewindow"}
 RETRY = 60
+EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, WINEVENT_OUTOFCONTEXT = 0x0003, 0x0016, 0x0017, 0
+WAKES = re.compile(r'^(activewindow|fullscreen)>>|"change":\s*"(focus|fullscreen_mode)"|^_NET_ACTIVE_WINDOW')
 KWIN_NAME = "dashhub-focus"
 KWIN_SCRIPT = """
 var active = null;
@@ -265,6 +268,8 @@ async def _kwin():
             @method()
             def Active(self, pid: "s", app: "s", fullscreen: "b"):  # noqa: F821, N802
                 _state["kwin"] = Window(name_of(pid) or app.lower(), fullscreen)
+                if _state.get("wake"):
+                    _state["wake"]()
 
         bus.export("/Focus", Focus())
         await bus.request_name("com.dashhub.Focus")
@@ -276,6 +281,72 @@ async def _kwin():
         await dbus.call(*scripting, "start")
         _state["kwin_bus"], _state["kwin"] = bus, _state["kwin"] or Window()
     return _state["kwin"]
+
+
+def poll_every(interval):
+    # These spawn a process per check. On Linux, watch() still reports a new window in front at once.
+    return max(interval, 1) if backend() in ("mac", "x11", "hyprland", "sway") else interval
+
+
+def wakes(line):
+    return bool(WAKES.search(line))
+
+
+def _windows_watch(wake):
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    hook = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG,
+                              wintypes.DWORD, wintypes.DWORD)(lambda *_: wake())
+    for first, last in ((EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)):
+        user32.SetWinEventHook(first, last, None, hook, 0, 0, WINEVENT_OUTOFCONTEXT)
+    msg = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        pass
+
+
+async def _lines(kind):
+    if kind == "hyprland":
+        sig, runtime = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", ""), os.environ.get("XDG_RUNTIME_DIR", "")
+        path = next((p for p in (f"{runtime}/hypr/{sig}/.socket2.sock", f"/tmp/hypr/{sig}/.socket2.sock") if os.path.exists(p)), None)
+        if not path:
+            return
+        reader, writer = await asyncio.open_unix_connection(path)
+        try:
+            while line := await reader.readline():
+                yield line.decode(errors="ignore")
+        finally:
+            writer.close()
+        return
+    args = {"x11": ("xprop", "-spy", "-root", "_NET_ACTIVE_WINDOW"), "sway": ("swaymsg", "-t", "subscribe", "-m", '["window"]')}.get(kind)
+    if not args or not shutil.which(args[0]):
+        return
+    proc = await asyncio.create_subprocess_exec(*args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        while line := await proc.stdout.readline():
+            yield line.decode(errors="ignore")
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+
+
+async def watch(wake):
+    kind = backend()
+    _state["wake"] = wake
+    if kind == "windows":
+        threading.Thread(target=_windows_watch, args=(wake,), daemon=True, name="focus-watch").start()
+        return
+    if kind not in ("x11", "sway", "hyprland"):
+        return
+    while True:
+        try:
+            async for line in _lines(kind):
+                if wakes(line):
+                    wake()
+        except Exception:
+            pass
+        await asyncio.sleep(RETRY)
 
 
 async def foreground(fullscreen=False):

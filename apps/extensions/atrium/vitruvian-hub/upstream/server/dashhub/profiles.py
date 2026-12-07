@@ -1,21 +1,25 @@
 import copy
+import json
 import re
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import i18n
-from .deck import new_id, profile_trigger, walk
+from .deck import migrate_http, new_id, profile_trigger, walk
 
 FORMAT = "dashhub.profile"
 VERSION = 1
 MAX_PAGES = 30
 MAX_WIDGETS = 400
 SENSITIVE = {"windows.command", "windows.open", "windows.app", "windows.power", "windows.lock", "windows.sleep", "windows.close_window",
-             "windows.recycle", "keyboard.text", "keyboard.hotkey", "http.request", "http.get_json", "network.wake", "youtube.chat",
+             "windows.recycle", "keyboard.text", "keyboard.hotkey", "network.wake", "youtube.chat",
              "twitch.chat", "twitch.announce", "twitch.raid", "twitch.ad", "twitch.shoutout", "twitch.title", "twitch.category"}
 SENSITIVE_PLUGINS = {"homeassistant", "googlehome"}
 SECRET_KEY = re.compile(r"token|secret|pass|auth|key|sig|session|cookie", re.I)
 GESTURES = ("actions", "holdActions", "doubleActions")
+API_REF = re.compile(r"\bapi\.(\w+)")
+API_KEYS = ("name", "method", "url", "headers", "body", "path", "map", "whole", "mode", "script", "every", "open", "manual")
+API_RUNS = ("api.run", "api.refresh")
 
 
 def _plugin_of(do):
@@ -38,9 +42,33 @@ def _scrub_url(url):
 def _scrub(action, secret_fields):
     for key in secret_fields.get(action.get("do"), ()):
         action.pop(key, None)
-    if action.get("do") == "http.request":
-        action.pop("headers", None)
-        action["url"] = _scrub_url(action.get("url"))
+
+
+def _scrub_headers(text):
+    try:
+        headers = json.loads(text or "{}")
+    except ValueError:
+        return ""
+    if not isinstance(headers, dict) or not headers:
+        return ""
+    return json.dumps({k: "" if SECRET_KEY.search(k) else v for k, v in headers.items()}, ensure_ascii=False)
+
+
+def _runs(pages, sequences, automations=()):
+    lists = [w.get(k) for p in pages for w in p.get("widgets") or [] if isinstance(w, dict) for k in GESTURES]
+    lists += [s.get("actions") for s in [*sequences, *automations]]
+    return [a for actions in lists for a in walk(actions) if a.get("do") in API_RUNS and isinstance(a.get("source"), str)]
+
+
+def _apis_used(cfg, things):
+    names = set(API_REF.findall(json.dumps(things, ensure_ascii=False))) | {a["source"] for a in _runs(*things)}
+    out = []
+    for src in cfg.get("apis", []):
+        if src.get("name") in names:
+            api = {k: copy.deepcopy(src[k]) for k in API_KEYS if k in src}
+            api["url"], api["headers"] = _scrub_url(api.get("url")), _scrub_headers(api.get("headers"))
+            out.append(api)
+    return out
 
 
 def _secret_fields(host):
@@ -92,7 +120,7 @@ def export(cfg, host, profile_id=None):
         "profile": {**{k: profile[k] for k in ("name", "icon", "apps", "exclude", "anyFullscreen", "immersive")}, "trigger": profile_trigger(profile), **({"only": profile["only"]} if profile.get("only") else {}),
            "defaultPage": profile.get("defaultPage")}
         if profile else {"name": i18n.t("core.all_pages"), "icon": "layers", "apps": [], "trigger": "manual"},
-        "pages": pages, "sequences": chosen, "requires": sorted(needs - builtin - {""}),
+        "pages": pages, "sequences": chosen, "apis": _apis_used(cfg, [pages, chosen]), "requires": sorted(needs - builtin - {""}),
     }
 
 
@@ -114,7 +142,10 @@ def _read(data):
     if len(pages) > MAX_PAGES or sum(len(p.get("widgets") or []) for p in pages) > MAX_WIDGETS:
         raise ValueError(i18n.t("core.this_file_is_too_large"))
     sequences = [s for s in data.get("sequences") or [] if isinstance(s, dict)]
-    return profile, copy.deepcopy(pages), copy.deepcopy(sequences), copy.deepcopy(automations)
+    apis = [a for a in data.get("apis") or [] if isinstance(a, dict) and isinstance(a.get("name"), str) and a.get("url")][:50]
+    parts = copy.deepcopy({"pages": pages, "sequences": sequences, "automations": automations, "apis": apis})
+    migrate_http(parts)
+    return profile, parts["pages"], parts["sequences"], parts["automations"], [a for a in parts["apis"] if a.get("url")][:50]
 
 
 def _available(host):
@@ -145,7 +176,7 @@ def _review_widget(widget, host):
 
 
 def preview(data, host):
-    profile, pages, sequences, automations = _read(data)
+    profile, pages, sequences, automations, apis = _read(data)
     have = _available(host)
     needs, review = set(), []
     lists = [(page.get("name") or "", w.get("label") or w.get("type", ""), list(_widget_actions(w)))
@@ -164,20 +195,38 @@ def preview(data, host):
                 review.append({"page": where, "item": what, "action": str(a.get("do") or "")})
     review += [{"page": page.get("name") or "", "item": w.get("label") or w.get("type", ""), "action": str(w.get("type", ""))}
                for page in pages for w in page.get("widgets") or [] if isinstance(w, dict) and _review_widget(w, host)]
+    review += [{"page": "", "item": f"api.{a['name']}", "action": f"{a.get('method') or 'GET'} {urlsplit(str(a['url'])).netloc}"}
+               for a in apis]
     builtin = {p.id for p in host.plugins.values() if p.builtin}
     needs -= builtin | {""}
     return {
         "name": str(profile.get("name") or i18n.t("core.imported_profile"))[:60],
         "pages": [{"name": str(p.get("name") or ""), "widgets": len(p.get("widgets") or [])} for p in pages],
         "sequences": [str(s.get("name") or "") for s in sequences],
-        "automations": len(automations),
+        "automations": len(automations), "apis": [str(a["name"]) for a in apis],
         "requires": sorted(needs), "missing": sorted(needs - have),
         "review": review[:100], "legacy": data.get("format") != FORMAT,
     }
 
 
 def apply(cfg, data, host):
-    profile, pages, sequences, automations = _read(data)
+    profile, pages, sequences, automations, apis = _read(data)
+    taken, renamed = {a.get("name") for a in cfg.get("apis", [])}, {}
+    for api in apis:
+        name = base = re.sub(r"\W", "_", api["name"])[:60] or "api"
+        for i in range(2, 1000):
+            if name not in taken:
+                break
+            name = f"{base}_{i}"
+        taken.add(name)
+        if name != api["name"]:
+            renamed[api["name"]] = name
+        api.update(id=new_id(), name=name, enabled=False, review=True)
+    if renamed:
+        swap = lambda m: f"api.{renamed.get(m.group(1), m.group(1))}"
+        pages, sequences, automations = json.loads(API_REF.sub(swap, json.dumps([pages, sequences, automations], ensure_ascii=False)))
+        for a in _runs(pages, sequences, automations):
+            a["source"] = renamed.get(a["source"], a["source"])
     have = _available(host)
     seq_ids = {}
     for seq in sequences:
@@ -223,12 +272,13 @@ def apply(cfg, data, host):
            **{k: [str(a).lower()[:120] for a in profile.get(k) or [] if isinstance(a, str)][:20] for k in ("apps", "exclude")},
            "anyFullscreen": profile.get("anyFullscreen") is True, "immersive": profile.get("immersive") is True,
            "trigger": profile_trigger(profile), **({"only": profile["only"]} if isinstance(profile.get("only"), dict) else {}),
-           **({"review": True} if marked else {})}
+           **({"review": True} if marked or apis else {})}
     default = profile.get("defaultPage")
     if default and default in old_ids:
         new["defaultPage"] = page_ids[old_ids.index(default)]
     cfg["pages"] += pages
     cfg.setdefault("sequences", []).extend(sequences)
     cfg.setdefault("automations", []).extend(automations)
+    cfg.setdefault("apis", []).extend({k: a[k] for k in (*API_KEYS, "id", "enabled", "review") if k in a} for a in apis)
     cfg.setdefault("profiles", []).append(new)
     return new["id"]

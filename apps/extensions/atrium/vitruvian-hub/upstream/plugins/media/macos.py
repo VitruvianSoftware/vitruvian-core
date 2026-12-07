@@ -1,188 +1,196 @@
+"""Public AppleScript integration for running Music and Spotify apps only."""
 import asyncio
-import os
+import math
+import tempfile
+import io
+from pathlib import Path
+from PIL import Image, UnidentifiedImageError
 import subprocess
+import time
+from urllib.parse import urlparse
 
-import psutil
+import objc
+from AppKit import NSWorkspace
 
+from dashhub.macos.builtin import _script
 
-def _running_apps():
-    names = set()
-    for p in psutil.process_iter(["name", "exe"]):
-        name = (p.info.get("name") or "").strip().lower()
-        if name:
-            names.add(name)
-        exe = (p.info.get("exe") or "").strip()
-        if exe:
-            names.add(os.path.basename(exe).lower())
-    return names
+PLAYERS = {"Music": "com.apple.Music", "Spotify": "com.spotify.client"}
+SEPARATOR = chr(31)
 
 
-def _osascript(script: str, *args: str) -> str:
-    res = subprocess.run(
-        ["/usr/bin/osascript", "-e", script, *args],
-        capture_output=True,
-        text=True,
-        timeout=4,
-    )
-    if res.returncode != 0:
-        return ""
-    return (res.stdout or "").strip()
+def running():
+    with objc.autorelease_pool():
+        bundles = {str(app.bundleIdentifier() or "") for app in NSWorkspace.sharedWorkspace().runningApplications()}
+    return [name for name, bundle in PLAYERS.items() if bundle in bundles]
 
 
-def _query_app(app_name: str):
-    if app_name == "Spotify":
-        raw = _osascript(
-            'tell application "Spotify"\n'
-            '  set st to (player state as string)\n'
-            '  if st is "stopped" then return ""\n'
-            '  set t to name of current track\n'
-            '  set a to artist of current track\n'
-            '  set pos to (player position as string)\n'
-            '  set durMs to ((duration of current track) as string)\n'
-            '  set artUrl to artwork url of current track\n'
-            '  return st & linefeed & t & linefeed & a & linefeed & pos & linefeed & durMs & linefeed & artUrl\n'
-            "end tell"
-        )
-        lines = raw.splitlines()
-        if len(lines) < 5:
+def tell(name, script):
+    if name not in running():
+        raise RuntimeError("The selected media player is not running")
+    return _script(f'tell application id "{PLAYERS[name]}"\n{script}\nend tell')
+
+
+def parse(name, answer):
+    parts = answer.split(SEPARATOR)
+    if len(parts) != 6 or parts[0] not in ("playing", "paused"):
+        return None
+    state, title, artist, duration, position, art = parts
+    try:
+        dur, pos = float(duration.replace(",", ".")), float(position.replace(",", "."))
+        if not math.isfinite(dur) or not math.isfinite(pos):
             return None
-        try:
-            dur = max(float(lines[4]) / 1000.0, 0.0)
-        except ValueError:
-            dur = 0.0
-        try:
-            pos = max(float(lines[3]), 0.0)
-        except ValueError:
-            pos = 0.0
-        return {
-            "title": lines[1],
-            "artist": lines[2],
-            "playing": lines[0].lower() == "playing",
-            "pos": pos,
-            "dur": dur,
-            "art": lines[5] if len(lines) > 5 else "",
-            "app": "spotify",
-        }
+    except ValueError:
+        return None
+    if name == "Spotify":
+        dur /= 1000
+    return {"title":title,"artist":artist,"playing":state == "playing","dur":max(0,dur),
+            "pos":max(0,pos),"app":name,"art_url":art}
 
-    if app_name == "Music":
-        raw = _osascript(
-            'tell application "Music"\n'
-            '  set st to (player state as string)\n'
-            '  if st is "stopped" then return ""\n'
-            '  set t to name of current track\n'
-            '  set a to artist of current track\n'
-            '  set pos to (player position as string)\n'
-            '  set dur to ((duration of current track) as string)\n'
-            '  return st & linefeed & t & linefeed & a & linefeed & pos & linefeed & dur\n'
-            "end tell"
-        )
-        lines = raw.splitlines()
-        if len(lines) < 5:
+
+def read_player(name):
+    art = 'set cover to artwork url of tr' if name == "Spotify" else 'set cover to ""'
+    return parse(name, tell(name, f"""
+if player state is stopped then return ""
+set tr to current track
+set sep to ASCII character 31
+{art}
+return (player state as text) & sep & (name of tr as text) & sep & (artist of tr as text) & sep & (duration of tr as text) & sep & (player position as text) & sep & cover
+"""))
+
+
+def music_artwork():
+    """Read the current track's public artwork property into a private temp file."""
+    if "Music" not in running():
+        return None
+    with tempfile.TemporaryDirectory(prefix="dashhub-art-") as tmp:
+        path = Path(tmp) / "cover"
+        script = """
+on run argv
+    tell application id "com.apple.Music"
+        if player state is stopped then return ""
+        if (count of artworks of current track) is 0 then return ""
+        set imageData to raw data of artwork 1 of current track
+    end tell
+    set f to open for access (POSIX file (item 1 of argv)) with write permission
+    try
+        set eof f to 0
+        write imageData to f
+        close access f
+    on error messageText number errorNumber
+        try
+            close access f
+        end try
+        error messageText number errorNumber
+    end try
+    return "ok"
+end run
+"""
+        try:
+            result = subprocess.run(["/usr/bin/osascript", "-e", script, str(path)],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode or not path.is_file() or path.stat().st_size > 20_000_000:
+                return None
+            with Image.open(path) as image:
+                if image.width * image.height > 25_000_000:
+                    return None
+                image.thumbnail((600, 600))
+                out = io.BytesIO()
+                image.convert("RGB").save(out, "JPEG", quality=85)
+                data = out.getvalue()
+                return (data, "image/jpeg") if data else None
+        except (OSError, ValueError, UnidentifiedImageError, subprocess.SubprocessError, Image.DecompressionBombError):
             return None
-        try:
-            dur = max(float(lines[4]), 0.0)
-        except ValueError:
-            dur = 0.0
-        try:
-            pos = max(float(lines[3]), 0.0)
-        except ValueError:
-            pos = 0.0
-        return {
-            "title": lines[1],
-            "artist": lines[2],
-            "playing": lines[0].lower() == "playing",
-            "pos": pos,
-            "dur": dur,
-            "art": "",
-            "app": "music",
-        }
-    return None
-
-
-def _control_sync(app_name: str, verb: str, value=None):
-    if verb == "seek":
-        sec = max(float(value or 0), 0.0)
-        _osascript(f'tell application "{app_name}" to set player position to {sec}')
-        return
-    cmd = {
-        "toggle": "playpause",
-        "next": "next track",
-        "prev": "previous track",
-    }.get(verb)
-    if cmd:
-        _osascript(f'tell application "{app_name}" to {cmd}')
 
 
 class Backend:
-    def __init__(self, http=None):
+    def __init__(self, http):
         self.http = http
+        self.last = None
+        self.last_at = 0
+        self.prefer = None
+        self.lock = asyncio.Lock()
+        self.blocked = {}
         self.art_cache = (None, None)
 
     def reset(self):
-        pass
-
-    def _pick_sync(self, prefer):
-        running = _running_apps()
-        candidates = [
-            app
-            for app in ("Spotify", "Music")
-            if app.lower() in running
-        ]
-        if not candidates:
-            return None
-        prefer = (prefer or "").lower()
-        states = []
-        for idx, app in enumerate(candidates):
-            state = _query_app(app)
-            if not state:
-                continue
-            wanted = bool(prefer) and prefer in app.lower()
-            states.append((not wanted, not state["playing"], idx, state))
-        if not states:
-            return None
-        states.sort(key=lambda item: item[:3])
-        return states[0][3]
+        self.last = None
+        self.last_at = 0
 
     async def read(self, prefer):
-        return await asyncio.to_thread(self._pick_sync, prefer)
+        async with self.lock:
+            now = time.monotonic()
+            if now - self.last_at < 1 and self.prefer == prefer:
+                return self.last
+            names = await asyncio.to_thread(running)
+            candidates, errors = [], []
+            for name in names:
+                if self.blocked.get(name, 0) > now:
+                    continue
+                try:
+                    state = await asyncio.to_thread(read_player, name)
+                    if state:
+                        candidates.append(state)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    self.blocked[name] = now + 60
+                    errors.append(error)
+            self.last_at, self.prefer = now, prefer
+            preferred = str(prefer or "").lower()
+            self.last = min(candidates, key=lambda x:(not x["playing"], x["app"].lower() != preferred), default=None)
+            if not self.last and errors:
+                raise RuntimeError("Allow Music or Spotify control in macOS Privacy & Security > Automation") from None
+            return self.last
 
     async def art(self, prefer):
         state = await self.read(prefer)
-        url = state and state.get("art")
-        if not url or self.http is None:
-            return None
-        if self.art_cache[0] == url:
+        if state and state.get("app") == "Music":
+            key = (state["title"], state["artist"], state["dur"])
+            if self.art_cache[0] != key:
+                self.art_cache = (key, await asyncio.to_thread(music_artwork))
             return self.art_cache[1]
-        data = None
-        content_type = "image/jpeg"
+        url = (state or {}).get("art_url") or ""
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.hostname not in ("i.scdn.co", "image-cdn-ak.spotifycdn.com"):
+            return None
         try:
-            async with self.http.get(url) as r:
-                if r.status == 200:
-                    data = await r.read()
-                    ct = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                    if ct.startswith("image/"):
-                        content_type = ct
-        except Exception:
-            data = None
-        result = (data, content_type) if data else None
-        self.art_cache = (url, result)
-        return result
+            async with self.http.get(url, allow_redirects=False) as response:
+                kind = response.headers.get("Content-Type","").split(";")[0]
+                if response.status != 200 or kind not in ("image/jpeg","image/png","image/webp"):
+                    return None
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    data.extend(chunk)
+                    if len(data) > 2_000_000:
+                        return None
+                return (bytes(data), kind) if data else None
+        except (OSError, asyncio.TimeoutError):
+            return None
 
-    async def _act(self, prefer, verb, value=None):
+    async def _action(self, prefer, script):
         state = await self.read(prefer)
         if not state:
-            return
-        app_name = "Spotify" if state["app"] == "spotify" else "Music"
-        await asyncio.to_thread(_control_sync, app_name, verb, value)
+            raise RuntimeError("No compatible media player is available")
+        await asyncio.to_thread(tell, state["app"], script)
+        self.reset()
 
     async def toggle(self, prefer):
-        await self._act(prefer, "toggle")
+        await self._action(prefer, "playpause")
+
+    async def stop(self, prefer):
+        # Spotify exposes pause, not a stop command. Music has a real stop.
+        state = await self.read(prefer)
+        if not state:
+            raise RuntimeError("No compatible media player is available")
+        await asyncio.to_thread(tell, state["app"], "stop" if state["app"] == "Music" else "pause")
+        self.reset()
 
     async def next(self, prefer):
-        await self._act(prefer, "next")
+        await self._action(prefer, "next track")
 
     async def prev(self, prefer):
-        await self._act(prefer, "prev")
+        await self._action(prefer, "previous track")
 
     async def seek(self, prefer, pos):
-        await self._act(prefer, "seek", pos)
+        seconds = float(pos)
+        if not math.isfinite(seconds):
+            raise ValueError("Invalid playback position")
+        await self._action(prefer, f"set player position to {max(0, seconds):.3f}")

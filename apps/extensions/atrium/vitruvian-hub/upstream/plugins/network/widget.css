@@ -79,3 +79,39 @@
     display: none;
   }
 }
+
+.net-stat {
+  --plus: color-mix(in oklab, oklch(from var(--accent-hi) clamp(0.68, l, 0.8) clamp(0.09, c, 0.14) 150) 82%, var(--accent-hi));
+  --minus: color-mix(in oklab, oklch(from var(--accent-hi) clamp(0.62, l, 0.74) clamp(0.1, c, 0.15) 22) 82%, var(--accent-hi));
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.net-big {
+  color: var(--plus);
+  font-size: calc(clamp(18px, 22cqmin, 64px) * var(--ts, 1));
+  font-weight: 600;
+  line-height: 1;
+}
+
+.net-stat.unknown .net-big {
+  color: var(--text-2);
+}
+
+.net-stat .net-big.bad {
+  color: var(--minus);
+}
+
+.net-stat .net-name {
+  max-width: 100%;
+  color: var(--text-2);
+  font-size: calc(clamp(11px, 8cqmin, 14px) * var(--ts, 1));
+}

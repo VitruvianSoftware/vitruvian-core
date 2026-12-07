@@ -1,9 +1,10 @@
 --- a/server/dashhub/power.py
 +++ b/server/dashhub/power.py
-@@ -7,6 +7,16 @@ PBT_APMSUSPEND = 0x0004
+@@ -6,6 +6,16 @@
+ PBT_APMSUSPEND = 0x0004
  PBT_APMRESUMESUSPEND = 0x0007
  PBT_APMRESUMEAUTOMATIC = 0x0012
- 
++
 +IOKIT_FRAMEWORK = "/System/Library/Frameworks/IOKit.framework/IOKit"
 +COREFOUNDATION_FRAMEWORK = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
 +
@@ -13,20 +14,52 @@
 +K_IO_MESSAGE_SYSTEM_WILL_NOT_SLEEP = 0xE0000290
 +K_IO_MESSAGE_SYSTEM_HAS_POWERED_ON = 0xE0000300
 +K_IO_MESSAGE_SYSTEM_WILL_POWER_ON = 0xE0000320
-+
+ 
  
  _listener = None
- 
-@@ -17,6 +27,8 @@ def watch(on_event):
+@@ -17,39 +27,12 @@
      _listener = on_event
      if sys.platform == "win32" and not started:
          threading.Thread(target=_pump, daemon=True, name="power").start()
+-    elif sys.platform == "darwin":
+-        import asyncio
+-
+-        loop = asyncio.get_running_loop()
+-        if not any(t.get_name() == "dashhub-mac-power" for t in asyncio.all_tasks(loop)):
+-            loop.create_task(_mac_watch(), name="dashhub-mac-power")
 +    elif sys.platform == "darwin" and not started:
 +        threading.Thread(target=_darwin_pump, daemon=True, name="power").start()
      elif sys.platform.startswith("linux"):
          import asyncio
  
-@@ -66,3 +78,122 @@ def _pump():
+         asyncio.get_running_loop().create_task(_logind())
+-
+-
+-async def _mac_watch():
+-    # The server runs asyncio on its main thread. Pump a bounded Cocoa run-loop
+-    # slice so NSWorkspace can deliver native sleep/wake notifications.
+-    import asyncio
+-    import objc
+-    from AppKit import NSWorkspace, NSWorkspaceWillSleepNotification, NSWorkspaceDidWakeNotification
+-    from Foundation import NSDate, NSRunLoop
+-
+-    center = NSWorkspace.sharedWorkspace().notificationCenter()
+-    tokens = []
+-    try:
+-        for name, event in ((NSWorkspaceWillSleepNotification, "sleep"), (NSWorkspaceDidWakeNotification, "wake")):
+-            tokens.append(center.addObserverForName_object_queue_usingBlock_(name, None, None,
+-                           lambda _notification, event=event: _emit(event)))
+-        while True:
+-            with objc.autorelease_pool():
+-                NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.005))
+-            await asyncio.sleep(0.25)
+-    finally:
+-        for token in tokens:
+-            center.removeObserver_(token)
+ 
+ 
+ async def _logind():
+@@ -95,3 +78,122 @@
      win32gui.RegisterClass(wc)
      win32gui.CreateWindow(wc.lpszClassName, "DashHub", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)
      win32gui.PumpMessages()

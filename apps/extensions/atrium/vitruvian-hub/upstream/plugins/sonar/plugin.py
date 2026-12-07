@@ -8,8 +8,10 @@ if sys.platform == "win32":
     from .gg import Backend
 elif sys.platform == "darwin":
     from .macos import Backend
-else:
+elif sys.platform.startswith("linux"):
     from .linux import Backend
+else:
+    raise ImportError("SteelSeries Sonar/Arctis mixer is not supported on macOS")
 
 WINDOWS = sys.platform == "win32"
 CHANNELS = [["master", "sonar.master"], ["game", "sonar.game"], ["chatRender", "sonar.chat"], ["chatCapture", "sonar.mic"],

@@ -9,7 +9,7 @@ from dashhub.xdg import clean_env
 
 
 def executable():
-    found = shutil.which("codex")
+    found = shutil.which("codex", path=clean_env().get("PATH")) if sys.platform == "darwin" else shutil.which("codex")
     if found:
         return found
     if sys.platform == "win32":
