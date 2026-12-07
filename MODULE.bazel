@@ -1185,8 +1185,8 @@ maven.install(
         "androidx.window:window-core:1.5.1",
         "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
         # Sentry SDK for mobile and desktop Kotlin apps
-        "io.sentry:sentry:8.64.0",
-        "io.sentry:sentry-android-core:8.64.0",
+        "io.sentry:sentry:8.67.0",
+        "io.sentry:sentry-android-core:8.67.0",
         # ML Kit GenAI on-device text-to-speech (backed by com.google.android.tts).
         "com.google.mlkit:common:18.11.0",
         "com.google.mlkit:genai-common:1.0.0-beta5",
@@ -1220,7 +1220,7 @@ maven.install(
         "org.jetbrains.kotlin:kotlin-stdlib-common:2.4.21",
     ],
     # 2026.11.01 is the BOM for Compose 1.13.x.
-    boms = ["androidx.compose:compose-bom:2026.11.01"],
+    boms = ["androidx.compose:compose-bom:2026.12.00"],
     lock_file = "//:maven_install.json",
     repositories = [
         "https://maven.google.com",
