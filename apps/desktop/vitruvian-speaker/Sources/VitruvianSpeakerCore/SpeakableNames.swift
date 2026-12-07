@@ -55,10 +55,18 @@ public enum SpeakableNames {
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
         s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
+        // A Mac disk path with a space in a folder ("…/Application Support/…")
+        // is not one word, so it is said by its last part here, first.
+        s = shortenMacPaths(s)
         return map(s, "\\S+") { word in
             // No name is this long; a long run of symbols is left alone
-            // before any work is done on it.
-            guard word.utf8.count <= 400 else { return word }
+            // before any work is done on it. An absolute path may be (deep
+            // scratch folders), and only the path rule is tried on it.
+            guard word.utf8.count <= 400 else {
+                guard word.utf8.count <= 4096 else { return word }
+                let (lead, core, trail) = peel(word)
+                return absolutePathLastPart(core).map { lead + say($0) + trail } ?? word
+            }
             // An emoji code (":tada:") is left as written. A colon after a tag
             // ends a phrase ("gemma4:26b: fast"), so the code must start the word.
             if matches(word, "^[(\\[{\"']*:[A-Za-z0-9_+-]+:") { return word }
@@ -70,6 +78,9 @@ public enum SpeakableNames {
 
     /// One word, without its brackets and punctuation.
     static func say(_ word: String) -> String {
+        // An absolute path is checked first: scratchpad paths run past the
+        // length below, and those are the ones the voice stumbles on most.
+        if let last = absolutePathLastPart(word) { return say(last) }
         // No name is this long; a long run of symbols is left alone, and no
         // pattern below is ever tried on it.
         guard word.count <= 200 else { return word }
@@ -133,6 +144,243 @@ public enum SpeakableNames {
             return word
         }
         return words(word)
+    }
+
+    /// Top folders only a Mac disk has. A path starting at one, or at "~",
+    /// is a file path even when it ends in a folder.
+    private static let macRoots: Set<String> = ["Applications", "Library", "System", "Users", "Volumes"]
+    /// Top folders a web route can share ("/home/settings", "/tmp/admin"):
+    /// a path starting at one is a file path only when it ends in a file name.
+    private static let unixRoots: Set<String> = ["etc", "home", "opt", "private", "tmp", "usr", "var"]
+
+    /// Mac disk paths in `text`, spaced, accented and bracketed folders
+    /// included ("~/Library/Mobile Documents/com~apple~CloudDocs/plan.md",
+    /// "/Users/me/My Dir (old)/a.json"), said by their file name, or by their
+    /// last folder when they end in "/". A folder may hold a space only
+    /// before a capitalised word (see `startsFolderWord`). A space after a word with an
+    /// extension ends the path, so the words after a file name stay out of
+    /// it; a folder like "Node.js Notes" is then cut at "Node.js", which
+    /// still reads well. One pass from left to right; each
+    /// path start is followed at most `pathLimit` characters, so the work
+    /// grows with the text, not its square.
+    static func shortenMacPaths(_ text: String) -> String {
+        var steps = 0
+        return shortenMacPaths(text, steps: &steps)
+    }
+
+    /// The same, counting in `steps` each byte the scan looks at, so a test
+    /// can hold the work to a fixed multiple of the text, whatever the load.
+    static func shortenMacPaths(_ text: String, steps: inout Int) -> String {
+        guard text.contains("/") else { return text }
+        // Bytes, not characters: every mark the scan looks for is ASCII (or
+        // a curly quote's three bytes), and a cut never splits a letter.
+        let b = Array(text.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(b.count)
+        var i = 0
+        while i < b.count {
+            if let (end, last) = macPath(b, at: i, steps: &steps) {
+                out += last
+                i = end
+            } else {
+                out.append(b[i])
+                i += 1
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// How far one path start is followed. Longer paths without spaces are
+    /// still said by their file name, word by word (`absolutePathLastPart`).
+    static let pathLimit = 2048
+    /// In bytes: 80 letters of four bytes each ("日" takes three, "é" two).
+    private static let folderLimit = 320
+    /// No real path is this deep; a text full of path starts must not have
+    /// each one followed the whole `pathLimit`.
+    private static let folderCountLimit = 32
+    private static let openingBytes: Set<UInt8> = Set("([{\"'<".utf8)
+    private static let closingBytes: Set<UInt8> = Set(")]}\"',.;:!?>".utf8)
+    private static let slash = UInt8(ascii: "/")
+    private static let space = UInt8(ascii: " ")
+
+    private static func isSpace(_ x: UInt8) -> Bool { x == 0x20 || (0x09...0x0D).contains(x) }
+
+    /// The length of the closing mark at `k` (")", ",", "”", "’"), or 0.
+    private static func closingAt(_ b: [UInt8], _ k: Int) -> Int {
+        if closingBytes.contains(b[k]) { return 1 }
+        return k + 2 < b.count && b[k] == 0xE2 && b[k + 1] == 0x80 && (b[k + 2] == 0x9D || b[k + 2] == 0x99) ? 3 : 0
+    }
+
+    /// The length of the closing mark ending just before `end`, or 0.
+    private static func closingBefore(_ b: [UInt8], _ end: Int, after low: Int) -> Int {
+        if end - 1 >= low, closingBytes.contains(b[end - 1]) { return 1 }
+        return end - 3 >= low && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && (b[end - 1] == 0x9D || b[end - 1] == 0x99) ? 3 : 0
+    }
+
+    /// Whether the word at `k`, after a space, may go on a folder name: it
+    /// starts with a capital, a digit or a bracket ("Application Support",
+    /// "My Dir (old)"), or a letter without case. A lowercase word is prose
+    /// ("…/Dev and then the spec/plan.md"), so the path ends before it and
+    /// no word is ever taken into one.
+    private static func startsFolderWord(_ b: [UInt8], _ k: Int) -> Bool {
+        guard k < b.count else { return false }
+        let x = b[k]
+        if x >= 0x80 {
+            // Not ASCII: a capital ("É") or a letter without case ("日").
+            let rest = String(decoding: b[k..<min(b.count, k + 4)], as: UTF8.self)
+            guard let letter = rest.unicodeScalars.first, letter != "\u{FFFD}" else { return false }
+            return !CharacterSet.lowercaseLetters.contains(letter)
+        }
+        return (0x41...0x5A).contains(x) || (0x30...0x39).contains(x) || x == UInt8(ascii: "(") || x == UInt8(ascii: "[")
+    }
+
+    /// Whether the mark before a space at `end` ends what came before it: a
+    /// full stop, comma or closing bracket or double quote. Not an
+    /// apostrophe: "Parents’ Files" is one folder, unless the path opened
+    /// with a single quote (`quoted`), which the apostrophe then closes.
+    private static func endsSentence(_ b: [UInt8], _ end: Int, after low: Int, quoted: Bool) -> Bool {
+        let length = closingBefore(b, end, after: low)
+        if length == 0 { return false }
+        if quoted { return true }
+        if length == 3 { return b[end - 1] == 0x9D }
+        return b[end - 1] != UInt8(ascii: "'")
+    }
+
+    /// Whether a path may start at `start`: the text starts, or a space,
+    /// bracket or quote ("(", "“") comes before it.
+    private static func opensAt(_ b: [UInt8], _ start: Int) -> Bool {
+        if start == 0 || isSpace(b[start - 1]) || openingBytes.contains(b[start - 1]) { return true }
+        return start >= 3 && b[start - 3] == 0xE2 && b[start - 2] == 0x80 && (b[start - 1] == 0x9C || b[start - 1] == 0x98)
+    }
+
+    /// Whether `b[from..<to]` ends in a file extension (".json"): the scan
+    /// asks at every space.
+    private static func endsInExtension(_ b: [UInt8], from: Int, to: Int) -> Bool {
+        // Closing marks after the name ("a.json’") are not part of it.
+        var to = to
+        while to > from {
+            let length = closingBefore(b, to, after: from)
+            if length == 0 { break }
+            to -= length
+        }
+        var k = to - 1
+        while k >= from, to - k <= 16, b[k] < 0x80, Character(Unicode.Scalar(b[k])).isLetter || Character(Unicode.Scalar(b[k])).isNumber { k -= 1 }
+        return k >= from && k < to - 1 && b[k] == UInt8(ascii: ".") && Character(Unicode.Scalar(b[k + 1])).isLetter
+    }
+
+    /// Whether a path ends at `i`: the text ends, a space follows, or
+    /// punctuation does and then the text ends or a space follows.
+    private static func pathEnds(_ b: [UInt8], at i: Int) -> Bool {
+        var k = i
+        while k < b.count {
+            let length = closingAt(b, k)
+            if length == 0 { break }
+            k += length
+        }
+        return k == b.count || isSpace(b[k])
+    }
+
+    /// The Mac disk path starting at `start`: where it ends and what to say.
+    private static func macPath(_ b: [UInt8], at start: Int, steps: inout Int) -> (Int, [UInt8])? {
+        let n = b.count
+        let home = b[start] == UInt8(ascii: "~")
+        guard b[start] == slash || home, opensAt(b, start) else { return nil }
+        var i: Int
+        var folders: Int
+        if home {
+            guard start + 1 < n, b[start + 1] == slash else { return nil }
+            i = start + 2
+            folders = 0
+        } else {
+            var j = start + 1
+            while j < n, j - start <= 13, (0x41...0x5A).contains(b[j]) || (0x61...0x7A).contains(b[j]) { j += 1 }
+            guard j < n, b[j] == slash else { return nil }
+            let root = String(decoding: b[(start + 1)..<j], as: UTF8.self)
+            guard macRoots.contains(root) || root == "private" else { return nil }
+            i = j + 1
+            folders = 1
+        }
+        // A path opened by a single quote is closed by one: there an
+        // apostrophe and a space end it ("'/Users/me/My Dir' and …").
+        let quoted = start > 0 && (b[start - 1] == UInt8(ascii: "'") || (start >= 3 && b[start - 1] == 0x98 && b[start - 2] == 0x80))
+        var lastFolder: ArraySlice<UInt8> = []
+        while i < n, i - start <= pathLimit {
+            // One folder (or the file name): up to the next "/", unless a
+            // space comes first after a file name, a comma or a full stop.
+            var j = i
+            var spaces = 0
+            var found = false
+            while j < n, j - i <= folderLimit {
+                steps += 1
+                let x = b[j]
+                if x == slash { found = true; break }
+                if x == 0x0A || x == 0x0D || x == 0x09 || x == UInt8(ascii: "`") { break }
+                if x == space {
+                    if spaces == 5 || j == i || endsSentence(b, j, after: i, quoted: quoted)
+                        || endsInExtension(b, from: i, to: j) || !startsFolderWord(b, j + 1) { break }
+                    spaces += 1
+                }
+                j += 1
+            }
+            if found {
+                let name = b[i..<j]
+                guard let first = name.first, let final = name.last, first != space, final != space else { return nil }
+                folders += 1
+                guard folders <= folderCountLimit else { return nil }
+                lastFolder = name
+                i = j + 1
+                // Ending in "/": the last folder, three deep (two after "~").
+                // A dot after the slash may start a folder (".config/").
+                if pathEnds(b, at: i) {
+                    return folders - 1 >= (home ? 1 : 2) ? (i, Array(lastFolder)) : nil
+                }
+                continue
+            }
+            // The file name: no spaces in it, the punctuation after it kept.
+            var end = i
+            while end < n, !isSpace(b[end]), b[end] != slash { end += 1; steps += 1 }
+            while end > i {
+                let length = closingBefore(b, end, after: i)
+                if length == 0 { break }
+                end -= length
+            }
+            let file = String(decoding: b[i..<end], as: UTF8.self)
+            guard folders >= (home ? 1 : 2), !file.contains("`"),
+                  matches(file, "^[^\\s]+\\.[A-Za-z][A-Za-z0-9]{0,15}$") || matches(file, dotFile) else { return nil }
+            return (end, Array(b[i..<end]))
+        }
+        return nil
+    }
+
+    /// The last part of an absolute path ("/private/tmp/…/notes.json",
+    /// "~/.claude/settings.json", "/Users/me/Workspace/my-project/"), or nil
+    /// for anything else. Read whole, the AI voice stuttered through one for
+    /// 40 seconds (2026-12-07). Capitals and ID folders are fine. It must
+    /// start at "~/" or a disk folder and have two or more folders before a
+    /// file name (one after "~"). Ending in a folder, it must start at "~/"
+    /// or a Mac disk folder (`macRoots`) and go three deep. Routes
+    /// ("/api/users/export.csv", "/home/settings/billing"), "/plan",
+    /// "/tmp/x.json", "/usr/bin/true" and "~/Downloads" stay.
+    static func absolutePathLastPart(_ word: String) -> String? {
+        guard word.hasPrefix("/") || word.hasPrefix("~/"),
+              matches(word, "^[A-Za-z0-9._~@+:/-]+$") else { return nil }
+        var parts = word.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let home = parts.removeFirst() == "~"
+        let endsInFolder = parts.last == ""
+        if endsInFolder { parts.removeLast() }
+        guard let last = parts.popLast(), let top = parts.first,
+              !last.isEmpty, parts.allSatisfy({ matches($0, "^[A-Za-z0-9._@+-]+$") }) else { return nil }
+        let mac = home || macRoots.contains(top)
+        if !endsInFolder, matches(last, fileName) || matches(last, dotFile) {
+            guard mac || unixRoots.contains(top) else { return nil }
+            return parts.count >= (home ? 1 : 2) ? last : nil
+        }
+        // Without a closing slash the last part may be a command
+        // ("/usr/bin/true"), so it must go one deeper.
+        let deep = (home ? 2 : 3) - (endsInFolder ? 1 : 0)
+        guard mac || (top == "private" && ["tmp", "var"].contains(parts.dropFirst().first)),
+              matches(last, "^[A-Za-z0-9._@+-]+$"), parts.count >= deep else { return nil }
+        return last
     }
 
     /// "vitruvian-slack-mcp" and "web_search" as separate words, and a

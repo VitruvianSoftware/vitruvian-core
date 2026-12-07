@@ -52,6 +52,116 @@ import Testing
                 == "Edit app.entitlements and .gitignore.")
     }
 
+    // Found on 2026-12-07: a reply naming a scratchpad file read the whole
+    // absolute path aloud, and the AI voice stuttered through it for 40
+    // seconds. A path that starts at "/" or "~/" is unmistakably one, capitals
+    // ("/Users/…") and an ID folder included.
+    @Test func anAbsolutePathIsSaidByItsLastPart() {
+        let scratch = "/private/tmp/claude-501/-Users-me-Workspace-my-project"
+            + "/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/claude_desktop_config.before-restore.json"
+        #expect(said("I saved a copy of the file from before at \(scratch). Extension: gone.")
+                == "I saved a copy of the file from before at claude_desktop_config.before-restore.json. Extension: gone.")
+        #expect(said("edit ~/.claude/settings.json now") == "edit settings.json now")
+        #expect(said("see (/Users/me/Library/Logs/speaker.log)") == "see (speaker.log)")
+        #expect(said("config at /etc/nginx/nginx.conf.") == "config at nginx.conf.")
+        // A long one too: scratchpad paths run past 200 characters.
+        let long = "/private/tmp/" + String(repeating: "a-long-folder-name/", count: 12) + "notes.md"
+        #expect(long.count > 200)
+        #expect(said("wrote \(long)") == "wrote notes.md")
+    }
+
+    @Test func anAbsoluteFolderIsSaidByItsLastPart() {
+        #expect(said("in /Users/me/Workspace/gh/my-project now")
+                == "in my-project now")
+        #expect(said("in /private/tmp/claude-501/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/.")
+                == "in scratchpad.")
+        #expect(said("under ~/Workspace/gh/application, then") == "under application, then")
+        #expect(said("in /private/tmp/scratchpad/ now") == "in scratchpad now")
+    }
+
+    // Found in review: a path with a space ("Application Support") was cut
+    // at the space, and one over 400 bytes was read whole.
+    @Test func anAbsolutePathWithSpacesOrGreatLengthIsSaidByItsLastPart() {
+        #expect(said("saved to /Users/me/Library/Application Support/Claude/config.json now")
+                == "saved to config.json now")
+        // A lowercase word after a space is prose, never a folder: read whole.
+        #expect(said("see /Users/me/Workspace/my project/notes.json.") == "see my project/notes.json.")
+        #expect(said("see /Users/me/Workspace/My Project/notes.json.") == "see notes.json.")
+        #expect(said("kept /Users/me/My Files/notes.json.bak here") == "kept notes.json.bak here")
+        #expect(said("in ~/Library/Group Containers/team.app/data.sqlite, then") == "in data.sqlite, then")
+        // Found in the second review: real Mac folder names.
+        #expect(said("see ~/Library/Mobile Documents/com~apple~CloudDocs/notes/plan.md now") == "see plan.md now")
+        #expect(said("open /Users/me/My Dir (old)/a.json now") == "open a.json now")
+        #expect(said("open /Users/me/Pat's Notes/a.json now") == "open a.json now")
+        #expect(said("see /Users/me/Résumé/cv.pdf now") == "see cv.pdf now")
+        #expect(said("open /Users/me/Workspace/My Stuff/ now") == "open My Stuff now")
+        // Found in the third review: a dot folder after a folder.
+        #expect(said("x /Users/me/Dev/.config/settings.json now") == "x settings.json now")
+        #expect(said("see ~/Workspace/My App/.github/workflows/ci.yaml.") == "see ci.yaml.")
+        #expect(said("open /Users/me/Stuff/. now") == "open Stuff. now")
+        // Found in the fourth review: possessive folders and long names
+        // in letters that take more than one byte.
+        #expect(said("see /Users/me/Dev/Parents’ Files/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/Dev/Dogs' Photos/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/\(String(repeating: "é", count: 70)) B/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/\(String(repeating: "日", count: 60)) 本/x.md now") == "see x.md now")
+        // Found in the fifth review: a single-quoted path took in the
+        // words after it once an apostrophe stopped ending a path.
+        #expect(said("Copy '/Users/me/a.json' and then b/c.json now") == "Copy 'a.json' and then b/c.json now")
+        #expect(said("Copy ‘/Users/me/a.json’ and then b/c.json now") == "Copy ‘a.json’ and then b/c.json now")
+        #expect(said("Copy /Users/me/a.json’ and then b/c.json now") == "Copy a.json’ and then b/c.json now")
+        #expect(said("Open '/Users/me/My Dir' and then b/c.json now") == "Open '/Users/me/My Dir' and then b/c.json now")
+        // Inside single quotes an apostrophe and a space close the quote:
+        // a possessive folder there is not shortened, but no word is lost.
+        #expect(said("Open ‘/Users/me/Dev/Parents’ Files/x.md’ now").contains("Files/x.md’ now"))
+        // Found in the sixth review: words between a path and a later slash
+        // were dropped. A path must never take in prose.
+        for text in [
+            "I went to /Users/me/Dev and then updated the spec/plan.md",
+            "Look in /Users/me/Dev and then b/c.json",
+            "open /Users/me/Dev/README and then b/c.json",
+            "I'm at /Users/me/Dev and then it's a/b.json",
+            "the file /Users/me/Dev/Dogs’ Photos and then b/c.json now",
+            "open /Users/me/Dev and then/file.txt now",
+            "see /Users/me/x.json and a/b.md",
+        ] {
+            #expect(said(text).contains("and then") || said(text).contains("and a/b.md"), "lost words: \(said(text))")
+        }
+        // The words after a path stay out of it.
+        #expect(said("see /Users/me/x.json and a/b.md") == "see x.json and a/b.md")
+        #expect(said("at /Users/me, and then go to a/b.json") == "at /Users/me, and then go to a/b.json")
+        #expect(said("open (/Users/me/My Dir/a.json), then") == "open (a.json), then")
+        let huge = "/private/tmp/" + String(repeating: "scratch-folder-name-x/", count: 21) + "notes.md"
+        #expect(huge.utf8.count > 400)
+        #expect(said("wrote \(huge).") == "wrote notes.md.")
+    }
+
+    @Test func aSlashWordThatIsNotAFilePathStaysAsWritten() {
+        for text in [
+            "run /plan now",
+            "call /v1/speaker today",
+            "GET /api/v1/users/profile",
+            "GET /v1/speaker.json",
+            "read /tmp/x.json",
+            "in ~/Downloads",
+            "ran /usr/bin/true and /opt/homebrew",
+            "ran /usr/local/bin/gh",
+            "in ~/Workspace/gh",
+            "open https://github.com/Owner/Repo/blob/main/README.md",
+            "a/b and /a//b.json",
+            // Found in review: routes that start like a disk folder, and
+            // routes ending in a file name.
+            "open /home/settings/billing/plans now",
+            "fetch /tmp/admin/users/42 here",
+            "hit /var/reports/q3/summary here",
+            "fetch /api/v2/reports/summary.json today",
+            "GET /api/users/export.csv now",
+            "see /Users/me/a and more",
+        ] {
+            #expect(said(text) == text, "rewrote: \(text)")
+        }
+    }
+
     @Test func aModelTagIsSaidInWords() {
         #expect(said("models: gemma4:e4b-it-q4_K_M and gemma4:26b")
                 == "models: gemma4 e4b it q4 K M and gemma4 26b")
@@ -83,8 +193,13 @@ import Testing
             // Found in the seventh review.
             "Listening on api:8080 and mcp:3000.",
             "Model llama-3-8b:q4_0 and gemma4:v1.2.",
+            "at /private/tmp/claude-501/-Users-me/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/a_b.before-c.json.",
+            "in /Users/me/Workspace/gh/vitruvian-core/ now",
         ] {
             #expect(said(said(text)) == said(text), "second pass changed: \(text)")
+            if text.contains("/private/") || text.contains("/Users/") {
+                #expect(!said(text).contains("/"), "path not shortened: \(text)")
+            }
         }
     }
 
@@ -104,6 +219,14 @@ import Testing
         }
         #expect(GoogleHomeClient.cleanForSpeech("Released version\nv1.48.5 today.", length: .full) == "Released version 1.48.5 today.")
         #expect(GoogleHomeClient.cleanForSpeech("Already live &\nset up.", length: .full) == "Already live and set up.")
+        // The announcement that stuttered, through the whole clean.
+        let flagged = "I saved a copy of the file from before at /private/tmp/claude-501/"
+            + "-Users-me-Workspace-my-project/f09ced1e-cf22-419a-80cf-6e4c66bab984/"
+            + "scratchpad/claude_desktop_config.before-restore.json. Extension: gone."
+        let cleaned = GoogleHomeClient.cleanForSpeech(flagged, length: .full)
+        #expect(!cleaned.contains("/"), "path still spoken: \(cleaned)")
+        #expect(!cleaned.contains("f09ced1e"), "ID still spoken: \(cleaned)")
+        #expect(GoogleHomeClient.cleanForSpeech(cleaned, length: .full) == cleaned)
     }
 
     @Test func aSpacedSlashIsAPauseNotDivide() {
@@ -224,6 +347,32 @@ import Testing
             let began = Date()
             _ = said(text)
             #expect(Date().timeIntervalSince(began) < 0.5, "slow on \(unit)")
+        }
+    }
+
+    @Test func manyPathStartsAreRewrittenQuickly() {
+        // Found in the second review: a pattern for spaced paths took time
+        // growing with the square of the text (1.7 s on 20,000 characters).
+        let texts = [
+            "/Users/" + String(repeating: "a b/", count: 10_000) + "x",
+            "~/" + String(repeating: "a b/", count: 10_000) + "x",
+            String(repeating: "/Users/a b", count: 4_000),
+            String(repeating: "/Users/a b/", count: 4_000) + "x.json",
+            // Found in the third review: each start followed a long way.
+            // Each ends in a name that is no file, so no start succeeds and
+            // every one is followed as far as the limits allow.
+            String(repeating: "(/Users/a/", count: 4_000) + "x",
+            String(repeating: "(/Users/", count: 5_000) + "x",
+            String(repeating: "(/Users/" + String(repeating: "a", count: 79) + "/", count: 450) + "x",
+            String(repeating: "(/Users/a b c/", count: 3_000) + "x",
+        ]
+        // Counted, not timed, so a busy machine cannot fail it: the path
+        // pass looks at no more than a fixed multiple of the bytes. (The
+        // regex it replaced did about 2,500 times the bytes on these.)
+        for text in texts {
+            var steps = 0
+            _ = SpeakableNames.shortenMacPaths(text, steps: &steps)
+            #expect(steps <= 40 * text.utf8.count, "\(steps / text.utf8.count) steps a byte on \(text.prefix(12))")
         }
     }
 
