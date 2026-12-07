@@ -50,17 +50,30 @@ the display:
 | MCP form, only the name typed, Submit | `accept`, 30 s after it was sent |
 | Two-question choice, scrolled inside the card, Send | `answers`: `["Tea"]`, `"Blue"` |
 
-**Two problems it found, both to fix before this ships:**
+**Two problems it found, now fixed:**
 
-1. **One tap can approve.** The first prompt was approved by accident. In the browser test, one
-   click on a dimmed screen both woke it and pressed "Approve, auto mode", so the tap that wakes a
-   display can press whatever is under it. Whether the Nest Hub was dimmed at that moment is not
-   known. Approve needs to be harder to hit by accident on a display, for example by ignoring taps
-   while the screen wakes, or asking to hold or confirm.
-2. **45 seconds is too short to fill a form by touch.** Typing on the on-screen keyboard is slow;
-   one field took about 30 s. Worse, when time runs out the card just disappears, so it looks as if
-   Submit worked. A display needs either a longer window for forms (the helper decides it) or a
-   clear "this moved to the Mac" message when a question expires on screen.
+1. **One tap could approve.** The first prompt was approved by accident, and in the browser one
+   click on a dimmed screen both woke it and pressed "Approve, auto mode". Now:
+   - **Approve takes two taps** on a display. The first only arms it ("Tap again: Approve…");
+     it disarms after 4 seconds. Deny, Decline and the rest stay one tap.
+   - **Taps in a card's first 0.8 seconds are ignored**, so a tap meant for the card that just went
+     can't land on the one that replaced it.
+   - Checked in the browser: one click on the dimmed plan card only armed it (Claude Code kept
+     waiting); two clicks approved it; a tap fired the instant a new card appeared was ignored.
+2. **45 seconds was too short to fill a form by touch,** and the card vanished as if sent. Now:
+   - **A form or link stays open while someone is using the screen.** Any touch, the on-screen
+     keyboard included, tells the helper (at most every 15 seconds), and the helper moves the
+     deadline to 45 seconds from then, never past its usual two-minute wait. This needs the helper
+     change in #6014; with an older helper the window is simply 45 seconds, as before.
+   - **The card shows the time left** ("Moves to the Mac in 35 s unless you keep going"), in red in
+     the last 15 seconds.
+   - **When a question leaves without this screen answering it, the display says why** for
+     8 seconds: "Time ran out on this screen, so that question moved to the Mac", or "That question
+     was answered somewhere else".
+   - Checked in the browser against the updated helper: with a touch every 5 seconds a form lasted
+     114 seconds instead of 45, then moved to the Mac about 45 seconds after the last touch, and
+     the display said so. A prompt answered through the helper (as the phone would) showed
+     "answered somewhere else".
 
 ## The three questions
 
@@ -158,7 +171,8 @@ DashHub's display page, and the reply Claude Code would get was read back:
 
 ## Not done
 
-- **The two problems the real Nest Hub found** (accidental approve, the 45 s form window).
+- **A second real Nest Hub run** with the two fixes (they were checked in the browser).
+- **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
 - **The per-display token** (see question 1).
 - **A narrower helper token.** The Hub server holds the helper's full pairing token, which can

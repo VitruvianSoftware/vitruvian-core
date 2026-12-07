@@ -66,3 +66,10 @@
 .cq-note { font-size: 0.9rem; color: var(--text-2); }
 .cq-more { font-size: 0.85rem; color: var(--text-2); text-align: center; }
 .cq-unsupported { font-size: 0.9rem; color: var(--text-2); font-style: italic; }
+
+.cq-armed { background: var(--minus, #8a2a2a); color: var(--on-accent); outline: 2px solid var(--on-accent); }
+.cq-armed .cq-text { color: var(--on-accent); }
+.cq-time { font-size: 0.85rem; color: var(--text-2); }
+.cq-soon { color: var(--minus, var(--accent-hi)); font-weight: 600; }
+.cq-notice { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 0.6rem 0.8rem;
+  font-size: 0.95rem; }

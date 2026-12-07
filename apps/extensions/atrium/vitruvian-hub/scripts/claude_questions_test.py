@@ -414,6 +414,45 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(caught.exception.status, 503)
 
 
+class BusyTest(unittest.TestCase):
+    def test_forwards_only_the_id_and_refreshes(self):
+        http = _FakeHttp(200, {"expires_at": "later"})
+        plugin = _plugin(http)
+        reply = _run(plugin.busy(_FakeRequest("127.0.0.1", {"id": "q-3", "extra": 1})))
+        self.assertEqual(reply.status, 200)
+        method, url, headers, sent = http.calls[0]
+        self.assertEqual(
+            (method, url), ("POST", "http://127.0.0.1:7499/v1/claude/questions/busy")
+        )
+        self.assertEqual(headers, {"Authorization": "Bearer tok-123"})
+        self.assertEqual(sent, {"id": "q-3"})
+        self.assertEqual(plugin.refreshed, 1)
+
+    def test_an_older_helper_is_a_quiet_404(self):
+        plugin = _plugin(_FakeHttp(404, {"error": "not found"}))
+        reply = _run(plugin.busy(_FakeRequest("127.0.0.1", {"id": "q-3"})))
+        self.assertEqual(reply.status, 404)
+        self.assertEqual(plugin.refreshed, 0)
+
+    def test_the_same_access_rule_as_answering(self):
+        http = _FakeHttp(200, {})
+        settings = {"casts": [], "clients": [], "others": "control"}
+        with self.assertRaises(_HTTPError) as caught:
+            _run(
+                _plugin(http).busy(
+                    _FakeRequest("192.168.1.99", {"id": "q-3"}, settings)
+                )
+            )
+        self.assertEqual(caught.exception.status, 403)
+        self.assertEqual(http.calls, [])
+
+    def test_bad_bodies_are_refused(self):
+        for body in ({}, {"id": ""}, {"id": 4}, [], ValueError("not json")):
+            with self.assertRaises(_HTTPError) as caught:
+                _run(_plugin().busy(_FakeRequest("127.0.0.1", body)))
+            self.assertEqual(caught.exception.status, 400, body)
+
+
 class TokenFilesTest(unittest.TestCase):
     def test_atrium_token_is_looked_for_next_to_hubs_data(self):
         host = types.SimpleNamespace(

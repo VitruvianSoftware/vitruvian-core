@@ -178,7 +178,7 @@ class ClaudeQuestions(Plugin):
         return value
 
     def routes(self):
-        return [("POST", "answer", self.answer)]
+        return [("POST", "answer", self.answer), ("POST", "busy", self.busy)]
 
     def _kind(self, question_id):
         """The kind of a question from the last poll, or None if it is not listed."""
@@ -187,7 +187,8 @@ class ClaudeQuestions(Plugin):
                 return q.get("kind")
         return None
 
-    async def answer(self, req):
+    async def _body(self, req):
+        """The JSON object a screen sent, after the access and size checks."""
         if not may_answer(req.app["settings"], req.remote):
             raise web.HTTPForbidden(text=self.t("claude_questions.not_allowed"))
         if req.content_length is not None and req.content_length > MAX_BODY:
@@ -198,6 +199,30 @@ class ClaudeQuestions(Plugin):
             raise web.HTTPBadRequest()
         if not isinstance(body, dict):
             raise web.HTTPBadRequest()
+        return body
+
+    async def busy(self, req):
+        """Someone is answering a form or link on this screen: ask the helper to
+        hold it off the Mac (helper API v1.19). An older helper answers 404,
+        which the screen treats as no extension."""
+        body = await self._body(req)
+        if not isinstance(body.get("id"), str) or not body["id"]:
+            raise web.HTTPBadRequest()
+        token = self._token()
+        if not token:
+            raise web.HTTPServiceUnavailable(text=self.t("claude_questions.not_paired"))
+        async with self.http.post(self._helper() + "/v1/claude/questions/busy", json={"id": body["id"]},
+                                  headers={"Authorization": f"Bearer {token}"}, timeout=TIMEOUT) as r:
+            text = await r.text()
+            status = r.status
+        if status == 200:
+            self.refresh()  # the list carries the new deadline
+        if status in (200, 400, 404):
+            return web.Response(status=status, text=text, content_type="application/json")
+        raise web.HTTPBadGateway()
+
+    async def answer(self, req):
+        body = await self._body(req)
         action = body.get("action")
         if (not isinstance(body.get("id"), str) or not isinstance(action, dict)
                 or not isinstance(action.get("name"), str) or not isinstance(action.get("context", {}), dict)):

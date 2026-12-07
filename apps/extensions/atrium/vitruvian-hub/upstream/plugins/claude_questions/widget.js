@@ -30,6 +30,21 @@ import * as A2UI from "./a2ui-core.js";
 
 const { html, hooks, state, registerWidget, Key, Empty, TextField, t } = window.DashHub;
 
+// Actions that let Claude go ahead (run a tool, start on a plan) take two taps on
+// a display: the first only arms the button. A tap that wakes a dimmed screen, or
+// lands as a new card appears, must never approve anything.
+const NEEDS_SECOND_TAP = new Set(["approve"]);
+const ARMED_FOR_MS = 4000;
+// Taps on a card's buttons in its first moment are ignored: a tap meant for the
+// card that just went can land on the one that replaced it.
+const SETTLE_MS = 800;
+// Forms and links move to the Mac when their window ends. While someone is
+// touching the screen, the helper is told so (at most this often) and holds them.
+const BUSY_EVERY_MS = 15000;
+const BUSY_KINDS = new Set(["form", "link"]);
+// How long "moved to the Mac" stays up after a question leaves the screen.
+const NOTICE_MS = 8000;
+
 // The value inside a resolved A2UI prop: a binding carries `.value`, a literal is itself.
 const val = (p) => (p && typeof p === "object" && "value" in p ? p.value : p);
 
@@ -41,7 +56,46 @@ function useSignal(sig) {
   return sig ? A2UI.peekValue(sig) : undefined;
 }
 
+function useTick(ms) {
+  const [, bump] = hooks.useReducer((n) => n + 1, 0);
+  hooks.useEffect(() => {
+    const id = setInterval(bump, ms);
+    return () => clearInterval(id);
+  }, [ms]);
+}
+
+// When the card on screen appeared, so its buttons can ignore the first moment.
+const Shown = { at: 0 };
+
+// The action a Button sends, from the screen as the helper wrote it.
+const actionName = (node) => node?.context?.componentModel?.properties?.action?.event?.name ?? "";
+
 const Nodes = ({ list }) => (Array.isArray(list) ? list.map((n) => html`<${Node} key=${n?.id} node=${n} />`) : null);
+
+function Button({ node, props }) {
+  const [armed, setArmed] = hooks.useState(false);
+  hooks.useEffect(() => {
+    if (!armed) return undefined;
+    const id = setTimeout(() => setArmed(false), ARMED_FOR_MS);
+    return () => clearTimeout(id);
+  }, [armed]);
+  // The helper labels every button with a Text child; its words name the button.
+  const label = A2UI.isComponentNode(props.child) ? val(A2UI.peekValue(props.child.props)?.text) : undefined;
+  const careful = NEEDS_SECOND_TAP.has(actionName(node));
+  const press = () => {
+    if (performance.now() - Shown.at < SETTLE_MS || typeof props.action !== "function") return;
+    if (careful && !armed) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    props.action();
+  };
+  const armedLabel = t("claude_questions.tap_again", { label: label ?? "" });
+  return html`<${Key} class=${`cq-button cq-${val(props.variant) || "default"}${armed ? " cq-armed" : ""}`}
+    label=${armed ? armedLabel : label} onPress=${press}>
+    ${armed ? html`<div class="cq-text">${armedLabel}</div>` : html`<${Node} node=${props.child} />`}<//>`;
+}
 
 function Node({ node }) {
   const props = useSignal(A2UI.isComponentNode(node) ? node.props : null) ?? {};
@@ -59,12 +113,8 @@ function Node({ node }) {
       return html`<div class="cq-card"><${Node} node=${props.child} /></div>`;
     case "Divider":
       return html`<hr class="cq-divider" />`;
-    case "Button": {
-      // The helper labels every button with a Text child; its words name the button.
-      const label = A2UI.isComponentNode(props.child) ? val(A2UI.peekValue(props.child.props)?.text) : undefined;
-      return html`<${Key} class=${`cq-button cq-${val(props.variant) || "default"}`} label=${label}
-        onPress=${() => typeof props.action === "function" && props.action()}><${Node} node=${props.child} /><//>`;
-    }
+    case "Button":
+      return html`<${Button} node=${node} props=${props} />`;
     case "TextField": {
       const field = props.value;
       return html`<label class="cq-field"><span class="cq-label">${val(props.label)}</span>
@@ -102,15 +152,53 @@ async function send(action) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: action.surfaceId, action: { name: action.name, context: action.context ?? {} } }),
   });
-  if (r.ok) return null;
-  if (r.status === 404) return t("claude_questions.gone");
+  if (r.ok) return { done: true, note: null };
+  if (r.status === 404) return { done: false, note: t("claude_questions.gone") };
   const body = await r.json().catch(() => null);
-  return body?.error || t("claude_questions.failed");
+  return { done: false, note: body?.error || t("claude_questions.failed") };
 }
 
-function Question({ q }) {
+// Tells the helper someone is answering this question here, so it waits.
+const busy = (id) => fetch("/p/claude_questions/busy", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ id }),
+}).catch(() => {});
+
+// While a form or link is on screen, any touch (the on-screen keyboard included,
+// which opens outside the card) keeps it from moving to the Mac.
+function useBusyWhileTouched(q) {
+  hooks.useEffect(() => {
+    if (!BUSY_KINDS.has(q.kind)) return undefined;
+    let last = 0;
+    const touched = () => {
+      const now = performance.now();
+      if (now - last < BUSY_EVERY_MS) return;
+      last = now;
+      busy(q.id);
+    };
+    document.addEventListener("pointerdown", touched, true);
+    document.addEventListener("keydown", touched, true);
+    return () => {
+      document.removeEventListener("pointerdown", touched, true);
+      document.removeEventListener("keydown", touched, true);
+    };
+  }, [q.id, q.kind]);
+}
+
+function TimeLeft({ q }) {
+  useTick(1000);
+  const left = Math.ceil((Date.parse(q.expires_at) - Date.now()) / 1000);
+  if (!BUSY_KINDS.has(q.kind) || !(left > 0)) return null;
+  return html`<div class=${`cq-time${left <= 15 ? " cq-soon" : ""}`} role="timer">
+    ${t("claude_questions.time_left", { seconds: left })}</div>`;
+}
+
+function Question({ q, onAnswered }) {
   const [note, setNote] = hooks.useState(null);
   const sending = hooks.useRef(false);
+  hooks.useLayoutEffect(() => { Shown.at = performance.now(); }, [q.id]);
+  useBusyWhileTouched(q);
   // One processor per question: the helper sends a fresh surface for each, and
   // its id is the question id, which is also what the answer names.
   const surface = hooks.useMemo(() => {
@@ -119,7 +207,9 @@ function Question({ q }) {
       sending.current = true;
       setNote(t("claude_questions.sending"));
       try {
-        setNote(await send(action));
+        const { done, note } = await send(action);
+        if (done) onAnswered(q.id);
+        setNote(note);
       } catch {
         setNote(t("claude_questions.failed"));
       } finally {
@@ -138,25 +228,54 @@ function Question({ q }) {
   hooks.useEffect(() => () => { surface.resolver?.dispose(); surface.processor.dispose(); }, [surface]);
   const root = useSignal(surface.resolver?.rootNode);
   if (!root) return html`<div class="cq-unsupported">${t("claude_questions.unsupported")}</div>`;
-  return html`<div class="cq-question"><${Node} node=${root} />${note && html`<div class="cq-note" role="status">${note}</div>`}</div>`;
+  return html`<div class="cq-question"><${TimeLeft} q=${q} /><${Node} node=${root} />
+    ${note && html`<div class="cq-note" role="status">${note}</div>`}</div>`;
+}
+
+// What to say when the question on screen leaves without this screen answering
+// it: its time ran out (so Claude Code asks on the Mac), or someone answered it
+// elsewhere. Without this the card just vanishes, which looks like it was sent.
+function useGoneNotice(first) {
+  const shown = hooks.useRef(null);
+  const answered = hooks.useRef(new Set());
+  const [notice, setNotice] = hooks.useState(null);
+  hooks.useEffect(() => {
+    const prev = shown.current;
+    if (prev && prev.id !== first?.id && !answered.current.has(prev.id)) {
+      const timedOut = Date.now() >= Date.parse(prev.expires_at) - 1500;
+      setNotice(t(timedOut ? "claude_questions.moved_to_mac" : "claude_questions.answered_elsewhere"));
+    }
+    shown.current = first ? { id: first.id, expires_at: first.expires_at } : null;
+  }, [first?.id, first?.expires_at]);
+  hooks.useEffect(() => {
+    if (!notice) return undefined;
+    const id = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(id);
+  }, [notice]);
+  return [notice, (id) => answered.current.add(id)];
 }
 
 function Card() {
   const s = state.value.claude_questions;
+  const pending = s?.pending ?? [];
+  const [notice, markAnswered] = useGoneNotice(pending[0]);
   if (!s?.available) {
     return html`<${Empty} icon="bot" title=${t("claude_questions.unavailable")} />`;
   }
-  const pending = s.pending ?? [];
   if (!pending.length && s.count) {
     return html`<${Empty} icon="bot" title=${t("claude_questions.view_only", { count: s.count })}
       hint=${t("claude_questions.view_only_hint")} />`;
   }
+  const banner = notice && html`<div class="cq-notice" role="status">${notice}</div>`;
   if (!pending.length) {
-    return html`<${Empty} icon="bot" title=${t("claude_questions.nothing_waiting")} hint=${t("claude_questions.nothing_waiting_hint")} />`;
+    return banner
+      ? html`<div class="cq">${banner}</div>`
+      : html`<${Empty} icon="bot" title=${t("claude_questions.nothing_waiting")} hint=${t("claude_questions.nothing_waiting_hint")} />`;
   }
   const [first, ...rest] = pending;
   return html`<div class="cq">
-    <${Question} key=${first.id} q=${first} />
+    ${banner}
+    <${Question} key=${first.id} q=${first} onAnswered=${markAnswered} />
     ${rest.length > 0 && html`<div class="cq-more">${t("claude_questions.more", { count: rest.length })}</div>`}
   </div>`;
 }

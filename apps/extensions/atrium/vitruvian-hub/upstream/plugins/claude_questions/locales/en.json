@@ -20,5 +20,9 @@
   "claude_questions.gone": "Already answered or expired.",
   "claude_questions.failed": "Couldn't send the answer.",
   "claude_questions.more": "+{count} more",
-  "claude_questions.open_elsewhere": "Open this link on your phone or on the Mac: a display can't open web pages."
+  "claude_questions.open_elsewhere": "Open this link on your phone or on the Mac: a display can't open web pages.",
+  "claude_questions.tap_again": "Tap again: {label}",
+  "claude_questions.time_left": "Moves to the Mac in {seconds} s unless you keep going",
+  "claude_questions.moved_to_mac": "Time ran out on this screen, so that question moved to the Mac.",
+  "claude_questions.answered_elsewhere": "That question was answered somewhere else."
 }
