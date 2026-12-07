@@ -146,6 +146,8 @@ rust_test(
         "testdata/questions/choice.input.json",
         "testdata/questions/form.a2ui.json",
         "testdata/questions/form.input.json",
+        "testdata/questions/link.a2ui.json",
+        "testdata/questions/link.input.json",
         "testdata/questions/permission.a2ui.json",
         "testdata/questions/permission.input.json",
         "testdata/questions/plan.a2ui.json",

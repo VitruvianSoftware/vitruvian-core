@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-07T06:13:25Z"
+generated: "2026-12-07T06:36:00Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -100,6 +100,21 @@ tools:
     size: "4.7 MB"
     sha256: "6ac079dc45b9d2a4b6f249ce46bbf6f4fe8f196a013c7aa852410f852270d953"
     uses:
+      - "Show messages and play the alert sound"
+      - "Open links"
+      - "Save its own settings"
+  - id: "dev.vitruvian.scribe"
+    name: "Vitruvian Scribe"
+    publisher: "VitruvianSoftware"
+    summary: "Offline macOS speech-to-text dictation powered by transcribe.cpp (Metal/CPU) with live streaming preview, Silero VAD, and auto-paste."
+    version: "0.1.1"
+    source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.1/VitruvianScribe-0.1.1-tool.zip"
+    size: "1.8 MB"
+    sha256: "f6addf417ca2f5d5100a689fb3bb55126b8e5d92fa24296499d24e2b6a0ff61f"
+    uses:
+      - "Write to the clipboard"
+      - "Paste and press menu commands in other apps"
       - "Show messages and play the alert sound"
       - "Open links"
       - "Save its own settings"

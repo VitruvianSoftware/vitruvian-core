@@ -47,6 +47,10 @@ pub const ACTION_DENY: &str = "deny";
 pub const ACTION_ANSWER: &str = "answer";
 pub const ACTION_SUBMIT: &str = "submit";
 pub const ACTION_DECLINE: &str = "decline";
+/// Open an MCP server's link on the phone (and accept the request).
+pub const ACTION_OPEN: &str = "open";
+/// Leave a link request to the Mac's own dialog.
+pub const ACTION_ON_MAC: &str = "mac";
 
 /// Plan approval modes offered on the plan screen. `default` leaves Claude in
 /// the mode where it asks before edits; `auto` switches it to auto mode.
@@ -103,7 +107,64 @@ pub fn question_screen(h: &ScreenHeader, spec: &Spec) -> Vec<JsonValue> {
             message,
             fields,
         } => form_screen(h, server, message, fields),
+        Spec::Link {
+            server,
+            message,
+            url,
+            host,
+        } => link_screen(h, server, message, url, host),
     }
+}
+
+/// The longest stretch of a link shown under its host; the whole of it is opened.
+const LINK_SHOWN_RUNES: usize = 300;
+
+/// An MCP server asks to have a page opened. The host has a line of its own, so the person
+/// sees where it goes before tapping; the full link follows, cut if long.
+fn link_screen(
+    h: &ScreenHeader,
+    server: &str,
+    message: &str,
+    url: &str,
+    host: &str,
+) -> Vec<JsonValue> {
+    let mut c = Components::default();
+    let title = if server.is_empty() {
+        "An MCP server wants to open a link".to_string()
+    } else {
+        format!("{server} wants to open a link")
+    };
+    let mut root = vec![c.text("title", &title, None)];
+    if !h.project.is_empty() {
+        root.push(c.text("project", h.project, Some("caption")));
+    }
+    if !message.is_empty() {
+        root.push(c.text("message", message, None));
+    }
+    root.push(c.text("host", host, Some("h5")));
+    root.push(c.text(
+        "url",
+        &crate::permission::truncate_runes(url, LINK_SHOWN_RUNES),
+        Some("caption"),
+    ));
+    let open = c.button("open", "Open link", "primary", ACTION_OPEN, JsonMap::new());
+    let decline = c.button(
+        "decline",
+        "Decline",
+        "default",
+        ACTION_DECLINE,
+        JsonMap::new(),
+    );
+    root.push(c.row("actions", vec![open, decline]));
+    root.push(c.button(
+        "on_mac",
+        "Show it on the Mac",
+        "borderless",
+        ACTION_ON_MAC,
+        JsonMap::new(),
+    ));
+    c.column("root", root);
+    messages(h.surface_id, JsonMap::new(), c)
 }
 
 fn choice_screen(h: &ScreenHeader, questions: &[ChoiceQuestion]) -> Vec<JsonValue> {

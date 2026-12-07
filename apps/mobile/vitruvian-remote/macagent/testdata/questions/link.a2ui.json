@@ -1,0 +1,122 @@
+[
+  {
+    "version": "v0.9",
+    "createSurface": {
+      "surfaceId": "q-1",
+      "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "q-1",
+      "path": "/",
+      "value": {}
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateComponents": {
+      "surfaceId": "q-1",
+      "components": [
+        {
+          "id": "title",
+          "component": "Text",
+          "text": "billing wants to open a link"
+        },
+        {
+          "id": "project",
+          "component": "Text",
+          "text": "acme",
+          "variant": "caption"
+        },
+        {
+          "id": "message",
+          "component": "Text",
+          "text": "Sign in to Billing to continue."
+        },
+        {
+          "id": "host",
+          "component": "Text",
+          "text": "login.billing.example",
+          "variant": "h5"
+        },
+        {
+          "id": "url",
+          "component": "Text",
+          "text": "https://login.billing.example/oauth/authorize?client=claude&state=abc123",
+          "variant": "caption"
+        },
+        {
+          "id": "open_label",
+          "component": "Text",
+          "text": "Open link"
+        },
+        {
+          "id": "open",
+          "component": "Button",
+          "child": "open_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "open",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "decline_label",
+          "component": "Text",
+          "text": "Decline"
+        },
+        {
+          "id": "decline",
+          "component": "Button",
+          "child": "decline_label",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "decline",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "actions",
+          "component": "Row",
+          "children": ["open", "decline"]
+        },
+        {
+          "id": "on_mac_label",
+          "component": "Text",
+          "text": "Show it on the Mac"
+        },
+        {
+          "id": "on_mac",
+          "component": "Button",
+          "child": "on_mac_label",
+          "variant": "borderless",
+          "action": {
+            "event": {
+              "name": "mac",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "root",
+          "component": "Column",
+          "children": [
+            "title",
+            "project",
+            "message",
+            "host",
+            "url",
+            "actions",
+            "on_mac"
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -46,8 +46,15 @@ import (
 	"time"
 )
 
-// Name is the plugin's name in every agent, and the MCP server's name.
+// Name is the plugin's name in every agent, and the MCP server's name in
+// every agent but Antigravity.
 const Name = "vitruvian-tesla-mcp"
+
+// AntigravityServer is the MCP server's name in Antigravity. Antigravity names
+// each tool mcp_<plugin>_<server>_<tool> and drops any name longer than 64
+// characters, so with Name as the server name too, set_cabin_temperature came
+// to 65 and never loaded. plugin/mcp_config.json must use the same name.
+const AntigravityServer = "tesla"
 
 // Agent is one of the agents teslactl knows how to set up.
 type Agent string
@@ -214,14 +221,14 @@ func (in *Installer) each(agents []Agent, do func(Agent) (Outcome, string, error
 	return results
 }
 
-// mcpConfig is the MCP server entry every agent gets.
-func (in *Installer) mcpConfig() ([]byte, error) {
+// mcpConfig is the MCP server entry every agent gets, under the given name.
+func (in *Installer) mcpConfig(server string) ([]byte, error) {
 	if !filepath.IsAbs(in.Command) {
 		return nil, fmt.Errorf("the teslactl path must be absolute, got %q", in.Command)
 	}
 	return marshal(map[string]any{
 		"mcpServers": map[string]any{
-			Name: map[string]any{"command": in.Command, "args": []string{"mcp"}},
+			server: map[string]any{"command": in.Command, "args": []string{"mcp"}},
 		},
 	})
 }
@@ -352,7 +359,7 @@ func (in *Installer) writeClaudeMarketplace(dir string) error {
 	if err != nil {
 		return err
 	}
-	mcp, err := in.mcpConfig()
+	mcp, err := in.mcpConfig(Name)
 	if err != nil {
 		return err
 	}
@@ -427,7 +434,7 @@ func (in *Installer) installAntigravity() (Outcome, string, error) {
 	if err := checkAntigravityOwned(dir); err != nil {
 		return "", "", err
 	}
-	mcp, err := in.mcpConfig()
+	mcp, err := in.mcpConfig(AntigravityServer)
 	if err != nil {
 		return "", "", err
 	}

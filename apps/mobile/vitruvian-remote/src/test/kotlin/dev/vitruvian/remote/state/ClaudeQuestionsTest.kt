@@ -44,7 +44,7 @@ public class ClaudeQuestionsTest {
    */
   private fun parser() = A2uiJsonMessageParser { TreeJsonReader(JsonReader(it).readValue()) }
 
-  private val kinds = listOf("permission", "choice", "plan", "form")
+  private val kinds = listOf("permission", "choice", "plan", "form", "link")
 
   private fun golden(kind: String): String =
       readRunfile("apps/mobile/vitruvian-remote/macagent/testdata/questions/$kind.a2ui.json")
@@ -146,6 +146,29 @@ public class ClaudeQuestionsTest {
             """{"enabled":true,"pending":[{"kind":"choice"},"x",{"id":"q-9","kind":"plan","expires_at":"soon"}]}""")
     assertEquals(listOf("q-9"), list.pending.map { it.id })
     assertEquals(0L, list.pending.single().expiresAtMs)
+  }
+
+  @Test
+  public fun openUrlComesOnlyFromAnOpenAnswerAndOnlyAsAWebLink() {
+    assertEquals(
+        "https://login.example/a?b=c",
+        ClaudeQuestionsWire.openUrlFrom("""{"open_url":"https://login.example/a?b=c"}"""))
+    assertEquals(
+        "http://x.example", ClaudeQuestionsWire.openUrlFrom("""{"open_url":"http://x.example"}"""))
+    for (reply in
+        listOf(
+            "{}",
+            """{"open_url":""}""",
+            """{"open_url":"javascript:alert(1)"}""",
+            """{"open_url":"intent://x#Intent;end"}""",
+            """{"open_url":"file:///sdcard/x"}""",
+            """{"open_url":"https://a.example/with space"}""",
+            """{"open_url":5}""",
+            "not json",
+        )) {
+      assertEquals(reply, null, ClaudeQuestionsWire.openUrlFrom(reply))
+    }
+    assertEquals("Link", ClaudeQuestionsWire.kindLabel("link"))
   }
 
   /** An [A2uiJsonReader] over an already-parsed value: a flat list of tokens, walked in order. */

@@ -5,7 +5,7 @@
 
 # Answer any Claude question from the phone (A2UI)
 
-Status: Phases 0–2 built (Mac helper and phone). Written 2026-12-03.
+Status: Phases 0–3 built (Mac helper and phone). Written 2026-12-03.
 
 ## In one paragraph
 
@@ -90,7 +90,7 @@ the translator is the only code that names them, so a rename touches one file.
 | Multiple choice | Per question: its header and text, a ChoicePicker (single or multi), each option's description under it, an "Other…" TextField. One **Send** button for all questions |
 | Plan | The plan as text (at most 16 KiB; when cut, a line says "the full plan is on the Mac"). The same choices as the Mac dialog: **Approve, auto mode**, **Approve, I'll approve edits**, and **Keep planning** with a TextField for the note |
 | MCP form | The server name and its message. One control per schema property: string → TextField, boolean → CheckBox, enum → ChoicePicker, number/integer → numeric TextField. Required fields marked. Submit / Decline. A schema the translator cannot map (nested objects, arrays of objects) → no phone screen; the helper answers "ask" at once so the Mac dialog shows |
-| MCP link (`mode: url`) | The message and the host of the link. **Open link** opens it in the phone's browser; the helper then answers "ask" so the Mac still owns completion. We never auto-accept a URL elicitation |
+| MCP link (`mode: url`) | The message, the link's host on its own line, the link. **Open link** accepts and opens it in the phone's browser, the only place it opens; **Decline**; **Show it on the Mac**. Accepted only on that tap, never by the helper alone. (Built differently from first planned: see [Phase 3 results](#phase-3-results)) |
 
 Each Button sends an A2UI action with a fixed name: `approve`, `deny`, `answer`, `submit`,
 `decline`. Its context is the screen's data model (the picked labels, the typed text).
@@ -180,7 +180,8 @@ Each phase ships on its own and leaves things working.
 2. **Phone:** the renderer behind the Claude screen, for permission questions first (proves the
    pipe end to end against something that works today), then multiple choice and plans.
    Compose UI tests draw each golden screen and tap through it.
-3. **MCP forms**, then URL elicitations.
+3. **MCP forms**, then URL elicitations. Forms shipped with Phase 2; links done 2026-12-07, see
+   [Phase 3 results](#phase-3-results).
 4. After one release with both paths, the hand-built Approve / Deny card is removed; the old
    endpoints stay for older phones.
 
@@ -339,8 +340,43 @@ What we learned:
 - **The repo's vulnerability scan does not read `maven_install.json`.** The seven new artifacts
   were checked against OSV directly (no advisories).
 
-Left for later: URL elicitations' "Open link" (Phase 3), and removing the v1.6 card once one
-release has carried both (Phase 4; it still shows for helpers older than v1.13).
+Left for later: removing the v1.6 card once one release has carried both (Phase 4; it still shows for helpers older than v1.13).
+
+## Phase 3 results
+
+Built 2026-12-07: MCP link requests (`Elicitation`, `mode: url`) reach the phone.
+
+**Measured first** (Claude Code 2.1.337, a stand-in MCP server asking to open a page that logs
+every visit):
+
+| Who answers | The link opens | Then |
+|---|---|---|
+| The Mac dialog: Accept | On the Mac (the page logged a Mac browser) | A "waiting for the server to confirm completion" dialog stays until the server confirms or it is skipped |
+| The hook: `accept` | Nowhere (no visit) | Nothing more on the Mac; the server gets `accept` |
+| The hook: no output | — | The Mac's own dialog, as for forms, only once the hook replies |
+
+The hook input carries `mcp_server_name`, `message`, `mode: url`, `url` and `elicitation_id`.
+
+**So the plan changed.** It said the phone would open the link and then answer "ask", leaving
+completion to the Mac. Measured, that would open the link twice (on the phone, then again on
+the Mac when Accept is pressed there) and leave the Mac waiting. Instead **Open link** answers
+`accept`, and the phone opens the page, so it opens once, where the person is. The rule this
+design set still holds: the helper never accepts on its own, only on a person's tap. **Show it
+on the Mac** returns no output, so the Mac's dialog appears at once; **Decline** declines.
+
+The screen shows the link's host on its own line before the full link (cut at 300 characters),
+so the person sees where it goes. The helper only sends `https://` and `http://` links with a
+host and no user name in them (`bank.example@evil.example` hides the real host), and only when
+the host is plain ASCII with no escapes (a Cyrillic "а" makes `pаypal.com` look genuine);
+anything else stays on the Mac. The phone opens the link from the helper's reply to its answer
+(`{"open_url": …}`), the helper's own copy, never from the screen, and checks the scheme again.
+A link request uses the forms' 20-second phone window, since the Mac's dialog waits for the hook.
+
+**Checked on the foldable emulator** with real Claude Code and a second helper: Open link
+(Claude got `accept`, no Mac dialog, and the phone started Chrome with exactly the link);
+Decline (`decline`); Show it on the Mac (the Mac dialog was up straight away). Chrome on a fresh
+emulator stops at its own welcome screen, so the page itself was not loaded there; the request
+that opened Chrome carried the link.
 
 ## Not in scope
 

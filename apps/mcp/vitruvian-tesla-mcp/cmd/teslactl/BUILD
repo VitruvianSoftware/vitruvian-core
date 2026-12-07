@@ -32,6 +32,7 @@ go_test(
     srcs = [
         "install_test.go",
         "main_test.go",
+        "toolnames_test.go",
     ],
     embed = [":teslactl_lib"],
     deps = [

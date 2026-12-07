@@ -42,8 +42,8 @@ use vitruvian_remote_macagent_metrics::json::{JsonMap, JsonValue};
 use vitruvian_remote_macagent_metrics::time_util::Timestamp;
 
 use crate::a2ui::{
-    self, ScreenHeader, ACTION_ANSWER, ACTION_APPROVE, ACTION_DECLINE, ACTION_DENY, ACTION_SUBMIT,
-    PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
+    self, ScreenHeader, ACTION_ANSWER, ACTION_APPROVE, ACTION_DECLINE, ACTION_DENY, ACTION_ON_MAC,
+    ACTION_OPEN, ACTION_SUBMIT, PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
 };
 use crate::hook::{claude_forms_hook_installed, claude_hook_installed};
 use crate::http_util::{log_act, HttpRequest, HttpResponse};
@@ -60,6 +60,7 @@ pub const KIND_PERMISSION: &str = "permission";
 pub const KIND_CHOICE: &str = "choice";
 pub const KIND_PLAN: &str = "plan";
 pub const KIND_FORM: &str = "form";
+pub const KIND_LINK: &str = "link";
 
 /// What a phone adds to its link's `capabilities` when it can draw A2UI.
 pub const A2UI_CAPABILITY: &str = "a2ui";
@@ -80,6 +81,8 @@ pub const PLAN_MAX_BYTES: usize = 16 << 10;
 pub const MAX_CHOICE_QUESTIONS: usize = 8;
 pub const MAX_CHOICE_OPTIONS: usize = 32;
 pub const MAX_FORM_FIELDS: usize = 32;
+/// A link an MCP server asks to have opened; longer ones stay on the Mac.
+pub const LINK_MAX_BYTES: usize = 2 << 10;
 pub const KEEP_PLANNING_DEFAULT: &str = "Keep planning";
 
 // ---------------------------------------------------------------------------
@@ -148,6 +151,14 @@ pub enum Spec {
         message: String,
         fields: Vec<FormField>,
     },
+    /// An MCP server asks to have a web page opened (`Elicitation`, `mode: url`), to sign in
+    /// or pay, say. `host` is shown on its own so the person sees where the link goes.
+    Link {
+        server: String,
+        message: String,
+        url: String,
+        host: String,
+    },
 }
 
 impl Spec {
@@ -156,6 +167,7 @@ impl Spec {
             Spec::Choice { .. } => KIND_CHOICE,
             Spec::Plan { .. } => KIND_PLAN,
             Spec::Form { .. } => KIND_FORM,
+            Spec::Link { .. } => KIND_LINK,
         }
     }
 
@@ -172,6 +184,8 @@ impl Spec {
                 .unwrap_or("")
                 .to_string(),
             Spec::Form { message, .. } => message.clone(),
+            Spec::Link { message, host, .. } if message.trim().is_empty() => host.clone(),
+            Spec::Link { message, .. } => message.clone(),
         };
         truncate_runes(s.trim(), SUMMARY_MAX_RUNES)
     }
@@ -183,6 +197,10 @@ impl Spec {
             Spec::Plan { .. } => "Claude's plan is ready".to_string(),
             Spec::Form { server, .. } if !server.is_empty() => format!("{server} needs details"),
             Spec::Form { .. } => "An MCP server needs details".to_string(),
+            Spec::Link { server, .. } if !server.is_empty() => {
+                format!("{server} wants to open a link")
+            }
+            Spec::Link { .. } => "An MCP server wants to open a link".to_string(),
         }
     }
 }
@@ -225,8 +243,18 @@ pub fn classify(input: &JsonValue) -> Classified {
 
 fn classify_elicitation(input: &JsonValue) -> Classified {
     let mode = input.get_str("mode");
+    if mode == "url" {
+        return match parse_link(input.get_str("url")) {
+            Ok((url, host)) => Classified::Question(Spec::Link {
+                server: truncate_runes(input.get_str("mcp_server_name").trim(), 64),
+                message: truncate_bytes(input.get_str("message").trim(), FORM_STRING_MAX_BYTES),
+                url,
+                host,
+            }),
+            Err(e) => Classified::Ask(e),
+        };
+    }
     if !mode.is_empty() && mode != "form" {
-        // A URL elicitation is never auto-accepted; the Mac owns completion.
         return Classified::Ask(format!("elicitation mode {mode:?} stays on the Mac"));
     }
     let schema = input
@@ -241,6 +269,49 @@ fn classify_elicitation(input: &JsonValue) -> Classified {
         }),
         Err(e) => Classified::Ask(e),
     }
+}
+
+/// A link the phone may open: `https://` or `http://` with a host, no credentials, at most
+/// [`LINK_MAX_BYTES`]. Anything else (`file:`, `intent:`, `javascript:`, a bare path) stays on
+/// the Mac, whose own dialog shows it. Returns the link and its host, lower case.
+pub fn parse_link(raw: &str) -> Result<(String, String), String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err("a link request without a link".to_string());
+    }
+    if url.len() > LINK_MAX_BYTES {
+        return Err("the link is too long to show on the phone".to_string());
+    }
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("the link has spaces or control characters".to_string());
+    }
+    let lower = url.to_ascii_lowercase();
+    let rest = if lower.starts_with("https://") {
+        &url["https://".len()..]
+    } else if lower.starts_with("http://") {
+        &url["http://".len()..]
+    } else {
+        return Err("only web links (https, http) are opened on the phone".to_string());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        // user:pass@host hides the real host behind a plausible one.
+        return Err("a link with a user name in it stays on the Mac".to_string());
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if host.is_empty() {
+        return Err("the link has no host".to_string());
+    }
+    if !host.is_ascii() || host.contains('%') {
+        // A look-alike letter (a Cyrillic "а" in "pаypal.com") or an escaped one reads as a
+        // host it is not; the Mac's dialog shows such a link instead.
+        return Err("a link whose host is not plain letters stays on the Mac".to_string());
+    }
+    Ok((url.to_string(), host.to_ascii_lowercase()))
 }
 
 pub fn parse_choice(tool_input: &JsonValue) -> Result<Spec, String> {
@@ -530,6 +601,15 @@ pub fn check_answer(spec: &Spec, name: &str, context: &JsonValue) -> Result<Json
             )),
             ACTION_DECLINE => Ok(elicitation_output("decline", None)),
             other => Err(format!("{other:?} is not an answer to a form")),
+        },
+        // Accepted only on a person's tap of "Open link" on the phone, which then opens it:
+        // measured on Claude Code 2.1.337, a hook's accept opens nothing on the Mac, so the
+        // page opens once, where the person is. Null asks for the Mac's own dialog.
+        Spec::Link { .. } => match name {
+            ACTION_OPEN => Ok(elicitation_output("accept", None)),
+            ACTION_DECLINE => Ok(elicitation_output("decline", None)),
+            ACTION_ON_MAC => Ok(JsonValue::Null),
+            other => Err(format!("{other:?} is not an answer to a link")),
         },
     }
 }
@@ -1008,7 +1088,8 @@ pub const FORM_PHONE_WAIT: Duration = Duration::from_secs(20);
 /// most `FORM_PHONE_WAIT`.
 pub fn phone_window(spec: &Spec, wait: Duration) -> Duration {
     match spec {
-        Spec::Form { .. } => wait.min(FORM_PHONE_WAIT),
+        // The Mac shows its own dialog for these only once the hook replies.
+        Spec::Form { .. } | Spec::Link { .. } => wait.min(FORM_PHONE_WAIT),
         _ => wait,
     }
 }
@@ -1117,6 +1198,8 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
             .duration_since(now)
             .min(Duration::from_millis(10));
         match rx.recv_timeout(rem) {
+            // "Show it on the Mac": no output, so Claude Code shows its own dialog.
+            Ok(JsonValue::Null) => return ask_reply(),
             Ok(out) => return output_reply(out),
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -1272,7 +1355,13 @@ pub fn handle_question_answer(
                 "claude",
                 &format!("{name} {} in {}", q.spec.kind(), q.project),
             );
-            HttpResponse::json(200, &empty)
+            // The phone opens the link from the helper's own copy, never from its screen.
+            match &q.spec {
+                Spec::Link { url, .. } if name == ACTION_OPEN => {
+                    HttpResponse::json(200, &obj(vec![("open_url", s(url))]))
+                }
+                _ => HttpResponse::json(200, &empty),
+            }
         }
         None => gone(),
     }
@@ -1294,6 +1383,8 @@ mod tests {
     const CHOICE_A2UI: &str = include_str!("../../testdata/questions/choice.a2ui.json");
     const PLAN_A2UI: &str = include_str!("../../testdata/questions/plan.a2ui.json");
     const FORM_A2UI: &str = include_str!("../../testdata/questions/form.a2ui.json");
+    const LINK_IN: &str = include_str!("../../testdata/questions/link.input.json");
+    const LINK_A2UI: &str = include_str!("../../testdata/questions/link.a2ui.json");
 
     fn parse(raw: &str) -> JsonValue {
         JsonValue::parse(raw).unwrap()
@@ -1349,6 +1440,7 @@ mod tests {
             ("choice", CHOICE_IN, CHOICE_A2UI),
             ("plan", PLAN_IN, PLAN_A2UI),
             ("form", FORM_IN, FORM_A2UI),
+            ("link", LINK_IN, LINK_A2UI),
         ] {
             let header = ScreenHeader {
                 surface_id: "q-1",
@@ -1445,8 +1537,9 @@ mod tests {
         assert_eq!(spec_of(FORM_IN).kind(), KIND_FORM);
 
         let asks = [
-            // URL elicitations stay on the Mac.
-            r#"{"hook_event_name":"Elicitation","mode":"url","url":"https://x.test","message":"log in"}"#,
+            // Links the phone must not open stay on the Mac.
+            r#"{"hook_event_name":"Elicitation","mode":"url","url":"file:///etc/passwd"}"#,
+            r#"{"hook_event_name":"Elicitation","mode":"url"}"#,
             // Shapes the phone's controls cannot draw.
             r#"{"hook_event_name":"Elicitation","mode":"form","requested_schema":{"type":"object","properties":{"a":{"type":"object"}}}}"#,
             r#"{"hook_event_name":"Elicitation","mode":"form","requested_schema":{"type":"object","properties":{"a":{"type":"array","items":{"type":"string"}}}}}"#,
@@ -2309,5 +2402,110 @@ mod tests {
             .unwrap()
             .as_millis() as i64;
         assert!(later > base + 1);
+    }
+
+    #[test]
+    fn test_which_links_the_phone_may_open() {
+        let ok = |u: &str, host: &str| assert_eq!(parse_link(u).unwrap().1, host, "{u}");
+        ok("https://login.example/a?b=c", "login.example");
+        ok("HTTP://Example.COM:8080/x", "example.com");
+        ok("https://[::1]:9/x", "::1");
+        ok("  https://a.example  ", "a.example");
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "intent://scan/#Intent;scheme=zxing;end",
+            "ftp://x.example/f",
+            "https://",
+            "https:///path",
+            // The real host is evil.example; a plausible one goes in front.
+            "https://bank.example@evil.example/login",
+            "https://a.example/with space",
+            "https://a.example/\u{7}bell",
+            // Look-alike and escaped hosts.
+            "https://p\u{430}ypal.com/login",
+            "https://%62ank.example/",
+        ] {
+            assert!(parse_link(bad).is_err(), "{bad:?} should stay on the Mac");
+        }
+        let long = format!("https://a.example/{}", "x".repeat(LINK_MAX_BYTES));
+        assert!(parse_link(&long).is_err());
+    }
+
+    #[test]
+    fn test_link_answers() {
+        let spec = spec_of(LINK_IN);
+        assert_eq!(spec.kind(), KIND_LINK);
+        assert_eq!(spec.notification_title(), "billing wants to open a link");
+        assert_eq!(
+            check_answer(&spec, "open", &JsonValue::Null)
+                .unwrap()
+                .to_json_string(),
+            r#"{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept"}}"#
+        );
+        assert_eq!(
+            check_answer(&spec, "decline", &JsonValue::Null)
+                .unwrap()
+                .to_json_string(),
+            r#"{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"decline"}}"#
+        );
+        assert_eq!(
+            check_answer(&spec, "mac", &JsonValue::Null).unwrap(),
+            JsonValue::Null
+        );
+        for bad in ["submit", "approve", "answer", ""] {
+            assert!(check_answer(&spec, bad, &JsonValue::Null).is_err(), "{bad}");
+        }
+        // A form-length window: the Mac shows its dialog only once the hook replies.
+        assert_eq!(
+            phone_window(&spec, Duration::from_secs(120)),
+            FORM_PHONE_WAIT
+        );
+    }
+
+    #[test]
+    fn test_a_link_opened_on_the_phone() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let reply = a.ask_at(ASK, LINK_IN);
+        let pending = wait_questions(&a, 1);
+        assert_eq!(pending[0].get_str("kind"), "link");
+        let id = pending[0].get_str("id").to_string();
+        let (status, body) = a.do_act(
+            "POST",
+            "/v1/claude/questions/answer",
+            &format!(r#"{{"id":"{id}","action":{{"name":"open","context":{{}}}}}}"#),
+        );
+        assert_eq!(status, 200);
+        // The link to open is the helper's own copy, never anything the phone sent.
+        assert_eq!(
+            body.get_str("open_url"),
+            "https://login.billing.example/oauth/authorize?client=claude&state=abc123"
+        );
+        let (_, reply) = reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            reply.get("output").unwrap().to_json_string(),
+            r#"{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept"}}"#
+        );
+    }
+
+    #[test]
+    fn test_a_link_left_to_the_mac() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let reply = a.ask_at(ASK, LINK_IN);
+        let id = wait_questions(&a, 1)[0].get_str("id").to_string();
+        let (status, body) = a.do_act(
+            "POST",
+            "/v1/claude/questions/answer",
+            &format!(r#"{{"id":"{id}","action":{{"name":"mac"}}}}"#),
+        );
+        assert_eq!(status, 200);
+        assert!(body.get("open_url").is_none());
+        // No output: Claude Code shows its own dialog straight away.
+        let (_, reply) = reply.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(reply.get_str("decision"), "ask");
+        assert!(reply.get("output").is_none());
     }
 }
