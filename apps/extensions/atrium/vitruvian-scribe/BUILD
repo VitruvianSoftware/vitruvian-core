@@ -33,6 +33,7 @@ load("@build_bazel_rules_swift//swift:swift_interop_hint.bzl", "swift_interop_hi
 load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//packages/upstream-track:defs.bzl", "upstream_tracking")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
 load("//tools/pipeline:defs.bzl", "pipeline_unit")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
@@ -257,4 +258,20 @@ filegroup(
     name = "release_please_manifest",
     srcs = [".release-please-manifest.json"],
     visibility = ["//catalog:__pkg__"],
+)
+
+upstream_tracking(
+    required_paths = [
+        "sponsor-images/",
+        "src-tauri/icons/",
+        "src-tauri/resources/handy.png",
+    ],
+    upstream_branch = "main",
+    upstream_name = "Handy",
+    upstream_url = "https://github.com/cjpais/handy",
+    watch_hints = {
+        "src-tauri/Cargo.toml": "Upstream transcribe-cpp version may have bumped: check third_party/transcribe-cpp/ headers and RuntimeProvisioner.swift SHA-256 pins.",
+        "src-tauri/resources/models/": "Upstream VAD model weights changed: verify TranscribeBridge.swift and catalog_test.rs.",
+        "src-tauri/src/catalog/catalog.json": "Upstream model catalog changed: verify vitruvian-tool.json selectedModel options and ModelCatalog.swift featuredIDs.",
+    },
 )
