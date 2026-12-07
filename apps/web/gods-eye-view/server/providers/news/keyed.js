@@ -164,7 +164,7 @@ const media = ({ image, video }) =>
   video ? ['video'] : image ? ['photo'] : [];
 
 /** A Liveuamap item as a report of the Conflicts section. */
-export function liveuamapReport(item) {
+function liveuamapReport(item) {
   const id = `lum-${item.id}`;
   const report = {
     id,
@@ -933,6 +933,14 @@ export function createKeyedNews({
       if (path === '/feed') return feed(params);
       if (path === '/outline') return outline(params);
       return { status: 404, body: { error: 'not_found' } };
+    },
+    /** Settles once no read started so far is still running, the background ones too. */
+    async idle() {
+      for (;;) {
+        const running = [...inFlight.values(), gdelt.titling].filter(Boolean);
+        if (!running.length) return;
+        await Promise.allSettled(running);
+      }
     },
   };
 }

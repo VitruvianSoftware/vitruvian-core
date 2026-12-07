@@ -31,7 +31,7 @@ import { useDisplayStore } from '../../stores/display.js';
 import DrawMarkList from './DrawMarkList.vue';
 import DrawSwatches from './DrawSwatches.vue';
 
-// UTILITIES ▸ Draw: the toggle, the shape and the colour for the next shape,
+// TOOLS ▸ Draw: the toggle, the shape and the colour for the next shape,
 // the hint with Clear, and the drawn shapes' rows. The draw tool publishes
 // what they show and answers them through the display store.
 const display = useDisplayStore();
@@ -57,7 +57,11 @@ const shapeOptions = computed(() => [
       <UiSegmented class="pp-mode-seg draw-shape-seg" item-class="pp-mode-btn" keyboard="none" :label="t('Shape to draw')" :options="shapeOptions" :model-value="drawShape" @update:model-value="act('setDrawShape', $event)" />
       <DrawSwatches id="draw-colors" :label="t('Colour of the next shape')" :model-value="draw?.color ?? 'primary'" @update:model-value="act('setDrawColor', $event)" />
     </div>
-    <div class="pp-slider-row" :class="{ visible: draw?.active }" id="draw-label-row">
+    <div
+      class="pp-slider-row"
+      :class="{ visible: draw?.active || (draw?.totalCount ?? 0) > 0 }"
+      id="draw-label-row"
+    >
       <span class="draw-hint" id="draw-hint" aria-live="polite">{{ draw?.hint ?? '' }}</span>
       <UiButton class="pp-mode-btn draw-clear-btn" id="draw-clear" @click="act('clearDraw')" :title="t('Remove every mark from the board')">{{ t('Clear') }}</UiButton>
     </div>

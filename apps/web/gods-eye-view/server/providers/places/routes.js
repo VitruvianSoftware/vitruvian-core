@@ -22,7 +22,7 @@
 
 import { makeRateLimiter, clientKey } from '../common/rate-limit.js';
 import { haversineKm } from '../common/geo.js';
-import { readResponseTextCapped } from '../common/http.js';
+import { discardBody, readResponseTextCapped } from '../common/http.js';
 import { normalizeOsrmSteps } from '../../../src/data/routeSteps.js';
 import {
   normalizeRouteProfile,
@@ -162,15 +162,6 @@ export function _routeInflightCountForTest() {
   return _routeInflight.size;
 }
 
-/** Release a response body we are not going to read. */
-async function cancelBody(response) {
-  try {
-    await response.body?.cancel();
-  } catch {
-    /* already closed */
-  }
-}
-
 /**
  * Fetch one route from the routing service and project it.
  * @param {object} request
@@ -218,7 +209,7 @@ async function fetchRoute({
       }
     });
     if (upstreamRes.status === 429) {
-      await cancelBody(upstreamRes);
+      await discardBody(upstreamRes);
       const retryAfter = Number(upstreamRes.headers.get('retry-after'));
       throw new UpstreamRateLimitError(
         Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 5,
@@ -226,16 +217,16 @@ async function fetchRoute({
     }
     // OSRM answers 400 for a route it cannot find; other failures are outages.
     if (upstreamRes.status === 400) {
-      await cancelBody(upstreamRes);
+      await discardBody(upstreamRes);
       return { payload: null, error: 'no route found' };
     }
     if (!upstreamRes.ok) {
-      await cancelBody(upstreamRes);
+      await discardBody(upstreamRes);
       throw new UpstreamUnavailableError();
     }
     const ctype = upstreamRes.headers.get('content-type') || '';
     if (!ctype.includes('json')) {
-      await cancelBody(upstreamRes);
+      await discardBody(upstreamRes);
       throw new UpstreamUnavailableError();
     }
     // Read and parse failures are outages; later ones stay "route proxy error".

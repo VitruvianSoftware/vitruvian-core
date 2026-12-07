@@ -20,6 +20,7 @@
  * SOFTWARE.
  */
 
+import { cockpitHoldsCamera } from '../../data/inputOwnership.js';
 import { inputFor } from '../../input/dispatcher.js';
 import {
   clickCard,
@@ -110,7 +111,7 @@ export function createSelection({
     };
     const input = inputFor(viewer);
     layerState.clickSubscription = input.onClick((event) => {
-      if (!layerState.enabled) return;
+      if (!layerState.enabled || cockpitHoldsCamera()) return;
       // Another layer's card or label painted on top takes the click: the item
       // under it does not act, and the click is not empty space either. A
       // site's own label box is this layer's.

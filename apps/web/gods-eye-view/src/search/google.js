@@ -20,6 +20,8 @@
  * SOFTWARE.
  */
 
+import { osmIdentity } from './osmIdentity.js';
+
 /** Normalize a Google forward-geocode result without leaking its address shape. */
 export function normalizeGooglePlace(result) {
   const lat = result?.geometry?.location?.lat;
@@ -52,6 +54,9 @@ export function normalizeGooglePlace(result) {
     label: result.formatted_address || '',
     types,
     viewport: result.geometry.bounds || result.geometry.viewport || null,
+    // Not part of Google's answer; a geocoder answering in Google's shape from
+    // OpenStreetMap data may add the element it found.
+    osm: osmIdentity(result.osm?.type, result.osm?.id),
   };
 }
 

@@ -44,6 +44,56 @@ fn is_external_allowed(id: &str, group_external: &[String]) -> bool {
 /// not in this copy), which ran a Vite build per group; this walks the same
 /// import graph with `analyze_module`.
 pub fn check_package_boundaries(root_in: &Path) -> Result<Vec<BoundaryReport>, String> {
+    check_package_boundaries_with(root_in, false)
+}
+
+/// Merges a fork's additions from `scripts/package-boundaries.local.json`
+/// (`--local`): extra `modules` and `external` entries for existing groups.
+fn apply_local_boundaries(
+    root: &Path,
+    groups: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    const LOCAL_FILE: &str = "scripts/package-boundaries.local.json";
+    let invalid =
+        |detail: &str| format!("Invalid local package boundaries in {}: {}", LOCAL_FILE, detail);
+    let raw = std::fs::read_to_string(root.join(LOCAL_FILE))
+        .map_err(|e| format!("Failed to read {}: {}", LOCAL_FILE, e))?;
+    let additions: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| invalid(&e.to_string()))?;
+    let additions = additions
+        .as_object()
+        .ok_or_else(|| invalid("expected an object of group names"))?;
+    for (name, group) in additions {
+        let target = groups
+            .get_mut(name)
+            .ok_or_else(|| invalid(&format!("unknown group {}", name)))?;
+        let entries = group.as_object().ok_or_else(|| invalid(name))?;
+        if entries
+            .iter()
+            .any(|(key, values)| !matches!(key.as_str(), "modules" | "external") || !values.is_array())
+        {
+            return Err(invalid(name));
+        }
+        for (key, values) in entries {
+            let mut merged = target
+                .get(key)
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            merged.extend(values.as_array().cloned().unwrap_or_default());
+            if let Some(obj) = target.as_object_mut() {
+                obj.insert(key.clone(), serde_json::Value::Array(merged));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`check_package_boundaries`], optionally with a fork's local additions.
+pub fn check_package_boundaries_with(
+    root_in: &Path,
+    local: bool,
+) -> Result<Vec<BoundaryReport>, String> {
     let root = std::fs::canonicalize(root_in)
         .map_err(|e| format!("Failed to resolve root {}: {}", root_in.display(), e))?;
 
@@ -54,8 +104,14 @@ pub fn check_package_boundaries(root_in: &Path) -> Result<Vec<BoundaryReport>, S
 
     let groups_raw = std::fs::read_to_string(root.join("scripts/package-boundaries.json"))
         .map_err(|e| format!("Failed to read scripts/package-boundaries.json: {}", e))?;
-    let groups_val: serde_json::Value = serde_json::from_str(&groups_raw)
+    let mut groups_val: serde_json::Value = serde_json::from_str(&groups_raw)
         .map_err(|e| format!("Invalid scripts/package-boundaries.json: {}", e))?;
+    if local {
+        let groups = groups_val
+            .as_object_mut()
+            .ok_or_else(|| "scripts/package-boundaries.json must be a JSON object".to_string())?;
+        apply_local_boundaries(&root, groups)?;
+    }
     let groups_obj = groups_val
         .as_object()
         .ok_or_else(|| "scripts/package-boundaries.json must be a JSON object".to_string())?;
@@ -117,7 +173,7 @@ pub fn check_package_boundaries(root_in: &Path) -> Result<Vec<BoundaryReport>, S
         for ext_val in external_arr {
             let ext = ext_val
                 .as_str()
-                .ok_or_else(|| format!("Invalid package boundary: {}", name))?;
+                .ok_or_else(|| format!("Boundary external must be a dependency name: {}", name))?;
             let in_deps = deps.map(|m| m.contains_key(ext)).unwrap_or(false);
             let in_peer = peer_deps.map(|m| m.contains_key(ext)).unwrap_or(false);
             let in_dev = is_node && dev_deps.map(|m| m.contains_key(ext)).unwrap_or(false);
@@ -143,7 +199,7 @@ pub fn check_package_boundaries(root_in: &Path) -> Result<Vec<BoundaryReport>, S
                 return Err(format!("Boundary modules must be repository paths: {}", name));
             }
             let resolved = cached_canonicalize(&root.join(module), &mut canon_cache)
-                .ok_or_else(|| format!("Boundary module does not exist: {} ({})", module, name))?;
+                .ok_or_else(|| format!("Boundary module does not exist: {}: {}", name, module))?;
             let rel = match resolved.strip_prefix(&root) {
                 Ok(r) => r,
                 Err(_) => return Err(format!("Boundary module escapes repository: {}", name)),
@@ -290,8 +346,10 @@ pub fn check_package_boundaries(root_in: &Path) -> Result<Vec<BoundaryReport>, S
 }
 
 pub fn run(args: &[String]) -> Result<String, String> {
-    let root = resolve_app_root(args.first().map(String::as_str))?;
-    let reports = check_package_boundaries(&root)?;
+    let local = args.iter().any(|a| a == "--local");
+    let explicit = args.iter().find(|a| *a != "--local").map(String::as_str);
+    let root = resolve_app_root(explicit)?;
+    let reports = check_package_boundaries_with(&root, local)?;
     let lines: Vec<String> = reports
         .iter()
         .map(|r| {
@@ -454,5 +512,60 @@ mod tests {
         f.write("x.js", "");
         f.write("y.js", "");
         f.rejects(&["Package boundary zeta imports an unowned module: x.js"]);
+    }
+
+    #[test]
+    fn only_the_local_option_reads_the_local_boundary_file() {
+        let f = Fixture::new("export { value } from './helper.js';", "");
+        f.write("helper.js", "export const value = 2;");
+        f.write(
+            "scripts/package-boundaries.local.json",
+            r#"{"feature":{"modules":["helper.js"]}}"#,
+        );
+        f.rejects(&["unowned module", "helper"]);
+        assert_eq!(
+            check_package_boundaries_with(&f.root, true).unwrap(),
+            vec![BoundaryReport { name: "feature".into(), exports: 1, modules: 2 }]
+        );
+    }
+
+    #[test]
+    fn a_module_added_locally_to_one_group_stays_unowned_by_another() {
+        let f = Fixture::new("export { value } from './helper.js';", r#","./other":"./other.js""#);
+        f.write(
+            "scripts/package-boundaries.json",
+            r#"{"feature":{"exports":["./feature"],"modules":["entry.js"],"external":[]},"other":{"exports":["./other"],"modules":["other.js"],"external":[]}}"#,
+        );
+        f.write("helper.js", "export const value = 2;");
+        f.write("other.js", "export { value } from './helper.js';");
+        f.write(
+            "scripts/package-boundaries.local.json",
+            r#"{"feature":{"modules":["helper.js"]}}"#,
+        );
+        let err = check_package_boundaries_with(&f.root, true).unwrap_err();
+        assert!(
+            err.contains("Package boundary other imports an unowned module: helper.js"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn invalid_local_boundary_data_names_the_file_and_the_group() {
+        let f = Fixture::new("export const value = 1;", "");
+        let prefix =
+            "Invalid local package boundaries in scripts/package-boundaries.local.json: ";
+        for (groups, detail) in [
+            ("null", "expected an object of group names"),
+            ("[]", "expected an object of group names"),
+            (r#"{"extra":{"modules":[]}}"#, "unknown group extra"),
+            (r#"{"feature":null}"#, "feature"),
+            (r#"{"feature":[]}"#, "feature"),
+            (r#"{"feature":{"exports":[]}}"#, "feature"),
+            (r#"{"feature":{"modules":"helper.js"}}"#, "feature"),
+        ] {
+            f.write("scripts/package-boundaries.local.json", groups);
+            let err = check_package_boundaries_with(&f.root, true).unwrap_err();
+            assert_eq!(err, format!("{prefix}{detail}"), "for {groups}");
+        }
     }
 }

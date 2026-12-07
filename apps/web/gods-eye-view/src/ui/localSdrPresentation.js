@@ -25,7 +25,7 @@ import { formatNumber, msg, t, tn } from '../i18n/index.js';
 import { formatQuantity } from './unitLabels.js';
 
 /**
- * Pure presentation of the Local RTL-SDR card in the Radio panel. Receives the
+ * Pure presentation of the Local SDR card in the Radio panel. Receives the
  * receiver session snapshot and returns what each control should show.
  */
 
@@ -35,6 +35,8 @@ const STATUS_LABELS = Object.freeze({
   connecting: msg('CONNECTING'),
   tuning: msg('TUNING'),
   streaming: msg('STREAMING'),
+  // FM held while Radio plays its internet stations; the device stays open.
+  held: msg('PAUSED'),
   error: msg('ERROR'),
   unsupported: msg('UNSUPPORTED'),
 });
@@ -124,9 +126,12 @@ function statusText(state) {
     );
     return `${state.message}${device} · ${iqStatus} · ${decoded}`;
   }
-  const detail = state.seeking
-    ? state.seekMessage
-    : state.seekMessage || state.message;
+  const detail =
+    state.status === 'error'
+      ? state.message
+      : state.seeking
+        ? state.seekMessage
+        : state.seekMessage || state.message;
   if (state.connected && fmActive) {
     const workerStatus =
       state.workerBlocks > 0
@@ -160,7 +165,9 @@ export function localSdrCardView(state) {
     connectionLabel: state.connected
       ? adsbActive
         ? tn(state.aircraftHeard || 0, '{count} HEARD', '{count} HEARD')
-        : t('STREAMING')
+        : state.status === 'held'
+          ? t('PAUSED')
+          : t('STREAMING')
       : statusLabel(state.status),
     connectionActive: Boolean(state.connected),
     connectLabel: transitional
@@ -170,6 +177,8 @@ export function localSdrCardView(state) {
         : t('CONNECT'),
     connectDisabled: transitional || !state.webUsbSupported,
     connectPressed: Boolean(state.connected),
+    receiverKind: state.receiverKind || 'rtl',
+    receiverDisabled: transitional || state.connected || !state.webUsbSupported,
     fmActive,
     adsbActive,
     modeDisabled: transitional,
@@ -184,6 +193,7 @@ export function localSdrCardView(state) {
     changeDeviceDisabled: transitional || !state.webUsbSupported,
     gainValue: formatGain(state.gain),
     gainDisabled: transitional,
+    hackrfGain: state.hackrfGain,
     statsHidden: !(adsbActive && state.connected),
     stats: {
       rate: Number.isFinite(state.messagesPerSecond)

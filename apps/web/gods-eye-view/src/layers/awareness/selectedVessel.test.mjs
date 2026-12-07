@@ -24,7 +24,6 @@
 // AIS vessel is selected takes that vessel as its subject.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeAwarenessCohort } from '../../data/militaryAwarenessEngine.js';
 import { createState } from './state.js';
 import { createModel } from './model.js';
 import { createQueries } from './queries.js';
@@ -49,6 +48,7 @@ function contacts(selection) {
       getNearby: () => [],
       getAllPositions: () => [],
       getSelectedInfo: () => selection.vessel,
+      getVesselPhoto: () => null,
     },
     installations: {
       getNearby: () => [],
@@ -71,11 +71,6 @@ function contacts(selection) {
   };
   const focused = [];
   const parts = {
-    navigation: {
-      summarizeAwarenessCohortForNavigation: (items, source) =>
-        summarizeAwarenessCohort(items, source),
-      isFlightLayer: (id) => id === 'flights' || id === 'military',
-    },
     rendering: { renderVisual() {}, scheduleDirectionOverlayUpdate() {} },
     panel: { renderResults() {}, startAwarenessPageRotation() {} },
     focus: {

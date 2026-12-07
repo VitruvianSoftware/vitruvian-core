@@ -47,6 +47,7 @@ function selectionHarness(t) {
     _pickIndexById: new Map(),
     _fireByCardId: new Map([['firms-card:1', fire]]),
     _selectedFire: null,
+    _heldFires: [],
     _contextIds: new Set(),
   };
   const selection = createSelection({
@@ -68,6 +69,7 @@ function selectionHarness(t) {
         confidenceBucket: String,
       },
       cards: { rebuildAmbientLabels() {} },
+      ingestion: { syncHeld: () => false },
     },
     config: {
       id: 'firms',

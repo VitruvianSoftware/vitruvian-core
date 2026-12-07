@@ -21,7 +21,8 @@
  */
 
 import { createStandaloneApplication } from './standalone/application.js';
-import { describeError } from './standalone/errors.js';
+import { startPageLocale } from './i18n/page.js';
+import { describeError } from './app/errors.js';
 import { t } from './i18n/index.js';
 import { initClientSentry, captureClientException } from './sentry.js';
 import { PHOTON_SETTING as photonSetting } from './search/photonSetting.js';
@@ -29,24 +30,30 @@ import { PHOTON_SETTING as photonSetting } from './search/photonSetting.js';
 // Early initialization of client-side Sentry error monitoring
 initClientSentry().catch((err) => console.warn('[Sentry] Client init deferred:', err));
 
-const application = createStandaloneApplication({
-  googleApiKey: import.meta.env.GOOGLE_MAPS_API_KEY,
-  cesiumToken: import.meta.env.CESIUM_ION_TOKEN,
-  geospatial:
-    photonSetting === undefined ? {} : { endpoints: { photon: photonSetting } },
-  allowQaRegistration: import.meta.env.DEV,
-});
+// The page's language loads before any view renders: its catalog, then the
+// application that renders in it.
+const application = startPageLocale(document).then(() =>
+  createStandaloneApplication({
+    googleApiKey: import.meta.env.GOOGLE_MAPS_API_KEY,
+    cesiumToken: import.meta.env.CESIUM_ION_TOKEN,
+    geospatial:
+      photonSetting === undefined
+        ? {}
+        : { endpoints: { photon: photonSetting } },
+    allowQaRegistration: import.meta.env.DEV,
+  }),
+);
 
-application.start().catch((error) => {
-  console.error("God's Eye View initialization failed:", error);
-  captureClientException(error, { phase: 'application.start' });
-  const loaderStatus = document.querySelector('#loading-screen .loader-status');
-  if (loaderStatus) {
+application
+  .then((app) => app.start())
+  .catch((error) => {
+    console.error("God's Eye View initialization failed:", error);
+    captureClientException(error, { phase: 'application.start' });
+    const loaderStatus = document.querySelector(
+      '#loading-screen .loader-status',
+    );
     loaderStatus.textContent = t('Error: {message}', {
       message: describeError(error),
     });
     loaderStatus.style.color = '#ff4444';
-  }
-});
-
-export { application };
+  });

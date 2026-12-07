@@ -29,7 +29,8 @@
 //!
 //!   bazel run //apps/web/gods-eye-view:tle_mirror -- <dir>
 //!
-//! writes <dir>/<group>.txt for each group it fetches, and leaves the file a
+//! writes <dir>/<group>.json (OMM JSON, the format the server asks CelesTrak
+//! for) for each group it fetches, and leaves the file a
 //! failed group already had, so one bad fetch never empties the mirror.
 //!
 //! Standard library only (plus the `curl` binary), and included by path from
@@ -79,19 +80,21 @@ fn url_encode_query_param(input: &str) -> String {
     out
 }
 
-/// CelesTrak's URL for a group, matching `celestrakGroupUrl(group)` and `celestrakTleUrl(group)`.
+/// CelesTrak's URL for a group, matching `celestrakOmmUrl(group)`: the server
+/// asks for OMM JSON, the only GP format that carries six-digit catalog numbers.
 pub fn celestrak_group_url(group: &str) -> String {
     format!(
-        "https://celestrak.org/NORAD/elements/gp.php?GROUP={}&FORMAT=tle",
+        "https://celestrak.org/NORAD/elements/gp.php?GROUP={}&FORMAT=json",
         url_encode_query_param(group)
     )
 }
 
-/// Whether a body holds TLEs (`/^1 /m.test(body) && /^2 /m.test(body)`).
-pub fn has_tle(body: &str) -> bool {
-    let has_line1 = body.lines().any(|line| line.starts_with("1 "));
-    let has_line2 = body.lines().any(|line| line.starts_with("2 "));
-    has_line1 && has_line2
+/// Whether a body holds OMM records: a JSON array with a catalog number in it,
+/// as the server's check (`/^\s*\[/` and at least one parsed record) asks.
+/// An error page, an empty array or a cut-off body fails it.
+pub fn has_omm(body: &str) -> bool {
+    let body = body.trim();
+    body.starts_with('[') && body.ends_with(']') && body.contains("\"NORAD_CAT_ID\"")
 }
 
 #[derive(Debug, Clone)]
@@ -105,8 +108,8 @@ pub fn validate_group_response(resp: Result<HttpResponse, String>) -> Result<Str
     if !(200..300).contains(&r.status) {
         return Err(format!("HTTP {}", r.status));
     }
-    if !has_tle(&r.body) {
-        return Err("no TLE lines in the response".to_string());
+    if !has_omm(&r.body) {
+        return Err("no OMM records in the response".to_string());
     }
     Ok(r.body)
 }
@@ -141,7 +144,7 @@ where
 
         match outcome {
             Ok(body) => {
-                let target = dir.join(format!("{}.txt", group));
+                let target = dir.join(format!("{}.json", group));
                 if let Err(e) = std::fs::write(&target, body.as_bytes()) {
                     failed.push(format!("{}: {}", group, e));
                 }
@@ -297,6 +300,80 @@ pub fn server_group_url(source: &str, group: &str) -> Result<String, String> {
         .iter()
         .map(|(k, v)| format!("{}={}", url_encode_query_param(k), url_encode_query_param(v)))
         .collect();
+    Ok(format!("{}?{}", base, query.join("&")))
+}
+
+/// The URL `celestrakOmmUrl(group)` in src/data/spaceProviderRequests.js
+/// builds: [`server_group_url`]'s URL with the parameters it sets replaced in
+/// place, as `URLSearchParams.set` does. Its body must be exactly
+///
+///   const url = celestrakTleUrl(group);                    (first)
+///   url.searchParams.set('<KEY>', '<literal>');            (any number)
+///   return url;                                            (last)
+///
+/// and anything else is an error.
+pub fn server_omm_url(source: &str, group: &str) -> Result<String, String> {
+    const HEAD: &str = "export function celestrakOmmUrl(group) {";
+    let start = source
+        .find(HEAD)
+        .ok_or_else(|| "celestrakOmmUrl(group) is not declared".to_string())?;
+    let rest = &source[start + HEAD.len()..];
+    let body = &rest[..rest
+        .find("\n}")
+        .ok_or_else(|| "celestrakOmmUrl has no end".to_string())?];
+    let tle = server_group_url(source, group)?;
+    let (base, query) = tle.split_once('?').unwrap_or((&tle, ""));
+    let mut params: Vec<(String, String)> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let mut started = false;
+    let mut returned = false;
+    for raw in body.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let unrecognised = || format!("celestrakOmmUrl: unrecognised statement `{line}`");
+        if returned {
+            return Err(format!("celestrakOmmUrl: statement after return `{line}`"));
+        }
+        if line == "const url = celestrakTleUrl(group);" {
+            if started {
+                return Err(unrecognised());
+            }
+            started = true;
+        } else if let Some(args) = line
+            .strip_prefix("url.searchParams.set(")
+            .and_then(|r| r.strip_suffix(");"))
+        {
+            if !started {
+                return Err(unrecognised());
+            }
+            let (key, value) = args.split_once(", ").ok_or_else(unrecognised)?;
+            let unquote = |s: &str| {
+                s.strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .filter(|s| !s.contains('\'') && !s.contains('\\'))
+                    .map(str::to_string)
+            };
+            let key = url_encode_query_param(&unquote(key).ok_or_else(unrecognised)?);
+            let value = url_encode_query_param(&unquote(value).ok_or_else(unrecognised)?);
+            match params.iter_mut().find(|(k, _)| *k == key) {
+                Some(entry) => entry.1 = value,
+                None => params.push((key, value)),
+            }
+        } else if line == "return url;" && started {
+            returned = true;
+        } else {
+            return Err(unrecognised());
+        }
+    }
+    if !returned {
+        return Err("celestrakOmmUrl does not return its URL".to_string());
+    }
+    let query: Vec<String> = params.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
     Ok(format!("{}?{}", base, query.join("&")))
 }
 

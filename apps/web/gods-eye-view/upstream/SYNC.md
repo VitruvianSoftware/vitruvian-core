@@ -98,7 +98,8 @@ a sync that passed every check was never committed. Work like this instead:
    - `bazel test //apps/web/gods-eye-view:unit_tests //apps/web/gods-eye-view:server_test //apps/web/gods-eye-view:tle_mirror_test //apps/web/gods-eye-view:cesium_assets_test //apps/web/gods-eye-view:upstream_test`
      and the Rust ports of upstream's gates, which CI runs and a sync that changes
      upstream's rules must port: `:scripts_test :check_import_directions_test
-     :check_package_boundaries_test :check_format_scope_test`
+     :check_package_boundaries_test :check_format_scope_test`, and the Rust e2e
+     suite, which reads upstream files by path: `//apps/web/gods-eye-view/tests/e2e:all`
    - `bazel build //apps/web/gods-eye-view:build`
    - `bazel run //tools/license:check`
    - `bazel run //tools/license:verify`: CI runs it too, and it catches what `:check` and `:add` miss.
@@ -124,6 +125,21 @@ a sync that passed every check was never committed. Work like this instead:
    a maintainer must decide.
 
 ## What earlier syncs learned
+
+- In a cloud session (no agent keys), `agent-pr-open.yaml` opens the pull
+  request and titles it with the branch's **oldest** commit's subject, and the
+  session cannot retitle it. On 2026-12-07 a step 3 list fix committed first
+  titled the sync `chore(...)`. Without keys, put step 3's fix in the sync
+  commit (say so in its message) rather than in a commit of its own.
+- Upstream moves files often. A local change to a file upstream moved shows as
+  "upstream deleted it, and this copy changes it": carry the change to the new
+  path (`git diff -M` on the upstream clone finds it) and rename the row.
+- Upstream's CelesTrak provider asks for OMM JSON (2026-12); the TLE mirror
+  publishes `<group>.json` to match. If upstream changes the format again,
+  change `scripts/src/tle_mirror.rs` with it, or production loses satellites.
+- `:unit_tests` is a suite of a sharded `:unit_tests_parallel` and an
+  exclusive `:unit_tests_allocation`, because upstream's tests outgrew one
+  presubmit job. If it times out again, raise the shard count.
 
 - `BUILD.bazel` is named so because a file named `BUILD` collides with upstream's
   `build/` directory on case-insensitive file systems. Never add a `BUILD` file.

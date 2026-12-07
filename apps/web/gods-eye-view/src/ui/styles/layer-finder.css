@@ -165,7 +165,8 @@
 }
 
 /* Rows and group headings the search or filter leaves out. */
-#data-toggles .is-filtered {
+.data-toggle-row.is-filtered,
+.data-layer-group-heading.is-filtered {
   display: none !important;
 }
 

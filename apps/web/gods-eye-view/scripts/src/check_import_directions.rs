@@ -744,7 +744,6 @@ pub fn is_test_file(file: &str) -> bool {
         // Test doubles outside src/testSupport, imported by tests only.
         || file == "src/input/testDoubles.mjs"
         || file == "src/layers/recentImagery/testDoubles.mjs"
-        || file == "src/voice/voiceWorkflowHarness.mjs"
         || file == "src/layers/wildlifeSightings/renderPerformanceFixtures.mjs"
         || file == "src/overlays/worldOverlayAllocation.worker.mjs"
 }
@@ -785,6 +784,35 @@ pub fn is_renderer_file(file: &str) -> bool {
     }
     false
 }
+
+/// Layers describe their row and readout as data (`getRowControls()`) and call
+/// `panel.invalidate()`; the panels draw them. A layer never imports the panel
+/// UI, its stores or Vue.
+pub fn is_layer_module(file: &str) -> bool {
+    file.starts_with("src/layers/") || file.starts_with("src/library/")
+}
+
+pub fn is_panel_ui(file: &str) -> bool {
+    let Some(rest) = file.strip_prefix("src/ui/") else {
+        return false;
+    };
+    rest.starts_with("layerPanel.js")
+        || rest.starts_with("layerPanel/")
+        || rest == "layers.js"
+        || rest == "newsPanel.js"
+        || rest == "recentImagery.js"
+        || rest.starts_with("recentImagery/")
+        || rest.starts_with("stores/")
+}
+
+pub fn is_vue_specifier(specifier: &str) -> bool {
+    specifier == "vue" || specifier.starts_with("vue/")
+}
+
+/// Panel UI imports that predate the rule, as `from -> to`. The list only
+/// shrinks: an entry no longer needed fails the check until it is removed.
+pub const PANEL_UI_ALLOWED: &[&str] =
+    &["src/layers/wind/inspectionMarker.js -> src/ui/stores/windInspection.js"];
 
 pub fn is_compatibility_edge(from: &str, to: &str) -> bool {
     from == "server/providers/local.js" && to == "server/standalone/key-setup.js"
@@ -1216,12 +1244,6 @@ pub fn check_import_directions(root_in: &Path) -> Result<DirectionSummary, Strin
             if is_source_file(file) && is_renderer_file(&to) {
                 report(file, &format!("Source imports rendering/application: {}", to));
             }
-            if file == "src/voice/gevActions.js" && to == "src/data/manager.js" {
-                report(
-                    file,
-                    "Actions must consume feed state without the manager facade",
-                );
-            }
         }
 
         let record = LoadedModule {
@@ -1467,6 +1489,48 @@ pub fn check_import_directions(root_in: &Path) -> Result<DirectionSummary, Strin
             &mut voice_seen,
             &mut report,
         );
+    }
+
+    // Data layers reach neither the panel UI nor Vue.
+    let mut panel_ui_allowed_seen: HashSet<String> = HashSet::new();
+    let mut loaded: Vec<(&String, &LoadedModule)> = modules
+        .iter()
+        .filter_map(|(file, record)| record.as_ref().map(|r| (file, r)))
+        .filter(|(file, _)| is_layer_module(file))
+        .collect();
+    loaded.sort_by(|a, b| a.0.cmp(b.0));
+    for (file, record) in loaded {
+        for specifier in &record.external {
+            if is_vue_specifier(specifier) {
+                report(file, &format!("Data layer imports Vue: {}", specifier));
+            }
+        }
+        for to in &record.edges {
+            if !is_panel_ui(to) {
+                continue;
+            }
+            let edge = format!("{} -> {}", file, to);
+            if PANEL_UI_ALLOWED.contains(&edge.as_str()) {
+                panel_ui_allowed_seen.insert(edge);
+            } else {
+                report(
+                    file,
+                    &format!(
+                        "Data layer imports panel UI: {} (describe it in getRowControls() and call panel.invalidate())",
+                        to
+                    ),
+                );
+            }
+        }
+    }
+    for edge in PANEL_UI_ALLOWED {
+        let from = edge.split(" -> ").next().unwrap_or("");
+        if !panel_ui_allowed_seen.contains(*edge) && root.join(from).exists() {
+            report(
+                "scripts/src/check_import_directions.rs",
+                &format!("Remove the panel UI allowance no import needs: {}", edge),
+            );
+        }
     }
 
     if !errors.is_empty() {
@@ -1758,5 +1822,55 @@ mod tests {
         assert_eq!(json_object_keys_in_order(raw, &["exports", "./a"]), vec!["node"]);
         assert!(json_object_keys_in_order(raw, &["missing"]).is_empty());
         assert!(json_object_keys_in_order("not json", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_data_layer_never_imports_the_panel_ui_its_stores_or_vue() {
+        for (from, source, pattern) in [
+            (
+                "src/layers/demo/index.js",
+                "import { LayerPanel } from '../../ui/layerPanel.js';",
+                "Data layer imports panel UI: src/ui/layerPanel.js",
+            ),
+            (
+                "src/layers/demo/controls.js",
+                "import { createNewsPanel } from '../../ui/newsPanel.js';",
+                "Data layer imports panel UI: src/ui/newsPanel.js",
+            ),
+            (
+                "src/library/demo.js",
+                "import { useDemoStore } from '../ui/stores/demo.js';",
+                "Data layer imports panel UI: src/ui/stores/demo.js",
+            ),
+            (
+                "src/layers/demo/index.js",
+                "import { h, render } from 'vue';",
+                "Data layer imports Vue: vue",
+            ),
+        ] {
+            let f = Fixture::new("{}");
+            f.write("src/ui/layerPanel.js", "");
+            f.write("src/ui/newsPanel.js", "");
+            f.write("src/ui/stores/demo.js", "");
+            f.write(from, source);
+            f.rejects(pattern);
+        }
+        // The panel UI may import what it likes; a layer may import other UI
+        // helpers (units, labels).
+        let f = Fixture::new("{}");
+        f.write("src/ui/unitLabels.js", "");
+        f.write("src/layers/demo/index.js", "import '../../ui/unitLabels.js';");
+        f.write("src/ui/layerPanel.js", "import '../layers/demo/index.js';");
+        assert_eq!(f.check().unwrap().modules, 4);
+    }
+
+    #[test]
+    fn an_allowance_for_an_import_that_is_gone_fails_until_it_is_removed() {
+        let f = Fixture::new("{}");
+        f.write("src/ui/stores/windInspection.js", "");
+        f.write("src/layers/wind/inspectionMarker.js", "");
+        f.rejects(
+            "Remove the panel UI allowance no import needs: src/layers/wind/inspectionMarker.js -> src/ui/stores/windInspection.js",
+        );
     }
 }

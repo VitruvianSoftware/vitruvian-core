@@ -1,0 +1,55 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+import { msg } from '../i18n/index.js';
+
+// The face of a card's lead entry button: the view it enters. An aircraft's
+// cockpit, a satellite's orbital view and a vessel's bridge are built in; a
+// Cockpit subject provider's item (cockpitSubjectProviders.js) shows the
+// provider's own `entryFace` while entry would ride that very item; anything
+// else that can be entered (a train, a bus) shows the cab view.
+const RIDE_FACES = Object.freeze({
+  flights: { icon: 'flight', label: msg('Enter Cockpit') },
+  military: { icon: 'flight', label: msg('Enter Cockpit') },
+  satellites: { icon: 'satellite_alt', label: msg('Orbital view') },
+  'ais-live-vessels': { icon: 'directions_boat', label: msg('Bridge view') },
+});
+const CAB_VIEW = Object.freeze({ icon: 'train', label: msg('Cab view') });
+
+/**
+ * @param {?{layerId?: string, identity?: {id?: *}}} card The open card.
+ * @param {?object} presence The Cockpit's published presence (its entry
+ *   fields: entryAvailable, entryLayerId, entryId, entryFace).
+ * @returns {{icon: string, label: string}}
+ */
+export function rideFaceFor(card, presence) {
+  const builtIn = RIDE_FACES[card?.layerId];
+  if (builtIn) return builtIn;
+  const face = presence?.entryAvailable ? presence.entryFace : null;
+  const sameItem =
+    face &&
+    presence.entryLayerId === card?.layerId &&
+    presence.entryId != null &&
+    card?.identity?.id != null &&
+    String(presence.entryId) === String(card.identity.id);
+  return sameItem ? face : CAB_VIEW;
+}

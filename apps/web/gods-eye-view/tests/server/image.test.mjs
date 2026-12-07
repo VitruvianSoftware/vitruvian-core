@@ -232,14 +232,16 @@ function importedPackages(root) {
   return packages;
 }
 
-const MIRROR_TLE =
-  'ISS (ZARYA)\n1 25544U 98067A   26280.50000000  .00010000  00000-0  18000-3 0  9990\n2 25544  51.6400 100.0000 0005000 100.0000 260.0000 15.50000000400000\n';
+// OMM JSON, the format the server asks CelesTrak for and the mirror publishes.
+const MIRROR_TLE = JSON.stringify([
+  { OBJECT_NAME: 'ISS (ZARYA)', NORAD_CAT_ID: 25544, EPOCH: '2026-10-07T12:00:00.000000' },
+]);
 
-/** A TLE mirror on loopback that holds only stations.txt. */
+/** A TLE mirror on loopback that holds only stations.json. */
 async function startMirror() {
   const mirror = http.createServer((req, res) => {
-    if (req.url === '/tle/stations.txt') {
-      res.writeHead(200, { 'Content-Type': 'text/plain' });
+    if (req.url === '/tle/stations.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(MIRROR_TLE);
       return;
     }

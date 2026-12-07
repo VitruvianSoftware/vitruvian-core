@@ -1,0 +1,106 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createAirQualityLayer } from './index.js';
+import { fromDegrees } from '../../geo/ellipsoid.js';
+import { bindFakeDraw } from '../../testSupport/fakeDrawPort.mjs';
+import { layerSnapshot } from '../../data/layerSnapshot.js';
+
+const ALL = ['PM2.5', 'PM10', 'O3', 'NO2', 'SO2', 'CO'];
+const def = (id, extra = {}) => ({
+  id,
+  title: id,
+  label: `Air quality · ${id}`,
+  network: id.toUpperCase(),
+  coverage: id,
+  observation: true,
+  direct: true,
+  parameters: ALL,
+  ...extra,
+});
+function harness(answers, definitions) {
+  const viewer = { canvas: { clientWidth: 800, clientHeight: 600 } };
+  bindFakeDraw(viewer, {
+    camera: {
+      on: () => () => {},
+      viewRectangle: () => ({ west: 10, south: -40, east: 35, north: -20 }),
+    },
+    query: {
+      pickEllipsoid: (x, y) =>
+        fromDegrees(18.42 + (x - 400) * 0.001, -33.92 + (300 - y) * 0.001),
+      isOccluded: () => false,
+    },
+  });
+  const layer = createAirQualityLayer({
+    source: {
+      definitions,
+      async getSnapshot({ provider }) {
+        const a = answers[provider];
+        if (a instanceof Error) throw a;
+        return a ?? [];
+      },
+    },
+    overlayHost: { setEntries() {}, setVisible() {}, clearSource() {} },
+  });
+  layer.init(viewer);
+  layer.enable();
+  return layer;
+}
+const reading = (provider, parameter, value) => ({
+  id: `${provider}:ct:${parameter}`,
+  provider,
+  stationId: 'ct',
+  name: 'Cape Town',
+  zone: 'WC',
+  lat: -33.92,
+  lon: 18.42,
+  parameter,
+  scale: parameter,
+  units: 'µg/m³',
+  value,
+  label: `${value}`,
+  kind: 'observation',
+  averagingMinutes: 60,
+  observedMs: Date.now() - 600000,
+  color: '#8cb4ce',
+});
+const flush = () => new Promise((r) => setImmediate(r));
+const noKey = () =>
+  Object.assign(new Error('Provider API key required'), { code: 'no_key' });
+
+test('analyst provider availability', async () => {
+  const layer = harness({ openaq: noKey() }, [
+    def('openaq', { requiresKeyId: 'openaq', direct: false }),
+  ]);
+  await layer.update();
+  await flush();
+  const stats = layer.getStats();
+  const snap = layerSnapshot({
+    id: 'air-quality',
+    name: 'Air quality',
+    enabled: true,
+    stats,
+  });
+  assert.notEqual(snap.feedState, 'nominal');
+});

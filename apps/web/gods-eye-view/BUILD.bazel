@@ -58,35 +58,65 @@ vite.vite(
     out_dirs = ["dist"],
 )
 
-js_test(
-    name = "unit_tests",
-    # Upstream's suite is ~6000 subtests: past 300 s under the sandbox.
-    size = "large",
-    chdir = package_name(),
-    data = glob(
-        [
-            "src/**",
-            "dev/**",
-            "scripts/**",
-            "public/**",
-            "config/**",
-            "docs/**",
-            "changelog.d/**",
-            "pinokio/**",
-            "tools/**",
-            "server/**",
-            "build/**",
-        ],
-        exclude = ["scripts/src/**"],
-    ) + glob(
-        ["*"],
-        exclude = ["BUILD.bazel"],
-    ) + [
-        # src/tooling/streetLevelQa.test.mjs reads upstream's CI workflow.
-        ".github/workflows/ci.yml",
-        ":node_modules",
+UNIT_TEST_DATA = glob(
+    [
+        "src/**",
+        "dev/**",
+        "scripts/**",
+        "public/**",
+        "config/**",
+        "docs/**",
+        "changelog.d/**",
+        "pinokio/**",
+        "tools/**",
+        "server/**",
+        "build/**",
     ],
+    exclude = ["scripts/src/**"],
+) + glob(
+    ["*"],
+    exclude = ["BUILD.bazel"],
+) + [
+    # src/tooling/streetLevelQa.test.mjs reads upstream's CI workflow.
+    ".github/workflows/ci.yml",
+    ":node_modules",
+]
+
+# Upstream's suite (scripts/run-unit-tests.mjs) in two parts, run as one
+# `:unit_tests`. Its ~20000 subtests outgrew one test's timeout, and remotely
+# one worker's 30-minute presubmit job, so the ordinary files are sharded
+# (each shard runs every fourth file); scripts/bazel-unit-tests.mjs picks the
+# part from GEV_UNIT_PART.
+js_test(
+    name = "unit_tests_parallel",
+    size = "large",
+    timeout = "eternal",
+    chdir = package_name(),
+    data = UNIT_TEST_DATA,
     entry_point = "scripts/bazel-unit-tests.mjs",
+    env = {"GEV_UNIT_PART": "parallel"},
+    shard_count = 4,
+)
+
+# The GC-bracketed allocation probes, which upstream runs after the parallel
+# pass, need the machine to themselves: exclusive when run locally, where
+# the shards above would otherwise share its cores.
+js_test(
+    name = "unit_tests_allocation",
+    size = "medium",
+    chdir = package_name(),
+    data = UNIT_TEST_DATA,
+    entry_point = "scripts/bazel-unit-tests.mjs",
+    env = {"GEV_UNIT_PART": "allocation"},
+    tags = ["exclusive-if-local"],
+)
+
+test_suite(
+    name = "unit_tests",
+    tests = [
+        ":unit_tests_allocation",
+        ":unit_tests_parallel",
+    ],
 )
 
 # Boots server.mjs from the Dockerfile's runtime-stage layout and checks it

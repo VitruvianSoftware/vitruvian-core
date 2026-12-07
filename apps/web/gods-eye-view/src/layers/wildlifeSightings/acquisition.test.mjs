@@ -73,6 +73,7 @@ function harness(source = { getSnapshot: async () => [] }) {
     rowById: new Map(),
     selectedId: null,
     selectedRow: null,
+    heldRows: new WeakSet(),
     confirmed: false,
     taxa: 'all',
     drawnParams: null,
@@ -81,7 +82,7 @@ function harness(source = { getSnapshot: async () => [] }) {
     lastUpdate: null,
     retryAt: 0,
     failures: 0,
-    controlsListener: () => notifications++,
+    panel: { invalidate: () => notifications++ },
   };
   bindWildlifeViewer(state.viewer);
   const services = {
@@ -109,6 +110,9 @@ function harness(source = { getSnapshot: async () => [] }) {
       clear: noop,
       destroy: noop,
       requestRender: noop,
+      beginBatch: noop,
+      endBatch: noop,
+      deactivate: noop,
     },
     photos: { clear: noop, destroy: noop },
     selection: {
@@ -121,6 +125,7 @@ function harness(source = { getSnapshot: async () => [] }) {
       refreshContexts: noop,
       syncCredits: noop,
       remove: noop,
+      retainedAmbientRows: () => [],
       clear() {
         state.selectedId = null;
         state.selectedRow = null;
@@ -530,6 +535,7 @@ test('a selected observation survives omitted samples, zoom, changed filters and
   rows = [refreshed];
   await h.layer.update();
   assert.equal(h.state.selectedRow, refreshed);
+  assert.equal(h.state.heldRows.has(refreshed), false);
   h.parts.selection.clear();
   rows = [];
   await h.layer.update();

@@ -49,6 +49,7 @@ const INSTRUCTIONS =
 export function createLocalMcpServer({
   apiBase = DEFAULT_API_BASE,
   fetchImpl,
+  photonUrl,
   panelKey = randomBytes(32).toString('base64url'),
 } = {}) {
   const { version } = JSON.parse(
@@ -63,7 +64,12 @@ export function createLocalMcpServer({
     catalog: catalogForSurface(
       composeCatalog({
         tools: coreTools,
-        services: createLocalToolServices({ apiBase, fetchImpl, panelKey }),
+        services: createLocalToolServices({
+          apiBase,
+          fetchImpl,
+          photonUrl,
+          panelKey,
+        }),
       }),
       'mcp',
     ),
