@@ -172,6 +172,7 @@ private final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
     var resetCount = 0
     var batchCalls = 0
     var streamFinalizeCalls = 0
+    var shutdownCalls = 0
 
     func ensureRuntime(onProgress: @escaping @Sendable (Double) -> Void) throws -> URL {
         URL(fileURLWithPath: "/tmp/fake/libtranscribe.dylib")
@@ -210,7 +211,9 @@ private final class FakeEngine: TranscriptionEngine, @unchecked Sendable {
         lock.withLock { resetCount += 1 }
     }
 
-    func shutdown() {}
+    func shutdown() {
+        lock.withLock { shutdownCalls += 1 }
+    }
 }
 
 private final class FakeDownloader: ModelDownloading, @unchecked Sendable {
@@ -610,5 +613,120 @@ final class ScribeToolCoreTests: XCTestCase {
         host.supportedFeatures = [.openSettings, .choice, .sections]
         let modernAnswer = scribe.islandEvent(PanelEvent(block: "open_settings", kind: .tap))
         XCTAssertEqual(modernAnswer, .open(ScribeTool.settingsPanel))
+    }
+
+    func testIdleWorkerUnloadsAfterTimeoutAndRespawnsOnNextDictation() throws {
+        let root = try makeTempDir("idle-unload")
+        let dataDir = root.appendingPathComponent("ToolData", isDirectory: true)
+        let hfDir = root.appendingPathComponent("hf-hub", isDirectory: true)
+        let catalog = sampleCatalog()
+        let model = try XCTUnwrap(catalog.model(id: "parakeet-unified-en-0.6b"))
+        _ = try installFakeHFModel(hubDir: hfDir, model: model)
+
+        let host = FakeHost()
+        let audio = FakeAudioCapture()
+        let engine = FakeEngine()
+        let downloader = FakeDownloader()
+        let history = try SQLiteHistoryStore(databaseURL: dataDir.appendingPathComponent("history.sqlite"))
+        let clock = FakeClock()
+
+        let scribe = ScribeTool(
+            host: host,
+            catalog: catalog,
+            resolver: ModelResolver(dataFolder: dataDir, huggingFaceHubDir: hfDir, bundleRoot: root),
+            audio: audio,
+            engine: engine,
+            downloader: downloader,
+            history: history,
+            clock: { clock.now() },
+            idleUnloadSeconds: 300
+        )
+        scribe.start()
+
+        // Complete a dictation so the worker is active.
+        try scribe.toggleDictation()
+        clock.advance(by: 1.0)
+        try scribe.toggleDictation()
+        let deadline = Date().addingTimeInterval(3.0)
+        while scribe.state != .idle && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(scribe.state, .idle)
+
+        // Before the idle timeout expires, tick() must keep the worker warm.
+        clock.advance(by: 299)
+        scribe.tick()
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertEqual(engine.lock.withLock { engine.shutdownCalls }, 0)
+
+        // Once idle >= 300s, tick() shuts down the worker once and clears activeBackendName.
+        clock.advance(by: 2)
+        scribe.tick()
+        let shutdownDeadline = Date().addingTimeInterval(3.0)
+        while engine.lock.withLock({ engine.shutdownCalls }) < 1 && Date() < shutdownDeadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(engine.lock.withLock { engine.shutdownCalls }, 1)
+        XCTAssertNil(scribe.activeBackendName)
+
+        // Subsequent ticks while still idle must not call shutdown() repeatedly.
+        clock.advance(by: 600)
+        scribe.tick()
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertEqual(engine.lock.withLock { engine.shutdownCalls }, 1)
+
+        // A second dictation re-arms the idle timer and unloads again after 300s.
+        try scribe.toggleDictation()
+        clock.advance(by: 1.0)
+        try scribe.toggleDictation()
+        let deadline2 = Date().addingTimeInterval(3.0)
+        while (scribe.state != .idle || engine.lock.withLock { engine.streamFinalizeCalls } < 2) && Date() < deadline2 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        clock.advance(by: 301)
+        scribe.tick()
+        let shutdownDeadline2 = Date().addingTimeInterval(3.0)
+        while engine.lock.withLock({ engine.shutdownCalls }) < 2 && Date() < shutdownDeadline2 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(engine.lock.withLock { engine.shutdownCalls }, 2)
+    }
+
+    func testIdleWorkerDoesNotUnloadWhileRecording() throws {
+        let root = try makeTempDir("idle-recording")
+        let dataDir = root.appendingPathComponent("ToolData", isDirectory: true)
+        let hfDir = root.appendingPathComponent("hf-hub", isDirectory: true)
+        let catalog = sampleCatalog()
+        let model = try XCTUnwrap(catalog.model(id: "parakeet-unified-en-0.6b"))
+        _ = try installFakeHFModel(hubDir: hfDir, model: model)
+
+        let host = FakeHost()
+        let audio = FakeAudioCapture()
+        let engine = FakeEngine()
+        let downloader = FakeDownloader()
+        let history = try SQLiteHistoryStore(databaseURL: dataDir.appendingPathComponent("history.sqlite"))
+        let clock = FakeClock()
+
+        let scribe = ScribeTool(
+            host: host,
+            catalog: catalog,
+            resolver: ModelResolver(dataFolder: dataDir, huggingFaceHubDir: hfDir, bundleRoot: root),
+            audio: audio,
+            engine: engine,
+            downloader: downloader,
+            history: history,
+            clock: { clock.now() },
+            idleUnloadSeconds: 300
+        )
+        scribe.start()
+
+        try scribe.toggleDictation()
+        // Long dictation (> 300s) must never shut down the active worker mid-recording.
+        clock.advance(by: 600)
+        scribe.tick()
+        Thread.sleep(forTimeInterval: 0.05)
+        XCTAssertEqual(engine.lock.withLock { engine.shutdownCalls }, 0)
+
+        scribe.cancelDictation()
     }
 }
