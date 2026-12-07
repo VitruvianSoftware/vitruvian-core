@@ -124,6 +124,10 @@ _IGNORE_GLOBS = [
     # Vendored MIT upstream DashHub core (Copyright 2026 Alexis Thierry-Bellefond);
     # keep upstream copyright intact without overwriting headers.
     "apps/extensions/atrium/vitruvian-hub/upstream/**",
+    # Vendored MIT upstream Handy assets (Copyright 2025 CJ Pais) and
+    # transcribe.cpp headers (MIT); keep upstream files verbatim.
+    "apps/extensions/atrium/vitruvian-scribe/upstream/**",
+    "apps/extensions/atrium/vitruvian-scribe/third_party/**",
 ]
 
 _LICENSE_FLAG = "mit"

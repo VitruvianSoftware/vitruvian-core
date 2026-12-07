@@ -1,0 +1,100 @@
+# base	81acb85ccc0a08e920e00264edb0c32a08213066	tree	e600cc5ee4834b9ce73991a39a9489cf08d3e59a
+.cargo/	deleted	Upstream Rust Cargo config not used by Swift Atrium extension
+.gitattributes	deleted	Upstream repository metadata excluded from vendored assets
+.github/	deleted	Upstream GitHub workflows excluded from vendored assets
+.gitignore	deleted	Upstream repository metadata excluded from vendored assets
+.nix/	deleted	Upstream Nix packaging excluded from vendored assets
+.prettierignore	deleted	Upstream frontend formatter config excluded from vendored assets
+.prettierrc	deleted	Upstream frontend formatter config excluded from vendored assets
+.vscode/	deleted	Upstream editor config excluded from vendored assets
+AGENTS.md	deleted	Upstream repository guide excluded from vendored assets
+BUILD.md	deleted	Upstream build docs excluded from vendored assets
+CLAUDE.md	deleted	Upstream repository guide excluded from vendored assets
+CONTRIBUTING.md	deleted	Upstream contribution docs excluded from vendored assets
+CONTRIBUTING_TRANSLATIONS.md	deleted	Upstream translation docs excluded from vendored assets
+README.md	deleted	Upstream README (contains Handy branding) excluded
+bun.lock	deleted	Upstream frontend lockfile excluded from vendored assets
+docs/	deleted	Upstream docs excluded from vendored assets
+eslint.config.js	deleted	Upstream frontend linter config excluded from vendored assets
+flake.lock	deleted	Upstream Nix flake excluded from vendored assets
+flake.nix	deleted	Upstream Nix flake excluded from vendored assets
+index.html	deleted	Upstream Tauri frontend excluded; replaced by Atrium Protocol 2 panels
+nix/	deleted	Upstream Nix packaging excluded from vendored assets
+package.json	deleted	Upstream Tauri frontend manifest excluded from vendored assets
+playwright.config.ts	deleted	Upstream frontend test config excluded from vendored assets
+public/	deleted	Upstream frontend public assets (includes Handy brand assets) excluded
+scripts/	deleted	Upstream release scripts excluded from vendored assets
+sponsor-images/	deleted	Upstream sponsor and brand images excluded
+src/	deleted	Upstream React frontend excluded; replaced by Atrium Protocol 2 panels
+tests/	deleted	Upstream E2E tests excluded from vendored assets
+tsconfig.json	deleted	Upstream TypeScript config excluded from vendored assets
+tsconfig.node.json	deleted	Upstream TypeScript config excluded from vendored assets
+vite.config.ts	deleted	Upstream Vite config excluded from vendored assets
+src-tauri/.gitignore	deleted	Upstream Tauri crate metadata excluded
+src-tauri/Cargo.lock	deleted	Upstream Tauri Rust lockfile excluded; Scribe is native Swift
+src-tauri/Cargo.toml	deleted	Upstream Tauri Rust manifest excluded; Scribe is native Swift
+src-tauri/Entitlements.plist	deleted	Upstream macOS entitlements excluded; Atrium owns extension entitlements
+src-tauri/Info.plist	deleted	Upstream macOS bundle metadata excluded; Atrium owns host Info.plist
+src-tauri/build.rs	deleted	Upstream Rust build script excluded
+src-tauri/capabilities/	deleted	Upstream Tauri capability files excluded
+src-tauri/gen/	deleted	Upstream Tauri generated schemas excluded
+src-tauri/icons/	deleted	Upstream Handy app icons and trademark assets strictly excluded
+src-tauri/nsis/	deleted	Upstream Windows installer scripts excluded
+src-tauri/rustfmt.toml	deleted	Upstream Rust formatter config excluded
+src-tauri/swift/	deleted	Upstream Tauri Swift helpers excluded
+src-tauri/tauri.conf.json	deleted	Upstream Tauri app config excluded
+src-tauri/tauri.windows.conf.json	deleted	Upstream Windows Tauri config excluded
+src-tauri/tests/	deleted	Upstream Rust integration tests excluded
+src-tauri/resources/default_settings.json	deleted	Upstream Tauri settings replaced by vitruvian-tool.json preferences
+src-tauri/resources/handy.png	deleted	Upstream Handy brand asset strictly excluded
+src-tauri/resources/handy_warning.png	deleted	Upstream Handy brand asset strictly excluded
+src-tauri/resources/marimba_start.wav	deleted	Upstream UI sound excluded
+src-tauri/resources/marimba_stop.wav	deleted	Upstream UI sound excluded
+src-tauri/resources/pop_start.wav	deleted	Upstream UI sound excluded
+src-tauri/resources/pop_stop.wav	deleted	Upstream UI sound excluded
+src-tauri/resources/recording.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/transcribing.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_idle.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_idle_dark.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_idle_warning.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_idle_warning_dark.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_recording.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_recording_dark.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_transcribing.png	deleted	Upstream Handy tray icon excluded
+src-tauri/resources/tray_transcribing_dark.png	deleted	Upstream Handy tray icon excluded
+src-tauri/src/actions.rs	deleted	Upstream Tauri Rust runtime replaced by Swift ScribeToolCore
+src-tauri/src/apple_intelligence.rs	deleted	Upstream Tauri Rust runtime replaced by Swift ScribeToolCore
+src-tauri/src/audio_feedback.rs	deleted	Upstream Tauri Rust runtime replaced by Swift ScribeToolCore
+src-tauri/src/audio_toolkit/	deleted	Upstream Rust audio toolkit replaced by AVAudioEngine + TextPostProcessor
+src-tauri/src/autostart.rs	deleted	Upstream Tauri autostart replaced by Atrium onLaunch activation
+src-tauri/src/catalog/mod.rs	deleted	Upstream Rust catalog loader replaced by Swift ModelCatalog.swift
+src-tauri/src/chinese_script.rs	deleted	Upstream Tauri Rust runtime excluded
+src-tauri/src/cli.rs	deleted	Upstream Tauri CLI replaced by ScribeTool CLI
+src-tauri/src/clipboard.rs	deleted	Upstream clipboard helper replaced by Atrium clipboard/writeText and keystrokes/paste
+src-tauri/src/commands/	deleted	Upstream Tauri IPC commands replaced by Protocol 2 commands and panels
+src-tauri/src/engine_supervisor/	deleted	Upstream Rust supervisor replaced by Swift WorkerClient and TranscribeWorker
+src-tauri/src/helpers/	deleted	Upstream Tauri Rust helpers excluded
+src-tauri/src/input.rs	deleted	Upstream enigo input replaced by Atrium keystrokes/paste
+src-tauri/src/language_detection/	deleted	Upstream language detection helper excluded
+src-tauri/src/languages.rs	deleted	Upstream Rust language list replaced by Swift language preferences
+src-tauri/src/lib.rs	deleted	Upstream Tauri entrypoint excluded
+src-tauri/src/llm_client.rs	deleted	Upstream post-processing LLM client excluded
+src-tauri/src/main.rs	deleted	Upstream Tauri binary entrypoint excluded
+src-tauri/src/managers/	deleted	Upstream Tauri managers replaced by Swift ScribeToolCore
+src-tauri/src/memory.rs	deleted	Upstream Rust memory helper excluded
+src-tauri/src/notices.rs	deleted	Upstream Tauri notices replaced by Atrium notify/hud
+src-tauri/src/overlay.rs	deleted	Upstream Tauri overlay replaced by Atrium island panel and status
+src-tauri/src/paste_tx/	deleted	Upstream paste transaction helper replaced by Atrium TransientPaste
+src-tauri/src/portable.rs	deleted	Upstream Windows portable mode excluded
+src-tauri/src/primary_selection.rs	deleted	Upstream Linux X11 primary selection excluded
+src-tauri/src/secure_input.rs	deleted	Upstream secure input helper excluded
+src-tauri/src/settings.rs	deleted	Upstream Tauri store replaced by Atrium preferences storage
+src-tauri/src/shortcut/	deleted	Upstream shortcut manager replaced by Atrium shortcut surface
+src-tauri/src/signal_handle.rs	deleted	Upstream POSIX signal handler excluded
+src-tauri/src/system_languages.rs	deleted	Upstream system language helper excluded
+src-tauri/src/transcription_coordinator.rs	deleted	Upstream coordinator replaced by Swift ScribeTool state machine
+src-tauri/src/transcription_hook.rs	deleted	Upstream transcription hook excluded
+src-tauri/src/tray.rs	deleted	Upstream system tray replaced by Atrium island status
+src-tauri/src/tray_i18n.rs	deleted	Upstream tray i18n excluded
+src-tauri/src/utils.rs	deleted	Upstream Tauri utils excluded
+src-tauri/src/webkit_renderer.rs	deleted	Upstream Linux WebKit helper excluded

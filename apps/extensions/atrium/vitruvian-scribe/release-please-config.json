@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "bump-minor-pre-major": true,
+  "bump-patch-for-minor-pre-major": true,
+  "include-component-in-tag": true,
+  "include-v-in-tag": true,
+  "tag-separator": "-",
+  "bootstrap-sha": "36bfdeb2e095278f6fd3ad3849be5d2c778eeac4",
+  "packages": {
+    "apps/extensions/atrium/vitruvian-scribe": {
+      "package-name": "vitruvian-scribe",
+      "component": "vitruvian-scribe",
+      "changelog-path": "CHANGELOG.md",
+      "initial-version": "0.1.0",
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "vitruvian-tool.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "generic",
+          "path": "Sources/ScribeToolCore/Version.swift"
+        }
+      ]
+    }
+  }
+}

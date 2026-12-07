@@ -1,0 +1,305 @@
+{
+  "id": "dev.vitruvian.scribe",
+  "name": {
+    "en": "Vitruvian Scribe"
+  },
+  "description": {
+    "en": "Offline macOS speech-to-text dictation powered by transcribe.cpp (Metal/CPU) with live streaming preview, Silero VAD, and auto-paste."
+  },
+  "version": "0.1.0",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "MIT",
+  "icon": "waveform",
+  "uses": [
+    "clipboard.write",
+    "keystrokes",
+    "notify",
+    "open",
+    "storage"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "toggleDictation",
+        "title": {
+          "en": "Toggle Dictation"
+        },
+        "icon": "waveform",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "cancelDictation",
+        "title": {
+          "en": "Cancel Dictation"
+        },
+        "icon": "xmark.circle",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "pasteLastTranscript",
+        "title": {
+          "en": "Paste Last Transcript"
+        },
+        "icon": "doc.on.clipboard",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "copyLastTranscript",
+        "title": {
+          "en": "Copy Last Transcript"
+        },
+        "icon": "doc.on.doc",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "scribe",
+        "title": {
+          "en": "Vitruvian Scribe"
+        },
+        "placement": "island",
+        "icon": "waveform"
+      },
+      {
+        "id": "settings",
+        "title": {
+          "en": "Vitruvian Scribe"
+        },
+        "placement": "settings"
+      }
+    ],
+    "status": {
+      "placement": "island",
+      "activity": true
+    }
+  },
+  "preferences": [
+    {
+      "id": "selectedModel",
+      "title": {
+        "en": "Speech model"
+      },
+      "type": "string",
+      "default": "parakeet-unified-en-0.6b",
+      "options": [
+        {
+          "value": "parakeet-unified-en-0.6b",
+          "title": {
+            "en": "Parakeet Unified English 0.6B (697 MB)"
+          }
+        },
+        {
+          "value": "nemotron-3.5-asr-streaming-0.6b",
+          "title": {
+            "en": "Nemotron Streaming 3.5 (716 MB, 32 langs)"
+          }
+        },
+        {
+          "value": "canary-180m-flash",
+          "title": {
+            "en": "Canary 180M Flash (208 MB, Fast)"
+          }
+        },
+        {
+          "value": "whisper-small",
+          "title": {
+            "en": "Whisper Small (257 MB, 99 langs)"
+          }
+        },
+        {
+          "value": "whisper-medium",
+          "title": {
+            "en": "Whisper Medium (793 MB, 99 langs)"
+          }
+        },
+        {
+          "value": "whisper-large-v3-turbo",
+          "title": {
+            "en": "Whisper Large v3 Turbo (845 MB, 100 langs)"
+          }
+        },
+        {
+          "value": "parakeet-tdt-0.6b-v3",
+          "title": {
+            "en": "Parakeet TDT 0.6B v3 (705 MB, 25 langs)"
+          }
+        },
+        {
+          "value": "parakeet-tdt_ctc-110m",
+          "title": {
+            "en": "Parakeet TDT-CTC 110M (129 MB, Compact)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "outputMode",
+      "title": {
+        "en": "Output mode"
+      },
+      "type": "string",
+      "default": "paste",
+      "options": [
+        {
+          "value": "paste",
+          "title": {
+            "en": "Auto-paste at cursor"
+          }
+        },
+        {
+          "value": "copy",
+          "title": {
+            "en": "Copy to clipboard"
+          }
+        },
+        {
+          "value": "pasteAndCopy",
+          "title": {
+            "en": "Auto-paste and keep in clipboard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "language",
+      "title": {
+        "en": "Spoken language"
+      },
+      "type": "string",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "title": {
+            "en": "Auto-detect"
+          }
+        },
+        {
+          "value": "en",
+          "title": {
+            "en": "English"
+          }
+        },
+        {
+          "value": "es",
+          "title": {
+            "en": "Spanish"
+          }
+        },
+        {
+          "value": "fr",
+          "title": {
+            "en": "French"
+          }
+        },
+        {
+          "value": "de",
+          "title": {
+            "en": "German"
+          }
+        },
+        {
+          "value": "it",
+          "title": {
+            "en": "Italian"
+          }
+        },
+        {
+          "value": "pt",
+          "title": {
+            "en": "Portuguese"
+          }
+        },
+        {
+          "value": "ja",
+          "title": {
+            "en": "Japanese"
+          }
+        },
+        {
+          "value": "ko",
+          "title": {
+            "en": "Korean"
+          }
+        },
+        {
+          "value": "zh",
+          "title": {
+            "en": "Chinese"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inputDevice",
+      "title": {
+        "en": "Microphone UID (blank for system default)"
+      },
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "useVad",
+      "title": {
+        "en": "Trim silence with Silero VAD"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "streamingPreview",
+      "title": {
+        "en": "Show live streaming preview"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "removeFillerWords",
+      "title": {
+        "en": "Remove filler words (um, uh)"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "saveHistory",
+      "title": {
+        "en": "Save recent transcripts locally"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "showIslandStatus",
+      "title": {
+        "en": "Show Scribe status on closed island"
+      },
+      "type": "boolean",
+      "default": true
+    }
+  ],
+  "activation": [
+    "onLaunch"
+  ],
+  "runtime": {
+    "kind": "external",
+    "exec": "bin/tool"
+  }
+}

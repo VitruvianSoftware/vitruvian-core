@@ -1,0 +1,277 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Vitruvian Scribe extension (dev.vitruvian.scribe): offline macOS speech-to-text.
+
+Hand-written: Gazelle has no Swift or Rust here. Swift/macOS targets are tagged
+`manual` and constrained to Apple toolchains so Linux `bazel test //...` runs the
+platform-independent manifest, catalog, version, and publisher checks while the
+macOS pipeline unit (`xcode-27`) builds and tests Swift, conformance, and minos.
+"""
+
+# gazelle:ignore
+
+load("@build_bazel_rules_swift//swift:swift_binary.bzl", "swift_binary")
+load("@build_bazel_rules_swift//swift:swift_interop_hint.bzl", "swift_interop_hint")
+load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//packages/upstream-track:defs.bzl", "upstream_tracking")
+load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
+load("//tools/pipeline:defs.bzl", "pipeline_unit")
+load("//tools/swift-test-preferences:defs.bzl", "swift_test")
+load(":tool_folder.bzl", "vitruvian_scribe_folder")
+
+package(default_visibility = ["//apps/extensions/atrium/vitruvian-scribe:__subpackages__"])
+
+MACOS_ONLY = ["@platforms//os:macos"]
+
+# Header-only C module exposing transcribe.cpp v0.5.2 ABI structs to Swift.
+# libtranscribe.dylib itself is provisioned on first run and loaded via dlopen.
+swift_interop_hint(
+    name = "CTranscribe_interop",
+    module_map = "third_party/transcribe-cpp/include/module.modulemap",
+    module_name = "CTranscribe",
+)
+
+cc_library(
+    name = "CTranscribe",
+    hdrs = [
+        "third_party/transcribe-cpp/include/transcribe.h",
+        "third_party/transcribe-cpp/include/transcribe/vad.h",
+    ],
+    aspect_hints = [":CTranscribe_interop"],
+    includes = ["third_party/transcribe-cpp/include"],
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+)
+
+swift_library(
+    name = "ScribeToolCore",
+    srcs = glob(["Sources/ScribeToolCore/*.swift"]),
+    features = ["swift.enable_v6"],
+    linkopts = ["-lsqlite3"],
+    module_name = "ScribeToolCore",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":CTranscribe",
+        "//packages/vitruvian-sdk:VitruvianToolKit",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+swift_test(
+    name = "ScribeToolCoreTests",
+    size = "small",
+    srcs = glob(["Tests/ScribeToolCoreTests/*.swift"]),
+    data = [
+        "upstream/src-tauri/src/catalog/catalog.json",
+        "vitruvian-tool.json",
+    ],
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":ScribeToolCore",
+        "//packages/vitruvian-sdk:VitruvianToolKit",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+swift_binary(
+    name = "scribe-tool",
+    srcs = glob(["Sources/ScribeTool/*.swift"]),
+    features = ["swift.enable_v6"],
+    linkopts = ["-lsqlite3"],
+    module_name = "ScribeTool",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":ScribeToolCore",
+        "//packages/vitruvian-sdk:VitruvianToolKit",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+filegroup(
+    name = "upstream_files",
+    srcs = glob(["upstream/**"]),
+)
+
+vitruvian_scribe_folder(
+    name = "tool-folder",
+    binary = ":scribe-tool",
+    license_file = "LICENSE",
+    manifest = "vitruvian-tool.json",
+    notices_file = "THIRD_PARTY_NOTICES.md",
+    out_name = "built/vitruvian-scribe",
+    tags = ["manual"],
+    target_compatible_with = MACOS_ONLY,
+    upstream = [":upstream_files"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs `vitruvian-tool validate` and the full SDK Protocol 2 conformance suite
+# against the assembled folder with VITRUVIAN_SCRIBE_DRY_RUN=1.
+rust_test(
+    name = "conformance_test",
+    size = "small",
+    srcs = ["scripts/src/conformance_test.rs"],
+    data = [
+        ":tool-folder",
+        "//packages/vitruvian-sdk:conformance",
+        "//packages/vitruvian-sdk:vitruvian-tool",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_FOLDER": "$(rootpath :tool-folder)",
+        "CONFORMANCE_BIN": "$(rootpath //packages/vitruvian-sdk:conformance)",
+        "VALIDATE_BIN": "$(rootpath //packages/vitruvian-sdk:vitruvian-tool)",
+    },
+    tags = [
+        "block-network",
+        "manual",
+    ],
+    target_compatible_with = MACOS_ONLY,
+)
+
+# Holds bin/tool's LC_BUILD_VERSION minos <= Vitruvian Atrium's LSMinimumSystemVersion.
+rust_test(
+    name = "minos_test",
+    size = "small",
+    srcs = ["scripts/src/minos_test.rs"],
+    data = [
+        ":scribe-tool",
+        "//catalog:app_info_plist",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_PATH": "$(rootpath :scribe-tool)",
+        "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
+    },
+    tags = ["manual"],
+    target_compatible_with = MACOS_ONLY,
+    deps = ["//catalog:catalog_lib"],
+)
+
+# Linux-safe: checks vitruvian-tool.json release-please layout + lockstep with
+# release-please-config.json, .release-please-manifest.json, and Version.swift.
+rust_test(
+    name = "version_test",
+    size = "small",
+    srcs = ["scripts/src/version_test.rs"],
+    data = [
+        ".release-please-manifest.json",
+        "Sources/ScribeToolCore/Version.swift",
+        "release-please-config.json",
+        "vitruvian-tool.json",
+    ],
+    edition = "2021",
+    env = {
+        "MANIFEST_PATH": "$(rootpath vitruvian-tool.json)",
+        "RP_CONFIG_PATH": "$(rootpath release-please-config.json)",
+        "RP_MANIFEST_PATH": "$(rootpath .release-please-manifest.json)",
+        "VERSION_SWIFT_PATH": "$(rootpath Sources/ScribeToolCore/Version.swift)",
+    },
+    deps = [
+        "//packages/vitruvian-sdk:conformance_lib",
+        "@crates//:serde_json",
+    ],
+)
+
+# Linux-safe: checks vendored Handy catalog.json integrity, Silero VAD GGUF header,
+# manifest-to-catalog option parity, and guarantees zero Handy brand assets exist.
+rust_test(
+    name = "catalog_test",
+    size = "small",
+    srcs = ["scripts/src/catalog_test.rs"],
+    data = [
+        "upstream/LICENSE",
+        "upstream/src-tauri/resources/models/silero-vad-v6.2-F32.gguf",
+        "upstream/src-tauri/src/catalog/catalog.json",
+        "vitruvian-tool.json",
+        ":upstream_files",
+    ],
+    edition = "2021",
+    env = {
+        "MANIFEST_PATH": "$(rootpath vitruvian-tool.json)",
+        "CATALOG_PATH": "$(rootpath upstream/src-tauri/src/catalog/catalog.json)",
+        "VAD_PATH": "$(rootpath upstream/src-tauri/resources/models/silero-vad-v6.2-F32.gguf)",
+        "UPSTREAM_LICENSE_PATH": "$(rootpath upstream/LICENSE)",
+    },
+    deps = ["@crates//:serde_json"],
+)
+
+rust_library(
+    name = "publish_tool_lib",
+    srcs = ["scripts/src/publish_tool/lib.rs"],
+    crate_name = "publish_tool_lib",
+    edition = "2021",
+    deps = ["@crates//:serde_json"],
+)
+
+rust_binary(
+    name = "publish-tool",
+    srcs = ["scripts/src/publish_tool/main.rs"],
+    edition = "2021",
+    deps = [":publish_tool_lib"],
+)
+
+rust_test(
+    name = "publish_tool_lib_test",
+    size = "small",
+    crate = ":publish_tool_lib",
+)
+
+pipeline_unit(
+    name = "vitruvian-scribe",
+    persona = "platform",
+    runner = "xcode-27",
+    test_targets = [
+        ":ScribeToolCoreTests",
+        ":conformance_test",
+        ":minos_test",
+        ":scribe-tool",
+    ],
+    tier = "L1",
+    timeout_minutes = 30,
+)
+
+filegroup(
+    name = "release_please_manifest",
+    srcs = [".release-please-manifest.json"],
+    visibility = ["//catalog:__pkg__"],
+)
+
+upstream_tracking(
+    required_paths = [
+        "sponsor-images/",
+        "src-tauri/icons/",
+        "src-tauri/resources/handy.png",
+    ],
+    upstream_branch = "main",
+    upstream_name = "Handy",
+    upstream_url = "https://github.com/cjpais/handy",
+    watch_hints = {
+        "src-tauri/Cargo.toml": "Upstream transcribe-cpp version may have bumped: check third_party/transcribe-cpp/ headers and RuntimeProvisioner.swift SHA-256 pins.",
+        "src-tauri/resources/models/": "Upstream VAD model weights changed: verify TranscribeBridge.swift and catalog_test.rs.",
+        "src-tauri/src/catalog/catalog.json": "Upstream model catalog changed: verify vitruvian-tool.json selectedModel options and ModelCatalog.swift featuredIDs.",
+    },
+)
