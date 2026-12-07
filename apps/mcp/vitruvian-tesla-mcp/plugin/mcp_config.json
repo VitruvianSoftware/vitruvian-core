@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "vitruvian-tesla-mcp": {
+    "tesla": {
       "command": "sh",
       "args": [
         "-c",

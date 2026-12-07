@@ -155,9 +155,9 @@ func readJSON(t *testing.T, name string) map[string]any {
 	return m
 }
 
-func wantServer(t *testing.T, name string) {
+func wantServer(t *testing.T, name, key string) {
 	t.Helper()
-	server := readJSON(t, name)["mcpServers"].(map[string]any)[Name].(map[string]any)
+	server, _ := readJSON(t, name)["mcpServers"].(map[string]any)[key].(map[string]any)
 	if server["command"] != teslactl || !reflect.DeepEqual(server["args"], []any{"mcp"}) {
 		t.Errorf("%s: server = %v, want %s mcp", name, server, teslactl)
 	}
@@ -201,7 +201,7 @@ func TestInstallAllAgents(t *testing.T) {
 	if market["name"] != Name || entry["source"] != "./plugin" || entry["version"] != "0.1.0" {
 		t.Errorf("marketplace.json = %v", market)
 	}
-	wantServer(t, filepath.Join(dir, "plugin", ".mcp.json"))
+	wantServer(t, filepath.Join(dir, "plugin", ".mcp.json"), Name)
 	for _, p := range []string{"plugin/.claude-plugin/plugin.json", "plugin/skills/tesla-setup/SKILL.md", "plugin/skills/tesla-control/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
 			t.Error(err)
@@ -213,7 +213,7 @@ func TestInstallAllAgents(t *testing.T) {
 
 	// Antigravity: the plugin folder, with mcp_config.json and no .mcp.json.
 	ag := in.antigravityDir()
-	wantServer(t, filepath.Join(ag, "mcp_config.json"))
+	wantServer(t, filepath.Join(ag, "mcp_config.json"), AntigravityServer)
 	if _, err := os.Stat(filepath.Join(ag, ".mcp.json")); !os.IsNotExist(err) {
 		t.Error("Antigravity got an .mcp.json it never reads")
 	}
@@ -720,4 +720,39 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// Antigravity gets the short server name, so every tool's full name fits in
+// its 64-character limit; the other agents keep Name. A folder an earlier
+// teslactl wrote under the old name is rewritten, leaving one server.
+func TestAntigravityServerName(t *testing.T) {
+	f := newFake(t, "agy", "claude")
+	in := newInstaller(t, f)
+	old := filepath.Join(in.antigravityDir(), "mcp_config.json")
+	writeTestFile(t, filepath.Join(in.antigravityDir(), "plugin.json"), `{"name":"`+Name+`"}`)
+	writeTestFile(t, old, `{"mcpServers":{"`+Name+`":{"command":"`+teslactl+`","args":["mcp"]}}}`)
+
+	got := outcomes(in.Install(context.Background(), []Agent{Antigravity, ClaudeCode}))
+	if got[Antigravity] != Installed || got[ClaudeCode] != Installed {
+		t.Fatalf("got %v", got)
+	}
+	servers := func(file string) []string {
+		var names []string
+		for k := range readJSON(t, file)["mcpServers"].(map[string]any) {
+			names = append(names, k)
+		}
+		return names
+	}
+	if s := servers(old); !reflect.DeepEqual(s, []string{AntigravityServer}) {
+		t.Errorf("Antigravity servers %v, want [%s]", s, AntigravityServer)
+	}
+	if s := servers(filepath.Join(in.claudeDir(), "plugin", ".mcp.json")); !reflect.DeepEqual(s, []string{Name}) {
+		t.Errorf("Claude Code servers %v, want [%s]", s, Name)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{Antigravity})[0]; r.Outcome != Removed {
+		t.Fatalf("uninstall: %+v", r)
+	}
+	if _, err := os.Stat(in.antigravityDir()); !os.IsNotExist(err) {
+		t.Error("uninstall left the Antigravity folder")
+	}
 }

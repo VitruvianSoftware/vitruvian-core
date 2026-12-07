@@ -58,7 +58,7 @@ it is safe to repeat. `--agents opencode` limits it to some agents, and
 | Agent | What install does |
 |---|---|
 | Claude Code | Writes a one-plugin marketplace to `~/.config/vitruvian/tesla-mcp/agents/claude-code` and installs it with `claude plugin` (user scope). |
-| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-tesla-mcp`. |
+| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-tesla-mcp`. The MCP server is named `tesla` there, not `vitruvian-tesla-mcp`: Antigravity names each tool `mcp_<plugin>_<server>_<tool>` and drops any name over 64 characters. |
 | OpenCode | Adds the server with `opencode mcp add --global`, and copies the skills to `~/.config/opencode/skills`. |
 
 It never overwrites a folder that is not this plugin's, and uninstall edits
