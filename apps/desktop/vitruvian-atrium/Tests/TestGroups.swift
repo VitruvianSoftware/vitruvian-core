@@ -53,6 +53,7 @@ enum TestGroups {
         "app-updates",
         "localization",
         "cleaner",
+        "homebrew-filter",
         "uninstaller",
         "force-quit",
         "launcher",
@@ -300,6 +301,7 @@ enum TestGroups {
                 CleanerLastRunContract.run(suite)
                 CleanerScanFlowTests.run(suite)
             }),
+            ("homebrew-filter", { PanelHomebrewFilterPickerTests.run(suite) }),
             ("uninstaller", {
                 HomebrewOwnershipTests.run(suite)
                 HomebrewOperationLogRetentionTests.run(suite)
