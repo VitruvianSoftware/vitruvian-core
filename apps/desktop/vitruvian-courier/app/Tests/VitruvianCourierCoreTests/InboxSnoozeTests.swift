@@ -345,10 +345,13 @@ final class InboxSnoozeTests: XCTestCase {
         h.inbox.query = InboxQuery(space: "reminders", filters: [], sort: .oldest)
         listed = try await ids()
         XCTAssertEqual(listed, ["!a", "!c", "!d"])
-        // The request itself: the Reminders space, no filters, no sort.
+        // The request itself: the Reminders space, no filters, no sort. Each query change above reads the list in the
+        // background (with that query's filters and sort), so wait for those reads to finish before counting, and
+        // take the first request after the count: chatsWithReminders's own, whatever comes after it.
+        await h.inbox.readsFinished()
         let before = h.server.receivedParams("inbox.list").count
         _ = await h.inbox.chatsWithReminders()
-        let asked = try XCTUnwrap(h.server.receivedParams("inbox.list").dropFirst(before).last)
+        let asked = try XCTUnwrap(h.server.receivedParams("inbox.list").dropFirst(before).first)
         XCTAssertEqual(asked["space"] as? String, "reminders")
         XCTAssertNil(asked["filters"])
         XCTAssertNil(asked["sort"])
