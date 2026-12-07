@@ -136,8 +136,8 @@ pub const MUTATIONS: &[Mutation] = &[
         name: "the app forgets a name of the protocol",
         group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
-        before: "                                                                  .chips, .sections, .notice, .slot,\n                                                                  .folderPicker]\n",
-        after: "                                                                  .chips, .sections, .notice, .slot]\n",
+        before: "                                                                  .chips, .sections, .notice, .slot,\n                                                                  .folderPicker, .actions, .messages,\n                                                                  .richRows, .composer]\n",
+        after: "                                                                  .chips, .sections, .notice, .slot,\n                                                                  .folderPicker, .actions, .messages,\n                                                                  .richRows]\n",
         diagnostic: "the app has or knows every feature of the protocol, each once",
     },
     Mutation {
@@ -2456,8 +2456,8 @@ pub const MUTATIONS: &[Mutation] = &[
         name: "a choice with no id is read",
         group: "platform",
         relative: "../../../packages/vitruvian-sdk/Sources/VitruvianToolProtocol/Panels.swift",
-        before: "    public static let kindsWithID: Set<String> = [\"button\", \"toggle\", \"field\", \"list\", \"choice\", \"chips\"]\n",
-        after: "    public static let kindsWithID: Set<String> = [\"button\", \"toggle\", \"field\", \"list\", \"chips\"]\n",
+        before: "    public static let kindsWithID: Set<String> = [\"button\", \"toggle\", \"field\", \"list\", \"choice\", \"chips\", \"actions\"]\n",
+        after: "    public static let kindsWithID: Set<String> = [\"button\", \"toggle\", \"field\", \"list\", \"chips\", \"actions\"]\n",
         diagnostic: "a choice with no id refuses the page, and says where",
     },
     Mutation {

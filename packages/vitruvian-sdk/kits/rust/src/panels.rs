@@ -30,10 +30,10 @@ use serde_json::Value;
 use crate::app::App;
 use crate::error::{codes, ToolError};
 use crate::generated::{
-    methods, ButtonBlock, ChipsBlock, ChoiceBlock, DividerBlock, Error, FieldBlock, HeadingBlock,
-    ImageBlock, LinkBlock, ListBlock, LocalizedText, ProgressBlock, RowBlock, SpacerBlock,
-    TextBlock, ToggleBlock, UiBlock, UiBlockContent, UiChipOption, UiChoiceOption, UiEventResult,
-    UiListRow, UiRenderParams, UiText, UiTree,
+    methods, ActionsBlock, ButtonBlock, ChipsBlock, ChoiceBlock, DividerBlock, Error, FieldBlock,
+    HeadingBlock, ImageBlock, LinkBlock, ListBlock, LocalizedText, MessageBlock, ProgressBlock,
+    RowBlock, SpacerBlock, TextBlock, ToggleBlock, UiAction, UiBlock, UiBlockContent,
+    UiChipOption, UiChoiceOption, UiEventResult, UiListRow, UiRenderParams, UiText, UiTree,
 };
 
 /// What the person did in one of the tool's panels, as a handler sees it.
@@ -297,7 +297,7 @@ macro_rules! tree {
     ($($block:expr),* $(,)?) => {{
         let mut blocks: Vec<$crate::UiBlock> = Vec::new();
         $( $crate::IntoBlocks::into_blocks($block, &mut blocks); )*
-        $crate::UiTree { blocks }
+        $crate::UiTree { blocks, scroll_to_bottom: None }
     }};
 }
 
@@ -443,6 +443,24 @@ impl Row {
         self.own().trailing = Some(trailing.into());
         self
     }
+
+    /// A circular avatar picture path or `data:` URI.
+    pub fn avatar(mut self, avatar: impl Into<String>) -> Row {
+        self.own().avatar = Some(avatar.into());
+        self
+    }
+
+    /// A short trailing pill such as an unread count.
+    pub fn badge(mut self, badge: impl Into<UiText>) -> Row {
+        self.own().badge = Some(badge.into());
+        self
+    }
+
+    /// Unread emphasis.
+    pub fn emphasis(mut self, emphasis: bool) -> Row {
+        self.own().emphasis = Some(emphasis);
+        self
+    }
 }
 
 impl Button {
@@ -506,6 +524,24 @@ impl Field {
     /// [`Toggle::help`].
     pub fn help(mut self, help: impl Into<UiText>) -> Field {
         self.own().help = Some(help.into());
+        self
+    }
+
+    /// Title for a compact trailing submit button.
+    pub fn submit_title(mut self, title: impl Into<UiText>) -> Field {
+        self.own().submit_title = Some(title.into());
+        self
+    }
+
+    /// SF Symbol name for a compact trailing submit button.
+    pub fn submit_icon(mut self, icon: impl Into<String>) -> Field {
+        self.own().submit_icon = Some(icon.into());
+        self
+    }
+
+    /// Clear local draft text immediately on submit.
+    pub fn clear_on_submit(mut self, yes: bool) -> Field {
+        self.own().clear_on_submit = Some(yes);
         self
     }
 }
@@ -894,4 +930,151 @@ pub fn link(title: impl Into<UiText>, url: impl Into<String>) -> UiBlock {
 /// Room between blocks: `size` in points, up to 40, or `None` for 8.
 pub fn spacer(size: impl Into<Option<f64>>) -> UiBlock {
     UiBlock::of(UiBlockContent::Spacer(SpacerBlock { size: size.into() }))
+}
+
+/// A horizontal bar of compact action buttons being written, from [`actions`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Actions(UiBlock);
+
+impl Actions {
+    fn own(&mut self) -> &mut ActionsBlock {
+        match &mut self.0.content {
+            UiBlockContent::Actions(block) => block,
+            _ => unreachable!("an Actions block is Actions"),
+        }
+    }
+
+    pub fn fallback(self, text: impl Into<UiText>) -> Actions {
+        Actions(self.0.fallback(text))
+    }
+
+    fn finished(mut self) -> UiBlock {
+        if self.0.fallback.is_none() {
+            let titles: Vec<&UiText> = self.own().items.iter().map(|i| &i.title).collect();
+            let said = joined_plainly(&titles);
+            self.0.fallback = Some(said);
+        }
+        self.0
+    }
+}
+
+impl From<Actions> for UiBlock {
+    fn from(writing: Actions) -> UiBlock {
+        writing.finished()
+    }
+}
+
+impl IntoBlocks for Actions {
+    fn into_blocks(self, into: &mut Vec<UiBlock>) {
+        into.push(self.finished());
+    }
+}
+
+fn joined_plainly(titles: &[&UiText]) -> UiText {
+    let mut said = languages_of(titles);
+    let join_in = |language: &str| {
+        titles
+            .iter()
+            .map(|text| words(text, language))
+            .collect::<Vec<_>>()
+            .join(" \u{00b7} ")
+    };
+    if said.is_empty() {
+        return UiText::Plain(join_in("en"));
+    }
+    for (language, line) in said.iter_mut() {
+        *line = join_in(language);
+    }
+    UiText::Languages(said)
+}
+
+/// A horizontal bar of compact action buttons.
+pub fn actions(id: impl Into<String>, items: Vec<UiAction>) -> Actions {
+    Actions(
+        UiBlock::of(UiBlockContent::Actions(ActionsBlock { items })).id(id),
+    )
+}
+
+/// A conversation message bubble being written, from [`message`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message(UiBlock);
+
+impl Message {
+    fn own(&mut self) -> &mut MessageBlock {
+        match &mut self.0.content {
+            UiBlockContent::Message(block) => block,
+            _ => unreachable!("a Message block is Message"),
+        }
+    }
+
+    pub fn sender(mut self, sender: impl Into<UiText>) -> Message {
+        self.own().sender = Some(sender.into());
+        self
+    }
+
+    pub fn timestamp(mut self, timestamp: impl Into<UiText>) -> Message {
+        self.own().timestamp = Some(timestamp.into());
+        self
+    }
+
+    pub fn outgoing(mut self, outgoing: bool) -> Message {
+        self.own().outgoing = Some(outgoing);
+        self
+    }
+
+    pub fn avatar(mut self, avatar: impl Into<String>) -> Message {
+        self.own().avatar = Some(avatar.into());
+        self
+    }
+
+    pub fn caption(mut self, caption: impl Into<UiText>) -> Message {
+        self.own().caption = Some(caption.into());
+        self
+    }
+
+    pub fn fallback(self, text: impl Into<UiText>) -> Message {
+        Message(self.0.fallback(text))
+    }
+
+    fn finished(mut self) -> UiBlock {
+        if self.0.fallback.is_none() {
+            let block = self.own();
+            let said = match &block.sender {
+                None => block.text.clone(),
+                Some(sender) => {
+                    let mut map = languages_of(&[sender, &block.text]);
+                    if map.is_empty() {
+                        UiText::Plain(format!("{}: {}", words(sender, "en"), words(&block.text, "en")))
+                    } else {
+                        for (lang, line) in map.iter_mut() {
+                            *line = format!("{}: {}", words(sender, lang), words(&block.text, lang));
+                        }
+                        UiText::Languages(map)
+                    }
+                }
+            };
+            self.0.fallback = Some(said);
+        }
+        self.0
+    }
+}
+
+impl From<Message> for UiBlock {
+    fn from(writing: Message) -> UiBlock {
+        writing.finished()
+    }
+}
+
+impl IntoBlocks for Message {
+    fn into_blocks(self, into: &mut Vec<UiBlock>) {
+        into.push(self.finished());
+    }
+}
+
+/// One conversation message bubble.
+pub fn message(text: impl Into<UiText>) -> Message {
+    Message(UiBlock::of(UiBlockContent::Message(MessageBlock {
+        text: text.into(),
+        ..MessageBlock::default()
+    })))
 }

@@ -26,13 +26,58 @@ package struct BlockTreeContent: Equatable {
         package let subtitle: String?
         package let symbol: String?
         package let trailing: String?
+        package let avatar: ToolPanelImage?
+        package let badge: String?
+        package let emphasis: Bool
 
-        package init(id: String, title: String, subtitle: String?, symbol: String?, trailing: String?) {
+        package init(id: String, title: String, subtitle: String?, symbol: String?, trailing: String?,
+                     avatar: ToolPanelImage? = nil, badge: String? = nil, emphasis: Bool = false) {
             self.id = id
             self.title = title
             self.subtitle = subtitle
             self.symbol = symbol
             self.trailing = trailing
+            self.avatar = avatar
+            self.badge = badge
+            self.emphasis = emphasis
+        }
+    }
+
+    /// One action button in an `actions` bar.
+    package struct Action: Identifiable, Equatable, Sendable {
+        package let id: String
+        package let title: String
+        package let symbol: String?
+        package let style: ButtonBlock.Style
+        package let enabled: Bool
+
+        package init(id: String, title: String, symbol: String? = nil, style: ButtonBlock.Style = .plain,
+                     enabled: Bool = true) {
+            self.id = id
+            self.title = title
+            self.symbol = symbol
+            self.style = style
+            self.enabled = enabled
+        }
+    }
+
+    /// One conversation bubble.
+    package struct Message: Equatable, Sendable {
+        package let sender: String?
+        package let text: String
+        package let timestamp: String?
+        package let outgoing: Bool
+        package let avatar: ToolPanelImage?
+        package let caption: String?
+
+        package init(sender: String? = nil, text: String, timestamp: String? = nil, outgoing: Bool = false,
+                     avatar: ToolPanelImage? = nil, caption: String? = nil) {
+            self.sender = sender
+            self.text = text
+            self.timestamp = timestamp
+            self.outgoing = outgoing
+            self.avatar = avatar
+            self.caption = caption
         }
     }
 
@@ -68,7 +113,8 @@ package struct BlockTreeContent: Equatable {
         case row(Row, tappable: Bool)
         case button(id: String, title: String, style: ButtonBlock.Style, enabled: Bool)
         case toggle(id: String, title: String, isOn: Bool, enabled: Bool, help: String?)
-        case field(id: String, title: String?, value: String, placeholder: String, kind: FieldBlock.Kind, help: String?)
+        case field(id: String, title: String?, value: String, placeholder: String, kind: FieldBlock.Kind, help: String?,
+                   submitTitle: String?, submitSymbol: String?, clearOnSubmit: Bool)
         case list(id: String, rows: [Row])
         case progress(value: Double?, label: String?)
         /// A picture, or nil for one the app does not draw: its alt text
@@ -85,6 +131,10 @@ package struct BlockTreeContent: Equatable {
         /// Chips: options each on or off, any number at once, drawn as a
         /// row of small buttons that wraps.
         case chips(id: String, title: String?, options: [Chip], enabled: Bool, help: String?)
+        /// Horizontal bar of compact action buttons.
+        case actions(id: String, items: [Action])
+        /// One conversation message bubble.
+        case message(Message)
         /// A block of a kind the app does not know, drawn as its fallback.
         case fallback(String)
     }
@@ -125,15 +175,17 @@ package struct BlockTreeContent: Equatable {
     package static let spacerSize = 8.0
 
     package let items: [Item]
+    package let scrollToBottom: Bool
 
     /// The page with only the items of `ids`, in order: what a search of
     /// an extension's settings sheet keeps of it.
     package func keeping(_ ids: Set<Int>) -> BlockTreeContent {
-        BlockTreeContent(items: items.filter { ids.contains($0.id) })
+        BlockTreeContent(items: items.filter { ids.contains($0.id) }, scrollToBottom: scrollToBottom)
     }
 
-    private init(items: [Item]) {
+    private init(items: [Item], scrollToBottom: Bool = false) {
         self.items = items
+        self.scrollToBottom = scrollToBottom
     }
 
     /// The page's sections, in order: each section heading's words and the
@@ -237,8 +289,11 @@ package struct BlockTreeContent: Equatable {
             let shown = text.text(for: language)
             return shown.count > Self.maxCharacters ? String(shown.prefix(Self.maxCharacters - 1)) + "…" : shown
         }
-        func row(_ id: String, _ title: UIText, _ subtitle: UIText?, _ icon: String?, _ trailing: UIText?) -> Row {
-            Row(id: id, title: words(title) ?? "", subtitle: words(subtitle), symbol: icon, trailing: words(trailing))
+        func row(_ id: String, _ title: UIText, _ subtitle: UIText?, _ icon: String?, _ trailing: UIText?,
+                 _ avatar: String? = nil, _ badge: UIText? = nil, _ emphasis: Bool? = nil) -> Row {
+            let avatarImg = avatar.flatMap { source in folder.flatMap { ToolPanelImage.resolve(source, in: $0) } }
+            return Row(id: id, title: words(title) ?? "", subtitle: words(subtitle), symbol: icon,
+                       trailing: words(trailing), avatar: avatarImg, badge: words(badge), emphasis: emphasis ?? false)
         }
         var items: [Item] = []
         for (index, block) in tree.blocks.enumerated() {
@@ -249,7 +304,8 @@ package struct BlockTreeContent: Equatable {
             case .heading(let heading):
                 kind = .heading(words(heading.text) ?? "", section: heading.section ?? false)
             case .row(let shown):
-                kind = .row(row(block.id ?? "", shown.title, shown.subtitle, shown.icon, shown.trailing),
+                kind = .row(row(block.id ?? "", shown.title, shown.subtitle, shown.icon, shown.trailing,
+                                shown.avatar, shown.badge, shown.emphasis),
                             tappable: block.id != nil)
             case .button(let button):
                 kind = .button(id: block.id ?? "", title: words(button.title) ?? "", style: button.style ?? .plain,
@@ -260,9 +316,12 @@ package struct BlockTreeContent: Equatable {
             case .field(let field):
                 kind = .field(id: block.id ?? "", title: words(field.title), value: field.value ?? "",
                               placeholder: words(field.placeholder) ?? "", kind: field.kind ?? .text,
-                              help: words(field.help))
+                              help: words(field.help), submitTitle: words(field.submitTitle),
+                              submitSymbol: field.submitIcon, clearOnSubmit: field.clearOnSubmit ?? false)
             case .list(let list):
-                kind = .list(id: block.id ?? "", rows: list.rows.map { row($0.id, $0.title, $0.subtitle, $0.icon, $0.trailing) })
+                kind = .list(id: block.id ?? "", rows: list.rows.map {
+                    row($0.id, $0.title, $0.subtitle, $0.icon, $0.trailing, $0.avatar, $0.badge, $0.emphasis)
+                })
             case .progress(let progress):
                 kind = .progress(value: progress.value, label: words(progress.label))
             case .image(let image):
@@ -295,10 +354,21 @@ package struct BlockTreeContent: Equatable {
                                               reason: enabled ? nil : words(option.reason))
                               },
                               enabled: chips.enabled ?? true, help: words(chips.help))
+            case .actions(let actions):
+                kind = .actions(id: block.id ?? "", items: actions.items.map { item in
+                    Action(id: item.id, title: ToolOwnWords.oneLine(item.title.text(for: language)),
+                           symbol: item.icon, style: item.style ?? .plain, enabled: item.enabled ?? true)
+                })
+            case .message(let msg):
+                let avatarImg = msg.avatar.flatMap { src in folder.flatMap { ToolPanelImage.resolve(src, in: $0) } }
+                kind = .message(Message(sender: words(msg.sender), text: words(msg.text) ?? "",
+                                        timestamp: words(msg.timestamp), outgoing: msg.outgoing ?? false,
+                                        avatar: avatarImg, caption: words(msg.caption)))
             }
             if let kind { items.append(Item(id: index, kind: kind)) }
         }
         self.items = items
+        self.scrollToBottom = tree.scrollToBottom ?? false
     }
 }
 
@@ -435,9 +505,11 @@ package struct BlockTreeView: View {
                         .modifier(Focused(focus: focus, id: id))
                 }
             }
-        case .field(let id, let title, let value, let placeholder, let kind, let help):
+        case .field(let id, let title, let value, let placeholder, let kind, let help,
+                    let submitTitle, let submitSymbol, let clearOnSubmit):
             helped(help) {
                 BlockField(id: id, title: title, value: value, placeholder: placeholder, kind: kind,
+                           submitTitle: submitTitle, submitSymbol: submitSymbol, clearOnSubmit: clearOnSubmit,
                            metrics: metrics, focus: focus, pending: pending, act: act)
             }
         case .list(let id, let rows):
@@ -520,6 +592,14 @@ package struct BlockTreeView: View {
                     }
                 }
             }
+        case .actions(let id, let items):
+            ChipFlow(spacing: 6) {
+                ForEach(items) { item in
+                    actionButton(blockID: id, item: item)
+                }
+            }
+        case .message(let msg):
+            messageBubble(msg)
         case .fallback(let text):
             Text(verbatim: text).font(metrics.caption).italic().foregroundStyle(metrics.secondary)
                 .lineLimit(BlockTreeContent.fallbackLines)
@@ -565,20 +645,44 @@ package struct BlockTreeView: View {
 
     private func rowLabel(_ row: BlockTreeContent.Row, chevron: Bool) -> some View {
         HStack(spacing: 10) {
-            if let symbol = row.symbol {
+            if let avatar = row.avatar, let picture = BlockImage.load(avatar) {
+                Image(nsImage: picture)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size == .island ? 20 : 26, height: size == .island ? 20 : 26)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            } else if let symbol = row.symbol {
                 Image(systemName: symbol)
                     .font(.system(size: size == .island ? 11 : 13, weight: .medium))
                     .foregroundStyle(size == .island ? metrics.secondary : Color.accentColor)
                     .frame(width: size == .island ? 16 : 20)
                     .accessibilityHidden(true)
             }
+            if row.emphasis {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: row.title).font(metrics.rowTitle).lineLimit(1)
+                Text(verbatim: row.title)
+                    .font(row.emphasis ? metrics.rowTitle.weight(.bold) : metrics.rowTitle)
+                    .lineLimit(1)
                 if let subtitle = row.subtitle {
                     Text(verbatim: subtitle).font(metrics.caption).foregroundStyle(metrics.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
+            if let badge = row.badge, !badge.isEmpty {
+                Text(verbatim: badge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor, in: Capsule(style: .continuous))
+                    .monospacedDigit()
+            }
             if let trailing = row.trailing {
                 Text(verbatim: trailing).font(metrics.caption).foregroundStyle(metrics.tertiary).lineLimit(1)
                     .monospacedDigit()
@@ -593,6 +697,77 @@ package struct BlockTreeView: View {
         .padding(.vertical, size == .island ? 6 : 7)
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func actionButton(blockID: String, item: BlockTreeContent.Action) -> some View {
+        let label = HStack(spacing: 4) {
+            if let symbol = item.symbol {
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+            }
+            Text(verbatim: item.title).lineLimit(1)
+        }
+        let press = { send(blockID, .tap, .string(item.id)) }
+        Group {
+            switch item.style {
+            case .plain:
+                Button(action: press) { label }.controlSize(.small)
+            case .prominent:
+                Button(action: press) { label }.buttonStyle(.borderedProminent).controlSize(.small)
+            case .destructive:
+                Button(role: .destructive, action: press) { label }.controlSize(.small)
+            }
+        }
+        .disabled(!item.enabled)
+        .modifier(Focused(focus: focus, id: blockID + "/" + item.id))
+    }
+
+    private func messageBubble(_ msg: BlockTreeContent.Message) -> some View {
+        let bubbleFill: Color = msg.outgoing
+            ? Color.accentColor.opacity(size == .island ? 0.36 : 0.16)
+            : metrics.fill
+        return HStack(alignment: .bottom, spacing: 6) {
+            if msg.outgoing { Spacer(minLength: 24) }
+            if !msg.outgoing, let avatar = msg.avatar, let picture = BlockImage.load(avatar) {
+                Image(nsImage: picture)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 20, height: 20)
+                    .clipShape(Circle())
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: msg.outgoing ? .trailing : .leading, spacing: 2) {
+                if !msg.outgoing, let sender = msg.sender, !sender.isEmpty {
+                    Text(verbatim: sender)
+                        .font(metrics.caption.weight(.semibold))
+                        .foregroundStyle(metrics.secondary)
+                        .lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: msg.text)
+                        .font(metrics.body)
+                        .foregroundStyle(size == .island ? Color.white : Color.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    if let timestamp = msg.timestamp, !timestamp.isEmpty {
+                        Text(verbatim: timestamp)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(metrics.tertiary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(bubbleFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                if let caption = msg.caption, !caption.isEmpty {
+                    Text(verbatim: caption)
+                        .font(.system(size: 10))
+                        .foregroundStyle(metrics.tertiary)
+                        .lineLimit(1)
+                }
+            }
+            if !msg.outgoing { Spacer(minLength: 24) }
+        }
     }
 
     @ViewBuilder
@@ -816,6 +991,9 @@ private struct BlockField: View {
     let value: String
     let placeholder: String
     let kind: FieldBlock.Kind
+    let submitTitle: String?
+    let submitSymbol: String?
+    let clearOnSubmit: Bool
     let metrics: BlockMetrics
     let focus: FocusState<ExternalToolDetail.Focus?>.Binding?
     let pending: PendingFields
@@ -826,20 +1004,44 @@ private struct BlockField: View {
 
     private var isFocused: Bool { focus.map { $0.wrappedValue == .panel(id) } ?? own }
 
+    private func submitCurrent() {
+        let draft = text
+        if clearOnSubmit {
+            text = ""
+            sent = ""
+        } else {
+            sent = draft
+        }
+        pending.drop(id)
+        act(id, .submit, .string(draft))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let title {
                 Text(verbatim: title).font(metrics.caption).foregroundStyle(metrics.secondary).lineLimit(1)
             }
-            field
-                .textFieldStyle(.roundedBorder)
-                .controlNamed(title)
-                .controlSize(.small)
-                .onSubmit {
-                    sent = text
-                    pending.drop(id)
-                    act(id, .submit, .string(text))
+            HStack(spacing: 6) {
+                field
+                    .textFieldStyle(.roundedBorder)
+                    .controlNamed(title)
+                    .controlSize(.small)
+                    .onSubmit { submitCurrent() }
+                if submitSymbol != nil || submitTitle != nil {
+                    Button { submitCurrent() } label: {
+                        if let submitSymbol {
+                            Image(systemName: submitSymbol)
+                        }
+                        if let submitTitle {
+                            Text(verbatim: submitTitle).lineLimit(1)
+                        }
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .modifier(Focused(focus: focus, id: id + "/submit"))
                 }
+            }
         }
         .onAppear {
             text = value
@@ -940,7 +1142,9 @@ private struct BlockImage: View {
         }
     }
 
-    private var loaded: NSImage? {
+    private var loaded: NSImage? { Self.load(image) }
+
+    static func load(_ image: ToolPanelImage?) -> NSImage? {
         switch image {
         case .file(let url)?: return NSImage(contentsOf: url)
         case .bytes(let data)?: return NSImage(data: data)

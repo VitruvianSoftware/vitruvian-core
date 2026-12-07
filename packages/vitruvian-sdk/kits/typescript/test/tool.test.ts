@@ -908,6 +908,10 @@ test("supports is true only for what the hello listed", () => {
     notice: "notify.notice",
     slot: "ui.slot",
     folderPicker: "preferences.folder",
+    actions: "ui.actions",
+    messages: "ui.messages",
+    richRows: "ui.richRows",
+    composer: "ui.composer",
   });
 });
 
@@ -924,6 +928,10 @@ test("an app that says nothing has none of them", () => {
     );
   expect(tool.serve()).toBe(0);
   expect(has).toEqual([
+    false,
+    false,
+    false,
+    false,
     false,
     false,
     false,
@@ -1295,5 +1303,25 @@ test("the slot's place is handed to onSlot", () => {
   expect(seen).toEqual([
     { visible: true, x: 10, y: 20.5, width: 300, height: 200 },
     { visible: false, popOut: true },
+  ]);
+});
+
+test("rich native blocks round-trip", () => {
+  const { actions, message, tree, row, field } = require("../src/index.js");
+  const page = tree(
+    [
+      actions("bar", [{ id: "back", title: "Back", icon: "chevron.left" }]),
+      row("Alice", { id: "c1", avatar: "a.png", badge: "3", emphasis: true }),
+      message("Hi", { sender: "Alice", timestamp: "3:20 PM" }),
+      field("reply", { submitIcon: "arrow.up.circle.fill", clearOnSubmit: true }),
+    ],
+    { scrollToBottom: true },
+  );
+  expect(page.scrollToBottom).toBe(true);
+  expect(page.blocks.map((b: { type: string }) => b.type)).toEqual([
+    "actions",
+    "row",
+    "message",
+    "field",
   ]);
 });

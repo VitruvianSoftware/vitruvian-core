@@ -229,7 +229,7 @@ func TestAPageIsWrittenAsTheBlocksItHolds(t *testing.T) {
 			kinds++
 		}
 	}
-	if kinds != 14 {
+	if kinds != 16 {
 		t.Errorf("%d kinds of block", kinds)
 	}
 }
@@ -373,10 +373,12 @@ func TestSupportsIsTrueOnlyForWhatTheHelloListed(t *testing.T) {
 		toolkit.FeatureStatus, toolkit.FeatureChoice, toolkit.FeaturePreferenceOptions,
 		toolkit.FeatureStatusActivity, toolkit.FeatureOpenSettings, toolkit.FeatureChips,
 		toolkit.FeatureSections, toolkit.FeatureNotice, toolkit.FeatureSlot, toolkit.FeatureFolderPicker,
+		toolkit.FeatureActions, toolkit.FeatureMessages, toolkit.FeatureRichRows, toolkit.FeatureComposer,
 	}
 	if !reflect.DeepEqual(names, []string{
 		"ui.status", "ui.choice", "preferences.options", "ui.status.activity",
 		"ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
+		"ui.actions", "ui.messages", "ui.richRows", "ui.composer",
 	}) {
 		t.Errorf("names %v", names)
 	}
@@ -704,5 +706,20 @@ func TestTheSlotsPlaceIsHandedToOnSlot(t *testing.T) {
 	}
 	if seen[1].Visible || seen[1].PopOut == nil || !*seen[1].PopOut {
 		t.Errorf("second %+v", seen[1])
+	}
+}
+
+func TestRichNativeBlocks(t *testing.T) {
+	page := ui.TreeAtBottom(
+		ui.Actions("bar", []toolkit.UIAction{ui.Action("back", "Back", ui.ActionOptions{Icon: "chevron.left"})}),
+		ui.Row("Alice", ui.RowOptions{ID: "c1", Avatar: "a.png", Badge: "3", Emphasis: true}),
+		ui.Message("Hi", ui.MessageOptions{Sender: "Alice", Timestamp: "3:20 PM"}),
+		ui.Field("reply", ui.FieldOptions{SubmitIcon: "arrow.up.circle.fill", ClearOnSubmit: true}),
+	)
+	if page.ScrollToBottom == nil || !*page.ScrollToBottom || len(page.Blocks) != 4 {
+		t.Fatalf("unexpected page %+v", page)
+	}
+	if page.Blocks[0].Fallback == nil || page.Blocks[2].Fallback == nil {
+		t.Fatalf("expected fallbacks on actions and message")
 	}
 }

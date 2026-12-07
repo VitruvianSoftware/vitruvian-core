@@ -1108,6 +1108,10 @@ class PanelTests(unittest.TestCase):
                 Feature.NOTICE,
                 Feature.SLOT,
                 Feature.FOLDER_PICKER,
+                Feature.ACTIONS,
+                Feature.MESSAGES,
+                Feature.RICH_ROWS,
+                Feature.COMPOSER,
             ),
             (
                 "ui.status",
@@ -1120,6 +1124,10 @@ class PanelTests(unittest.TestCase):
                 "notify.notice",
                 "ui.slot",
                 "preferences.folder",
+                "ui.actions",
+                "ui.messages",
+                "ui.richRows",
+                "ui.composer",
             ),
         )
 
@@ -1145,13 +1153,17 @@ class PanelTests(unittest.TestCase):
                             Feature.NOTICE,
                             Feature.SLOT,
                             Feature.FOLDER_PICKER,
+                            Feature.ACTIONS,
+                            Feature.MESSAGES,
+                            Feature.RICH_ROWS,
+                            Feature.COMPOSER,
                         )
                     ),
                 )
             )
         )
         self.assertEqual(tool.serve(), 0)
-        self.assertEqual(has, [False] * 10)
+        self.assertEqual(has, [False] * 14)
 
     def test_a_choice_is_built_as_the_protocols_example(self):
         options = [
@@ -1413,3 +1425,16 @@ class PanelTests(unittest.TestCase):
             page.blocks[1].to_json(),
             {"type": "text", "text": "Pressed 12 times", "style": "secondary"},
         )
+
+    def test_rich_native_blocks(self):
+        from vitruvian_tool_kit import UIAction, actions, message
+
+        page = tree(
+            actions("bar", [UIAction(id="back", title="Back", icon="chevron.left")]),
+            row("Alice", id="c1", avatar="a.png", badge="3", emphasis=True),
+            message("Hi", sender="Alice", timestamp="3:20 PM"),
+            field("reply", submit_icon="arrow.up.circle.fill", clear_on_submit=True),
+            scroll_to_bottom=True,
+        )
+        self.assertTrue(page.scroll_to_bottom)
+        self.assertEqual([b.type for b in page.blocks], ["actions", "row", "message", "field"])

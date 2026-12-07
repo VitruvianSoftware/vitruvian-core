@@ -1047,7 +1047,11 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             features::SECTIONS,
             features::NOTICE,
             features::SLOT,
-            features::FOLDER_PICKER
+            features::FOLDER_PICKER,
+            features::ACTIONS,
+            features::MESSAGES,
+            features::RICH_ROWS,
+            features::COMPOSER
         ],
         [
             "ui.status",
@@ -1059,7 +1063,11 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             "ui.sections",
             "notify.notice",
             "ui.slot",
-            "preferences.folder"
+            "preferences.folder",
+            "ui.actions",
+            "ui.messages",
+            "ui.richRows",
+            "ui.composer"
         ]
     );
     assert_eq!(
@@ -1498,4 +1506,30 @@ fn sections_and_help_are_built_as_the_protocols_examples() {
                {"type": "field", "id": "name"}]),
         "without them, nothing more is written"
     );
+}
+
+#[test]
+fn rich_native_blocks_round_trip() {
+    use vitruvian_tool_kit::{actions, message, UiAction};
+    let page = tree![
+        actions(
+            "bar",
+            vec![UiAction {
+                id: "back".to_string(),
+                title: "Back".into(),
+                icon: Some("chevron.left".to_string()),
+                ..UiAction::default()
+            }]
+        ),
+        row("Alice")
+            .id("c1")
+            .avatar("a.png")
+            .badge("3")
+            .emphasis(true),
+        message("Hi").sender("Alice").timestamp("3:20 PM"),
+        field("reply")
+            .submit_icon("arrow.up.circle.fill")
+            .clear_on_submit(true),
+    ];
+    assert_eq!(page.blocks.len(), 4);
 }

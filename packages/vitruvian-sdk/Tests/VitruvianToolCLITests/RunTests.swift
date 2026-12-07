@@ -86,7 +86,7 @@ final class RunTests: XCTestCase {
             *'"command":"status"'*)
               n=$((n + 1))
               case "$hello" in
-                *'"features":["ui.status","ui.choice","preferences.options","ui.status.activity","ui.open.settings","ui.chips","ui.sections","notify.notice","ui.slot","preferences.folder"]'*)
+                *'"features":["ui.status","ui.choice","preferences.options","ui.status.activity","ui.open.settings","ui.chips","ui.sections","notify.notice","ui.slot","preferences.folder","ui.actions","ui.messages","ui.richRows","ui.composer"]'*)
                   say '{"jsonrpc":"2.0","method":"log","params":{"message":"the app has a status"}}' ;;
               esac
               ask ui/status '{"state":"busy","text":"Working"}' || say '{"jsonrpc":"2.0","method":"log","params":{"message":"no status"}}'
