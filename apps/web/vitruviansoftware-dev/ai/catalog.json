@@ -603,7 +603,7 @@
       "status": "in-development",
       "summary": "Lead orchestrator skill plus a live panel: task board, burn-down, agents and spend for multi-agent work in Claude Code.",
       "repo": "",
-      "mirrorRepo": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/claude-code/plugins/vitruvian-orchestrator",
+      "mirrorRepo": "https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude",
       "source": "apps/claude-code/plugins/vitruvian-orchestrator",
       "ecosystems": [
         "claude-code"

@@ -478,8 +478,8 @@ COMPONENTS = [
         # its folder becomes the mirror's root, so `agy plugin install
         # https://github.com/VitruvianSoftware/vitruvian-orchestrator-antigravity`
         # finds plugin.json at the top. Export-only: developed and released here.
-        # The Claude Code plugin needs no mirror (this repository's marketplace
-        # serves it) and the OpenCode plugin ships on npm.
+        # The OpenCode plugin ships on npm, and the Claude Code plugin has its own
+        # export-only mirror below.
         "name": "vitruvian-orchestrator-antigravity",
         "repo": "vitruvian-orchestrator-antigravity",
         "subtree": "apps/antigravity/plugins/vitruvian-orchestrator",
@@ -499,6 +499,28 @@ COMPONENTS = [
         "standalone_rev_id": "VITRUVIAN_ORCHESTRATOR_OPENCODE_REV_ID",
         "mode": "SQUASH",
         "standalone_only": [],
+        "export_only": True,
+    },
+    {
+        # The vitruvian-orchestrator Claude Code plugin. Exported to its own
+        # standalone mirror so Anthropic's Official Plugin Directory can
+        # download it within its 50 MiB archive cap (vitruvian-core exceeds
+        # that cap). Export-only: developed and released here.
+        "name": "vitruvian-orchestrator-claude",
+        "repo": "vitruvian-orchestrator-claude",
+        "subtree": "apps/claude-code/plugins/vitruvian-orchestrator",
+        "standalone_rev_id": "VITRUVIAN_ORCHESTRATOR_CLAUDE_REV_ID",
+        "mode": "SQUASH",
+        "standalone_only": [],
+        "origin_only_exclude": [
+            "apps/claude-code/plugins/vitruvian-orchestrator/drift.test.mjs",
+            "apps/claude-code/plugins/vitruvian-orchestrator/version.test.mjs",
+            "apps/claude-code/plugins/vitruvian-orchestrator/plugin_test.sh",
+            "apps/claude-code/plugins/vitruvian-orchestrator/catalog-info.yaml",
+            "apps/claude-code/plugins/vitruvian-orchestrator/release-please-config.json",
+            "apps/claude-code/plugins/vitruvian-orchestrator/.release-please-manifest.json",
+            "apps/claude-code/plugins/vitruvian-orchestrator/tsconfig.json",
+        ],
         "export_only": True,
     },
     {

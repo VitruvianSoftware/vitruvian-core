@@ -85,6 +85,7 @@ sh_test(
     args = ["$(rootpath @claude_cli//:claude)"],
     data = [
         ".claude-plugin/plugin.json",
+        "icon.svg",
         "//apps/claude-code/plugins/vitruvian-orchestrator/types:index.d.ts",
         "@claude_cli//:claude",
     ] + glob(["hooks/**"]),

@@ -427,6 +427,20 @@ var syncedProjects = []syncedProject{
 		Topics:         []string{"ai-agents", "multi-agent", "opencode-plugin", "orchestration", "typescript"},
 	},
 	{
+		// Export-only mirror of the vitruvian-orchestrator Claude Code plugin
+		// (apps/claude-code/plugins/vitruvian-orchestrator becomes its root)
+		// so Anthropic's Official Plugin Directory can download it within its
+		// 50 MiB repository cap. Name uppercase-snakes to
+		// VITRUVIAN_ORCHESTRATOR_CLAUDE_SYNC_SSH_KEY, consumed by
+		// copybara-export-vitruvian-orchestrator-claude.yaml.
+		Name:           "vitruvian-orchestrator-claude",
+		StandaloneRepo: "vitruvian-orchestrator-claude",
+		OneWay:         true,
+		CreateRepo:     true,
+		Description:    "Claude Code plugin: a lead agent plans the work, specialist agents do it, and a live panel shows the plan, the board and the spend",
+		Topics:         []string{"ai-agents", "claude-code-plugin", "multi-agent", "orchestration"},
+	},
+	{
 		// Export-only mirror for the vitruviansoftware.dev website
 		// (apps/web/vitruviansoftware-dev). The repo already exists and stays the
 		// GitHub Pages publisher for the custom domain: the monorepo exports the

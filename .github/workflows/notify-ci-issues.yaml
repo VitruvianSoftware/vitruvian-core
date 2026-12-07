@@ -135,6 +135,7 @@ jobs:
             VitruvianSoftware/gh-watch
             VitruvianSoftware/vitruvian-orchestrator-antigravity
             VitruvianSoftware/vitruvian-orchestrator-opencode
+            VitruvianSoftware/vitruvian-orchestrator-claude
             VitruvianSoftware/vitruvian-code
             VitruvianSoftware/vitruvian-devx
             VitruvianSoftware/vitruvian-homelab

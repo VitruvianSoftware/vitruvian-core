@@ -184,7 +184,7 @@
         "url": "https://github.com/VitruvianSoftware"
       },
       "homepage": "https://vitruviansoftware.dev/ai/",
-      "repository": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/claude-code/plugins/vitruvian-orchestrator",
+      "repository": "https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude",
       "license": "MIT",
       "keywords": [
         "subagents",
