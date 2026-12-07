@@ -304,6 +304,7 @@ impl<'a> SseSink for StreamSseSink<'a> {
 pub enum HttpResponseBody {
     Bytes(Vec<u8>),
     Sse(Mutex<Option<Box<dyn FnOnce(&mut dyn SseSink, CancelToken) + Send>>>),
+    Stream(Mutex<Option<Box<dyn FnOnce(&mut dyn Write, CancelToken) + Send>>>),
 }
 
 pub struct HttpResponse {
@@ -377,6 +378,17 @@ impl HttpResponse {
         }
     }
 
+    pub fn stream<F>(status: u16, headers: Vec<(String, String)>, f: F) -> Self
+    where
+        F: FnOnce(&mut dyn Write, CancelToken) + Send + 'static,
+    {
+        Self {
+            status,
+            headers,
+            body: HttpResponseBody::Stream(Mutex::new(Some(Box::new(f)))),
+        }
+    }
+
     pub fn with_header(mut self, name: impl Into<String>, val: impl Into<String>) -> Self {
         self.set_header(name, val);
         self
@@ -416,6 +428,15 @@ impl HttpResponse {
                 }
                 buf
             }
+            HttpResponseBody::Stream(m) => {
+                let mut buf = Vec::new();
+                if let Ok(mut guard) = m.lock() {
+                    if let Some(f) = guard.take() {
+                        f(&mut buf, CancelToken::new());
+                    }
+                }
+                buf
+            }
         }
     }
 
@@ -447,11 +468,14 @@ fn status_reason(code: u16) -> &'static str {
         200 => "OK",
         202 => "Accepted",
         204 => "No Content",
+        302 => "Found",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        406 => "Not Acceptable",
         410 => "Gone",
         415 => "Unsupported Media Type",
         500 => "Internal Server Error",
@@ -578,6 +602,25 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
                     if let Some(sse_fn) = guard.take() {
                         let mut sink = StreamSseSink::new(&mut stream);
                         sse_fn(&mut sink, cancel.clone());
+                    }
+                }
+            }
+        }
+        HttpResponseBody::Stream(stream_mutex) => {
+            let mut header_str = format!(
+                "HTTP/1.1 {} {}\r\nConnection: close\r\n",
+                resp.status, reason
+            );
+            for (k, v) in &resp.headers {
+                header_str.push_str(&format!("{}: {}\r\n", k, v));
+            }
+            header_str.push_str("\r\n");
+            if stream.write_all(header_str.as_bytes()).is_ok() && stream.flush().is_ok() {
+                if req.method != "HEAD" {
+                    if let Ok(mut guard) = stream_mutex.lock() {
+                        if let Some(stream_fn) = guard.take() {
+                            stream_fn(&mut stream, cancel.clone());
+                        }
                     }
                 }
             }
@@ -1071,7 +1114,38 @@ pub fn parse_bearer(req: &HttpRequest) -> Option<String> {
 }
 
 pub fn is_loopback_addr(remote_addr: &str) -> bool {
-    crate::mcp::is_loopback(remote_addr)
+    let host = crate::mcp::split_host_from_addr(remote_addr);
+    let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+/// True when `remote_addr` belongs to Tailscale's CGNAT range (`100.64.0.0/10`).
+pub fn is_tailscale_addr(remote_addr: &str) -> bool {
+    let host = crate::mcp::split_host_from_addr(remote_addr);
+    let Ok(ip) = host.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let v4 = match ip {
+        std::net::IpAddr::V4(v4) => v4,
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4,
+            None => return false,
+        },
+    };
+    let octets = v4.octets();
+    octets[0] == 100 && (64..=127).contains(&octets[1])
+}
+
+/// True when `remote_addr` is neither loopback nor Tailscale CGNAT (i.e. LAN or external).
+pub fn is_lan_or_external_addr(remote_addr: &str) -> bool {
+    !is_loopback_addr(remote_addr) && !is_tailscale_addr(remote_addr)
 }
 
 pub fn write_sse_headers(stream: &mut dyn Write) -> std::io::Result<()> {
@@ -1219,5 +1293,36 @@ mod tests {
             captured2.contains("/second-capture"),
             "second capture missed line: {captured2:?}"
         );
+    }
+
+    #[test]
+    fn test_addr_classification_for_loopback_tailscale_and_lan() {
+        assert!(is_loopback_addr("127.0.0.1:50000"));
+        assert!(is_loopback_addr("[::1]:50000"));
+        assert!(!is_tailscale_addr("127.0.0.1:50000"));
+        assert!(!is_lan_or_external_addr("127.0.0.1:50000"));
+        assert!(!is_lan_or_external_addr("[::1]:50000"));
+
+        for ts in [
+            "100.64.0.1:50000",
+            "100.127.255.254:7411",
+            "100.100.100.100",
+        ] {
+            assert!(is_tailscale_addr(ts), "{ts} should be tailscale");
+            assert!(!is_lan_or_external_addr(ts), "{ts} should not be LAN");
+        }
+
+        for lan in [
+            "192.168.1.50:51234",
+            "10.0.0.42:9000",
+            "172.16.5.10:1234",
+            "100.63.255.255:1234",
+            "100.128.0.1:1234",
+            "8.8.8.8:443",
+            "",
+        ] {
+            assert!(!is_tailscale_addr(lan), "{lan} should not be tailscale");
+            assert!(is_lan_or_external_addr(lan), "{lan} should be LAN/external");
+        }
     }
 }

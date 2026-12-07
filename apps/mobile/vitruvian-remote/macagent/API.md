@@ -39,7 +39,7 @@ line logs the first 80 characters of the text, as before.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| GET | `/healthz` | – | `{ok, sample_age_ms, agent_version, read_only:false, paired:bool, sampled_at}` — `agent_version` reports the version of the installed release |
+| GET | `/healthz` | – | `{ok, sample_age_ms, agent_version, read_only:false, paired:bool, lan_enabled:bool, sampled_at}` — `agent_version` reports the version of the installed release; `lan_enabled` is `true` when `--lan` / `VITRUVIAN_REMOTE_LAN=1` is active |
 | GET | `/v1/host` | – | `{hostname, model, chip, cores, memory_bytes, os_version, agent_version, mac_address, wake_on_lan:bool}` — `agent_version` reports the version of the installed release; `mac_address` is en0's, for the phone to send a Wake-on-LAN packet; `wake_on_lan` is `pmset womp` |
 | GET | `/v1/metrics` | – | unchanged from v1.0 (cpu/memory/battery/disk/network/thermal/uptime/unavailable) |
 | GET | `/v1/processes` | – | `{sampled_at, processes:[{name, cpu_percent:float, memory_bytes:int}]}` — top 8 by CPU from `ps -Aceo pcpu,rss,comm -r` |
@@ -1049,3 +1049,64 @@ The phone reads only `GET /v1/claude/questions` and answers through `POST
 A `form` or `link` question now waits for the phone at most 45 seconds (was 20), or
 `--permission-wait` if shorter. Twenty seconds left too little time for a person to notice the
 notification and fill the form. Nothing else changes; `expires_at` still carries each deadline.
+
+---
+
+# v1.19: Opt-in Safe LAN Mode, Multi-Phone Bridge, and Vitruvian Hub Proxy
+
+## Opt-in Safe LAN Mode (`--lan` / `VITRUVIAN_REMOTE_LAN=1`)
+
+When `--lan` (or `VITRUVIAN_REMOTE_LAN=1`) is enabled, `macagent` binds `0.0.0.0:<port>` (serving
+loopback, Tailscale, and local Wi-Fi/LAN on one socket) and sets `"lan_enabled": true` on
+`GET /healthz`.
+
+For **any** request arriving from a LAN or external IP (`!is_loopback_addr && !is_tailscale_addr`):
+
+- `/healthz`, `/pair`, and `/v1/pair` remain reachable without a bearer token so pairing and health
+  checks work on local Wi-Fi without Tailscale.
+- **Every other endpoint** (including all read endpoints such as `/v1/metrics` and `/v1/hub/status`)
+  requires `Authorization: Bearer <token>` (or a valid `vremote_hub` session cookie / `_vhub_session`
+  bootstrap on Hub proxy routes). Missing auth returns `401 {"error":"pairing required on LAN"}`;
+  an invalid token/cookie returns `403`.
+
+The QR code served via `macmenu` / `GET /pair` optionally carries `&lan=http%3A%2F%2F<lan-ip>%3A7411`
+and passes it through into `vitruvian-remote://pair?...&lan=...` when LAN mode is enabled.
+
+## Multi-Phone `PhoneBridge` & Cast (`/v1/phone`, `/v1/phone/cast`)
+
+- `POST /v1/phone/link` accepts optional `device.id` and `device.name`. If `device.id` is omitted or
+  empty, the agent synthesizes `legacy:<model>`. Opening a link only replaces an existing link with
+  the same `device.id`, allowing multiple phones (e.g. a daily phone and a desk display) to stay
+  connected simultaneously.
+- `GET /v1/phone` preserves all top-level fields (reflecting the primary / most recently connected
+  device) and adds `"devices"`:
+  `[{ id, name, model, android, app_version, connected, since, trust_until, tools, capabilities, hub_active }]`.
+- `POST /v1/phone/cast` (act tier — Bearer token): body
+  `{ "device_id": "<id>", "action": "open" | "close", "show": "<optional profile:/pages:>", "title": "<optional display title>" }`.
+  Validates `action`, dispatches `hub.open` or `hub.close` to `device_id`, updates `hub_active`, and
+  returns `{ "ok": true, "device_id": "<id>", "result": ... }`.
+
+## Vitruvian Hub (DashHub) Reverse Proxy
+
+`macagent` reads DashHub's runtime descriptor (`{"port": u16, "client_token": "..."}`) from
+`VITRUVIAN_HUB_CLIENT_INFO` or `~/Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.hub/runtime/hub-client.json`.
+
+- `GET /v1/hub/status` (read tier on Tailscale/loopback; bearer-required on LAN): probes
+  `127.0.0.1:<port>/api/client/meta` with `X-Vitruvian-Hub-Client` and returns
+  `{ "available": bool, "reason": string, "profiles": [...], "pages": [...] }`.
+- `POST /v1/hub/session` (act tier — Bearer token): mints a random 32-byte hex `session_token`
+  (bounded in-memory store, max 32 entries, 24 h TTL, cleared on token rotation) and returns
+  `{ "session_token": "<hex>", "bootstrap_url": "/hub?_vhub_session=<hex>" }`.
+- `GET /hub`: with a valid `?_vhub_session=<token>`, strips `_vhub_session` (preserving `show`,
+  `profile`, `pages`, etc.) and returns `302 Found` to `/hub?...` with
+  `Set-Cookie: vremote_hub=<token>; HttpOnly; SameSite=Lax; Path=/`. With a valid `vremote_hub`
+  cookie or `Authorization: Bearer`, proxies to `127.0.0.1:<port>/` while injecting
+  `X-Vitruvian-Hub-Client`, `Host: 127.0.0.1:<port>`, and rewriting `Origin` to
+  `http://127.0.0.1:<port>`.
+- DashHub subresource and API paths (`/assets/*`, `/api/*`, `/p/*`, `/icons/*`, `/sounds/*`,
+  `/ext/*`, `/favicon*`, `/manifest*`) proxy only with a valid `vremote_hub` cookie or Bearer
+  token (`401`/`403` otherwise).
+- `/api/admin/*`, `/edit`, `/setup`, `/app`, and path-traversal attempts are explicitly blocked with
+  `403 Forbidden` by `macagent`.
+- SSE streams (`/api/events`, `/api/audio`, or `Content-Type: text/event-stream`) stream chunks
+  directly without buffering and close the upstream connection cleanly on client disconnect.

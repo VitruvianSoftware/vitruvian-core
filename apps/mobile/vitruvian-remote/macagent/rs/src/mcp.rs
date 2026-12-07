@@ -567,7 +567,7 @@ pub mod tests {
     }
 
     #[test]
-    fn test_a_second_link_replaces_the_first() {
+    fn test_a_second_link_with_same_device_replaces_the_first() {
         let (store, srv) = new_bridge_agent();
         let tok = store.token().unwrap();
 
@@ -575,14 +575,13 @@ pub mod tests {
         let second = link_phone::<fn(PhoneCall) -> (String, bool)>(
             &srv.url,
             &tok,
-            r#"{"device":{"model":"Pixel 9"},"tools":[{"name":"contacts.search","description":"search","tier":"read"}]}"#,
+            r#"{"device":{"model":"Pixel Fold"},"tools":[{"name":"contacts.search","description":"search","tier":"read"}]}"#,
             None,
         );
 
-        first
-            .ended_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the first link was still open after a second one arrived");
+        first.ended_rx.recv_timeout(Duration::from_secs(5)).expect(
+            "the first link was still open after a second link for the same device arrived",
+        );
 
         let st = http_get(&format!("{}/v1/phone", srv.url))
             .unwrap()
@@ -594,6 +593,38 @@ pub mod tests {
             r#"["contacts.search"]"#
         );
         assert!(second.ended_rx.try_recv().is_err(), "second link ended too");
+    }
+
+    #[test]
+    fn test_two_different_devices_stay_connected_simultaneously() {
+        let (store, srv) = new_bridge_agent();
+        let tok = store.token().unwrap();
+
+        let first = link_phone::<fn(PhoneCall) -> (String, bool)>(
+            &srv.url,
+            &tok,
+            r#"{"device":{"id":"phone-1","name":"Daily","model":"Pixel Fold"},"tools":[{"name":"sms.list","description":"list","tier":"read"}]}"#,
+            None,
+        );
+        let second = link_phone::<fn(PhoneCall) -> (String, bool)>(
+            &srv.url,
+            &tok,
+            r#"{"device":{"id":"phone-2","name":"Desk","model":"Pixel 9"},"tools":[{"name":"contacts.search","description":"search","tier":"read"}]}"#,
+            None,
+        );
+
+        assert!(first.ended_rx.try_recv().is_err(), "first link displaced");
+        assert!(second.ended_rx.try_recv().is_err(), "second link ended");
+
+        let st = http_get(&format!("{}/v1/phone", srv.url))
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(st.get_bool("connected"), true);
+        let devices = st.get_array("devices").unwrap();
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].get_str("id"), "phone-1");
+        assert_eq!(devices[1].get_str("id"), "phone-2");
     }
 
     #[test]

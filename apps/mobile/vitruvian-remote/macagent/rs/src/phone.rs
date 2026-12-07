@@ -73,6 +73,8 @@ impl PhoneTool {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PhoneDevice {
+    pub id: String,
+    pub name: String,
     pub model: String,
     pub android: String,
     /// The Vitruvian Remote version on the phone. Empty from phones older than
@@ -82,8 +84,30 @@ pub struct PhoneDevice {
 
 impl PhoneDevice {
     pub fn from_json(v: &JsonValue) -> Self {
+        let model = v.get_str("model").to_string();
+        let raw_id: String = v
+            .get_str("id")
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_graphic())
+            .take(128)
+            .collect();
+        let id = if raw_id.is_empty() {
+            format!("legacy:{}", model)
+        } else {
+            raw_id
+        };
+        let name: String = v
+            .get_str("name")
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
         Self {
-            model: v.get_str("model").to_string(),
+            id,
+            name,
+            model,
             android: v.get_str("android").to_string(),
             // Bounded and printable: it is the phone's claim, shown in a menu.
             app_version: v
@@ -95,8 +119,22 @@ impl PhoneDevice {
         }
     }
 
+    pub fn resolved_id(&self) -> String {
+        if self.id.is_empty() {
+            format!("legacy:{}", self.model)
+        } else {
+            self.id.clone()
+        }
+    }
+
     pub fn to_json_value(&self) -> JsonValue {
         let mut m = JsonMap::new();
+        if !self.id.is_empty() {
+            m.insert("id", JsonValue::from_str_val(&self.id));
+        }
+        if !self.name.is_empty() {
+            m.insert("name", JsonValue::from_str_val(&self.name));
+        }
         if !self.model.is_empty() {
             m.insert("model", JsonValue::from_str_val(&self.model));
         }
@@ -209,6 +247,61 @@ impl PhoneResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneDeviceStatus {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    pub android: String,
+    pub app_version: String,
+    pub connected: bool,
+    pub since: Option<Timestamp>,
+    pub trust_until: Option<TrustUntil>,
+    pub tools: Vec<String>,
+    pub capabilities: Vec<String>,
+    pub hub_active: bool,
+}
+
+impl PhoneDeviceStatus {
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("id", JsonValue::from_str_val(&self.id));
+        m.insert("name", JsonValue::from_str_val(&self.name));
+        m.insert("model", JsonValue::from_str_val(&self.model));
+        m.insert("android", JsonValue::from_str_val(&self.android));
+        m.insert("app_version", JsonValue::from_str_val(&self.app_version));
+        m.insert("connected", JsonValue::from_bool(self.connected));
+        match &self.since {
+            Some(ts) => m.insert("since", JsonValue::from_str_val(ts.to_rfc3339())),
+            None => m.insert("since", JsonValue::Null),
+        }
+        match &self.trust_until {
+            Some(tu) => m.insert("trust_until", tu.to_json_value()),
+            None => m.insert("trust_until", JsonValue::Null),
+        }
+        m.insert(
+            "tools",
+            JsonValue::Array(
+                self.tools
+                    .iter()
+                    .map(|t| JsonValue::from_str_val(t))
+                    .collect(),
+            ),
+        );
+        m.insert(
+            "capabilities",
+            JsonValue::Array(
+                self.capabilities
+                    .iter()
+                    .map(|c| JsonValue::from_str_val(c))
+                    .collect(),
+            ),
+        );
+        m.insert("hub_active", JsonValue::from_bool(self.hub_active));
+        JsonValue::Object(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PhoneStatus {
     pub connected: bool,
     pub device: Option<PhoneDevice>,
@@ -217,6 +310,7 @@ pub struct PhoneStatus {
     pub tools: Vec<String>,
     /// What the last linked phone said it can do, e.g. `a2ui`.
     pub capabilities: Vec<String>,
+    pub devices: Vec<PhoneDeviceStatus>,
 }
 
 impl PhoneStatus {
@@ -252,6 +346,10 @@ impl PhoneStatus {
                     .collect(),
             ),
         );
+        m.insert(
+            "devices",
+            JsonValue::Array(self.devices.iter().map(|d| d.to_json_value()).collect()),
+        );
         JsonValue::Object(m)
     }
 }
@@ -262,20 +360,24 @@ struct PhoneLinkState {
     cancel: CancelToken,
     device: PhoneDevice,
     since: Timestamp,
+    tools: Vec<PhoneTool>,
+    capabilities: Vec<String>,
+    trust_until: Option<TrustUntil>,
+    hub_active: bool,
 }
 
 #[derive(Default)]
 struct BridgeInner {
     next_link_id: u64,
-    link: Option<PhoneLinkState>,
-    tools: Vec<PhoneTool>,
-    trust_until: Option<TrustUntil>,
+    links: HashMap<String, PhoneLinkState>,
+    primary_id: Option<String>,
     seq: u64,
-    inflight: HashMap<String, Sender<PhoneResult>>,
+    inflight: HashMap<String, (String, Sender<PhoneResult>)>,
     /// What the most recently linked phone said it can do (`a2ui`, …).
     /// Kept after the link drops: the phone app is the same one when it
     /// polls again, and a newer link replaces it.
-    capabilities: Vec<String>,
+    last_capabilities: Vec<String>,
+    test_tools: Vec<PhoneTool>,
 }
 
 pub struct PhoneBridge {
@@ -297,7 +399,12 @@ impl PhoneBridge {
 
     pub fn set_tools_for_test(&self, tools: Vec<PhoneTool>) {
         if let Ok(mut g) = self.inner.lock() {
-            g.tools = tools;
+            g.test_tools = tools.clone();
+            if let Some(pid) = g.primary_id.clone() {
+                if let Some(link) = g.links.get_mut(&pid) {
+                    link.tools = tools;
+                }
+            }
         }
     }
 
@@ -305,7 +412,12 @@ impl PhoneBridge {
     /// word; anything else is dropped.
     pub fn set_capabilities(&self, caps: Vec<String>) {
         if let Ok(mut g) = self.inner.lock() {
-            g.capabilities = caps;
+            g.last_capabilities = caps.clone();
+            if let Some(pid) = g.primary_id.clone() {
+                if let Some(link) = g.links.get_mut(&pid) {
+                    link.capabilities = caps;
+                }
+            }
         }
     }
 
@@ -313,8 +425,15 @@ impl PhoneBridge {
     /// endpoint only an A2UI phone knows has shown it can draw A2UI.
     pub fn note_capability(&self, cap: &str) {
         if let Ok(mut g) = self.inner.lock() {
-            if !g.capabilities.iter().any(|c| c == cap) {
-                g.capabilities.push(cap.to_string());
+            if !g.last_capabilities.iter().any(|c| c == cap) {
+                g.last_capabilities.push(cap.to_string());
+            }
+            if let Some(pid) = g.primary_id.clone() {
+                if let Some(link) = g.links.get_mut(&pid) {
+                    if !link.capabilities.iter().any(|c| c == cap) {
+                        link.capabilities.push(cap.to_string());
+                    }
+                }
             }
         }
     }
@@ -322,12 +441,23 @@ impl PhoneBridge {
     pub fn supports(&self, cap: &str) -> bool {
         self.inner
             .lock()
-            .map(|g| g.capabilities.iter().any(|c| c == cap))
+            .map(|g| {
+                if g.links.is_empty() {
+                    g.last_capabilities.iter().any(|c| c == cap)
+                } else {
+                    g.links
+                        .values()
+                        .any(|l| l.capabilities.iter().any(|c| c == cap))
+                }
+            })
             .unwrap_or(false)
     }
 
     pub fn connected(&self) -> bool {
-        self.status().connected
+        self.inner
+            .lock()
+            .map(|g| !g.links.is_empty())
+            .unwrap_or(false)
     }
 
     pub fn dispatch(
@@ -343,24 +473,57 @@ impl PhoneBridge {
         let Ok(g) = self.inner.lock() else {
             return PhoneStatus::default();
         };
-        let Some(link) = &g.link else {
+        if g.links.is_empty() {
             return PhoneStatus {
                 connected: false,
                 device: None,
                 since: None,
                 trust_until: None,
                 tools: Vec::new(),
-                capabilities: g.capabilities.clone(),
+                capabilities: g.last_capabilities.clone(),
+                devices: Vec::new(),
             };
-        };
-        let names = g.tools.iter().map(|t| t.name.clone()).collect();
+        }
+        let mut sorted: Vec<(&String, &PhoneLinkState)> = g.links.iter().collect();
+        sorted.sort_by_key(|(_, l)| l.id);
+
+        let devices: Vec<PhoneDeviceStatus> = sorted
+            .iter()
+            .map(|(dev_id, l)| PhoneDeviceStatus {
+                id: (*dev_id).clone(),
+                name: if l.device.name.is_empty() {
+                    l.device.model.clone()
+                } else {
+                    l.device.name.clone()
+                },
+                model: l.device.model.clone(),
+                android: l.device.android.clone(),
+                app_version: l.device.app_version.clone(),
+                connected: true,
+                since: Some(l.since),
+                trust_until: l.trust_until,
+                tools: l.tools.iter().map(|t| t.name.clone()).collect(),
+                capabilities: l.capabilities.clone(),
+                hub_active: l.hub_active,
+            })
+            .collect();
+
+        let primary = g
+            .primary_id
+            .as_ref()
+            .and_then(|id| g.links.get(id))
+            .or_else(|| sorted.last().map(|(_, l)| *l))
+            .unwrap();
+
+        let names = primary.tools.iter().map(|t| t.name.clone()).collect();
         PhoneStatus {
             connected: true,
-            device: Some(link.device.clone()),
-            since: Some(link.since),
-            trust_until: g.trust_until,
+            device: Some(primary.device.clone()),
+            since: Some(primary.since),
+            trust_until: primary.trust_until,
             tools: names,
-            capabilities: g.capabilities.clone(),
+            capabilities: primary.capabilities.clone(),
+            devices,
         }
     }
 
@@ -368,22 +531,51 @@ impl PhoneBridge {
         let Ok(g) = self.inner.lock() else {
             return Vec::new();
         };
-        if g.link.is_none() {
+        if g.links.is_empty() {
             return Vec::new();
         }
-        g.tools.clone()
+        let primary = g
+            .primary_id
+            .as_ref()
+            .and_then(|id| g.links.get(id))
+            .or_else(|| g.links.values().max_by_key(|l| l.id));
+        primary.map(|l| l.tools.clone()).unwrap_or_default()
     }
 
     pub fn tier_of(&self, tool: &str) -> String {
         let Ok(g) = self.inner.lock() else {
             return String::new();
         };
-        for t in &g.tools {
+        if let Some(pid) = &g.primary_id {
+            if let Some(l) = g.links.get(pid) {
+                for t in &l.tools {
+                    if t.name == tool {
+                        return t.tier.clone();
+                    }
+                }
+            }
+        }
+        for l in g.links.values() {
+            for t in &l.tools {
+                if t.name == tool {
+                    return t.tier.clone();
+                }
+            }
+        }
+        for t in &g.test_tools {
             if t.name == tool {
                 return t.tier.clone();
             }
         }
         String::new()
+    }
+
+    pub fn set_hub_active(&self, device_id: &str, active: bool) {
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(link) = g.links.get_mut(device_id) {
+                link.hub_active = active;
+            }
+        }
     }
 
     pub fn call(
@@ -392,11 +584,53 @@ impl PhoneBridge {
         args: JsonValue,
         timeout: Duration,
     ) -> Result<PhoneResult, String> {
+        let target_id = {
+            let Ok(g) = self.inner.lock() else {
+                return Err("phone not connected".to_string());
+            };
+            if g.links.is_empty() {
+                return Err("phone not connected".to_string());
+            }
+            let primary_has_tool = g
+                .primary_id
+                .as_ref()
+                .and_then(|id| g.links.get(id))
+                .is_some_and(|l| l.tools.iter().any(|t| t.name == tool));
+            if primary_has_tool {
+                g.primary_id.clone()
+            } else {
+                g.links
+                    .iter()
+                    .filter(|(_, l)| l.tools.iter().any(|t| t.name == tool))
+                    .max_by_key(|(_, l)| l.id)
+                    .map(|(id, _)| id.clone())
+                    .or_else(|| g.primary_id.clone())
+                    .or_else(|| {
+                        g.links
+                            .iter()
+                            .max_by_key(|(_, l)| l.id)
+                            .map(|(id, _)| id.clone())
+                    })
+            }
+        };
+        let Some(dev_id) = target_id else {
+            return Err("phone not connected".to_string());
+        };
+        self.call_device(&dev_id, tool, args, timeout)
+    }
+
+    pub fn call_device(
+        &self,
+        device_id: &str,
+        tool: &str,
+        args: JsonValue,
+        timeout: Duration,
+    ) -> Result<PhoneResult, String> {
         let (id, rx) = {
             let Ok(mut g) = self.inner.lock() else {
                 return Err("phone not connected".to_string());
             };
-            let Some(link_tx) = g.link.as_ref().map(|l| l.tx.clone()) else {
+            let Some(link_tx) = g.links.get(device_id).map(|l| l.tx.clone()) else {
                 return Err("phone not connected".to_string());
             };
             g.seq += 1;
@@ -410,7 +644,8 @@ impl PhoneBridge {
             if link_tx.send(call).is_err() {
                 return Err("phone link is busy".to_string());
             }
-            g.inflight.insert(id.clone(), res_tx);
+            g.inflight
+                .insert(id.clone(), (device_id.to_string(), res_tx));
             (id, res_rx)
         };
 
@@ -419,7 +654,9 @@ impl PhoneBridge {
                 if tool == "phone.status" && !res.is_error {
                     if let Some(updated) = read_trust_until(&res) {
                         if let Ok(mut g) = self.inner.lock() {
-                            g.trust_until = updated;
+                            if let Some(link) = g.links.get_mut(device_id) {
+                                link.trust_until = updated;
+                            }
                         }
                     }
                 }
@@ -440,10 +677,15 @@ impl PhoneBridge {
             let Ok(mut g) = self.inner.lock() else {
                 return false;
             };
-            if let Some(tu) = res.trust_until {
-                g.trust_until = Some(tu);
+            let entry = g.inflight.remove(&res.id);
+            if let Some((ref dev_id, _)) = entry {
+                if let Some(tu) = res.trust_until {
+                    if let Some(link) = g.links.get_mut(dev_id) {
+                        link.trust_until = Some(tu);
+                    }
+                }
             }
-            g.inflight.remove(&res.id)
+            entry.map(|(_, tx)| tx)
         };
         if let Some(tx) = tx_opt {
             let _ = tx.send(res);
@@ -455,44 +697,73 @@ impl PhoneBridge {
 
     fn install(
         &self,
-        dev: PhoneDevice,
+        mut dev: PhoneDevice,
         tools: Vec<PhoneTool>,
+        capabilities: Vec<String>,
         cancel: CancelToken,
-    ) -> (u64, Receiver<PhoneCall>) {
+    ) -> (u64, String, Receiver<PhoneCall>) {
         let mut g = self.inner.lock().unwrap();
-        if let Some(old) = g.link.take() {
+        let dev_id = dev.resolved_id();
+        if dev.id.is_empty() {
+            dev.id = dev_id.clone();
+        }
+        if let Some(old) = g.links.remove(&dev_id) {
             old.cancel.cancel();
-            for (_, tx) in g.inflight.drain() {
-                let _ = tx.send(tool_error_result("phone reconnected"));
+            let mut remaining = HashMap::new();
+            for (call_id, (owner, tx)) in g.inflight.drain() {
+                if owner == dev_id {
+                    let _ = tx.send(tool_error_result("phone reconnected"));
+                } else {
+                    remaining.insert(call_id, (owner, tx));
+                }
             }
+            g.inflight = remaining;
         }
         g.next_link_id += 1;
         let link_id = g.next_link_id;
         let (tx, rx) = mpsc::channel();
-        g.link = Some(PhoneLinkState {
-            id: link_id,
-            tx,
-            cancel,
-            device: dev,
-            since: Timestamp::now(),
-        });
-        g.tools = tools;
-        g.trust_until = None;
-        (link_id, rx)
+        g.links.insert(
+            dev_id.clone(),
+            PhoneLinkState {
+                id: link_id,
+                tx,
+                cancel,
+                device: dev,
+                since: Timestamp::now(),
+                tools,
+                capabilities: capabilities.clone(),
+                trust_until: None,
+                hub_active: false,
+            },
+        );
+        g.primary_id = Some(dev_id.clone());
+        g.last_capabilities = capabilities;
+        (link_id, dev_id, rx)
     }
 
-    /// Drops the link if it is still the current one. Returns false when a
-    /// newer link already replaced it, so the caller can say why it ended.
-    fn unlink(&self, link_id: u64) -> bool {
+    /// Drops the link for `device_id` if its `link_id` is still active. Returns
+    /// false when a newer link for the same device already replaced it.
+    fn unlink(&self, device_id: &str, link_id: u64) -> bool {
         let mut g = self.inner.lock().unwrap();
-        if g.link.as_ref().map(|l| l.id) != Some(link_id) {
+        if g.links.get(device_id).map(|l| l.id) != Some(link_id) {
             return false;
         }
-        g.link = None;
-        g.tools.clear();
-        g.trust_until = None;
-        for (_, tx) in g.inflight.drain() {
-            let _ = tx.send(tool_error_result("phone not connected"));
+        g.links.remove(device_id);
+        let mut remaining = HashMap::new();
+        for (call_id, (owner, tx)) in g.inflight.drain() {
+            if owner == device_id {
+                let _ = tx.send(tool_error_result("phone not connected"));
+            } else {
+                remaining.insert(call_id, (owner, tx));
+            }
+        }
+        g.inflight = remaining;
+        if g.primary_id.as_deref() == Some(device_id) {
+            g.primary_id = g
+                .links
+                .iter()
+                .max_by_key(|(_, l)| l.id)
+                .map(|(id, _)| id.clone());
         }
         true
     }
@@ -504,7 +775,12 @@ impl PhoneBridge {
     where
         F: Fn(&PhoneCall) -> (String, bool) + Send + 'static,
     {
-        let (link_id, rx) = self.install(PhoneDevice::default(), Vec::new(), CancelToken::new());
+        let (link_id, _dev_id, rx) = self.install(
+            PhoneDevice::default(),
+            Vec::new(),
+            Vec::new(),
+            CancelToken::new(),
+        );
         let bridge = Arc::clone(self);
         std::thread::spawn(move || {
             for call in rx {
@@ -527,7 +803,12 @@ impl PhoneBridge {
     /// a call fails at once.
     #[cfg(test)]
     pub fn attach_dead_phone_for_test(self: &Arc<Self>) -> u64 {
-        let (link_id, rx) = self.install(PhoneDevice::default(), Vec::new(), CancelToken::new());
+        let (link_id, _dev_id, rx) = self.install(
+            PhoneDevice::default(),
+            Vec::new(),
+            Vec::new(),
+            CancelToken::new(),
+        );
         drop(rx);
         link_id
     }
@@ -624,6 +905,7 @@ fn run_link(
     bridge: &PhoneBridge,
     device: PhoneDevice,
     tools: Vec<PhoneTool>,
+    capabilities: Vec<String>,
     sink: &mut dyn SseSink,
     cancel: CancelToken,
     ping_interval: Duration,
@@ -631,19 +913,20 @@ fn run_link(
     // The phone names itself; cap it so a long name cannot flood the log.
     let model: String = device.model.chars().take(64).collect();
     let tool_count = tools.len();
-    let (link_id, rx) = bridge.install(device, tools, cancel.clone());
+    let (link_id, device_id, rx) = bridge.install(device, tools, capabilities, cancel.clone());
     let opened = Instant::now();
     agent_log(&format!(
-        "{} phone link: open id={} model={:?} tools={}",
+        "{} phone link: open id={} device={} model={:?} tools={}",
         utc_stamp(),
         link_id,
+        device_id,
         model,
         tool_count
     ));
     let mut end = serve_link(sink, &cancel, &rx, ping_interval);
     // A replaced link is cancelled by its successor, which looks like the
     // stream ending from inside the loop. The bridge knows which it was.
-    if !bridge.unlink(link_id) {
+    if !bridge.unlink(&device_id, link_id) {
         end = LinkEnd::Replaced;
     }
     agent_log(&format!(
@@ -760,10 +1043,19 @@ pub fn handle_phone_link(bridge: Arc<PhoneBridge>, req: &HttpRequest) -> HttpRes
         }
     }
 
-    bridge.set_capabilities(parse_capabilities(&body));
+    let caps = parse_capabilities(&body);
+    bridge.set_capabilities(caps.clone());
 
     HttpResponse::sse(move |sink: &mut dyn SseSink, cancel: CancelToken| {
-        run_link(&bridge, device, tools, sink, cancel, PHONE_PING_INTERVAL);
+        run_link(
+            &bridge,
+            device,
+            tools,
+            caps,
+            sink,
+            cancel,
+            PHONE_PING_INTERVAL,
+        );
     })
 }
 
@@ -865,9 +1157,21 @@ mod tests {
 
     fn device(model: &str) -> PhoneDevice {
         PhoneDevice {
+            id: format!("legacy:{}", model),
+            name: String::new(),
             model: model.to_string(),
             android: "16".to_string(),
             app_version: String::new(),
+        }
+    }
+
+    fn device_with_id(id: &str, name: &str, model: &str) -> PhoneDevice {
+        PhoneDevice {
+            id: id.to_string(),
+            name: name.to_string(),
+            model: model.to_string(),
+            android: "16".to_string(),
+            app_version: "0.1.66".to_string(),
         }
     }
 
@@ -950,6 +1254,7 @@ mod tests {
             &bridge,
             device("Pixel Fold"),
             Vec::new(),
+            Vec::new(),
             &mut sink("none"),
             cancel,
             PHONE_PING_INTERVAL,
@@ -961,7 +1266,9 @@ mod tests {
         let open = line_with(&log, "phone link: open");
         assert!(is_utc_stamp(&open[..20]), "{open}");
         assert!(
-            open.ends_with(r#"phone link: open id=1 model="Pixel Fold" tools=0"#),
+            open.contains(
+                r#"phone link: open id=1 device=legacy:Pixel Fold model="Pixel Fold" tools=0"#
+            ),
             "{open}"
         );
         let closed = line_with(&log, "phone link: closed");
@@ -979,6 +1286,7 @@ mod tests {
         let end = run_link(
             &bridge,
             device("Pixel"),
+            Vec::new(),
             Vec::new(),
             &mut sink("ping"),
             CancelToken::new(),
@@ -1010,6 +1318,7 @@ mod tests {
             &bridge,
             device("Pixel"),
             Vec::new(),
+            Vec::new(),
             &mut sink("call"),
             CancelToken::new(),
             PHONE_PING_INTERVAL,
@@ -1033,7 +1342,8 @@ mod tests {
             let log = LogCapture::start();
             let end = run_link(
                 &b,
-                device("old"),
+                device_with_id("dev-1", "Daily Phone", "Pixel Fold"),
+                Vec::new(),
                 Vec::new(),
                 &mut s,
                 CancelToken::new(),
@@ -1047,8 +1357,13 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        // The phone reconnects: a new link takes the slot.
-        let (_new_id, _rx) = bridge.install(device("new"), Vec::new(), CancelToken::new());
+        // Same device.id reconnects: the new link takes its slot.
+        let (_new_id, _dev_id, _rx) = bridge.install(
+            device_with_id("dev-1", "Daily Phone", "Pixel Fold"),
+            Vec::new(),
+            Vec::new(),
+            CancelToken::new(),
+        );
         let (end, old_log) = old.join().unwrap();
         assert_eq!(end, LinkEnd::Replaced);
         assert!(
@@ -1058,5 +1373,84 @@ mod tests {
         );
         assert!(bridge.connected(), "the new link stays up");
         drop(capture);
+    }
+
+    #[test]
+    fn multi_phone_links_do_not_displace_other_devices_and_route_calls_per_device() {
+        let bridge = Arc::new(PhoneBridge::new());
+        let (_l1, id1, rx1) = bridge.install(
+            device_with_id("uuid-1", "Daily Driver", "Pixel Fold"),
+            vec![PhoneTool {
+                name: "hub.open".to_string(),
+                description: "open hub".to_string(),
+                input_schema: JsonValue::Null,
+                tier: TIER_READ.to_string(),
+            }],
+            vec!["a2ui".to_string(), "hub".to_string()],
+            CancelToken::new(),
+        );
+        let (_l2, id2, rx2) = bridge.install(
+            device_with_id("uuid-2", "Desk Phone", "Pixel 8"),
+            vec![PhoneTool {
+                name: "hub.open".to_string(),
+                description: "open hub".to_string(),
+                input_schema: JsonValue::Null,
+                tier: TIER_READ.to_string(),
+            }],
+            vec!["hub".to_string()],
+            CancelToken::new(),
+        );
+        assert_eq!(id1, "uuid-1");
+        assert_eq!(id2, "uuid-2");
+
+        let st = bridge.status();
+        assert!(st.connected);
+        assert_eq!(st.devices.len(), 2);
+        assert_eq!(st.devices[0].id, "uuid-1");
+        assert_eq!(st.devices[0].name, "Daily Driver");
+        assert_eq!(st.devices[1].id, "uuid-2");
+        assert_eq!(st.devices[1].name, "Desk Phone");
+
+        // Top-level reflects primary (most recently connected = uuid-2).
+        assert_eq!(st.device.as_ref().unwrap().id, "uuid-2");
+
+        // Call targeted at uuid-1 goes only to rx1, never rx2.
+        let b_clone = Arc::clone(&bridge);
+        let h = std::thread::spawn(move || {
+            let call = rx1.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(call.tool, "hub.open");
+            b_clone.deliver(PhoneResult {
+                id: call.id,
+                content: vec![PhoneContentBlock {
+                    kind: "text".to_string(),
+                    text: r#"{"shown":true}"#.to_string(),
+                }],
+                is_error: false,
+                trust_until: None,
+            });
+        });
+        let res = bridge
+            .call_device(
+                "uuid-1",
+                "hub.open",
+                JsonValue::Null,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        assert!(!res.is_error);
+        h.join().unwrap();
+        assert!(
+            rx2.try_recv().is_err(),
+            "uuid-2 should not receive uuid-1 call"
+        );
+
+        bridge.set_hub_active("uuid-1", true);
+        let st2 = bridge.status();
+        assert!(st2.devices[0].hub_active);
+        assert!(!st2.devices[1].hub_active);
+
+        // Legacy device without id synthesizes legacy:<model>.
+        let legacy = PhoneDevice::from_json(&JsonValue::parse(r#"{"model":"Pixel 7"}"#).unwrap());
+        assert_eq!(legacy.id, "legacy:Pixel 7");
     }
 }

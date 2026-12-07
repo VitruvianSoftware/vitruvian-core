@@ -36,13 +36,22 @@ public struct AgentHealth: Decodable, Equatable, Sendable {
     public var ok: Bool
     public var agentVersion: String?
     public var paired: Bool
+    public var lanEnabled: Bool?
     public var sampleAgeMs: Int?
     public var notify: Notify?
 
-    public init(ok: Bool, agentVersion: String? = nil, paired: Bool, sampleAgeMs: Int? = nil, notify: Notify? = nil) {
+    public init(
+        ok: Bool,
+        agentVersion: String? = nil,
+        paired: Bool,
+        lanEnabled: Bool? = nil,
+        sampleAgeMs: Int? = nil,
+        notify: Notify? = nil
+    ) {
         self.ok = ok
         self.agentVersion = agentVersion
         self.paired = paired
+        self.lanEnabled = lanEnabled
         self.sampleAgeMs = sampleAgeMs
         self.notify = notify
     }
@@ -50,6 +59,7 @@ public struct AgentHealth: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case ok, paired, notify
         case agentVersion = "agent_version"
+        case lanEnabled = "lan_enabled"
         case sampleAgeMs = "sample_age_ms"
     }
 }
@@ -57,19 +67,29 @@ public struct AgentHealth: Decodable, Equatable, Sendable {
 /// What `GET /v1/phone` returns: whether a phone holds its link open now.
 public struct PhoneLink: Decodable, Equatable, Sendable {
     public struct Device: Decodable, Equatable, Sendable {
+        public var id: String?
+        public var name: String?
         public var model: String?
         public var android: String?
         /// The Vitruvian Remote version on the phone; older phones leave it out.
         public var appVersion: String?
 
-        public init(model: String? = nil, android: String? = nil, appVersion: String? = nil) {
+        public init(
+            id: String? = nil,
+            name: String? = nil,
+            model: String? = nil,
+            android: String? = nil,
+            appVersion: String? = nil
+        ) {
+            self.id = id
+            self.name = name
             self.model = model
             self.android = android
             self.appVersion = appVersion
         }
 
         enum CodingKeys: String, CodingKey {
-            case model, android
+            case id, name, model, android
             case appVersion = "app_version"
         }
     }
