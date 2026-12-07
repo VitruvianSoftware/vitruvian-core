@@ -73,6 +73,9 @@ Task-oriented recipes for day-to-day work.
   it, test it, its backing services, `devx.yaml`, and local secrets.
 - [Onboard a new OSS app](guides/oss-app-onboarding-checklist.md) — the phase-by-phase
   checklist from empty directory to production.
+- [Upstream-backed Atrium extensions (SOP)](guides/upstream-backed-atrium-extensions.md) —
+  naming, directory layout, shared `//packages/upstream-track` wiring, watch workflows,
+  sync runbooks, and release/catalog lifecycle for extensions wrapping upstream OSS projects.
 - [Speed up builds with caching](guides/build-cache.md) — local disk cache, shared
   cache, BuildBuddy.
 - [Read-only MCP servers for the homelab](guides/homelab-mcp-servers.md) — what each AI-assistant MCP server can see, why it can't write, and why Argo CD is read through the Kubernetes MCP.
