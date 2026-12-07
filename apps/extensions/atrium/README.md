@@ -1,7 +1,7 @@
 # Atrium extensions
 
 ## Overview
-Subsystem blueprint grouping the extensions that live only inside Vitruvian Atrium. See [`apps/extensions/README.md`](../README.md) for the layout rule.
+Subsystem blueprint grouping the extensions that live only inside Vitruvian Atrium. See [`apps/extensions/README.md`](../README.md) for the layout rule, [`docs/guides/upstream-backed-atrium-extensions.md`](../../../docs/guides/upstream-backed-atrium-extensions.md) for the SOP, and [`SYNC.md`](./SYNC.md) for the weekly automated upstream sync runbook.
 
 ## Subdirectories & Boundaries
 - [vitruvian-github](./vitruvian-github/README.md): Contract for apps/extensions/atrium/vitruvian-github
