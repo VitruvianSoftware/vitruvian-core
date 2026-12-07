@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.64",
-  "versionCode": 164,
+  "version": "0.1.66",
+  "versionCode": 166,
   "minSdk": 26,
-  "published": "2026-12-06",
+  "published": "2026-12-07",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.64/VitruvianRemote-0.1.64.apk",
-    "size": 16754922,
-    "sha256": "4ad2698a42554aa83f609a281a522174bc4b076ca1e51fb11e3ba92024349a89"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.66/VitruvianRemote-0.1.66.apk",
+    "size": 16738538,
+    "sha256": "7c1c70d95f11abda799a2caf8e7beb8544b134c079237146bde16a4847bd1974"
   },
-  "notes": ["answer Claude's questions, plans and forms on the phone"]
+  "notes": ["remove the old Approve / Deny card from the phone"]
 }
