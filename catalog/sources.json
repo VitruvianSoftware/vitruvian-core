@@ -82,6 +82,15 @@
       "uploader": "github-actions[bot]",
       "universal": false,
       "releaseWorkflow": "vitruvian-hub-release"
+    },
+    {
+      "id": "dev.vitruvian.scribe",
+      "repo": "VitruvianSoftware/vitruvian-core",
+      "tagPrefix": "vitruvian-scribe-v",
+      "asset": "VitruvianScribe-{version}-tool.zip",
+      "uploader": "github-actions[bot]",
+      "universal": false,
+      "releaseWorkflow": "vitruvian-scribe-release"
     }
   ],
   "manual": {
