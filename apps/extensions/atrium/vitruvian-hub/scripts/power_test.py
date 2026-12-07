@@ -302,7 +302,12 @@ class PowerWatchTest(unittest.TestCase):
         with mock.patch.object(
             self.power,
             "_load_darwin_frameworks",
-            return_value=(_FakeIOKit(), fake_cf, callback_type, "kCFRunLoopDefaultMode"),
+            return_value=(
+                _FakeIOKit(),
+                fake_cf,
+                callback_type,
+                "kCFRunLoopDefaultMode",
+            ),
         ):
             self.power._darwin_pump()
 
