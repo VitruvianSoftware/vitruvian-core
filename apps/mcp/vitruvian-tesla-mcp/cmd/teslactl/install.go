@@ -31,9 +31,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	vitruviantesla "github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp"
-	"github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/agents"
-	"github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/tesla"
+	vitruviantesla "github.com/VitruvianSoftware/vitruvian-tesla-mcp"
+	"github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/agents"
+	"github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/tesla"
 )
 
 // runAgents is `teslactl install` and `teslactl uninstall`: it sets up (or

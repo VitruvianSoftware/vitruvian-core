@@ -26,5 +26,5 @@ go_library(
         ["plugin/**"],
         exclude_directories = 1,
     ),
-    importpath = "github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp",
+    importpath = "github.com/VitruvianSoftware/vitruvian-tesla-mcp",
 )

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.VitruvianSoftware/vitruvian-tesla-mcp",
+  "title": "Vitruvian Tesla MCP",
+  "description": "Tesla Fleet API CLI and MCP server in one Go binary (teslactl).",
+  "repository": {
+    "url": "https://github.com/VitruvianSoftware/vitruvian-tesla-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/VitruvianSoftware/vitruvian-tesla-mcp/releases/download/v0.1.0/vitruvian-tesla-mcp-0.1.0.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

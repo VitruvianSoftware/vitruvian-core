@@ -31,9 +31,9 @@ import (
 	"strings"
 	"testing"
 
-	vitruviantesla "github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp"
-	"github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/agents"
-	"github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/tesla"
+	vitruviantesla "github.com/VitruvianSoftware/vitruvian-tesla-mcp"
+	"github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/agents"
+	"github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/tesla"
 )
 
 // The built-in plugin must carry everything install writes, dotfiles included.
@@ -42,6 +42,7 @@ func TestEmbeddedPluginHasEveryFile(t *testing.T) {
 	for _, name := range []string{
 		"plugin.json",
 		".claude-plugin/plugin.json",
+		"icon.svg",
 		"skills/tesla-setup/SKILL.md",
 		"skills/tesla-control/SKILL.md",
 	} {

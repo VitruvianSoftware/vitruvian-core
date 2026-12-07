@@ -32,7 +32,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/tesla"
+	"github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/tesla"
 )
 
 func hit(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {

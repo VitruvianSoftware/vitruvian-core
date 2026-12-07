@@ -42,7 +42,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/term"
 
-	"github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/tesla"
+	"github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/tesla"
 )
 
 const usage = `teslactl %s: control a Tesla from a terminal or an AI agent.

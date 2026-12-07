@@ -16,7 +16,7 @@ go_library(
         "server.go",
         "status.go",
     ],
-    importpath = "github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/tesla",
+    importpath = "github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/tesla",
     visibility = ["//apps/mcp/vitruvian-tesla-mcp:__subpackages__"],
     deps = [
         "@com_github_modelcontextprotocol_go_sdk//mcp",

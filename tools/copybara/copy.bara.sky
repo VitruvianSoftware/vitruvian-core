@@ -370,6 +370,22 @@ COMPONENTS = [
         "is_one_way": True,
     },
     {
+        # Export-only mirror of vitruvian-tesla-mcp (teslactl Go CLI, MCP server,
+        # and agent plugins) for standalone Go install, GitHub Releases, Official
+        # MCP Registry, Glama, mcpservers.org, and Gemini CLI Extensions.
+        "name": "vitruvian-tesla-mcp",
+        "repo": "vitruvian-tesla-mcp",
+        "subtree": "apps/mcp/vitruvian-tesla-mcp",
+        "standalone_rev_id": "VITRUVIAN_TESLA_MCP_REV_ID",
+        "mode": "SQUASH",
+        "standalone_only": [],
+        "origin_only_exclude": [
+            "apps/mcp/vitruvian-tesla-mcp/OWNERS",
+            "apps/mcp/vitruvian-tesla-mcp/catalog-info.yaml",
+        ],
+        "export_only": True,
+    },
+    {
         "name": "mcp-slack",
         "repo": "vitruvian-slack-mcp",
         "subtree": "apps/mcp/vitruvian-slack-mcp",

@@ -15,7 +15,10 @@ chat. `teslactl` asks for the client secret itself and never saves it.
 ## Before anything else: is the server running?
 
 If the tesla tools are missing, or the MCP server "failed to connect",
-`teslactl` is not on `PATH`. In the vitruvian-core monorepo:
+`teslactl` is not on `PATH`. Download a prebuilt binary from
+[Releases](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp/releases),
+install with `go install github.com/VitruvianSoftware/vitruvian-tesla-mcp/cmd/teslactl@latest`,
+or in the vitruvian-core monorepo run
 `bazel build //apps/mcp/vitruvian-tesla-mcp/cmd/teslactl` and copy
 `bazel-bin/apps/mcp/vitruvian-tesla-mcp/cmd/teslactl/teslactl_/teslactl` to
 `~/.local/bin/`. Then restart the agent session.

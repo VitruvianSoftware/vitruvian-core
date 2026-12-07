@@ -8,7 +8,7 @@ go_library(
         "agents.go",
         "jsonc.go",
     ],
-    importpath = "github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/internal/agents",
+    importpath = "github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/agents",
     visibility = ["//apps/mcp/vitruvian-tesla-mcp:__subpackages__"],
 )
 
