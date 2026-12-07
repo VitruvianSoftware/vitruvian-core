@@ -1018,3 +1018,20 @@ started, in milliseconds (`q-1796552836883`), not from 1, so a restarted agent n
 a phone may still hold for an older question. Treat ids as opaque strings; the prefix still
 says which queue a question is in.
 
+# v1.17: MCP link requests reach the phone
+
+An `Elicitation` with `mode: url` is now a question of kind `link` (it was `{"decision":"ask"}`),
+for a phone that draws A2UI. Its screen: the server's name, the message, the link's host on its
+own line, the link (cut at 300 characters), **Open link**, **Decline**, **Show it on the Mac**.
+Only `https://` and `http://` links with a plain-ASCII host and no user name, at most 2 KiB, are
+sent to the phone; anything else still gets the Mac's dialog at once. It uses the 20-second form window.
+
+| Action | Hook output | Reply to `POST /v1/claude/questions/answer` |
+|---|---|---|
+| `open` | `{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept"}}` | `200 {"open_url":"<the link>"}`: open it on the phone |
+| `decline` | `…"action":"decline"` | `200 {}` |
+| `mac` | none, so Claude Code shows its own dialog | `200 {}` |
+
+Measured on Claude Code 2.1.337: a hook's `accept` opens nothing on the Mac, so the page opens
+once, on the phone. `open_url` is the helper's stored copy of the link.
+

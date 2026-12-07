@@ -9397,10 +9397,17 @@ public class RemoteState(
       runCatching { client.answerClaudeQuestion(id, action, context) }
           .onSuccess { result ->
             when (result) {
-              ClaudeAnswerResult.Sent -> {
+              is ClaudeAnswerResult.Sent -> {
                 claudeDecided += id
                 claudeQuestions = claudeQuestions.filterNot { it.id == id }
                 log("ok", listOf(what, item.project).filter { it.isNotBlank() }.joinToString(" · "))
+                // "Open link": the Mac has accepted the request, and the page opens here --
+                // the only place it opens (Claude Code opens nothing on the Mac for it).
+                result.openUrl?.let { url ->
+                  if (openUrl?.invoke(url) != true) {
+                    log("warn", "claude · could not open the link on this phone: $url")
+                  }
+                }
               }
               ClaudeAnswerResult.Gone -> {
                 claudeDecided += id
