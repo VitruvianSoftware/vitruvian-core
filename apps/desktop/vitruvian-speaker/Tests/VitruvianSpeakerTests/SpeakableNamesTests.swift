@@ -77,7 +77,19 @@ import Testing
                 == "in scratchpad.")
         #expect(said("under ~/Workspace/gh/application, then") == "under application, then")
         #expect(said("in /private/tmp/scratchpad/ now") == "in scratchpad now")
-        #expect(said("ran /usr/local/bin/gh") == "ran gh")
+    }
+
+    // Found in review: a path with a space ("Application Support") was cut
+    // at the space, and one over 400 bytes was read whole.
+    @Test func anAbsolutePathWithSpacesOrGreatLengthIsSaidByItsLastPart() {
+        #expect(said("saved to /Users/me/Library/Application Support/Claude/config.json now")
+                == "saved to config.json now")
+        #expect(said("see /Users/me/Workspace/my project/notes.json.") == "see notes.json.")
+        #expect(said("kept /Users/me/My Files/notes.json.bak here") == "kept notes.json.bak here")
+        #expect(said("in ~/Library/Group Containers/team.app/data.sqlite, then") == "in data.sqlite, then")
+        let huge = "/private/tmp/" + String(repeating: "scratch-folder-name-x/", count: 21) + "notes.md"
+        #expect(huge.utf8.count > 400)
+        #expect(said("wrote \(huge).") == "wrote notes.md.")
     }
 
     @Test func aSlashWordThatIsNotAFilePathStaysAsWritten() {
@@ -89,9 +101,18 @@ import Testing
             "read /tmp/x.json",
             "in ~/Downloads",
             "ran /usr/bin/true and /opt/homebrew",
+            "ran /usr/local/bin/gh",
             "in ~/Workspace/gh",
             "open https://github.com/Owner/Repo/blob/main/README.md",
             "a/b and /a//b.json",
+            // Found in review: routes that start like a disk folder, and
+            // routes ending in a file name.
+            "open /home/settings/billing/plans now",
+            "fetch /tmp/admin/users/42 here",
+            "hit /var/reports/q3/summary here",
+            "fetch /api/v2/reports/summary.json today",
+            "GET /api/users/export.csv now",
+            "see /Users/me/a and more",
         ] {
             #expect(said(text) == text, "rewrote: \(text)")
         }
@@ -132,6 +153,9 @@ import Testing
             "in /Users/me/Workspace/gh/vitruvian-core/ now",
         ] {
             #expect(said(said(text)) == said(text), "second pass changed: \(text)")
+            if text.contains("/private/") || text.contains("/Users/") {
+                #expect(!said(text).contains("/"), "path not shortened: \(text)")
+            }
         }
     }
 

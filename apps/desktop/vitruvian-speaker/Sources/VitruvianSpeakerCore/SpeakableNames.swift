@@ -55,10 +55,18 @@ public enum SpeakableNames {
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
         s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
+        // A disk path with a space in a folder ("…/Application Support/…")
+        // is not one word, so it is said by its file name here, first.
+        s = s.replacingOccurrences(of: spacedPath, with: "$1", options: .regularExpression)
         return map(s, "\\S+") { word in
             // No name is this long; a long run of symbols is left alone
-            // before any work is done on it.
-            guard word.utf8.count <= 400 else { return word }
+            // before any work is done on it. An absolute path may be (deep
+            // scratch folders), and only the path rule is tried on it.
+            guard word.utf8.count <= 400 else {
+                guard word.utf8.count <= 4096 else { return word }
+                let (lead, core, trail) = peel(word)
+                return absolutePathLastPart(core).map { lead + say($0) + trail } ?? word
+            }
             // An emoji code (":tada:") is left as written. A colon after a tag
             // ends a phrase ("gemma4:26b: fast"), so the code must start the word.
             if matches(word, "^[(\\[{\"']*:[A-Za-z0-9_+-]+:") { return word }
@@ -138,23 +146,33 @@ public enum SpeakableNames {
         return words(word)
     }
 
-    /// Top folders of a Mac or Linux disk. A path ending in a folder is only
-    /// said by its last part when it starts at one of these: "/api/v1/users"
-    /// is a web route.
-    private static let diskRoots: Set<String> = [
-        "Applications", "Library", "System", "Users", "Volumes",
-        "etc", "home", "opt", "private", "tmp", "usr", "var",
-    ]
+    /// Top folders only a Mac disk has. A path starting at one, or at "~",
+    /// is a file path even when it ends in a folder.
+    private static let macRoots: Set<String> = ["Applications", "Library", "System", "Users", "Volumes"]
+    /// Top folders a web route can share ("/home/settings", "/tmp/admin"):
+    /// a path starting at one is a file path only when it ends in a file name.
+    private static let unixRoots: Set<String> = ["etc", "home", "opt", "private", "tmp", "usr", "var"]
+
+    /// A Mac disk path with spaces in its folders, ending in a file name;
+    /// the file name is captured. A spaced folder must be followed by
+    /// another folder, so the words after a path are never taken into it.
+    static let spacedPath: String = {
+        let part = "[A-Za-z0-9._@+-]+"
+        let file = "([A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.[a-z][a-z0-9]{0,15})"
+        let root = "(?:~|/(?:Applications|Library|System|Users|Volumes|private))"
+        return "(?<![\\w/~])\(root)(?:/\(part)(?: \(part)){0,3})*/\(part) \(part)(?: \(part)){0,2}"
+            + "(?:/\(part)(?: \(part)){0,3})*/\(file)(?![\\w/]|\\.\\w)"
+    }()
 
     /// The last part of an absolute path ("/private/tmp/…/notes.json",
-    /// "~/.claude/settings.json", "/Users/me/Workspace/vitruvian-core/"),
-    /// or nil for anything else. Read whole, the AI voice stuttered through
-    /// one for 40 seconds (2026-12-07). A word that starts at "/" or "~/"
-    /// with two or more folders before a file name is unmistakably a path,
-    /// capitals and ID folders included; ending in a folder, it must also
-    /// start at a disk folder (`diskRoots`) or "~" and go three deep.
-    /// "/plan", "/v1/speaker.json", "/tmp/x.json", "/usr/bin/true" and
-    /// "~/Downloads" stay.
+    /// "~/.claude/settings.json", "/Users/me/Workspace/my-project/"), or nil
+    /// for anything else. Read whole, the AI voice stuttered through one for
+    /// 40 seconds (2026-12-07). Capitals and ID folders are fine. It must
+    /// start at "~/" or a disk folder and have two or more folders before a
+    /// file name (one after "~"). Ending in a folder, it must start at "~/"
+    /// or a Mac disk folder (`macRoots`) and go three deep. Routes
+    /// ("/api/users/export.csv", "/home/settings/billing"), "/plan",
+    /// "/tmp/x.json", "/usr/bin/true" and "~/Downloads" stay.
     static func absolutePathLastPart(_ word: String) -> String? {
         guard word.hasPrefix("/") || word.hasPrefix("~/"),
               matches(word, "^[A-Za-z0-9._~@+:/-]+$") else { return nil }
@@ -162,16 +180,18 @@ public enum SpeakableNames {
         let home = parts.removeFirst() == "~"
         let endsInFolder = parts.last == ""
         if endsInFolder { parts.removeLast() }
-        guard let last = parts.popLast(), !parts.isEmpty,
+        guard let last = parts.popLast(), let top = parts.first,
               !last.isEmpty, parts.allSatisfy({ matches($0, "^[A-Za-z0-9._@+-]+$") }) else { return nil }
+        let mac = home || macRoots.contains(top)
         if !endsInFolder, matches(last, fileName) || matches(last, dotFile) {
+            guard mac || unixRoots.contains(top) else { return nil }
             return parts.count >= (home ? 1 : 2) ? last : nil
         }
         // Without a closing slash the last part may be a command
         // ("/usr/bin/true"), so it must go one deeper.
         let deep = (home ? 2 : 3) - (endsInFolder ? 1 : 0)
-        guard matches(last, "^[A-Za-z0-9._@+-]+$"), parts.count >= deep,
-              home || diskRoots.contains(parts[0]) else { return nil }
+        guard mac || (top == "private" && ["tmp", "var"].contains(parts.dropFirst().first)),
+              matches(last, "^[A-Za-z0-9._@+-]+$"), parts.count >= deep else { return nil }
         return last
     }
 
