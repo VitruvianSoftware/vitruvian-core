@@ -93,6 +93,10 @@ import Testing
         #expect(said("open /Users/me/Pat's Notes/a.json now") == "open a.json now")
         #expect(said("see /Users/me/Résumé/cv.pdf now") == "see cv.pdf now")
         #expect(said("open /Users/me/Workspace/My Stuff/ now") == "open My Stuff now")
+        // Found in the third review: a dot folder after a folder.
+        #expect(said("x /Users/me/Dev/.config/settings.json now") == "x settings.json now")
+        #expect(said("see ~/Workspace/my app/.github/workflows/ci.yaml.") == "see ci.yaml.")
+        #expect(said("open /Users/me/Stuff/. now") == "open Stuff. now")
         // The words after a path stay out of it.
         #expect(said("see /Users/me/x.json and a/b.md") == "see x.json and a/b.md")
         #expect(said("at /Users/me, and then go to a/b.json") == "at /Users/me, and then go to a/b.json")
@@ -324,13 +328,21 @@ import Testing
             "~/" + String(repeating: "a b/", count: 10_000) + "x",
             String(repeating: "/Users/a b", count: 4_000),
             String(repeating: "/Users/a b/", count: 4_000) + "x.json",
+            // Found in the third review: each start followed a long way.
+            // Each ends in a name that is no file, so no start succeeds and
+            // every one is followed as far as the limits allow.
+            String(repeating: "(/Users/a/", count: 4_000) + "x",
+            String(repeating: "(/Users/", count: 5_000) + "x",
+            String(repeating: "(/Users/" + String(repeating: "a", count: 79) + "/", count: 450) + "x",
+            String(repeating: "(/Users/a b c/", count: 3_000) + "x",
         ]
-        // Timed on the path pass alone: the word-by-word pass after it costs
-        // the same on any 10,000 words, path or not.
+        // Counted, not timed, so a busy machine cannot fail it: the path
+        // pass looks at no more than a fixed multiple of the bytes. (The
+        // regex it replaced did about 2,500 times the bytes on these.)
         for text in texts {
-            let began = Date()
-            _ = SpeakableNames.shortenMacPaths(text)
-            #expect(Date().timeIntervalSince(began) < 0.1, "slow on \(text.prefix(12))")
+            var steps = 0
+            _ = SpeakableNames.shortenMacPaths(text, steps: &steps)
+            #expect(steps <= 40 * text.utf8.count, "\(steps / text.utf8.count) steps a byte on \(text.prefix(12))")
         }
     }
 
