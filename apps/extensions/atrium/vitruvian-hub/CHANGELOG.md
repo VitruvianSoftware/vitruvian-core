@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.1...vitruvian-hub-v0.1.2) (2026-12-07)
+
+
+### Features
+
+* **vitruvian-hub:** add macOS sleep/wake cast handling and upstream DashHub tracking ([#5957](https://github.com/VitruvianSoftware/vitruvian-core/issues/5957)) ([1b7757c](https://github.com/VitruvianSoftware/vitruvian-core/commit/1b7757ced5fed11d1e7e1b52a161bd9b3c21a3d1))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.0...vitruvian-hub-v0.1.1) (2026-12-06)
 
 
