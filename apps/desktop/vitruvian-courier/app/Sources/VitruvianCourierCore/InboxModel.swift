@@ -2138,6 +2138,12 @@ public final class InboxModel: ObservableObject {
         }
     }
 
+    /// Waits until the read in flight, and every read it does again, is done. For tests: a query change reads in the
+    /// background, so a test that counts the engine's requests waits for that read first.
+    func readsFinished() async {
+        while let reading { await reading.value }
+    }
+
     /// Asks for the inbox to be read. `waiting`: gather changes for the window first.
     private func requestRead(waiting: Bool) {
         if readInFlight {
