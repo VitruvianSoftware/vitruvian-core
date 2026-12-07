@@ -52,6 +52,51 @@ import Testing
                 == "Edit app.entitlements and .gitignore.")
     }
 
+    // Found on 2026-12-07: a reply naming a scratchpad file read the whole
+    // absolute path aloud, and the AI voice stuttered through it for 40
+    // seconds. A path that starts at "/" or "~/" is unmistakably one, capitals
+    // ("/Users/…") and an ID folder included.
+    @Test func anAbsolutePathIsSaidByItsLastPart() {
+        let scratch = "/private/tmp/claude-501/-Users-me-Workspace-my-project"
+            + "/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/claude_desktop_config.before-restore.json"
+        #expect(said("I saved a copy of the file from before at \(scratch). Extension: gone.")
+                == "I saved a copy of the file from before at claude_desktop_config.before-restore.json. Extension: gone.")
+        #expect(said("edit ~/.claude/settings.json now") == "edit settings.json now")
+        #expect(said("see (/Users/me/Library/Logs/speaker.log)") == "see (speaker.log)")
+        #expect(said("config at /etc/nginx/nginx.conf.") == "config at nginx.conf.")
+        // A long one too: scratchpad paths run past 200 characters.
+        let long = "/private/tmp/" + String(repeating: "a-long-folder-name/", count: 12) + "notes.md"
+        #expect(long.count > 200)
+        #expect(said("wrote \(long)") == "wrote notes.md")
+    }
+
+    @Test func anAbsoluteFolderIsSaidByItsLastPart() {
+        #expect(said("in /Users/me/Workspace/gh/my-project now")
+                == "in my-project now")
+        #expect(said("in /private/tmp/claude-501/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/.")
+                == "in scratchpad.")
+        #expect(said("under ~/Workspace/gh/application, then") == "under application, then")
+        #expect(said("in /private/tmp/scratchpad/ now") == "in scratchpad now")
+        #expect(said("ran /usr/local/bin/gh") == "ran gh")
+    }
+
+    @Test func aSlashWordThatIsNotAFilePathStaysAsWritten() {
+        for text in [
+            "run /plan now",
+            "call /v1/speaker today",
+            "GET /api/v1/users/profile",
+            "GET /v1/speaker.json",
+            "read /tmp/x.json",
+            "in ~/Downloads",
+            "ran /usr/bin/true and /opt/homebrew",
+            "in ~/Workspace/gh",
+            "open https://github.com/Owner/Repo/blob/main/README.md",
+            "a/b and /a//b.json",
+        ] {
+            #expect(said(text) == text, "rewrote: \(text)")
+        }
+    }
+
     @Test func aModelTagIsSaidInWords() {
         #expect(said("models: gemma4:e4b-it-q4_K_M and gemma4:26b")
                 == "models: gemma4 e4b it q4 K M and gemma4 26b")
@@ -83,6 +128,8 @@ import Testing
             // Found in the seventh review.
             "Listening on api:8080 and mcp:3000.",
             "Model llama-3-8b:q4_0 and gemma4:v1.2.",
+            "at /private/tmp/claude-501/-Users-me/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/a_b.before-c.json.",
+            "in /Users/me/Workspace/gh/vitruvian-core/ now",
         ] {
             #expect(said(said(text)) == said(text), "second pass changed: \(text)")
         }
@@ -104,6 +151,14 @@ import Testing
         }
         #expect(GoogleHomeClient.cleanForSpeech("Released version\nv1.48.5 today.", length: .full) == "Released version 1.48.5 today.")
         #expect(GoogleHomeClient.cleanForSpeech("Already live &\nset up.", length: .full) == "Already live and set up.")
+        // The announcement that stuttered, through the whole clean.
+        let flagged = "I saved a copy of the file from before at /private/tmp/claude-501/"
+            + "-Users-me-Workspace-my-project/f09ced1e-cf22-419a-80cf-6e4c66bab984/"
+            + "scratchpad/claude_desktop_config.before-restore.json. Extension: gone."
+        let cleaned = GoogleHomeClient.cleanForSpeech(flagged, length: .full)
+        #expect(!cleaned.contains("/"), "path still spoken: \(cleaned)")
+        #expect(!cleaned.contains("f09ced1e"), "ID still spoken: \(cleaned)")
+        #expect(GoogleHomeClient.cleanForSpeech(cleaned, length: .full) == cleaned)
     }
 
     @Test func aSpacedSlashIsAPauseNotDivide() {

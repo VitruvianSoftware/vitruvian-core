@@ -70,6 +70,9 @@ public enum SpeakableNames {
 
     /// One word, without its brackets and punctuation.
     static func say(_ word: String) -> String {
+        // An absolute path is checked first: scratchpad paths run past the
+        // length below, and those are the ones the voice stumbles on most.
+        if let last = absolutePathLastPart(word) { return say(last) }
         // No name is this long; a long run of symbols is left alone, and no
         // pattern below is ever tried on it.
         guard word.count <= 200 else { return word }
@@ -133,6 +136,43 @@ public enum SpeakableNames {
             return word
         }
         return words(word)
+    }
+
+    /// Top folders of a Mac or Linux disk. A path ending in a folder is only
+    /// said by its last part when it starts at one of these: "/api/v1/users"
+    /// is a web route.
+    private static let diskRoots: Set<String> = [
+        "Applications", "Library", "System", "Users", "Volumes",
+        "etc", "home", "opt", "private", "tmp", "usr", "var",
+    ]
+
+    /// The last part of an absolute path ("/private/tmp/…/notes.json",
+    /// "~/.claude/settings.json", "/Users/me/Workspace/vitruvian-core/"),
+    /// or nil for anything else. Read whole, the AI voice stuttered through
+    /// one for 40 seconds (2026-12-07). A word that starts at "/" or "~/"
+    /// with two or more folders before a file name is unmistakably a path,
+    /// capitals and ID folders included; ending in a folder, it must also
+    /// start at a disk folder (`diskRoots`) or "~" and go three deep.
+    /// "/plan", "/v1/speaker.json", "/tmp/x.json", "/usr/bin/true" and
+    /// "~/Downloads" stay.
+    static func absolutePathLastPart(_ word: String) -> String? {
+        guard word.hasPrefix("/") || word.hasPrefix("~/"),
+              matches(word, "^[A-Za-z0-9._~@+:/-]+$") else { return nil }
+        var parts = word.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let home = parts.removeFirst() == "~"
+        let endsInFolder = parts.last == ""
+        if endsInFolder { parts.removeLast() }
+        guard let last = parts.popLast(), !parts.isEmpty,
+              !last.isEmpty, parts.allSatisfy({ matches($0, "^[A-Za-z0-9._@+-]+$") }) else { return nil }
+        if !endsInFolder, matches(last, fileName) || matches(last, dotFile) {
+            return parts.count >= (home ? 1 : 2) ? last : nil
+        }
+        // Without a closing slash the last part may be a command
+        // ("/usr/bin/true"), so it must go one deeper.
+        let deep = (home ? 2 : 3) - (endsInFolder ? 1 : 0)
+        guard matches(last, "^[A-Za-z0-9._@+-]+$"), parts.count >= deep,
+              home || diskRoots.contains(parts[0]) else { return nil }
+        return last
     }
 
     /// "vitruvian-slack-mcp" and "web_search" as separate words, and a
