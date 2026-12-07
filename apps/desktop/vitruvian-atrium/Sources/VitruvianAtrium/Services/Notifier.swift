@@ -31,7 +31,8 @@ package enum Notifier {
     }
 
     /// Reports on the main queue whether Notification Center accepted the request.
-    package static func post(title: String, body: String, completion: ((Bool) -> Void)? = nil) {
+    package static func post(title: String, body: String,
+                             completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
         post(title: title, body: body, categoryIdentifier: nil, userInfo: [:], completion: completion)
     }
 
@@ -64,10 +65,11 @@ package enum Notifier {
                              body: String,
                              categoryIdentifier: String?,
                              userInfo: [AnyHashable: Any],
-                             completion: ((Bool) -> Void)? = nil) {
-        func finish(accepted: Bool) {
+                             completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+        // Notification Center answers on its own queue; the caller hears on the main one.
+        @Sendable func finish(accepted: Bool) {
             guard let completion else { return }
-            DispatchQueue.main.async { completion(accepted) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion(accepted) } }
         }
 
         let center = UNUserNotificationCenter.current()
