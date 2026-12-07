@@ -104,6 +104,29 @@ available to apps.
     comes back is cleaned for speech again. With a style on, the Stop hook always hands the whole
     reply to a detached `--announce`, since rewording can outlast Claude Code's 10 s hook limit.
 
+## AI voice execution (GPU vs. Neural Engine)
+
+The local AI voice server (`mlx-audio` running 4-bit Qwen3-TTS-12Hz-1.7B) runs
+on the Apple silicon GPU through Metal (`mx.default_device() == Device(gpu, 0)`),
+not on the Apple Neural Engine (NPU).
+
+- **Why GPU instead of Neural Engine:** Autoregressive 1.7B speech generation is
+  memory-bandwidth-bound during token-by-token decoding and uses dynamic
+  sequence lengths with KV caching and 4-bit quantization. Apple silicon's GPU
+  provides higher unified memory bandwidth and native MLX support for dynamic
+  shapes, whereas the Neural Engine via CoreML is optimized for power efficiency
+  on smaller, fixed-shape models (such as speech encoders or wake-word models)
+  and typically trades away speed, load time, and maintainability for dynamic
+  1.7B autoregressive transformers.
+- **Expected runtime profile:** At rest with one model loaded, the server holds
+  roughly 2.4 GB of unified memory (mostly GPU `IOAccelerator` allocations) at
+  0% CPU. During active `POST /v1/audio/speech` synthesis, brief CPU bursts
+  (often >100% across cores) and temporary scratch memory spikes are normal—that
+  is Python's autoregressive orchestration loop, Metal command encoding, and audio
+  encoding—and `ClearCacheMiddleware` (`mx.clear_cache()` + 256 MB Metal cache
+  cap in `AIVoiceLauncher.swift`) drains the scratch buffers once the request
+  finishes.
+
 ## Phone (Vitruvian Remote → Apps → Vitruvian Speaker)
 
 Your paired phone uses its own on-device text-to-speech by default, with Gemini voice as an option
