@@ -20,5 +20,5 @@
 
 /// The tool's version, matching `vitruvian-tool.json` and `.release-please-manifest.json`.
 public enum ToolVersion {
-    public static let current = "0.1.0" // x-release-please-version
+    public static let current = "0.1.1" // x-release-please-version
 }

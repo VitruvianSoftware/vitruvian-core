@@ -6,7 +6,7 @@
   "description": {
     "en": "Offline macOS speech-to-text dictation powered by transcribe.cpp (Metal/CPU) with live streaming preview, Silero VAD, and auto-paste."
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",
