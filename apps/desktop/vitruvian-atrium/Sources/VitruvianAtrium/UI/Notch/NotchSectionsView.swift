@@ -42,10 +42,19 @@ package struct NotchSectionsView: View {
         Group {
             if service.editingSections {
                 editor
-            } else if sections.isEmpty {
-                NotchEmptyView(symbol: "magnifyingglass", message: FeatureStrings.clipboard(l10n.language).noResults)
             } else {
+                // The gallery stays mounted under the empty state. Swapping one
+                // for the other rebuilt the island's top row, and the search
+                // field in it took focus again with its text selected, so the
+                // next key replaced the query.
                 gallery
+                    .accessibilityHidden(sections.isEmpty)
+                    .overlay {
+                        if sections.isEmpty {
+                            NotchEmptyView(symbol: "magnifyingglass",
+                                           message: FeatureStrings.clipboard(l10n.language).noResults)
+                        }
+                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
