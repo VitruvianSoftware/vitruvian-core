@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.49.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.3...vitruvian-speaker-v1.49.4) (2026-12-07)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** say an absolute path by its last part ([#5984](https://github.com/VitruvianSoftware/vitruvian-core/issues/5984)) ([1f039cd](https://github.com/VitruvianSoftware/vitruvian-core/commit/1f039cd76f419c6671f128d9a44639c865a53bf2))
+* **vitruvian-speaker:** stay silent for headless agy runs another agent started ([#5986](https://github.com/VitruvianSoftware/vitruvian-core/issues/5986)) ([f2d2b59](https://github.com/VitruvianSoftware/vitruvian-core/commit/f2d2b597c1f1150fc96c0b1b5328f8fd29fbc14a))
+
 ## [1.49.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.2...vitruvian-speaker-v1.49.3) (2026-12-06)
 
 
