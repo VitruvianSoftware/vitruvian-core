@@ -1072,6 +1072,19 @@ enum AppManagementFeatureTests {
         }
         suite.expect(leftoverOracle == ["com.vendor.editor"] && oracleBuilds == 1,
                "a clean with a leftover row builds the installed-apps oracle once for the whole pass")
+        var pluginBuilds = 0
+        let cachePlugins = JunkCleaner.audioPluginOracle(for: [oracleCacheRow]) {
+            pluginBuilds += 1
+            return ["com.vendor.synth"]
+        }
+        let screenshotRow = JunkCleaner.Item(url: oracleCache, category: .screenshots, size: 1,
+                                             detail: "com.vendor.editor", recommended: true)
+        let screenshotPlugins = JunkCleaner.audioPluginOracle(for: [screenshotRow]) {
+            pluginBuilds += 1
+            return ["com.vendor.synth"]
+        }
+        suite.expect(cachePlugins == ["com.vendor.synth"] && screenshotPlugins.isEmpty && pluginBuilds == 1,
+               "a clean refreshes plugin ownership even for a cache-only selection, and only when it can ask")
         let oraclePlaces = JunkCleaner.Places(home: oracleRoot.path, screenshotFolders: { [] },
                                               isRegistered: { _ in false })
         suite.expect(JunkCleaner.mayRemove(oracleCacheRow, installed: [], places: oraclePlaces)
