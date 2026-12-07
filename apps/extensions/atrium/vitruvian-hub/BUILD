@@ -27,6 +27,7 @@ universe (@crates) with no new Cargo dependencies.
 # gazelle:ignore
 
 load("@aspect_rules_py//py:defs.bzl", "py_test")
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//packages/upstream-track:defs.bzl", "upstream_tracking")
 load(":tool_folder.bzl", "vitruvian_hub_folder")
@@ -159,6 +160,14 @@ py_test(
 )
 
 py_test(
+    name = "claude_questions_test",
+    size = "small",
+    srcs = ["scripts/claude_questions_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/claude_questions_test.py",
+)
+
+py_test(
     name = "security_test",
     size = "small",
     srcs = ["scripts/security_test.py"],
@@ -182,4 +191,17 @@ upstream_tracking(
         "server/requirements.txt": "Upstream Python dependencies changed: refresh `python/requirements-{arm64,x86_64}.lock`.",
         "web/": "Frontend source changed upstream: rebuild `upstream/web/dist/` from the pinned commit.",
     },
+)
+
+# The A2UI core the Claude questions widget imports on a Cast display, bundled by
+# //apps/extensions/atrium/vitruvian-hub/a2ui:bundle and checked in under upstream/
+# so the tool folder ships it. The diff test fails when the copy drifts from the
+# build (a bump of @a2ui/web_core, say); run this target to refresh it.
+write_source_files(
+    name = "update_a2ui_bundle",
+    diff_test = True,
+    files = {
+        "upstream/plugins/claude_questions/a2ui-core.js": "//apps/extensions/atrium/vitruvian-hub/a2ui:bundle",
+    },
+    suggested_update_target = "//apps/extensions/atrium/vitruvian-hub:update_a2ui_bundle",
 )

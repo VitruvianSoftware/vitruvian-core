@@ -25,6 +25,15 @@ Only the runtime-required DashHub components live in `upstream/`:
 - `packaging/`, `docs/`, `.github/`, `.impeccable/`
 - `web/src/`, `web/package.json`, `web/pnpm-lock.yaml` (omitted from the checked-in tree so DashHub's TypeScript 7 frontend does not conflict with `vitruvian-core`'s TypeScript 6 pnpm workspace; rebuild `web/dist/` from the pinned upstream tarball via `pnpm install --frozen-lockfile && pnpm build` when syncing)
 
+## Added plugin (`upstream/plugins/claude_questions/`)
+
+Vitruvian Hub's own widget, not part of DashHub: it draws the Vitruvian Remote
+helper's A2UI screens for Claude Code's questions and forwards answers to the
+helper. Purely added files (listed in `local-changes.tsv` as `added`), so a sync
+never conflicts with it. `a2ui-core.js` is generated: refresh it with
+`bazel run //apps/extensions/atrium/vitruvian-hub:update_a2ui_bundle`. Design and
+findings: [docs/claude-questions.md](./docs/claude-questions.md).
+
 ## Local Patches (`patches/`)
 
 All patches are env-gated so upstream semantics stay intact when env vars are unset:

@@ -19,11 +19,13 @@ A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github
 - Outside `Application Support` (or when `VITRUVIAN_HUB_DRY_RUN=1`), `bin/tool` runs in dry-run mode without downloading `uv` or spawning Python.
 - DashHub's marketplace installer and AI agent auto-hook rewriter remain disabled unless explicitly enabled (`VITRUVIAN_HUB_MARKETPLACE=1`, `VITRUVIAN_HUB_AUTO_HOOKS=1`).
 - `/api/admin/*` and `/edit`, `/setup`, `/app` require the per-launch `VITRUVIAN_HUB_ADMIN_TOKEN`.
+- The **Claude questions** widget (`upstream/plugins/claude_questions/`, off until turned on) only answers Claude from this Mac or a screen added by name (a Cast display, or a client set to control). DashHub's blanket "every other device" setting never counts for it. It never installs a Claude Code hook; it reads the Vitruvian Remote helper's questions. See [docs/claude-questions.md](./docs/claude-questions.md).
 
 ## Side Effects
 
 - Downloads pinned `uv` and Python 3.12 wheels into `ToolData/dev.vitruvian.hub/runtime/` on first live launch.
 - Starts `python -m dashhub --managed` listening on the local network (`0.0.0.0:<port>`) so configured Cast displays can load `/`.
+- With the Claude questions widget on: reads the Remote helper's pairing token (`ToolData/dev.vitruvian.remote/config/token`, else `~/.config/vitruvian-remote-agent/token`) and calls the helper on `127.0.0.1` every 2 seconds while a screen is open.
 
 ## Verification
 
