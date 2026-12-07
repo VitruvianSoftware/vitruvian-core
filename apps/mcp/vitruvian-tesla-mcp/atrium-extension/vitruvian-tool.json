@@ -1,0 +1,159 @@
+{
+  "id": "dev.vitruvian.tesla",
+  "name": {
+    "en": "Vitruvian Tesla"
+  },
+  "description": {
+    "en": "Check battery, range, locks, climate, and charging for your Tesla from the Dynamic Island, Command Bar, and Shortcuts."
+  },
+  "version": "0.1.0",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "MIT",
+  "icon": "car.fill",
+  "uses": [
+    "notify",
+    "clipboard.read",
+    "storage"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "refreshStatus",
+        "title": {
+          "en": "Refresh Tesla status"
+        },
+        "icon": "arrow.clockwise",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "startClimate",
+        "title": {
+          "en": "Start Tesla climate"
+        },
+        "icon": "fanblades",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "stopClimate",
+        "title": {
+          "en": "Stop Tesla climate"
+        },
+        "icon": "fanblades.slash",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "lockDoors",
+        "title": {
+          "en": "Lock Tesla doors"
+        },
+        "icon": "lock.fill",
+        "surfaces": [
+          "commandBar",
+          "radial",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "startCharging",
+        "title": {
+          "en": "Start Tesla charging"
+        },
+        "icon": "bolt.car",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "stopCharging",
+        "title": {
+          "en": "Stop Tesla charging"
+        },
+        "icon": "bolt.slash",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "flashLights",
+        "title": {
+          "en": "Flash Tesla headlights"
+        },
+        "icon": "lightbulb",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "sendClipboardNav",
+        "title": {
+          "en": "Send clipboard destination to Tesla"
+        },
+        "icon": "location",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "tesla",
+        "title": {
+          "en": "Tesla"
+        },
+        "placement": "island",
+        "icon": "car.fill"
+      },
+      {
+        "id": "settings",
+        "title": {
+          "en": "Tesla"
+        },
+        "placement": "settings"
+      }
+    ],
+    "status": {
+      "placement": "island",
+      "activity": true
+    }
+  },
+  "preferences": [
+    {
+      "id": "showIslandStatus",
+      "title": {
+        "en": "Show battery on closed island"
+      },
+      "type": "boolean",
+      "default": true
+    },
+    {
+      "id": "tempUnit",
+      "title": {
+        "en": "Temperature unit (F or C)"
+      },
+      "type": "string",
+      "default": "F"
+    }
+  ],
+  "activation": [
+    "onLaunch"
+  ],
+  "runtime": {
+    "kind": "external",
+    "exec": "bin/tool"
+  }
+}
