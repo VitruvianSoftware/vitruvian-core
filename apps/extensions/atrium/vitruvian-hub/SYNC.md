@@ -7,8 +7,8 @@ and land the update on `main`.
 [`UPSTREAM.md`](./UPSTREAM.md) records the pinned commit, vendored scope, and
 local patches (`patches/`). [`local-changes.tsv`](./local-changes.tsv) is the
 machine-checked ledger of every difference between `upstream/` and the pinned
-upstream tree. Always follow the repository's [`AGENTS.md`](../../../../AGENTS.md)
-(use Bazel targets for all git, GitHub, and build/test operations).
+upstream tree. Always follow [`AGENTS.md`](../../../../AGENTS.md) and the umbrella
+weekly sync entrypoint [`apps/extensions/atrium/SYNC.md`](../SYNC.md).
 
 ## Goal
 
@@ -19,16 +19,24 @@ keeping `local-changes.tsv`, `upstream/web/dist/`, and
 
 ## Where the work happens
 
-1. Start from the latest `origin/main` in a dedicated worktree:
+Follow the shared worktree, shallow-clone, identity, and disk-recovery rules in [`../SYNC.md`](../SYNC.md):
+
+1. Start from the latest `origin/main` in a dedicated worktree (extend the session-assigned branch in a cloud routine so push permissions apply):
    ```sh
+   # In a cloud session (main checkout on <assigned>):
+   bazel run //tools/worktree -- <assigned>-hub
+   # Or locally:
    bazel run //tools/worktree -- feat/vitruvian-hub-sync-YYYYMMDD
    ```
+   (Run `git fetch --unshallow origin` in the main checkout first if shallow.)
 2. If an open PR already syncs DashHub (title starting with
    `feat(vitruvian-hub): sync upstream`), drive that PR to merged before opening
    another.
-3. Commit and push via `//tools/git:commit -- --agent <you> ...` and
-   `//tools/git:push -- --agent <you>`. Open and enqueue the PR with
-   `//tools/agent-app -- pr-create` and `pr-enqueue`.
+3. Commit as `feat(vitruvian-hub): sync upstream DashHub to <short-sha>` using
+   `//tools/git:commit` and push with `//tools/git:push` (pass `--agent <you>`
+   locally when agent keys exist, then `//tools/agent-app -- pr-create` + `pr-enqueue`;
+   omit `--agent` in keyless cloud sessions so `agent-pr-open` and `agent-pr-automerge`
+   open and enqueue the PR from your commit message).
 
 ## Steps
 
@@ -109,32 +117,45 @@ If the sync report flags changes to `server/requirements.txt`:
 
 ### 5. Verify before committing
 
-Run all checks and confirm every exit status is 0:
+Run all Linux-safe checks locally (including in Ubuntu cloud routine sessions), and confirm every exit status is `0`:
 
 ```sh
 # 1. Upstream ledger parity (offline structural check + live check against cache)
 bazel run //apps/extensions/atrium/vitruvian-hub:track_upstream -- check
 
-# 2. All Vitruvian Hub unit, power, SDK conformance, version, minos, and upstream tests
-bazel test //apps/extensions/atrium/vitruvian-hub/...
+# 2. All cross-platform Vitruvian Hub tests (unit, power, conformance, version, publish_tool, upstream)
+bazel test \
+  //apps/extensions/atrium/vitruvian-hub:vitruvian_hub_unit_test \
+  //apps/extensions/atrium/vitruvian-hub:vitruvian_hub_test \
+  //apps/extensions/atrium/vitruvian-hub:power_test \
+  //apps/extensions/atrium/vitruvian-hub:version_test \
+  //apps/extensions/atrium/vitruvian-hub:publish_tool_lib_test \
+  //apps/extensions/atrium/vitruvian-hub:upstream_test
 
-# 3. Validate the assembled extension folder with vitruvian-tool (macOS)
-bazel run --config=macos-app //packages/vitruvian-sdk:vitruvian-tool -- \
-  validate bazel-bin/apps/extensions/atrium/vitruvian-hub/built/vitruvian-hub
-
-# 4. Repo-wide hygiene checks
+# 3. Repo-wide hygiene checks
 bazel run //tools/license:check
 bazel run //tools/license:verify
 bazel run //tools/dupcheck -- --diff origin/main...HEAD --strict
 bazel run //:tidy
 ```
 
+If running on macOS (otherwise verified on GitHub's `xcode-27` PR runner via `Presubmit/vitruvian-hub` and `CI/macos-build`):
+
+```sh
+bazel test //apps/extensions/atrium/vitruvian-hub:minos_test
+bazel run --config=macos-app //packages/vitruvian-sdk:vitruvian-tool -- \
+  validate bazel-bin/apps/extensions/atrium/vitruvian-hub/built/vitruvian-hub
+```
+
 ### 6. Commit, open PR, and land
 
 1. Commit as `feat(vitruvian-hub): sync upstream DashHub to <short-sha>` with a
-   summary of upstream commits landed, conflicts resolved, whether `web/dist/`
-   or Python locks were rebuilt, and verification results.
-2. Open the PR with `bazel run //tools/agent-app -- pr-create --agent <you> ...`,
-   monitor checks with `bazel run //tools/watch-pr -- <pr#>`, enqueue once
-   approved, and confirm `bazel run //tools/pipeline-status -- <pr#>` is green.
+   complete summary of upstream commits landed, conflicts resolved, whether `web/dist/`
+   or Python locks were rebuilt, and verification results (using `-F <msg-file>` so cloud
+   sessions generate a complete PR description automatically).
+2. Locally: open and enqueue via `bazel run //tools/agent-app -- pr-create --agent <you>`
+   + `pr-enqueue`, then monitor via `bazel run //tools/watch-pr -- <pr#>`.
+   In a cloud session: push via `bazel run //tools/git:push` (auto-opens and auto-enqueues),
+   watch all Linux and `xcode-27` macOS CI checks until squashed onto `main`, and confirm
+   `bazel run //tools/pipeline-status -- <pr#>` exits `0`.
 3. Clean up the worktree once landed (`bazel run //tools/worktree -- --remove <branch> --delete-branch`).

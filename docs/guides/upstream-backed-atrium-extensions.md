@@ -244,7 +244,22 @@ Every extension's `SYNC.md` must be self-contained so an agent or maintainer can
    - `bazel run //tools/license:check` and `bazel run //tools/license:verify`
    - `bazel run //tools/dupcheck -- --diff origin/main...HEAD --strict`
    - `bazel run //:tidy` (verify clean diff)
-7. **Commit & PR conventions:** Commit as `feat(vitruvian-<noun>): sync upstream to <short-sha>` summarizing landed upstream commits, conflict resolutions, rebuilds performed, and test results. Drive checks green via `bazel run //tools/watch-pr -- <pr#>`.
+7. **Commit & PR conventions:** Commit as `feat(vitruvian-<noun>): sync upstream to <short-sha>` summarizing landed upstream commits, conflict resolutions, rebuilds performed, and test results. Use conventional `feat(...)` (not `chore(...)`) so `release-please` cuts a patch release and flows automatically into the Atrium catalog. Drive checks green via `bazel run //tools/watch-pr -- <pr#>` (or PR CI checks in a cloud session).
+
+### 4.3 Hands-Off Weekly Sync Routine
+
+Just like [God's Eye View](../../apps/web/gods-eye-view/upstream/SYNC.md) and [Vitruvian Atrium](../../apps/desktop/vitruvian-atrium/upstream/SYNC.md), weekly sync PRs run hands-off through a single scheduled Claude Code cloud routine pointing at the **umbrella runbook** [`apps/extensions/atrium/SYNC.md`](../../apps/extensions/atrium/SYNC.md):
+
+- **One routine covers every extension:** Adding a new extension to the registry table in [`apps/extensions/atrium/SYNC.md`](../../apps/extensions/atrium/SYNC.md) enrolls it in Monday syncs immediately with zero extra routine setup.
+- **Cloud-session contract for every `SYNC.md`:**
+  1. Extend the session's assigned branch per extension (`bazel run //tools/worktree -- <assigned>-<noun>`) so pushes stay within the session's branch grant (`claude/**`), and unshallow (`git fetch --unshallow origin`) if needed.
+  2. Omit `--agent` on `//tools/git:commit` and `//tools/git:push` in keyless cloud sessions: `.github/workflows/agent-pr-open.yaml` opens the PR from the commit message and `.github/workflows/agent-pr-automerge.yaml` arms auto-merge into the merge queue automatically (routine syncs touch zero `.github/workflows/**` paths, so they merge hands-off once green).
+  3. Separate Linux-runnable tests (run locally in the Ubuntu cloud container) from macOS Swift/Clang/`minos_test` checks (verified on GitHub's `xcode-27` PR runners, scanning logs for `\.swift:[0-9]+:[0-9]+: error`).
+  4. Recover disk pressure with `bazel run //tools/bazel-cache:gc -- --execute`.
+
+- **One-time Claude Code routine configuration** (in `claude.ai/code` → Routines, using the `all` / default cloud environment that reads `main`):
+  - **Schedule:** Every Monday morning Pacific (e.g., `07:30 America/Los_Angeles`, staggered after the `07:xx UTC` daily watch workflows).
+  - **Prompt:** `Read and follow apps/extensions/atrium/SYNC.md in VitruvianSoftware/vitruvian-core from main.`
 
 ---
 
@@ -326,5 +341,8 @@ When adding a new upstream-backed Atrium extension, verify **every** invariant b
   - Run `bazel run //tools/conformance:check` to verify layout, catalog entries, owners, and package index compliance.
 - [ ] **Protected Workflow Paths (`@ipv1337` approval required):**
   - Per [`AGENTS.md`](../../AGENTS.md) (`guard_review.go`), any PR that creates or edits `.github/workflows/**` (such as `vitruvian-<noun>-release.yaml`, `vitruvian-<noun>-upstream-watch.yaml`, or `catalog-bump.yaml`) **cannot merge until `@ipv1337` approves it on GitHub**. Agent approvals do not satisfy this ruleset, and any subsequent push invalidates the approval. Keep workflow changes clean, well-explained in the PR description, and validated with `bazel run //tools/ci:actionlint` before requesting review.
+- [ ] **Weekly Sync Registration & Catalog Readiness:**
+  - Add the extension to the registry table in [`apps/extensions/atrium/SYNC.md`](../../apps/extensions/atrium/SYNC.md) so the weekly Monday cloud routine keeps it in sync automatically.
+  - An extension is only ready for user testing once its catalog PR has merged, `catalog-publish` has signed `tools.json`, and `https://vitruviansoftware.dev/tools/catalog/tools.json` serves the entry for one-click install inside **Vitruvian Atrium → Settings → Extensions**.
 - [ ] **Hygiene Gate (`//:tidy`):**
   - Run `bazel run //:tidy` and verify no unexpected diffs remain before committing via `bazel run //tools/git:commit`.
