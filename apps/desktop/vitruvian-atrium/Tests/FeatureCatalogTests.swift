@@ -2779,7 +2779,42 @@ enum FeatureCatalogTests {
             (displayIndex: 1, serviceOrdinal: 2, score: 4),
         ])
         suite.expect(assignment == [0: 2, 1: 1],
-               "greedy assignment gives each display its best free service")
+               "each display gets its strongest unambiguous service")
+        suite.expect(BrightnessSupport.assignServices(scores: [(0, 1, 11), (0, 2, 3), (1, 2, 1)])
+                == [0: 1],
+               "a spare service with stronger evidence for the first display cannot go to the second")
+        // Two identical monitors, one of them on a known port.
+        var firstTwin = BrightnessSupport.DisplayIdentity(ioDisplayLocation: "port-a", productName: "HDMI panel")
+        var secondTwin = firstTwin
+        firstTwin.ioDisplayLocation = "port-a"
+        secondTwin.ioDisplayLocation = "port-b"
+        let twins = [(index: 0, identity: firstTwin), (index: 1, identity: secondTwin)]
+        let portMatched = BrightnessSupport.ServiceIdentity(ioDisplayLocation: "port-a", productName: "HDMI panel",
+                                                            ordinal: 4)
+        let modelOnly = BrightnessSupport.ServiceIdentity(productName: "HDMI panel", ordinal: 5)
+        suite.expect(BrightnessSupport.brightnessServices(displays: twins, candidates: [0, 1],
+                        services: [portMatched]) == [0: 4],
+                     "one service behind identical EDIDs belongs only to the matching physical connection")
+        for displays in [twins, Array(twins.reversed())] {
+            for services in [[portMatched, modelOnly], [modelOnly, portMatched]] {
+                suite.expect(BrightnessSupport.brightnessServices(displays: displays, candidates: [0, 1],
+                                services: services) == [0: 4, 1: 5],
+                             "the port match leaves the other twin its model-matched service in either order")
+            }
+        }
+        suite.expect(BrightnessSupport.brightnessServices(displays: twins, candidates: [1],
+                        services: [portMatched, modelOnly]) == [1: 5],
+                     "a twin outside the brightness candidates still reserves its port-matched service")
+        let otherModelOnly = BrightnessSupport.ServiceIdentity(productName: "HDMI panel", ordinal: 6)
+        suite.expect(BrightnessSupport.brightnessServices(displays: twins, candidates: [0, 1],
+                        services: [modelOnly, otherModelOnly]).isEmpty,
+                     "identical models without a port or serial match leave both services ambiguous")
+        suite.expect(BrightnessSupport.brightnessServices(displays: twins, candidates: [0, 1],
+                        services: [portMatched, modelOnly, otherModelOnly]) == [0: 4],
+                     "two equally good services for the remaining twin keep only the port match")
+        suite.expect(BrightnessSupport.brightnessServices(displays: twins, candidates: [0, 1],
+                        services: [portMatched, .init(ordinal: 5)]) == [0: 4],
+                     "a leftover service without identity evidence cannot acquire the other twin")
         suite.expect(BrightnessSupport.assignServices(scores: [(displayIndex: 0, serviceOrdinal: 1, score: 0)])
                 .isEmpty,
                "zero-score pairs never pair up")
