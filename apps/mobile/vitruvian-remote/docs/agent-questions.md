@@ -5,7 +5,7 @@
 
 # Answer any Claude question from the phone (A2UI)
 
-Status: Phases 0–3 built (Mac helper and phone). Written 2026-12-03.
+Status: built, all phases (0–4). Written 2026-12-03.
 
 ## In one paragraph
 
@@ -182,7 +182,7 @@ Each phase ships on its own and leaves things working.
    Compose UI tests draw each golden screen and tap through it.
 3. **MCP forms**, then URL elicitations. Forms shipped with Phase 2; links done 2026-12-07, see
    [Phase 3 results](#phase-3-results).
-4. After one release with both paths, the hand-built Approve / Deny card is removed; the old
+4. Done 2026-12-07 (see [Phase 4 results](#phase-4-results)). After one release with both paths, the hand-built Approve / Deny card is removed; the old
    endpoints stay for older phones.
 
 ## Phase 0 results
@@ -340,7 +340,7 @@ What we learned:
 - **The repo's vulnerability scan does not read `maven_install.json`.** The seven new artifacts
   were checked against OSV directly (no advisories).
 
-Left for later: removing the v1.6 card once one release has carried both (Phase 4; it still shows for helpers older than v1.13).
+Left for later, then done in Phase 4: removing the v1.6 card once one release has carried both (Phase 4; it still shows for helpers older than v1.13).
 
 ## Phase 3 results
 
@@ -377,6 +377,20 @@ A link request uses the forms' 20-second phone window, since the Mac's dialog wa
 Decline (`decline`); Show it on the Mac (the Mac dialog was up straight away). Chrome on a fresh
 emulator stops at its own welcome screen, so the page itself was not loaded there; the request
 that opened Chrome carried the link.
+
+## Phase 4 results
+
+Done 2026-12-07, after 0.1.64 shipped with both paths. The phone's hand-built v1.6 Approve /
+Deny card is gone, with its state and the v1.6 list and decide calls; permission prompts are
+drawn from the helper's screen like every other kind. A phone paired with a helper older than
+v1.13 says "Update the Mac helper to answer Claude prompts here." and asks again about once a
+minute, so an update is noticed without a restart. The helper keeps the v1.6 endpoints
+(`/v1/claude/permission/ask`, `/v1/claude/permissions`, `/v1/claude/permissions/decide`) for
+older phones.
+
+Checked on the foldable emulator: against a helper built from before Phase 1 the section showed
+the update line; after switching to the current helper it noticed within a minute, a permission
+prompt arrived as a card, and Approve sent `allow`.
 
 ## Not in scope
 

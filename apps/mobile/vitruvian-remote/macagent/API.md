@@ -1035,3 +1035,10 @@ sent to the phone; anything else still gets the Mac's dialog at once. It uses th
 Measured on Claude Code 2.1.337: a hook's `accept` opens nothing on the Mac, so the page opens
 once, on the phone. `open_url` is the helper's stored copy of the link.
 
+# Phones from the release after 0.1.64
+
+The phone reads only `GET /v1/claude/questions` and answers through `POST
+/v1/claude/questions/answer`; it no longer calls `/v1/claude/permissions` or
+`/v1/claude/permissions/decide`. Those stay, unchanged, for older phones. `POST
+/v1/claude/permissions/enabled` is still how the phone turns the feature on and off.
+
