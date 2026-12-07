@@ -2,9 +2,7 @@
   "mcpServers": {
     "vitruvian-roborock-mcp": {
       "command": "rrctl",
-      "args": [
-        "mcp"
-      ]
+      "args": ["mcp"]
     }
   }
 }
