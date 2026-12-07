@@ -15,11 +15,11 @@ trademarks, or brand assets are included or redistributed.
 ## transcribe.cpp (`third_party/transcribe-cpp/` and provisioned runtime)
 
 - **Upstream project:** https://github.com/handy-computer/transcribe.cpp
-- **Version:** v0.5.2
+- **Version:** v0.6.0
 - **License:** MIT License
 
 Vitruvian Scribe includes the C ABI headers (`transcribe.h`, `transcribe/vad.h`)
 under `third_party/transcribe-cpp/` and downloads the SHA-256-pinned
-`transcribe-native-0.5.2-macos-{arm64-metal,x86_64-cpu}.tar.gz` shared libraries
+`transcribe-native-0.6.0-macos-{arm64-metal,x86_64-cpu}.tar.gz` shared libraries
 (which include `ggml`, `miniz`, and `silero_vad` MIT notices in their `licenses/`
 folder) on first run into the extension's `ToolData` folder.
