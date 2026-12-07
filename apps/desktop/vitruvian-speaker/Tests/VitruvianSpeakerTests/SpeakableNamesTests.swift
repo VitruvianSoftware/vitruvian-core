@@ -87,6 +87,16 @@ import Testing
         #expect(said("see /Users/me/Workspace/my project/notes.json.") == "see notes.json.")
         #expect(said("kept /Users/me/My Files/notes.json.bak here") == "kept notes.json.bak here")
         #expect(said("in ~/Library/Group Containers/team.app/data.sqlite, then") == "in data.sqlite, then")
+        // Found in the second review: real Mac folder names.
+        #expect(said("see ~/Library/Mobile Documents/com~apple~CloudDocs/notes/plan.md now") == "see plan.md now")
+        #expect(said("open /Users/me/My Dir (old)/a.json now") == "open a.json now")
+        #expect(said("open /Users/me/Pat's Notes/a.json now") == "open a.json now")
+        #expect(said("see /Users/me/Résumé/cv.pdf now") == "see cv.pdf now")
+        #expect(said("open /Users/me/Workspace/My Stuff/ now") == "open My Stuff now")
+        // The words after a path stay out of it.
+        #expect(said("see /Users/me/x.json and a/b.md") == "see x.json and a/b.md")
+        #expect(said("at /Users/me, and then go to a/b.json") == "at /Users/me, and then go to a/b.json")
+        #expect(said("open (/Users/me/My Dir/a.json), then") == "open (a.json), then")
         let huge = "/private/tmp/" + String(repeating: "scratch-folder-name-x/", count: 21) + "notes.md"
         #expect(huge.utf8.count > 400)
         #expect(said("wrote \(huge).") == "wrote notes.md.")
@@ -303,6 +313,24 @@ import Testing
             let began = Date()
             _ = said(text)
             #expect(Date().timeIntervalSince(began) < 0.5, "slow on \(unit)")
+        }
+    }
+
+    @Test func manyPathStartsAreRewrittenQuickly() {
+        // Found in the second review: a pattern for spaced paths took time
+        // growing with the square of the text (1.7 s on 20,000 characters).
+        let texts = [
+            "/Users/" + String(repeating: "a b/", count: 10_000) + "x",
+            "~/" + String(repeating: "a b/", count: 10_000) + "x",
+            String(repeating: "/Users/a b", count: 4_000),
+            String(repeating: "/Users/a b/", count: 4_000) + "x.json",
+        ]
+        // Timed on the path pass alone: the word-by-word pass after it costs
+        // the same on any 10,000 words, path or not.
+        for text in texts {
+            let began = Date()
+            _ = SpeakableNames.shortenMacPaths(text)
+            #expect(Date().timeIntervalSince(began) < 0.1, "slow on \(text.prefix(12))")
         }
     }
 

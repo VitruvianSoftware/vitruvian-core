@@ -55,9 +55,9 @@ public enum SpeakableNames {
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
         s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
-        // A disk path with a space in a folder ("…/Application Support/…")
-        // is not one word, so it is said by its file name here, first.
-        s = s.replacingOccurrences(of: spacedPath, with: "$1", options: .regularExpression)
+        // A Mac disk path with a space in a folder ("…/Application Support/…")
+        // is not one word, so it is said by its last part here, first.
+        s = shortenMacPaths(s)
         return map(s, "\\S+") { word in
             // No name is this long; a long run of symbols is left alone
             // before any work is done on it. An absolute path may be (deep
@@ -153,16 +153,105 @@ public enum SpeakableNames {
     /// a path starting at one is a file path only when it ends in a file name.
     private static let unixRoots: Set<String> = ["etc", "home", "opt", "private", "tmp", "usr", "var"]
 
-    /// A Mac disk path with spaces in its folders, ending in a file name;
-    /// the file name is captured. A spaced folder must be followed by
-    /// another folder, so the words after a path are never taken into it.
-    static let spacedPath: String = {
-        let part = "[A-Za-z0-9._@+-]+"
-        let file = "([A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.[a-z][a-z0-9]{0,15})"
-        let root = "(?:~|/(?:Applications|Library|System|Users|Volumes|private))"
-        return "(?<![\\w/~])\(root)(?:/\(part)(?: \(part)){0,3})*/\(part) \(part)(?: \(part)){0,2}"
-            + "(?:/\(part)(?: \(part)){0,3})*/\(file)(?![\\w/]|\\.\\w)"
-    }()
+    /// Mac disk paths in `text`, spaced, accented and bracketed folders
+    /// included ("~/Library/Mobile Documents/com~apple~CloudDocs/plan.md",
+    /// "/Users/me/My Dir (old)/a.json"), said by their file name, or by their
+    /// last folder when they end in "/". One pass from left to right; each
+    /// path start is followed at most `pathLimit` characters, so the work
+    /// grows with the text, not its square.
+    static func shortenMacPaths(_ text: String) -> String {
+        guard text.contains("/") else { return text }
+        let chars = Array(text)
+        var out = ""
+        out.reserveCapacity(text.utf8.count)
+        var i = 0
+        while i < chars.count {
+            if let (end, last) = macPath(chars, at: i) {
+                out += last
+                i = end
+            } else {
+                out.append(chars[i])
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// How far one path start is followed. Longer paths without spaces are
+    /// still said by their file name, word by word (`absolutePathLastPart`).
+    static let pathLimit = 1024
+    private static let folderLimit = 80
+    private static let opening: Set<Character> = ["(", "[", "{", "\"", "'", "“", "‘", "<"]
+    private static let closing: Set<Character> = [")", "]", "}", "\"", "'", "”", "’", ",", ".", ";", ":", "!", "?", ">"]
+
+    /// Whether `c[from..<to]` ends in a file extension (".json"), without
+    /// building a string: the scanner asks at every space.
+    private static func endsInExtension(_ c: [Character], from: Int, to: Int) -> Bool {
+        var k = to - 1
+        while k >= from, to - k <= 16, c[k].isASCII, c[k].isLetter || c[k].isNumber { k -= 1 }
+        return k >= from && k < to - 1 && c[k] == "." && c[k + 1].isLetter
+    }
+
+    /// The Mac disk path starting at `start`: where it ends and what to say.
+    private static func macPath(_ c: [Character], at start: Int) -> (Int, String)? {
+        let n = c.count
+        guard c[start] == "/" || c[start] == "~",
+              start == 0 || c[start - 1].isWhitespace || opening.contains(c[start - 1]) else { return nil }
+        var i: Int
+        var folders: Int
+        let home = c[start] == "~"
+        if home {
+            guard start + 1 < n, c[start + 1] == "/" else { return nil }
+            i = start + 2
+            folders = 0
+        } else {
+            var j = start + 1
+            while j < n, j - start <= 13, c[j].isLetter { j += 1 }
+            guard j < n, c[j] == "/", macRoots.contains(String(c[(start + 1)..<j])) || String(c[(start + 1)..<j]) == "private"
+            else { return nil }
+            i = j + 1
+            folders = 1
+        }
+        var lastFolder = ""
+        while i < n, i - start <= pathLimit {
+            // One folder (or the file name): up to the next "/", unless a
+            // space comes first after a file name, a comma or a full stop.
+            var j = i
+            var spaces = 0
+            var slash = false
+            while j < n, j - i <= folderLimit {
+                let ch = c[j]
+                if ch == "/" { slash = true; break }
+                if ch == "\n" || ch == "\t" || ch == "`" { break }
+                if ch == " " {
+                    if spaces == 5 || j == i || closing.contains(c[j - 1]) || endsInExtension(c, from: i, to: j) { break }
+                    spaces += 1
+                }
+                j += 1
+            }
+            let name = String(c[i..<j])
+            if slash {
+                guard !name.isEmpty, !name.hasPrefix(" "), !name.hasSuffix(" ") else { return nil }
+                folders += 1
+                lastFolder = name
+                i = j + 1
+                // Ending in "/": the last folder, three deep (two after "~").
+                if i == n || c[i].isWhitespace || closing.contains(c[i]) {
+                    return folders - 1 >= (home ? 1 : 2) ? (i, lastFolder) : nil
+                }
+                continue
+            }
+            // The file name: no spaces in it, the punctuation after it kept.
+            var end = i
+            while end < n, !c[end].isWhitespace, c[end] != "/" { end += 1 }
+            while end > i, closing.contains(c[end - 1]) { end -= 1 }
+            let file = String(c[i..<end])
+            guard folders >= (home ? 1 : 2), !file.contains("`"),
+                  matches(file, "^[^\\s]+\\.[A-Za-z][A-Za-z0-9]{0,15}$") || matches(file, dotFile) else { return nil }
+            return (end, file)
+        }
+        return nil
+    }
 
     /// The last part of an absolute path ("/private/tmp/…/notes.json",
     /// "~/.claude/settings.json", "/Users/me/Workspace/my-project/"), or nil
