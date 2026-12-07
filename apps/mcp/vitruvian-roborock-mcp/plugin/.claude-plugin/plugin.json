@@ -2,11 +2,12 @@
   "name": "vitruvian-roborock-mcp",
   "version": "0.2.0",
   "description": "Check on and control a Roborock vacuum: status, live map, start, pause, dock and mop wash.",
+  "icon": "./icon.svg",
   "author": {
     "name": "VitruvianSoftware",
     "url": "https://github.com/VitruvianSoftware"
   },
-  "repository": "https://github.com/VitruvianSoftware/vitruvian-core",
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-roborock-mcp",
   "license": "MIT",
   "keywords": ["roborock", "vacuum", "home-automation", "mcp"]
 }

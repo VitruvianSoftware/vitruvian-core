@@ -2473,8 +2473,10 @@ mod tests {
         ("server.json", include_str!("../server.json")),
     ];
 
-    const MCP_CONFIGS: &[(&str, &str)] = &[
-        ("plugin/.mcp.json", include_str!("../plugin/.mcp.json")),
+    const CLAUDE_MCP_CONFIG: (&str, &str) =
+        ("plugin/.mcp.json", include_str!("../plugin/.mcp.json"));
+
+    const SHELL_MCP_CONFIGS: &[(&str, &str)] = &[
         (
             "plugin/mcp_config.json",
             include_str!("../plugin/mcp_config.json"),
@@ -2521,8 +2523,21 @@ mod tests {
 
     #[test]
     fn test_every_mcp_config_starts_rrctl_mcp() {
-        let first = launcher(MCP_CONFIGS[0].1);
-        for (name, text) in MCP_CONFIGS {
+        // Anthropic's Claude Directory validator rejects `sh -c` wrappers
+        // ("Command path can't be followed"), so plugin/.mcp.json launches
+        // `rrctl` directly while the remaining host configs keep the wrapper.
+        let claude_doc: Value = serde_json::from_str(CLAUDE_MCP_CONFIG.1).unwrap();
+        let claude_server = &claude_doc["mcpServers"]["vitruvian-roborock-mcp"];
+        assert_eq!(claude_server["command"], "rrctl", "{}", CLAUDE_MCP_CONFIG.0);
+        assert_eq!(
+            claude_server["args"],
+            serde_json::json!(["mcp"]),
+            "{}",
+            CLAUDE_MCP_CONFIG.0
+        );
+
+        let first = launcher(SHELL_MCP_CONFIGS[0].1);
+        for (name, text) in SHELL_MCP_CONFIGS {
             assert_eq!(launcher(text), first, "{name} differs from the others");
         }
         assert!(first.contains("exec rrctl mcp"));
@@ -2532,7 +2547,7 @@ mod tests {
     fn run_launcher(bin: &Path) -> std::process::Output {
         std::process::Command::new("/bin/sh")
             .arg("-c")
-            .arg(launcher(MCP_CONFIGS[0].1))
+            .arg(launcher(SHELL_MCP_CONFIGS[0].1))
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .output()
             .unwrap()
