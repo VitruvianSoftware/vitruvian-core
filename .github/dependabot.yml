@@ -45,6 +45,27 @@ updates:
   # (apps/cli/vitruvian-homelab/rs), with no go.mod, so a gomod entry here
   # failed every run with "No go.mod files found". Its crates are re-locked
   # with `bazel run //tools/crates:lock -- --dir apps/cli/vitruvian-homelab/rs`.
+  # vitruvian-tesla-mcp (standalone Go module in go.work)
+  - package-ecosystem: "gomod"
+    directory: "/apps/mcp/vitruvian-tesla-mcp"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "go"
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      go-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+      go-security-minor-patch:
+        applies-to: "security-updates"
+        update-types:
+          - "minor"
+          - "patch"
   # ─── Root & subtree workflows (issue #814) ───
   - package-ecosystem: "github-actions"
     directories:
@@ -66,6 +87,7 @@ updates:
       - "/apps/desktop/vitruvian-code/.github/workflows"
       - "/apps/mcp/vitruvian-roborock-mcp/.github/workflows"
       - "/apps/mcp/vitruvian-slack-mcp/.github/workflows"
+      - "/apps/mcp/vitruvian-tesla-mcp/.github/workflows"
       - "/apps/web/gods-eye-view/.github/workflows"
       - "/apps/web/mini-party/.github/workflows"
       - "/apps/web/vitruviansoftware-dev/.github/workflows"

@@ -41,9 +41,13 @@ bazel build //apps/mcp/vitruvian-tesla-mcp/cmd/teslactl
 cp bazel-bin/apps/mcp/vitruvian-tesla-mcp/cmd/teslactl/teslactl_/teslactl ~/.local/bin/
 ```
 
-Or with Go: `go install github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/cmd/teslactl@latest`.
+From a GitHub release (macOS universal and Linux x86_64): download an archive from [Releases](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp/releases), verify its `.sha256`, and place `teslactl` on your `PATH`.
 
-Then add the plugin to your agents:
+Or with Go: `go install github.com/VitruvianSoftware/vitruvian-tesla-mcp/cmd/teslactl@latest`.
+
+Then add the plugin to your agents (`teslactl install`), or install the plugin directly:
+- **Claude Code:** `claude plugin marketplace add VitruvianSoftware/vitruvian-tesla-mcp && claude plugin install vitruvian-tesla-mcp`
+- **Antigravity:** `agy plugin install https://github.com/VitruvianSoftware/vitruvian-tesla-mcp`
 
 ```bash
 teslactl install
@@ -63,8 +67,7 @@ it is safe to repeat. `--agents opencode` limits it to some agents, and
 
 It never overwrites a folder that is not this plugin's, and uninstall edits
 OpenCode's config without disturbing its comments. Any other MCP client can run
-`teslactl mcp` directly. (It is not on the public vitruviansoftware.dev catalog
-yet: that comes with a standalone mirror and release binaries.)
+`teslactl mcp` directly, or install the `.mcpb` bundle attached to each GitHub release.
 
 ## One-time setup
 
@@ -139,6 +142,7 @@ revoke the app at [accounts.tesla.com](https://accounts.tesla.com) → Security
 bazel test //apps/mcp/vitruvian-tesla-mcp/...
 ```
 
-It is part of the root Go module. `//:gazelle` excludes `apps/mcp`, so its
-`BUILD` files are hand-written: list new files in them. After adding an import,
-update the root `go.mod`/`go.sum` and run `bazel mod tidy`.
+It is a standalone Go module (`github.com/VitruvianSoftware/vitruvian-tesla-mcp`)
+included in the root `go.work`. `//:gazelle` excludes `apps/mcp`, so its `BUILD`
+files are hand-written: list new files in them. After adding a dependency, run
+`go mod tidy` in this directory and `bazel mod tidy` at the repo root.

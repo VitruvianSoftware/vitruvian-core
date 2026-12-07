@@ -220,7 +220,7 @@
         "url": "https://github.com/VitruvianSoftware"
       },
       "homepage": "https://vitruviansoftware.dev/ai/",
-      "repository": "",
+      "repository": "https://github.com/VitruvianSoftware/vitruvian-tesla-mcp",
       "license": "MIT",
       "keywords": [
         "tesla",

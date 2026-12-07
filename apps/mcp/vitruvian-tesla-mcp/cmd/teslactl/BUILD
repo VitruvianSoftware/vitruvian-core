@@ -8,7 +8,7 @@ go_library(
         "install.go",
         "main.go",
     ],
-    importpath = "github.com/VitruvianSoftware/vitruvian-core/apps/mcp/vitruvian-tesla-mcp/cmd/teslactl",
+    importpath = "github.com/VitruvianSoftware/vitruvian-tesla-mcp/cmd/teslactl",
     visibility = ["//visibility:private"],
     deps = [
         "//apps/mcp/vitruvian-tesla-mcp:vitruviantesla",

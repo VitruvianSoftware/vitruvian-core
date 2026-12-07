@@ -441,6 +441,18 @@ var syncedProjects = []syncedProject{
 		Topics:         []string{"ai-agents", "claude-code-plugin", "multi-agent", "orchestration"},
 	},
 	{
+		// Export-only mirror of the vitruvian-tesla-mcp Go CLI, MCP server,
+		// and agent plugins (apps/mcp/vitruvian-tesla-mcp becomes its root).
+		// Name uppercase-snakes to VITRUVIAN_TESLA_MCP_SYNC_SSH_KEY, consumed
+		// by copybara-export-vitruvian-tesla-mcp.yaml.
+		Name:           "vitruvian-tesla-mcp",
+		StandaloneRepo: "vitruvian-tesla-mcp",
+		OneWay:         true,
+		CreateRepo:     true,
+		Description:    "Check on and control a Tesla through Tesla's signed Fleet API from one Go binary (teslactl) and MCP server",
+		Topics:         []string{"antigravity-plugin", "claude-code-plugin", "gemini-cli-extension", "go", "mcp", "model-context-protocol", "tesla"},
+	},
+	{
 		// Export-only mirror for the vitruviansoftware.dev website
 		// (apps/web/vitruviansoftware-dev). The repo already exists and stays the
 		// GitHub Pages publisher for the custom domain: the monorepo exports the

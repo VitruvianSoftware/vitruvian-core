@@ -16,8 +16,8 @@
         "name": "VitruvianSoftware",
         "url": "https://github.com/VitruvianSoftware"
       },
-      "homepage": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-tesla-mcp",
-      "repository": "https://github.com/VitruvianSoftware/vitruvian-core",
+      "homepage": "https://github.com/VitruvianSoftware/vitruvian-tesla-mcp",
+      "repository": "https://github.com/VitruvianSoftware/vitruvian-tesla-mcp",
       "license": "MIT",
       "keywords": ["tesla", "ev", "car", "home-automation", "mcp"]
     }

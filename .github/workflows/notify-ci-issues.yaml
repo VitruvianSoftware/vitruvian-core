@@ -132,6 +132,7 @@ jobs:
           MIRRORS: >-
             VitruvianSoftware/vitruvian-slack-mcp
             VitruvianSoftware/vitruvian-roborock-mcp
+            VitruvianSoftware/vitruvian-tesla-mcp
             VitruvianSoftware/gh-watch
             VitruvianSoftware/vitruvian-orchestrator-antigravity
             VitruvianSoftware/vitruvian-orchestrator-opencode
