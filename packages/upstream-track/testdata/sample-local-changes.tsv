@@ -1,0 +1,7 @@
+# Sample local-changes.tsv used by //packages/upstream-track:sample_upstream_test.
+# base	0123456789abcdef0123456789abcdef01234567	tree	fedcba9876543210fedcba9876543210fedcba98
+# path	change	why
+promo/	deleted	Excluded promotional media
+web/	deleted	Frontend sources excluded; rebuilt into web/dist/
+web/dist/	added	Prebuilt frontend bundle
+server/paths.py	modified	patches/001-paths.patch: honors BUNDLE env var
