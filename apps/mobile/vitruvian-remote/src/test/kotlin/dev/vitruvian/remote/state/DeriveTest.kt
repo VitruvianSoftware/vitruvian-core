@@ -627,15 +627,6 @@ public class DeriveTest {
   }
 
   @Test
-  public fun `a decision logs the tool and project, never the command`() {
-    assertEquals(
-        "claude · allowed Bash in vitruvian-core",
-        Derive.claudeDecisionLog(true, "Bash", "vitruvian-core"))
-    assertEquals("claude · denied Edit in app", Derive.claudeDecisionLog(false, "Edit", "app"))
-    assertEquals("claude · denied WebFetch", Derive.claudeDecisionLog(false, "WebFetch", ""))
-  }
-
-  @Test
   public fun `the hold time reads in minutes when it is whole minutes`() {
     assertEquals("2 min", Derive.waitLabel(120))
     assertEquals("90 s", Derive.waitLabel(90))

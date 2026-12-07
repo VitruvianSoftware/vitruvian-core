@@ -787,13 +787,9 @@ public class RemoteState(
   public var claudeWaitSeconds: Int by mutableStateOf(0)
     private set
 
-  /** The prompts the agent is holding for this phone, oldest first. */
-  public var claudePending: List<PendingPermission> by mutableStateOf(emptyList())
-    private set
-
   /**
-   * Whether the agent has the endpoint at all. Null until it has been asked; false after a 404,
-   * which is an agent older than v1.6 -- the approvals UI is then replaced by one line saying to
+   * Whether the agent has the questions endpoint (API v1.13). Null until it has been asked; false
+   * after a 404, an agent older than v1.13 -- the section is then replaced by one line saying to
    * update it, and the transcript heuristic goes back to counting "waiting".
    */
   public var claudeApprovalsSupported: Boolean? by mutableStateOf(null)
@@ -801,14 +797,6 @@ public class RemoteState(
 
   /** Why the last read of the prompts failed, blank when it did not. */
   public var claudeApprovalsError: String by mutableStateOf("")
-    private set
-
-  /** The prompt whose Deny was tapped and is showing its reason field, if any. */
-  public var claudeDenyingId: String? by mutableStateOf(null)
-    private set
-
-  /** The optional reason typed under that Deny. */
-  public var claudeDenyReason: String by mutableStateOf("")
     private set
 
   /**
@@ -825,13 +813,6 @@ public class RemoteState(
 
   // --- v1.13: every Claude question, drawn from the Mac's A2UI screens ------
 
-  /**
-   * Whether the Mac helper sends questions as screens (`GET /v1/claude/questions`). Null until
-   * asked; false on a helper older than v1.13, which leaves the v1.6 Approve / Deny cards.
-   */
-  public var claudeQuestionsSupported: Boolean? by mutableStateOf(null)
-    private set
-
   /** Every question the Mac holds for this phone, oldest first, permission prompts included. */
   public var claudeQuestions: List<ClaudeQuestion> by mutableStateOf(emptyList())
     private set
@@ -843,9 +824,6 @@ public class RemoteState(
   /** Questions whose answer is on its way to the Mac; their buttons do nothing meanwhile. */
   public var claudeAnswering: Set<String> by mutableStateOf(emptySet())
     private set
-
-  /** Polls skipped since the questions endpoint answered 404. */
-  private var claudeQuestionsSkips = 0
 
   // --- v1.7: Antigravity parity ----------------------------------------------
 
@@ -8235,17 +8213,12 @@ public class RemoteState(
     claudeEnabledPending = null
     claudeEnabledError = ""
     claudeWaitSeconds = 0
-    claudePending = emptyList()
     claudeApprovalsSupported = null
     claudeApprovalsError = ""
-    claudeDenyingId = null
-    claudeDenyReason = ""
     claudeDecided.clear()
-    claudeQuestionsSupported = null
     claudeQuestions = emptyList()
     claudeQuestionErrors = emptyMap()
     claudeAnswering = emptySet()
-    claudeQuestionsSkips = 0
     agentAntigravitySessions = null
     antigravitySessionsSupported = null
     selectedAntigravityId = null
@@ -9298,9 +9271,14 @@ public class RemoteState(
     }
   }
 
+  /**
+   * Reads the questions the Mac holds (`GET /v1/claude/questions`, API v1.13). A 404 is a helper
+   * older than v1.13: the section then says to update it, and is asked again now and then so an
+   * update is noticed. (The v1.6 Approve / Deny card that answered such helpers was removed once a
+   * release had carried both.)
+   */
   private suspend fun pollClaudePermissions(client: AgentClient) {
-    if (pollClaudeQuestions(client)) return
-    runCatching { client.claudePermissions() }
+    runCatching { client.claudeQuestions() }
         .onSuccess { reply ->
           claudeApprovalsSupported = true
           claudeApprovalsError = ""
@@ -9310,73 +9288,30 @@ public class RemoteState(
           claudeWaitSeconds = reply.waitSeconds
           val listed = reply.pending.map { it.id }.toSet()
           claudeDecided.retainAll(listed)
-          claudePending = reply.pending.filterNot { it.id in claudeDecided }
-          if (claudeDenyingId != null && claudePending.none { it.id == claudeDenyingId }) {
-            // Answered on the Mac, or expired, while the reason was being typed.
-            claudeDenyingId = null
-            claudeDenyReason = ""
-          }
+          claudeQuestions = reply.pending.filterNot { it.id in claudeDecided }
+          claudeQuestionErrors = claudeQuestionErrors.filterKeys { it in listed }
         }
         .onFailure { e ->
           when (e) {
             is AgentNotFoundException -> {
               if (claudeApprovalsSupported != false) {
-                log("info", "claude · this Mac helper predates phone approvals")
+                log("info", "claude · this Mac helper predates questions on the phone; update it")
               }
               claudeApprovalsSupported = false
-              claudePending = emptyList()
+              claudeQuestions = emptyList()
               claudeApprovalsError = ""
             }
             // A rejected token: the same remedy as any act, which drops it and
             // puts the pairing code back on screen.
             is AgentAuthException -> {
-              claudePending = emptyList()
-              actFailed("claude · prompts", e)
+              claudeQuestions = emptyList()
+              actFailed("claude · questions", e)
             }
             // Kept rather than blanked: a Mac that missed one poll still holds
-            // those prompts, and the countdown says how long they have left.
+            // those questions, and the countdown says how long they have left.
             else -> claudeApprovalsError = failureText(e)
           }
         }
-  }
-
-  /**
-   * Reads the v1.13 questions list. True when it answered, so the v1.6 list need not be read; false
-   * on an older helper (a 404, re-asked now and then so an update is noticed) or any other failure,
-   * which the v1.6 read then reports in the usual way.
-   */
-  private suspend fun pollClaudeQuestions(client: AgentClient): Boolean {
-    if (claudeQuestionsSupported == false) {
-      if (++claudeQuestionsSkips < CLAUDE_RECHECK_POLLS) return false
-      claudeQuestionsSkips = 0
-    }
-    val reply =
-        try {
-          client.claudeQuestions()
-        } catch (e: AgentNotFoundException) {
-          if (claudeQuestionsSupported != false) {
-            log("info", "claude · this Mac helper predates questions on the phone")
-          }
-          claudeQuestionsSupported = false
-          claudeQuestions = emptyList()
-          return false
-        } catch (e: kotlinx.coroutines.CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          return false
-        }
-    claudeQuestionsSupported = true
-    claudeApprovalsSupported = true
-    claudeApprovalsError = ""
-    if (claudeEnabledPending == null) claudeEnabled = reply.enabled
-    claudeWaitSeconds = reply.waitSeconds
-    val listed = reply.pending.map { it.id }.toSet()
-    claudeDecided.retainAll(listed)
-    claudeQuestions = reply.pending.filterNot { it.id in claudeDecided }
-    claudeQuestionErrors = claudeQuestionErrors.filterKeys { it in listed }
-    // The v1.6 cards stay hidden: their prompts are in this list too, drawn the new way.
-    claudePending = emptyList()
-    return true
   }
 
   /**
@@ -9462,10 +9397,7 @@ public class RemoteState(
                 "ok",
                 if (hook.enabled) "claude · prompts now come to this phone first · hook in $file"
                 else "claude · prompts back on the Mac · hook removed from $file")
-            if (!hook.enabled) {
-              claudePending = emptyList()
-              claudeQuestions = emptyList()
-            }
+            if (!hook.enabled) claudeQuestions = emptyList()
           }
           .onFailure { e ->
             when (e) {
@@ -9489,69 +9421,6 @@ public class RemoteState(
     }
   }
 
-  /** Approve: Claude Code runs the tool as if the dialog on the Mac had been answered Yes. */
-  public fun approveClaude(id: String) {
-    decideClaude(id, allow = true, message = "")
-  }
-
-  /** Deny, with an optional reason Claude Code reads back to the model. */
-  public fun denyClaude(id: String, message: String) {
-    decideClaude(id, allow = false, message = message)
-  }
-
-  /** Opens the reason field under a prompt's Deny, or closes it on a second tap. */
-  public fun startDenyClaude(id: String) {
-    if (claudeDenyingId == id) {
-      cancelDenyClaude()
-      return
-    }
-    claudeDenyingId = id
-    claudeDenyReason = ""
-  }
-
-  public fun cancelDenyClaude() {
-    claudeDenyingId = null
-    claudeDenyReason = ""
-  }
-
-  public fun updateClaudeDenyReason(value: String) {
-    // One line: the hook passes it to Claude Code as a single message.
-    claudeDenyReason = value.replace('\n', ' ').take(CLAUDE_DENY_MAX)
-  }
-
-  /**
-   * Sends one answer, taking the card off screen at once.
-   *
-   * Optimistic because the answer is already final from the person's side, and a card that stays up
-   * for the round trip invites a second tap. A 404 is not a failure to retry: the prompt was
-   * answered on the Mac or ran out of time, and saying exactly that is the whole response. Any
-   * other failure puts the card back, because the prompt is still waiting and nobody has answered
-   * it.
-   */
-  private fun decideClaude(id: String, allow: Boolean, message: String) {
-    val item = claudePending.firstOrNull { it.id == id } ?: return
-    val what = "claude · ${if (allow) "allow" else "deny"} ${item.tool}"
-    val client = actClient(what) ?: return
-    claudeDecided += id
-    claudePending = claudePending.filterNot { it.id == id }
-    if (claudeDenyingId == id) cancelDenyClaude()
-    scope.launch {
-      runCatching { client.decideClaudePermission(id, allow, message) }
-          .onSuccess { log("ok", Derive.claudeDecisionLog(allow, item.tool, item.project)) }
-          .onFailure { e ->
-            if (e is AgentNotFoundException) {
-              log("warn", "$what · already answered on the Mac or expired")
-            } else {
-              claudeDecided -= id
-              if (claudePending.none { it.id == id }) {
-                claudePending = (claudePending + item).sortedBy { it.expiresAtMs }
-              }
-              actFailed(what, e)
-            }
-          }
-    }
-  }
-
   /**
    * The prompts' source when it can be had, else null.
    *
@@ -9564,7 +9433,7 @@ public class RemoteState(
   private val claudeRealPending: Int?
     get() =
         if (isLive && paired && claudeApprovalsSupported == true && claudeEnabled) {
-          if (claudeQuestionsSupported == true) claudeQuestions.size else claudePending.size
+          claudeQuestions.size
         } else {
           null
         }
@@ -9953,7 +9822,6 @@ public class RemoteState(
     const val CLAUDE_RECHECK_POLLS = 30
 
     /** The agent's cap on a deny message. */
-    const val CLAUDE_DENY_MAX = 300
     const val WAKE_TIMEOUT_MS = 60_000L
     const val WAKE_PROBE_MS = 2000L
     const val POWER_UNAVAILABLE = "n/a · needs powermetrics (root) or Prometheus"

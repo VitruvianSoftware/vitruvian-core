@@ -1949,17 +1949,6 @@ public object Derive {
   public fun claudeWaitingLine(count: Int): String = "$count waiting for you"
 
   /**
-   * The event-stream line for one answer: `claude · allowed Bash in vitruvian-core`. The command
-   * itself is left out on purpose, as the agent leaves it out of its own log: the stream is kept
-   * and shown, and a command can carry a secret.
-   */
-  public fun claudeDecisionLog(allow: Boolean, tool: String, project: String): String {
-    val verb = if (allow) "allowed" else "denied"
-    val where = if (project.isBlank()) "" else " in $project"
-    return "claude · $verb ${tool.ifBlank { "a tool" }}$where"
-  }
-
-  /**
    * The agent's hold time in words: `2 min`, `90 s`. Unknown (0, not asked yet) is the contract's
    * default of two minutes, which is what an agent that has not said is running with.
    */

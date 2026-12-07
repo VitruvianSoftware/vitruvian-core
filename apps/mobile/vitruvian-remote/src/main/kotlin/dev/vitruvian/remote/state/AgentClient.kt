@@ -298,37 +298,6 @@ public data class AgentClaudeSession(
     val lastTool: String,
 )
 
-/**
- * One Claude Code permission prompt held by the agent for the phone to answer (API v1.6).
- *
- * [expiresAtMs] is the agent's `expires_at` read as epoch milliseconds, or 0 when it could not be
- * parsed; the countdown then says "expired" rather than inventing a deadline. It is compared with
- * the PHONE's clock: both ends keep network time over the tailnet, and a second of skew moves a
- * two-minute countdown by one tick, which is not worth a round trip to measure.
- */
-public data class PendingPermission(
-    val id: String,
-    val sessionId: String,
-    val project: String,
-    val cwd: String,
-    val tool: String,
-    val summary: String,
-    val detail: String,
-    val createdAt: String,
-    val expiresAt: String,
-    val expiresAtMs: Long,
-)
-
-/**
- * `GET /v1/claude/permissions`: whether the phone-approval hook is installed in Claude Code on the
- * Mac, how long the agent holds a prompt, and the prompts waiting now.
- */
-public data class AgentClaudePermissions(
-    val enabled: Boolean,
-    val waitSeconds: Int,
-    val pending: List<PendingPermission>,
-)
-
 /** `POST /v1/claude/permissions/enabled`: the hook's state after the change, and the file. */
 public data class AgentClaudeHook(val enabled: Boolean, val settingsPath: String)
 
@@ -722,13 +691,6 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
   // --- v1.6: Claude Code permission prompts -------------------------------
 
   /**
-   * The switch and the prompts waiting on it. Act tier, because a pending prompt carries the
-   * command or path Claude wants to touch -- so this needs the token even though it only reads.
-   */
-  public suspend fun claudePermissions(): AgentClaudePermissions =
-      withContext(Dispatchers.IO) { parseClaudePermissions(get("/v1/claude/permissions")) }
-
-  /**
    * Installs (or removes) the agent's PermissionRequest hook in Claude Code's settings on the Mac.
    *
    * The reply is what the Mac now holds. A 500 is the Mac refusing for a reason worth reading --
@@ -741,25 +703,6 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
         val o = JSONObject(post("/v1/claude/permissions/enabled", body))
         AgentClaudeHook(o.optBoolean("enabled", false), o.optString("settings_path"))
       }
-
-  /**
-   * Answers one prompt. Throws [AgentNotFoundException] when the agent no longer holds [id]: it was
-   * answered on the Mac, or its wait ran out and the Mac's own dialog took over.
-   */
-  public suspend fun decideClaudePermission(id: String, allow: Boolean, message: String = "") {
-    withContext(Dispatchers.IO) {
-      val body =
-          JSONObject().apply {
-            put("id", id)
-            put("decision", if (allow) "allow" else "deny")
-            // The contract takes a message on deny only, and caps it at 300.
-            if (!allow && message.isNotBlank()) {
-              put("message", message.trim().take(DENY_MESSAGE_MAX))
-            }
-          }
-      post("/v1/claude/permissions/decide", body.toString())
-    }
-  }
 
   // --- v1.13: every Claude question, as an A2UI screen ----------------------
 
@@ -1400,8 +1343,6 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
      */
     private const val VOLUME_TIMEOUT_MS = 50_000
     private const val SCREEN_TIMEOUT_MS = 10_000
-    /** `/v1/claude/permissions/decide` refuses a longer deny message. */
-    private const val DENY_MESSAGE_MAX = 300
     private const val SCREEN_DEFAULT_WIDTH = 800
     private const val SCREEN_MIN_WIDTH = 200
     private const val SCREEN_MAX_WIDTH = 1600
@@ -1824,40 +1765,6 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
               lastTool = it.optString("last_tool"),
           )
         }
-
-    public fun parseClaudePermissions(json: String): AgentClaudePermissions {
-      val o = JSONObject(json)
-      val pending =
-          o.optJSONArray("pending").mapObjects {
-            val expires = it.optString("expires_at")
-            PendingPermission(
-                id = it.optString("id"),
-                sessionId = it.optString("session_id"),
-                project = it.optString("project"),
-                cwd = it.optString("cwd"),
-                // A prompt with no tool name still needs answering; say so
-                // rather than leaving the card's title blank.
-                tool = it.optString("tool").ifBlank { "unknown tool" },
-                summary = it.optString("summary"),
-                detail = it.optString("detail"),
-                createdAt = it.optString("created_at"),
-                expiresAt = expires,
-                expiresAtMs = epochMillis(expires),
-            )
-          }
-      return AgentClaudePermissions(
-          // Absent reads as off: an agent that does not say has not installed anything.
-          enabled = o.optBoolean("enabled", false),
-          waitSeconds = o.optInt("wait_seconds", 0),
-          // The agent sends oldest first; sorted again here because the card
-          // order is a promise the screen makes. An entry with no id is
-          // dropped: there would be no way to answer it.
-          pending =
-              pending
-                  .filter { it.id.isNotBlank() }
-                  .sortedWith(compareBy({ epochMillis(it.createdAt) }, { it.createdAt })),
-      )
-    }
 
     public fun parseAntigravitySessions(json: String): AgentAntigravitySessions {
       val o = JSONObject(json)

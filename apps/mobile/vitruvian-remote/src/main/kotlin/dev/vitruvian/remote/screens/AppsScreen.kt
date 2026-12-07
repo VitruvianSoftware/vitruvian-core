@@ -44,7 +44,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -69,7 +68,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,7 +117,6 @@ import dev.vitruvian.remote.state.ModuleComposer
 import dev.vitruvian.remote.state.ModuleDashboard
 import dev.vitruvian.remote.state.ModuleMetric
 import dev.vitruvian.remote.state.ModuleRow
-import dev.vitruvian.remote.state.PendingPermission
 import dev.vitruvian.remote.state.QuickAction
 import dev.vitruvian.remote.state.RemoteState
 import dev.vitruvian.remote.state.RowAction
@@ -471,133 +468,25 @@ private fun ClaudePromptsPlate(state: RemoteState) {
             color = colors.warn,
         )
       }
-      if (state.claudeQuestionsSupported == true) {
-        // v1.13: every kind of question, each drawn from the Mac's own screen.
-        val questions = state.claudeQuestions
-        LaunchedEffect(questions.map { it.id }) {
-          ClaudeSurfaces.retain(questions.map { it.id }.toSet())
-        }
-        if (questions.isEmpty()) {
-          VText(text = "Nothing waiting.", style = VitruvianType.listSub, color = colors.textDim)
-        }
-        questions.forEach { q ->
-          key(q.id) {
-            ClaudeQuestionCard(
-                question = q,
-                now = now,
-                error = state.claudeQuestionErrors[q.id],
-                sending = q.id in state.claudeAnswering,
-                onAnswer = { action, context -> state.answerClaudeQuestion(q.id, action, context) },
-                onProblem = { state.claudeQuestionProblem(q.id, it) },
-            )
-          }
-        }
-        return@Column
+      // v1.13: every kind of question, each drawn from the Mac's own screen.
+      val questions = state.claudeQuestions
+      LaunchedEffect(questions.map { it.id }) {
+        ClaudeSurfaces.retain(questions.map { it.id }.toSet())
       }
-      if (state.claudePending.isEmpty()) {
+      if (questions.isEmpty()) {
         VText(text = "Nothing waiting.", style = VitruvianType.listSub, color = colors.textDim)
       }
-      state.claudePending.forEach { item -> PendingPromptCard(state, item, now) }
-    }
-  }
-}
-
-/** One prompt: what Claude wants to do, where, how long is left, and the two answers. */
-@Composable
-private fun PendingPromptCard(state: RemoteState, item: PendingPermission, now: Long) {
-  val colors = Vitruvian
-  var expanded by remember(item.id) { mutableStateOf(false) }
-  // An unreadable deadline shows no countdown rather than "expired": the
-  // agent may well still be holding it, and it answers 404 if not.
-  val left = if (item.expiresAtMs > 0) Derive.timeLeft(item.expiresAtMs, now) else null
-  val expired = left == "expired"
-  Column(
-      modifier = Modifier.fillMaxWidth().bottomHairline(colors.line).padding(bottom = Space.s3),
-      verticalArrangement = Arrangement.spacedBy(Space.s2),
-  ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.s3),
-    ) {
-      Status(tone = if (expired) StatusTone.Neutral else StatusTone.Warn)
-      VText(
-          text = listOf(item.tool, item.project).filter { it.isNotBlank() }.joinToString(" · "),
-          style = VitruvianType.listTitle,
-          modifier = Modifier.weight(1f),
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-      )
-      if (left != null) Tag(text = left, tone = if (expired) TagTone.Neutral else TagTone.Warn)
-    }
-    if (item.summary.isNotBlank()) {
-      VText(
-          text = item.summary,
-          style = VitruvianType.mono,
-          maxLines = SUMMARY_MAX_LINES,
-          overflow = TextOverflow.Ellipsis,
-      )
-    }
-    if (item.detail.isNotBlank() && item.detail != item.summary) {
-      VButton(
-          label = if (expanded) "Hide details" else "Show details",
-          onClick = { expanded = !expanded },
-          variant = ButtonVariant.Ghost,
-          contentPadding = PaddingValues(horizontal = Space.s1),
-      )
-      if (expanded) {
-        VText(
-            text = item.detail,
-            style = VitruvianType.mono,
-            color = colors.textDim,
-            modifier =
-                Modifier.fillMaxWidth()
-                    .heightIn(max = STREAM_MAX_HEIGHT)
-                    .verticalScroll(rememberScrollState()),
-        )
-      }
-    }
-    if (state.claudeDenyingId == item.id) {
-      // Optional: an empty reason still denies, and the Mac's hook fills in
-      // "Denied from the phone".
-      VInput(
-          value = state.claudeDenyReason,
-          onValueChange = state::updateClaudeDenyReason,
-          modifier = Modifier.fillMaxWidth(),
-          placeholder = "Reason for Claude (optional)",
-          imeAction = ImeAction.Send,
-          onImeAction = { state.denyClaude(item.id, state.claudeDenyReason) },
-      )
-      Row(horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
-        VButton(
-            label = "Cancel",
-            onClick = state::cancelDenyClaude,
-            modifier = Modifier.weight(1f),
-        )
-        VButton(
-            label = "Send deny",
-            onClick = { state.denyClaude(item.id, state.claudeDenyReason) },
-            modifier = Modifier.weight(1f),
-            variant = ButtonVariant.Danger,
-            enabled = !expired,
-        )
-      }
-    } else {
-      Row(horizontalArrangement = Arrangement.spacedBy(Space.s3)) {
-        VButton(
-            label = "Deny",
-            onClick = { state.startDenyClaude(item.id) },
-            modifier = Modifier.weight(1f),
-            variant = ButtonVariant.Danger,
-            enabled = !expired,
-        )
-        VButton(
-            label = "Approve",
-            onClick = { state.approveClaude(item.id) },
-            modifier = Modifier.weight(1f),
-            variant = ButtonVariant.Primary,
-            enabled = !expired,
-        )
+      questions.forEach { q ->
+        key(q.id) {
+          ClaudeQuestionCard(
+              question = q,
+              now = now,
+              error = state.claudeQuestionErrors[q.id],
+              sending = q.id in state.claudeAnswering,
+              onAnswer = { action, context -> state.answerClaudeQuestion(q.id, action, context) },
+              onProblem = { state.claudeQuestionProblem(q.id, it) },
+          )
+        }
       }
     }
   }
