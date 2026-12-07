@@ -132,10 +132,13 @@ public final class WorkerClient: TranscriptionEngine, @unchecked Sendable {
 
     public func shutdown() {
         lock.withLock {
-            if let proc = process, proc.isRunning, let inPipe = stdinPipe {
-                _ = try? WorkerFraming.writeFrame(WorkerRequest(id: 0, op: .shutdown),
-                                                  to: inPipe.fileHandleForWriting.fileDescriptor)
+            if let proc = process, proc.isRunning {
+                if let inPipe = stdinPipe {
+                    _ = try? WorkerFraming.writeFrame(WorkerRequest(id: 0, op: .shutdown),
+                                                      to: inPipe.fileHandleForWriting.fileDescriptor)
+                }
                 proc.terminate()
+                proc.waitUntilExit()
             }
             cleanupUnlocked()
         }

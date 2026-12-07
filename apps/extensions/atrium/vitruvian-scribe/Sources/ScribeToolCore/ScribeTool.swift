@@ -98,6 +98,9 @@ public final class ScribeTool: @unchecked Sendable {
     public static let settingsPanel = "settings"
     public static let tickSeconds: TimeInterval = 1.0
     public static let minRenderInterval: TimeInterval = 0.30
+    /// Shut down the `--transcribe-worker` subprocess after 5 minutes without dictation so
+    /// loaded ASR/VAD models (~150 MB+) are returned to macOS when idle.
+    public static let defaultIdleUnloadSeconds: TimeInterval = 5 * 60
 
     public static let micPrivacyURL =
         "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -112,6 +115,7 @@ public final class ScribeTool: @unchecked Sendable {
     public let downloader: ModelDownloading
     public let history: TranscriptStoring
     public let clock: @Sendable () -> Date
+    public let idleUnloadSeconds: TimeInterval
 
     public internal(set) var prefs = ScribePreferences()
     public internal(set) var state: ScribeState = .idle
@@ -124,6 +128,8 @@ public final class ScribeTool: @unchecked Sendable {
     private var pendingPanels: Set<String> = []
     private var streamingActive = false
     private var activeSessionToken: UUID?
+    private var workerActive = false
+    private var lastWorkerActivityAt: Date?
     private let streamQueue = DispatchQueue(label: "dev.vitruvian.scribe.stream", qos: .userInitiated)
     private let streamLock = NSLock()
     private var pendingStreamPCM: [Float] = []
@@ -137,7 +143,8 @@ public final class ScribeTool: @unchecked Sendable {
         engine: TranscriptionEngine,
         downloader: ModelDownloading,
         history: TranscriptStoring,
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        idleUnloadSeconds: TimeInterval = ScribeTool.defaultIdleUnloadSeconds
     ) {
         self.host = host
         self.catalog = catalog
@@ -147,6 +154,7 @@ public final class ScribeTool: @unchecked Sendable {
         self.downloader = downloader
         self.history = history
         self.clock = clock
+        self.idleUnloadSeconds = max(1, idleUnloadSeconds)
     }
 
     // MARK: - Lifecycle
@@ -158,13 +166,19 @@ public final class ScribeTool: @unchecked Sendable {
     }
 
     public func preferencesChanged(_ keys: [String]) {
+        let previousModel = prefs.selectedModel
         reloadPreferences()
+        if keys.contains("selectedModel"), prefs.selectedModel != previousModel,
+           case .idle = state, workerActive {
+            shutdownWorkerNow(reason: "speech model changed")
+        }
         publishStatusAndCommands()
         renderBothPanels(force: true)
     }
 
     public func tick() {
         flushPendingRenders()
+        unloadIdleWorkerIfNeeded()
     }
 
     public func reloadPreferences() {
@@ -216,6 +230,9 @@ public final class ScribeTool: @unchecked Sendable {
 
     public func cancelDictation() {
         activeSessionToken = nil
+        if workerActive {
+            lastWorkerActivityAt = clock()
+        }
         switch state {
         case .recording:
             audio.cancelCapture()
@@ -322,6 +339,8 @@ public final class ScribeTool: @unchecked Sendable {
         renderBothPanels(force: true)
 
         // Provision runtime (if needed) and start streaming session in background so mic capture begins with zero latency.
+        workerActive = true
+        lastWorkerActivityAt = startedAt
         let eng = engine
         let modelPath = resolved.url.path
         let hostRef = host
@@ -362,6 +381,9 @@ public final class ScribeTool: @unchecked Sendable {
         guard !samples.isEmpty else {
             activeSessionToken = nil
             streamingActive = false
+            if workerActive {
+                lastWorkerActivityAt = clock()
+            }
             state = .idle
             host.showMessage("No audio captured", icon: "waveform.slash")
             publishStatusAndCommands()
@@ -391,6 +413,9 @@ public final class ScribeTool: @unchecked Sendable {
         let vadPath = resolver.vadModelURL.path
         let eng = engine
         let hostRef = host
+        if workerActive {
+            lastWorkerActivityAt = clock()
+        }
 
         let trailingChunk: [Float] = streamLock.withLock {
             let rem = pendingStreamPCM
@@ -426,6 +451,9 @@ public final class ScribeTool: @unchecked Sendable {
                 hostRef.scheduleOnToolThread {
                     guard tool.activeSessionToken == token else { return }
                     tool.activeSessionToken = nil
+                    if tool.workerActive {
+                        tool.lastWorkerActivityAt = tool.clock()
+                    }
                     tool.state = .error(error.localizedDescription)
                     tool.host.log("Transcription error: \(error.localizedDescription)")
                     tool.host.showMessage("Transcription failed", icon: "exclamationmark.triangle")
@@ -464,6 +492,9 @@ public final class ScribeTool: @unchecked Sendable {
 
         let eng = engine
         let hostRef = host
+        if workerActive {
+            lastWorkerActivityAt = clock()
+        }
         let removeFillers = prefs.removeFillerWords
         streamQueue.async { [weak self] in
             guard let tool = self else { return }
@@ -483,6 +514,9 @@ public final class ScribeTool: @unchecked Sendable {
 
     private func finishTranscription(text: String, modelID: String, durationMs: Int) {
         activeSessionToken = nil
+        if workerActive {
+            lastWorkerActivityAt = clock()
+        }
         state = .idle
 
         guard !text.isEmpty else {
@@ -542,6 +576,32 @@ public final class ScribeTool: @unchecked Sendable {
             case .failed:
                 _ = host.copyText(text)
                 host.showMessage("Paste failed — copied to clipboard", icon: "doc.on.doc")
+            }
+        }
+    }
+
+    private func unloadIdleWorkerIfNeeded() {
+        guard workerActive, let last = lastWorkerActivityAt else { return }
+        switch state {
+        case .idle, .error:
+            break
+        case .recording, .transcribing, .provisioningRuntime, .downloadingModel:
+            return
+        }
+        guard clock().timeIntervalSince(last) >= idleUnloadSeconds else { return }
+        shutdownWorkerNow(reason: "idle for \(Int(idleUnloadSeconds))s")
+    }
+
+    private func shutdownWorkerNow(reason: String) {
+        workerActive = false
+        lastWorkerActivityAt = nil
+        activeBackendName = nil
+        let eng = engine
+        let hostRef = host
+        streamQueue.async {
+            eng.shutdown()
+            hostRef.scheduleOnToolThread {
+                hostRef.log("Unloaded transcription worker (\(reason))")
             }
         }
     }
