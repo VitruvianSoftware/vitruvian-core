@@ -108,6 +108,14 @@
       "default": ""
     },
     {
+      "id": "defaultPhoneProfile",
+      "title": {
+        "en": "Default phone cast profile"
+      },
+      "type": "string",
+      "default": ""
+    },
+    {
       "id": "autoCast",
       "title": {
         "en": "Auto-cast on launch"

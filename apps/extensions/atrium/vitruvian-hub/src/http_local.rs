@@ -19,10 +19,11 @@
 // SOFTWARE.
 
 //! Minimal HTTP/1.1 loopback client over `std::net::TcpStream` for calling
-//! DashHub's local admin API on `127.0.0.1:<port>` without adding extra crates.
+//! DashHub's local admin API and Vitruvian Remote's `macagent` on loopback
+//! without adding extra crates.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -35,9 +36,91 @@ pub fn request_json(
     body: Option<&Value>,
     timeout: Duration,
 ) -> Result<(u16, Value), String> {
-    let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    request_host_port_json("127.0.0.1", port, method, path, Some(token), body, timeout)
+}
+
+pub fn request_url_json(
+    base_url: &str,
+    method: &str,
+    path: &str,
+    bearer_token: Option<&str>,
+    body: Option<&Value>,
+    timeout: Duration,
+) -> Result<(u16, Value), String> {
+    let (host, port, prefix) = parse_http_base_url(base_url)?;
+    let full_path = if prefix.is_empty() {
+        path.to_string()
+    } else if path.starts_with('/') {
+        format!("{prefix}{path}")
+    } else {
+        format!("{prefix}/{path}")
+    };
+    request_host_port_json(&host, port, method, &full_path, bearer_token, body, timeout)
+}
+
+pub fn parse_http_base_url(raw: &str) -> Result<(String, u16, String), String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let rest = trimmed
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("unsupported URL scheme (expected http://): {raw}"))?;
+    let (authority, prefix) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], rest[idx..].to_string()),
+        None => (rest, String::new()),
+    };
+    if authority.is_empty() {
+        return Err(format!("missing host in URL: {raw}"));
+    }
+    let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let end = after_bracket
+            .find(']')
+            .ok_or_else(|| format!("malformed IPv6 host in URL: {raw}"))?;
+        let h = after_bracket[..end].to_string();
+        let rem = &after_bracket[end + 1..];
+        let p = if let Some(port_str) = rem.strip_prefix(':') {
+            port_str
+                .parse::<u16>()
+                .map_err(|_| format!("invalid port in URL: {raw}"))?
+        } else if rem.is_empty() {
+            80
+        } else {
+            return Err(format!("invalid authority in URL: {raw}"));
+        };
+        (h, p)
+    } else if let Some((h, port_str)) = authority.rsplit_once(':') {
+        let p = port_str
+            .parse::<u16>()
+            .map_err(|_| format!("invalid port in URL: {raw}"))?;
+        (h.to_string(), p)
+    } else {
+        (authority.to_string(), 80)
+    };
+    if host.is_empty() {
+        return Err(format!("missing host in URL: {raw}"));
+    }
+    Ok((host, port, prefix))
+}
+
+fn request_host_port_json(
+    host: &str,
+    port: u16,
+    method: &str,
+    path: &str,
+    bearer_token: Option<&str>,
+    body: Option<&Value>,
+    timeout: Duration,
+) -> Result<(u16, Value), String> {
+    let addr_str = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let addr = addr_str
+        .to_socket_addrs()
+        .map_err(|e| format!("resolve {addr_str}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("no socket address for {addr_str}"))?;
     let mut stream =
-        TcpStream::connect_timeout(&addr.into(), timeout).map_err(|e| format!("connect: {e}"))?;
+        TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("connect: {e}"))?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
@@ -45,23 +128,21 @@ pub fn request_json(
         .map(|v| serde_json::to_vec(v).unwrap_or_default())
         .unwrap_or_default();
 
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n"
-    );
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr_str}\r\nConnection: close\r\n");
+    if let Some(tok) = bearer_token.filter(|t| !t.is_empty()) {
+        req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+    }
     if body.is_some() {
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", payload.len()));
     }
     req.push_str("\r\n");
 
+    let mut wire = req.into_bytes();
+    wire.extend_from_slice(&payload);
     stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("write headers: {e}"))?;
-    if !payload.is_empty() {
-        stream
-            .write_all(&payload)
-            .map_err(|e| format!("write body: {e}"))?;
-    }
+        .write_all(&wire)
+        .map_err(|e| format!("write request: {e}"))?;
     stream.flush().map_err(|e| format!("flush: {e}"))?;
 
     let mut raw = Vec::new();
