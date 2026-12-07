@@ -2,6 +2,13 @@
 
 All notable changes to the vitruvian-orchestrator Claude Code plugin are recorded here.
 
+## [0.2.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-orchestrator-claude-code-v0.2.1...vitruvian-orchestrator-claude-code-v0.2.2) (2026-12-07)
+
+
+### Features
+
+* **vitruvian-orchestrator:** add standalone Copybara mirror and icon for Claude Directory ([#5955](https://github.com/VitruvianSoftware/vitruvian-core/issues/5955)) ([edf2988](https://github.com/VitruvianSoftware/vitruvian-core/commit/edf2988366763b30287fecd212a91ac70d2f63a6))
+
 ## [0.2.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-orchestrator-claude-code-v0.2.0...vitruvian-orchestrator-claude-code-v0.2.1) (2026-11-21)
 
 
