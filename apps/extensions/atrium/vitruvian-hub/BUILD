@@ -26,7 +26,9 @@ universe (@crates) with no new Cargo dependencies.
 
 # gazelle:ignore
 
+load("@aspect_rules_py//py:defs.bzl", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//packages/upstream-track:defs.bzl", "upstream_tracking")
 load(":tool_folder.bzl", "vitruvian_hub_folder")
 
 package(default_visibility = ["//apps/extensions/atrium/vitruvian-hub:__subpackages__"])
@@ -146,4 +148,30 @@ rust_test(
     },
     target_compatible_with = ["@platforms//os:macos"],
     deps = ["//catalog:catalog_lib"],
+)
+
+py_test(
+    name = "power_test",
+    size = "small",
+    srcs = ["scripts/power_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/power_test.py",
+)
+
+upstream_tracking(
+    required_paths = [
+        "plugins/agents/plugin.py",
+        "server/dashhub/builtin/macos.py",
+        "server/dashhub/paths.py",
+        "server/dashhub/power.py",
+        "server/dashhub/web.py",
+        "web/dist/index.html",
+    ],
+    upstream_branch = "main",
+    upstream_name = "DashHub",
+    upstream_url = "https://github.com/alexistb2904/DashHub",
+    watch_hints = {
+        "server/requirements.txt": "Upstream Python dependencies changed: refresh `python/requirements-{arm64,x86_64}.lock`.",
+        "web/": "Frontend source changed upstream: rebuild `upstream/web/dist/` from the pinned commit.",
+    },
 )
