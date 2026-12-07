@@ -156,7 +156,8 @@ public enum SpeakableNames {
     /// Mac disk paths in `text`, spaced, accented and bracketed folders
     /// included ("~/Library/Mobile Documents/com~apple~CloudDocs/plan.md",
     /// "/Users/me/My Dir (old)/a.json"), said by their file name, or by their
-    /// last folder when they end in "/". A space after a word with an
+    /// last folder when they end in "/". A folder may hold a space only
+    /// before a capitalised word (see `startsFolderWord`). A space after a word with an
     /// extension ends the path, so the words after a file name stay out of
     /// it; a folder like "Node.js Notes" is then cut at "Node.js", which
     /// still reads well. One pass from left to right; each
@@ -214,6 +215,23 @@ public enum SpeakableNames {
     private static func closingBefore(_ b: [UInt8], _ end: Int, after low: Int) -> Int {
         if end - 1 >= low, closingBytes.contains(b[end - 1]) { return 1 }
         return end - 3 >= low && b[end - 3] == 0xE2 && b[end - 2] == 0x80 && (b[end - 1] == 0x9D || b[end - 1] == 0x99) ? 3 : 0
+    }
+
+    /// Whether the word at `k`, after a space, may go on a folder name: it
+    /// starts with a capital, a digit or a bracket ("Application Support",
+    /// "My Dir (old)"), or a letter without case. A lowercase word is prose
+    /// ("…/Dev and then the spec/plan.md"), so the path ends before it and
+    /// no word is ever taken into one.
+    private static func startsFolderWord(_ b: [UInt8], _ k: Int) -> Bool {
+        guard k < b.count else { return false }
+        let x = b[k]
+        if x >= 0x80 {
+            // Not ASCII: a capital ("É") or a letter without case ("日").
+            let rest = String(decoding: b[k..<min(b.count, k + 4)], as: UTF8.self)
+            guard let letter = rest.unicodeScalars.first, letter != "\u{FFFD}" else { return false }
+            return !CharacterSet.lowercaseLetters.contains(letter)
+        }
+        return (0x41...0x5A).contains(x) || (0x30...0x39).contains(x) || x == UInt8(ascii: "(") || x == UInt8(ascii: "[")
     }
 
     /// Whether the mark before a space at `end` ends what came before it: a
@@ -299,7 +317,7 @@ public enum SpeakableNames {
                 if x == 0x0A || x == 0x0D || x == 0x09 || x == UInt8(ascii: "`") { break }
                 if x == space {
                     if spaces == 5 || j == i || endsSentence(b, j, after: i, quoted: quoted)
-                        || endsInExtension(b, from: i, to: j) { break }
+                        || endsInExtension(b, from: i, to: j) || !startsFolderWord(b, j + 1) { break }
                     spaces += 1
                 }
                 j += 1

@@ -84,7 +84,9 @@ import Testing
     @Test func anAbsolutePathWithSpacesOrGreatLengthIsSaidByItsLastPart() {
         #expect(said("saved to /Users/me/Library/Application Support/Claude/config.json now")
                 == "saved to config.json now")
-        #expect(said("see /Users/me/Workspace/my project/notes.json.") == "see notes.json.")
+        // A lowercase word after a space is prose, never a folder: read whole.
+        #expect(said("see /Users/me/Workspace/my project/notes.json.") == "see my project/notes.json.")
+        #expect(said("see /Users/me/Workspace/My Project/notes.json.") == "see notes.json.")
         #expect(said("kept /Users/me/My Files/notes.json.bak here") == "kept notes.json.bak here")
         #expect(said("in ~/Library/Group Containers/team.app/data.sqlite, then") == "in data.sqlite, then")
         // Found in the second review: real Mac folder names.
@@ -95,14 +97,14 @@ import Testing
         #expect(said("open /Users/me/Workspace/My Stuff/ now") == "open My Stuff now")
         // Found in the third review: a dot folder after a folder.
         #expect(said("x /Users/me/Dev/.config/settings.json now") == "x settings.json now")
-        #expect(said("see ~/Workspace/my app/.github/workflows/ci.yaml.") == "see ci.yaml.")
+        #expect(said("see ~/Workspace/My App/.github/workflows/ci.yaml.") == "see ci.yaml.")
         #expect(said("open /Users/me/Stuff/. now") == "open Stuff. now")
         // Found in the fourth review: possessive folders and long names
         // in letters that take more than one byte.
         #expect(said("see /Users/me/Dev/Parents’ Files/x.md now") == "see x.md now")
         #expect(said("see /Users/me/Dev/Dogs' Photos/x.md now") == "see x.md now")
-        #expect(said("see /Users/me/\(String(repeating: "é", count: 70)) b/x.md now") == "see x.md now")
-        #expect(said("see /Users/me/\(String(repeating: "日", count: 60)) b/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/\(String(repeating: "é", count: 70)) B/x.md now") == "see x.md now")
+        #expect(said("see /Users/me/\(String(repeating: "日", count: 60)) 本/x.md now") == "see x.md now")
         // Found in the fifth review: a single-quoted path took in the
         // words after it once an apostrophe stopped ending a path.
         #expect(said("Copy '/Users/me/a.json' and then b/c.json now") == "Copy 'a.json' and then b/c.json now")
@@ -112,6 +114,19 @@ import Testing
         // Inside single quotes an apostrophe and a space close the quote:
         // a possessive folder there is not shortened, but no word is lost.
         #expect(said("Open ‘/Users/me/Dev/Parents’ Files/x.md’ now").contains("Files/x.md’ now"))
+        // Found in the sixth review: words between a path and a later slash
+        // were dropped. A path must never take in prose.
+        for text in [
+            "I went to /Users/me/Dev and then updated the spec/plan.md",
+            "Look in /Users/me/Dev and then b/c.json",
+            "open /Users/me/Dev/README and then b/c.json",
+            "I'm at /Users/me/Dev and then it's a/b.json",
+            "the file /Users/me/Dev/Dogs’ Photos and then b/c.json now",
+            "open /Users/me/Dev and then/file.txt now",
+            "see /Users/me/x.json and a/b.md",
+        ] {
+            #expect(said(text).contains("and then") || said(text).contains("and a/b.md"), "lost words: \(said(text))")
+        }
         // The words after a path stay out of it.
         #expect(said("see /Users/me/x.json and a/b.md") == "see x.json and a/b.md")
         #expect(said("at /Users/me, and then go to a/b.json") == "at /Users/me, and then go to a/b.json")
