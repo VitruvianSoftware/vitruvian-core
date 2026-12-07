@@ -26,6 +26,7 @@ universe (@crates) with no new Cargo dependencies.
 
 # gazelle:ignore
 
+load("@aspect_rules_py//py:defs.bzl", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load(":tool_folder.bzl", "vitruvian_hub_folder")
 
@@ -146,4 +147,12 @@ rust_test(
     },
     target_compatible_with = ["@platforms//os:macos"],
     deps = ["//catalog:catalog_lib"],
+)
+
+py_test(
+    name = "power_test",
+    size = "small",
+    srcs = ["scripts/power_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/power_test.py",
 )
