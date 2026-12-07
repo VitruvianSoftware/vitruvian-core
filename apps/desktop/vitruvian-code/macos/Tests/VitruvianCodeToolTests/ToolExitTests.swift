@@ -150,8 +150,17 @@ final class ToolExitTests: XCTestCase {
 
     /// Waits up to `seconds` for `pgid` to be gone; true once it is.
     private func gone(_ pgid: pid_t, within seconds: TimeInterval) -> Bool {
+        waitUntil(within: seconds) { !AgentProcess.processGroupExists(pgid) }
+    }
+
+    /// Waits up to `seconds` for `pid` to be removed from `children` by the reaper thread.
+    private func reaped(_ pid: pid_t, from children: ChildProcesses, within seconds: TimeInterval) -> Bool {
+        waitUntil(within: seconds) { !children.pids.contains(pid) }
+    }
+
+    private func waitUntil(within seconds: TimeInterval, condition: () -> Bool) -> Bool {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
-        while AgentProcess.processGroupExists(pgid) {
+        while !condition() {
             if ProcessInfo.processInfo.systemUptime > deadline { return false }
             usleep(10_000)
         }
@@ -181,7 +190,7 @@ final class ToolExitTests: XCTestCase {
         }
         XCTAssertEqual(ended.wait(timeout: .now() + 3), .success)
         XCTAssertTrue(gone(pgid, within: 2), "the chat's programs outlived the tool's end")
-        XCTAssertFalse(children.pids.contains(child.pid), "a reaped program was kept")
+        XCTAssertTrue(reaped(child.pid, from: children, within: 2), "a reaped program was kept")
     }
 
     /// A stop that finishes in time kills nothing.
