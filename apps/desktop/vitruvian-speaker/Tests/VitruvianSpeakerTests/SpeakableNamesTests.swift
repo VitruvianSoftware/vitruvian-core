@@ -103,6 +103,15 @@ import Testing
         #expect(said("see /Users/me/Dev/Dogs' Photos/x.md now") == "see x.md now")
         #expect(said("see /Users/me/\(String(repeating: "é", count: 70)) b/x.md now") == "see x.md now")
         #expect(said("see /Users/me/\(String(repeating: "日", count: 60)) b/x.md now") == "see x.md now")
+        // Found in the fifth review: a single-quoted path took in the
+        // words after it once an apostrophe stopped ending a path.
+        #expect(said("Copy '/Users/me/a.json' and then b/c.json now") == "Copy 'a.json' and then b/c.json now")
+        #expect(said("Copy ‘/Users/me/a.json’ and then b/c.json now") == "Copy ‘a.json’ and then b/c.json now")
+        #expect(said("Copy /Users/me/a.json’ and then b/c.json now") == "Copy a.json’ and then b/c.json now")
+        #expect(said("Open '/Users/me/My Dir' and then b/c.json now") == "Open '/Users/me/My Dir' and then b/c.json now")
+        // Inside single quotes an apostrophe and a space close the quote:
+        // a possessive folder there is not shortened, but no word is lost.
+        #expect(said("Open ‘/Users/me/Dev/Parents’ Files/x.md’ now").contains("Files/x.md’ now"))
         // The words after a path stay out of it.
         #expect(said("see /Users/me/x.json and a/b.md") == "see x.json and a/b.md")
         #expect(said("at /Users/me, and then go to a/b.json") == "at /Users/me, and then go to a/b.json")

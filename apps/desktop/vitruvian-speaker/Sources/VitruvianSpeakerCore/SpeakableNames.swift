@@ -218,10 +218,12 @@ public enum SpeakableNames {
 
     /// Whether the mark before a space at `end` ends what came before it: a
     /// full stop, comma or closing bracket or double quote. Not an
-    /// apostrophe: "Parents’ Files" is one folder.
-    private static func endsSentence(_ b: [UInt8], _ end: Int, after low: Int) -> Bool {
+    /// apostrophe: "Parents’ Files" is one folder, unless the path opened
+    /// with a single quote (`quoted`), which the apostrophe then closes.
+    private static func endsSentence(_ b: [UInt8], _ end: Int, after low: Int, quoted: Bool) -> Bool {
         let length = closingBefore(b, end, after: low)
         if length == 0 { return false }
+        if quoted { return true }
         if length == 3 { return b[end - 1] == 0x9D }
         return b[end - 1] != UInt8(ascii: "'")
     }
@@ -236,6 +238,13 @@ public enum SpeakableNames {
     /// Whether `b[from..<to]` ends in a file extension (".json"): the scan
     /// asks at every space.
     private static func endsInExtension(_ b: [UInt8], from: Int, to: Int) -> Bool {
+        // Closing marks after the name ("a.json’") are not part of it.
+        var to = to
+        while to > from {
+            let length = closingBefore(b, to, after: from)
+            if length == 0 { break }
+            to -= length
+        }
         var k = to - 1
         while k >= from, to - k <= 16, b[k] < 0x80, Character(Unicode.Scalar(b[k])).isLetter || Character(Unicode.Scalar(b[k])).isNumber { k -= 1 }
         return k >= from && k < to - 1 && b[k] == UInt8(ascii: ".") && Character(Unicode.Scalar(b[k + 1])).isLetter
@@ -273,6 +282,9 @@ public enum SpeakableNames {
             i = j + 1
             folders = 1
         }
+        // A path opened by a single quote is closed by one: there an
+        // apostrophe and a space end it ("'/Users/me/My Dir' and …").
+        let quoted = start > 0 && (b[start - 1] == UInt8(ascii: "'") || (start >= 3 && b[start - 1] == 0x98 && b[start - 2] == 0x80))
         var lastFolder: ArraySlice<UInt8> = []
         while i < n, i - start <= pathLimit {
             // One folder (or the file name): up to the next "/", unless a
@@ -286,7 +298,8 @@ public enum SpeakableNames {
                 if x == slash { found = true; break }
                 if x == 0x0A || x == 0x0D || x == 0x09 || x == UInt8(ascii: "`") { break }
                 if x == space {
-                    if spaces == 5 || j == i || endsSentence(b, j, after: i) || endsInExtension(b, from: i, to: j) { break }
+                    if spaces == 5 || j == i || endsSentence(b, j, after: i, quoted: quoted)
+                        || endsInExtension(b, from: i, to: j) { break }
                     spaces += 1
                 }
                 j += 1
