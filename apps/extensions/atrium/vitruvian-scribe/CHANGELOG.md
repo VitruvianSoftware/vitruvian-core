@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.1...vitruvian-scribe-v0.1.2) (2026-12-07)
+
+
+### Features
+
+* **vitruvian-scribe:** sync upstream Handy to bd77b22ee3 (v0.10.3 + transcribe.cpp 0.6.0) ([#5999](https://github.com/VitruvianSoftware/vitruvian-core/issues/5999)) ([d48b6b1](https://github.com/VitruvianSoftware/vitruvian-core/commit/d48b6b15c0c27ba638599f554e7f9e3b04f64abc))
+
+
+### Bug Fixes
+
+* **vitruvian-scribe:** unload idle transcription worker after 5 minutes ([#5998](https://github.com/VitruvianSoftware/vitruvian-core/issues/5998)) ([5f5bb04](https://github.com/VitruvianSoftware/vitruvian-core/commit/5f5bb04be27d96daea9570b30c8661ec42e7817e))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.0...vitruvian-scribe-v0.1.1) (2026-12-07)
 
 
