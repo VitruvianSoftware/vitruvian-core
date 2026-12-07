@@ -28,7 +28,7 @@
 // DashHub's on-screen keyboard on a Cast display.
 import * as A2UI from "./a2ui-core.js";
 
-const { html, hooks, state, registerWidget, Key, Empty, TextField, t } = window.DashHub;
+const { html, hooks, state, registerWidget, Key, Empty, TextField, t, sound } = window.DashHub;
 
 // Actions that let Claude go ahead (run a tool, start on a plan) take two taps on
 // a display: the first only arms the button. A tap that wakes a dimmed screen, or
@@ -265,10 +265,31 @@ function useGoneNotice(first) {
   return [notice, (id) => answered.current.add(id)];
 }
 
+// Plays the chosen sound when a question first shows on this screen, and again
+// every `repeat` seconds while it waits and nobody touches the screen.
+function useChime(first, chime, repeat) {
+  const heard = hooks.useRef(new Set());
+  hooks.useEffect(() => {
+    if (!first || heard.current.has(first.id)) return undefined;
+    heard.current.add(first.id);
+    if (!chime || chime === "none") return undefined;
+    sound(chime);
+    if (!(repeat > 0)) return undefined;
+    const id = setInterval(() => sound(chime), repeat * 1000);
+    const stop = () => clearInterval(id);
+    document.addEventListener("pointerdown", stop, true);
+    return () => {
+      stop();
+      document.removeEventListener("pointerdown", stop, true);
+    };
+  }, [first?.id, chime, repeat]);
+}
+
 function Card() {
   const s = state.value.claude_questions;
   const pending = s?.pending ?? [];
   const [notice, markAnswered] = useGoneNotice(pending[0]);
+  useChime(pending[0], s?.chime, s?.chime_repeat);
   if (!s?.available) {
     return html`<${Empty} icon="bot" title=${t("claude_questions.unavailable")} />`;
   }

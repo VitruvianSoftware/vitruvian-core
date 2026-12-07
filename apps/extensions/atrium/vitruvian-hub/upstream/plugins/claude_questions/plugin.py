@@ -56,6 +56,13 @@ HOME_TOKEN = "~/.config/vitruvian-remote-agent/token"
 LOOPBACK = {"127.0.0.1", "::1"}
 KINDS = {"permission", "choice", "plan", "form", "link"}
 TIMEOUT = ClientTimeout(total=5)
+# DashHub's built-in sounds (server/dashhub/builtin/sound.py), played on the
+# display by window.DashHub.sound; labelled with DashHub's own strings.
+SOUNDS = ("chime", "ding", "pop", "bubbles", "glass", "message", "kalimba", "marimba", "soft", "tap", "knock",
+          "doorbell", "question", "nudge", "success", "complete", "levelup", "error", "beep", "alert", "timer",
+          "alarm", "whoosh")
+DEFAULT_CHIME = "question"
+REPEATS = ("0", "15", "30", "60")
 MAX_BODY = 64 * 1024
 
 
@@ -115,6 +122,13 @@ class ClaudeQuestions(Plugin):
     # approve Claude Code's tool calls.
     opt_in = True
     settings = [
+        field("chime", "claude_questions.chime", kind="select", default=DEFAULT_CHIME, quick=True,
+              choices=[["none", "claude_questions.no_chime"], *[[n, f"core.sound_{n}"] for n in SOUNDS]],
+              help="claude_questions.chime_help"),
+        field("chime_repeat", "claude_questions.chime_repeat", kind="select", default="0",
+              choices=[["0", "claude_questions.repeat_never"], ["15", "claude_questions.repeat_15"],
+                       ["30", "claude_questions.repeat_30"], ["60", "claude_questions.repeat_60"]],
+              help="claude_questions.chime_repeat_help"),
         field("helper_url", "claude_questions.helper_url", default=DEFAULT_HELPER,
               help="claude_questions.helper_url_help"),
     ]
@@ -168,13 +182,19 @@ class ClaudeQuestions(Plugin):
             body = await r.json()
         self.reason = None if body.get("enabled") else self.t("claude_questions.hook_off")
         pending = [e for e in map(screen_entry, body.get("pending") or []) if e]
-        return {"available": True, "enabled": bool(body.get("enabled")), "pending": pending}
+        return {"available": True, "enabled": bool(body.get("enabled")), "pending": pending, **self._sound()}
+
+    def _sound(self):
+        """The chime settings a screen plays with, kept to known values."""
+        chime = self.config.get("chime") or DEFAULT_CHIME
+        repeat = str(self.config.get("chime_repeat") or "0")
+        return {"chime": chime if chime in SOUNDS else "none", "chime_repeat": int(repeat) if repeat in REPEATS else 0}
 
     def redact(self, key, value):
         # A view-only screen learns how many questions wait, not what they say.
         if key == self.id and isinstance(value, dict):
             return {"available": value.get("available", False), "count": len(value.get("pending") or []),
-                    "pending": []}
+                    "pending": [], "chime": "none", "chime_repeat": 0}
         return value
 
     def routes(self):

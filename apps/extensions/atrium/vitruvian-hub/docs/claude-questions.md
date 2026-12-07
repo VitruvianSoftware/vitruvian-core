@@ -89,8 +89,17 @@ Same setup (the helper built from #6014's branch). What it showed:
   the browser run (114 seconds) does.
 - **New finding: the first 45 seconds also have to cover noticing the question and walking over.**
   One form ran out before James reached the display. The hold starts only at the first touch.
-  Choices: a longer first window for displays (the helper's `FORM_PHONE_WAIT`), or a sound or
-  notification when a question appears. Left open.
+  Fixed both ways, each with a setting:
+  - **A longer first window:** the helper's form/link window is now `--form-wait`, 90 seconds by
+    default (was 45), set on Remote's settings page in Atrium ("Screen wait for MCP forms and
+    links", 10–140 seconds). A follow-up to #6014.
+  - **A chime on the display:** "Sound when Claude asks" (DashHub's 23 built-in sounds, default
+    "Question", or "No sound") and "Repeat the sound" (never, or every 15, 30 or 60 seconds while
+    the question waits and nobody has touched the screen) in the widget's settings.
+  - Checked in the browser: with the doorbell set to repeat every 15 seconds, it played when a form
+    arrived and 15 seconds later, and stopped at the first touch; the form arrived with a
+    90-second window. Not yet checked that a Nest Hub plays the sound: a browser may block sound
+    until someone has touched the page.
 - **New finding: an 8-second "moved to the Mac" notice was gone before anyone looked.** Fixed: it
   now stays until someone touches the screen or another question arrives (at most 30 minutes).
   Checked in the browser: still showing 15 seconds after a link expired, cleared by one tap.
@@ -191,7 +200,7 @@ DashHub's display page, and the reply Claude Code would get was read back:
 
 ## Not done
 
-- **The first-45-seconds question** (walking over to the display; see the second run).
+- **The chime on a real Nest Hub** (a browser may hold sound back until the page is touched).
 - **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
 - **The per-display token** (see question 1).

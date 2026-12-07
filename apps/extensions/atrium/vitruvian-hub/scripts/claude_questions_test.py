@@ -308,7 +308,16 @@ class RedactTest(unittest.TestCase):
         out = plugin.redact(
             "claude_questions", {"available": True, "pending": [cq.screen_entry(ENTRY)]}
         )
-        self.assertEqual(out, {"available": True, "count": 1, "pending": []})
+        self.assertEqual(
+            out,
+            {
+                "available": True,
+                "count": 1,
+                "pending": [],
+                "chime": "none",
+                "chime_repeat": 0,
+            },
+        )
 
 
 class AnswerTest(unittest.TestCase):
@@ -451,6 +460,34 @@ class BusyTest(unittest.TestCase):
             with self.assertRaises(_HTTPError) as caught:
                 _run(_plugin().busy(_FakeRequest("127.0.0.1", body)))
             self.assertEqual(caught.exception.status, 400, body)
+
+
+class ChimeTest(unittest.TestCase):
+    def poll(self, config):
+        plugin = _plugin(_FakeHttp(200, {"enabled": True, "pending": []}))
+        plugin.config.update(config)
+        return _run(plugin.poll())
+
+    def test_defaults_to_the_question_sound_once(self):
+        state = self.poll({})
+        self.assertEqual((state["chime"], state["chime_repeat"]), ("question", 0))
+
+    def test_the_owners_choice_is_passed_on(self):
+        state = self.poll({"chime": "doorbell", "chime_repeat": "30"})
+        self.assertEqual((state["chime"], state["chime_repeat"]), ("doorbell", 30))
+
+    def test_no_sound_and_unknown_values(self):
+        self.assertEqual(self.poll({"chime": "none"})["chime"], "none")
+        state = self.poll({"chime": "../evil", "chime_repeat": "7"})
+        self.assertEqual((state["chime"], state["chime_repeat"]), ("none", 0))
+
+    def test_a_view_only_screen_never_chimes(self):
+        plugin = _plugin()
+        out = plugin.redact(
+            "claude_questions",
+            {"available": True, "pending": [], "chime": "alarm", "chime_repeat": 15},
+        )
+        self.assertEqual((out["chime"], out["chime_repeat"]), ("none", 0))
 
 
 class TokenFilesTest(unittest.TestCase):

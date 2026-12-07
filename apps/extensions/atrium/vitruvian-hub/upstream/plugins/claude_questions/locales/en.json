@@ -24,5 +24,14 @@
   "claude_questions.tap_again": "Tap again: {label}",
   "claude_questions.time_left": "Moves to the Mac in {seconds} s unless you keep going",
   "claude_questions.moved_to_mac": "Time ran out on this screen, so that question moved to the Mac.",
-  "claude_questions.answered_elsewhere": "That question was answered somewhere else."
+  "claude_questions.answered_elsewhere": "That question was answered somewhere else.",
+  "claude_questions.chime": "Sound when Claude asks",
+  "claude_questions.chime_help": "Played on the screen when a new question appears, so you hear it from across the room.",
+  "claude_questions.no_chime": "No sound",
+  "claude_questions.chime_repeat": "Repeat the sound",
+  "claude_questions.chime_repeat_help": "Plays it again while the question waits and nobody has touched the screen.",
+  "claude_questions.repeat_never": "Never",
+  "claude_questions.repeat_15": "Every 15 seconds",
+  "claude_questions.repeat_30": "Every 30 seconds",
+  "claude_questions.repeat_60": "Every minute"
 }
