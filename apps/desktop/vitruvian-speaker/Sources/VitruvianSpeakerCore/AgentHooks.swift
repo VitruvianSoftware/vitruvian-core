@@ -159,6 +159,75 @@ public enum AntigravityHook {
         return hasSubagentMarker(conversationID: convID, brainDirectory: brainDir)
     }
 
+    // MARK: Headless runs
+
+    /// Flags only agy's print mode takes (`agy --help`, agy 1.5.25). The
+    /// antigravity plugin's `agy-delegate` always passes `--print-timeout`,
+    /// and `-p` too unless the prompt is over 64 KB and goes on stdin.
+    static let printModeFlags: Set<String> = [
+        "-p", "--print", "--prompt", "--print-timeout", "--output-format", "--input-format",
+    ]
+
+    /// True when `arguments` (a command line, the program first) start agy
+    /// in print mode: one prompt, answered without a person, the way
+    /// `agy-delegate` runs it for another agent. Such a run is
+    /// machine-to-machine work, and the agent that started it reports the
+    /// result. `--prompt-interactive` (`-i`) is a person's session and is
+    /// not one. A prompt is one argument, so flag-like words inside it do
+    /// not count. A prompt piped to a bare `agy` also runs in print mode;
+    /// that leaves no mark on the command line and still reads aloud.
+    static func isHeadlessCommandLine(_ arguments: [String]) -> Bool {
+        arguments.dropFirst().contains { argument in
+            let flag = argument.split(separator: "=", maxSplits: 1).first.map(String.init) ?? argument
+            // Go's flag parsing takes `-print` as well as `--print`.
+            let long = flag.hasPrefix("--") || flag.count <= 2 ? flag : "-" + flag
+            return printModeFlags.contains(long)
+        }
+    }
+
+    /// Shells a hook command may run through: agy runs it with `sh -c`.
+    static let shellNames: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish"]
+
+    /// How many ancestors are looked at before giving up.
+    static let maxLauncherDepth = 4
+
+    /// The command line of the program that ran this hook: the agy that
+    /// owns the conversation (`agy` hosts its own language server, and
+    /// that runs the hooks) or the Antigravity app's server. Nil when it
+    /// cannot be read.
+    public static func launcherArguments() -> [String]? {
+        launcherArguments(from: getppid(), parent: parentProcess(of:), arguments: AIVoiceSupervisor.processArguments)
+    }
+
+    /// The first process from `pid` up that is not a shell, by its command
+    /// line. `parent` and `arguments` read the process table; tests pass
+    /// their own.
+    static func launcherArguments(
+        from pid: Int32, parent: (Int32) -> Int32?, arguments: (Int32) -> [String]?
+    ) -> [String]? {
+        var current = pid
+        for _ in 0..<maxLauncherDepth {
+            guard current > 1, let args = arguments(current), let program = args.first else { return nil }
+            var name = (program as NSString).lastPathComponent
+            if name.hasPrefix("-") { name.removeFirst() }  // a login shell: `-zsh`
+            guard shellNames.contains(name) else { return args }
+            guard let next = parent(current) else { return nil }
+            current = next
+        }
+        return nil
+    }
+
+    /// The parent of `pid`; nil when there is no such process.
+    static func parentProcess(of pid: Int32) -> Int32? {
+        guard pid > 0 else { return nil }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0,
+              info.kp_proc.p_pid == pid else { return nil }
+        return info.kp_eproc.e_ppid
+    }
+
     /// The conversation's workspace folder from the hook payload, when sent;
     /// never the hook process's own working directory (which Antigravity sets
     /// to the plugin's folder).
@@ -173,7 +242,9 @@ public enum AntigravityHook {
         return nil
     }
 
-    /// Entry point for `VitruvianSpeaker --antigravity-hook`.
+    /// Entry point for `VitruvianSpeaker --antigravity-hook`. `launcher` is
+    /// the command line of the program that ran the hook
+    /// (`launcherArguments()`); tests pass their own.
     @discardableResult
     public static func run(
         input: Data,
@@ -183,7 +254,8 @@ public enum AntigravityHook {
         speechLockURL: URL? = nil,
         launchDetached: (@Sendable (String) -> Void)? = nil,
         broadcaster: ClaudeStopHook.Broadcaster = ClaudeStopHook.googleHomeBroadcaster,
-        clock: @Sendable () -> Date = { Date() }
+        clock: @Sendable () -> Date = { Date() },
+        launcher: [String]? = AntigravityHook.launcherArguments()
     ) async -> HookDecision {
         guard let payload = try? JSONSerialization.jsonObject(with: input) as? [String: Any] else {
             return .silent("hook input unreadable")
@@ -200,6 +272,11 @@ public enum AntigravityHook {
             return .silent("no transcript path in the hook input")
         }
         guard !isSubagentTranscript(path) else { return .silent("subagent transcript") }
+        // An agent that hands work to agy headless (`agy-delegate`) reports
+        // the result itself; reading agy's raw reply too is noise.
+        if let launcher, isHeadlessCommandLine(launcher) {
+            return .silent("headless agy run (print mode): the agent that started it reports the result")
+        }
         guard let entries = readAntigravityTurn(of: transcriptURL(path)) else {
             return .silent("transcript unreadable")
         }
