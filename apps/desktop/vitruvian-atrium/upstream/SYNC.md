@@ -69,8 +69,17 @@ upstream commits piled up. Work like this instead:
    (the 2026-11-16 sync needed it).
 2. Run `bazel run //apps/desktop/vitruvian-atrium:track_upstream -- status`. If nothing
    is untriaged or pending, stop and report "caught up at" the upstream commit.
-3. Run `triage`, and commit the ledger on its own as
-   `chore(vitruvian-atrium): triage N upstream commits from <date>`.
+3. Run `triage` and choose this batch: the oldest pending commits, about 15
+   (step 4). Commit the ledger on its own, with the batch pull request's title
+   and description as its message:
+   `feat(vitruvian-atrium): port upstream batch <n>, <summary>`, numbered after
+   the last merged batch, then a body saying how many commits were triaged and
+   listing the commits this batch ports. In a cloud session
+   `agent-pr-open.yaml` titles the pull request after the branch's **oldest**
+   commit, and the session cannot edit it afterwards. On 2026-12-07 a
+   `chore(...): triage ...` first commit titled batch 48 (#5983) `chore`. The
+   squash would then have left all 13 fixes out of the release notes. Push
+   nothing until this commit is first on the branch.
 4. Port the pending commits oldest first, one commit in this fork per upstream
    commit. Keep a pull request to about 15 ports, and land them one at a time.
    That limit is per pull request, not per run: a run keeps porting batches
@@ -85,20 +94,40 @@ upstream commits piled up. Work like this instead:
    `bazel test //apps/desktop/vitruvian-atrium:source_lints_test //apps/desktop/vitruvian-atrium:sources_in_sync_test //apps/desktop/vitruvian-atrium:upstream_test`
    and check its exit status. Piping it through `tail` hides a failure. Linux has
    no Swift compiler, so read the diff again against the rules below.
-6. Open the pull request, titled
-   `feat(vitruvian-atrium): port upstream batch <n>, <summary>` and numbered after the
-   last merged batch. Its body is a table of each upstream commit, what changes
-   for Vitruvian Atrium and how it was ported, then a test plan. Then push a commit that
-   sets the ported ledger rows to `ported` with the pull request's number
-   (`check-ledger` must pass), turn on auto-merge, and follow the pull request's
-   activity.
-7. Drive it to merged. `vitruvian-desktop-macos` is the first job that compiles
-   the port. Read its log, find the lines matching
-   `\.swift:[0-9]+:[0-9]+: error`, `FAILED` or `failed to build`, fix them, run
-   the Linux checks again and push. A failure on a commit your own push replaced,
-   whose jobs it cancelled, is not a failure. Never skip or disable a test. If a
-   port cannot be made green after a few honest attempts, leave the pull request
-   open with one comment naming what blocks it, and report that.
+6. Open the pull request. Where agent keys exist, use `pr-create` with the
+   step 3 title and a body holding a table of each upstream commit, what changes
+   for Vitruvian Atrium and how it was ported, then a test plan. A cloud session
+   pushes instead, and `agent-pr-open.yaml` opens the pull request from the
+   commits. Then push a commit that sets the ported ledger rows to `ported`
+   with the pull request's number (`check-ledger` must pass). Auto-merge is
+   armed by `pr-enqueue`, or in a cloud session by `agent-pr-automerge.yaml`.
+   **Then subscribe to the pull request's activity** (in Claude Code, the
+   `subscribe_pr_activity` tool), so that CI results wake the session. Opening
+   the pull request is the middle of the run, not its end.
+7. Drive it to green and merged. The Linux checks in step 5 compile no Swift,
+   so passing them is not evidence that the port builds. The first job that
+   compiles it is **`vitruvian-atrium-macos`** (Presubmit); CI's `macos-build`
+   and `build-macos` compile it too. Until one has passed on your latest commit,
+   the port is unverified, and the run is not done.
+   - **Failed:** read the job's log with
+     `bazel run //tools/agent-app -- read api repos/VitruvianSoftware/vitruvian-core/actions/jobs/<job id>/logs`
+     (this works in a cloud session). Find the lines matching
+     `\.swift:[0-9]+:[0-9]+: error`, `FAILED` or `failed to build`, fix them, run
+     the Linux checks again, push, and wait for the next result. Swift reports
+     only the first module that fails, so a fix can reveal errors in the
+     modules after it: expect more than one round.
+   - **Cancelled with no steps run** (the job waited for an `xcode-27` runner
+     and never got one, as on 2026-12-07): this is neither a pass nor a failure
+     of the port. Re-run it with `run-rerun <run id> --failed`. A cloud session
+     cannot, because that command needs wren's token and the session's proxy
+     refuses it. Notify the maintainer at once, naming the run, and keep the
+     subscription: the re-run's result wakes the session, and the work goes on
+     from there. Never push an empty or cosmetic commit to restart CI.
+   - **Cancelled because your own push replaced the commit:** not a failure.
+   - Never skip or disable a test. If a port cannot be made green after a few
+     honest attempts, revert that port's commit (its ledger row back to
+     `pending`, with why in the commit), so the rest of the batch can land.
+     Report it.
 8. After it merges, run `bazel run //tools/pipeline-status -- <sha>` for the
    squashed commit, then `status` again. If anything is untriaged or pending,
    go back to step 3 (or 4) and port the next batch. Stop only when nothing is
@@ -109,7 +138,11 @@ upstream commits piled up. Work like this instead:
    each of those merges is resolved by hand and can silently revert a fix.
 9. Report the pull requests merged, the upstream commit the fork is now caught up
    with, anything skipped or left pending and why, and anything a maintainer must
-   decide.
+   decide. Report a batch as done only once it has merged and
+   `pipeline-status` is green. Until then, state where it stands, and say
+   plainly whether its Swift has compiled. While a blocker only the maintainer
+   can clear (a re-run, a title) is open, the report is a notification, and the
+   session keeps its subscription to see the batch through.
 
 ## What earlier syncs learned
 
@@ -124,6 +157,10 @@ upstream commits piled up. Work like this instead:
   Code that is not in a view type but hands an `NSEvent` to an `NSView`
   (an extension of a Services struct, say) needs `@MainActor`, or Swift 6
   reports "sending 'event' risks causing data races".
+  A completion closure a port adds that crosses queues, such as one called
+  back from Notification Center and then hopped to the main queue, must be
+  typed `@MainActor @Sendable`. Otherwise Swift 6 reports "sending
+  'completion' risks causing data races" (`Notifier.post`, batch 48).
 - The self-test runs the app's launch path, so a crash there usually means new
   code that runs at launch.
 - A new preference goes in `Core/DefaultsKey.swift`, `Core/Preferences.swift`
