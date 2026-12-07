@@ -682,3 +682,92 @@ bdbbb473b4d2c1a5d44a18de8d0276d3b5c4c71d	9ffd41bf1d166e46e4e27efea1067afc99f815f
 0c46688aabfc9d53f694d3f97ba84b438069aef2	21b3a82d3be6d3316ab4fe19d8a42ea80037c6a4	2026-11-23	pending	-	fix(display): recheck the current speaker endpoint before feedback (#4366)
 75f2e3be510f78fcb61b12a7c26a102fb64ce737	8189415a07478f4b0446e7441a21ef37e8600626	2026-11-23	pending	-	fix(mic-mute): rearm stable controls after verified silence (#4367)
 21682edaac2958577267ab7d0940a7b2d1662eb7	d7f4b72e19a98eea6d04c0c907e848e16b2cee4e	2026-11-23	pending	-	fix(cleaner): preserve Swift 6.0 compatibility for cleanup checks (#4369)
+2a2636bc080183791cc02506f49a5fd22e7bd9f0	a04098e50b5fb822b3231cba9e2c12127c4c14e1	2026-11-24	pending	-	fix(agents): qualify Cursor costs in the trend caption (#4387)
+3d9b1a8b567cd40a8f0c6c24e2621bf5b6ba5028	e100b3ff71a7486fdc141fe7aa25e385c4ba16a7	2026-11-24	pending	-	fix(cleaner): recheck login items before removal (#4388)
+0bdd40d94bca6318c3672223ec47a44c8f58d060	3999148d10936578a26b397f81d7633bd725dbe1	2026-11-24	pending	-	fix(notch): retry incomplete menu bar measurements (#4394)
+5f5fd12ec366d743a13890eac3d9b2130012ca4a	36e9fbca76ca866f7a5fa322b8c41bd0805a1498	2026-11-24	pending	-	fix(switcher): retain shortcuts during inventory refresh (#4393)
+6cc598ae43da418460baa6e68eea1636ee74cc3e	d41f9c9bca08fb864c5d160d18486575bcf8e456	2026-11-24	pending	-	fix(display): verify external monitor mute state (#4389)
+7390bbcbaf77241227ab716226086bf107924d28	d7c010d9c307150fa2e4ab1ad88ee66350e98ecc	2026-11-24	pending	-	fix(fan-control): keep track of pending hardware recovery (#4391)
+ba68e1fb8ac5bb90bbe1f511d27e56d02ea42eac	f4eb13605ddfab977e400a6a62e9363325e93122	2026-11-24	pending	-	fix(fan-control): show the reason for a safety stop (#4392)
+9af3c477a08558d8093e16cc3323d6e7b3015de1	f8b68ae2fb786ae4d656c84d3fb5b31ee3f74a69	2026-11-24	pending	-	fix(fan-control): disable Apply while system recovery is pending (#4397)
+1ca3fdde8d30c8e212ed4d25a2d1c6e81ba19186	ee5c1add7ddcc44ca0b59703493e4fc2ce5964a2	2026-11-24	pending	-	fix(mic-mute): verify zero input gain before reporting mute (#4390)
+2a9297b399c77b4e5f8208ca3ff3a1606ba4d7ab	6e61a07df5c91457615ff5820e3280a3d7ad8ae5	2026-11-24	pending	-	fix(switcher): honor a newly focused window outside the inventory (#4398)
+1dfeeaaf9196f19a5379e360f91bc695837544c5	7eb0eaf9fc7136962590d6ce2894f2d538845eab	2026-11-24	skipped	touches only upstream-only paths	docs: describe recovery and interface fixes for the next update
+e61e04148d9fb22fc1bf0cc956912365a3447f28	6ac71c4c297a8a1c80305fdb84e7d8d0bf2f9562	2026-11-24	pending	-	fix(calculator): preserve the uppercase unit conversion connector (#4403)
+e6c19658a6fc47797fea690e7a04372c40c151fc	5c346f82b904e289e5032fde912100699d16647e	2026-11-24	pending	-	fix(calculator): carry rounded quantities into the larger unit (#4402)
+d113fe7ff4b813810fc888f90a1a614b0ce0f322	73b6bcf9b3d670822af63d70fd2f25fd75afbe6c	2026-11-24	pending	-	fix(audio): suppress volume feedback after output changes (#4401)
+ddcedcabc5dfad61b68cada16bb7484cf0800768	4b275bb386b77a6af5840347f2158aea11b9a770	2026-11-24	pending	-	fix(switcher): refresh all-window selection after a reported creation (#4404)
+675cb674ff5c779018e70f6699eadf4b0e97e916	59c2289b4458d6dbcdb6c6dbde2c8054c649e345	2026-11-24	pending	-	fix(fan-control): require a verified local stop before resuming a curve (#4400)
+983f45e9a35669a38b42bc44fe93cf0595a2affd	3a9bde3de67c80f8ba58d37d45a11441bec1aafb	2026-11-24	skipped	touches only upstream-only paths	docs: clarify fan recovery, window switching and unit conversions
+16ec70ce414635df1276d4f986bb6e40e3b28eb2	5306276b639eedabce2a56d796d9648400d7dfb5	2026-11-24	pending	-	fix(agents): correct API estimates for specialized models (#4396)
+02f826648d446a64997617e77a7ba0d21a758724	c296fd9ff115874ea8e2a80c6abda03ed4f5a437	2026-11-24	pending	-	fix(display): keep speaker slider feedback on its original output (#4405)
+37efb959b547e15628a9aaf9cfa5aefffd684448	e688c58efa8cf9f7ae7f11749d341b7bf251c79b	2026-11-24	pending	-	fix(switcher): preserve the focused source when switching app groups (#4407)
+e15752b5e963307c7e4de33afe7f081b797d9ecc	c4b7f181da7d8a3643ee12a65bdb650f9ce37226	2026-11-24	pending	-	fix(calculator): preserve compact compound unit conversions (#4406)
+4663095bc442cf18a8eb880fb3ed9e3b75c0e9c2	6f82632df309859d7e0d45f0bd868db763a25687	2026-11-24	pending	-	fix(switcher): keep the focused window during unrelated window discovery (#4409)
+22382c86d0f19f11277120f02f8961f8734facb5	796574b61cd67f6c7100633bf102be97474079c2	2026-11-24	pending	-	fix(screenshots): enable Undo while a caption is being edited (#4411)
+b974acbf5a4efc11cd5f660a1e2e5c2dd886ba08	39507ed4305458752f366aba0d0cf2b67f741813	2026-11-24	pending	-	fix(agents): include GPT-6.2 usage in API cost estimates (#4410)
+e07d76ec45a1c629624cb81c8176cf449e93ccd0	5f7fda3e1ea92e2e8c73cb660c40000443aa2cd0	2026-11-24	pending	-	fix(switcher): resolve a newly focused window before individual switching (#4412)
+d9680ca3227f0b41e00ed60e45dc9a95fac3f2db	cbd1f87f05b2ab4f7c381eb467e32e0d57294b60	2026-11-24	pending	-	fix: preserve window focus, monitor mute and readable settings
+232ee3029b043818a65b712f4681990eb46b4303	1090a5686367396afec8d90c3ced2820b02b0e67	2026-11-24	pending	-	fix(agents): price split Cursor response metadata
+85ad9ad4955bddffd71d710a4bab6df912dcf638	3f93e77dba8ccfe1bdeb38a76fa47d6794b95182	2026-11-25	pending	-	chore: refresh project details and update flow
+7b0c8fd46325dc85dfcf1355294e0fde2bd7fa27	95cf7a57348f3ab6211948f7e358afca2849a1cc	2026-11-25	skipped	touches only upstream-only paths	docs: update README wording
+60f2b37f9730d81e89107ed419d0cf734230963c	98139785d795e315f914a7c7438e2e5fbb6f04c1	2026-11-25	pending	-	chore: prepare 3.4.5 stable
+0f0fdd91eb80e509f737f2c4c1f8630b707f6537	3a08d31bc538995e4ce451692381a644347eb222	2026-11-25	skipped	touches only upstream-only paths	chore: reopen changelog after 3.4.5
+5ae7c1fd940a848198511314fa2ea9f68b782602	e61e258d49bad2c1f23fdc0fcdba1e04c25f3404	2026-12-02	pending	-	perf(images): serve thumbnails from one cache with explicit budgets (#4473)
+a482379b53d58843144f51dbbf3b8afadb0162b5	1b11ea13f791d7d3871056cf216d2885a51f88ce	2026-12-02	pending	-	fix(uninstall): treat notFound fan helper as unregistered during removal (#4566)
+ec6a9623d19cb282000bbf5fbf26b3a5b8f40d70	c30b186f06472d1432893f7fffbb598b45877126	2026-12-01	pending	-	fix(screenshots): keep Copy available on previews and avoid duplicate auto-copy (#4437)
+007e2e9c8f3d4cf9d3b0e4736ceb6b366ec76b1f	69fc0d86c37ccc61bc54bf6a339102168a55870b	2026-12-01	pending	-	fix(brightness): ask the system again when it goes quiet for a display after a wake (#4149)
+f582ad5258321c6b2e34612c3b4d38e66dd903d6	5d0f73d8743e012378836e01ba1a9744fdfb879d	2026-12-01	pending	-	fix(mixer): show audio from processes with no regular-app owner (#4421)
+675f696a792ee0f4cb00b6011eff347b4ab400d6	d1057535232d36c21b46438195a0c4d35257cb47	2026-12-02	pending	-	perf(input): share one event tap implementation across features (#4472)
+a62a2964ec6c1f8cc042227fd34b1aa389358301	ab8f5358daa1d5bb1e0413dca650a3d3fc52f4a2	2026-12-02	pending	-	fix(shelf): resolve files once for drags and actions (#4474)
+4abac983c30fd5fa7ede7424272db7ddddc5435b	e5c8cdc5c707fe6cf7ab848f803cac00cf646890	2026-12-01	skipped	touches only upstream-only paths	docs: credit contributors and summarize the integrated fixes
+675302d58899d915f74e6351f0aef98103161417	6819ce7d095bd6acf271130eb0400b71f89913cd	2026-12-01	pending	-	feat(clipboard): turn the card layout into a shelf over the Dock (#3330)
+11f696a00541af624f7ffde9dd0e0043012eb4f1	e623f4162c411eb6937185437d8338847ac68504	2026-12-01	skipped	touches only upstream-only paths	docs: credit the clipboard card layout update
+31194bbc57f6779afef56bf2853d5de88e169a67	b18b992c5a5e4a363082033dcf5b526a9147602e	2026-12-01	pending	-	feat(onboarding): add install all to the first-run feature picker (#4547)
+8ed25b0182ab4d8478ab7b14e271059fd49c7322	99931d71381f4542f8d4de0779c16330b7caf6e9	2026-12-01	pending	-	feat(fan-control): add curve points by clicking the line (#4572)
+d29a346ea580798cbb66336a1686256e4f425489	1db6ec6bf7934699206ebd77d82d352243ceff44	2026-12-02	pending	-	fix(switcher): keep the search chip inside the panel and readable (#4004)
+bb7b9b167c10b2bc22ffd611fb41e62a2e9c0bb1	58e76a4bc58d3808ce0776ae1fcb6947a6a11961	2026-12-02	pending	-	feat(command-bar): drag found files out of the bar (#3637)
+f06926b0323dd36f72354dd24fddc024a2457986	66eec9910c72aa6cbf27a7ce4721e1107408d312	2026-12-02	pending	-	feat(finder): add native new file context menu (#4521)
+307a48e265a21360ff71c911d34ea144ffb5b3c5	8d1abeace78c9235a1c8f516297d8399341ca9aa	2026-12-01	pending	-	feat(menu-bar): open a combined reading's detail on click (#4103)
+21fe3e074cd314a4f3f92069c9c738813533768e	f09d3b12bded5ddf49041a76a8353ce5973905f5	2026-12-01	pending	-	feat(display): name external monitors in brightness controls (#4611)
+523be484ce90ca87d987e9924d7ade985db6b1ff	18776531a9dc5cc39e56456cadc5c23c03f81280	2026-12-02	pending	-	feat(command-bar): emoji grid with tile sizes and its own global shortcut (#2137)
+f38740b012563ee865d97d047d1f512f5eb60e17	ee6cd26318d795ae4287110463c91eeed893eaef	2026-12-01	pending	-	feat(shelf): open the shelf by pressing Shift during a drag (#4450)
+658687b08faf6666fe0b86ee61972b9b7eb9a015	0b66f022c901ee2dc4af20da2874868aedba93ae	2026-12-01	pending	-	feat(uninstaller): show app sizes and last used, and add a sort to the app picker (#3808)
+0faedee392c8cf7aa593e048939102d3764c93ce	fd1de695b8ff55289d6c4b6ff4818f9302e3e628	2026-12-01	skipped	touches only upstream-only paths	Document Finder, Command Bar and other interface updates
+abcb31fbdfde2e91dc441093dc86c4c382b25604	f1b0b979e98f58f1fde9d0f452ae2b394564a8bd	2026-12-03	pending	-	fix(disk-image-installer): keep non-modal alerts interactive over full-screen spaces (#4575)
+be8fd1085ea640300b9ea1f09708ab175b4604b1	02baf801d4ccd906d5769fdd18dc6ce751ab4e46	2026-12-03	pending	-	fix(display): hide brightness overlay during native capture (#4136)
+3d6351da26b01932ab3e1c8a50b9be9174fbcceb	51d9026b9323bbcfb583997a19450de5e621e91e	2026-12-03	pending	-	feat(clipboard): add descriptions to history entries (#4439)
+4b655afbb247145ce1a8ddaf155dc628e261e374	fdb7ec35562bd8b40fe424ff1cb88756ec4c626c	2026-12-03	pending	-	fix(mixer): keep a playing app's tap when its slider passes 100% (#4441)
+b9dfb63451c636ba098ee9098aa942e19262cdd8	61665971fe48446c1c30e8593e9d5154b75af7d2	2026-12-04	pending	-	fix(switcher): skip the Feishu and Lark watermark overlay (#4466)
+5f08050157797f59e4721895509a56d6973b9647	a1fcc4f349944d98fd6103a087ca654f49071f0b	2026-12-04	pending	-	fix(scratchpad): scroll while dragging a text selection (#4510)
+479a37390285e1857fedb90cb9e4b1aaf8bcc533	57006c8eeb97cf682c95f1cb2a2004439a93bbe8	2026-12-03	pending	-	fix(media): keep inputs and running conversions with their workspace (#4622)
+eba8910c8b93fadfd024bb0a36150dbc1d8e35a2	da314d53b92ff1d434205ddf930a3b9efecf7978	2026-12-03	pending	-	feat(recorder): record audio without recording the screen (#4294)
+4bc8a66e987a8656dce7cc4dd3144ddbfdfd75ac	e8bc3677e285ef58e9d2d4e1bd29bc542c5c92d2	2026-12-03	pending	-	fix(notch): yield resting island clicks to menu bar items (#4498)
+cd4a4de2fd5098841b241a25ca7e145e231e560d	2cca13ea62eef8ca6cafc35ecbb89e6a461cad73	2026-12-03	skipped	touches only upstream-only paths	Document mixer, recording and interface updates
+b6973eebff7daf9dbacc4f28da3b68fa7f2d1b1a	178d92c4f61d868e245c8d90a7c3b6869162be55	2026-12-04	pending	-	feat(port-manager): include UDP listeners (#1879)
+6ca62579074573c714571a9d1a3c0928aa23e80e	1a8517c299db7683140453638f03abcbf0783b39	2026-12-04	pending	-	fix(agents): show codex turns resumed after a quiet day (#4289)
+71affba426205240faf8055e624df6c901a67a95	dea08dded491d8c26963e9a62317d7fe5728e08f	2026-12-04	pending	-	feat(clipboard): edit image files copied in Finder from history (#3967)
+b3aaf37bf2acfbd53835179dd02398690d215e72	6ce25b39ae4435615fca07df1126757fc5552159	2026-12-04	pending	-	feat(capture): copy screen text and QR codes from their own shortcuts (#4303)
+9defb63d0f2336f2c544af410fb1ea77cf03de61	0d5e5c262fa7a602a0859e77b4cd9f94621ce8f7	2026-12-04	pending	-	feat(notch): join Zoom/Teams/Meet from calendar (#4182)
+d66d981a6101c653af309ba04a394ec86b950967	226685c82a413299356f706c146b37dffb1074aa	2026-12-04	pending	-	perf(window-layout): read the history identity without LaunchServices (#4480)
+d5a58f4dba1193b48a6160d233acc0c0a62ad6b6	e3da232c0c218d84f5ff966eee5d70af1878c503	2026-12-03	skipped	touches only upstream-only paths	Document calendar, capture and utility updates
+9765a480ad7a571807363866154d647db3f3fce3	d820c11cb577efac57990904d0c09c675a115e4e	2026-12-03	pending	-	Test drag selection against explicit wheel event requests
+7d579ffe9e0b803f9ecd0747b93043625a08b315	68871bfd3eccdbd7d1f5ab31aae355448979c645	2026-12-03	pending	-	fix(notch): center and bound new track previews (#4036)
+29308c7f6f15b440f9fdd9f6755272a3b9bf9617	2d649236a85a095353e83e250dc8a59634b67b34	2026-12-04	pending	-	fix(notch): keep mouse actions inside one slider edit (#4093)
+8fa6f703970c90434523cf4c0b7ccdb4996ff268	6f7c15951c0d7c4063960cbe8e59d04eb371f006	2026-12-04	pending	-	feat(notch): switch Dynamic Island pages with a sideways swipe (#3644)
+e904a26647e34295e7a3105cfb5f489e753ce5f8	a4076be8271bc945fd0a7297f05c445c87c92a99	2026-12-04	pending	-	feat(notch): optionally close click-opened island on pointer exit (#3473)
+4a88f645b358cf6954ccc72df359f12c0d17c849	569e1bd92ce61f4a944b887e2e34b16fabb41b52	2026-12-04	pending	-	fix(notch): let a silent banner expire while the pointer holds it (#4279)
+5f61553c2f850d9f2317edc26bf0183b4022ebae	9589bff4b53f52bdd0c113debe1c701545306128	2026-12-04	pending	-	feat(notch): add a glass option for the closed island (#3914)
+bb87f0cf7d03ad037858b18e52893f1dc488a583	88c4848eee61f2c48cfad798ad65e05680fc095e	2026-12-04	pending	-	feat(notch): show level readings below the open island (#4613)
+6d8109c102a20df8e08017955f20f7c7cdbe6795	377c0caf984eb3804e1bcbc8b07b28e33c3bc78b	2026-12-04	skipped	touches only upstream-only paths	Document Dynamic Island gestures, notifications and display options
+b1c6c259cfbd3a43c2b01d448ad0c8a72a0b570b	790d5451dc17a02eabcf6250a6264ac1a6f775c4	2026-12-04	pending	-	fix(notch): restore hidden banners before opening notifications (#4729)
+e2b75d740e84236c95c2208adcc9ebf66ce055e7	21e9bbe3d5dcebd10d336f52b5c8202dc587dc7b	2026-12-04	pending	-	test(mouse): reproduce focus loss without raising windows (#4323)
+547250b0bc1030243c61dbb601ef5bc3b4e03f59	ef15218436ac9e777df2ae278a71dbc5ed63d1dc	2026-12-04	pending	-	fix(calendar): keep permission checks off the main thread (#4727)
+32ee72a1743adc5ed1752ec197cbf700fe79343b	3e08fb3f35352e121392ed1576f1e5b9abd2c58a	2026-12-04	pending	-	fix(keep-awake): end the session when a sleep assertion fails (#4728)
+5cf72043d1fca79830ec13b47114c4d39df04d62	56628ae81e97ca4aaae46f65a1c35066fbc2c16f	2026-12-04	skipped	touches only upstream-only paths	docs: credit the Keep Awake issue reporter (#4731)
+83f1962a2689a1e13968eeb93c8ca7976422b639	8d0b2123816262077ac75d527cafa3211fcf2a4c	2026-12-05	skipped	touches only upstream-only paths	Polish wording
+b6b52fc89f6cd49a2914208bd8c08d68b02632fb	614d8e7205990bc3b94d96cdc49336e1d3fd9797	2026-12-05	pending	-	Refresh defaults
+57d2cab6eeb26be388ed24a91c1a01b3adf52930	5bdae711b76437b0e77f8aaf9663f9392d8a169c	2026-12-05	pending	-	Refine integration
+ec1366338a92ec306f0069d0974b3aec979cff41	26143320ffcf3f138f5715058f677d76b756c237	2026-12-05	pending	-	Refine settings
+fe2010cc7c76bad6fcaab035b37355da989f7553	9652af624360f7172576dcffbc45b0f2f2680617	2026-12-05	pending	-	Prepare 3.4.6
+d24527c3450916ff1fec456468f1af73344008f2	e08f7fcaa3c72f667547abd5693e6f82e5ef2cb1	2026-12-06	skipped	touches only upstream-only paths	Prepare next cycle
