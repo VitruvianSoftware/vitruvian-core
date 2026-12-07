@@ -55,8 +55,11 @@ public data class ClaudeQuestions(
 
 /** What the Mac made of an answer (`POST /v1/claude/questions/answer`). */
 public sealed interface ClaudeAnswerResult {
-  /** Accepted and handed to Claude. */
-  public data object Sent : ClaudeAnswerResult
+  /**
+   * Accepted and handed to Claude. [openUrl] is set when the answer was "Open link": the page to
+   * open on this phone, from the Mac's own copy of the request.
+   */
+  public data class Sent(val openUrl: String? = null) : ClaudeAnswerResult
 
   /** It failed the Mac's check; [reason] is one line to show under the screen, which stays. */
   public data class Refused(val reason: String) : ClaudeAnswerResult
@@ -107,6 +110,19 @@ public object ClaudeQuestionsWire {
    */
   public fun writeJson(value: Any?): String = buildString { write(value) }
 
+  /**
+   * The link to open from an answer's reply (`{"open_url": …}`), or null. Only a web link (https,
+   * http) is returned: the Mac already refuses anything else, and the phone does not rely on it.
+   */
+  public fun openUrlFrom(reply: String): String? {
+    val o = runCatching { JsonReader(reply).readValue() as? Map<*, *> }.getOrNull() ?: return null
+    val url = (o["open_url"] as? String)?.trim().orEmpty()
+    val lower = url.lowercase()
+    if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+    if (url.any { it.isWhitespace() || it.isISOControl() }) return null
+    return url
+  }
+
   /** A short name for the kind, for the card's header. */
   public fun kindLabel(kind: String): String =
       when (kind) {
@@ -114,6 +130,7 @@ public object ClaudeQuestionsWire {
         "choice" -> "Question"
         "plan" -> "Plan"
         "form" -> "Form"
+        "link" -> "Link"
         else -> "Question"
       }
 

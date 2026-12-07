@@ -784,8 +784,11 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
   ): ClaudeAnswerResult =
       withContext(Dispatchers.IO) {
         try {
-          post("/v1/claude/questions/answer", ClaudeQuestionsWire.answerBody(id, action, context))
-          ClaudeAnswerResult.Sent
+          val reply =
+              post(
+                  "/v1/claude/questions/answer",
+                  ClaudeQuestionsWire.answerBody(id, action, context))
+          ClaudeAnswerResult.Sent(ClaudeQuestionsWire.openUrlFrom(reply))
         } catch (e: AgentNotFoundException) {
           ClaudeAnswerResult.Gone
         } catch (e: AgentRequestException) {

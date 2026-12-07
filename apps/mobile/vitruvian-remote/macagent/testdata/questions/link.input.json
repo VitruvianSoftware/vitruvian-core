@@ -1,0 +1,12 @@
+{
+  "session_id": "s-1",
+  "cwd": "/Users/alice/src/acme",
+  "transcript_path": "/t.jsonl",
+  "prompt_id": "pr-1",
+  "hook_event_name": "Elicitation",
+  "mcp_server_name": "billing",
+  "message": "Sign in to Billing to continue.",
+  "mode": "url",
+  "url": "https://login.billing.example/oauth/authorize?client=claude&state=abc123",
+  "elicitation_id": "el-42"
+}
