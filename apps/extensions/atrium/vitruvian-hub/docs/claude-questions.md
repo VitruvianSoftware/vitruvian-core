@@ -1,7 +1,7 @@
 # Claude's questions on a Cast display (spike)
 
-Status: spike, built and tested against a test Remote helper on 2026-12-07. Not yet tried on a real
-Nest Hub.
+Status: spike, built and tested on 2026-12-07 against a test Remote helper, then on a real Nest Hub
+(the Lake Office display).
 
 **Verdict: it works, and it is worth keeping.** A Nest Hub can show and answer every kind of
 Claude Code question the phone can: tool permissions, multiple-choice questions, plans and MCP
@@ -35,6 +35,32 @@ flowchart LR
   nine components the helper uses with DashHub's own controls, so a text field opens DashHub's
   on-screen keyboard on a display. Google's Lit renderer was not used: it draws plain browser
   inputs, which get no keyboard on a Cast device.
+
+## On a real Nest Hub
+
+The test Hub from this branch cast to the Lake Office display (the real Hub's cast to it was stopped
+first, so the two did not fight over it), with questions from the test helper. James answered on
+the display:
+
+| Test | What Claude Code got |
+|---|---|
+| Permission, tapped Approve (by accident) | `allow` |
+| Permission, typed a note on DashHub's on-screen keyboard, Deny | `deny`, message "Some note" |
+| MCP form, everything filled in | `ask`: the 45 s ran out before Submit, and the card vanished, which looked like it had gone |
+| MCP form, only the name typed, Submit | `accept`, 30 s after it was sent |
+| Two-question choice, scrolled inside the card, Send | `answers`: `["Tea"]`, `"Blue"` |
+
+**Two problems it found, both to fix before this ships:**
+
+1. **One tap can approve.** The first prompt was approved by accident. In the browser test, one
+   click on a dimmed screen both woke it and pressed "Approve, auto mode", so the tap that wakes a
+   display can press whatever is under it. Whether the Nest Hub was dimmed at that moment is not
+   known. Approve needs to be harder to hit by accident on a display, for example by ignoring taps
+   while the screen wakes, or asking to hold or confirm.
+2. **45 seconds is too short to fill a form by touch.** Typing on the on-screen keyboard is slow;
+   one field took about 30 s. Worse, when time runs out the card just disappears, so it looks as if
+   Submit worked. A display needs either a longer window for forms (the helper decides it) or a
+   clear "this moved to the Mac" message when a question expires on screen.
 
 ## The three questions
 
@@ -71,10 +97,8 @@ patching DashHub's `cast.py`. **Recommended before this ships to anyone but us.*
 
 - **Touch works:** buttons, choices and checkboxes answered correctly in every test.
 - **Typing works, through DashHub's own keyboard.** DashHub switches its `TextField` to an
-  on-screen keyboard when the browser says it is a Cast device (`CrKey` or `Fuchsia` in the user
-  agent). The in-app test browser can't claim that, so the keyboard was opened directly: it draws
-  at Nest Hub size and returns what was typed. That `TextField` uses it on a real Cast device is
-  from reading DashHub's code, not from a device run.
+  on-screen keyboard on a Cast device (`CrKey` or `Fuchsia` in the user agent). Confirmed on the
+  real Nest Hub: a note typed there reached Claude Code.
 
 ![DashHub's on-screen keyboard at 1024×600](claude-questions/keyboard-1024x600.jpg)
 
@@ -134,7 +158,8 @@ DashHub's display page, and the reply Claude Code would get was read back:
 
 ## Not done
 
-- **A real Nest Hub.** Everything ran in the in-app browser at Nest Hub sizes against a test helper.
+- **The two problems the real Nest Hub found** (accidental approve, the 45 s form window).
+- **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
 - **The per-display token** (see question 1).
 - **A narrower helper token.** The Hub server holds the helper's full pairing token, which can
   also run commands and take screenshots through other endpoints. A token limited to Claude
