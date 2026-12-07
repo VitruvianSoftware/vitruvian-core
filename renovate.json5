@@ -33,9 +33,26 @@
 // Dependabot already owns (see .github/dependabot.yml). If this gap ever
 // widens beyond ArgoCD Helm pins, that is a new decision, not an assumed
 // extension of this config.
+//
+// The second deliberate widening (James, 2026-12-07): the JVM libraries pinned
+// in the root MODULE.bazel (`maven.install`, locked in maven_install.json).
+// Dependabot has no manager for rules_jvm_external pins either, so nothing
+// noticed when Sentry, androidx or the A2UI alpha moved. `bazel-module` is
+// enabled for that file only, and a packageRule below switches off everything
+// it finds except Maven artifacts: its bazel_dep, oci.pull and crate.spec
+// support stays off. Renovate cannot re-pin the lock file itself, so
+// .github/workflows/renovate-maven-repin.yaml runs `bazel run @maven//:pin`
+// on its PRs.
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  enabledManagers: ["argocd", "custom.regex"],
+  enabledManagers: ["argocd", "custom.regex", "bazel-module"],
+  // The re-pin workflow pushes the lock file as this author. Without this,
+  // Renovate treats its branch as edited by a person and stops rebasing it.
+  gitIgnoredAuthors: ["sync@vitruviansoftware.com"],
+  "bazel-module": {
+    // Only the root module: that is where the one `maven` hub is declared.
+    managerFilePatterns: ["/^MODULE\\.bazel$/"],
+  },
   // custom.regex is the ONE deliberate widening of the above (James,
   // 2026-09-26): MinIO stopped publishing images, so minio-amd64 runs
   // Chainguard's builds pinned by digest inside ApplicationSet helm values,
@@ -51,6 +68,18 @@
         'repository: (?<depName>cgr\\.dev/chainguard/[a-z-]+)\\s+tag: "(?<currentValue>[a-z0-9.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"',
       ],
       datasourceTemplate: "docker",
+    },
+    // The Compose BOM (`boms = [...]` in maven.install). bazel-module reads
+    // only `artifacts`, and the Compose entries there carry no version (the
+    // BOM sets them), so without this the whole Compose family would never move.
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^MODULE\\.bazel$/"],
+      matchStrings: [
+        'boms = \\[\\s*"(?<depName>[^":]+:[^":]+):(?<currentValue>[^"]+)"',
+      ],
+      datasourceTemplate: "maven",
+      registryUrlTemplate: "https://maven.google.com",
     },
   ],
   argocd: {
@@ -152,12 +181,55 @@
       matchUpdateTypes: ["major"],
       dependencyDashboardApproval: true,
     },
+    // ---- Maven (JVM) pins in MODULE.bazel ----
+    // bazel-module finds Bazel modules, OCI images and crates too. Off, all
+    // of it; the next rule turns Maven artifacts back on.
+    {
+      matchManagers: ["bazel-module"],
+      enabled: false,
+    },
+    {
+      matchManagers: ["bazel-module"],
+      matchDatasources: ["maven"],
+      enabled: true,
+    },
+    // Pins that must not move on their own:
+    //  - the Kotlin stdlib and Compose compiler plugin MUST equal rules_kotlin's
+    //    Kotlin version (see MODULE.bazel); they move with rules_kotlin.
+    //  - listenablefuture 1.0 is the real jar on purpose: "newer" is the empty
+    //    9999.0 placeholder that crashes the app on launch.
+    {
+      matchManagers: ["bazel-module"],
+      matchPackageNames: [
+        "/^org\\.jetbrains\\.kotlin:/",
+        "com.google.guava:listenablefuture",
+      ],
+      enabled: false,
+    },
+    // One PR for every Maven bump, on Mondays. Any MODULE.bazel edit runs the
+    // full CI (every macOS unit), so one grouped PR a week, not one per
+    // library; it also keeps each androidx family moving together, which the
+    // `pinned` conflict policy needs. Same whole-day window as the mc client.
+    {
+      matchDatasources: ["maven"],
+      groupName: "Maven (JVM) libraries",
+      commitMessagePrefix: "chore(deps)",
+      labels: ["dependencies", "maven"],
+      schedule: ["* * * * 1"],
+      automerge: false,
+    },
+    // Major versions: read the upgrade notes first, as for charts.
+    {
+      matchDatasources: ["maven"],
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
+    },
   ],
   // One issue listing every pending update, and where the held ones above are
   // approved. It is also what makes a starved or stuck update VISIBLE: until
   // 2026-09-24 nineteen chart updates sat unseen behind the rate limit below.
   dependencyDashboard: true,
-  dependencyDashboardTitle: "Dependency Dashboard (Helm chart pins)",
+  dependencyDashboardTitle: "Dependency Dashboard (Helm chart and Maven pins)",
   // NO top-level `schedule`. The workflow's own cron is the SINGLE cadence
   // authority. (One packageRule above carries a whole-day window; see there.)
   //

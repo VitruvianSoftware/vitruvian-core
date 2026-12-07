@@ -1,0 +1,98 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Renovate Maven re-pin
+
+# Renovate bumps the JVM libraries pinned in the root MODULE.bazel
+# (`maven.install`, see renovate.json5) but cannot re-pin maven_install.json:
+# that needs Bazel, which the Renovate container does not have. A stale lock
+# fails every build ("maven_install.json contains an invalid input signature"),
+# so this re-pins on Renovate's PR branch and pushes the result.
+#
+# `bazel run @unpinned_maven//:pin`, not `@maven//:pin`: once the artifact list
+# has changed, @maven itself refuses to load until the lock is regenerated, so
+# its pin target cannot run (checked 2026-12-07 with a Sentry 8.64.0 -> 8.67.0
+# bump: @maven//:pin failed, @unpinned_maven//:pin re-pinned, and a second run
+# produced a byte-identical file).
+#
+# Pushes as "VitruvianSoftware Sync" with the sync App token, the same as
+# dependabot-bazel-reconcile.yaml: an App-token push re-triggers CI on the
+# re-pinned commit, and renovate.json5 lists that author in gitIgnoredAuthors
+# so Renovate keeps rebasing its branch instead of treating it as hand-edited.
+# No push loop: the run the push triggers has the App as actor (skipped by the
+# job `if`), and the re-pin is a fixpoint (a second run finds no diff).
+on:
+    pull_request:
+        branches: [main]
+        paths:
+            - "MODULE.bazel"
+
+permissions:
+    contents: read
+
+concurrency:
+    # Queue, don't cancel: Renovate rebases its branch now and then, and a
+    # cancelled run that never reaches its push leaves the PR red.
+    group: renovate-maven-repin-${{ github.event.pull_request.number }}
+    cancel-in-progress: false
+
+jobs:
+    repin:
+        # Keyed on who authored the PR (Renovate), and run for Renovate or a
+        # person moving the branch, never for another bot -- including the
+        # App's own push below.
+        if: >-
+            github.event.pull_request.user.login == 'vitruvian-renovate[bot]'
+            && (github.actor == 'vitruvian-renovate[bot]' || !endsWith(github.actor, '[bot]'))
+        runs-on: ubuntu-26.04
+        timeout-minutes: 30
+        steps:
+            # Bare checkout first: the local token action needs the repo on disk.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                persist-credentials: false
+
+            - name: Mint App token
+              id: app-token
+              uses: ./.github/actions/mint-sync-app-token
+              with:
+                private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+            # persist-credentials: allow (elevated App token for git push)
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                ref: ${{ github.event.pull_request.head.ref }}
+                token: ${{ steps.app-token.outputs.token }}
+            - name: Set up Bazel
+              uses: ./.github/actions/setup-bazel
+            - name: Re-pin maven_install.json
+              run: |
+                bazel run @unpinned_maven//:pin
+            - name: Commit the re-pin if anything changed
+              env:
+                HEAD_REF: ${{ github.event.pull_request.head.ref }}
+              run: |
+                if [ -z "$(git status --porcelain)" ]; then
+                  echo "Lock already matches MODULE.bazel."; exit 0
+                fi
+                git config user.name "VitruvianSoftware Sync"
+                git config user.email "sync@vitruviansoftware.com"
+                git add maven_install.json
+                git commit -m "chore(deps): re-pin maven_install.json"
+                git push origin "HEAD:${HEAD_REF}"

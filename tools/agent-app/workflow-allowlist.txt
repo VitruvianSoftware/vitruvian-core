@@ -121,3 +121,9 @@ android-emulator-cache.yaml
 # the matching GHCR multi-arch image exists and is not already published. No inputs;
 # publish is gated to refs/heads/main and workflow-run enforces --ref main.
 mcp-registry-publish.yaml
+
+# Renovate, self-hosted (Helm chart, MinIO image and Maven pins). No inputs.
+# It only opens or updates dependency PRs, which still need review and the
+# merge queue. Added so an agent can confirm a renovate.json5 change on a real
+# run without waiting for the daily 05:00 UTC schedule.
+renovate.yaml
