@@ -121,9 +121,13 @@ enum NotchCompactTests {
     }
     private static func camera(_ suite: TestSuite) {
         let service = Camera()
+        /// The size the page hands the live image.
+        final class PreviewSize { var last: CGSize? }
+        let preview = PreviewSize()
         let host = NSHostingView(rootView: AnyView(VStack {
             NotchCameraView(size: CGSize(width: 424, height: 180), camera: service) { size in
                 Color.black.frame(width: size.width, height: size.height)
+                    .onAppear { preview.last = size }
             }
         }))
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 424, height: 180),
@@ -137,6 +141,8 @@ enum NotchCompactTests {
         settle(host)
         suite.expect(service.isEmbeddedPresented && service.stops == 0,
                      "starting the embedded camera does not dismiss it when the start card disappears")
+        suite.expect(preview.last == CGSize(width: 424, height: 180),
+                     "the preview takes the whole page instead of a 16:9 crop of it")
         // The top row's stop button, as a pill in a full row and a glyph
         // beside the camera, there only while the mirror runs.
         func stopButtonWidth(besideCamera: Bool) -> CGFloat {
@@ -640,13 +646,15 @@ enum NotchCompactTests {
                 } else if module == .clipboard {
                     suite.expect(layout.height >= NotchLayout.clipboardCardHeight,
                                  "a short clipboard page keeps a complete card reachable")
-                } else if module == .camera || module == .mixer {
+                } else if module == .camera {
+                    suite.expect(layout == content, "the camera page fits the visible area without scrolling")
+                } else if module == .mixer {
                     // The mixer's controls sit in the top row, so its faders take the whole page.
-                    let minimum = module == .camera ? 144 : NotchLayout.mixerMinimumHeight
-                    suite.expect(layout.height >= minimum, "camera and mixer controls keep a usable height in a short island")
+                    let minimum = NotchLayout.mixerMinimumHeight
+                    suite.expect(layout.height >= minimum, "mixer controls keep a usable height in a short island")
                     if content.height >= minimum {
                         suite.expect(layout.height == content.height,
-                                     "camera and mixer actions fit without outer scrolling in a short island")
+                                     "mixer actions fit without outer scrolling in a short island")
                     }
                 }
             }
