@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 620" width="100%" height="auto" role="img" aria-labelledby="t-dist d-dist" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-dist">Where Vitruvian MCP Servers and Agent Harness Plugins Publish</title>
+  <desc id="d-dist">Diagram showing how vitruvian-core exports standalone mirrors to live public MCP registries, directories, and harness catalogs, plus the channels currently awaiting manual review or upstream index sync.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .card-bg { fill: #111820; stroke: #233547; stroke-width: 1.25; }
+      .zone-ok { fill: #121c22; stroke: #4e8a69; stroke-width: 1.5; }
+      .zone-warn { fill: #191a1d; stroke: #9e7f42; stroke-width: 1.5; stroke-dasharray: 6,4; }
+      .box-head { fill: #e7e4dd; font-size: 12.5px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 10.5px; }
+      .code { fill: #c9d4de; font-size: 10.5px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 600; }
+      .ok { fill: #7fbf9a; font-size: 11.5px; font-weight: 600; }
+      .warn { fill: #d9b264; font-size: 11.5px; font-weight: 600; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.75; fill: none; }
+      .flow-warn { stroke: #d9b264; stroke-width: 1.75; stroke-dasharray: 5,4; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d9b264" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+  </defs>
+
+  <rect width="1080" height="620" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Where Vitruvian MCP Servers and Agent Plugins Publish</text>
+  <text x="44" y="69" class="subtitle">Built in vitruvian-core, mirrored via Copybara, and published outward to live registries and pending reviews</text>
+
+  <!-- Left Column: Monorepo + Standalone Mirrors -->
+  <rect x="24" y="108" width="276" height="128" rx="6" class="box-bg" />
+  <text x="42" y="134" class="accent">1. SOURCE MONOREPO</text>
+  <text x="42" y="156" class="box-head">VitruvianSoftware/vitruvian-core</text>
+  <text x="42" y="178" class="box-body">Copybara export mirrors per tool</text>
+  <text x="42" y="196" class="box-body">GitHub OIDC + .mcpb + Sha256</text>
+  <text x="42" y="214" class="box-body">Declarative Pulumi topics</text>
+
+  <line x1="162" y1="236" x2="162" y2="262" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <rect x="24" y="266" width="276" height="330" rx="6" class="box-bg" />
+  <text x="42" y="294" class="accent">2. SHIPPED REPOS &amp; PLUGINS</text>
+  <text x="42" y="322" class="code">vitruvian-slack-mcp</text>
+  <text x="42" y="340" class="box-body">Rust server · 47 tools · v1.27.0</text>
+  <text x="42" y="368" class="code">vitruvian-roborock-mcp</text>
+  <text x="42" y="386" class="box-body">Rust rrctl + MCP · v0.2.0</text>
+  <text x="42" y="414" class="code">vitruvian-tesla-mcp</text>
+  <text x="42" y="432" class="box-body">Go teslactl + MCP · v0.1.0</text>
+  <text x="42" y="460" class="code">vitruvian-desktop-relay-mcp</text>
+  <text x="42" y="478" class="box-body">macOS connector · v0.1.2</text>
+  <text x="42" y="506" class="code">vitruvian-orchestrator</text>
+  <text x="42" y="524" class="box-body">agy · OpenCode (npm) · Claude</text>
+  <text x="42" y="552" class="code">gh-watch</text>
+  <text x="42" y="570" class="box-body">Antigravity PR &amp; CI watcher</text>
+
+  <!-- Routing Arrows -->
+  <line x1="300" y1="220" x2="342" y2="220" class="flow-ok" marker-end="url(#arr-ok)" />
+  <line x1="300" y1="488" x2="342" y2="488" class="flow-warn" marker-end="url(#arr-warn)" />
+
+  <!-- Right Top: LIVE TODAY -->
+  <rect x="348" y="108" width="708" height="252" rx="6" class="zone-ok" />
+  <text x="366" y="134" class="ok">LIVE TODAY — INSTALLABLE NOW</text>
+
+  <!-- Row 1 Cards -->
+  <rect x="366" y="150" width="216" height="90" rx="5" class="card-bg" />
+  <text x="380" y="174" class="box-head">Official MCP Registry</text>
+  <text x="380" y="196" class="code">4 servers active (OIDC)</text>
+  <text x="380" y="214" class="box-body">Slack · Roborock</text>
+  <text x="380" y="229" class="box-body">Tesla · Desktop Relay</text>
+
+  <rect x="594" y="150" width="216" height="90" rx="5" class="card-bg" />
+  <text x="608" y="174" class="box-head">Glama.ai</text>
+  <text x="608" y="196" class="code">Slack v0.1.0 (B / License A)</text>
+  <text x="608" y="214" class="code">Tesla v0.1.0 (A / Deploy)</text>
+  <text x="608" y="229" class="box-body">Claimed &amp; container-tested</text>
+
+  <rect x="822" y="150" width="216" height="90" rx="5" class="card-bg" />
+  <text x="836" y="174" class="box-head">mcpservers.org (+ wong2)</text>
+  <text x="836" y="196" class="code">Slack (Approved &amp; live)</text>
+  <text x="836" y="214" class="code">Roborock (Approved &amp; live)</text>
+  <text x="836" y="229" class="box-body">Covers wong2 awesome list</text>
+
+  <!-- Row 2 Cards -->
+  <rect x="366" y="254" width="216" height="90" rx="5" class="card-bg" />
+  <text x="380" y="278" class="box-head">TensorBlock Awesome MCP</text>
+  <text x="380" y="300" class="code">Slack (#8373 merged)</text>
+  <text x="380" y="318" class="code">Roborock (#8376 merged)</text>
+  <text x="380" y="333" class="box-body">GitHub curated index</text>
+
+  <rect x="594" y="254" width="216" height="90" rx="5" class="card-bg" />
+  <text x="608" y="278" class="box-head">Gemini CLI Extensions</text>
+  <text x="608" y="300" class="code">3 Vitruvian extensions</text>
+  <text x="608" y="318" class="box-body">roborock · tesla · code</text>
+  <text x="608" y="333" class="box-body">Auto-crawled via topic</text>
+
+  <rect x="822" y="254" width="216" height="90" rx="5" class="card-bg" />
+  <text x="836" y="278" class="box-head">Direct Harnesses &amp; npm</text>
+  <text x="836" y="300" class="code">vitruviansoftware.dev/ai</text>
+  <text x="836" y="318" class="box-body">Claude Code marketplace</text>
+  <text x="836" y="333" class="box-body">agy install · npm 0.2.1</text>
+
+  <!-- Right Bottom: PENDING -->
+  <rect x="348" y="380" width="708" height="216" rx="6" class="zone-warn" />
+  <text x="366" y="406" class="warn">IN REVIEW — AWAITING APPROVAL OR INDEX SYNC</text>
+
+  <rect x="366" y="422" width="328" height="76" rx="5" class="card-bg" />
+  <text x="380" y="446" class="box-head">Anthropic Official Claude Directory</text>
+  <text x="380" y="466" class="code">Domain proven · Org request open</text>
+  <text x="380" y="484" class="box-body">Pending verification for Roborock &amp; Tesla</text>
+
+  <rect x="710" y="422" width="328" height="76" rx="5" class="card-bg" />
+  <text x="724" y="446" class="box-head">Antigravity Official Marketplace</text>
+  <text x="724" y="466" class="code">4 of 4 submitted (Partner Intake Form)</text>
+  <text x="724" y="484" class="box-body">gh-watch · orchestrator · roborock · tesla</text>
+
+  <rect x="366" y="508" width="328" height="76" rx="5" class="card-bg" />
+  <text x="380" y="532" class="box-head">Queued Submissions &amp; TDQS</text>
+  <text x="380" y="552" class="code">Glama: Roborock review · Tesla TDQS</text>
+  <text x="380" y="570" class="box-body">Tesla queued: mcpservers &amp; TensorBlock #8458</text>
+
+  <rect x="710" y="508" width="328" height="76" rx="5" class="card-bg" />
+  <text x="724" y="532" class="box-head">Upstream Catalog Crawlers</text>
+  <text x="724" y="552" class="code">PulseMCP &amp; GitHub MCP Registry</text>
+  <text x="724" y="570" class="box-body">Syncing from Official MCP Registry</text>
+</svg>
