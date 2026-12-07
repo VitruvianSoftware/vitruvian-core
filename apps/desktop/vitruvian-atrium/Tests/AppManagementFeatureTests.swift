@@ -1059,19 +1059,6 @@ enum AppManagementFeatureTests {
                                               detail: "com.vendor.editor", recommended: true)
         let oracleLeftoverRow = JunkCleaner.Item(url: oraclePreference, category: .leftovers, size: 1,
                                                  detail: "com.vendor.editor", recommended: false)
-        var oracleBuilds = 0
-        let cacheOracle = JunkCleaner.installedOracle(for: [oracleCacheRow]) {
-            oracleBuilds += 1
-            return ["com.vendor.editor"]
-        }
-        suite.expect(cacheOracle.isEmpty && oracleBuilds == 0,
-               "a clean builds the installed-apps oracle only when a leftover row is selected")
-        let leftoverOracle = JunkCleaner.installedOracle(for: [oracleCacheRow, oracleLeftoverRow]) {
-            oracleBuilds += 1
-            return ["com.vendor.editor"]
-        }
-        suite.expect(leftoverOracle == ["com.vendor.editor"] && oracleBuilds == 1,
-               "a clean with a leftover row builds the installed-apps oracle once for the whole pass")
         var pluginBuilds = 0
         let cachePlugins = JunkCleaner.audioPluginOracle(for: [oracleCacheRow]) {
             pluginBuilds += 1
@@ -1087,6 +1074,15 @@ enum AppManagementFeatureTests {
                "a clean refreshes plugin ownership even for a cache-only selection, and only when it can ask")
         let oraclePlaces = JunkCleaner.Places(home: oracleRoot.path, screenshotFolders: { [] },
                                               isRegistered: { _ in false })
+        var appLookups = 0
+        func installedApps() -> Set<String> {
+            appLookups += 1
+            return ["com.vendor.editor"]
+        }
+        _ = JunkCleaner.mayRemove(oracleCacheRow, installed: installedApps(), places: oraclePlaces)
+        suite.expect(appLookups == 0, "a cache row without an installed plugin never builds the installed-apps oracle")
+        _ = JunkCleaner.mayRemove(oracleLeftoverRow, installed: installedApps(), places: oraclePlaces)
+        suite.expect(appLookups == 1, "a leftover row builds the installed-apps oracle when it is checked")
         suite.expect(JunkCleaner.mayRemove(oracleCacheRow, installed: [], places: oraclePlaces)
                 && JunkCleaner.mayRemove(oracleCacheRow, installed: ["com.vendor.editor"], places: oraclePlaces),
                "the removal guard consults the installed-apps oracle for nothing but leftovers")

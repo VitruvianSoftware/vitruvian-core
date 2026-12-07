@@ -250,8 +250,20 @@ enum CleanerEligibilityTests {
     /// claim paths first, then the cache scanner considers the remaining paths.
     static func checkAudioPlugins(_ suite: TestSuite, home: URL, places: JunkCleaner.Places) throws {
         let manager = FileManager.default
-        func canRemove(_ item: Item, installed: Set<String> = [], audioPluginIDs: Set<String> = []) -> Bool {
-            JunkCleaner.mayRemove(item, installed: installed, audioPluginIDs: audioPluginIDs, places: places)
+        func canRemove(_ item: Item, installed: @autoclosure () -> Set<String> = [],
+                       audioPluginIDs: Set<String> = []) -> Bool {
+            JunkCleaner.mayRemove(item, installed: installed(), audioPluginIDs: audioPluginIDs, places: places)
+        }
+        /// An unattended scan through the production scan flow and category
+        /// scanners, with `installedApps` as the installed apps.
+        func scanFixture(installedApps: Set<String>) -> [Item] {
+            let system = JunkCleaner.Scanning.system(places)
+            let scanning = JunkCleaner.Scanning(
+                installed: { installedApps }, screenshotSearch: { nil }, category: system.category,
+                background: { $0() }, main: { work in MainActor.assumeIsolated { work() } })
+            let cleaner = JunkCleaner(places: places, scanning: scanning)
+            cleaner.scan(attended: false)
+            return cleaner.items
         }
         func plugin(_ path: String, id: String, in library: URL = home.appendingPathComponent("Library")) throws {
             let contents = library.appendingPathComponent(path).appendingPathComponent("Contents")
@@ -261,19 +273,15 @@ enum CleanerEligibilityTests {
                 .write(to: contents.appendingPathComponent("Info.plist"))
         }
         let apps: Set<String> = ["com.synthmaker.editor", "org.paper.canvas"]
-        func scan(pluginIDs: Set<String>) -> [Item] {
-            let leftovers = JunkCleaner.scanLeftovers(installed: apps.union(pluginIDs), places: places)
-            let claimed = Set(leftovers.map { $0.url.standardizedFileURL.path })
-            return leftovers + JunkCleaner.scanCaches(excluding: claimed, audioPluginIDs: pluginIDs, places: places)
-        }
-
         let synth = "com.synthmaker.Synth"
         let reverb = "com.reverbco.Reverb"
+        let sibling = "com.reverbco.Delay"
         let family = [synth, synth + ".state", "com.synthmaker", reverb]
-        let ordinary = ["com.synthmaker.Editor", synth + "Lab", "org.paper.Canvas"]
+        let ordinary = ["com.synthmaker.Editor", synth + "Lab", "org.paper.Canvas", "Homebrew", "com.reverbco.2026"]
+        let optional = ["ms-playwright", "PlainVendorFolder", "com.apple.Music"]
         let excluded = "CloudKit.fixture"
         let caches = home.appendingPathComponent("Library/Caches", isDirectory: true)
-        for name in family + ordinary + [excluded] {
+        for name in family + ordinary + optional + [sibling, excluded] {
             let folder = caches.appendingPathComponent(name, isDirectory: true)
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             try Data(repeating: 7, count: 4096).write(to: folder.appendingPathComponent("license.fixture"))
@@ -288,18 +296,23 @@ enum CleanerEligibilityTests {
         func matches(_ item: Item, _ url: URL) -> Bool {
             item.url.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
         }
-        let before = scan(pluginIDs: JunkCleaner.installedAudioPluginBundleIDs(places: places))
+        let before = scanFixture(installedApps: apps)
         guard let oldCache = before.first(where: { $0.category == .caches && $0.detail == synth }),
               let oldLeftoverCache = before.first(where: { matches($0, caches.appendingPathComponent(reverb)) }),
               let oldPreference = before.first(where: { matches($0, preference) }) else {
             suite.expect(false, "the fixture must offer the two caches and preference before plugin installation")
             return
         }
-        suite.expect(oldCache.recommended && canRemove(oldCache),
+        suite.expect(oldCache.recommended && canRemove(oldCache, installed: apps),
                      "the Synth cache starts recommended while a same-vendor app is installed")
         suite.expect([oldLeftoverCache, oldPreference].allSatisfy {
             $0.category == .leftovers && !$0.recommended && canRemove($0, installed: apps)
         }, "without an installed Reverb, its cache and preference are optional leftovers")
+        let siblingURL = caches.appendingPathComponent(sibling)
+        let beforeSibling = before.filter { matches($0, siblingURL) }
+        suite.expect(beforeSibling.count == 1 && beforeSibling.allSatisfy {
+            $0.category == .leftovers && !$0.recommended && !$0.include
+        }, "the absent Delay plugin starts with one unchecked leftover cache")
 
         try plugin("Audio/Plug-Ins/Components/Synth.component", id: synth)
         try plugin("Audio/Plug-Ins/VST3/Vendor/Suite/Reverbs/Reverb.vst3", id: reverb,
@@ -308,34 +321,66 @@ enum CleanerEligibilityTests {
                    in: URL(fileURLWithPath: places.systemLibrary))
         try plugin("Audio/Plug-Ins/Components/Readme.txt.d", id: "com.ignored.NotAPlugin")
         let pluginIDs = JunkCleaner.installedAudioPluginBundleIDs(places: places)
-        let installed = apps.union(pluginIDs)
         suite.expect(pluginIDs == [synth.lowercased(), reverb.lowercased(), "com.compco.comp"],
                      "the inventory includes deeply nested plugins and reads both libraries")
 
-        let after = scan(pluginIDs: pluginIDs)
+        let after = scanFixture(installedApps: apps)
         suite.expect(!after.contains { matches($0, preference) }
                      && after.contains { matches($0, orphan) && $0.category == .leftovers },
                      "only the uninstalled plugin's preference is offered")
-        suite.expect(!canRemove(oldCache, audioPluginIDs: pluginIDs),
+        suite.expect(!canRemove(oldCache, installed: apps, audioPluginIDs: pluginIDs),
                      "installing Synth protects a stale recommended cache even in a cache-only selection")
         suite.expect([oldLeftoverCache, oldPreference].allSatisfy {
-            !canRemove($0, installed: installed, audioPluginIDs: pluginIDs)
+            !canRemove($0, installed: apps, audioPluginIDs: pluginIDs)
         }, "installing Reverb protects its cache and preference even after a stale leftover selection")
         let listedCaches = after.filter { CleanerSupport.isDirectChild($0.url, of: caches) }
+        let afterSibling = listedCaches.filter { matches($0, siblingURL) }
+        suite.expect(afterSibling.count == 1 && afterSibling.allSatisfy { row in
+            var selected = row
+            selected.include = true
+            return row.category == .leftovers && !row.recommended && !row.include
+                && canRemove(selected, installed: apps, audioPluginIDs: pluginIDs)
+        }, "installing only Reverb leaves its sibling cache available solely for manual selection")
+        let vendorApps = apps.union([reverb.lowercased()])
+        let withApp = scanFixture(installedApps: vendorApps).filter { matches($0, siblingURL) }
+        suite.expect(withApp.count == 1 && withApp.allSatisfy { $0.category == .caches && $0.recommended && $0.include }
+                     && afterSibling.allSatisfy { !canRemove($0, installed: vendorApps, audioPluginIDs: pluginIDs) },
+                     "an app sharing the Reverb plugin ID owns sibling caches and invalidates the stale leftover")
+        if let selectedCache = withApp.first {
+            suite.expect(canRemove(selectedCache, installed: vendorApps, audioPluginIDs: pluginIDs),
+                         "the recommended sibling cache remains eligible while the vendor app is installed")
+            suite.expect(!canRemove(selectedCache, installed: apps, audioPluginIDs: pluginIDs),
+                         "removing the vendor app blocks the old recommendation when only its plugin remains")
+        }
         for name in family + [excluded] {
             suite.expect(!listedCaches.contains { $0.url.lastPathComponent == name }
                          && !CleanerPolicy.precheckCacheEntry(name, audioPluginIDs: pluginIDs),
                          "neither leftovers nor recommended caches offer \(name)")
         }
+        var appLookups = Set<String>()
+        func currentApps(for name: String) -> Set<String> {
+            appLookups.insert(name)
+            return apps
+        }
         for name in ordinary {
             suite.expect(listedCaches.contains {
-                $0.detail == name && $0.category == .caches && $0.recommended
-                    && canRemove($0, audioPluginIDs: pluginIDs)
-            }, "an ordinary app cache remains eligible at the plugin ID boundary: \(name)")
+                $0.detail == name && $0.category == .caches && $0.recommended && $0.include
+                    && canRemove($0, installed: currentApps(for: name), audioPluginIDs: pluginIDs)
+            }, "an ordinary cache remains selected in an unattended scan: \(name)")
         }
+        for name in optional {
+            suite.expect(listedCaches.contains { row in
+                var selected = row
+                selected.include = true
+                return row.detail == name && row.category == .caches && !row.recommended && !row.include
+                    && canRemove(selected, installed: currentApps(for: name), audioPluginIDs: pluginIDs)
+            }, "a review-only cache remains unchecked and can be selected manually: \(name)")
+        }
+        suite.expect(appLookups == ["com.synthmaker.Editor", synth + "Lab"],
+                     "only attributable cache siblings of a plugin consult the installed apps before removal")
         for category in [CleanerSupport.Category.caches, .leftovers] {
             let stale = item(caches.appendingPathComponent(excluded), category, detail: excluded)
-            suite.expect(!canRemove(stale, installed: installed, audioPluginIDs: pluginIDs),
+            suite.expect(!canRemove(stale, installed: apps, audioPluginIDs: pluginIDs),
                          "an excluded cache cannot be removed through \(category)")
         }
     }

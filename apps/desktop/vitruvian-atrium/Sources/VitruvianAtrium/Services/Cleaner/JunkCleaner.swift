@@ -123,10 +123,7 @@ package final class JunkCleaner: ObservableObject {
         }
 
         package static func system(_ places: Places) -> Scanning {
-            Scanning(installed: {
-                         JunkCleaner.installedBundleIDs(places: places)
-                             .union(JunkCleaner.installedAudioPluginBundleIDs(places: places))
-                     },
+            Scanning(installed: { JunkCleaner.installedBundleIDs(places: places) },
                      screenshotSearch: { JunkCleaner.screenshotSearch(places: places) },
                      category: { category, installed, claimed, screenshots in
                          JunkCleaner.scan(category, installed: installed, claimed: claimed,
@@ -270,16 +267,14 @@ package final class JunkCleaner: ObservableObject {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let fm = FileManager.default
-            // One installed-apps oracle for the whole pass. `stubborn` is a
-            // subset of `chosen`, so the second and third passes are covered
-            // by the same test. A plugin may have been installed since the
-            // scan, even if the only selected row was a recommended cache.
+            // Refresh plugin ownership even for a cache-only selection. Share one
+            // fresh app inventory across the removal checks that need it.
+            // `stubborn` is a subset of `chosen`, so the second and third
+            // passes are covered by the same inventories.
             let audioPluginIDs = Self.audioPluginOracle(for: chosen) {
                 Self.installedAudioPluginBundleIDs(places: places)
             }
-            let installed = Self.installedOracle(for: chosen) {
-                Self.installedBundleIDs(places: places).union(audioPluginIDs)
-            }
+            lazy var installedApps = Self.installedBundleIDs(places: places)
             var freed: Int64 = 0
             var failed = 0
             var stubborn: [Item] = []
@@ -293,7 +288,7 @@ package final class JunkCleaner: ObservableObject {
             }
 
             for item in chosen where item.category != .trash {
-                guard Self.mayRemove(item, installed: installed, audioPluginIDs: audioPluginIDs, places: places) else {
+                guard Self.mayRemove(item, installed: installedApps, audioPluginIDs: audioPluginIDs, places: places) else {
                     failed += 1
                     continue
                 }
@@ -301,7 +296,7 @@ package final class JunkCleaner: ObservableObject {
                     // Retire the job first so nothing keeps running from a
                     // plist that is about to leave; then the regular move.
                     Self.bootoutUserAgent(item.url, home: places.home)
-                    guard Self.mayRemove(item, installed: installed, audioPluginIDs: audioPluginIDs,
+                    guard Self.mayRemove(item, installed: installedApps, audioPluginIDs: audioPluginIDs,
                                          places: places) else {
                         failed += 1
                         continue
@@ -325,7 +320,7 @@ package final class JunkCleaner: ObservableObject {
                 failed += stubborn.count
             } else if !stubborn.isEmpty {
                 let stillSafe = stubborn.filter {
-                    Self.mayRemove($0, installed: installed, audioPluginIDs: audioPluginIDs, places: places)
+                    Self.mayRemove($0, installed: installedApps, audioPluginIDs: audioPluginIDs, places: places)
                 }
                 failed += stubborn.count - stillSafe.count
                 Self.trashViaFinder(stillSafe.map(\.url))
@@ -346,17 +341,6 @@ package final class JunkCleaner: ObservableObject {
         }
     }
 
-    /// The installed-apps oracle a clean of `chosen` reads, built by `build`
-    /// only when the selection can ask for it: building it walks the
-    /// application folders, and `mayRemove` reads it under `.leftovers` alone,
-    /// so a clean without leftover rows must not pay for the walk. Nothing can
-    /// install an app mid-clean that the pass would have to respect, so one
-    /// oracle serves the whole pass.
-    nonisolated
-    package static func installedOracle(for chosen: [Item], build: () -> Set<String>) -> Set<String> {
-        chosen.contains { $0.category == .leftovers } ? build() : []
-    }
-
     /// The installed audio plugins a clean of `chosen` reads, built by `build`
     /// only when it can ask: `mayRemove` keeps a plugin's cache out of caches
     /// and leftovers, and adds the plugins to the leftover owners.
@@ -369,8 +353,10 @@ package final class JunkCleaner: ObservableObject {
     /// scanner bug produced one. Items are already scoped by construction;
     /// this is the last line of defense.
     nonisolated
-    package static func mayRemove(_ item: Item, installed: Set<String>, audioPluginIDs: Set<String> = [],
-                                  places: Places) -> Bool {
+    /// `installed` is the installed apps, read only by the rows that need
+    /// them: building it walks the application folders.
+    package static func mayRemove(_ item: Item, installed installedApps: @autoclosure () -> Set<String>,
+                                  audioPluginIDs: Set<String> = [], places: Places) -> Bool {
         let url = item.url
         let path = url.standardizedFileURL.path
         let home = places.home
@@ -389,10 +375,18 @@ package final class JunkCleaner: ObservableObject {
         let isLeftoverCache = item.category == .leftovers
             && url.deletingLastPathComponent().lastPathComponent == "Caches"
         if item.category == .caches || isLeftoverCache {
-            guard !CleanerPolicy.isExcludedCacheEntry(url.lastPathComponent,
-                                                      audioPluginIDs: audioPluginIDs) else { return false }
+            let name = url.lastPathComponent
+            guard !CleanerPolicy.isExcludedCacheEntry(name, audioPluginIDs: audioPluginIDs) else { return false }
+            // If the vendor's app was uninstalled, a fresh scan would now offer
+            // its sibling cache as an unchecked leftover.
+            if item.category == .caches, item.recommended, !audioPluginIDs.isEmpty,
+               let owner = leftoverOwner(entry: name, url: url, usesContainerMetadata: false),
+               !CleanerSupport.isProtectedBundleID(owner),
+               CleanerSupport.sharesVendorNamespace(candidate: owner, withInstalled: audioPluginIDs),
+               !hasLivingOwner(owner, installed: installedApps(), places: places) { return false }
         }
         if item.category == .leftovers {
+            let installed = isLeftoverCache ? installedApps() : installedApps().union(audioPluginIDs)
             guard isDirectLeftoverRootChild(url, places: places),
                   CleanerSupport.isAttributableBundleID(item.detail),
                   !CleanerSupport.isProtectedBundleID(item.detail),
@@ -557,8 +551,13 @@ package final class JunkCleaner: ObservableObject {
     private static func scan(_ category: CleanerSupport.Category, installed: Set<String>, claimed: Set<String>,
                              screenshots: Scanning.ScreenshotSearch?, places: Places) -> [Item] {
         switch category {
-        case .leftovers: return scanLeftovers(installed: installed, places: places)
-        case .loginItems: return scanOrphanedLaunchPlists(installed: installed, places: places)
+        case .leftovers:
+            return scanLeftovers(installed: installed,
+                                 audioPluginIDs: installedAudioPluginBundleIDs(places: places),
+                                 places: places)
+        case .loginItems:
+            return scanOrphanedLaunchPlists(installed: installed.union(installedAudioPluginBundleIDs(places: places)),
+                                            places: places)
         case .caches:
             return scanCaches(excluding: claimed,
                               audioPluginIDs: installedAudioPluginBundleIDs(places: places),
@@ -620,16 +619,24 @@ package final class JunkCleaner: ObservableObject {
     }
 
     nonisolated
-    package static func scanLeftovers(installed: Set<String>, places: Places) -> [Item] {
+    /// `installed` is the installed apps; `audioPluginIDs` the installed audio
+    /// plugins, which own their data everywhere but in Caches.
+    package static func scanLeftovers(installed installedApps: Set<String>, audioPluginIDs: Set<String> = [],
+                                      places: Places) -> [Item] {
         let fm = FileManager.default
         let libraries = [places.home + "/Library", places.systemLibrary]
+        let installed = installedApps.union(audioPluginIDs)
         var found: [Item] = []
         for library in libraries {
             for root in leftoverRoots {
                 let dir = library + "/" + root.path
+                // Plugin cache families are excluded directly. Treating a plugin as a
+                // vendor-wide cache owner would promote its siblings to recommended caches.
+                let owners = root.path == "Caches" ? installedApps : installed
                 appendLeftovers(in: dir,
                                 usesContainerMetadata: root.usesContainerMetadata,
-                                installed: installed,
+                                installed: owners,
+                                audioPluginIDs: audioPluginIDs,
                                 places: places,
                                 fm: fm,
                                 into: &found)
@@ -642,6 +649,7 @@ package final class JunkCleaner: ObservableObject {
     package static func appendLeftovers(in dir: String,
                                         usesContainerMetadata: Bool,
                                         installed: Set<String>,
+                                        audioPluginIDs: Set<String> = [],
                                         places: Places,
                                         fm: FileManager,
                                         into found: inout [Item]) {
@@ -654,7 +662,7 @@ package final class JunkCleaner: ObservableObject {
         for url in entries {
             let entry = url.lastPathComponent
             guard !entry.hasPrefix(".") else { continue }
-            if isCacheRoot && CleanerPolicy.isExcludedCacheEntry(entry) { continue }
+            if isCacheRoot && CleanerPolicy.isExcludedCacheEntry(entry, audioPluginIDs: audioPluginIDs) { continue }
             let values = try? url.resourceValues(forKeys: keys)
             guard values?.isSymbolicLink != true else { continue }
             if let owner = leftoverOwner(entry: entry, url: url,
