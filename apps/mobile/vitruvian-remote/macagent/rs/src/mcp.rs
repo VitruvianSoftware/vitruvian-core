@@ -603,13 +603,13 @@ pub mod tests {
         let first = link_phone::<fn(PhoneCall) -> (String, bool)>(
             &srv.url,
             &tok,
-            r#"{"device":{"id":"phone-1","name":"Daily","model":"Pixel Fold"},"tools":[{"name":"sms.list","description":"list","tier":"read"}]}"#,
+            r#"{"device":{"id":"phone-1","name":"Daily","model":"Pixel Fold"},"capabilities":["a2ui","hub"],"tools":[{"name":"sms.list","description":"list","tier":"read"}]}"#,
             None,
         );
         let second = link_phone::<fn(PhoneCall) -> (String, bool)>(
             &srv.url,
             &tok,
-            r#"{"device":{"id":"phone-2","name":"Desk","model":"Pixel 9"},"tools":[{"name":"contacts.search","description":"search","tier":"read"}]}"#,
+            r#"{"device":{"id":"phone-2","name":"Desk","model":"Pixel 9"},"capabilities":["a2ui"],"tools":[{"name":"contacts.search","description":"search","tier":"read"}]}"#,
             None,
         );
 
@@ -624,7 +624,15 @@ pub mod tests {
         let devices = st.get_array("devices").unwrap();
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].get_str("id"), "phone-1");
+        assert_eq!(
+            devices[0].get("capabilities").unwrap().to_json_string(),
+            r#"["a2ui","hub"]"#
+        );
         assert_eq!(devices[1].get_str("id"), "phone-2");
+        assert_eq!(
+            devices[1].get("capabilities").unwrap().to_json_string(),
+            r#"["a2ui"]"#
+        );
     }
 
     #[test]

@@ -421,6 +421,12 @@ impl PhoneBridge {
         }
     }
 
+    fn set_last_capabilities(&self, caps: Vec<String>) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.last_capabilities = caps;
+        }
+    }
+
     /// Notes one capability without replacing the rest: a phone that polls an
     /// endpoint only an A2UI phone knows has shown it can draw A2UI.
     pub fn note_capability(&self, cap: &str) {
@@ -1044,7 +1050,7 @@ pub fn handle_phone_link(bridge: Arc<PhoneBridge>, req: &HttpRequest) -> HttpRes
     }
 
     let caps = parse_capabilities(&body);
-    bridge.set_capabilities(caps.clone());
+    bridge.set_last_capabilities(caps.clone());
 
     HttpResponse::sse(move |sink: &mut dyn SseSink, cancel: CancelToken| {
         run_link(
