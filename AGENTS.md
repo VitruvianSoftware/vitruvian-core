@@ -308,10 +308,11 @@ Run every change to completion — an unmerged branch is unfinished work, not a 
   - Python: `pyproject.toml` → `./tools/repin` → `bazel run //:gazelle`
   - JS/TS: edit the `package.json` → `bazel run //tools/pnpm:lock` (one pnpm workspace / `pnpm-lock.yaml`; `-- --check` reports drift)
   - Go: `go mod tidy` → `bazel mod tidy` → `bazel run //:gazelle` (multi-module `go.work`: `.`, `apps/cli/vitruvian-homelab`, `apps/cli/vitruvian-devx`)
-  - JVM: edit `maven.install` in `MODULE.bazel` → `bazel run @maven//:pin`; Rust: `Cargo.toml` → `bazel run //tools/crates:lock` (resolves for the Bazel toolchain's Rust version); Ruby: `Gemfile`
+  - JVM: edit `maven.install` in `MODULE.bazel` → `bazel run @unpinned_maven//:pin` (`@maven//:pin` refuses to load once the list changed; Renovate opens a weekly bump PR and `renovate-maven-repin.yaml` re-pins it); Rust: `Cargo.toml` → `bazel run //tools/crates:lock` (resolves for the Bazel toolchain's Rust version); Ruby: `Gemfile`
   - GitOps Helm chart pins (`gitops/argocd/**` `Application`/`ApplicationSet` `targetRevision`): tracked by Renovate
-    (`renovate.json5`, scoped to `enabledManagers: ["argocd"]` only — it never touches the ecosystems above,
-    which stay Dependabot's). Renovate opens the bump PR; review and merge it like any other PR, no re-lock step.
+    (`renovate.json5`; it never touches the ecosystems Dependabot owns). Renovate opens the bump PR; review and
+    merge it like any other PR, no re-lock step. Renovate also tracks the MinIO images (one regex) and, since
+    2026-12-07, the Maven pins in the root `MODULE.bazel`: one grouped PR on Mondays, re-pinned by CI.
 - The **`infrastructure/pulumi` Go modules are intentionally kept OUT of `go.work`** — don't add them.
 - **License headers are enforced** (`addlicense`; CI `license-check`) — run the add helper before committing.
 - **Build cache:** both a local `--disk_cache` (opt-in; see `user.bazelrc.example`) and remote
