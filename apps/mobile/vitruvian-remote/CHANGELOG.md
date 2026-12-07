@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.65](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.64...vitruvian-remote-v0.1.65) (2026-12-07)
+
+
+### Features
+
+* **vitruvian-remote:** open an MCP server's link from the phone ([#5967](https://github.com/VitruvianSoftware/vitruvian-core/issues/5967)) ([064b2c3](https://github.com/VitruvianSoftware/vitruvian-core/commit/064b2c3e7544ff6b03f3848adea554fe34ea8b82))
+
 ## [0.1.64](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.63...vitruvian-remote-v0.1.64) (2026-12-06)
 
 

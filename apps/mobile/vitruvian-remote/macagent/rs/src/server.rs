@@ -62,7 +62,7 @@ use crate::speaker::VitruvianSpeaker;
 use crate::stream::handle_exec_stream;
 use crate::tv::{handle_tv_get, handle_tv_post, TVController};
 
-pub const VERSION: &str = "0.1.64"; // x-release-please-version
+pub const VERSION: &str = "0.1.65"; // x-release-please-version
 pub const DEFAULT_PORT: &str = "7411";
 
 /// Where the agent listens unless `--listen` says otherwise. The permission
