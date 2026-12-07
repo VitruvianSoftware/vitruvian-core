@@ -69,7 +69,7 @@ public struct LoadedModelInfo: Codable, Equatable, Sendable {
     }
 }
 
-/// Dynamic `dlopen`/`dlsym` loader and C ABI bridge for `libtranscribe.dylib` v0.5.2.
+/// Dynamic `dlopen`/`dlsym` loader and C ABI bridge for `libtranscribe.dylib` v0.6.0.
 ///
 /// Only instantiated inside the isolated `--transcribe-worker` process or `--transcribe-wav` CLI
 /// so native driver/GGML crashes can never bring down the Atrium Protocol 2 tool process.

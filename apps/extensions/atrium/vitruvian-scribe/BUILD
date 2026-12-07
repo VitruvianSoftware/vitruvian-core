@@ -43,7 +43,7 @@ package(default_visibility = ["//apps/extensions/atrium/vitruvian-scribe:__subpa
 
 MACOS_ONLY = ["@platforms//os:macos"]
 
-# Header-only C module exposing transcribe.cpp v0.5.2 ABI structs to Swift.
+# Header-only C module exposing transcribe.cpp v0.6.0 ABI structs to Swift.
 # libtranscribe.dylib itself is provisioned on first run and loaded via dlopen.
 swift_interop_hint(
     name = "CTranscribe_interop",

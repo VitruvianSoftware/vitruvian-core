@@ -4,9 +4,9 @@
 
 - **Upstream repository:** https://github.com/cjpais/handy
 - **License:** MIT (Copyright (c) 2025 CJ Pais)
-- **Pinned commit:** `81acb85ccc0a08e920e00264edb0c32a08213066` (2026-12-05, `chore: bump transcribe-cpp to 0.5.2 (#2619)`)
-- **Pinned tree:** `e600cc5ee4834b9ce73991a39a9489cf08d3e59a`
-- **Last synced:** `2026-12-06`
+- **Pinned commit:** `bd77b22ee33231114da09aff91b37810b9d0e955` (2026-12-07, `release v0.10.3`)
+- **Pinned tree:** `8defdd9f42584124d0cb9d5baa256ffd27b3e23c`
+- **Last synced:** `2026-12-07`
 
 ### Vendored Tree (`upstream/`)
 
@@ -28,8 +28,8 @@ Vitruvian Scribe uses its own name ("Vitruvian Scribe") and macOS SF Symbols
 ## Inference Runtime (`third_party/transcribe-cpp/`)
 
 - **Upstream repository:** https://github.com/handy-computer/transcribe.cpp
-- **Version:** `v0.5.2` (MIT)
+- **Version:** `v0.6.0` (MIT)
 - **Headers checked in:** `third_party/transcribe-cpp/include/transcribe.h`, `third_party/transcribe-cpp/include/transcribe/vad.h`, `third_party/transcribe-cpp/LICENSE`
 - **First-run native dylibs (SHA-256 pinned in `RuntimeProvisioner.swift`):**
-  - `arm64` (Metal): `transcribe-native-0.5.2-macos-arm64-metal.tar.gz` — `e61421afccf8fb3d93154e6c84b518b485fb45a06e33038628555d96f8e720f7`
-  - `x86_64` (CPU): `transcribe-native-0.5.2-macos-x86_64-cpu.tar.gz` — `f2aec2d32908ec471ace9fdebc595752117bdb23421837db9d9334263fb976e2`
+  - `arm64` (Metal): `transcribe-native-0.6.0-macos-arm64-metal.tar.gz` — `fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a`
+  - `x86_64` (CPU): `transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz` — `0b5382a82b973c6d2bed58a6fb309af0eb863fc3296a220d5f548dc2c7c3967f`

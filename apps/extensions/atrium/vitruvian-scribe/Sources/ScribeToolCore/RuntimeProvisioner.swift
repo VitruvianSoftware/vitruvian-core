@@ -36,16 +36,16 @@ public struct RuntimeArtifactSpec: Equatable, Sendable {
         self.sha256 = sha256
     }
 
-    public static let transcribeVersion = "0.5.2"
+    public static let transcribeVersion = "0.6.0"
 
     public static let macOSArm64Metal = RuntimeArtifactSpec(
         version: transcribeVersion,
         archSlug: "arm64-metal",
         archiveFolderName: "transcribe-native-macos-arm64-metal",
         downloadURL: URL(
-            string: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.5.2/transcribe-native-0.5.2-macos-arm64-metal.tar.gz"
+            string: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe-native-0.6.0-macos-arm64-metal.tar.gz"
         )!,
-        sha256: "e61421afccf8fb3d93154e6c84b518b485fb45a06e33038628555d96f8e720f7"
+        sha256: "fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a"
     )
 
     public static let macOSX86_64CPU = RuntimeArtifactSpec(
@@ -53,9 +53,9 @@ public struct RuntimeArtifactSpec: Equatable, Sendable {
         archSlug: "x86_64-cpu",
         archiveFolderName: "transcribe-native-macos-x86_64-cpu",
         downloadURL: URL(
-            string: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.5.2/transcribe-native-0.5.2-macos-x86_64-cpu.tar.gz"
+            string: "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz"
         )!,
-        sha256: "f2aec2d32908ec471ace9fdebc595752117bdb23421837db9d9334263fb976e2"
+        sha256: "0b5382a82b973c6d2bed58a6fb309af0eb863fc3296a220d5f548dc2c7c3967f"
     )
 
     public static var currentMacOS: RuntimeArtifactSpec {
@@ -91,7 +91,7 @@ public enum RuntimeProvisionError: Error, LocalizedError, Equatable, Sendable {
 }
 
 /// Provisions and verifies `libtranscribe.dylib` (plus sibling `libggml*.dylib` modules)
-/// in `<dataFolder>/runtime/v0.5.2/<archSlug>/`.
+/// in `<dataFolder>/runtime/v0.6.0/<archSlug>/`.
 public final class RuntimeProvisioner: Sendable {
     public let dataFolder: URL
     public let spec: RuntimeArtifactSpec
