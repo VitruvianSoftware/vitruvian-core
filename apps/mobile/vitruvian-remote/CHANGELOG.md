@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.66](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.65...vitruvian-remote-v0.1.66) (2026-12-07)
+
+
+### Features
+
+* **vitruvian-remote:** remove the old Approve / Deny card from the phone ([#5971](https://github.com/VitruvianSoftware/vitruvian-core/issues/5971)) ([c1fe70d](https://github.com/VitruvianSoftware/vitruvian-core/commit/c1fe70d1a0dd7d84051a8eb951d5d0976e5c163a))
+
 ## [0.1.65](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.64...vitruvian-remote-v0.1.65) (2026-12-07)
 
 
