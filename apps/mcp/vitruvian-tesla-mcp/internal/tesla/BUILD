@@ -5,6 +5,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "tesla",
     srcs = [
+        "app.go",
         "audit.go",
         "auth.go",
         "commands.go",
@@ -16,6 +17,7 @@ go_library(
         "server.go",
         "status.go",
     ],
+    embedsrcs = ["app.html"],
     importpath = "github.com/VitruvianSoftware/vitruvian-tesla-mcp/internal/tesla",
     visibility = ["//apps/mcp/vitruvian-tesla-mcp:__subpackages__"],
     deps = [

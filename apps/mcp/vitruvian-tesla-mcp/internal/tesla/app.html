@@ -1,0 +1,802 @@
+<!doctype html>
+<!--
+ Copyright (c) 2026 VitruvianSoftware
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+-->
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tesla Vehicle</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --panel-alt: #f0f2f5;
+    --line: #dfe3e8;
+    --text: #14171c;
+    --muted: #5b6472;
+    --accent: #2563eb;
+    --accent-text: #ffffff;
+    --ok: #15803d;
+    --warn: #b45309;
+    --bad: #b91c1c;
+    --track: #e5e8ed;
+    --bar: #16a34a;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1116;
+    --panel: #171b22;
+    --panel-alt: #1f252e;
+    --line: #2a313c;
+    --text: #eaedf2;
+    --muted: #98a2b3;
+    --accent: #5b8def;
+    --accent-text: #0b0e12;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --track: #262d38;
+    --bar: #22c55e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] {
+      --bg: #0e1116;
+      --panel: #171b22;
+      --panel-alt: #1f252e;
+      --line: #2a313c;
+      --text: #eaedf2;
+      --muted: #98a2b3;
+      --accent: #5b8def;
+      --accent-text: #0b0e12;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --track: #262d38;
+      --bar: #22c55e;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 1rem;
+    background: var(--bg);
+    color: var(--text);
+    font: 0.9375rem/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .shell {
+    max-width: 48rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    padding: 1rem;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .title-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: 1.125rem;
+    font-weight: 600;
+    margin: 0;
+  }
+  .sub {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    word-break: break-word;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .pill::before {
+    content: "";
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pill[data-tone="ok"] { color: var(--ok); }
+  .pill[data-tone="warn"] { color: var(--warn); }
+  .pill[data-tone="bad"] { color: var(--bad); }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  button {
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.4375rem 0.75rem;
+    cursor: pointer;
+    transition: opacity 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+  }
+  button:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  button.primary {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  button.armed {
+    background: var(--warn);
+    color: #ffffff;
+    border-color: var(--warn);
+  }
+  .banner {
+    margin: 0;
+    padding: 0.625rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .banner[data-tone="ok"] { color: var(--ok); border-color: currentColor; }
+  .banner[data-tone="warn"] { color: var(--warn); border-color: currentColor; }
+  .banner[data-tone="bad"] { color: var(--bad); border-color: currentColor; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.875rem;
+  }
+  @media (max-width: 640px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .section-head h2 {
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+  }
+  .metric-main {
+    font-size: 1.5rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+  }
+  .metric-sub {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    margin: 0.125rem 0 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .progress-track {
+    width: 100%;
+    height: 0.625rem;
+    background: var(--track);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 0.75rem;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--bar);
+    border-radius: 999px;
+    transition: width 0.2s ease;
+  }
+  .control-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.625rem;
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    margin: 0.5rem 0 0.75rem;
+  }
+  .slider-row label {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .slider-row input[type="range"] {
+    flex: 1;
+    min-width: 6rem;
+    accent-color: var(--accent);
+  }
+  .slider-row output {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    min-width: 2.75rem;
+    text-align: right;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.375rem 0.75rem;
+    margin: 0;
+    font-size: 0.875rem;
+  }
+  dt { color: var(--muted); }
+  dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    overflow: hidden;
+  }
+  .stepper button {
+    border: 0;
+    border-radius: 0;
+    padding: 0.375rem 0.625rem;
+  }
+  .stepper output {
+    font-size: 0.875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 0 0.625rem;
+    min-width: 3.5rem;
+    text-align: center;
+  }
+  .btn-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+  }
+  .security-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="card">
+    <div class="title-block">
+      <div class="title-row">
+        <h1 id="car-name">Tesla</h1>
+        <span id="state-pill" class="pill" data-tone="warn">connecting</span>
+      </div>
+      <div class="sub" id="car-meta">Waiting for vehicle status</div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="btn-refresh" data-refresh>Refresh</button>
+      <button type="button" id="btn-wake" class="primary" data-refresh>Wake &amp; Refresh</button>
+    </div>
+  </header>
+
+  <p id="standalone-hint" class="banner" data-tone="warn" hidden></p>
+  <p id="car-note" class="banner" data-tone="warn" hidden></p>
+  <p id="action-status" class="banner" role="status" hidden></p>
+
+  <div class="grid">
+    <section class="card" aria-label="Battery and charging">
+      <div class="section-head">
+        <h2>Battery</h2>
+        <span class="sub" id="charging-state">&mdash;</span>
+      </div>
+      <p class="metric-main" id="battery-pct">&mdash;</p>
+      <p class="metric-sub" id="battery-sub">&mdash;</p>
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="battery-bar-wrap">
+        <div class="progress-fill" id="battery-bar"></div>
+      </div>
+      <div class="slider-row">
+        <label for="charge-limit">Charge limit</label>
+        <input type="range" id="charge-limit" min="50" max="100" step="1" value="80" data-vehicle-input>
+        <output id="charge-limit-val" for="charge-limit">80%</output>
+      </div>
+      <div class="control-row">
+        <button type="button" data-cmd="start_charging">Start Charging</button>
+        <button type="button" data-cmd="stop_charging">Stop Charging</button>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Climate">
+      <div class="section-head">
+        <h2>Climate</h2>
+        <span class="sub" id="climate-state">&mdash;</span>
+      </div>
+      <dl>
+        <dt>Inside</dt><dd id="temp-inside">&mdash;</dd>
+        <dt>Outside</dt><dd id="temp-outside">&mdash;</dd>
+        <dt>Target</dt><dd id="temp-target">&mdash;</dd>
+      </dl>
+      <div class="control-row">
+        <div class="stepper" role="group" aria-label="Target temperature">
+          <button type="button" id="temp-down" aria-label="Decrease target temperature" data-vehicle-input>&minus;</button>
+          <output id="temp-set-val">70 &deg;F</output>
+          <button type="button" id="temp-up" aria-label="Increase target temperature" data-vehicle-input>+</button>
+        </div>
+        <button type="button" id="temp-apply" data-vehicle-input>Set Temp</button>
+      </div>
+      <div class="control-row">
+        <button type="button" data-cmd="start_climate">Climate On</button>
+        <button type="button" data-cmd="stop_climate">Climate Off</button>
+      </div>
+    </section>
+  </div>
+
+  <section class="card" aria-label="Security and controls">
+    <div class="section-head">
+      <h2>Security &amp; Controls</h2>
+      <span class="sub" id="security-summary">&mdash;</span>
+    </div>
+    <div class="security-facts" id="security-facts">
+      <span class="pill" id="fact-lock">Lock: &mdash;</span>
+      <span class="pill" id="fact-sentry">Sentry: &mdash;</span>
+      <span class="pill" id="fact-frunk">Frunk: &mdash;</span>
+      <span class="pill" id="fact-trunk">Trunk: &mdash;</span>
+      <span class="pill" id="fact-port">Charge Port: &mdash;</span>
+      <span class="pill" id="fact-openings" hidden></span>
+    </div>
+    <div class="btn-grid">
+      <button type="button" data-cmd="lock_doors">Lock</button>
+      <button type="button" data-cmd="unlock_doors" data-sensitive="true">Unlock</button>
+      <button type="button" data-cmd="set_sentry_mode" data-enabled="true">Sentry On</button>
+      <button type="button" data-cmd="set_sentry_mode" data-enabled="false" data-sensitive="true">Sentry Off</button>
+      <button type="button" data-cmd="flash_lights">Flash</button>
+      <button type="button" data-cmd="honk_horn">Honk</button>
+      <button type="button" data-cmd="open_frunk" data-sensitive="true">Open Frunk</button>
+      <button type="button" data-cmd="open_trunk" data-sensitive="true">Open Trunk</button>
+      <button type="button" data-cmd="open_charge_port" data-sensitive="true">Open Charge Port</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+  const dash = "—";
+  const MIN_TEMP_F = 59;
+  const MAX_TEMP_F = 82;
+
+  let currentVIN = "";
+  let targetTempF = 70;
+  let busy = false;
+  let connected = false;
+  const armedTimers = new WeakMap();
+
+  function applyTheme(theme) {
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      root.dataset.theme = theme;
+    }
+  }
+
+  function showBanner(id, tone, text) {
+    const el = $(id);
+    if (!text) {
+      el.hidden = true;
+      el.textContent = "";
+      delete el.dataset.tone;
+      return;
+    }
+    el.hidden = false;
+    el.dataset.tone = tone || "";
+    el.textContent = text;
+  }
+
+  function setStatePill(tone, text) {
+    const pill = $("state-pill");
+    pill.dataset.tone = tone || "warn";
+    pill.textContent = text;
+  }
+
+  function setControlsDisabled(disabled) {
+    for (const el of document.querySelectorAll("[data-cmd], [data-refresh], [data-vehicle-input]")) {
+      el.disabled = disabled;
+    }
+  }
+
+  function fmtTemp(f, c) {
+    if (f == null && c == null) return dash;
+    if (f != null && c != null) return Math.round(f) + " °F (" + Number(c).toFixed(1) + " °C)";
+    if (f != null) return Math.round(f) + " °F";
+    return Number(c).toFixed(1) + " °C";
+  }
+
+  function updateTempStepper(val) {
+    targetTempF = Math.min(MAX_TEMP_F, Math.max(MIN_TEMP_F, Math.round(val)));
+    $("temp-set-val").textContent = targetTempF + " °F";
+  }
+
+  function renderStatus(status) {
+    if (!status || typeof status !== "object") return;
+    if (status.vin) currentVIN = status.vin;
+
+    $("car-name").textContent = status.name || "Tesla";
+    const metaParts = [];
+    if (status.vin) metaParts.push(status.vin);
+    if (status.odometer_miles != null) metaParts.push(Math.round(status.odometer_miles).toLocaleString() + " mi");
+    if (status.software_version) metaParts.push("v" + status.software_version);
+    $("car-meta").textContent = metaParts.join(" · ") || "Vehicle connected";
+
+    const st = status.state || "unknown";
+    const stTone = st === "online" ? "ok" : (st === "asleep" ? "warn" : "bad");
+    setStatePill(stTone, st);
+    showBanner("car-note", "warn", status.note || "");
+
+    const bat = status.battery;
+    if (bat) {
+      const pct = Math.max(0, Math.min(100, Number(bat.level_percent ?? 0)));
+      $("battery-pct").textContent = pct + "%";
+      $("battery-bar").style.width = pct + "%";
+      $("battery-bar-wrap").setAttribute("aria-valuenow", String(pct));
+      $("charging-state").textContent = bat.charging_state || dash;
+
+      const subParts = [];
+      if (bat.range_miles != null) subParts.push(Math.round(bat.range_miles) + " mi range");
+      if (bat.charger_power_kw) subParts.push(bat.charger_power_kw + " kW");
+      if (bat.minutes_to_full) subParts.push(bat.minutes_to_full + " min left");
+      if (bat.energy_added_kwh) subParts.push("+" + bat.energy_added_kwh + " kWh");
+      $("battery-sub").textContent = subParts.join(" · ") || "Battery details";
+
+      if (bat.charge_limit_percent != null) {
+        const lim = Math.max(50, Math.min(100, Math.round(bat.charge_limit_percent)));
+        $("charge-limit").value = String(lim);
+        $("charge-limit-val").textContent = lim + "%";
+      }
+      const portEl = $("fact-port");
+      portEl.textContent = "Charge Port: " + (bat.charge_port_open ? "Open" : "Closed");
+      portEl.dataset.tone = bat.charge_port_open ? "warn" : "ok";
+    } else {
+      $("battery-pct").textContent = dash;
+      $("battery-sub").textContent = "No battery data";
+      $("battery-bar").style.width = "0%";
+      $("charging-state").textContent = dash;
+      $("fact-port").textContent = "Charge Port: " + dash;
+      delete $("fact-port").dataset.tone;
+    }
+
+    const clim = status.climate;
+    if (clim) {
+      const labels = [clim.on ? "On" : "Off"];
+      if (clim.preconditioning) labels.push("Preconditioning");
+      if (clim.keeper_mode) labels.push(clim.keeper_mode);
+      $("climate-state").textContent = labels.join(" · ");
+      $("temp-inside").textContent = fmtTemp(clim.inside_f, clim.inside_c);
+      $("temp-outside").textContent = fmtTemp(clim.outside_f, clim.outside_c);
+      $("temp-target").textContent = fmtTemp(clim.target_f, clim.target_c);
+      if (clim.target_f != null) {
+        updateTempStepper(clim.target_f);
+      }
+    } else {
+      $("climate-state").textContent = dash;
+      $("temp-inside").textContent = dash;
+      $("temp-outside").textContent = dash;
+      $("temp-target").textContent = dash;
+    }
+
+    const sec = status.security;
+    if (sec) {
+      $("fact-lock").textContent = sec.locked ? "Locked" : "Unlocked";
+      $("fact-lock").dataset.tone = sec.locked ? "ok" : "warn";
+
+      $("fact-sentry").textContent = "Sentry: " + (sec.sentry_mode ? "On" : "Off");
+      $("fact-sentry").dataset.tone = sec.sentry_mode ? "ok" : "warn";
+
+      $("fact-frunk").textContent = "Frunk: " + (sec.frunk_open ? "Open" : "Closed");
+      $("fact-frunk").dataset.tone = sec.frunk_open ? "warn" : "ok";
+
+      $("fact-trunk").textContent = "Trunk: " + (sec.trunk_open ? "Open" : "Closed");
+      $("fact-trunk").dataset.tone = sec.trunk_open ? "warn" : "ok";
+
+      const openParts = [];
+      if (Array.isArray(sec.open_doors) && sec.open_doors.length) openParts.push("Doors: " + sec.open_doors.join(", "));
+      if (Array.isArray(sec.open_windows) && sec.open_windows.length) openParts.push("Windows: " + sec.open_windows.join(", "));
+      if (sec.someone_in_car) openParts.push("Occupied");
+      const openEl = $("fact-openings");
+      if (openParts.length) {
+        openEl.hidden = false;
+        openEl.textContent = openParts.join(" · ");
+        openEl.dataset.tone = "warn";
+      } else {
+        openEl.hidden = true;
+        openEl.textContent = "";
+      }
+      $("security-summary").textContent = sec.locked ? "Secured" : "Attention";
+    } else {
+      $("security-summary").textContent = dash;
+      $("fact-lock").textContent = "Lock: " + dash;
+      $("fact-sentry").textContent = "Sentry: " + dash;
+      $("fact-frunk").textContent = "Frunk: " + dash;
+      $("fact-trunk").textContent = "Trunk: " + dash;
+      $("fact-openings").hidden = true;
+    }
+  }
+
+  function parseToolPayload(result) {
+    if (!result || typeof result !== "object") return null;
+    if (result.structuredContent && typeof result.structuredContent === "object") {
+      return result.structuredContent;
+    }
+    const first = Array.isArray(result.content) ? result.content[0] : null;
+    if (first && typeof first.text === "string") {
+      try {
+        return JSON.parse(first.text);
+      } catch {
+        return { message: first.text };
+      }
+    }
+    return null;
+  }
+
+  function handleToolResult(result) {
+    if (!result || typeof result !== "object") return;
+    const payload = parseToolPayload(result);
+    if (result.isError) {
+      const msg = (payload && payload.message) ||
+        (Array.isArray(result.content) && result.content[0] && result.content[0].text) ||
+        "Tool call failed.";
+      showBanner("action-status", "bad", msg);
+      return;
+    }
+    if (!payload) return;
+    if ("vin" in payload && "state" in payload) {
+      renderStatus(payload);
+    } else if ("message" in payload) {
+      showBanner("action-status", payload.done === false ? "bad" : "ok", payload.message);
+    }
+  }
+
+  // ---- MCP Apps postMessage JSON-RPC bridge ---------------------------------
+  const pending = new Map();
+  let nextId = 1;
+
+  function postRPC(msg) {
+    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  }
+
+  function requestRPC(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      postRPC({ id, method, params });
+    });
+  }
+
+  function callTool(name, args) {
+    const cleanArgs = { ...(args || {}) };
+    if (currentVIN && !cleanArgs.vin) {
+      cleanArgs.vin = currentVIN;
+    }
+    return requestRPC("tools/call", { name, arguments: cleanArgs });
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+
+    if (msg.id != null && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(msg.error.message || "Host RPC error"));
+      } else {
+        resolve(msg.result);
+      }
+      return;
+    }
+
+    if (msg.method === "ui/notifications/tool-result") {
+      handleToolResult(msg.params);
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      const p = msg.params || {};
+      applyTheme(p.theme || (p.hostContext && p.hostContext.theme));
+    }
+  });
+
+  async function runAction(label, fn) {
+    if (!connected || busy) return;
+    busy = true;
+    setControlsDisabled(true);
+    showBanner("action-status", "warn", label + "…");
+    try {
+      await fn();
+    } catch (err) {
+      showBanner("action-status", "bad", err && err.message ? err.message : "Command failed.");
+    } finally {
+      busy = false;
+      setControlsDisabled(false);
+    }
+  }
+
+  async function invokeCommand(toolName, args, label) {
+    await runAction(label, async () => {
+      const res = await callTool(toolName, args);
+      if (res && res.isError) {
+        handleToolResult(res);
+        return;
+      }
+      const payload = parseToolPayload(res);
+      showBanner("action-status", "ok", (payload && payload.message) || (label + " complete."));
+      const statusRes = await callTool("get_vehicle_status", { wake: false });
+      handleToolResult(statusRes);
+    });
+  }
+
+  function disarmButton(btn) {
+    const timer = armedTimers.get(btn);
+    if (timer) {
+      clearTimeout(timer);
+      armedTimers.delete(btn);
+    }
+    if (btn.dataset.originalLabel) {
+      btn.textContent = btn.dataset.originalLabel;
+    }
+    btn.classList.remove("armed");
+    delete btn.dataset.armed;
+  }
+
+  for (const btn of document.querySelectorAll("[data-cmd]")) {
+    btn.dataset.originalLabel = btn.textContent;
+    btn.addEventListener("click", () => {
+      if (btn.dataset.sensitive === "true" && btn.dataset.armed !== "true") {
+        btn.dataset.armed = "true";
+        btn.classList.add("armed");
+        btn.textContent = "Tap again to confirm";
+        const timer = setTimeout(() => disarmButton(btn), 4000);
+        armedTimers.set(btn, timer);
+        return;
+      }
+      const label = btn.dataset.originalLabel || btn.dataset.cmd;
+      disarmButton(btn);
+      const args = {};
+      if (btn.dataset.enabled !== undefined) {
+        args.enabled = btn.dataset.enabled === "true";
+      }
+      invokeCommand(btn.dataset.cmd, args, label);
+    });
+  }
+
+  $("btn-refresh").addEventListener("click", () => {
+    runAction("Refreshing", async () => {
+      const res = await callTool("get_vehicle_status", { wake: false });
+      handleToolResult(res);
+      if (!res || !res.isError) {
+        showBanner("action-status", "ok", "Status refreshed.");
+      }
+    });
+  });
+
+  $("btn-wake").addEventListener("click", () => {
+    runAction("Waking car and refreshing", async () => {
+      const res = await callTool("get_vehicle_status", { wake: true });
+      handleToolResult(res);
+      if (!res || !res.isError) {
+        showBanner("action-status", "ok", "Live status updated.");
+      }
+    });
+  });
+
+  $("charge-limit").addEventListener("input", () => {
+    $("charge-limit-val").textContent = $("charge-limit").value + "%";
+  });
+
+  $("charge-limit").addEventListener("change", () => {
+    const percent = Number($("charge-limit").value);
+    invokeCommand("set_charge_limit", { percent }, "Setting charge limit to " + percent + "%");
+  });
+
+  $("temp-down").addEventListener("click", () => updateTempStepper(targetTempF - 1));
+  $("temp-up").addEventListener("click", () => updateTempStepper(targetTempF + 1));
+  $("temp-apply").addEventListener("click", () => {
+    invokeCommand("set_cabin_temperature", { temperature: targetTempF, unit: "F" }, "Setting cabin to " + targetTempF + " °F");
+  });
+
+  async function init() {
+    if (window.parent === window) {
+      setStatePill("warn", "standalone");
+      setControlsDisabled(true);
+      showBanner(
+        "standalone-hint",
+        "warn",
+        "Opened outside an MCP host. Embed this view via ui://tesla/vehicle by calling get_vehicle_status from an MCP Apps-capable client running teslactl mcp."
+      );
+      return;
+    }
+
+    try {
+      const initResult = await requestRPC("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "vitruvian-tesla-mcp", version: "0.1.0" },
+        appCapabilities: {},
+      });
+      if (initResult && initResult.hostContext && initResult.hostContext.theme) {
+        applyTheme(initResult.hostContext.theme);
+      }
+      postRPC({ method: "ui/notifications/initialized", params: {} });
+      connected = true;
+      setControlsDisabled(false);
+      setStatePill("ok", "ready");
+    } catch (err) {
+      setStatePill("bad", "disconnected");
+      setControlsDisabled(true);
+      showBanner("action-status", "bad", err && err.message ? err.message : "Failed to initialize MCP App host bridge.");
+    }
+  }
+
+  setControlsDisabled(true);
+  init();
+})();
+</script>
+</body>
+</html>

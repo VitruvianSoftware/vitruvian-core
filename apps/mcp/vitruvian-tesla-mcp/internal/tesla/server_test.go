@@ -479,3 +479,75 @@ func TestToCelsius(t *testing.T) {
 		}
 	}
 }
+
+func TestVehicleMCPAppResourceAndMetadata(t *testing.T) {
+	ctx := context.Background()
+	ct, st := mcp.NewInMemoryTransports()
+	srv := &Server{Fleet: &stubFleet{state: "online"}, DefaultVIN: "7SAY"}
+	ss, err := srv.MCP().Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close(); _ = ss.Close() })
+
+	resList, err := cs.ListResources(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *mcp.Resource
+	for _, r := range resList.Resources {
+		if r.URI == VehicleAppURI {
+			found = r
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("resource %q not listed in %+v", VehicleAppURI, resList.Resources)
+	}
+	if found.MIMEType != MCPAppMIMEType {
+		t.Errorf("resource MIMEType = %q, want %q", found.MIMEType, MCPAppMIMEType)
+	}
+
+	readRes, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: VehicleAppURI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readRes.Contents) != 1 {
+		t.Fatalf("ReadResource contents len = %d, want 1", len(readRes.Contents))
+	}
+	html := readRes.Contents[0].Text
+	if readRes.Contents[0].MIMEType != MCPAppMIMEType {
+		t.Errorf("ReadResource MIMEType = %q, want %q", readRes.Contents[0].MIMEType, MCPAppMIMEType)
+	}
+	for _, want := range []string{"ui/initialize", "ui/notifications/tool-result"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("vehicle app HTML missing %q", want)
+		}
+	}
+
+	toolsRes, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statusTool *mcp.Tool
+	for _, tool := range toolsRes.Tools {
+		if tool.Name == "get_vehicle_status" {
+			statusTool = tool
+			break
+		}
+	}
+	if statusTool == nil {
+		t.Fatal("get_vehicle_status not listed")
+	}
+	uiMeta, ok := statusTool.Meta["ui"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_vehicle_status _meta.ui = %T (%v), want map", statusTool.Meta["ui"], statusTool.Meta["ui"])
+	}
+	if gotURI, _ := uiMeta["resourceUri"].(string); gotURI != VehicleAppURI {
+		t.Errorf("get_vehicle_status _meta.ui.resourceUri = %q, want %q", gotURI, VehicleAppURI)
+	}
+}
