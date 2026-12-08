@@ -49,6 +49,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public var execDir: String
     public var autoStartAgent: Bool
     public var clipboardSyncEnabled: Bool
+    public var pauseOnCall: Bool
 
     public init(
         tailscale: Bool = true,
@@ -64,7 +65,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         ghExtraRepos: String = "",
         execDir: String = "",
         autoStartAgent: Bool = true,
-        clipboardSyncEnabled: Bool = false
+        clipboardSyncEnabled: Bool = false,
+        pauseOnCall: Bool = false
     ) {
         self.tailscale = tailscale
         self.allowLan = allowLan
@@ -80,6 +82,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         self.execDir = execDir.trimmingCharacters(in: .whitespacesAndNewlines)
         self.autoStartAgent = autoStartAgent
         self.clipboardSyncEnabled = clipboardSyncEnabled
+        self.pauseOnCall = pauseOnCall
     }
 
     public static func clampInterval(_ seconds: Int) -> Int {
@@ -125,6 +128,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         case execDir = "exec_dir"
         case autoStartAgent = "auto_start_agent"
         case clipboardSyncEnabled = "clipboard_sync_enabled"
+        case pauseOnCall = "pause_on_call"
     }
 
     public init(from decoder: Decoder) throws {
@@ -143,6 +147,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let execDir = try c.decodeIfPresent(String.self, forKey: .execDir) ?? ""
         let autoStartAgent = try c.decodeIfPresent(Bool.self, forKey: .autoStartAgent) ?? true
         let clipboardSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardSyncEnabled) ?? false
+        let pauseOnCall = try c.decodeIfPresent(Bool.self, forKey: .pauseOnCall) ?? false
         self.init(
             tailscale: tailscale,
             allowLan: allowLan,
@@ -157,7 +162,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
             ghExtraRepos: ghExtraRepos,
             execDir: execDir,
             autoStartAgent: autoStartAgent,
-            clipboardSyncEnabled: clipboardSyncEnabled
+            clipboardSyncEnabled: clipboardSyncEnabled,
+            pauseOnCall: pauseOnCall
         )
     }
 
@@ -186,6 +192,9 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         }
         if allowLan {
             args.append("--lan")
+        }
+        if pauseOnCall {
+            args.append("--pause-on-call")
         }
         let interval = clampedIntervalSeconds
         if interval != Self.defaultIntervalSeconds {
@@ -334,6 +343,16 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
                     settings.allowLan = (v != "false" && v != "0")
                 } else {
                     settings.allowLan = true
+                }
+            case "--pause-on-call", "-pause-on-call":
+                if let inlineValue {
+                    settings.pauseOnCall = (inlineValue.lowercased() != "false" && inlineValue != "0")
+                } else if idx + 1 < flags.count, !flags[idx + 1].hasPrefix("-") {
+                    idx += 1
+                    let v = flags[idx].lowercased()
+                    settings.pauseOnCall = (v != "false" && v != "0")
+                } else {
+                    settings.pauseOnCall = true
                 }
             case "--interval", "-interval":
                 if let v = nextValue(), let secs = parseDurationSeconds(v) {

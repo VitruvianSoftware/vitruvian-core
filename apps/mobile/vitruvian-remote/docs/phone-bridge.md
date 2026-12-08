@@ -97,10 +97,14 @@ service and the link.
 | `notifications.reply` | outbound | notification access | replies through the notification's own reply action |
 | `notifications.dismiss` | act | notification access | — |
 | `sms.list` | read | READ_SMS | last n (default 20), optional `from` |
+| `sms.threads` | read | READ_SMS | latest n SMS/MMS conversations with unread count and snippet |
+| `sms.thread` | read | READ_SMS | chronological messages in a thread (`thread_id`, optional `before_ms`) |
 | `sms.send` | outbound | SEND_SMS | — |
+| `contacts.list` | read | READ_CONTACTS | paginated device contacts (name, numbers, emails) |
 | `contacts.search` | read | READ_CONTACTS | name, numbers, emails |
 | `calls.log` | read | READ_CALL_LOG | last n calls |
 | `calls.dial` | outbound | CALL_PHONE | places the call |
+| `phone.telephony.action` | act / outbound | READ_PHONE_STATE / ANSWER_PHONE_CALLS / SEND_SMS | `mute_ringer` (act), `decline` (outbound), or `reply_sms` (outbound) |
 | `location.current` | read | ACCESS_FINE_LOCATION | lat, lon, accuracy, age |
 | `apps.open` | act | — | opens a package or a deep link |
 | `screen.screenshot` | read | accessibility service (API 30+) | JPEG as MCP image content, downscaled to `width` |
@@ -117,7 +121,13 @@ Screen coordinates are the phone's own screen pixels, in one space: the `bounds`
 
 Each tool that lacks its permission returns `isError` with the exact next step ("grant Notification
 access: Settings → Notifications → Device & app notifications → Vitruvian Remote"), never an empty
-list. **Settings → Phone Bridge** lists every permission with a **Grant** button.
+list. **Settings → Phone Bridge** lists every permission with a **Grant** button (including
+`READ_PHONE_STATE`, `ANSWER_PHONE_CALLS`, `RECEIVE_SMS`, and Notification access). Opt-in live
+mirroring switches on that page also push real-time notification events (filtered by a local
+allowlist/blocklist and skipping ongoing/sensitive alerts), call-state + Contacts caller ID updates
+(`ringing` / `offhook` / `idle`), and incoming SMS alerts directly to the paired Mac helper's
+`/v1/phone/events` endpoint; sensitive message and notification contents are redacted from local
+logs.
 
 Not in v1.3, and why: **email** (no local API; Gmail is better reached from the Mac), **answering
 calls** (needs the default-dialer role), **background clipboard read** (Android 10+ allows reading

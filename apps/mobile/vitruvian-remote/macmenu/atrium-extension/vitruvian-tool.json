@@ -123,6 +123,26 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "silenceIncomingCall",
+        "title": {
+          "en": "Silence incoming phone call ringer"
+        },
+        "icon": "speaker.slash",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "togglePauseOnCall",
+        "title": {
+          "en": "Turn auto-pause media on phone call on or off"
+        },
+        "icon": "pause.circle",
+        "surfaces": [
+          "commandBar"
+        ]
       }
     ],
     "panels": [
@@ -133,6 +153,14 @@
         },
         "placement": "island",
         "icon": "iphone.radiowaves.left.and.right"
+      },
+      {
+        "id": "sms",
+        "title": {
+          "en": "Messages (SMS)"
+        },
+        "placement": "window",
+        "icon": "message"
       },
       {
         "id": "settings",

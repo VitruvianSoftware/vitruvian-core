@@ -118,22 +118,55 @@ public struct ContinuityClient: Sendable {
     }
 
     private func postJSON(_ path: String, object: [String: Any]) -> Result<[String: Any], ContinuityError> {
+        requestJSON(method: "POST", path: path, object: object)
+    }
+
+    public func requestJSON(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        object: [String: Any]? = nil
+    ) -> Result<[String: Any], ContinuityError> {
+        requestData(method: method, path: path, queryItems: queryItems, object: object).flatMap { data in
+            let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return .success(parsed ?? [:])
+        }
+    }
+
+    public func requestData(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        object: [String: Any]? = nil
+    ) -> Result<Data, ContinuityError> {
         guard let token = readToken() else {
             return .failure(.missingToken)
         }
-        guard let body = try? JSONSerialization.data(withJSONObject: object) else {
-            return .failure(.requestFailed("Could not encode request."))
+        let body: Data?
+        if let object {
+            guard let encoded = try? JSONSerialization.data(withJSONObject: object) else {
+                return .failure(.requestFailed("Could not encode request."))
+            }
+            body = encoded
+        } else {
+            body = nil
         }
         let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let url = baseURL.appendingPathComponent(clean)
-        switch transport("POST", url, token, body) {
+        var components = URLComponents(url: baseURL.appendingPathComponent(clean), resolvingAgainstBaseURL: false)
+        if !queryItems.isEmpty {
+            components?.queryItems = queryItems
+        }
+        guard let url = components?.url else {
+            return .failure(.requestFailed("Invalid request URL."))
+        }
+        switch transport(method, url, token, body) {
         case .failure(let err):
             return .failure(err)
         case .success(let resp):
-            let parsed = (try? JSONSerialization.jsonObject(with: resp.body)) as? [String: Any]
             if (200..<300).contains(resp.status) {
-                return .success(parsed ?? [:])
+                return .success(resp.body)
             }
+            let parsed = (try? JSONSerialization.jsonObject(with: resp.body)) as? [String: Any]
             let msg = (parsed?["error"] as? String)
                 ?? "Mac helper returned HTTP \(resp.status)."
             return .failure(.serverError(status: resp.status, message: msg))

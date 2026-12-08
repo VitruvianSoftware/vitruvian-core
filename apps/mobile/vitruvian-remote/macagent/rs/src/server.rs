@@ -31,6 +31,7 @@ use vitruvian_remote_macagent_metrics::{parse_volume_settings, Timestamp};
 use crate::antigravity::{
     default_agy_summaries, handle_agy_resume_sse, handle_agy_sessions, real_agy_stream, AgyStreamFn,
 };
+use crate::comms::CommsState;
 use crate::continuity::ContinuityState;
 use crate::exec::{
     is_valid_power_action, pbcopy, pbpaste, power_action, run_act, run_argv, run_cmd_simple,
@@ -107,6 +108,7 @@ pub struct Server {
     pub tv: Arc<TVController>,
     pub phone: Arc<PhoneBridge>,
     pub continuity: Arc<ContinuityState>,
+    pub comms: Arc<CommsState>,
     pub perms: Arc<PermissionBroker>,
     pub questions: Arc<QuestionBroker>,
     /// Vitruvian Hub's screen pairing requests (v1.20, `hubpair`).
@@ -164,6 +166,7 @@ impl Server {
             tv: Arc::new(TVController::default_controller()),
             phone: Arc::new(PhoneBridge::new()),
             continuity,
+            comms: Arc::new(CommsState::new()),
             perms: Arc::new(PermissionBroker::new()),
             questions: Arc::new(QuestionBroker::new()),
             hub_pairs: Arc::new(PairRegistry::new()),
@@ -188,6 +191,13 @@ impl Server {
     pub fn with_continuity(mut self: Arc<Self>, continuity: Arc<ContinuityState>) -> Arc<Self> {
         if let Some(s) = Arc::get_mut(&mut self) {
             s.continuity = continuity;
+        }
+        self
+    }
+
+    pub fn with_comms(mut self: Arc<Self>, comms: Arc<CommsState>) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.comms = comms;
         }
         self
     }
@@ -534,7 +544,13 @@ impl Server {
                 self.post_only(req, |r| self.act(r, |r2| self.phone.handle_telemetry(r2)))
             }
             "/v1/phone/events" => self.post_only(req, |r| {
-                self.act(r, |r2| self.continuity.handle_phone_events(&self.phone, r2))
+                self.act(r, |r2| {
+                    self.continuity.handle_phone_events_with_comms(
+                        &self.phone,
+                        Some(&self.comms),
+                        r2,
+                    )
+                })
             }),
             "/v1/events" => self.get_only(req, |r| {
                 self.act(r, |r2| self.continuity.handle_events_sse(r2))
@@ -542,6 +558,42 @@ impl Server {
             "/v1/events/mac" => self.get_only(req, |r| {
                 self.act_or_loopback(r, |r2| self.continuity.handle_mac_events_sse(r2))
             }),
+
+            // --- KDE Connect Slice 2: Comms & PauseMusic ---
+            "/v1/phone/notifications" => self.get_only(req, |r| {
+                self.act(r, |r2| {
+                    self.comms.handle_notifications_list(&self.phone, r2)
+                })
+            }),
+            "/v1/phone/notifications/action" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.comms
+                        .handle_notifications_action(&self.phone, &self.continuity, r2)
+                })
+            }),
+            "/v1/phone/call-action" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.comms
+                        .handle_call_action(&self.phone, &self.continuity, r2)
+                })
+            }),
+            "/v1/phone/sms/threads" => self.get_only(req, |r| {
+                self.act(r, |r2| self.comms.handle_sms_threads(&self.phone, r2))
+            }),
+            "/v1/phone/sms/messages" => self.get_only(req, |r| {
+                self.act(r, |r2| self.comms.handle_sms_messages(&self.phone, r2))
+            }),
+            "/v1/phone/sms/send" => self.post_only(req, |r| {
+                self.act(r, |r2| self.comms.handle_sms_send(&self.phone, r2))
+            }),
+            "/v1/phone/contacts" => self.get_only(req, |r| {
+                self.act(r, |r2| self.comms.handle_contacts(&self.phone, r2))
+            }),
+            "/v1/pausemusic" => match req.method.as_str() {
+                "GET" | "HEAD" => self.comms.handle_pausemusic_get(),
+                "POST" => self.act(req, |r| self.comms.handle_pausemusic_post(r)),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
 
             _ if is_hub_proxy_path(path) => self.hub.handle_proxy(req, &self.store),
 

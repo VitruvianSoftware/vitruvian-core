@@ -35,10 +35,11 @@ This phone talks to the Macs you add, to Vitruvian Software's crash server if cr
    Trackpad gestures and key presses are sent to your paired Mac over Bluetooth HID, presenting the phone as a keyboard and mouse. Nothing else in the app uses Bluetooth for data.
 
 5. **Phone Bridge (off until you turn it on).**
-   Phone Bridge starts turned off. When you switch **Run Phone Bridge** on in **Settings → Phone Bridge**, the phone holds an outbound connection to your paired Mac helper so AI agents on your Mac can read texts, contacts, call history, and location, and use notifications and screen control, within the permissions you grant:
-   - Reading tools (`phone.status`, `notifications.list`, `sms.list`, `contacts.search`, `calls.log`, `location.current`, `screen.screenshot`, `screen.tree`) run without an interactive prompt and are recorded in the call log.
-   - Action tools (`apps.open`, `notifications.dismiss`, `screen.tap`, `screen.long_press`, `screen.swipe`, `screen.type`, `screen.key`) are refused unless you open the trust window (**1 hour**, **8 hours**, or **Always** after confirmation).
-   - Outbound tools (`sms.send`, `calls.dial`, `notifications.reply`) ask you to approve each request on the phone (waiting up to 60 seconds), unless the trust window (**1 hour**, **8 hours**, or **Always**) is open.
+   Phone Bridge starts turned off. When you switch **Run Phone Bridge** on in **Settings → Phone Bridge**, the phone holds an outbound connection to your paired Mac helper so AI agents and your Atrium companion UI on your Mac can read texts, contacts, call history, and location, and use notifications and screen control, within the permissions you grant:
+   - Reading tools (`phone.status`, `notifications.list`, `sms.list`, `sms.threads`, `sms.thread`, `contacts.list`, `contacts.search`, `calls.log`, `location.current`, `screen.screenshot`, `screen.tree`) run without an interactive prompt and are recorded in the call log.
+   - Action tools (`apps.open`, `notifications.dismiss`, `screen.tap`, `screen.long_press`, `screen.swipe`, `screen.type`, `screen.key`, and muting the ringer via `phone.telephony.action`) are refused unless you open the trust window (**1 hour**, **8 hours**, or **Always** after confirmation).
+   - Outbound tools (`sms.send`, `calls.dial`, `notifications.reply`, and declining/replying via `phone.telephony.action`) ask you to approve each request on the phone (waiting up to 60 seconds), unless the trust window (**1 hour**, **8 hours**, or **Always**) is open.
+   - Live comms mirroring (**Mirror notifications to Mac**, **Share live call state & caller ID**, **Mirror incoming SMS alerts**) starts off by default. Only when you enable a switch (and grant its Android permission) does the phone forward those real-time events directly to your paired Mac helper over your private connection. Notification mirroring supports a local per-app allowlist/blocklist and suppresses ongoing or sensitive alerts; notification text, reply bodies, and SMS contents are redacted from Mac helper and phone audit logs.
 
    The Phone Bridge page displays the last 20 requests from the local audit log.
 

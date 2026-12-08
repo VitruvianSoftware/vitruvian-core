@@ -501,7 +501,7 @@ impl ContinuityState {
         }
     }
 
-    fn emit_mac_event(&self, event: &str, data_json: &str) {
+    pub(crate) fn emit_mac_event(&self, event: &str, data_json: &str) {
         if let Ok(mut hist) = self.recent_mac_events.lock() {
             if hist.len() >= MAX_STORED_EVENTS {
                 hist.pop_front();
@@ -1184,6 +1184,16 @@ impl ContinuityState {
 
     /// `POST /v1/phone/events` (act tier)
     pub fn handle_phone_events(&self, phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
+        self.handle_phone_events_with_comms(phone, None, req)
+    }
+
+    /// `POST /v1/phone/events` (act tier) with Slice 2 Comms state integration.
+    pub fn handle_phone_events_with_comms(
+        &self,
+        phone: &PhoneBridge,
+        comms: Option<&crate::comms::CommsState>,
+        req: &HttpRequest,
+    ) -> HttpResponse {
         if req.body.len() > MAX_EVENT_BATCH_BYTES {
             return HttpResponse::json_error(413, "event batch exceeds 256 KiB");
         }
@@ -1196,6 +1206,19 @@ impl ContinuityState {
         if events.len() > MAX_EVENTS_PER_BATCH {
             return HttpResponse::json_error(400, "too many events in batch (max 64)");
         }
+        let batch_device_id = {
+            let from_body = val.get_str("device_id").trim();
+            if !from_body.is_empty() {
+                from_body.to_string()
+            } else {
+                let from_hdr = req.header("X-Device-Id").trim();
+                if !from_hdr.is_empty() {
+                    from_hdr.to_string()
+                } else {
+                    phone.primary_device_id().unwrap_or_default()
+                }
+            }
+        };
         let mut processed = 0usize;
         for ev in events {
             let kind = ev.get_str("type");
@@ -1223,6 +1246,67 @@ impl ContinuityState {
                             self.record_phone_clipboard(text);
                             let _ = self.mac_ops.clipboard_set(text);
                         }
+                        processed += 1;
+                    }
+                }
+                "notification.posted" => {
+                    if let Some(c) = comms {
+                        if let Some(notif) =
+                            c.ingest_notification_posted(&batch_device_id, &payload)
+                        {
+                            // Redact notification title/text from logs.
+                            log_line(&format!(
+                                "phone-events: notification.posted pkg={:?}",
+                                notif.package
+                            ));
+                            self.emit_mac_event(
+                                "notification.posted",
+                                &notif.to_json_value().to_json_string(),
+                            );
+                            processed += 1;
+                        }
+                    }
+                }
+                "notification.removed" => {
+                    if let Some(c) = comms {
+                        if let Some(key) = c.ingest_notification_removed(&batch_device_id, &payload)
+                        {
+                            log_line("phone-events: notification.removed");
+                            let mut ev_obj = JsonObject::new();
+                            ev_obj.push("key", JsonValue::Str(key));
+                            if !batch_device_id.is_empty() {
+                                ev_obj.push("device_id", JsonValue::Str(batch_device_id.clone()));
+                            }
+                            self.emit_mac_event(
+                                "notification.removed",
+                                &ev_obj.into_value().to_json_string(),
+                            );
+                            processed += 1;
+                        }
+                    }
+                }
+                "telephony.state" => {
+                    if let Some(c) = comms {
+                        if let Some(cs) =
+                            c.ingest_telephony_state(phone, &batch_device_id, &payload)
+                        {
+                            // Redact caller number/name from logs.
+                            log_line(&format!("phone-events: telephony.state state={}", cs.state));
+                            self.emit_mac_event(
+                                "telephony.state",
+                                &cs.to_json_value().to_json_string(),
+                            );
+                            processed += 1;
+                        }
+                    }
+                }
+                "sms.received" => {
+                    // Validate minimal structure; never log message body or sender PII.
+                    let from = payload.get_str("address").trim();
+                    let fallback_from = payload.get_str("from").trim();
+                    if !from.is_empty() || !fallback_from.is_empty() {
+                        log_line("phone-events: sms.received");
+                        self.emit_mac_event("sms.received", &payload.to_json_string());
                         processed += 1;
                     }
                 }

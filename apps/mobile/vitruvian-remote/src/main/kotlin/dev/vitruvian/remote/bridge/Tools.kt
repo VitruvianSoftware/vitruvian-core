@@ -330,22 +330,26 @@ public object PhoneTools {
           else ->
               requirePermission(context, "send_sms")
                   ?: runCatching {
-                        val manager = smsManager(context)
-                        // divideMessage + sendMultipart, always: a single-part
-                        // send silently truncates anything over 160 characters,
-                        // and the caller is told the message was sent.
-                        val parts = manager.divideMessage(body)
-                        manager.sendMultipartTextMessage(to, null, parts, null, null)
+                        sendMultipartSms(context, to, body)
                         ToolResult(
                             JSONObject()
                                 .put("sent", true)
                                 .put("to", to)
-                                .put("parts", parts.size)
+                                .put("parts", smsManager(context).divideMessage(body).size)
                                 .toString())
                       }
                       .getOrElse { ToolResult("could not send: ${it.message}", true) }
         }
       }
+
+  internal fun sendMultipartSms(context: Context, to: String, body: String): Int {
+    val manager = smsManager(context)
+    // divideMessage + sendMultipart, always: a single-part send silently truncates anything over
+    // 160 characters, and the caller is told the message was sent.
+    val parts = manager.divideMessage(body)
+    manager.sendMultipartTextMessage(to, null, parts, null, null)
+    return parts.size
+  }
 
   private fun smsManager(context: Context): SmsManager =
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1632,7 +1636,7 @@ public object PhoneTools {
    * forgotten, because forgetting it means a SecurityException the agent sees as a stack trace
    * instead of the sentence that names the button.
    */
-  private fun requirePermission(context: Context, id: String): ToolResult? {
+  internal fun requirePermission(context: Context, id: String): ToolResult? {
     val row = BridgePermissions.byId(id) ?: return null
     if (BridgePermissions.granted(context, row)) return null
     return ToolResult(BridgePermissions.missing(row), true)
@@ -1645,7 +1649,7 @@ public object PhoneTools {
    * with no messaging app at all -- and the caller has already checked the permission, so the
    * honest answer here is an empty list rather than a crash inside the bridge.
    */
-  private fun query(
+  internal fun query(
       context: Context,
       uri: Uri,
       projection: Array<String>,
@@ -1659,7 +1663,7 @@ public object PhoneTools {
     }
   }
 
-  private fun iso(epochMillis: Long): String =
+  internal fun iso(epochMillis: Long): String =
       DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(epochMillis))
 
   private const val DEFAULT_ROWS = 20

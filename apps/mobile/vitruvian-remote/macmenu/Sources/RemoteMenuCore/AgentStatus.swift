@@ -102,6 +102,57 @@ public struct PhoneConnectivity: Decodable, Equatable, Sendable {
     }
 }
 
+/// Live phone call state reported via `POST /v1/phone/events` (`telephony.state`).
+public struct PhoneCallState: Decodable, Equatable, Sendable {
+    public var state: String
+    public var number: String?
+    public var name: String?
+
+    public init(state: String, number: String? = nil, name: String? = nil) {
+        self.state = state
+        self.number = number
+        self.name = name
+    }
+
+    public var isActive: Bool {
+        let s = state.lowercased()
+        return s == "ringing" || s == "offhook"
+    }
+
+    public var displayCaller: String {
+        if let name, !name.isEmpty { return name }
+        if let number, !number.isEmpty { return number }
+        return "Incoming call"
+    }
+}
+
+/// Status of the opt-in `pausemusic` auto-pause controller from `GET /v1/pausemusic`.
+public struct PauseMusicStatus: Decodable, Equatable, Sendable {
+    public var enabled: Bool
+    public var resumeAfterCall: Bool
+    public var pausedByCall: Bool
+    public var pausedPlayers: [String]
+
+    public init(
+        enabled: Bool = false,
+        resumeAfterCall: Bool = true,
+        pausedByCall: Bool = false,
+        pausedPlayers: [String] = []
+    ) {
+        self.enabled = enabled
+        self.resumeAfterCall = resumeAfterCall
+        self.pausedByCall = pausedByCall
+        self.pausedPlayers = pausedPlayers
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case resumeAfterCall = "resume_after_call"
+        case pausedByCall = "paused_by_call"
+        case pausedPlayers = "paused_players"
+    }
+}
+
 /// Active Find This Mac alert state from `GET /v1/find-mac`.
 public struct FindMacStatus: Decodable, Equatable, Sendable {
     public var ringing: Bool
@@ -149,6 +200,7 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
     public var tools: [String]?
     public var battery: PhoneBattery?
     public var connectivity: PhoneConnectivity?
+    public var callState: PhoneCallState?
 
     public init(
         connected: Bool,
@@ -156,7 +208,8 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
         since: String? = nil,
         tools: [String]? = nil,
         battery: PhoneBattery? = nil,
-        connectivity: PhoneConnectivity? = nil
+        connectivity: PhoneConnectivity? = nil,
+        callState: PhoneCallState? = nil
     ) {
         self.connected = connected
         self.device = device
@@ -164,6 +217,12 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
         self.tools = tools
         self.battery = battery
         self.connectivity = connectivity
+        self.callState = callState
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case connected, device, since, tools, battery, connectivity
+        case callState = "call_state"
     }
 
     /// Concise one-line summary of phone battery and network telemetry, or nil when unreported.
@@ -234,6 +293,8 @@ public struct StatusSnapshot: Equatable, Sendable {
     public var latestPhoneApp: String?
     /// Active Find This Mac alert state (`GET /v1/find-mac`).
     public var findMac: FindMacStatus?
+    /// PauseMusic state (`GET /v1/pausemusic`).
+    public var pauseMusic: PauseMusicStatus?
 
     public init(
         state: AgentState,
@@ -241,7 +302,8 @@ public struct StatusSnapshot: Equatable, Sendable {
         phone: PhoneLink? = nil,
         tailnetReachable: Bool? = nil,
         latestPhoneApp: String? = nil,
-        findMac: FindMacStatus? = nil
+        findMac: FindMacStatus? = nil,
+        pauseMusic: PauseMusicStatus? = nil
     ) {
         self.state = state
         self.health = health
@@ -249,6 +311,7 @@ public struct StatusSnapshot: Equatable, Sendable {
         self.tailnetReachable = tailnetReachable
         self.latestPhoneApp = latestPhoneApp
         self.findMac = findMac
+        self.pauseMusic = pauseMusic
     }
 
     /// Said only when the linked phone runs an older Vitruvian Remote than the
