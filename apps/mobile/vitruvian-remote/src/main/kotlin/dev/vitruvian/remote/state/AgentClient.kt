@@ -552,8 +552,14 @@ public data class AgentPhoneLink(
  * Everything runs on the IO dispatcher; the timeouts are short because a stalled read must show up
  * as "unreachable" within a couple of seconds, not hang a dashboard.
  */
-public class AgentClient(baseUrl: String, private val token: String = "") {
-  private val base = normalize(baseUrl)
+public class AgentClient(
+    baseUrl: String,
+    private val token: String = "",
+    lanBaseUrl: String? = null,
+) {
+  private val primaryBase = normalize(baseUrl)
+  private val lanBase =
+      lanBaseUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::normalize)?.takeIf { it != primaryBase }
 
   // --- read: no auth, the tailnet is the boundary -----------------------
 
@@ -1077,55 +1083,74 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
       handle: ExecStreamHandle,
       onLine: (String, String) -> Unit,
   ): ExecResult {
-    val conn = URL(base + path).openConnection() as HttpURLConnection
-    handle.attach(conn)
+    val candidates = candidateBases()
+    var lastIo: java.io.IOException? = null
     var exitCode = STREAM_NO_EXIT
     var durationMs = 0
-    val parser = SseParser()
-    val consume = { event: SseEvent ->
-      when (event.name) {
-        "line" -> {
-          val o = runCatching { JSONObject(event.data) }.getOrNull()
-          if (o != null) onLine(o.optString("stream", "stdout"), o.optString("text"))
+    for ((index, candidate) in candidates.withIndex()) {
+      if (handle.cancelled) break
+      exitCode = STREAM_NO_EXIT
+      durationMs = 0
+      val parser = SseParser()
+      val consume = { event: SseEvent ->
+        when (event.name) {
+          "line" -> {
+            val o = runCatching { JSONObject(event.data) }.getOrNull()
+            if (o != null) onLine(o.optString("stream", "stdout"), o.optString("text"))
+          }
+          "exit" -> {
+            val o = runCatching { JSONObject(event.data) }.getOrNull()
+            if (o != null) {
+              exitCode = o.optInt("exit_code", STREAM_NO_EXIT)
+              durationMs = o.optInt("duration_ms", 0)
+            }
+          }
+          else -> Unit
         }
-        "exit" -> {
-          val o = runCatching { JSONObject(event.data) }.getOrNull()
-          if (o != null) {
-            exitCode = o.optInt("exit_code", STREAM_NO_EXIT)
-            durationMs = o.optInt("duration_ms", 0)
+      }
+      val conn = URL(candidate + path).openConnection() as HttpURLConnection
+      handle.attach(conn)
+      var connected = false
+      try {
+        conn.connectTimeout = CONNECT_TIMEOUT_MS
+        // No read timeout: a keepalive comment arrives every 15 s while a
+        // command is quiet, but a read deadline here would cut off a long
+        // build the moment the agent had nothing to say.
+        conn.readTimeout = 0
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Accept", "text/event-stream")
+        conn.setRequestProperty("Content-Type", "application/json")
+        if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        raiseFor(conn, path)
+        connected = true
+        rememberEndpoint(candidate)
+        conn.inputStream.reader(Charsets.UTF_8).use { reader ->
+          val buffer = CharArray(STREAM_BUFFER)
+          while (true) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            parser.feed(String(buffer, 0, read), consume)
           }
         }
-        else -> Unit
-      }
-    }
-    try {
-      conn.connectTimeout = CONNECT_TIMEOUT_MS
-      // No read timeout: a keepalive comment arrives every 15 s while a
-      // command is quiet, but a read deadline here would cut off a long
-      // build the moment the agent had nothing to say.
-      conn.readTimeout = 0
-      conn.requestMethod = "POST"
-      conn.doOutput = true
-      conn.setRequestProperty("Accept", "text/event-stream")
-      conn.setRequestProperty("Content-Type", "application/json")
-      if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
-      conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-      raiseFor(conn, path)
-      conn.inputStream.reader(Charsets.UTF_8).use { reader ->
-        val buffer = CharArray(STREAM_BUFFER)
-        while (true) {
-          val read = reader.read(buffer)
-          if (read < 0) break
-          parser.feed(String(buffer, 0, read), consume)
+        parser.close(consume)
+        lastIo = null
+        break
+      } catch (e: java.io.IOException) {
+        // A hang-up is not a failure: it is what Stop does. Anything else before the stream starts
+        // can fall back to the alternate address.
+        if (handle.cancelled) {
+          lastIo = null
+          break
         }
+        if (connected || index == candidates.lastIndex) throw e
+        lastIo = e
+      } finally {
+        conn.disconnect()
       }
-      parser.close(consume)
-    } catch (e: java.io.IOException) {
-      // A hang-up is not a failure: it is what Stop does. Anything else is.
-      if (!handle.cancelled) throw e
-    } finally {
-      conn.disconnect()
     }
+    if (lastIo != null) throw lastIo
     return ExecResult(
         exitCode = exitCode,
         durationMs = durationMs,
@@ -1153,37 +1178,46 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
       onEvent: (SseEvent) -> Unit,
   ): Unit =
       withContext(Dispatchers.IO) {
-        val conn = URL(base + "/v1/phone/link").openConnection() as HttpURLConnection
-        handle.attach(conn)
-        val parser = SseParser()
-        try {
-          conn.connectTimeout = CONNECT_TIMEOUT_MS
-          // No read deadline: `ping` arrives every 20 s, and a link that is
-          // idle because nobody on the Mac has called a tool is the normal
-          // case rather than a stall.
-          conn.readTimeout = 0
-          conn.requestMethod = "POST"
-          conn.doOutput = true
-          conn.setRequestProperty("Accept", "text/event-stream")
-          conn.setRequestProperty("Content-Type", "application/json")
-          if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
-          conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-          raiseFor(conn, "/v1/phone/link")
-          conn.inputStream.reader(Charsets.UTF_8).use { reader ->
-            val buffer = CharArray(STREAM_BUFFER)
-            while (true) {
-              val read = reader.read(buffer)
-              if (read < 0) break
-              parser.feed(String(buffer, 0, read), onEvent)
+        val candidates = candidateBases()
+        for ((index, candidate) in candidates.withIndex()) {
+          if (handle.cancelled) break
+          val conn = URL(candidate + "/v1/phone/link").openConnection() as HttpURLConnection
+          handle.attach(conn)
+          val parser = SseParser()
+          var connected = false
+          try {
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            // No read deadline: `ping` arrives every 20 s, and a link that is
+            // idle because nobody on the Mac has called a tool is the normal
+            // case rather than a stall.
+            conn.readTimeout = 0
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setRequestProperty("Accept", "text/event-stream")
+            conn.setRequestProperty("Content-Type", "application/json")
+            if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            raiseFor(conn, "/v1/phone/link")
+            connected = true
+            rememberEndpoint(candidate)
+            conn.inputStream.reader(Charsets.UTF_8).use { reader ->
+              val buffer = CharArray(STREAM_BUFFER)
+              while (true) {
+                val read = reader.read(buffer)
+                if (read < 0) break
+                parser.feed(String(buffer, 0, read), onEvent)
+              }
             }
+            parser.close(onEvent)
+            break
+          } catch (e: java.io.IOException) {
+            // Stopping the bridge closes the socket, which is an IOException on
+            // a thread blocked in read(). That is the Stop button working.
+            if (handle.cancelled) break
+            if (connected || index == candidates.lastIndex) throw e
+          } finally {
+            conn.disconnect()
           }
-          parser.close(onEvent)
-        } catch (e: java.io.IOException) {
-          // Stopping the bridge closes the socket, which is an IOException on
-          // a thread blocked in read(). That is the Stop button working.
-          if (!handle.cancelled) throw e
-        } finally {
-          conn.disconnect()
         }
       }
 
@@ -1216,25 +1250,84 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
   public suspend fun phone(): AgentPhoneLink =
       withContext(Dispatchers.IO) { parsePhone(get("/v1/phone")) }
 
+  // --- Vitruvian Hub ----------------------------------------------------
+
+  /** `GET /v1/hub/status`: DashHub availability, profiles, and pages. */
+  public suspend fun hubStatus(): HubStatus =
+      withContext(Dispatchers.IO) { HubWire.parseStatus(get("/v1/hub/status")) }
+
+  /** `POST /v1/hub/session`: mints a short-lived bootstrap token for the Hub WebView. */
+  public suspend fun hubSession(): HubSession =
+      withContext(Dispatchers.IO) { HubWire.parseSession(post("/v1/hub/session", "{}")) }
+
+  /** The currently preferred active base URL (primary or LAN fallback) for this host. */
+  public fun activeBaseUrl(): String =
+      if (lanBase != null) {
+        activeEndpointByKey[endpointKey(primaryBase, lanBase)] ?: primaryBase
+      } else {
+        primaryBase
+      }
+
   // --- transport --------------------------------------------------------
 
-  private fun get(path: String, readTimeoutMs: Int = READ_TIMEOUT_MS): String {
-    val conn = URL(base + path).openConnection() as HttpURLConnection
-    try {
-      conn.connectTimeout = CONNECT_TIMEOUT_MS
-      conn.readTimeout = readTimeoutMs
-      conn.requestMethod = "GET"
-      conn.setRequestProperty("Accept", "application/json")
-      if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
-      raiseFor(conn, path)
-      return conn.inputStream.bufferedReader().use { it.readText() }
-    } finally {
-      conn.disconnect()
+  private fun candidateBases(): List<String> {
+    if (lanBase == null) return listOf(primaryBase)
+    val remembered = activeEndpointByKey[endpointKey(primaryBase, lanBase)]
+    return if (remembered == lanBase) listOf(lanBase, primaryBase) else listOf(primaryBase, lanBase)
+  }
+
+  private fun rememberEndpoint(baseUrl: String) {
+    if (lanBase != null) {
+      activeEndpointByKey[endpointKey(primaryBase, lanBase)] = baseUrl
     }
   }
 
+  private fun <T> withEndpointFallback(block: (String) -> T): T {
+    val candidates = candidateBases()
+    var lastError: java.io.IOException? = null
+    for ((index, candidate) in candidates.withIndex()) {
+      try {
+        val result = block(candidate)
+        rememberEndpoint(candidate)
+        return result
+      } catch (e: java.io.IOException) {
+        lastError = e
+        if (index == candidates.lastIndex) throw e
+      } catch (e: AgentAuthException) {
+        rememberEndpoint(candidate)
+        throw e
+      } catch (e: AgentNotFoundException) {
+        rememberEndpoint(candidate)
+        throw e
+      } catch (e: AgentUnavailableException) {
+        rememberEndpoint(candidate)
+        throw e
+      } catch (e: AgentRequestException) {
+        rememberEndpoint(candidate)
+        throw e
+      }
+    }
+    throw lastError ?: java.io.IOException("no reachable endpoint")
+  }
+
+  private fun get(path: String, readTimeoutMs: Int = READ_TIMEOUT_MS): String =
+      withEndpointFallback { base ->
+        val conn = URL(base + path).openConnection() as HttpURLConnection
+        try {
+          conn.connectTimeout = CONNECT_TIMEOUT_MS
+          conn.readTimeout = readTimeoutMs
+          conn.requestMethod = "GET"
+          conn.setRequestProperty("Accept", "application/json")
+          if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+          raiseFor(conn, path)
+          conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+          conn.disconnect()
+        }
+      }
+
   /** The one endpoint that answers with something other than JSON. */
-  private fun getBytes(path: String): ByteArray {
+  private fun getBytes(path: String): ByteArray = withEndpointFallback { base ->
     val conn = URL(base + path).openConnection() as HttpURLConnection
     try {
       conn.connectTimeout = CONNECT_TIMEOUT_MS
@@ -1246,7 +1339,7 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
       conn.setRequestProperty("Accept", "image/jpeg")
       if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
       raiseFor(conn, path)
-      return conn.inputStream.use { it.readBytes() }
+      conn.inputStream.use { it.readBytes() }
     } finally {
       conn.disconnect()
     }
@@ -1257,7 +1350,7 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
       body: String,
       authenticated: Boolean = true,
       readTimeoutMs: Int = READ_TIMEOUT_MS,
-  ): String {
+  ): String = withEndpointFallback { base ->
     val conn = URL(base + path).openConnection() as HttpURLConnection
     try {
       conn.connectTimeout = CONNECT_TIMEOUT_MS
@@ -1271,7 +1364,7 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
       }
       conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
       raiseFor(conn, path)
-      return conn.inputStream.bufferedReader().use { it.readText() }
+      conn.inputStream.bufferedReader().use { it.readText() }
     } finally {
       conn.disconnect()
     }
@@ -1350,6 +1443,19 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
 
     /** No `exit` event arrived: the stream ended without the agent saying how. */
     private const val STREAM_NO_EXIT = -1
+
+    private val activeEndpointByKey = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun endpointKey(primary: String, lan: String?): String =
+        if (lan == null) primary else "$primary|$lan"
+
+    /** Builds an [AgentClient] configured with primary URL, bearer token, and optional LAN URL. */
+    public fun forHost(host: AgentHostEntry): AgentClient =
+        AgentClient(host.url, host.token, host.lanBaseUrl)
+
+    internal fun clearSessionEndpoints() {
+      activeEndpointByKey.clear()
+    }
 
     /**
      * Accepts what a person types - `100.64.0.12`, `atlas.example.ts.net:7411`,

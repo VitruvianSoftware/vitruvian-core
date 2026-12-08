@@ -30,6 +30,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import dev.vitruvian.design.VitruvianTheme
+import dev.vitruvian.remote.bridge.BridgeHub
 import dev.vitruvian.remote.overlays.BridgeBanner
 import dev.vitruvian.remote.overlays.ConfirmDialog
 import dev.vitruvian.remote.overlays.MacroEditor
@@ -42,6 +43,7 @@ import dev.vitruvian.remote.screens.ConsoleScreen
 import dev.vitruvian.remote.screens.FallbackUrlDialog
 import dev.vitruvian.remote.screens.HomeScreen
 import dev.vitruvian.remote.screens.HostsScreen
+import dev.vitruvian.remote.screens.HubScreen
 import dev.vitruvian.remote.screens.MacScreen
 import dev.vitruvian.remote.screens.PhoneBridgeScreen
 import dev.vitruvian.remote.screens.RemoteScreen
@@ -65,17 +67,23 @@ public fun RemoteApp(state: RemoteState) {
   // Hosts screen's refresh setting says.
   LaunchedEffect(state) { state.runClaudePermissions() }
   val dark = Derive.isDarkTheme(state.themeMode, isSystemInDarkTheme())
+  val hubActive = state.effectiveScreen == Screen.Hub
+  SideEffect { BridgeHub.isHubForeground = state.foreground && hubActive }
   VitruvianTheme(dark = dark) {
     SystemBarsFollowTheme(dark = dark)
     val layout = rememberDeviceLayout()
-    RemoteShell(state = state, layout = layout) { screen ->
-      OfflineBanner(state)
-      PairingBanner(state)
-      BridgeBanner(state)
-      if (Derive.showsUnpairedEmptyState(screen, state.isUnpaired)) {
-        UnpairedState(state)
-      } else {
-        ScreenContent(state = state, screen = screen)
+    if (hubActive) {
+      HubScreen(state = state, layout = layout)
+    } else {
+      RemoteShell(state = state, layout = layout) { screen ->
+        OfflineBanner(state)
+        PairingBanner(state)
+        BridgeBanner(state)
+        if (Derive.showsUnpairedEmptyState(screen, state.isUnpaired)) {
+          UnpairedState(state)
+        } else {
+          ScreenContent(state = state, screen = screen)
+        }
       }
     }
     ConfirmDialog(state)
@@ -102,6 +110,7 @@ private fun ColumnScope.ScreenContent(state: RemoteState, screen: Screen) {
     Screen.Hosts -> HostsScreen(state)
     Screen.PhoneBridge -> PhoneBridgeScreen(state)
     Screen.About -> AboutScreen(state)
+    Screen.Hub -> Unit
   }
 }
 

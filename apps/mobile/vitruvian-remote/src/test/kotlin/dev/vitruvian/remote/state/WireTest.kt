@@ -22,6 +22,7 @@ package dev.vitruvian.remote.state
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1044,5 +1045,96 @@ public class WireTest {
   fun `an old notification's HomeSpeaker link opens Vitruvian Speaker`() {
     assertEquals("speaker", DeepLink.appsModule("vitruvian-remote://apps/homespeaker"))
     assertEquals("speaker", DeepLink.appsModule("vitruvian-remote://apps/speaker"))
+  }
+
+  @Test
+  fun `HostCodec preserves optional lanBaseUrl across encode and decode`() {
+    val entries =
+        listOf(
+            AgentHostEntry(
+                id = "h1",
+                alias = "Studio",
+                url = "https://studio.tailnet.ts.net:8765",
+                token = "tok1",
+                mac = "aa:bb:cc:dd:ee:ff",
+                lanBaseUrl = "http://192.168.1.42:8765",
+            ),
+            AgentHostEntry(
+                id = "h2",
+                alias = "Air",
+                url = "http://192.168.1.99:8765",
+                token = "",
+                mac = "",
+            ),
+        )
+    val decoded = HostCodec.decode(HostCodec.encode(entries))
+    assertEquals(entries, decoded)
+    assertEquals("http://192.168.1.42:8765", decoded[0].lanBaseUrl)
+    assertNull(decoded[1].lanBaseUrl)
+  }
+
+  @Test
+  fun `DeepLink parses lan URL in pairing QR and hub deep link show parameter`() {
+    val pair =
+        DeepLink.pairing(
+            "vitruvian-remote://pair?code=123456&name=MacStudio&url=https://mac.ts.net&lan=http://192.168.1.42:8765")
+    assertNotNull(pair)
+    assertEquals("123456", pair!!.code)
+    assertEquals("MacStudio", pair.name)
+    assertEquals("https://mac.ts.net", pair.url)
+    assertEquals("http://192.168.1.42:8765", pair.lanBaseUrl)
+
+    assertEquals("hub", DeepLink.screen("vitruvian-remote://hub?show=profile:desk"))
+    assertEquals("profile:desk", DeepLink.hubShow("vitruvian-remote://hub?show=profile%3Adesk"))
+    assertEquals("vitruvian-remote://hub", DeepLink.hubUri())
+    assertEquals(
+        "vitruvian-remote://hub?show=profile%3Adesk",
+        DeepLink.hubUri("profile:desk"),
+    )
+  }
+
+  @Test
+  fun `HubWire parses status, session, bootstrap URLs, and enforces same-origin navigation`() {
+    val status =
+        HubWire.parseStatus(
+            """
+            {
+              "available": true,
+              "reason": "",
+              "profiles": [{"id": "desk", "name": "Desk Stand"}],
+              "pages": [{"id": "home", "name": "Home"}, {"id": "cluster", "name": "Cluster"}]
+            }
+            """
+                .trimIndent())
+    assertTrue(status.available)
+    assertEquals(listOf(HubProfile("desk", "Desk Stand")), status.profiles)
+    assertEquals(2, status.pages.size)
+
+    val session =
+        HubWire.parseSession(
+            """{"session_token":"sess-abc","bootstrap_url":"/hub?_vhub_session=sess-abc"}""")
+    assertEquals("sess-abc", session.sessionToken)
+    assertEquals(
+        "https://mac.ts.net:8765/hub?_vhub_session=sess-abc&profile=desk",
+        HubWire.bootstrapUrl(
+            "https://mac.ts.net:8765",
+            session.bootstrapUrl,
+            "profile:desk",
+        ),
+    )
+    assertEquals(
+        "http://192.168.1.42:8765/hub?_vhub_session=sess-abc&pages=home%2Ccluster",
+        HubWire.bootstrapUrl(
+            "http://192.168.1.42:8765",
+            "/hub?_vhub_session=sess-abc",
+            "pages:home,cluster",
+        ),
+    )
+
+    assertTrue(
+        HubWire.isSameOrigin("http://192.168.1.42:8765/api/events", "http://192.168.1.42:8765"))
+    assertTrue(HubWire.isSameOrigin("https://mac.ts.net/hub?profile=desk", "https://mac.ts.net"))
+    assertFalse(HubWire.isSameOrigin("https://github.com/vitruvian", "http://192.168.1.42:8765"))
+    assertFalse(HubWire.isSameOrigin("http://192.168.1.42:9999/other", "http://192.168.1.42:8765"))
   }
 }
