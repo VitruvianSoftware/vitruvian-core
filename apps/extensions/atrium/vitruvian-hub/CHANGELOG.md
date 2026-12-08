@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.7...vitruvian-hub-v0.1.8) (2026-12-08)
+
+
+### Features
+
+* **agent-telemetry,vitruvian-hub,vitruvian-atrium:** add shared Swift telemetry package and standalone Hub widget ([#6102](https://github.com/VitruvianSoftware/vitruvian-core/issues/6102)) ([4c1ffc1](https://github.com/VitruvianSoftware/vitruvian-core/commit/4c1ffc13318a4b70f166ec29c3048aee7da51bc9))
+
 ## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.6...vitruvian-hub-v0.1.7) (2026-12-08)
 
 
