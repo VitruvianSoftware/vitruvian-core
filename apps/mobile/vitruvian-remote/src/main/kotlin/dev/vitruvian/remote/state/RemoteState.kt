@@ -153,6 +153,11 @@ public class RemoteState(
      */
     private val phoneVoices: PhoneVoices? = null,
     /**
+     * Persisted Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) folder grants and picker.
+     * Null in previews and tests, where the SAF folders plate renders empty/unavailable cleanly.
+     */
+    private val saf: SafControl? = null,
+    /**
      * Where fire-and-forget actions run.
      *
      * Everything that reaches the Mac over HTTP is a round trip, and none of it may block the frame
@@ -901,6 +906,46 @@ public class RemoteState(
   private var presenterMoveInFlight: Boolean = false
   private var presenterPendingDx: Float = 0f
   private var presenterPendingDy: Float = 0f
+
+  // --- Slice 4: Input Fallback, Allow-listed Commands, SAF Folders, KDE LAN ---
+
+  public var inputTransportMode: InputTransportMode by
+      mutableStateOf(persistence.inputTransportMode)
+    private set
+
+  public val resolvedInputTransport: ResolvedInputTransport
+    get() =
+        Slice4Policy.resolveInputTransport(
+            mode = inputTransportMode,
+            hidConnected = hidLink == HidLinkState.Connected,
+            agentPaired = paired || isDemoMode,
+        )
+
+  public var inputFallbackError: String by mutableStateOf("")
+    private set
+
+  public var agentCommands: AgentCommandsState? by mutableStateOf(null)
+    private set
+
+  public var runningCommandId: String? by mutableStateOf(null)
+    private set
+
+  public var lastCommandResult: AgentCommandRunResult? by mutableStateOf(null)
+    private set
+
+  public var safRoots: List<SafRootSummary> by mutableStateOf(saf?.roots() ?: emptyList())
+    private set
+
+  public var kdePeersState: AgentKdePeersState? by mutableStateOf(null)
+    private set
+
+  public var kdePairPendingId: String? by mutableStateOf(null)
+    private set
+
+  private var agentPointerInFlight: Boolean = false
+  private var agentPointerDx: Float = 0f
+  private var agentPointerDy: Float = 0f
+  private var agentPointerButtons: Int = HidCodes.MOUSE_BUTTON_NONE
 
   // The v1.2 read surface.
   public var agentClaudeSessions: List<AgentClaudeSession>? by mutableStateOf(null)
@@ -8430,8 +8475,107 @@ public class RemoteState(
    * Mission Control, Spaces and friends: the chords the Vitruvian Deck board already proves work.
    */
   public fun sendMacChord(action: HidAction) {
+    if (resolvedInputTransport == ResolvedInputTransport.Agent && action is HidAction.Key) {
+      val spec = Slice4Policy.macKeyForHidUsage(action.modifiers, action.usage)
+      if (spec != null) {
+        sendAgentKey(spec)
+        log("info", "desktop · ${desktopLabel(action)} (agent)")
+        return
+      }
+    }
     sendHid(action)
     log("info", "desktop · ${desktopLabel(action)}")
+  }
+
+  public fun updateInputTransportMode(mode: InputTransportMode) {
+    inputTransportMode = mode
+    persistence.inputTransportMode = mode
+    inputFallbackError = ""
+    log("info", "input · transport ${mode.label}")
+  }
+
+  private fun sendAgentPointerBatch(dx: Float, dy: Float, buttons: Int) {
+    if (isDemoMode) {
+      inputFallbackError = ""
+      return
+    }
+    val client = actClient("input") ?: return
+    agentPointerDx = Slice4Policy.clampPointerDelta(agentPointerDx + dx)
+    agentPointerDy = Slice4Policy.clampPointerDelta(agentPointerDy + dy)
+    agentPointerButtons = buttons
+    if (agentPointerInFlight) return
+    agentPointerInFlight = true
+    scope.launch {
+      try {
+        while (agentPointerDx != 0f || agentPointerDy != 0f) {
+          val sendDx = agentPointerDx
+          val sendDy = agentPointerDy
+          agentPointerDx = 0f
+          agentPointerDy = 0f
+          runCatching { client.inputPointer(dx = sendDx, dy = sendDy) }
+              .onSuccess { inputFallbackError = "" }
+              .onFailure { e ->
+                inputFallbackError = failureText(e)
+                agentPointerDx = 0f
+                agentPointerDy = 0f
+                log("warn", "input · $inputFallbackError")
+                return@launch
+              }
+        }
+      } finally {
+        agentPointerInFlight = false
+      }
+    }
+  }
+
+  private fun sendAgentPointerAction(button: String, action: String) {
+    if (isDemoMode) {
+      inputFallbackError = ""
+      return
+    }
+    val client = actClient("input") ?: return
+    scope.launch {
+      runCatching { client.inputPointer(button = button, action = action) }
+          .onSuccess { inputFallbackError = "" }
+          .onFailure { e ->
+            inputFallbackError = failureText(e)
+            log("warn", "input · $inputFallbackError")
+          }
+    }
+  }
+
+  private fun sendAgentScroll(scrollDy: Float) {
+    if (isDemoMode) {
+      inputFallbackError = ""
+      return
+    }
+    val client = actClient("input") ?: return
+    val clamped = Slice4Policy.clampScrollDelta(scrollDy)
+    if (clamped == 0f) return
+    scope.launch {
+      runCatching { client.inputPointer(scrollDy = clamped) }
+          .onSuccess { inputFallbackError = "" }
+          .onFailure { e ->
+            inputFallbackError = failureText(e)
+            log("warn", "input · $inputFallbackError")
+          }
+    }
+  }
+
+  public fun sendAgentKey(spec: MacKeySpec) {
+    if (isDemoMode) {
+      inputFallbackError = ""
+      return
+    }
+    val client = actClient("input") ?: return
+    scope.launch {
+      runCatching { client.inputKey(spec.key, spec.modifiers) }
+          .onSuccess { inputFallbackError = "" }
+          .onFailure { e ->
+            inputFallbackError = failureText(e)
+            log("warn", "input · $inputFallbackError")
+          }
+    }
   }
 
   /**
@@ -8495,6 +8639,14 @@ public class RemoteState(
    * split across reports because one report carries only -127..127 per axis.
    */
   public fun movePointerBy(dx: Float, dy: Float, buttons: Int = HidCodes.MOUSE_BUTTON_NONE) {
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      val scaledX = dx * tuning.pointerGain
+      val scaledY = dy * tuning.pointerGain
+      if (scaledX != 0f || scaledY != 0f) {
+        sendAgentPointerBatch(scaledX, scaledY, buttons)
+      }
+      return
+    }
     var remainingX = (dx * tuning.pointerGain).roundToInt()
     var remainingY = (dy * tuning.pointerGain).roundToInt()
     if (remainingX == 0 && remainingY == 0) return
@@ -8514,6 +8666,10 @@ public class RemoteState(
     val notches = delta.toInt()
     scrollRemainder = delta - notches
     if (notches == 0) return false
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      sendAgentScroll(notches.toFloat())
+      return true
+    }
     return hid?.sendPointer(dx = 0, dy = 0, wheel = notches) ?: false
   }
 
@@ -8527,6 +8683,11 @@ public class RemoteState(
    * Mac rather than a pointer move. This is the one place a button is deliberately left pressed.
    */
   public fun beginDrag(): Boolean {
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      dragging = true
+      sendAgentPointerAction(button = "left", action = "down")
+      return true
+    }
     val sender = hid ?: return false
     if (!sender.sendPointer(dx = 0, dy = 0, buttons = HidCodes.MOUSE_BUTTON_LEFT)) {
       log("warn", "bluetooth · no host connected")
@@ -8551,16 +8712,36 @@ public class RemoteState(
   public fun endDrag() {
     if (!dragging) return
     dragging = false
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      sendAgentPointerAction(button = "left", action = "up")
+      return
+    }
     hid?.sendPointer(dx = 0, dy = 0, buttons = HidCodes.MOUSE_BUTTON_NONE)
   }
 
   /** Returns false when nothing was sent, so the caller can skip the haptic. */
-  public fun click(): Boolean = tapButton(HidCodes.MOUSE_BUTTON_LEFT)
+  public fun click(): Boolean {
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      sendAgentPointerAction(button = "left", action = "click")
+      return true
+    }
+    return tapButton(HidCodes.MOUSE_BUTTON_LEFT)
+  }
 
-  public fun rightClick(): Boolean = tapButton(HidCodes.MOUSE_BUTTON_RIGHT)
+  public fun rightClick(): Boolean {
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      sendAgentPointerAction(button = "right", action = "click")
+      return true
+    }
+    return tapButton(HidCodes.MOUSE_BUTTON_RIGHT)
+  }
 
   /** Scrolls the Mac. Positive scrolls up, matching the wheel axis. */
   public fun scroll(amount: Int) {
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      sendAgentScroll(amount.toFloat())
+      return
+    }
     hid?.sendPointer(dx = 0, dy = 0, wheel = amount)
   }
 
@@ -8637,6 +8818,97 @@ public class RemoteState(
         }
     runCatching { client.inhibit() }.onSuccess { agentInhibit = it }
     runCatching { client.pauseMusic() }.onSuccess { agentPauseMusic = it }
+    runCatching { client.commands() }.onSuccess { agentCommands = it }
+    runCatching { client.kdePeers() }.onSuccess { kdePeersState = it }
+  }
+
+  public fun refreshCommands() {
+    if (isDemoMode) return
+    val client = actClient("commands") ?: return
+    scope.launch {
+      runCatching { client.commands() }
+          .onSuccess { agentCommands = it }
+          .onFailure { e -> log("warn", "commands · ${failureText(e)}") }
+    }
+  }
+
+  public fun runConfiguredCommand(id: String) {
+    if (isDemoMode) {
+      lastCommandResult =
+          AgentCommandRunResult(
+              id = id,
+              name = id,
+              exitCode = 0,
+              stdout = "ok (demo)",
+              stderr = "",
+              timedOut = false,
+              durationMs = 12,
+          )
+      log("ok", "command · ran $id (demo)")
+      return
+    }
+    if (runningCommandId != null) return
+    val client = actClient("commands") ?: return
+    runningCommandId = id
+    scope.launch {
+      try {
+        runCatching { client.runConfiguredCommand(id) }
+            .onSuccess { res ->
+              lastCommandResult = res
+              log(
+                  if (res.exitCode == 0) "ok" else "warn",
+                  "command · ${res.name.ifBlank { res.id }} exited ${res.exitCode}",
+              )
+            }
+            .onFailure { e -> log("warn", "command · ${failureText(e)}") }
+      } finally {
+        runningCommandId = null
+      }
+    }
+  }
+
+  public fun refreshSafRoots() {
+    safRoots = saf?.roots() ?: emptyList()
+  }
+
+  public fun addSafFolder() {
+    saf?.requestAddFolder()
+  }
+
+  public fun revokeSafFolder(rootId: String) {
+    val port = saf ?: return
+    if (port.revokeFolder(rootId)) {
+      safRoots = port.roots()
+      log("info", "phone bridge · revoked folder $rootId")
+    }
+  }
+
+  public fun refreshKdePeers() {
+    if (isDemoMode) return
+    val client = actClient("kdeconnect") ?: return
+    scope.launch {
+      runCatching { client.kdePeers() }
+          .onSuccess { kdePeersState = it }
+          .onFailure { e -> log("warn", "kdeconnect · ${failureText(e)}") }
+    }
+  }
+
+  public fun kdePairAction(deviceId: String, action: String) {
+    if (isDemoMode || kdePairPendingId != null) return
+    val client = actClient("kdeconnect") ?: return
+    kdePairPendingId = deviceId
+    scope.launch {
+      try {
+        runCatching { client.kdePair(deviceId, action) }
+            .onSuccess {
+              log("ok", "kdeconnect · $action $deviceId")
+              runCatching { client.kdePeers() }.onSuccess { kdePeersState = it }
+            }
+            .onFailure { e -> log("warn", "kdeconnect · ${failureText(e)}") }
+      } finally {
+        kdePairPendingId = null
+      }
+    }
   }
 
   public fun selectMediaPlayer(playerId: String) {
@@ -9408,6 +9680,31 @@ public class RemoteState(
     val text = typed
     typed = ""
     if (text.isEmpty()) return
+
+    if (resolvedInputTransport == ResolvedInputTransport.Agent) {
+      val validated = Slice4Policy.validateInputText(text)
+      if (validated == null) {
+        log("warn", "keys · empty input")
+        return
+      }
+      if (isDemoMode) {
+        log("ok", "keys · typed ${validated.length} Unicode characters (demo)")
+        return
+      }
+      val client = actClient("input") ?: return
+      scope.launch {
+        runCatching { client.inputText(validated) }
+            .onSuccess {
+              inputFallbackError = ""
+              log("ok", "keys · typed ${validated.length} characters via Mac Agent")
+            }
+            .onFailure { e ->
+              inputFallbackError = failureText(e)
+              log("warn", "keys · $inputFallbackError")
+            }
+      }
+      return
+    }
 
     val sender = hid
     if (sender == null) {

@@ -50,6 +50,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public var autoStartAgent: Bool
     public var clipboardSyncEnabled: Bool
     public var pauseOnCall: Bool
+    public var kdeconnectLanEnabled: Bool
 
     public init(
         tailscale: Bool = true,
@@ -66,7 +67,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         execDir: String = "",
         autoStartAgent: Bool = true,
         clipboardSyncEnabled: Bool = false,
-        pauseOnCall: Bool = false
+        pauseOnCall: Bool = false,
+        kdeconnectLanEnabled: Bool = false
     ) {
         self.tailscale = tailscale
         self.allowLan = allowLan
@@ -83,6 +85,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         self.autoStartAgent = autoStartAgent
         self.clipboardSyncEnabled = clipboardSyncEnabled
         self.pauseOnCall = pauseOnCall
+        self.kdeconnectLanEnabled = kdeconnectLanEnabled
     }
 
     public static func clampInterval(_ seconds: Int) -> Int {
@@ -129,6 +132,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         case autoStartAgent = "auto_start_agent"
         case clipboardSyncEnabled = "clipboard_sync_enabled"
         case pauseOnCall = "pause_on_call"
+        case kdeconnectLanEnabled = "kdeconnect_lan_enabled"
     }
 
     public init(from decoder: Decoder) throws {
@@ -148,6 +152,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let autoStartAgent = try c.decodeIfPresent(Bool.self, forKey: .autoStartAgent) ?? true
         let clipboardSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardSyncEnabled) ?? false
         let pauseOnCall = try c.decodeIfPresent(Bool.self, forKey: .pauseOnCall) ?? false
+        let kdeconnectLanEnabled = try c.decodeIfPresent(Bool.self, forKey: .kdeconnectLanEnabled) ?? false
         self.init(
             tailscale: tailscale,
             allowLan: allowLan,
@@ -163,7 +168,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
             execDir: execDir,
             autoStartAgent: autoStartAgent,
             clipboardSyncEnabled: clipboardSyncEnabled,
-            pauseOnCall: pauseOnCall
+            pauseOnCall: pauseOnCall,
+            kdeconnectLanEnabled: kdeconnectLanEnabled
         )
     }
 
@@ -195,6 +201,9 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         }
         if pauseOnCall {
             args.append("--pause-on-call")
+        }
+        if kdeconnectLanEnabled {
+            args.append("--kdeconnect-lan")
         }
         let interval = clampedIntervalSeconds
         if interval != Self.defaultIntervalSeconds {
@@ -353,6 +362,16 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
                     settings.pauseOnCall = (v != "false" && v != "0")
                 } else {
                     settings.pauseOnCall = true
+                }
+            case "--kdeconnect-lan", "-kdeconnect-lan":
+                if let inlineValue {
+                    settings.kdeconnectLanEnabled = (inlineValue.lowercased() != "false" && inlineValue != "0")
+                } else if idx + 1 < flags.count, !flags[idx + 1].hasPrefix("-") {
+                    idx += 1
+                    let v = flags[idx].lowercased()
+                    settings.kdeconnectLanEnabled = (v != "false" && v != "0")
+                } else {
+                    settings.kdeconnectLanEnabled = true
                 }
             case "--interval", "-interval":
                 if let v = nextValue(), let secs = parseDurationSeconds(v) {

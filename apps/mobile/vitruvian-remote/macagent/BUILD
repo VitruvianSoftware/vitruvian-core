@@ -106,6 +106,8 @@ rust_library(
         "rs/src/http_util.rs",
         "rs/src/hub.rs",
         "rs/src/hubpair.rs",
+        "rs/src/input_commands.rs",
+        "rs/src/kdeconnect_lan.rs",
         "rs/src/lib.rs",
         "rs/src/mcp.rs",
         "rs/src/media.rs",
@@ -114,6 +116,7 @@ rust_library(
         "rs/src/pairpage.rs",
         "rs/src/permission.rs",
         "rs/src/phone.rs",
+        "rs/src/phone_files.rs",
         "rs/src/presenter.rs",
         "rs/src/questions.rs",
         "rs/src/sampler.rs",
@@ -128,7 +131,11 @@ rust_library(
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
-    deps = ["//apps/mobile/vitruvian-remote/macagent/metrics"],
+    deps = [
+        "//apps/mobile/vitruvian-remote/macagent/metrics",
+        "//packages/kdeconnect-protocol:kdeconnect_protocol",
+        "@crates//:rustls",
+    ],
 )
 
 rust_binary(
@@ -167,7 +174,11 @@ rust_test(
     ],
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    deps = ["//apps/mobile/vitruvian-remote/macagent/metrics"],
+    deps = [
+        "//apps/mobile/vitruvian-remote/macagent/metrics",
+        "//packages/kdeconnect-protocol:kdeconnect_protocol",
+        "@crates//:rustls",
+    ],
 )
 
 rust_binary(

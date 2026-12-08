@@ -177,9 +177,10 @@ a second signing key, for what Obtainium already does with no setup on our side.
 
 ## What is missing
 
-- **Exec runs as the user with no per-command policy.** A paired phone can run
-  anything the user can. That is the product, but a per-macro allow-list
-  would be a reasonable next fence.
+- **Exec policy & allow-listed commands.** `/v1/commands` and `/v1/commands/run` execute
+  user-configured entries from `~/.config/vitruvian-remote-agent/commands.json`. Setting
+  `"allowlist_only": true` in `commands.json` restricts `/v1/exec` on the Mac helper to those
+  declared commands. When unset, `/v1/exec` runs commands as the desktop user once paired.
 - **No screenshot tests.** The design system's definition of done asks for a
   preview per component in both themes, screenshot-tested; the previews are not
   written yet.

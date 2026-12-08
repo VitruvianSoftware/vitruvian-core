@@ -51,6 +51,7 @@ import dev.vitruvian.remote.bridge.BridgeHub
 import dev.vitruvian.remote.bridge.BridgePermissions
 import dev.vitruvian.remote.bridge.PhoneBridgeService
 import dev.vitruvian.remote.bridge.PhoneTools
+import dev.vitruvian.remote.files.SafFileTools
 import dev.vitruvian.remote.hid.BluetoothHidTransport
 import dev.vitruvian.remote.hid.HidAction
 import dev.vitruvian.remote.state.AgentClient
@@ -70,6 +71,8 @@ import dev.vitruvian.remote.state.PhoneClipboard
 import dev.vitruvian.remote.state.PhoneVoiceOption
 import dev.vitruvian.remote.state.PhoneVoices
 import dev.vitruvian.remote.state.RemoteState
+import dev.vitruvian.remote.state.SafControl
+import dev.vitruvian.remote.state.SafRootSummary
 import dev.vitruvian.remote.state.Screen
 import dev.vitruvian.remote.state.TrustDuration
 import dev.vitruvian.remote.update.AppUpdater
@@ -175,6 +178,14 @@ public class MainActivity : ComponentActivity() {
       registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (hid.isBluetoothEnabled()) hid.start()
         state.refreshBluetoothStatus()
+      }
+
+  private val openSafTreeLauncher =
+      registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+          SafFileTools.persistTreeGrant(this, uri)
+          state.refreshSafRoots()
+        }
       }
 
   private val bluetoothReceiver =
@@ -302,6 +313,18 @@ public class MainActivity : ComponentActivity() {
                 ),
             updates = AppUpdater(this),
             phoneVoices = DevicePhoneVoices(),
+            saf =
+                object : SafControl {
+                  override fun roots(): List<SafRootSummary> =
+                      SafFileTools.listGrantedRoots(this@MainActivity)
+
+                  override fun requestAddFolder() {
+                    openSafTreeLauncher.launch(null)
+                  }
+
+                  override fun revokeFolder(rootId: String): Boolean =
+                      SafFileTools.revokeTreeGrant(this@MainActivity, rootId)
+                },
         )
     BridgeHub.addListener(bridgeListener)
     BridgeHub.addHubListener(hubCommandListener)

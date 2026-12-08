@@ -547,7 +547,7 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
         }
     }
 
-    let max_body_bytes: usize = if path == "/v1/share/file" {
+    let max_body_bytes: usize = if path == "/v1/share/file" || path == "/v1/phone/files/upload" {
         256 * 1024 * 1024
     } else {
         16 * 1024 * 1024

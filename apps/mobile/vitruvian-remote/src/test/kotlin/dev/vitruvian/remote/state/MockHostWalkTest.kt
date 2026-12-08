@@ -1455,4 +1455,90 @@ public class MockHostWalkTest {
       server.stop(0)
     }
   }
+
+  @Test
+  public fun `AgentClient Slice 4 endpoints round-trip input fallback, commands, and kdeconnect LAN`() {
+    val recorded = linkedMapOf<String, String>()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+    fun parseObj(raw: String): Map<*, *> = JsonReader(raw).readValue() as Map<*, *>
+
+    fun respond(exchange: com.sun.net.httpserver.HttpExchange, code: Int, body: String) {
+      val bytes = body.toByteArray()
+      exchange.sendResponseHeaders(code, bytes.size.toLong())
+      exchange.responseBody.use { it.write(bytes) }
+    }
+
+    server.createContext("/v1/input/pointer") { ex ->
+      recorded["POST /v1/input/pointer"] = ex.requestBody.readBytes().decodeToString()
+      respond(ex, 200, """{"ok":true}""")
+    }
+    server.createContext("/v1/input/text") { ex ->
+      recorded["POST /v1/input/text"] = ex.requestBody.readBytes().decodeToString()
+      respond(ex, 200, """{"ok":true,"bytes":5}""")
+    }
+    server.createContext("/v1/input/key") { ex ->
+      recorded["POST /v1/input/key"] = ex.requestBody.readBytes().decodeToString()
+      respond(ex, 200, """{"ok":true,"key":"space"}""")
+    }
+    server.createContext("/v1/commands/run") { ex ->
+      recorded["POST /v1/commands/run"] = ex.requestBody.readBytes().decodeToString()
+      respond(
+          ex,
+          200,
+          """{"id":"c1","name":"Say hi","exit_code":0,"stdout":"hi\n","stderr":"","timed_out":false,"duration_ms":9}""")
+    }
+    server.createContext("/v1/commands") { ex ->
+      respond(
+          ex,
+          200,
+          """{"allowlist_only":true,"config_path":"/Users/test/.config/vitruvian-remote-agent/commands.json","commands":[{"id":"c1","name":"Say hi","description":"Echoes hi","kind":"shell"}]}""")
+    }
+    server.createContext("/v1/kdeconnect/peers") { ex ->
+      respond(
+          ex,
+          200,
+          """{"enabled":true,"reason":"","local_device_id":"mac1","local_device_name":"Mac","tcp_port":1716,"peers":[{"device_id":"p1","name":"Pixel","type":"phone","address":"192.168.1.20","tcp_port":1716,"state":"paired","verification_key":"0011 2233 4455 6677 8899 aabb ccdd eeff","trusted":true,"last_seen_epoch_secs":1765161000}]}""")
+    }
+    server.createContext("/v1/kdeconnect/pair") { ex ->
+      recorded["POST /v1/kdeconnect/pair"] = ex.requestBody.readBytes().decodeToString()
+      respond(
+          ex,
+          200,
+          """{"ok":true,"peer":{"device_id":"p1","name":"Pixel","type":"phone","address":"192.168.1.20","tcp_port":1716,"state":"paired","verification_key":"0011 2233 4455 6677 8899 aabb ccdd eeff","trusted":true,"last_seen_epoch_secs":1765161000}}""")
+    }
+
+    server.start()
+    try {
+      val client = AgentClient("http://127.0.0.1:${server.address.port}", token = "tok")
+      runBlocking {
+        client.inputPointer(dx = 8f, dy = -2f, button = "left", action = "click")
+        assertEquals("click", parseObj(recorded.getValue("POST /v1/input/pointer"))["action"])
+
+        client.inputText("café ☕")
+        assertEquals("café ☕", parseObj(recorded.getValue("POST /v1/input/text"))["text"])
+
+        client.inputKey("space", listOf("cmd"))
+        assertEquals("space", parseObj(recorded.getValue("POST /v1/input/key"))["key"])
+
+        val cmds = client.commands()
+        assertTrue(cmds.allowlistOnly)
+        assertEquals("c1", cmds.commands[0].id)
+
+        val runRes = client.runConfiguredCommand("c1")
+        assertEquals("c1", parseObj(recorded.getValue("POST /v1/commands/run"))["id"])
+        assertEquals("hi\n", runRes.stdout)
+
+        val kde = client.kdePeers()
+        assertTrue(kde.enabled)
+        assertEquals(1, kde.peers.size)
+
+        val paired = client.kdePair("p1", "accept")
+        assertEquals("accept", parseObj(recorded.getValue("POST /v1/kdeconnect/pair"))["action"])
+        assertEquals(true, paired?.trusted)
+      }
+    } finally {
+      server.stop(0)
+    }
+  }
 }

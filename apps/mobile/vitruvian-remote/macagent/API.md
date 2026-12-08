@@ -1,4 +1,4 @@
-# vitruvian-remote-agent · HTTP API (v1.25 contract)
+# vitruvian-remote-agent · HTTP API (v1.26 contract)
 
 Both halves of Vitruvian Remote are built against this document: the Rust agent
 (`macagent/`) serves it, the Android app (`state/AgentClient.kt`) consumes it.
@@ -1279,3 +1279,37 @@ All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; 
 - `POST /v1/power` (act) — `action` accepts `"sleep"`, `"display_sleep"`, `"lock"` (`CGSession -suspend` with `pmset displaysleepnow` fallback), and `"restart"`.
 - `POST /v1/phone/lock` (act) — Body: `{"device_id"?:string}`. Invokes `phone.lock` over Phone Bridge.
 - `GET /v1/phone` (read) — Each entry in `devices[]` now also includes optional `battery`, `connectivity`, and `call_state` alongside the top-level primary device fields.
+
+---
+
+# v1.26: KDE Connect Slice 4 (Input Fallback, Commands, SAF Phone Files, Opt-in KDE Connect LAN)
+
+## Tailscale / LAN Input Fallback & Remote Keyboard (`mousepad`, `remotecontrol`, `remotekeyboard`)
+
+- `POST /v1/input/pointer` (act) — Body: `{"dx"?:float,"dy"?:float,"scroll_dx"?:float,"scroll_dy"?:float,"button"?:"left"|"right"|"middle","action"?:"down"|"up"|"click"|"double_click"}`. Injects Quartz `CGEvent` pointer movement, scroll wheel, or button events. Returns `503` with `{"available":false,"reason":"...System Settings → Privacy & Security → Accessibility..."}` if macOS Accessibility permission is not granted.
+- `POST /v1/input/text` (act) — Body: `{"text":string}` (1..=4096 bytes UTF-8). Injects Unicode string via `CGEventKeyboardSetUnicodeString` (`503` if Accessibility permission is not granted).
+- `POST /v1/input/key` (act) — Body: `{"key":string,"modifiers"?:["cmd"|"ctrl"|"alt"|"shift"]}`. Maps named key + modifiers to `CGEvent` virtual keycodes (`503` if Accessibility permission is not granted).
+
+## Allow-Listed Commands (`runcommand`, `remotecommands`)
+
+- `GET /v1/commands` (read) — Returns `{"commands":[{"id":string,"name":string,"description":string,"kind":string}],"allowlist_only":bool,"config_path":string}` loaded from `~/.config/vitruvian-remote-agent/commands.json`. When `allowlist_only` is `true`, `/v1/exec` refuses commands not present in `commands.json` (`403`).
+- `POST /v1/commands/run` (act) — Body: `{"id":string}`. Looks up `id` strictly in `commands.json` (`404` if unknown) and runs it via the agent's exec machinery; never accepts arbitrary shell strings.
+- `GET /v1/phone/commands` (act) — Query `?device_id=…`. Invokes `phone.commands.list` over Phone Bridge to discover allow-listed phone shortcuts.
+- `POST /v1/phone/commands/run` (act) — Body: `{"device_id"?:string,"id":string,"params"?:object}`. Invokes `phone.command.run` over Phone Bridge.
+
+## SAF-Scoped Phone File Browser (`sftp`-equivalent)
+
+All routes below require Bearer auth and canonicalize `root_id` and `path` against `..` / traversal escapes:
+
+- `GET /v1/phone/files/roots` (act) — Query `?device_id=…`. Invokes `files.roots` to list SAF `ACTION_OPEN_DOCUMENT_TREE` roots granted on the phone.
+- `GET /v1/phone/files/list` (act) — Query `?device_id=…&root_id=…&path=…`. Invokes `files.list`.
+- `GET /v1/phone/files/download` (act) — Query `?device_id=…&root_id=…&path=…`. Stats (`files.stat`) and streams file bytes (`≤ 256 MiB`) via chunked `files.read` (`≤ 1 MiB` per chunk).
+- `POST /v1/phone/files/upload` (act) — Query `?device_id=…&root_id=…&path=…`. Streams raw request body (`≤ 256 MiB`, `413` if larger) to the phone via chunked `files.write`, returning `201 {"ok":true,"root_id":string,"path":string,"bytes":int,"sha256":string}`.
+- `DELETE /v1/phone/files` (act) — Query `?device_id=…&root_id=…&path=…`. Invokes `files.delete` (`outbound` tier on the phone, requiring user approval unless the trust window is open).
+
+## Opt-in KDE Connect LAN Interop (`packages/kdeconnect-protocol`)
+
+Disabled by default; enabled only with `VITRUVIAN_REMOTE_KDECONNECT_LAN=1` or `--kdeconnect-lan`:
+
+- `GET /v1/kdeconnect/peers` (act) — Returns `{"enabled":false,"reason":"opt-in with VITRUVIAN_REMOTE_KDECONNECT_LAN=1","peers":[]}` when disabled, or `{"enabled":true,"local_device_id":string,"local_device_name":string,"tcp_port":int,"peers":[{"device_id":string,"name":string,"type":string,"address":string,"tcp_port":int,"state":"unpaired"|"requested_by_us"|"requested_by_peer"|"paired","verification_key":string,"trusted":bool,"battery_percent"?:int,"battery_charging"?:bool}]}` when enabled.
+- `POST /v1/kdeconnect/pair` (act) — Body: `{"device_id":string,"action":"request"|"accept"|"reject"|"unpair"}`. Advances the explicit-confirmation `PairingSession` with 8-chunk SHA-256 verification key (`A1:B2:...`) and persistent ECDSA P-256 certificate pinning (`503` when disabled).

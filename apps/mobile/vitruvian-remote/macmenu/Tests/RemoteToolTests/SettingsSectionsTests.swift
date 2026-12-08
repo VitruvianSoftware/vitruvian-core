@@ -186,6 +186,7 @@ final class SettingsSectionsTests: XCTestCase {
         settings.kubeconfig = "~/.kube/cluster.yaml"
         settings.kubeContext = "homelab"
         settings.prometheusURL = "https://grafana.example.dev/api/datasources/proxy/uid/Prometheus"
+        settings.kdeconnectLanEnabled = true
         state.settings = settings
         return state
     }

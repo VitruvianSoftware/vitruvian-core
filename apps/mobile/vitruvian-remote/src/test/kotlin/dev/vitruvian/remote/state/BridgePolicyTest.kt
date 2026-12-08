@@ -42,6 +42,7 @@ import org.junit.runners.Suite
     ContinuityPolicyTest::class,
     CommsPolicyTest::class,
     Slice3PolicyTest::class,
+    Slice4PolicyTest::class,
 )
 public class BridgePolicyTest
 

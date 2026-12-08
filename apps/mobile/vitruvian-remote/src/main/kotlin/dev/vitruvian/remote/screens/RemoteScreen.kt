@@ -91,6 +91,7 @@ import dev.vitruvian.design.Label
 import dev.vitruvian.design.ListItem
 import dev.vitruvian.design.Meter
 import dev.vitruvian.design.Plate
+import dev.vitruvian.design.Rule
 import dev.vitruvian.design.Space
 import dev.vitruvian.design.StatusTone
 import dev.vitruvian.design.Tag
@@ -108,15 +109,18 @@ import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianIcons
 import dev.vitruvian.design.VitruvianType
 import dev.vitruvian.remote.hid.HidAction
+import dev.vitruvian.remote.hid.HidLinkState
 import dev.vitruvian.remote.overlays.DictateButton
 import dev.vitruvian.remote.shell.LocalDockShowsTrackpad
 import dev.vitruvian.remote.state.Derive
 import dev.vitruvian.remote.state.DialogKind
+import dev.vitruvian.remote.state.InputTransportMode
 import dev.vitruvian.remote.state.REMOTE_DESKTOP_ACTIONS
 import dev.vitruvian.remote.state.REMOTE_PALETTE_KEYS
 import dev.vitruvian.remote.state.REMOTE_WINDOW_ACTIONS
 import dev.vitruvian.remote.state.RemoteSection
 import dev.vitruvian.remote.state.RemoteState
+import dev.vitruvian.remote.state.ResolvedInputTransport
 import dev.vitruvian.remote.state.Slice3Policy
 import dev.vitruvian.remote.state.TRACK_PERCENT
 import dev.vitruvian.remote.trackpad.TrackpadHandlers
@@ -196,8 +200,44 @@ public fun ColumnScope.RemoteScreen(state: RemoteState) {
       item {
         Column(verticalArrangement = Arrangement.spacedBy(Space.s3)) {
           Label("Trackpad")
-          state.remoteBluetoothBanner?.let { banner ->
-            BluetoothStatusBanner(banner = banner, state = state)
+          FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(Space.s2),
+              verticalArrangement = Arrangement.spacedBy(Space.s2),
+          ) {
+            InputTransportMode.entries.forEach { mode ->
+              val selected = state.inputTransportMode == mode
+              VButton(
+                  label = mode.label,
+                  onClick = { state.updateInputTransportMode(mode) },
+                  variant = if (selected) ButtonVariant.Primary else ButtonVariant.Ghost,
+                  contentPadding = PaddingValues(horizontal = Space.s3, vertical = Space.s1),
+              )
+            }
+          }
+          when (state.resolvedInputTransport) {
+            ResolvedInputTransport.Agent ->
+                VText(
+                    text =
+                        if (state.hidLink == HidLinkState.Connected)
+                            "Sending pointer & full Unicode keys via Mac Agent"
+                        else "Bluetooth HID disconnected — using Mac Agent Tailscale/LAN fallback",
+                    style = VitruvianType.listSub,
+                    color = colors.accentText,
+                )
+            ResolvedInputTransport.Unavailable ->
+                state.remoteBluetoothBanner?.let { banner ->
+                  BluetoothStatusBanner(banner = banner, state = state)
+                }
+            ResolvedInputTransport.Hid -> Unit
+          }
+          if (state.inputFallbackError.isNotBlank()) {
+            Plate {
+              VText(
+                  text = state.inputFallbackError,
+                  style = VitruvianType.listSub,
+                  color = colors.warn,
+              )
+            }
           }
           // Above the pad, because it is what you are pointing AT: a still of
           // the Mac over the surface that moves its cursor.
@@ -298,7 +338,10 @@ public fun ColumnScope.RemoteScreen(state: RemoteState) {
                   value = state.typed,
                   onValueChange = state::updateTyped,
                   modifier = Modifier.weight(1f),
-                  placeholder = "Type on $hostLabel…",
+                  placeholder =
+                      if (state.resolvedInputTransport == ResolvedInputTransport.Agent)
+                          "Type any Unicode text on $hostLabel…"
+                      else "Type on $hostLabel…",
               )
               VButton("Send", state::sendTyped, variant = ButtonVariant.Primary)
             }
@@ -355,6 +398,161 @@ public fun ColumnScope.RemoteScreen(state: RemoteState) {
           variant = ButtonVariant.Primary,
           enabled = !state.actsNeedPairing,
       )
+    }
+  }
+
+  FoldingSection(state, RemoteSection.COMMANDS, "Commands · allow-list") {
+    val cmdState = state.agentCommands
+    val fontScale = LocalConfiguration.current.fontScale
+    Column(
+        modifier = Modifier.padding(horizontal = Space.s4),
+        verticalArrangement = Arrangement.spacedBy(Space.s3),
+    ) {
+      if (cmdState == null || cmdState.commands.isEmpty()) {
+        VText(
+            text =
+                "No commands configured in ${cmdState?.configPath?.ifBlank { "~/.config/vitruvian-remote-agent/commands.json" } ?: "~/.config/vitruvian-remote-agent/commands.json"}.",
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+        VButton("Refresh commands", state::refreshCommands, enabled = !state.actsNeedPairing)
+      } else {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          val cols =
+              Derive.adaptiveButtonColumns(
+                  availableWidthDp = maxWidth.value,
+                  fontScale = fontScale,
+                  labels = cmdState.commands.map { it.name },
+                  maxColumns = 2,
+                  gapDp = Space.s3.value,
+                  horizontalPaddingDp = Space.s3.value,
+                  maxLines = 2,
+              )
+          AutoGrid(minItemWidth = 1.dp, gap = Space.s3, maxColumns = cols) {
+            cmdState.commands.forEach { cmd ->
+              item {
+                val running = state.runningCommandId == cmd.id
+                VButton(
+                    label = if (running) "Running…" else cmd.name,
+                    onClick = { state.runConfiguredCommand(cmd.id) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.actsNeedPairing && state.runningCommandId == null,
+                    maxLines = 2,
+                )
+              }
+            }
+          }
+        }
+        state.lastCommandResult?.let { res ->
+          Terminal(
+              lines =
+                  buildList {
+                    add(
+                        TerminalLine(
+                            "$",
+                            "${res.name.ifBlank { res.id }} -> exit ${res.exitCode} (${res.durationMs}ms)",
+                            if (res.exitCode == 0) TerminalTone.Ok else TerminalTone.Err,
+                        ))
+                    res.stdout
+                        .lineSequence()
+                        .filter { it.isNotBlank() }
+                        .take(4)
+                        .forEach { line -> add(TerminalLine(" ", line, TerminalTone.Dim)) }
+                    res.stderr
+                        .lineSequence()
+                        .filter { it.isNotBlank() }
+                        .take(3)
+                        .forEach { line -> add(TerminalLine("!", line, TerminalTone.Err)) }
+                  },
+              fontSize = 12.sp,
+          )
+        }
+      }
+    }
+  }
+
+  FoldingSection(state, RemoteSection.KDE_LAN, "KDE Connect LAN (opt-in)") {
+    val kde = state.kdePeersState
+    Column(
+        modifier = Modifier.padding(horizontal = Space.s4),
+        verticalArrangement = Arrangement.spacedBy(Space.s3),
+    ) {
+      if (kde == null || !kde.enabled) {
+        VText(
+            text =
+                kde?.reason?.ifBlank { "Opt-in via VITRUVIAN_REMOTE_KDECONNECT_LAN=1 on Mac" }
+                    ?: "Opt-in via VITRUVIAN_REMOTE_KDECONNECT_LAN=1 on Mac",
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+        VButton("Refresh peers", state::refreshKdePeers, enabled = !state.actsNeedPairing)
+      } else if (kde.peers.isEmpty()) {
+        VText(
+            text =
+                "Listening on UDP/TCP 1716 (${kde.localDeviceName}). No LAN peers discovered yet.",
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+        VButton("Refresh peers", state::refreshKdePeers, enabled = !state.actsNeedPairing)
+      } else {
+        Plate {
+          Column {
+            kde.peers.forEachIndexed { idx, peer ->
+              if (idx > 0) Rule()
+              val subtitle = buildString {
+                append("${peer.type} · ${peer.address}:${peer.tcpPort} · ${peer.state}")
+                if (peer.verificationKey.isNotBlank()) {
+                  append("\nKey: ${peer.verificationKey}")
+                }
+              }
+              ListItem(
+                  title = peer.name,
+                  subtitle = subtitle,
+                  status = if (peer.trusted) StatusTone.Ok else StatusTone.Neutral,
+                  contentPadding = PaddingValues(vertical = Space.s2),
+              ) {
+                val busy = state.kdePairPendingId == peer.deviceId
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s2)) {
+                  when (peer.state) {
+                    "paired" ->
+                        VButton(
+                            "Unpair",
+                            { state.kdePairAction(peer.deviceId, "unpair") },
+                            enabled = !busy && !state.actsNeedPairing,
+                        )
+                    "requested_by_peer" -> {
+                      VButton(
+                          "Accept",
+                          { state.kdePairAction(peer.deviceId, "accept") },
+                          variant = ButtonVariant.Primary,
+                          enabled = !busy && !state.actsNeedPairing,
+                      )
+                      VButton(
+                          "Reject",
+                          { state.kdePairAction(peer.deviceId, "reject") },
+                          enabled = !busy && !state.actsNeedPairing,
+                      )
+                    }
+                    "requested_by_us" ->
+                        VButton(
+                            "Cancel",
+                            { state.kdePairAction(peer.deviceId, "reject") },
+                            enabled = !busy && !state.actsNeedPairing,
+                        )
+                    else ->
+                        VButton(
+                            "Pair",
+                            { state.kdePairAction(peer.deviceId, "request") },
+                            variant = ButtonVariant.Primary,
+                            enabled = !busy && !state.actsNeedPairing,
+                        )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 

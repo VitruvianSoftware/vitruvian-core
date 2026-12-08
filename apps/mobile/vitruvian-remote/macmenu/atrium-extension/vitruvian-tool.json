@@ -173,6 +173,14 @@
         "icon": "message"
       },
       {
+        "id": "phoneFiles",
+        "title": {
+          "en": "Phone Files"
+        },
+        "placement": "window",
+        "icon": "folder"
+      },
+      {
         "id": "settings",
         "title": {
           "en": "Vitruvian Remote"

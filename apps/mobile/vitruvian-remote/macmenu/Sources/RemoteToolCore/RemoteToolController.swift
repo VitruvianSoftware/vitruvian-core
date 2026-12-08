@@ -30,6 +30,7 @@ import VitruvianToolProtocol
 public final class RemoteToolController: @unchecked Sendable {
     public static let islandPanelID = "remote"
     public static let smsPanelID = "sms"
+    public static let phoneFilesPanelID = "phoneFiles"
     public static let settingsPanelID = "settings"
 
     public enum Command {
@@ -72,10 +73,12 @@ public final class RemoteToolController: @unchecked Sendable {
     public let continuityClient: ContinuityClient
     public let commsClient: CommsClient
     public let slice3Client: Slice3Client
+    public let slice4Client: Slice4Client
     public let clipboardWatcher: ClipboardWatcher
     private let macEventsSubscriber: MacEventsSubscriber
     private var presenterOverlay: PresenterOverlayWindow?
     private let pickShareFile: @Sendable () -> URL?
+    private let saveDownloadedFile: @Sendable (String, Data) -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
     private let resolveLanAddress: @Sendable () -> String?
@@ -109,6 +112,14 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var smsConfirmingSend: Bool = false
     public private(set) var phoneMedia: PhoneMediaState = PhoneMediaState()
     public private(set) var phoneVolume: PhoneVolumeState = PhoneVolumeState()
+    public private(set) var macCommands: MacCommandsState = MacCommandsState()
+    public private(set) var phoneCommands: PhoneCommandsState = PhoneCommandsState()
+    public private(set) var phoneSafRoots: [PhoneSafRoot] = []
+    public private(set) var selectedSafRootId: String?
+    public private(set) var currentSafPath: String = ""
+    public private(set) var phoneSafEntries: [PhoneSafEntry] = []
+    public private(set) var confirmingSafDeletePath: String?
+    public private(set) var kdePeers: KdeConnectPeersState = KdeConnectPeersState()
     private var lastStatusSent: RemotePages.StatusMark?
 
     public init(
@@ -119,8 +130,10 @@ public final class RemoteToolController: @unchecked Sendable {
         continuityClient: ContinuityClient? = nil,
         commsClient: CommsClient? = nil,
         slice3Client: Slice3Client? = nil,
+        slice4Client: Slice4Client? = nil,
         clipboardWatcher: ClipboardWatcher? = nil,
         pickShareFile: (@Sendable () -> URL?)? = nil,
+        saveDownloadedFile: (@Sendable (String, Data) -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
         resolveTailscaleAddress: @escaping @Sendable () -> String? = QRPairing.tailscaleAddress,
         resolveLanAddress: @escaping @Sendable () -> String? = QRPairing.lanAddress,
@@ -139,9 +152,11 @@ public final class RemoteToolController: @unchecked Sendable {
         self.continuityClient = resolvedContinuity
         self.commsClient = commsClient ?? CommsClient(continuityClient: resolvedContinuity)
         self.slice3Client = slice3Client ?? Slice3Client(continuityClient: resolvedContinuity)
+        self.slice4Client = slice4Client ?? Slice4Client(continuityClient: resolvedContinuity)
         self.clipboardWatcher = clipboardWatcher ?? ClipboardWatcher()
         self.macEventsSubscriber = MacEventsSubscriber(baseURL: resolvedContinuity.baseURL, tokenURL: profile.tokenURL)
         self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
+        self.saveDownloadedFile = saveDownloadedFile ?? RemoteToolController.defaultSaveDownloadedFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
         self.resolveTailscaleAddress = resolveTailscaleAddress
@@ -504,7 +519,15 @@ public final class RemoteToolController: @unchecked Sendable {
             smsBodyDraft: smsBodyDraft,
             smsConfirmingSend: smsConfirmingSend,
             phoneMedia: phoneMedia,
-            phoneVolume: phoneVolume
+            phoneVolume: phoneVolume,
+            macCommands: macCommands,
+            phoneCommands: phoneCommands,
+            phoneSafRoots: phoneSafRoots,
+            selectedSafRootId: selectedSafRootId,
+            currentSafPath: currentSafPath,
+            phoneSafEntries: phoneSafEntries,
+            confirmingSafDeletePath: confirmingSafDeletePath,
+            kdePeers: kdePeers
         )
     }
 
@@ -543,6 +566,14 @@ public final class RemoteToolController: @unchecked Sendable {
         return RemotePages.smsPage(currentState())
     }
 
+    public func phoneFilesPage() -> UITree {
+        let state = reconcileProcessAndPoll()
+        if state.snapshot.phone?.connected == true {
+            refreshPhoneFilesState()
+        }
+        return RemotePages.phoneFilesPage(currentState())
+    }
+
     public func settingsPage() -> UITree {
         let state = reconcileProcessAndPoll()
         return RemotePages.settingsPage(state)
@@ -556,6 +587,10 @@ public final class RemoteToolController: @unchecked Sendable {
 
     public func handleSmsEvent(_ event: PanelEvent, app: App? = nil) -> PanelAnswer {
         handleEvent(event, in: Self.smsPanelID, app: app)
+    }
+
+    public func handlePhoneFilesEvent(_ event: PanelEvent, app: App? = nil) -> PanelAnswer {
+        handleEvent(event, in: Self.phoneFilesPanelID, app: app)
     }
 
     public func handleSettingsEvent(_ event: PanelEvent, app: App? = nil) -> PanelAnswer {
@@ -909,6 +944,11 @@ public final class RemoteToolController: @unchecked Sendable {
                 setPauseOnCallEnabled(on)
             }
 
+        case RemotePages.Block.kdeconnectLanToggle:
+            if let on = event.isOn {
+                setKdeconnectLanEnabled(on)
+            }
+
         case RemotePages.Block.islandToggleKeepAwake:
             let wantOn = event.isOn ?? !(lastSnapshot.inhibit?.active ?? false)
             switch slice3Client.setInhibit(enabled: wantOn, reason: "Vitruvian Atrium") {
@@ -1002,6 +1042,144 @@ public final class RemoteToolController: @unchecked Sendable {
         // --- Slice 2 Comms (Island) ---
         case RemotePages.Block.islandOpenSMS:
             return .open(Self.smsPanelID)
+
+        case RemotePages.Block.islandOpenPhoneFiles:
+            return .open(Self.phoneFilesPanelID)
+
+        // --- Slice 4 Commands & KDE Connect LAN (Island) ---
+        case RemotePages.Block.islandRefreshCommands:
+            if case .success(let cmds) = slice4Client.fetchCommands() {
+                macCommands = cmds
+            }
+            if case .success(let pcmds) = slice4Client.fetchPhoneCommands() {
+                phoneCommands = pcmds
+            }
+            notice = "Loaded \(macCommands.commands.count) Mac and \(phoneCommands.commands.count) phone command(s)."
+
+        case let b where b.hasPrefix(RemotePages.Block.islandRunMacCommandPrefix):
+            let id = String(b.dropFirst(RemotePages.Block.islandRunMacCommandPrefix.count))
+            switch slice4Client.runCommand(id: id) {
+            case .success(let res):
+                notice = "Mac command \(res.name.isEmpty ? res.id : res.name) exited \(res.exitCode)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandRunPhoneCommandPrefix):
+            let id = String(b.dropFirst(RemotePages.Block.islandRunPhoneCommandPrefix.count))
+            switch slice4Client.runPhoneCommand(id: id) {
+            case .success:
+                notice = "Ran phone command \(id)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandRefreshKdePeers:
+            switch slice4Client.fetchKdePeers() {
+            case .success(let st):
+                kdePeers = st
+                notice = st.enabled ? "Found \(st.peers.count) KDE Connect peer(s)." : st.reason
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdePairRequestPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePairRequestPrefix.count))
+            performKdePairAction(deviceId: deviceId, action: "request")
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdePairAcceptPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePairAcceptPrefix.count))
+            performKdePairAction(deviceId: deviceId, action: "accept")
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdePairRejectPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePairRejectPrefix.count))
+            performKdePairAction(deviceId: deviceId, action: "reject")
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdeUnpairPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdeUnpairPrefix.count))
+            performKdePairAction(deviceId: deviceId, action: "unpair")
+
+        // --- Slice 4 Phone Files (SAF) Window Panel ---
+        case RemotePages.Block.filesRefreshRoots:
+            refreshPhoneFilesState()
+            notice = phoneSafRoots.isEmpty ? "No SAF folders shared yet." : "Loaded \(phoneSafRoots.count) shared folder(s)."
+
+        case let b where b.hasPrefix(RemotePages.Block.filesSelectRootPrefix):
+            let rootId = String(b.dropFirst(RemotePages.Block.filesSelectRootPrefix.count))
+            selectedSafRootId = rootId
+            currentSafPath = ""
+            confirmingSafDeletePath = nil
+            loadSafDirectory(rootId: rootId, path: "")
+
+        case RemotePages.Block.filesGoUp:
+            guard let rootId = selectedSafRootId else { return .keep }
+            let parts = currentSafPath.split(separator: "/").dropLast()
+            let nextPath = parts.joined(separator: "/")
+            currentSafPath = nextPath
+            confirmingSafDeletePath = nil
+            loadSafDirectory(rootId: rootId, path: nextPath)
+
+        case let b where b.hasPrefix(RemotePages.Block.filesOpenDirPrefix):
+            guard let rootId = selectedSafRootId else { return .keep }
+            let name = String(b.dropFirst(RemotePages.Block.filesOpenDirPrefix.count))
+            let nextPath = currentSafPath.isEmpty ? name : "\(currentSafPath)/\(name)"
+            currentSafPath = nextPath
+            confirmingSafDeletePath = nil
+            loadSafDirectory(rootId: rootId, path: nextPath)
+
+        case let b where b.hasPrefix(RemotePages.Block.filesDownloadPrefix):
+            guard let rootId = selectedSafRootId else { return .keep }
+            let name = String(b.dropFirst(RemotePages.Block.filesDownloadPrefix.count))
+            let relPath = currentSafPath.isEmpty ? name : "\(currentSafPath)/\(name)"
+            switch slice4Client.downloadPhoneFile(rootId: rootId, path: relPath) {
+            case .success(let data):
+                if let savedURL = saveDownloadedFile(name, data) {
+                    notice = "Saved \(name) (\(data.count) bytes) to \(savedURL.path)."
+                } else {
+                    notice = "Downloaded \(name) (\(data.count) bytes), but could not save to Downloads."
+                }
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.filesUploadFile:
+            guard let rootId = selectedSafRootId, let fileURL = pickShareFile() else { return .keep }
+            guard let data = try? Data(contentsOf: fileURL) else {
+                notice = "Could not read \(fileURL.lastPathComponent)."
+                break
+            }
+            switch slice4Client.uploadPhoneFile(
+                rootId: rootId,
+                dirPath: currentSafPath,
+                filename: fileURL.lastPathComponent,
+                data: data
+            ) {
+            case .success:
+                notice = "Uploaded \(fileURL.lastPathComponent) to phone."
+                loadSafDirectory(rootId: rootId, path: currentSafPath)
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.filesAskDeletePrefix):
+            let name = String(b.dropFirst(RemotePages.Block.filesAskDeletePrefix.count))
+            confirmingSafDeletePath = currentSafPath.isEmpty ? name : "\(currentSafPath)/\(name)"
+
+        case RemotePages.Block.filesCancelDelete:
+            confirmingSafDeletePath = nil
+
+        case let b where b.hasPrefix(RemotePages.Block.filesConfirmDeletePrefix):
+            guard let rootId = selectedSafRootId else { return .keep }
+            let name = String(b.dropFirst(RemotePages.Block.filesConfirmDeletePrefix.count))
+            let relPath = currentSafPath.isEmpty ? name : "\(currentSafPath)/\(name)"
+            confirmingSafDeletePath = nil
+            switch slice4Client.deletePhoneFile(rootId: rootId, path: relPath) {
+            case .success:
+                notice = "Deleted \(name) on phone."
+                loadSafDirectory(rootId: rootId, path: currentSafPath)
+            case .failure(let err):
+                notice = err.userMessage
+            }
 
         case RemotePages.Block.islandCallMute:
             switch commsClient.callAction(action: "mute_ringer") {
@@ -1196,6 +1374,8 @@ public final class RemoteToolController: @unchecked Sendable {
             tree = RemotePages.islandPage(state)
         case Self.smsPanelID:
             tree = RemotePages.smsPage(state)
+        case Self.phoneFilesPanelID:
+            tree = RemotePages.phoneFilesPage(state)
         default:
             tree = RemotePages.settingsPage(state)
         }
@@ -1450,6 +1630,111 @@ public final class RemoteToolController: @unchecked Sendable {
         notice = enabled
             ? "Will auto-pause Mac media on incoming phone calls."
             : "Auto-pause media on phone calls turned off."
+    }
+
+    public func setKdeconnectLanEnabled(_ enabled: Bool) {
+        let updated = (try? settingsStore.update { $0.kdeconnectLanEnabled = enabled }) ?? settingsStore.load()
+        _ = supervisor.restartAgent(settings: updated)
+        lastSnapshot = pollSnapshot()
+        if enabled, case .success(let st) = slice4Client.fetchKdePeers() {
+            kdePeers = st
+        } else if !enabled {
+            kdePeers = KdeConnectPeersState()
+        }
+        notice = enabled
+            ? "KDE Connect LAN interop enabled (UDP/TCP 1716)."
+            : "KDE Connect LAN interop turned off."
+    }
+
+    private func refreshPhoneFilesState() {
+        switch slice4Client.fetchPhoneFileRoots() {
+        case .success(let st):
+            phoneSafRoots = st.roots
+            if let sel = selectedSafRootId, st.roots.contains(where: { $0.rootId == sel }) {
+                loadSafDirectory(rootId: sel, path: currentSafPath)
+            } else if let first = st.roots.first {
+                selectedSafRootId = first.rootId
+                currentSafPath = ""
+                loadSafDirectory(rootId: first.rootId, path: "")
+            } else {
+                selectedSafRootId = nil
+                currentSafPath = ""
+                phoneSafEntries = []
+            }
+        case .failure:
+            break
+        }
+    }
+
+    private func loadSafDirectory(rootId: String, path: String) {
+        switch slice4Client.listPhoneFiles(rootId: rootId, path: path) {
+        case .success(let listed):
+            phoneSafEntries = listed.entries
+        case .failure(let err):
+            notice = err.userMessage
+        }
+    }
+
+    private func performKdePairAction(deviceId: String, action: String) {
+        switch slice4Client.pairKdePeer(deviceId: deviceId, action: action) {
+        case .success:
+            if case .success(let st) = slice4Client.fetchKdePeers() {
+                kdePeers = st
+            }
+            notice = "KDE Connect: \(action) \(deviceId)."
+        case .failure(let err):
+            notice = err.userMessage
+        }
+    }
+
+    public static func sanitizeDownloadFilename(_ raw: String) -> String? {
+        if raw.contains("/") || raw.contains("\\") ||
+            raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "." || trimmed == ".." || trimmed.contains("..") {
+            return nil
+        }
+        return String(trimmed.prefix(255))
+    }
+
+    public static func saveDownloadedFile(_ filename: String, data: Data, into directory: URL) -> URL? {
+        guard let safeName = sanitizeDownloadFilename(filename) else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        let nsName = safeName as NSString
+        let stem = nsName.deletingPathExtension
+        let ext = nsName.pathExtension
+        for attempt in 0..<10_000 {
+            let candidateName: String
+            if attempt == 0 {
+                candidateName = safeName
+            } else if ext.isEmpty {
+                candidateName = "\(stem) (\(attempt))"
+            } else {
+                candidateName = "\(stem) (\(attempt)).\(ext)"
+            }
+            let target = directory.appendingPathComponent(candidateName)
+            do {
+                try data.write(to: target, options: .withoutOverwriting)
+                return target
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+                continue
+            } catch {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private static let defaultSaveDownloadedFile: @Sendable (String, Data) -> URL? = { filename, data in
+        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        return saveDownloadedFile(filename, data: data, into: downloads)
     }
 
     private func beginSmsSendReview() {
