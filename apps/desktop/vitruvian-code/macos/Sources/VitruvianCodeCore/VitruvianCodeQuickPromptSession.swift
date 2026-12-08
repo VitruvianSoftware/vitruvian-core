@@ -2967,6 +2967,11 @@ public final class VitruvianCodeQuickPromptSession: ObservableObject {
             steps[at].isFinished = true
             steps[at].output = output ?? steps[at].output
             steps[at].isError = effectiveIsError
+            if steps[at].a2uiSurfaces.isEmpty,
+               let out = output,
+               let surface = VitruvianA2UICatalog.parseSurface(from: out) {
+                steps[at].a2uiSurfaces = [surface]
+            }
             messages[idx].toolSteps = steps
             if activeADEPanel == .diffReview,
                !effectiveIsError,

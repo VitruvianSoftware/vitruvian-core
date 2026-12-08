@@ -2721,6 +2721,8 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
     public var isError: Bool
     public var locations: [Location]
     public var diffs: [Diff]
+    public var mcpApps: [VitruvianMCPAppResource]
+    public var a2uiSurfaces: [VitruvianA2UISurface]
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -2735,6 +2737,8 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
         case isError
         case locations
         case diffs
+        case mcpApps
+        case a2uiSurfaces
     }
 
     public init(
@@ -2749,7 +2753,9 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
         output: String? = nil,
         isError: Bool = false,
         locations: [Location] = [],
-        diffs: [Diff] = []
+        diffs: [Diff] = [],
+        mcpApps: [VitruvianMCPAppResource] = [],
+        a2uiSurfaces: [VitruvianA2UISurface] = []
     ) {
         self.id = id
         self.title = title
@@ -2763,6 +2769,8 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
         self.isError = isError
         self.locations = locations
         self.diffs = diffs
+        self.mcpApps = mcpApps
+        self.a2uiSurfaces = a2uiSurfaces
     }
 
     public init(from decoder: any Decoder) throws {
@@ -2779,6 +2787,8 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
         self.isError = try container.decodeIfPresent(Bool.self, forKey: .isError) ?? false
         self.locations = try container.decodeIfPresent([Location].self, forKey: .locations) ?? []
         self.diffs = try container.decodeIfPresent([Diff].self, forKey: .diffs) ?? []
+        self.mcpApps = try container.decodeIfPresent([VitruvianMCPAppResource].self, forKey: .mcpApps) ?? []
+        self.a2uiSurfaces = try container.decodeIfPresent([VitruvianA2UISurface].self, forKey: .a2uiSurfaces) ?? []
     }
 
     /// All locations on this step, falling back to legacy `filePath` when `locations` is empty.
@@ -2804,14 +2814,21 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
     }
 
     /// True when the row has something to expand into.
-    public var hasDetail: Bool { !effectiveDiffs.isEmpty || !effectiveLocations.isEmpty || output != nil }
+    public var hasDetail: Bool {
+        !effectiveDiffs.isEmpty
+            || !effectiveLocations.isEmpty
+            || output != nil
+            || !mcpApps.isEmpty
+            || !a2uiSurfaces.isEmpty
+    }
 
     /// Merges an incoming live step update while preserving earlier locations, diffs, and output
     /// if the newer update omits them.
     public func merging(with incoming: VitruvianCodeToolStep) -> VitruvianCodeToolStep {
-        var merged = self
         let mergedTitle = incoming.title.isEmpty ? title : incoming.title
-        merged = VitruvianCodeToolStep(
+        let mergedMCPApps = Self.mergeUniqueByID(existing: mcpApps, incoming: incoming.mcpApps)
+        let mergedSurfaces = Self.mergeUniqueByID(existing: a2uiSurfaces, incoming: incoming.a2uiSurfaces)
+        return VitruvianCodeToolStep(
             id: id,
             title: mergedTitle,
             detail: incoming.detail ?? detail,
@@ -2827,9 +2844,28 @@ public struct VitruvianCodeToolStep: Identifiable, Equatable, Sendable, Codable 
             output: incoming.output ?? output,
             isError: incoming.isError,
             locations: incoming.locations.isEmpty ? locations : incoming.locations,
-            diffs: incoming.diffs.isEmpty ? diffs : incoming.diffs
+            diffs: incoming.diffs.isEmpty ? diffs : incoming.diffs,
+            mcpApps: mergedMCPApps,
+            a2uiSurfaces: mergedSurfaces
         )
-        return merged
+    }
+
+    private static func mergeUniqueByID<T: Identifiable>(existing: [T], incoming: [T]) -> [T] where T.ID == String {
+        guard !incoming.isEmpty else { return existing }
+        var result = existing
+        var indexByID: [String: Int] = [:]
+        for (idx, item) in result.enumerated() {
+            indexByID[item.id] = idx
+        }
+        for item in incoming {
+            if let existingIdx = indexByID[item.id] {
+                result[existingIdx] = item
+            } else {
+                indexByID[item.id] = result.count
+                result.append(item)
+            }
+        }
+        return result
     }
 }
 

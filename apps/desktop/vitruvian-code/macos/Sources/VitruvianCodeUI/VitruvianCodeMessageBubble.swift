@@ -396,6 +396,22 @@ struct VitruvianCodeMarkdownContentView: View {
                 case .code(let language, let body):
                     if let lang = language?.lowercased(), lang == "mermaid" {
                         VitruvianCodeMermaidCard(source: body, strings: strings, errorScheme: errorScheme)
+                    } else if let lang = language?.lowercased(), lang == "a2ui" || lang == "vitruvian-a2ui" {
+                        if let surface = VitruvianA2UICatalog.parseSurface(from: body) {
+                            VitruvianCodeA2UICard(surface: surface, strings: strings)
+                        } else {
+                            VitruvianCodeCodeBlockView(language: language, bodyText: body, strings: strings, workingDirectory: workingDirectory)
+                        }
+                    } else if let lang = language?.lowercased(), lang == "mcp-app" || lang == "html;profile=mcp-app" {
+                        VitruvianCodeMCPAppCard(
+                            resource: VitruvianMCPAppResource(
+                                uri: "ui://inline/mcp-app",
+                                mimeType: VitruvianMCPAppResource.mimeType,
+                                title: "MCP App",
+                                html: body
+                            ),
+                            strings: strings
+                        )
                     } else {
                         VitruvianCodeCodeBlockView(language: language, bodyText: body, strings: strings, workingDirectory: workingDirectory)
                     }
@@ -556,6 +572,18 @@ struct VitruvianCodeMessageBubble: View {
                                 workingDirectory: workingDirectory
                             )
                             .frame(maxWidth: 560, alignment: .leading)
+                        }
+
+                        let embeddedApps = VitruvianCodeMessageBubble.uniqueMCPApps(in: toolSteps)
+                        ForEach(embeddedApps) { resource in
+                            VitruvianCodeMCPAppCard(resource: resource, strings: strings)
+                                .frame(maxWidth: 560, alignment: .leading)
+                        }
+
+                        let embeddedSurfaces = VitruvianCodeMessageBubble.uniqueA2UISurfaces(in: toolSteps)
+                        ForEach(embeddedSurfaces) { surface in
+                            VitruvianCodeA2UICard(surface: surface, strings: strings)
+                                .frame(maxWidth: 560, alignment: .leading)
                         }
                     }
                 }
@@ -764,6 +792,28 @@ struct VitruvianCodeMessageBubble: View {
         guard url.isFileURL else { return .systemAction }
         NSWorkspace.shared.open(URL(fileURLWithPath: url.path))
         return .handled
+    }
+
+    static func uniqueMCPApps(in steps: [VitruvianCodeToolStep]) -> [VitruvianMCPAppResource] {
+        var result: [VitruvianMCPAppResource] = []
+        var seen: Set<String> = []
+        for step in steps {
+            for app in step.mcpApps where seen.insert(app.id).inserted {
+                result.append(app)
+            }
+        }
+        return result
+    }
+
+    static func uniqueA2UISurfaces(in steps: [VitruvianCodeToolStep]) -> [VitruvianA2UISurface] {
+        var result: [VitruvianA2UISurface] = []
+        var seen: Set<String> = []
+        for step in steps {
+            for surface in step.a2uiSurfaces where seen.insert(surface.id).inserted {
+                result.append(surface)
+            }
+        }
+        return result
     }
 }
 

@@ -2230,12 +2230,13 @@ public final class ACPConnection: PersistentAgentConnection {
     ) -> VitruvianCodeToolStep {
         let name = nonEmpty(call.title) ?? nonEmpty(call.kind) ?? "tool"
         let inputDict = call.rawInput?.objectValue?.mapValues(\.foundationObject)
+        let rawOutputText = extractToolOutput(from: call, terminalOutputs: terminalOutputs)
         var step = VitruvianCodeToolStep.from(
             id: call.toolCallId,
             name: name,
             input: inputDict,
             isFinished: isTerminalToolStatus(call.status),
-            output: extractToolOutput(from: call, terminalOutputs: terminalOutputs),
+            output: rawOutputText,
             isError: forceError || isErrorToolStatus(call.status)
         )
 
@@ -2264,11 +2265,48 @@ public final class ACPConnection: PersistentAgentConnection {
             step.filePath = mappedLocations[0].path
         }
 
+        var extractedMCPApps: [VitruvianMCPAppResource] = []
+        var seenMCPAppIDs: Set<String> = []
+        var extractedSurfaces: [VitruvianA2UISurface] = []
+        var seenSurfaceIDs: Set<String> = []
+
+        func appendSurface(_ surface: VitruvianA2UISurface?) {
+            guard let surface, !seenSurfaceIDs.contains(surface.id) else { return }
+            seenSurfaceIDs.insert(surface.id)
+            extractedSurfaces.append(surface)
+        }
+
+        if let rawOutput = call.rawOutput {
+            appendSurface(VitruvianA2UICatalog.parseSurface(from: rawOutput))
+        }
+
         if let contents = call.content {
             var mappedDiffs: [VitruvianCodeToolStep.Diff] = []
             for item in contents {
-                if case .diff(let path, let oldText, let newText) = item {
+                switch item {
+                case .diff(let path, let oldText, let newText):
                     mappedDiffs.append(VitruvianCodeToolStep.Diff(path: path, oldText: oldText, newText: newText))
+                case .content(.resource(let embedded)):
+                    if VitruvianMCPAppResource.isMCPApp(uri: embedded.uri, mimeType: embedded.mimeType),
+                       !embedded.text.isEmpty,
+                       embedded.text.utf8.count <= VitruvianMCPAppResource.maxHTMLBytes,
+                       !seenMCPAppIDs.contains(embedded.uri) {
+                        seenMCPAppIDs.insert(embedded.uri)
+                        extractedMCPApps.append(
+                            VitruvianMCPAppResource(
+                                uri: embedded.uri,
+                                mimeType: embedded.mimeType ?? VitruvianMCPAppResource.mimeType,
+                                title: name,
+                                html: embedded.text,
+                                toolName: name,
+                                toolOutputJSON: rawOutputText
+                            )
+                        )
+                    }
+                case .content(.text(let text)):
+                    appendSurface(VitruvianA2UICatalog.parseSurface(from: text))
+                case .content, .terminal, .unknown:
+                    break
                 }
             }
             if !mappedDiffs.isEmpty {
@@ -2284,6 +2322,13 @@ public final class ACPConnection: PersistentAgentConnection {
                 }
             }
         }
+
+        if let rawOutputText {
+            appendSurface(VitruvianA2UICatalog.parseSurface(from: rawOutputText))
+        }
+
+        step.mcpApps = extractedMCPApps
+        step.a2uiSurfaces = extractedSurfaces
 
         return step
     }
