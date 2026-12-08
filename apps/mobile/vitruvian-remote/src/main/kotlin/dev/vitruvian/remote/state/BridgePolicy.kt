@@ -307,11 +307,21 @@ public object BridgePolicy {
       android: String,
       tools: List<ToolDescriptor>,
       appVersion: String = this.appVersion,
+      deviceId: String = "",
+      deviceName: String = "",
   ): String = buildString {
     append("{\"device\":{\"model\":")
     quote(model)
     append(",\"android\":")
     quote(android)
+    if (deviceId.isNotBlank()) {
+      append(",\"id\":")
+      quote(deviceId)
+    }
+    if (deviceName.isNotBlank()) {
+      append(",\"name\":")
+      quote(deviceName)
+    }
     // The Mac compares it with the signed update feed and says when this phone is behind.
     // Left out while unknown, so an older Mac agent and a newer one both read the body.
     if (appVersion.isNotBlank()) {
@@ -321,7 +331,7 @@ public object BridgePolicy {
     append("},\"tools\":")
     append(encodeDescriptors(tools))
     // What this app can do beyond tools. "a2ui": it draws Claude's questions, plans and forms
-    // (API v1.13), so the Mac holds them for this phone instead of showing its own dialog at once.
+    // (API v1.13); "hub": it hosts DashHub in an immersive WebView and accepts cast commands.
     append(",\"capabilities\":[")
     LINK_CAPABILITIES.forEachIndexed { i, c ->
       if (i > 0) append(',')
@@ -330,8 +340,8 @@ public object BridgePolicy {
     append("]}")
   }
 
-  /** The capabilities the link announces (`POST /v1/phone/link`, API v1.13). */
-  public val LINK_CAPABILITIES: List<String> = listOf("a2ui")
+  /** The capabilities the link announces (`POST /v1/phone/link`). */
+  public val LINK_CAPABILITIES: List<String> = listOf("a2ui", "hub")
 
   /**
    * The `POST /v1/phone/result` body: a text content item, and an image one when there is a

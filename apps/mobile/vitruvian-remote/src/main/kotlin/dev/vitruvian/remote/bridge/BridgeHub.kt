@@ -27,14 +27,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.vitruvian.remote.MainActivity
 import dev.vitruvian.remote.R
 import dev.vitruvian.remote.state.BridgeAuditEntry
 import dev.vitruvian.remote.state.BridgePolicy
+import dev.vitruvian.remote.state.DeepLink
 import dev.vitruvian.remote.state.Persistence
 import dev.vitruvian.remote.state.TrustDuration
 import java.util.concurrent.ConcurrentHashMap
@@ -206,11 +210,25 @@ public data class PendingApproval(
  * idempotent.
  */
 public object BridgeHub {
+  /** Listener for Mac-initiated `hub.open` and `hub.close` commands while the UI is active. */
+  public interface HubCommandListener {
+    public fun onHubOpen(show: String?, title: String?)
+
+    public fun onHubClose()
+  }
+
   private val listeners = CopyOnWriteArrayList<() -> Unit>()
+  private val hubListeners = CopyOnWriteArrayList<HubCommandListener>()
   private val waiting = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
   @Volatile private var app: Context? = null
   @Volatile private var store: Persistence? = null
+
+  /** True while `MainActivity` is in the foreground and displaying `Screen.Hub`. */
+  @Volatile public var isHubForeground: Boolean = false
+
+  /** Display name of the currently paired/active Mac, used in Hub cast notifications. */
+  @Volatile public var activeHostName: String = ""
 
   /** Whether the outbound link to the Mac agent is up right now. */
   @Volatile
@@ -286,6 +304,42 @@ public object BridgeHub {
 
   public fun removeListener(listener: () -> Unit) {
     listeners -= listener
+  }
+
+  public fun addHubListener(listener: HubCommandListener) {
+    hubListeners += listener
+  }
+
+  public fun removeHubListener(listener: HubCommandListener) {
+    hubListeners -= listener
+  }
+
+  /**
+   * Handles a `hub.open` tool call from the Mac: updates the foreground Hub screen immediately when
+   * active, or posts a tap-to-open notification otherwise. Returns true if handled directly in the
+   * foreground.
+   */
+  public fun dispatchHubOpen(context: Context, show: String?, title: String?): Boolean {
+    attach(context)
+    if (isHubForeground && hubListeners.isNotEmpty()) {
+      cancelHubCastNotification(context)
+      hubListeners.forEach { runCatching { it.onHubOpen(show, title) } }
+      return true
+    }
+    postHubCastNotification(context, show, title)
+    return false
+  }
+
+  /** Cancels any Hub cast notification and asks the UI to exit Hub if active. */
+  public fun dispatchHubClose(context: Context) {
+    attach(context)
+    cancelHubCastNotification(context)
+    hubListeners.forEach { runCatching { it.onHubClose() } }
+  }
+
+  public fun cancelHubCastNotification(context: Context? = app) {
+    val ctx = context ?: return
+    runCatching { NotificationManagerCompat.from(ctx).cancel(HUB_CAST_NOTIFICATION_ID) }
   }
 
   internal fun setLink(up: Boolean, status: String) {
@@ -392,8 +446,48 @@ public object BridgeHub {
         NotificationChannel(
             CHANNEL_APPROVAL, "Bridge approvals", NotificationManager.IMPORTANCE_HIGH)
     approval.description = "An agent asking to send a message or place a call."
+    val hubCast =
+        NotificationChannel(
+            CHANNEL_HUB_CAST, "Vitruvian Hub casts", NotificationManager.IMPORTANCE_HIGH)
+    hubCast.description = "Tap-to-open dashboard casts sent from your Mac."
     manager.createNotificationChannel(link)
     manager.createNotificationChannel(approval)
+    manager.createNotificationChannel(hubCast)
+  }
+
+  private fun postHubCastNotification(context: Context, show: String?, title: String?) {
+    val macLabel = activeHostName.trim().ifBlank { "Mac" }
+    val body =
+        if (title.isNullOrBlank()) "Cast dashboard from $macLabel"
+        else "Cast dashboard from $macLabel · ${title.trim()}"
+    val openIntent =
+        Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(DeepLink.hubUri(show)),
+                context,
+                MainActivity::class.java,
+            )
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.EXTRA_CREATED_AT, SystemClock.elapsedRealtimeNanos())
+    val pending =
+        PendingIntent.getActivity(
+            context,
+            HUB_CAST_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    val notification =
+        NotificationCompat.Builder(context, CHANNEL_HUB_CAST)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Vitruvian Hub")
+            .setContentText(body)
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+    runCatching {
+      NotificationManagerCompat.from(context).notify(HUB_CAST_NOTIFICATION_ID, notification)
+    }
   }
 
   private fun postApprovalNotification(id: String, question: String) {
@@ -442,5 +536,7 @@ public object BridgeHub {
   public const val CHANNEL_LINK: String = "vitruvian-bridge"
 
   private const val CHANNEL_APPROVAL = "vitruvian-bridge-approval"
+  private const val CHANNEL_HUB_CAST = "vitruvian-hub-cast"
   private const val APPROVAL_ID = 0x8102
+  private const val HUB_CAST_NOTIFICATION_ID = 0x8103
 }

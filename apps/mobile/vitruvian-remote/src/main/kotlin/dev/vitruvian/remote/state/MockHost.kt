@@ -163,6 +163,13 @@ public object MockHost {
               "adb",
               "adb",
               autoShow = false),
+          GalleryEntry(
+              "hub",
+              "Vitruvian Hub",
+              "DashHub touch dashboard on this phone",
+              "hub",
+              requires = null,
+              autoShow = false),
       )
 
   public fun discoveryRules(): List<Derive.ModuleDiscoveryRule> =
@@ -172,7 +179,7 @@ public object MockHost {
 
   /** Pre-installed modules when the user explicitly enters demo mode from the first-run screen. */
   public val demoInstalled: Set<String> =
-      setOf("claude", "antigravity", "homelab", "lima", "prs", "speaker", "tv")
+      setOf("claude", "antigravity", "homelab", "lima", "prs", "speaker", "tv", "hub")
 
   public val processes: List<Process> =
       listOf(

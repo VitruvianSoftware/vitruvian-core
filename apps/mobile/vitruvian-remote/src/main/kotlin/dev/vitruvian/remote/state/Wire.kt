@@ -128,7 +128,9 @@ public class SseParser {
  * One saved Mac.
  *
  * [id] is generated on the phone and never leaves it; it is what the selection and every per-host
- * setting hang off, so an alias the user renames does not orphan the token.
+ * setting hang off, so an alias the user renames does not orphan the token. [lanBaseUrl] is an
+ * optional local-network fallback (from QR pairing or manual entry) used automatically when [url]
+ * cannot be reached.
  */
 public data class AgentHostEntry(
     val id: String,
@@ -136,6 +138,7 @@ public data class AgentHostEntry(
     val url: String,
     val token: String,
     val mac: String,
+    val lanBaseUrl: String? = null,
 )
 
 /**
@@ -160,6 +163,11 @@ public object HostCodec {
           field("token", host.token)
           append(',')
           field("mac", host.mac)
+          val lan = host.lanBaseUrl?.trim().orEmpty()
+          if (lan.isNotEmpty()) {
+            append(',')
+            field("lan_base_url", lan)
+          }
           append('}')
         }
       }
@@ -184,12 +192,14 @@ public object HostCodec {
           } else {
             rawAlias
           }
+      val lan = o.string("lan_base_url").ifBlank { o.string("lanBaseUrl") }.trim().ifBlank { null }
       AgentHostEntry(
           id = o.string("id").ifBlank { url },
           alias = normalizedAlias,
           url = url,
           token = o.string("token"),
           mac = o.string("mac"),
+          lanBaseUrl = lan,
       )
     }
   }
@@ -1151,7 +1161,8 @@ public object DeepLink {
   public const val SCHEME: String = "vitruvian-remote"
 
   /** Every screen a link may name. Anything else is not a destination and returns null. */
-  public val SCREENS: List<String> = listOf("home", "remote", "mac", "apps", "console", "hosts")
+  public val SCREENS: List<String> =
+      listOf("home", "remote", "mac", "apps", "console", "hosts", "hub")
 
   /**
    * The screen a link names, or null.
@@ -1204,6 +1215,41 @@ public object DeepLink {
   /** The link that opens [screen]. */
   public fun uriFor(screen: String): String = "$SCHEME://${screen.lowercase()}"
 
+  /**
+   * The optional `show` target (`profile:<id>` or `pages:<id>,<id>`) on a `vitruvian-remote://hub`
+   * link, or null when none is carried.
+   */
+  public fun hubShow(url: String?): String? {
+    if (screen(url) != "hub") return null
+    val text = url?.trim().orEmpty()
+    val query = text.substringAfter('?', missingDelimiterValue = "").substringBefore('#')
+    if (query.isEmpty()) return null
+    val rawShow =
+        query
+            .split('&')
+            .filter { it.isNotEmpty() }
+            .firstNotNullOfOrNull { part ->
+              val key = part.substringBefore('=')
+              if (key == "show") {
+                runCatching { java.net.URLDecoder.decode(part.substringAfter('=', ""), "UTF-8") }
+                    .getOrNull()
+              } else {
+                null
+              }
+            }
+            ?.trim()
+            .orEmpty()
+    return rawShow.takeIf { it.isNotEmpty() && it.length <= HUB_SHOW_MAX_LEN }
+  }
+
+  /** Deep link that launches Vitruvian Hub, optionally pinned to [show]. */
+  public fun hubUri(show: String? = null): String {
+    val trimmed = show?.trim().orEmpty()
+    if (trimmed.isEmpty()) return uriFor("hub")
+    return "${uriFor("hub")}?show=${java.net.URLEncoder.encode(trimmed, "UTF-8")}"
+  }
+
+  private const val HUB_SHOW_MAX_LEN = 256
   private val PAIR_URL = Regex("^https?://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?/?$")
   private val PAIR_CODE = Regex("^[0-9]{6}$")
   private val PAIR_NAME = Regex("[^A-Za-z0-9-]")
@@ -1237,13 +1283,158 @@ public object DeepLink {
     val code = params["code"].orEmpty()
     val address = params["url"].orEmpty().trim()
     if (!PAIR_CODE.matches(code) || !PAIR_URL.matches(address)) return null
+    val rawLan = (params["lan"] ?: params["lan_url"]).orEmpty().trim()
+    val lanBaseUrl =
+        if (rawLan.isEmpty()) {
+          null
+        } else {
+          val candidate = if (rawLan.contains("://")) rawLan else "http://$rawLan"
+          if (!PAIR_URL.matches(candidate)) return null
+          candidate.trimEnd('/')
+        }
     val name = params["name"].orEmpty().replace(PAIR_NAME, "").take(32)
-    return PairLink(url = address.trimEnd('/'), code = code, name = name)
+    return PairLink(
+        url = address.trimEnd('/'),
+        code = code,
+        name = name,
+        lanBaseUrl = lanBaseUrl,
+    )
   }
 }
 
 /** What a pairing QR code carries: where the Mac is, the one-time code, and what to call it. */
-public data class PairLink(val url: String, val code: String, val name: String)
+public data class PairLink(
+    val url: String,
+    val code: String,
+    val name: String,
+    val lanBaseUrl: String? = null,
+)
+
+// --- Vitruvian Hub (`/v1/hub/*`) ----------------------------------------
+
+/** One DashHub profile from `GET /v1/hub/status`. */
+public data class HubProfile(val id: String, val name: String)
+
+/** One DashHub page from `GET /v1/hub/status`. */
+public data class HubPage(val id: String, val name: String, val icon: String = "")
+
+/** Availability, profiles, and pages reported by `GET /v1/hub/status`. */
+public data class HubStatus(
+    val available: Boolean,
+    val reason: String,
+    val profiles: List<HubProfile> = emptyList(),
+    val pages: List<HubPage> = emptyList(),
+)
+
+/** Session token and relative bootstrap URL returned by `POST /v1/hub/session`. */
+public data class HubSession(
+    val sessionToken: String,
+    val bootstrapUrl: String,
+)
+
+/** Pure-JVM wire helpers for Vitruvian Hub status, session bootstrap, and same-origin checks. */
+public object HubWire {
+  public fun parseStatus(json: String): HubStatus {
+    val o =
+        runCatching { JsonReader(json).readValue() as? Map<*, *> }.getOrNull()
+            ?: emptyMap<Any, Any>()
+    val profiles =
+        (o["profiles"] as? List<*>).orEmpty().mapNotNull { element ->
+          val m = element as? Map<*, *> ?: return@mapNotNull null
+          val id = (m["id"] as? String)?.trim().orEmpty()
+          if (id.isEmpty()) return@mapNotNull null
+          val name = (m["name"] as? String)?.trim().orEmpty().ifBlank { id }
+          HubProfile(id = id, name = name)
+        }
+    val pages =
+        (o["pages"] as? List<*>).orEmpty().mapNotNull { element ->
+          val m = element as? Map<*, *> ?: return@mapNotNull null
+          val id = (m["id"] as? String)?.trim().orEmpty()
+          if (id.isEmpty()) return@mapNotNull null
+          val name = (m["name"] as? String)?.trim().orEmpty().ifBlank { id }
+          val icon = (m["icon"] as? String)?.trim().orEmpty()
+          HubPage(id = id, name = name, icon = icon)
+        }
+    return HubStatus(
+        available = (o["available"] as? Boolean) ?: false,
+        reason = (o["reason"] as? String).orEmpty(),
+        profiles = profiles,
+        pages = pages,
+    )
+  }
+
+  public fun parseSession(json: String): HubSession {
+    val o =
+        runCatching { JsonReader(json).readValue() as? Map<*, *> }.getOrNull()
+            ?: emptyMap<Any, Any>()
+    return HubSession(
+        sessionToken = (o["session_token"] as? String).orEmpty(),
+        bootstrapUrl = (o["bootstrap_url"] as? String).orEmpty(),
+    )
+  }
+
+  /**
+   * Builds the full WebView bootstrap URL from [activeBaseUrl], [bootstrapPath] (e.g.
+   * `/hub?_vhub_session=<token>`), and an optional [show] target (`profile:<id>` or
+   * `pages:<id>,<id>`).
+   */
+  public fun bootstrapUrl(
+      activeBaseUrl: String,
+      bootstrapPath: String,
+      show: String? = null,
+  ): String {
+    val base = activeBaseUrl.trim().trimEnd('/')
+    val path =
+        if (bootstrapPath.startsWith("http://") || bootstrapPath.startsWith("https://")) {
+          bootstrapPath.trim()
+        } else {
+          val rel = if (bootstrapPath.startsWith('/')) bootstrapPath else "/$bootstrapPath"
+          base + rel
+        }
+    val target = show?.trim().orEmpty()
+    if (target.isEmpty()) return path
+    val sep = if ('?' in path) '&' else '?'
+    val param =
+        when {
+          target.startsWith("profile:") -> {
+            val id = target.removePrefix("profile:").trim()
+            if (id.isEmpty()) return path
+            "profile=${java.net.URLEncoder.encode(id, "UTF-8")}"
+          }
+          target.startsWith("pages:") -> {
+            val ids = target.removePrefix("pages:").trim()
+            if (ids.isEmpty()) return path
+            "pages=${java.net.URLEncoder.encode(ids, "UTF-8")}"
+          }
+          else -> "show=${java.net.URLEncoder.encode(target, "UTF-8")}"
+        }
+    return "$path$sep$param"
+  }
+
+  /**
+   * True only when [targetUrl] shares the exact scheme, host, and port of [activeBaseUrl]. External
+   * links (e.g. MCP OAuth / elicitation URLs) return false so the WebView hands them off to the
+   * system browser.
+   */
+  public fun isSameOrigin(targetUrl: String?, activeBaseUrl: String?): Boolean {
+    val target = parseOrigin(targetUrl) ?: return false
+    val active = parseOrigin(activeBaseUrl) ?: return false
+    return target == active
+  }
+
+  private data class Origin(val scheme: String, val host: String, val port: Int)
+
+  private fun parseOrigin(rawUrl: String?): Origin? {
+    val raw = rawUrl?.trim().orEmpty()
+    if (raw.isEmpty()) return null
+    val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
+    return Origin(scheme = scheme, host = host, port = port)
+  }
+}
 
 // --- Sony Google TV (`/v1/tv`) ------------------------------------------
 

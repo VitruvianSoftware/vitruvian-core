@@ -56,6 +56,11 @@ private const val KEY_CONFIRM_DESTRUCTIVE = "confirmDestructive"
 private const val KEY_REFRESH_INTERVAL = "refreshInterval"
 private const val KEY_SEND_CRASH_REPORTS = "sendCrashReports"
 private const val KEY_ASKED_BLUETOOTH = "askedForBluetooth"
+private const val KEY_DEVICE_ID = "deviceId"
+private const val KEY_DEVICE_NAME = "deviceName"
+private const val KEY_HUB_KEEP_SCREEN_ON = "hubKeepScreenOn"
+private const val KEY_HUB_DIM_ON_SLEEP = "hubDimOnSleep"
+private const val KEY_HUB_SELECTED_SHOW = "hubSelectedShow"
 
 /** How many console commands are remembered. Beyond this the oldest fall off. */
 private const val RECENT_COMMAND_LIMIT = 20
@@ -421,6 +426,39 @@ public class Persistence public constructor(private val prefs: PrefsStore) {
   public var askedForBluetooth: Boolean
     get() = prefs.getBoolean(KEY_ASKED_BLUETOOTH, false)
     set(value) = prefs.edit().putBoolean(KEY_ASKED_BLUETOOTH, value).apply()
+
+  /**
+   * Stable per-install UUID used to key this handset in the Mac's multi-phone bridge table without
+   * displacing other paired phones.
+   */
+  public val deviceId: String
+    get() {
+      val existing = prefs.getString(KEY_DEVICE_ID, "").orEmpty().trim()
+      if (existing.isNotEmpty()) return existing
+      val generated = java.util.UUID.randomUUID().toString()
+      prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+      return generated
+    }
+
+  /** User-editable phone display name sent in `POST /v1/phone/link`; blank falls back to model. */
+  public var deviceName: String
+    get() = prefs.getString(KEY_DEVICE_NAME, "").orEmpty()
+    set(value) = prefs.edit().putString(KEY_DEVICE_NAME, value.trim()).apply()
+
+  /** Whether Vitruvian Hub keeps the screen awake while displayed (`FLAG_KEEP_SCREEN_ON`). */
+  public var hubKeepScreenOn: Boolean
+    get() = prefs.getBoolean(KEY_HUB_KEEP_SCREEN_ON, true)
+    set(value) = prefs.edit().putBoolean(KEY_HUB_KEEP_SCREEN_ON, value).apply()
+
+  /** Whether Vitruvian Hub dims brightness to minimum when the Mac sleeps. */
+  public var hubDimOnSleep: Boolean
+    get() = prefs.getBoolean(KEY_HUB_DIM_ON_SLEEP, true)
+    set(value) = prefs.edit().putBoolean(KEY_HUB_DIM_ON_SLEEP, value).apply()
+
+  /** Last selected Vitruvian Hub profile/page filter (`""`, `profile:<id>`, or `pages:<ids>`). */
+  public var hubSelectedShow: String
+    get() = prefs.getString(KEY_HUB_SELECTED_SHOW, "").orEmpty()
+    set(value) = prefs.edit().putString(KEY_HUB_SELECTED_SHOW, value.trim()).apply()
 
   private companion object {
     const val FIELD_COUNT = 5
