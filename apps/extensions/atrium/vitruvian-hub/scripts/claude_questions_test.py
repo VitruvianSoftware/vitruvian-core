@@ -181,8 +181,8 @@ def _plugin(http=None, state=None, token="tok-123"):
         http=http or _FakeHttp(), state=state or {}, data=Path(folder) / "a" / "b"
     )
     plugin = cq.ClaudeQuestions(host)
+    _run(plugin.start())
     plugin.config = {"helper_url": "http://127.0.0.1:7499"}
-    plugin.reason = None
     plugin._token_files = lambda: [token_file]
     return plugin
 
@@ -488,6 +488,152 @@ class ChimeTest(unittest.TestCase):
             {"available": True, "pending": [], "chime": "alarm", "chime_repeat": 15},
         )
         self.assertEqual((out["chime"], out["chime_repeat"]), ("none", 0))
+
+
+def _fake_speaker(folder, code=0, stderr=""):
+    """An executable that records its arguments, one per line, then exits `code`."""
+    log = Path(folder) / "calls.log"
+    tool = Path(folder) / "tool"
+    tool.write_text(
+        "#!/bin/sh\n"
+        f"for a in \"$@\"; do printf '%s\\n' \"$a\" >> '{log}'; done\n"
+        f"echo '@@end' >> '{log}'\n"
+        f"printf '%s' '{stderr}' >&2\n"
+        f"exit {code}\n"
+    )
+    tool.chmod(0o755)
+    return tool, log
+
+
+def _calls(log):
+    """Each run of the fake speaker, as its list of arguments."""
+    if not log.exists():
+        return []
+    runs, run = [], []
+    for line in log.read_text().splitlines():
+        if line == "@@end":
+            runs.append(run)
+            run = []
+        else:
+            run.append(line)
+    return runs
+
+
+class AnnounceTest(unittest.TestCase):
+    """Saying "Claude has a question" on a Google display through Vitruvian Speaker."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+
+    def polls(self, plugin, *lists):
+        async def go():
+            for pending in lists:
+                plugin.host.http.body = {"enabled": True, "pending": pending}
+                await plugin.poll()
+                if plugin._announcing:
+                    await plugin._announcing
+
+        _run(go())
+
+    def plugin(self, code=0, stderr="", **config):
+        tool, log = _fake_speaker(self.folder, code, stderr)
+        plugin = _plugin(_FakeHttp(200, {}))
+        plugin.config.update(config)
+        plugin._speaker_tool = lambda: tool
+        return plugin, log
+
+    def test_off_until_a_display_is_named(self):
+        plugin, log = self.plugin()
+        self.polls(plugin, [ENTRY])
+        self.assertEqual(_calls(log), [])
+        self.assertIsNone(plugin.status())
+
+    def test_announces_on_that_display_only_by_assistant_broadcast(self):
+        plugin, log = self.plugin(announce_on="Lake Office display")
+        self.polls(plugin, [ENTRY])
+        self.assertEqual(
+            _calls(log),
+            [
+                [
+                    "--broadcast-cli",
+                    "--home-only",
+                    "-t",
+                    "Lake Office display",
+                    "--",
+                    "claude_questions.announce_default",
+                ]
+            ],
+        )
+
+    def test_once_per_question_not_once_per_poll(self):
+        plugin, log = self.plugin(announce_on="Lake")
+        second = {**ENTRY, "id": "q-2"}
+        self.polls(plugin, [ENTRY], [ENTRY], [ENTRY, second], [second], [])
+        self.assertEqual(len(_calls(log)), 2)
+
+    def test_several_new_questions_at_once_are_one_announcement(self):
+        plugin, log = self.plugin(announce_on="Lake")
+        self.polls(plugin, [ENTRY, {**ENTRY, "id": "q-2"}, {**ENTRY, "id": "q-3"}])
+        self.assertEqual(len(_calls(log)), 1)
+
+    def test_a_question_asked_again_after_it_went_is_announced_again(self):
+        plugin, log = self.plugin(announce_on="Lake")
+        self.polls(plugin, [ENTRY], [], [ENTRY])
+        self.assertEqual(len(_calls(log)), 2)
+
+    def test_the_owners_words_even_when_they_start_with_a_dash(self):
+        plugin, log = self.plugin(
+            announce_on="Lake", announce_text="  -Claude needs you  "
+        )
+        self.polls(plugin, [ENTRY])
+        self.assertEqual(_calls(log)[0][-2:], ["--", "-Claude needs you"])
+
+    def test_a_failure_is_shown_in_the_plugin_status(self):
+        plugin, _ = self.plugin(
+            code=1, stderr="Target 'Lake' not found.", announce_on="Lake"
+        )
+        self.polls(plugin, [ENTRY])
+        self.assertEqual(plugin.status(), "claude_questions.speaker_failed")
+        self.assertEqual(plugin.speaker_problem, "claude_questions.speaker_failed")
+
+    def test_success_and_turning_it_off_clear_the_problem(self):
+        plugin, _ = self.plugin(announce_on="Lake")
+        plugin.speaker_problem = "old"
+        self.polls(plugin, [ENTRY])
+        self.assertIsNone(plugin.speaker_problem)
+        plugin.speaker_problem = "old"
+        plugin.config["announce_on"] = ""
+        self.polls(plugin, [])
+        self.assertIsNone(plugin.speaker_problem)
+
+    def test_keeps_checking_with_no_screen_open_only_when_announcing(self):
+        plugin, _ = self.plugin()
+        self.assertFalse(plugin.always)
+        plugin.config["announce_on"] = "Lake"
+        self.assertTrue(plugin.always)
+
+    def test_no_speaker_installed(self):
+        plugin, _ = self.plugin(announce_on="Lake")
+        plugin._speaker_tool = lambda: None
+        self.polls(plugin, [ENTRY])
+        self.assertEqual(plugin.status(), "claude_questions.speaker_missing")
+
+
+class SpeakerToolTest(unittest.TestCase):
+    def test_found_where_atrium_installs_it(self):
+        root = Path(tempfile.mkdtemp())
+        tool = root / "Tools" / "dev.vitruvian.speaker" / "bin" / "tool"
+        tool.parent.mkdir(parents=True)
+        tool.write_text("#!/bin/sh\n")
+        host = types.SimpleNamespace(
+            http=None,
+            state={},
+            data=root / "ToolData" / "dev.vitruvian.hub" / "dashhub",
+        )
+        plugin = cq.ClaudeQuestions(host)
+        self.assertIsNone(plugin._speaker_tool())  # not executable yet
+        tool.chmod(0o755)
+        self.assertEqual(plugin._speaker_tool(), tool)
 
 
 class TokenFilesTest(unittest.TestCase):

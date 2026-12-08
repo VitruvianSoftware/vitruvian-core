@@ -38,6 +38,7 @@ Two boundaries:
   when it grants control: approving a Claude tool call is not a dashboard tap.
 """
 
+import asyncio
 import ipaddress
 import os
 import pathlib
@@ -64,6 +65,12 @@ SOUNDS = ("chime", "ding", "pop", "bubbles", "glass", "message", "kalimba", "mar
 DEFAULT_CHIME = "question"
 REPEATS = ("0", "15", "30", "60")
 MAX_BODY = 64 * 1024
+# Vitruvian Speaker's tool, installed by Atrium beside ToolData. Page audio is
+# silent on a Nest Hub (docs/claude-questions.md), so to be heard there the
+# plugin asks Speaker for a Google Assistant broadcast, which plays over the
+# dashboard without closing it.
+SPEAKER_TOOL = pathlib.Path("Tools") / "dev.vitruvian.speaker" / "bin" / "tool"
+SPEAKER_TIMEOUT = 90
 
 
 def loopback_url(url):
@@ -129,6 +136,10 @@ class ClaudeQuestions(Plugin):
               choices=[["0", "claude_questions.repeat_never"], ["15", "claude_questions.repeat_15"],
                        ["30", "claude_questions.repeat_30"], ["60", "claude_questions.repeat_60"]],
               help="claude_questions.chime_repeat_help"),
+        field("announce_on", "claude_questions.announce_on", default="",
+              help="claude_questions.announce_on_help"),
+        field("announce_text", "claude_questions.announce_text", default="",
+              help="claude_questions.announce_text_help"),
         field("helper_url", "claude_questions.helper_url", default=DEFAULT_HELPER,
               help="claude_questions.helper_url_help"),
     ]
@@ -139,9 +150,22 @@ class ClaudeQuestions(Plugin):
 
     async def start(self):
         self.reason = None
+        self.speaker_problem = None
+        self._seen = set()
+        self._announcing = None
+
+    async def stop(self):
+        if self._announcing and not self._announcing.done():
+            self._announcing.cancel()
 
     def status(self):
-        return self.error or self.reason
+        return self.error or self.reason or self.speaker_problem
+
+    @property
+    def always(self):
+        # DashHub polls only while a screen is open. An announcement is for when
+        # nobody is looking, so with a display named, keep asking the helper.
+        return bool(str(self.config.get("announce_on") or "").strip())
 
     def _helper(self):
         url = loopback_url(self.config.get("helper_url") or DEFAULT_HELPER)
@@ -182,6 +206,7 @@ class ClaudeQuestions(Plugin):
             body = await r.json()
         self.reason = None if body.get("enabled") else self.t("claude_questions.hook_off")
         pending = [e for e in map(screen_entry, body.get("pending") or []) if e]
+        self._announce_new(pending)
         return {"available": True, "enabled": bool(body.get("enabled")), "pending": pending, **self._sound()}
 
     def _sound(self):
@@ -189,6 +214,54 @@ class ClaudeQuestions(Plugin):
         chime = self.config.get("chime") or DEFAULT_CHIME
         repeat = str(self.config.get("chime_repeat") or "0")
         return {"chime": chime if chime in SOUNDS else "none", "chime_repeat": int(repeat) if repeat in REPEATS else 0}
+
+    def _speaker_tool(self):
+        named = os.environ.get("VITRUVIAN_HUB_SPEAKER_TOOL")
+        tool = pathlib.Path(named).expanduser() if named else pathlib.Path(self.host.data).parents[2] / SPEAKER_TOOL
+        return tool if os.access(tool, os.X_OK) else None
+
+    def _announce_new(self, pending):
+        """Ask Vitruvian Speaker to announce once when new questions arrive.
+
+        One announcement per poll that finds new ones, however many, and none
+        while the last is still being spoken. Off until the owner names a display.
+        """
+        ids = {q["id"] for q in pending}
+        new = ids - self._seen
+        self._seen = ids
+        target = str(self.config.get("announce_on") or "").strip()
+        if not target:
+            self.speaker_problem = None
+            return
+        if not new or (self._announcing and not self._announcing.done()):
+            return
+        text = str(self.config.get("announce_text") or "").strip() or self.t("claude_questions.announce_default")
+        self._announcing = asyncio.create_task(self._announce(target, text))
+
+    async def _announce(self, target, text):
+        tool = self._speaker_tool()
+        if tool is None:
+            self.speaker_problem = self.t("claude_questions.speaker_missing")
+            return
+        # --home-only: that one Google display, by Assistant broadcast, whatever
+        # Speaker's own outputs are set to. Quiet hours and snooze still apply.
+        # "--" so a message starting with "-" is never read as a flag.
+        proc = await asyncio.create_subprocess_exec(
+            str(tool), "--broadcast-cli", "--home-only", "-t", target, "--", text,
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), SPEAKER_TIMEOUT)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            self.speaker_problem = self.t("claude_questions.speaker_failed", reason="timed out")
+            return
+        if proc.returncode == 0:
+            self.speaker_problem = None
+        else:
+            reason = (err or b"").decode(errors="replace").strip().splitlines()
+            self.speaker_problem = self.t("claude_questions.speaker_failed",
+                                          reason=(reason[-1] if reason else f"exit {proc.returncode}")[:200])
 
     def redact(self, key, value):
         # A view-only screen learns how many questions wait, not what they say.

@@ -33,5 +33,12 @@
   "claude_questions.repeat_never": "Never",
   "claude_questions.repeat_15": "Every 15 seconds",
   "claude_questions.repeat_30": "Every 30 seconds",
-  "claude_questions.repeat_60": "Every minute"
+  "claude_questions.repeat_60": "Every minute",
+  "claude_questions.announce_on": "Announce on a Google display",
+  "claude_questions.announce_on_help": "A Nest Hub or speaker's name as Vitruvian Speaker lists it. When a question arrives, Speaker says so there by Google Assistant broadcast, over the dashboard. Leave empty for no announcement. Needs Vitruvian Speaker; its quiet hours and snooze still apply.",
+  "claude_questions.announce_text": "What to announce",
+  "claude_questions.announce_text_help": "Leave empty for the default.",
+  "claude_questions.announce_default": "Claude has a question for you.",
+  "claude_questions.speaker_missing": "Can't announce: Vitruvian Speaker isn't installed.",
+  "claude_questions.speaker_failed": "Vitruvian Speaker couldn't announce: {reason}"
 }

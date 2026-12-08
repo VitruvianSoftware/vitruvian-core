@@ -105,7 +105,22 @@ Same setup (the helper built from #6014's branch). What it showed:
     assumes it does: its Google Home plugin plays sounds on a display that is showing DashHub
     through the page, because casting audio would close the dashboard. So DashHub's own screen
     sounds are likely silent there too. The chime still works on screens that are a normal browser
-    (a tablet, a laptop). A working chime on a Nest Hub needs another path; see the PR.
+    (a tablet, a laptop).
+  - **So on a Nest Hub, Vitruvian Speaker announces instead.** A Google Assistant broadcast does
+    play on the display while the dashboard stays on screen (checked by hand on the Lake Office
+    display). New widget settings: "Announce on a Google display" (a display or speaker's name as
+    Vitruvian Speaker lists it; empty means off, the default) and "What to announce" (default
+    "Claude has a question for you."). When the Hub sees a new question it runs Speaker's tool,
+    `--broadcast-cli --home-only -t <display> -- <text>`, once per new question, never twice at
+    once. `--home-only` (Speaker #6025) says it on that one display, by Assistant broadcast, even
+    when Speaker's own "Home speakers" output is off; Speaker's quiet hours and snooze still apply.
+    With a display named, the Hub keeps checking for questions even with no screen open, since
+    DashHub otherwise polls only while someone is looking. If Speaker isn't installed or fails,
+    the widget's status says why.
+  - Checked end to end (2026-12-07, Hub run with a Speaker built from #6025, "Home speakers" off,
+    no screen open): two questions parked a few seconds apart; Speaker's history shows "Claude has
+    a question for you." sent to "Lake Office display" for each, at 16:43:42 and 16:43:52. A Hub
+    restart announces questions that are still waiting, once.
 - **New finding: an 8-second "moved to the Mac" notice was gone before anyone looked.** Fixed: it
   now stays until someone touches the screen or another question arrives (at most 30 minutes).
   Checked in the browser: still showing 15 seconds after a link expired, cleared by one tap.
@@ -206,7 +221,8 @@ DashHub's display page, and the reply Claude Code would get was read back:
 
 ## Not done
 
-- **A chime that works on a Nest Hub** (page sound is silent there).
+- **The announcement uses a released Speaker only once #6025 ships.** An older Speaker refuses
+  `--home-only` and the widget's status shows its error.
 - **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
 - **The per-display token** (see question 1).

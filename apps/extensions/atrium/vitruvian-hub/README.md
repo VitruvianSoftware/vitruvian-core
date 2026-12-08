@@ -25,7 +25,7 @@ A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github
 
 - Downloads pinned `uv` and Python 3.12 wheels into `ToolData/dev.vitruvian.hub/runtime/` on first live launch.
 - Starts `python -m dashhub --managed` listening on the local network (`0.0.0.0:<port>`) so configured Cast displays can load `/`.
-- With the Claude questions widget on: reads the Remote helper's pairing token (`ToolData/dev.vitruvian.remote/config/token`, else `~/.config/vitruvian-remote-agent/token`) and calls the helper on `127.0.0.1` every 2 seconds while a screen is open.
+- With the Claude questions widget on: reads the Remote helper's pairing token (`ToolData/dev.vitruvian.remote/config/token`, else `~/.config/vitruvian-remote-agent/token`) and calls the helper on `127.0.0.1` every 2 seconds while a screen is open (all the time when "Announce on a Google display" is set). With that setting it runs Vitruvian Speaker's installed tool (`Tools/dev.vitruvian.speaker/bin/tool`) once per new question.
 
 ## Verification
 
