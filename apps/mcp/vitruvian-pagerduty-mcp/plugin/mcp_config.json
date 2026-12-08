@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "pagerduty": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "command -v pdctl >/dev/null 2>&1 || { echo \"vitruvian-pagerduty-mcp: pdctl is not on your PATH. Install it: https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp#install\" >&2; exit 127; }; exec pdctl mcp"
+      ]
+    }
+  }
+}

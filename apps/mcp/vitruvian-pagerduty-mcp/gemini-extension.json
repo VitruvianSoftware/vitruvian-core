@@ -1,0 +1,14 @@
+{
+  "name": "vitruvian-pagerduty-mcp",
+  "version": "0.1.0",
+  "description": "Triage and resolve PagerDuty incidents with an AI agent: runbook matching, autonomous SRE remediation for trusted runbooks, human-in-the-loop for the rest, through PagerDuty's official remote MCP server.",
+  "mcpServers": {
+    "vitruvian-pagerduty-mcp": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "command -v pdctl >/dev/null 2>&1 || { echo \"vitruvian-pagerduty-mcp: pdctl is not on your PATH. Install it: https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp#install\" >&2; exit 127; }; exec pdctl mcp"
+      ]
+    }
+  }
+}

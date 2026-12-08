@@ -1,0 +1,29 @@
+{
+  "name": "vitruvian-pagerduty-mcp",
+  "version": "0.1.0",
+  "description": "Triage and resolve PagerDuty incidents with an AI agent: runbook matching, autonomous SRE remediation for trusted runbooks, human-in-the-loop for the rest, through PagerDuty's official remote MCP server.",
+  "author": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "homepage": "https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp",
+  "repository": "https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp",
+  "license": "MIT",
+  "keywords": [
+    "pagerduty",
+    "incident-response",
+    "sre",
+    "oncall",
+    "runbooks",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Vitruvian PagerDuty MCP",
+    "shortDescription": "Runbook-driven incident response through PagerDuty's remote MCP server, from one Rust binary (pdctl).",
+    "developerName": "VitruvianSoftware",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"]
+  }
+}
