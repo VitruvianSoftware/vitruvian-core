@@ -157,4 +157,27 @@ public class CommsPolicyTest {
     val line = CommsPolicy.redactNotificationLogSummary("com.slack", "posted")
     assertEquals("notif posted pkg=com.slack", line)
   }
+
+  @Test
+  public fun mmsPartIdValidationMimeNormalizationAndGroupRecipients() {
+    assertEquals("1234", CommsPolicy.parseNumericPartId(" 1234 "))
+    assertNull(CommsPolicy.parseNumericPartId("0"))
+    assertNull(CommsPolicy.parseNumericPartId("../1"))
+    assertNull(CommsPolicy.parseNumericPartId("12a"))
+    assertNull(CommsPolicy.parseNumericPartId(""))
+
+    assertEquals("image/png", CommsPolicy.normalizeMmsImageMime("IMAGE/PNG"))
+    assertEquals("image/jpeg", CommsPolicy.normalizeMmsImageMime("image/jpg"))
+    assertEquals("image/gif", CommsPolicy.normalizeMmsImageMime("image/gif"))
+    assertEquals("image/webp", CommsPolicy.normalizeMmsImageMime("image/webp"))
+    assertNull(CommsPolicy.normalizeMmsImageMime("application/pdf"))
+    assertNull(CommsPolicy.normalizeMmsImageMime("video/mp4"))
+
+    assertEquals(
+        listOf("+15551112222", "+15553334444", "+15556667777"),
+        CommsPolicy.resolveSmsRecipients(
+            "+15551112222, +15553334444",
+            listOf("+15553334444", "+15556667777"),
+        ))
+  }
 }

@@ -87,6 +87,130 @@ final class ContinuityTests: XCTestCase {
         XCTAssertNil(watcher.pollOnce())
     }
 
+    func testClipboardWatcherDetectsImagesEnforces10MiBCapAndSuppressesEcho() throws {
+        let reader = FakePasteboardReader()
+        let watcher = ClipboardWatcher(reader: reader)
+        XCTAssertNil(watcher.pollPayloadOnce())
+
+        let pngBytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let pngHash = ClipboardWatcher.sha256Hex(pngBytes)
+
+        // Concealed image must be skipped.
+        reader.update(PasteboardSnapshot(
+            changeCount: 2,
+            text: nil,
+            imageData: pngBytes,
+            imageMime: "image/png",
+            isConcealedOrTransient: true
+        ))
+        XCTAssertNil(watcher.pollPayloadOnce())
+
+        // Remote image echo suppressed via SHA-256 hash.
+        watcher.suppressRemoteEcho(hash: pngHash)
+        reader.update(PasteboardSnapshot(
+            changeCount: 3,
+            text: nil,
+            imageData: pngBytes,
+            imageMime: "image/png",
+            isConcealedOrTransient: false
+        ))
+        XCTAssertNil(watcher.pollPayloadOnce())
+
+        // Fresh image emits .image payload once.
+        let jpegBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let jpegHash = ClipboardWatcher.sha256Hex(jpegBytes)
+        reader.update(PasteboardSnapshot(
+            changeCount: 4,
+            text: nil,
+            imageData: jpegBytes,
+            imageMime: "image/jpeg",
+            isConcealedOrTransient: false
+        ))
+        let emitted = watcher.pollPayloadOnce()
+        XCTAssertEqual(emitted, .image(data: jpegBytes, mime: "image/jpeg", sha256: jpegHash))
+        reader.update(PasteboardSnapshot(
+            changeCount: 5,
+            text: nil,
+            imageData: jpegBytes,
+            imageMime: "image/jpeg",
+            isConcealedOrTransient: false
+        ))
+        XCTAssertNil(watcher.pollPayloadOnce())
+
+        // Over 10 MiB image is ignored cleanly.
+        let oversized = Data(repeating: 0xAB, count: ClipboardWatcher.maxImageBytes + 1)
+        reader.update(PasteboardSnapshot(
+            changeCount: 6,
+            text: nil,
+            imageData: oversized,
+            imageMime: "image/png",
+            isConcealedOrTransient: false
+        ))
+        XCTAssertNil(watcher.pollPayloadOnce())
+    }
+
+    func testShareFinderSelectionAndClipboardImageClientPush() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-finder-share-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        let selectedFile = tmp.appendingPathComponent("FinderDoc.pdf")
+        try Data("pdf-bytes".utf8).write(to: selectedFile)
+
+        let recorded = RecordedPosts()
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { _, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(path: url.path, body: obj)
+            return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true,\"name\":\"FinderDoc.pdf\"}".utf8)))
+        }
+
+        let snapshot = StatusSnapshot(
+            state: .running(version: "0.1.75"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.75", paired: true),
+            phone: PhoneLink(connected: true, device: .init(model: "Pixel 9", android: "16")),
+            tailnetReachable: true
+        )
+
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            resolveFinderOrClipboardFiles: { [selectedFile] },
+            pollSnapshot: { snapshot },
+            resolveTailscaleAddress: { "100.64.0.12" },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+        _ = controller.reconcileProcessAndPoll()
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let island = String(data: try encoder.encode(controller.islandPage()), encoding: .utf8) ?? ""
+        XCTAssertTrue(island.contains(RemotePages.Block.islandShareFinderOrClipboard))
+
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandShareFinderOrClipboard, kind: .tap))
+        let sharePost = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/share" })
+        XCTAssertEqual(sharePost.body["kind"] as? String, "file")
+        XCTAssertEqual(sharePost.body["path"] as? String, selectedFile.path)
+
+        let pngBytes = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let imgHash = ClipboardWatcher.sha256Hex(pngBytes)
+        let pushed = continuityClient.pushClipboardImageToPhone(data: pngBytes, mime: "image/png", sha256: imgHash)
+        XCTAssertEqual(try pushed.get(), false)
+        let imgPost = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/clipboard/image" })
+        XCTAssertEqual(imgPost.body["mime"] as? String, "image/png")
+        XCTAssertEqual(imgPost.body["sha256"] as? String, imgHash)
+    }
+
     func testIslandAndSettingsRenderTelemetryFindMacAndClipboardSync() throws {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("remote-cont-\(UUID().uuidString)", isDirectory: true)

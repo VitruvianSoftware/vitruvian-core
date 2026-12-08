@@ -641,9 +641,20 @@ impl Server {
                 "POST" => self.act(req, |r| self.continuity.handle_clipboard_sync_post(r)),
                 _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
             },
+            "/v1/clipboard/image" => match req.method.as_str() {
+                "GET" => self.act(req, |_| self.continuity.handle_clipboard_image_get()),
+                "POST" => self.act(req, |r| self.continuity.handle_clipboard_image_post(r)),
+                _ => HttpResponse::method_not_allowed("GET, POST"),
+            },
             "/v1/phone/clipboard" => self.post_only(req, |r| {
                 self.act(r, |r2| {
                     self.continuity.handle_phone_clipboard(&self.phone, r2)
+                })
+            }),
+            "/v1/phone/clipboard/image" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.continuity
+                        .handle_phone_clipboard_image(&self.phone, r2)
                 })
             }),
             "/v1/phone/telemetry" => self.post_only(req, |r| {
@@ -705,6 +716,9 @@ impl Server {
             }),
             "/v1/phone/sms/messages" => self.get_only(req, |r| {
                 self.act(r, |r2| self.comms.handle_sms_messages(&self.phone, r2))
+            }),
+            "/v1/phone/sms/attachment" => self.get_only(req, |r| {
+                self.act(r, |r2| self.comms.handle_sms_attachment(&self.phone, r2))
             }),
             "/v1/phone/sms/send" => self.post_only(req, |r| {
                 self.act(r, |r2| self.comms.handle_sms_send(&self.phone, r2))

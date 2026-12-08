@@ -67,6 +67,20 @@ public enum RemotePages {
         }
     }
 
+    public struct SmsComposerAttachment: Equatable, Sendable {
+        public var filename: String
+        public var mime: String
+        public var base64: String
+        public var bytes: Int
+
+        public init(filename: String, mime: String, base64: String, bytes: Int) {
+            self.filename = filename
+            self.mime = mime
+            self.base64 = base64
+            self.bytes = bytes
+        }
+    }
+
     public struct ChoiceConfirmationDraft: Equatable, Sendable {
         public var copyFromStandalone: Bool
         public var disableStandaloneAtLogin: Bool
@@ -123,6 +137,8 @@ public enum RemotePages {
         public var smsRecipientDraft: String
         public var smsBodyDraft: String
         public var smsConfirmingSend: Bool
+        public var smsAttachmentsByPartId: [String: SmsAttachmentItem]
+        public var smsAttachmentDraft: SmsComposerAttachment?
         public var phoneMedia: PhoneMediaState
         public var phoneVolume: PhoneVolumeState
         public var macCommands: MacCommandsState
@@ -176,6 +192,8 @@ public enum RemotePages {
             smsRecipientDraft: String = "",
             smsBodyDraft: String = "",
             smsConfirmingSend: Bool = false,
+            smsAttachmentsByPartId: [String: SmsAttachmentItem] = [:],
+            smsAttachmentDraft: SmsComposerAttachment? = nil,
             phoneMedia: PhoneMediaState = PhoneMediaState(),
             phoneVolume: PhoneVolumeState = PhoneVolumeState(),
             macCommands: MacCommandsState = MacCommandsState(),
@@ -228,6 +246,8 @@ public enum RemotePages {
             self.smsRecipientDraft = smsRecipientDraft
             self.smsBodyDraft = smsBodyDraft
             self.smsConfirmingSend = smsConfirmingSend
+            self.smsAttachmentsByPartId = smsAttachmentsByPartId
+            self.smsAttachmentDraft = smsAttachmentDraft
             self.phoneMedia = phoneMedia
             self.phoneVolume = phoneVolume
             self.macCommands = macCommands
@@ -276,6 +296,7 @@ public enum RemotePages {
         public static let islandPingPhone = "islandPingPhone"
         public static let islandRingPhone = "islandRingPhone"
         public static let islandShareFile = "islandShareFile"
+        public static let islandShareFinderOrClipboard = "islandShareFinderOrClipboard"
         public static let islandOpenSMS = "islandOpenSMS"
         public static let islandToggleClipboardSync = "islandToggleClipboardSync"
         public static let islandCallBanner = "islandCallBanner"
@@ -325,6 +346,8 @@ public enum RemotePages {
         public static let smsRefreshThreads = "smsRefreshThreads"
         public static let smsSelectThreadPrefix = "smsSelectThread_"
         public static let smsComposerBody = "smsComposerBody"
+        public static let smsAttachImage = "smsAttachImage"
+        public static let smsClearAttachment = "smsClearAttachment"
         public static let smsReviewSend = "smsReviewSend"
         public static let smsConfirmSend = "smsConfirmSend"
         public static let smsCancelSend = "smsCancelSend"
@@ -590,6 +613,12 @@ public enum RemotePages {
                 button(
                     Block.islandShareFile,
                     .plain("Send File to Phone…")
+                )
+            )
+            blocks.append(
+                button(
+                    Block.islandShareFinderOrClipboard,
+                    .plain("Send Finder / Copied File")
                 )
             )
             blocks.append(
@@ -1764,6 +1793,18 @@ public enum RemotePages {
 
     // MARK: - SMS Window Panel
 
+    public static func parseSmsRecipients(_ raw: String) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for piece in raw.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+
     public static func smsPage(_ state: State) -> UITree {
         var blocks: [UIBlock] = []
         if let notice = state.notice, !notice.isEmpty {
@@ -1806,11 +1847,20 @@ public enum RemotePages {
         blocks.append(
             field(
                 Block.smsRecipientField,
-                title: .plain("To (phone number)"),
+                title: .plain("To (phone number, comma-separated for group MMS)"),
                 value: state.smsRecipientDraft,
-                placeholder: .plain("+15551234567")
+                placeholder: .plain("+15551234567, +15559876543")
             )
         )
+        let parsedRecipients = parseSmsRecipients(state.smsRecipientDraft)
+        if parsedRecipients.count > 1 {
+            blocks.append(
+                text(
+                    .plain("Group MMS: \(parsedRecipients.count) recipients (\(parsedRecipients.joined(separator: ", ")))"),
+                    style: .caption
+                )
+            )
+        }
 
         blocks.append(divider())
         blocks.append(heading(.plain("Recent Threads")))
@@ -1835,19 +1885,33 @@ public enum RemotePages {
         }
 
         if let selectedId = state.selectedSmsThreadId {
-            let title = state.smsThreads.first(where: { $0.threadId == selectedId })?.displayTitle ?? "Conversation"
+            let selectedThread = state.smsThreads.first(where: { $0.threadId == selectedId })
+            let title = selectedThread?.displayTitle ?? "Conversation"
             blocks.append(divider())
             blocks.append(heading(.plain(title)))
+            if let addrs = selectedThread?.resolvedAddresses, addrs.count > 1 {
+                blocks.append(
+                    text(.plain("Group participants: \(addrs.joined(separator: ", "))"), style: .caption)
+                )
+            }
             if state.smsMessages.isEmpty {
                 blocks.append(text(.plain("No messages in this thread."), style: .caption))
             } else {
                 for msg in state.smsMessages.suffix(12) {
-                    let senderLabel = msg.isOutgoing ? "You" : (title.isEmpty ? msg.address : title)
+                    let senderLabel: String
+                    if msg.isOutgoing {
+                        senderLabel = "You"
+                    } else if !msg.address.isEmpty {
+                        senderLabel = msg.address
+                    } else {
+                        senderLabel = title.isEmpty ? "Sender" : title
+                    }
+                    let displayBody = msg.body.isEmpty && !(msg.mmsParts ?? []).isEmpty ? "[MMS]" : msg.body
                     if state.offersMessages {
                         blocks.append(
                             message(
                                 sender: .plain(senderLabel),
-                                text: .plain(msg.body),
+                                text: .plain(displayBody),
                                 timestamp: msg.date.isEmpty ? nil : .plain(msg.date),
                                 outgoing: msg.isOutgoing
                             )
@@ -1856,17 +1920,40 @@ public enum RemotePages {
                         blocks.append(
                             row(
                                 nil,
-                                .plain("\(senderLabel): \(msg.body)"),
+                                .plain("\(senderLabel): \(displayBody)"),
                                 subtitle: msg.date.isEmpty ? nil : .plain(msg.date)
                             )
                         )
+                    }
+                    for part in msg.mmsParts ?? [] {
+                        if part.isImage {
+                            if let partId = part.partId,
+                               let attachment = state.smsAttachmentsByPartId[partId]
+                            {
+                                blocks.append(
+                                    image(
+                                        attachment.dataURL,
+                                        alt: .plain("MMS image from \(senderLabel)"),
+                                        height: 140
+                                    )
+                                )
+                            } else {
+                                blocks.append(
+                                    text(.plain("Image attachment (\(part.mime))"), style: .caption)
+                                )
+                            }
+                        } else if part.mime != "text/plain" && part.mime != "application/smil" {
+                            blocks.append(
+                                text(.plain("Attachment: \(part.mime)"), style: .caption)
+                            )
+                        }
                     }
                 }
             }
         }
 
         blocks.append(divider())
-        blocks.append(heading(.plain("Compose SMS")))
+        blocks.append(heading(.plain("Compose SMS / MMS")))
         blocks.append(
             field(
                 Block.smsComposerBody,
@@ -1876,19 +1963,42 @@ public enum RemotePages {
                 submitTitle: state.offersComposer ? .plain("Review") : nil
             )
         )
-        if state.smsConfirmingSend {
-            let target = state.smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-            let preview = String(state.smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        blocks.append(button(Block.smsAttachImage, .plain("Attach Image…")))
+        if let attachment = state.smsAttachmentDraft {
+            blocks.append(
+                image(
+                    "data:\(attachment.mime);base64,\(attachment.base64)",
+                    alt: .plain("Attached image \(attachment.filename)"),
+                    height: 100
+                )
+            )
             blocks.append(
                 text(
-                    .plain("Confirm sending SMS to \(target): \"\(preview)\" (phone approval or open trust window required)."),
+                    .plain("Attached: \(attachment.filename) (\(attachment.bytes) bytes · \(attachment.mime))"),
                     style: .caption
                 )
             )
-            blocks.append(button(Block.smsConfirmSend, .plain("Send SMS Now"), style: .prominent))
+            blocks.append(button(Block.smsClearAttachment, .plain("Remove Attached Image"), style: .destructive))
+        }
+        if state.smsConfirmingSend {
+            let targets = parsedRecipients.isEmpty
+                ? [state.smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }
+                : parsedRecipients
+            let targetLabel = targets.joined(separator: ", ")
+            let trimmedBody = state.smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let preview = trimmedBody.isEmpty ? "[image attachment]" : String(trimmedBody.prefix(80))
+            let kindLabel = (targets.count > 1 || state.smsAttachmentDraft != nil) ? "MMS" : "SMS"
+            let mediaNote = state.smsAttachmentDraft.map { " + \($0.filename)" } ?? ""
+            blocks.append(
+                text(
+                    .plain("Confirm sending \(kindLabel) to \(targetLabel): \"\(preview)\"\(mediaNote) (phone approval or open trust window required)."),
+                    style: .caption
+                )
+            )
+            blocks.append(button(Block.smsConfirmSend, .plain("Send \(kindLabel) Now"), style: .prominent))
             blocks.append(button(Block.smsCancelSend, .plain("Cancel")))
         } else {
-            blocks.append(button(Block.smsReviewSend, .plain("Review & Send SMS…"), style: .prominent))
+            blocks.append(button(Block.smsReviewSend, .plain("Review & Send…"), style: .prominent))
         }
 
         return UITree(blocks: blocks)

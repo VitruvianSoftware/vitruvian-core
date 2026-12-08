@@ -191,15 +191,21 @@ impl HttpRequest {
     }
 
     pub fn json(&self) -> Result<JsonValue, String> {
+        self.json_with_limit(MAX_REQUEST_BODY)
+    }
+
+    /// Parses the request body as JSON up to `max_bytes` (for large media/image payloads).
+    pub fn json_with_limit(&self, max_bytes: usize) -> Result<JsonValue, String> {
         if self.body.is_empty() {
             return Err("invalid JSON body: EOF".to_string());
         }
-        let slice = if self.body.len() > MAX_REQUEST_BODY {
-            &self.body[..MAX_REQUEST_BODY]
-        } else {
-            &self.body[..]
-        };
-        let s = std::str::from_utf8(slice).map_err(|e| format!("invalid JSON body: {}", e))?;
+        if self.body.len() > max_bytes {
+            return Err(format!(
+                "JSON body exceeds maximum size of {} bytes",
+                max_bytes
+            ));
+        }
+        let s = std::str::from_utf8(&self.body).map_err(|e| format!("invalid JSON body: {}", e))?;
         JsonValue::parse(s).map_err(|e| format!("invalid JSON body: {}", e))
     }
 

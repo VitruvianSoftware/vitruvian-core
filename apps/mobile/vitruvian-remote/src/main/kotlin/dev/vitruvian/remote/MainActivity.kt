@@ -1026,6 +1026,13 @@ private class SystemClipboard(private val context: Context) : PhoneClipboard {
   override fun write(text: String) {
     manager.setPrimaryClip(ClipData.newPlainText("Vitruvian Remote", text))
   }
+
+  override fun readImage(): dev.vitruvian.remote.state.ClipboardImage? =
+      dev.vitruvian.remote.continuity.ClipboardImageStore.readClipboardImage(context)
+
+  override fun writeImage(mime: String, bytes: ByteArray): Boolean =
+      dev.vitruvian.remote.continuity.ClipboardImageStore.writeClipboardImage(
+          context, mime, bytes) != null
 }
 
 /**

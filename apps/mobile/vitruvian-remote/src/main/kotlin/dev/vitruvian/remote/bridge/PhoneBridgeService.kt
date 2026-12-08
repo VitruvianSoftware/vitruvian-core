@@ -370,9 +370,18 @@ public class PhoneBridgeService : Service() {
    */
   private fun question(name: String, arguments: JSONObject): String =
       when (name) {
-        "sms.send" ->
-            "send SMS to ${arguments.optString("to")} : " +
-                "\"${arguments.optString("body").take(BridgePolicy.TEXT_VALUE_MAX)}…\""
+        "sms.send" -> {
+          val addrs = arguments.optJSONArray("addresses")
+          val target =
+              if (addrs != null && addrs.length() > 1) {
+                (0 until addrs.length()).joinToString(", ") { addrs.optString(it) }
+              } else {
+                arguments.optString("to")
+              }
+          val mediaTag = if (arguments.optString("media_base64").isNotBlank()) " [+ image]" else ""
+          val preview = arguments.optString("body").ifBlank { arguments.optString("text") }
+          "send SMS/MMS$mediaTag to $target : \"${preview.take(BridgePolicy.TEXT_VALUE_MAX)}…\""
+        }
         "calls.dial" -> "call ${arguments.optString("number")}"
         "phone.telephony.action" ->
             when (arguments.optString("action").trim().lowercase()) {

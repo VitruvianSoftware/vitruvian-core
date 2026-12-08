@@ -28,16 +28,20 @@ use std::time::Duration;
 
 use vitruvian_remote_macagent_metrics::json::{JsonObject, JsonValue};
 
-use crate::continuity::ContinuityState;
+use crate::continuity::{validate_image_bytes, ContinuityState};
 use crate::http_util::{log_act, HttpRequest, HttpResponse};
 use crate::phone::{
     first_text_content, PhoneBridge, PhoneCallState, PHONE_OUTBOUND_TIMEOUT, PHONE_TOOL_TIMEOUT,
 };
+use crate::phone_files::base64_decode;
 
 pub const MAX_NOTIFICATIONS: usize = 100;
 pub const MAX_NOTIFICATION_TITLE_CHARS: usize = 256;
 pub const MAX_NOTIFICATION_TEXT_CHARS: usize = 4096;
 pub const MAX_SMS_TEXT_BYTES: usize = 4096;
+pub const MAX_MMS_ATTACHMENT_BASE64_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_MMS_SEND_JSON_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_SMS_GROUP_RECIPIENTS: usize = 20;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PhoneNotification {
@@ -834,14 +838,98 @@ impl CommsState {
         }
     }
 
+    /// `GET /v1/phone/sms/attachment?part_id=...` (act tier)
+    pub fn handle_sms_attachment(&self, phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
+        let dev = req.query_param("device_id");
+        let dev_ref = dev.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let raw_part_id = req.query_param("part_id").unwrap_or_default();
+        let part_id = raw_part_id.trim();
+        if part_id.is_empty()
+            || !part_id.bytes().all(|b| b.is_ascii_digit())
+            || part_id.parse::<u64>().ok().filter(|&n| n > 0).is_none()
+        {
+            return HttpResponse::json_error(
+                400,
+                "valid numeric part_id query parameter is required",
+            );
+        }
+        let mut args = JsonObject::new();
+        args.push("part_id", JsonValue::Str(part_id.to_string()));
+        let parsed = match Self::dispatch_phone_json(
+            phone,
+            dev_ref,
+            "sms.attachment",
+            args.into_value(),
+            PHONE_TOOL_TIMEOUT,
+            "could not load MMS attachment",
+        ) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+        let b64 = parsed.get_str("base64").trim();
+        if b64.is_empty() {
+            return HttpResponse::json_error(502, "phone returned empty MMS attachment");
+        }
+        if b64.len() > MAX_MMS_ATTACHMENT_BASE64_BYTES {
+            return HttpResponse::json_error(413, "MMS attachment exceeds 5 MiB base64 limit");
+        }
+        let Ok(decoded) = base64_decode(b64) else {
+            return HttpResponse::json_error(502, "phone returned invalid base64 MMS attachment");
+        };
+        let mime_opt = {
+            let m = parsed.get_str("mime").trim();
+            (!m.is_empty()).then_some(m)
+        };
+        let canonical_mime = match validate_image_bytes(mime_opt, &decoded, true) {
+            Ok(m) => m,
+            Err(e) => return HttpResponse::json_error(502, &format!("invalid MMS image: {e}")),
+        };
+        if req
+            .query_param("raw")
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+        {
+            return HttpResponse::new(200, decoded)
+                .with_header("Content-Type", canonical_mime)
+                .with_header("Cache-Control", "no-store");
+        }
+        let mut resp = JsonObject::new();
+        resp.push("part_id", JsonValue::Str(part_id.to_string()));
+        resp.push("mime", JsonValue::Str(canonical_mime.to_string()));
+        resp.push("bytes", JsonValue::Int(decoded.len() as i64));
+        resp.push("base64", JsonValue::Str(b64.to_string()));
+        HttpResponse::json(200, &resp.into_value())
+    }
+
     /// `POST /v1/phone/sms/send` (act tier)
     pub fn handle_sms_send(&self, phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
-        let Ok(val) = req.json() else {
-            return HttpResponse::json_error(400, "invalid JSON");
+        if req.body.len() > MAX_MMS_SEND_JSON_BYTES {
+            return HttpResponse::json_error(413, "SMS/MMS payload exceeds maximum size");
+        }
+        let val = match req.json_with_limit(MAX_MMS_SEND_JSON_BYTES) {
+            Ok(v) => v,
+            Err(e) if e.contains("exceeds") => return HttpResponse::json_error(413, &e),
+            Err(_) => return HttpResponse::json_error(400, "invalid JSON"),
         };
         let dev = val.get_str("device_id").trim().to_string();
         let dev_ref = (!dev.is_empty()).then_some(dev.as_str());
-        let to = val.get_str("to").trim().to_string();
+        let mut to = val.get_str("to").trim().to_string();
+        let mut addresses: Vec<String> = Vec::new();
+        if let Some(arr) = val.get("addresses").and_then(|v| v.as_array()) {
+            for item in arr {
+                let addr = item.as_str().map(str::trim).unwrap_or("");
+                if !addr.is_empty() && !addresses.iter().any(|existing| existing == addr) {
+                    addresses.push(addr.to_string());
+                    if addresses.len() >= MAX_SMS_GROUP_RECIPIENTS {
+                        break;
+                    }
+                }
+            }
+        }
+        if to.is_empty() {
+            if let Some(first) = addresses.first() {
+                to = first.clone();
+            }
+        }
         let text = {
             let t = val.get_str("text");
             if t.is_empty() {
@@ -850,17 +938,64 @@ impl CommsState {
                 t.to_string()
             }
         };
-        if to.is_empty() || text.trim().is_empty() {
-            return HttpResponse::json_error(400, "to and text are required");
+        let media_b64 = val.get_str("media_base64").trim().to_string();
+        let media_mime_raw = val.get_str("media_mime").trim().to_string();
+
+        if to.is_empty() {
+            return HttpResponse::json_error(400, "to or addresses is required");
+        }
+        if text.trim().is_empty() && media_b64.is_empty() {
+            return HttpResponse::json_error(400, "text or media_base64 is required");
         }
         if text.len() > MAX_SMS_TEXT_BYTES {
             return HttpResponse::json_error(413, "SMS text exceeds 4 KiB limit");
         }
-        // Redact SMS message body from logs.
-        log_act("phone-sms-send", &format!("to={to}"));
+        let canonical_media_mime = if !media_b64.is_empty() {
+            if media_b64.len() > MAX_MMS_ATTACHMENT_BASE64_BYTES {
+                return HttpResponse::json_error(413, "MMS media_base64 exceeds 5 MiB limit");
+            }
+            let decoded = match base64_decode(&media_b64) {
+                Ok(b) => b,
+                Err(e) => {
+                    return HttpResponse::json_error(400, &format!("invalid media_base64: {e}"))
+                }
+            };
+            let mime_opt = (!media_mime_raw.is_empty()).then_some(media_mime_raw.as_str());
+            match validate_image_bytes(mime_opt, &decoded, true) {
+                Ok(m) => Some(m),
+                Err(e) => return HttpResponse::json_error(400, &e),
+            }
+        } else {
+            None
+        };
+
+        // Redact SMS message body and media payload from logs.
+        log_act(
+            "phone-sms-send",
+            &format!(
+                "to={to} recipients={} has_media={}",
+                addresses.len().max(1),
+                !media_b64.is_empty()
+            ),
+        );
         let mut args = JsonObject::new();
         args.push("to", JsonValue::Str(to.clone()));
+        if !addresses.is_empty() {
+            args.push(
+                "addresses",
+                JsonValue::Array(
+                    addresses
+                        .iter()
+                        .map(|a| JsonValue::from_str_val(a))
+                        .collect(),
+                ),
+            );
+        }
         args.push("body", JsonValue::Str(text));
+        if let Some(mime) = canonical_media_mime {
+            args.push("media_base64", JsonValue::Str(media_b64));
+            args.push("media_mime", JsonValue::Str(mime.to_string()));
+        }
         match Self::dispatch_phone_json(
             phone,
             dev_ref,
@@ -873,6 +1008,17 @@ impl CommsState {
                 let mut resp = JsonObject::new();
                 resp.push("ok", JsonValue::Bool(true));
                 resp.push("to", JsonValue::Str(to));
+                if !addresses.is_empty() {
+                    resp.push(
+                        "addresses",
+                        JsonValue::Array(
+                            addresses
+                                .iter()
+                                .map(|a| JsonValue::from_str_val(a))
+                                .collect(),
+                        ),
+                    );
+                }
                 resp.push("result", parsed);
                 HttpResponse::json(200, &resp.into_value())
             }
@@ -1089,6 +1235,7 @@ mod tests {
             ("POST", "/v1/phone/call-action"),
             ("GET", "/v1/phone/sms/threads"),
             ("GET", "/v1/phone/sms/messages?thread_id=1"),
+            ("GET", "/v1/phone/sms/attachment?part_id=1"),
             ("POST", "/v1/phone/sms/send"),
             ("GET", "/v1/phone/contacts"),
             ("POST", "/v1/pausemusic"),
@@ -1333,6 +1480,113 @@ mod tests {
                 "missing {expected} in {calls:?}"
             );
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_mms_attachment_and_group_media_sms_send() {
+        let ops = Arc::new(MockMediaPauseOps::new(&[]));
+        let (srv, tok, dir) = test_server("mms", ops);
+        let auth = format!("Bearer {tok}");
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let seen_calls: Arc<Mutex<Vec<(String, JsonValue)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_clone = Arc::clone(&seen_calls);
+        let _link = srv.phone.attach_fake_phone_for_test(move |call: &PhoneCall| {
+            seen_clone
+                .lock()
+                .unwrap()
+                .push((call.tool.clone(), call.arguments.clone()));
+            match call.tool.as_str() {
+                "sms.attachment" => (
+                    format!(r#"{{"part_id":"77","mime":"image/png","bytes":67,"base64":"{png_b64}"}}"#),
+                    false,
+                ),
+                "sms.send" => (r#"{"sent":true,"mode":"mms"}"#.to_string(), false),
+                _ => ("{}".to_string(), false),
+            }
+        });
+
+        // Invalid part_id returns 400.
+        assert_eq!(
+            srv.handle(
+                &HttpRequest::new_test("GET", "/v1/phone/sms/attachment?part_id=../bad", "")
+                    .with_header("Authorization", &auth)
+            )
+            .status,
+            400
+        );
+
+        // Valid MMS attachment returns JSON with mime/bytes/base64.
+        let att_resp = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/phone/sms/attachment?part_id=77", "")
+                .with_header("Authorization", &auth),
+        );
+        assert_eq!(att_resp.status, 200, "{}", att_resp.body_string());
+        let att_json = att_resp.json_value().unwrap();
+        assert_eq!(att_json.get_str("mime"), "image/png");
+        assert_eq!(att_json.get_str("base64"), png_b64);
+
+        // Raw attachment returns image bytes with Content-Type.
+        let raw_resp = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/phone/sms/attachment?part_id=77&raw=1", "")
+                .with_header("Authorization", &auth),
+        );
+        assert_eq!(raw_resp.status, 200);
+        assert!(raw_resp.body_bytes().starts_with(&[0x89, b'P', b'N', b'G']));
+
+        // Group + media MMS send forwards addresses, media_base64, and media_mime.
+        let send_resp = srv.handle(
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/sms/send",
+                format!(
+                    r#"{{"addresses":["+15551112222","+15553334444"],"text":"Look at this","media_base64":"{png_b64}","media_mime":"image/png"}}"#
+                ),
+            )
+            .with_header("Authorization", &auth),
+        );
+        assert_eq!(send_resp.status, 200, "{}", send_resp.body_string());
+
+        // Unsupported media_mime rejected with 400.
+        let bad_mime = srv.handle(
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/sms/send",
+                format!(
+                    r#"{{"to":"+15551112222","media_base64":"{png_b64}","media_mime":"application/pdf"}}"#
+                ),
+            )
+            .with_header("Authorization", &auth),
+        );
+        assert_eq!(bad_mime.status, 400);
+
+        // Oversized media_base64 (> 5 MiB) rejected with 413.
+        let big_b64 = "A".repeat(MAX_MMS_ATTACHMENT_BASE64_BYTES + 4);
+        let too_big = srv.handle(
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/sms/send",
+                format!(
+                    r#"{{"to":"+15551112222","media_base64":"{big_b64}","media_mime":"image/png"}}"#
+                ),
+            )
+            .with_header("Authorization", &auth),
+        );
+        assert_eq!(too_big.status, 413);
+
+        let calls = seen_calls.lock().unwrap();
+        let sms_send_call = calls.iter().find(|(t, _)| t == "sms.send").unwrap();
+        assert_eq!(sms_send_call.1.get_str("to"), "+15551112222");
+        assert_eq!(sms_send_call.1.get_str("media_mime"), "image/png");
+        assert_eq!(sms_send_call.1.get_str("media_base64"), png_b64);
+        let addrs = sms_send_call
+            .1
+            .get("addresses")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(addrs.len(), 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

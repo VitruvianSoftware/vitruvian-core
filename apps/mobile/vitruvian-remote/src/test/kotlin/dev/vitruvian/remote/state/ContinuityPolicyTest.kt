@@ -115,4 +115,44 @@ public class ContinuityPolicyTest {
     assertNull(ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/", ""))
     assertNull(ContinuityPolicy.resolveStagedSharePath("", "ab"))
   }
+
+  @Test
+  public fun `validateImageBytes checks magic bytes and declared mime`() {
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00)
+    val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+    val gif = "GIF89a...".toByteArray()
+    val webp = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray()
+
+    assertEquals("image/png", ContinuityPolicy.validateImageBytes(null, png).getOrNull())
+    assertEquals("image/png", ContinuityPolicy.validateImageBytes("image/png", png).getOrNull())
+    assertEquals("image/jpeg", ContinuityPolicy.validateImageBytes("image/jpg", jpeg).getOrNull())
+    assertTrue(ContinuityPolicy.validateImageBytes("image/jpeg", png).isFailure)
+    assertTrue(
+        ContinuityPolicy.validateImageBytes("image/gif", gif, allowGifWebp = false).isFailure)
+    assertEquals(
+        "image/gif",
+        ContinuityPolicy.validateImageBytes("image/gif", gif, allowGifWebp = true).getOrNull())
+    assertEquals(
+        "image/webp",
+        ContinuityPolicy.validateImageBytes("image/webp", webp, allowGifWebp = true).getOrNull())
+    assertTrue(ContinuityPolicy.validateImageBytes(null, "plain".toByteArray()).isFailure)
+  }
+
+  @Test
+  public fun `clipboard echo suppressor suppresses image bounce loops and enforces 10 MiB cap`() {
+    val sup = ClipboardEchoSuppressor()
+    val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01)
+    val sha = ContinuityPolicy.sha256Hex(png)
+    assertTrue(sup.shouldAcceptFromMacBytes(png, sha))
+    assertFalse(sup.shouldPushForegroundBytes(png))
+
+    val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x02)
+    assertTrue(sup.shouldPushForegroundBytes(jpeg))
+    assertFalse(sup.shouldPushForegroundBytes(jpeg))
+    assertFalse(sup.shouldAcceptFromMacBytes(jpeg))
+
+    val tooBig = ByteArray(ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES + 1)
+    assertFalse(sup.shouldPushForegroundBytes(tooBig))
+    assertFalse(sup.shouldAcceptFromMacBytes(tooBig))
+  }
 }

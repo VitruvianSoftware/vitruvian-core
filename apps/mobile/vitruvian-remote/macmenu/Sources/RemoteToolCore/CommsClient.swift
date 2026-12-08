@@ -64,6 +64,7 @@ public struct PhoneNotificationItem: Decodable, Equatable, Sendable {
 public struct SmsThreadItem: Decodable, Equatable, Sendable {
     public var threadId: String
     public var address: String
+    public var addresses: [String]?
     public var contactName: String
     public var snippet: String
     public var date: String
@@ -72,6 +73,7 @@ public struct SmsThreadItem: Decodable, Equatable, Sendable {
     public init(
         threadId: String,
         address: String,
+        addresses: [String]? = nil,
         contactName: String = "",
         snippet: String = "",
         date: String = "",
@@ -79,21 +81,75 @@ public struct SmsThreadItem: Decodable, Equatable, Sendable {
     ) {
         self.threadId = threadId
         self.address = address
+        self.addresses = addresses
         self.contactName = contactName
         self.snippet = snippet
         self.date = date
         self.unreadCount = unreadCount
     }
 
+    public var resolvedAddresses: [String] {
+        let list = (addresses ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !list.isEmpty { return list }
+        let single = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        return single.isEmpty ? [] : [single]
+    }
+
     public var displayTitle: String {
-        contactName.isEmpty ? address : contactName
+        if !contactName.isEmpty { return contactName }
+        let addrs = resolvedAddresses
+        return addrs.isEmpty ? address : addrs.joined(separator: ", ")
     }
 
     enum CodingKeys: String, CodingKey {
-        case address, snippet, date
+        case address, addresses, snippet, date
         case threadId = "thread_id"
         case contactName = "contact_name"
         case unreadCount = "unread_count"
+    }
+}
+
+public struct MmsPartItem: Decodable, Equatable, Sendable {
+    public var partId: String?
+    public var mime: String
+    public var size: Int64
+
+    public init(partId: String? = nil, mime: String, size: Int64 = 0) {
+        self.partId = partId
+        self.mime = mime
+        self.size = size
+    }
+
+    public var isImage: Bool {
+        mime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("image/")
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mime, size
+        case partId = "part_id"
+    }
+}
+
+public struct SmsAttachmentItem: Decodable, Equatable, Sendable {
+    public var partId: String
+    public var mime: String
+    public var bytes: Int
+    public var base64: String
+
+    public init(partId: String, mime: String, bytes: Int, base64: String) {
+        self.partId = partId
+        self.mime = mime
+        self.bytes = bytes
+        self.base64 = base64
+    }
+
+    public var dataURL: String {
+        "data:\(mime);base64,\(base64)"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mime, bytes, base64
+        case partId = "part_id"
     }
 }
 
@@ -101,30 +157,41 @@ public struct SmsMessageItem: Decodable, Equatable, Sendable {
     public var id: String
     public var kind: String
     public var address: String
+    public var addresses: [String]?
     public var body: String
     public var date: String
     public var direction: String
     public var read: Bool
+    public var mmsParts: [MmsPartItem]?
 
     public init(
         id: String,
         kind: String = "sms",
         address: String = "",
+        addresses: [String]? = nil,
         body: String,
         date: String = "",
         direction: String = "incoming",
-        read: Bool = true
+        read: Bool = true,
+        mmsParts: [MmsPartItem]? = nil
     ) {
         self.id = id
         self.kind = kind
         self.address = address
+        self.addresses = addresses
         self.body = body
         self.date = date
         self.direction = direction
         self.read = read
+        self.mmsParts = mmsParts
     }
 
     public var isOutgoing: Bool { direction == "outgoing" }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, address, addresses, body, date, direction, read
+        case mmsParts = "mms_parts"
+    }
 }
 
 public struct PhoneContactItem: Decodable, Equatable, Sendable {
@@ -312,11 +379,36 @@ public struct CommsClient: Sendable {
         ).map(\.messages)
     }
 
-    public func sendSms(to: String, text: String) -> Result<Void, ContinuityClient.ContinuityError> {
-        http.requestJSON(
+    public func fetchSmsAttachment(partId: String) -> Result<SmsAttachmentItem, ContinuityClient.ContinuityError> {
+        decode(
+            SmsAttachmentItem.self,
+            method: "GET",
+            path: "/v1/phone/sms/attachment",
+            queryItems: [URLQueryItem(name: "part_id", value: partId)]
+        )
+    }
+
+    public func sendSms(
+        to: String,
+        addresses: [String] = [],
+        text: String,
+        mediaBase64: String? = nil,
+        mediaMime: String? = nil
+    ) -> Result<Void, ContinuityClient.ContinuityError> {
+        var obj: [String: Any] = ["to": to, "text": text]
+        if !addresses.isEmpty {
+            obj["addresses"] = addresses
+        }
+        if let mediaBase64, !mediaBase64.isEmpty {
+            obj["media_base64"] = mediaBase64
+            if let mediaMime, !mediaMime.isEmpty {
+                obj["media_mime"] = mediaMime
+            }
+        }
+        return http.requestJSON(
             method: "POST",
             path: "/v1/phone/sms/send",
-            object: ["to": to, "text": text]
+            object: obj
         ).map { _ in () }
     }
 

@@ -97,9 +97,10 @@ service and the link.
 | `notifications.reply` | outbound | notification access | replies through the notification's own reply action |
 | `notifications.dismiss` | act | notification access | — |
 | `sms.list` | read | READ_SMS | last n (default 20), optional `from` |
-| `sms.threads` | read | READ_SMS | latest n SMS/MMS conversations with unread count and snippet |
-| `sms.thread` | read | READ_SMS | chronological messages in a thread (`thread_id`, optional `before_ms`) |
-| `sms.send` | outbound | SEND_SMS | — |
+| `sms.threads` | read | READ_SMS | latest n SMS/MMS conversations with unread count, snippet, and group `addresses` |
+| `sms.thread` | read | READ_SMS | chronological messages in a thread (`thread_id`, optional `before_ms`), including MMS `part_id` metadata and `addresses` |
+| `sms.attachment` | read | READ_SMS | reads `content://mms/part/<id>` MMS image attachments (`<= 5 MiB` base64 PNG/JPEG/GIF/WebP) |
+| `sms.send` | outbound | SEND_SMS | sends SMS or group/media MMS (`addresses`, `media_base64`, `media_mime`; attempts `SmsManager.sendMultimediaMessage` with honest carrier/OS fallback error if blocked) |
 | `contacts.list` | read | READ_CONTACTS | paginated device contacts (name, numbers, emails) |
 | `contacts.search` | read | READ_CONTACTS | name, numbers, emails |
 | `calls.log` | read | READ_CALL_LOG | last n calls |
@@ -113,8 +114,9 @@ service and the link.
 | `phone.ping` | read | — | shows a notification + brief vibration |
 | `phone.ring` | read | — | loud looping Find My Phone alarm (overrides silent mode, 60s cap) + Stop UI |
 | `phone.share.receive` | act | — | saves Mac-staged file to Downloads (with SHA-256 check, 256 MiB cap) or opens HTTP(S) URL |
-| `phone.clipboard.push` | act | foreground focus | reads phone clipboard when foregrounded (honest notice if blocked by Android 10+) |
-| `phone.clipboard.set` | read | opt-in switch | updates phone clipboard when "Auto-sync when open" is enabled, with SHA-256 echo suppression |
+| `phone.clipboard.push` | act | foreground focus | reads phone clipboard text or image URI (`<= 10 MiB`) when foregrounded, pushing images to `POST /v1/clipboard/image` (honest notice if blocked by Android 10+) |
+| `phone.clipboard.set` | read | opt-in switch | updates phone clipboard text when "Auto-sync when open" is enabled, with SHA-256 echo suppression |
+| `phone.clipboard.set_image` | act | — | writes validated PNG/JPEG (`<= 10 MiB`) to app cache and sets its `FileProvider` URI on `ClipboardManager` |
 | `phone.media.state` | read | notification access | active phone media sessions (`session_id`, `app`, `playing`, `title`, `artist`, `album`, `duration_ms`, `position_ms`, `can_seek`, optional bounded `artwork_base64` + `artwork_mime`) |
 | `phone.media.control` | act | notification access | `play`, `pause`, `play_pause`, `next`, `prev`, `stop`, or `seek` (`position_ms`) on a phone media session |
 | `phone.volume.get` | read | — | phone audio stream percentages and mute state (`music`, `ring`, `notification`, `alarm`, `voice_call`) |

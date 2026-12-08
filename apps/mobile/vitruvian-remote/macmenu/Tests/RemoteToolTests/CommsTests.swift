@@ -351,4 +351,101 @@ final class CommsTests: XCTestCase {
         )
         XCTAssertTrue(controller.appRules.rules.isEmpty)
     }
+
+    func testMmsInlineImageRenderingAndGroupMediaComposer() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-mms-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        let pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        let imgFile = tmp.appendingPathComponent("photo.png")
+        try XCTUnwrap(Data(base64Encoded: pngB64)).write(to: imgFile)
+
+        let recorded = RecordedCommsRequests()
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { method, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(method: method, path: url.path, query: url.query ?? "", body: obj)
+            switch url.path {
+            case "/v1/phone/sms/threads":
+                let payload = """
+                {
+                  "threads": [
+                    {"thread_id":"99","address":"+15551112222","addresses":["+15551112222","+15553334444"],"contact_name":"","snippet":"Photo","date":"2026-12-08T02:00:00Z","unread_count":0}
+                  ]
+                }
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            case "/v1/phone/sms/messages":
+                let payload = """
+                {
+                  "thread_id":"99",
+                  "messages": [
+                    {"id":"mms-1","kind":"mms","address":"+15551112222","addresses":["+15551112222","+15553334444"],"body":"Check this out","date":"02:00","direction":"incoming","read":true,"mms_parts":[{"part_id":"501","mime":"image/png","size":67}]}
+                  ]
+                }
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            case "/v1/phone/sms/attachment":
+                let payload = """
+                {"part_id":"501","mime":"image/png","bytes":67,"base64":"\(pngB64)"}
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            default:
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+            }
+        }
+
+        let snapshot = StatusSnapshot(
+            state: .running(version: "0.1.75"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.75", paired: true),
+            phone: PhoneLink(connected: true, device: .init(model: "Pixel 9", android: "16")),
+            tailnetReachable: true
+        )
+
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            pickShareFile: { imgFile },
+            pollSnapshot: { snapshot },
+            resolveTailscaleAddress: { "100.64.0.12" },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+        _ = controller.reconcileProcessAndPoll()
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+
+        // Load threads and select group MMS thread -> fetches attachment 501 and renders inline image.
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsRefreshThreads, kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: "\(RemotePages.Block.smsSelectThreadPrefix)0", kind: .tap))
+
+        let threadTree = String(data: try encoder.encode(controller.smsPage()), encoding: .utf8) ?? ""
+        XCTAssertTrue(threadTree.contains("Group MMS: 2 recipients"))
+        XCTAssertTrue(threadTree.contains("data:image/png;base64,\(pngB64)"))
+
+        // Attach image in composer -> review -> confirm sends addresses + media_base64 + media_mime.
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsAttachImage, kind: .tap))
+        XCTAssertEqual(controller.smsAttachmentDraft?.filename, "photo.png")
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsComposerBody, kind: .change, value: .string("Group reply")))
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsReviewSend, kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsConfirmSend, kind: .tap))
+
+        let sendReq = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/sms/send" })
+        XCTAssertEqual(sendReq.body["to"] as? String, "+15551112222")
+        XCTAssertEqual(sendReq.body["addresses"] as? [String], ["+15551112222", "+15553334444"])
+        XCTAssertEqual(sendReq.body["media_mime"] as? String, "image/png")
+        XCTAssertEqual(sendReq.body["media_base64"] as? String, pngB64)
+        XCTAssertNil(controller.smsAttachmentDraft)
+    }
 }

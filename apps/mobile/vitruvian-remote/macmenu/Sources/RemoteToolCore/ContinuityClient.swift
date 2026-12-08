@@ -103,6 +103,24 @@ public struct ContinuityClient: Sendable {
     }
 
     @discardableResult
+    public func pushClipboardImageToPhone(
+        data: Data,
+        mime: String = "image/png",
+        sha256: String
+    ) -> Result<Bool, ContinuityError> {
+        postJSON(
+            "/v1/phone/clipboard/image",
+            object: [
+                "mime": mime,
+                "base64": data.base64EncodedString(),
+                "sha256": sha256,
+            ]
+        ).map { json in
+            (json["suppressed"] as? Bool) ?? false
+        }
+    }
+
+    @discardableResult
     public func setMacClipboardSync(enabled: Bool) -> Result<Void, ContinuityError> {
         postJSON("/v1/clipboard/sync", object: ["enabled": enabled]).map { _ in () }
     }

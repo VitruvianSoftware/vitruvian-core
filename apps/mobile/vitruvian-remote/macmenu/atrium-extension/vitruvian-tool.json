@@ -115,6 +115,16 @@
         ]
       },
       {
+        "id": "shareFinderSelection",
+        "title": {
+          "en": "Send Finder selection or copied file to paired phone"
+        },
+        "icon": "doc.badge.arrow.up",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
         "id": "toggleClipboardSync",
         "title": {
           "en": "Turn clipboard sync on or off"

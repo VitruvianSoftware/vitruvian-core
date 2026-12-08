@@ -10178,9 +10178,25 @@ public class RemoteState(
     agentPaused = !agentPaused
   }
 
-  /** Phone clipboard to Mac clipboard. */
+  /** Phone clipboard (image URI or text) to Mac clipboard. */
   public fun pushClipboard() {
     val client = actClient("clipboard · push") ?: return
+    val image = phoneClipboard?.readImage()
+    if (image != null) {
+      scope.launch {
+        runCatching { client.setClipboardImage(image.mime, image.bytes) }
+            .onSuccess {
+              val sha = ContinuityPolicy.sha256Hex(image.bytes)
+              SharedClipboardEchoSuppressor.instance.recordPushedToMacHash(sha)
+              clipboard = "[image ${image.mime}, ${Format.formatBytes(image.bytes.size.toLong())}]"
+              log(
+                  "ok",
+                  "clipboard · pushed ${image.mime} (${Format.formatBytes(image.bytes.size.toLong())})")
+            }
+            .onFailure { actFailed("clipboard · push", it) }
+      }
+      return
+    }
     val text = phoneClipboard?.read()
     if (text.isNullOrEmpty()) {
       log("warn", "clipboard · nothing on the phone to push")
@@ -10199,13 +10215,24 @@ public class RemoteState(
 
   /**
    * Opt-in foreground clipboard push when Vitruvian Remote gains window focus, suppressed by
-   * SHA-256 hash when the text just arrived from the Mac or was already pushed.
+   * SHA-256 hash when the text or image just arrived from the Mac or was already pushed.
    */
   public fun syncClipboardOnForeground() {
     if (!clipboardSyncEnabled || agentUrl.isBlank() || !paired) return
+    val client = AgentClient(agentUrl, agentToken, selectedHost?.lanBaseUrl)
+    val image = phoneClipboard?.readImage()
+    if (image != null &&
+        SharedClipboardEchoSuppressor.instance.shouldPushForegroundBytes(image.bytes)) {
+      scope.launch {
+        runCatching { client.setClipboardImage(image.mime, image.bytes) }
+            .onSuccess {
+              clipboard = "[image ${image.mime}, ${Format.formatBytes(image.bytes.size.toLong())}]"
+            }
+      }
+      return
+    }
     val text = phoneClipboard?.read().orEmpty()
     if (!SharedClipboardEchoSuppressor.instance.shouldPushForeground(text)) return
-    val client = AgentClient(agentUrl, agentToken, selectedHost?.lanBaseUrl)
     scope.launch { runCatching { client.setClipboard(text) }.onSuccess { clipboard = text } }
   }
 
@@ -10213,8 +10240,22 @@ public class RemoteState(
   public fun pullClipboard() {
     val client = actClient("clipboard · pull") ?: return
     scope.launch {
-      runCatching { client.clipboard() }
-          .onSuccess { text ->
+      runCatching {
+            val img = runCatching { client.clipboardImage() }.getOrNull()
+            if (img != null) {
+              val sha = ContinuityPolicy.sha256Hex(img.bytes)
+              SharedClipboardEchoSuppressor.instance.recordReceivedFromMacHash(sha)
+              val wrote = phoneClipboard?.writeImage(img.mime, img.bytes) == true
+              clipboard = "[image ${img.mime}, ${Format.formatBytes(img.bytes.size.toLong())}]"
+              log(
+                  if (wrote) "ok" else "warn",
+                  if (wrote)
+                      "clipboard · pulled ${img.mime} (${Format.formatBytes(img.bytes.size.toLong())})"
+                  else "clipboard · pulled image, but could not write to phone clipboard",
+              )
+              return@runCatching
+            }
+            val text = client.clipboard()
             SharedClipboardEchoSuppressor.instance.recordReceivedFromMac(text)
             clipboard = text
             phoneClipboard?.write(text)
