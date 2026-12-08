@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.5...vitruvian-hub-v0.1.6) (2026-12-08)
+
+
+### Bug Fixes
+
+* **vitruvian-hub:** resolve Atrium Remote token via sibling, remote_door.json, and bundle ID ([#6057](https://github.com/VitruvianSoftware/vitruvian-core/issues/6057)) ([d81e9f9](https://github.com/VitruvianSoftware/vitruvian-core/commit/d81e9f9680da6e3c5af63eb7cde4f00198e57335))
+
 ## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.4...vitruvian-hub-v0.1.5) (2026-12-08)
 
 
