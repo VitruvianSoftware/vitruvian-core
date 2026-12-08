@@ -109,6 +109,10 @@ def _load_plugin():
             self.refreshed += 1
 
         @property
+        def storage(self):
+            return self.host.storage
+
+        @property
         def http(self):
             return self.host.http
 
@@ -165,8 +169,8 @@ class _FakeHttp:
             [],
         )
 
-    def get(self, url, headers=None, timeout=None):
-        self.calls.append(("GET", url, headers, None))
+    def get(self, url, headers=None, timeout=None, params=None):
+        self.calls.append(("GET", url, headers, params))
         return _FakeReply(self.status, self.body)
 
     def post(self, url, json=None, headers=None, timeout=None):
@@ -190,12 +194,26 @@ class _FakeRequest:
         return self._body
 
 
+class _FakeStorage:
+    def __init__(self):
+        self.data = {}
+
+    async def get(self, key, default=None):
+        return json.loads(json.dumps(self.data.get(key, default)))
+
+    async def set(self, key, value):
+        self.data[key] = json.loads(json.dumps(value))
+
+
 def _plugin(http=None, state=None, token="tok-123"):
     folder = tempfile.mkdtemp()
     token_file = Path(folder) / "token"
     token_file.write_text(token + "\n")
     host = types.SimpleNamespace(
-        http=http or _FakeHttp(), state=state or {}, data=Path(folder) / "a" / "b"
+        http=http or _FakeHttp(),
+        state=state or {},
+        data=Path(folder) / "a" / "b",
+        storage=_FakeStorage(),
     )
     plugin = cq.ClaudeQuestions(host)
     _run(plugin.start())
@@ -219,48 +237,67 @@ ENTRY = {
 }
 
 
+LAKE = "192.168.1.20"
+CASTS = {
+    "casts": [{"ip": LAKE, "name": "Lake Office display", "show": ""}],
+    "clients": [],
+    "others": "none",
+}
+TABLET_KEY = "ab" * 16
+
+
 class MayAnswerTest(unittest.TestCase):
     def test_this_mac_may_answer(self):
         self.assertTrue(cq.may_answer({}, "127.0.0.1"))
         self.assertTrue(cq.may_answer({}, "::1"))
 
-    def test_a_cast_display_with_its_key_may_answer(self):
-        settings = {"casts": [{"ip": "192.168.1.20", "show": ""}], "clients": []}
-        self.assertTrue(
-            cq.may_answer(settings, "192.168.1.20", cq.screen_key.key("192.168.1.20"))
-        )
+    def test_a_cast_display_with_its_key_must_also_be_paired(self):
+        key = cq.screen_key.key(LAKE)
+        self.assertFalse(cq.may_answer(CASTS, LAKE, key))
+        self.assertTrue(cq.may_answer(CASTS, LAKE, key, {f"cast:{LAKE}": {}}))
 
-    def test_a_cast_displays_address_alone_is_not_enough(self):
+    def test_a_paired_displays_address_alone_is_not_enough(self):
         # A device that gets the display's address (a DHCP lease handed on, or
         # a faked address) has no key.
-        settings = {"casts": [{"ip": "192.168.1.20", "show": ""}], "clients": []}
-        self.assertFalse(cq.may_answer(settings, "192.168.1.20"))
-        self.assertFalse(cq.may_answer(settings, "192.168.1.20", "0" * 32))
-        self.assertFalse(
-            cq.may_answer(settings, "192.168.1.20", cq.screen_key.key("192.168.1.21"))
-        )
+        paired = {f"cast:{LAKE}": {}}
+        self.assertFalse(cq.may_answer(CASTS, LAKE, None, paired))
+        self.assertFalse(cq.may_answer(CASTS, LAKE, "0" * 32, paired))
+        other = cq.screen_key.key("192.168.1.21")
+        self.assertFalse(cq.may_answer(CASTS, LAKE, other, paired))
 
-    def test_a_removed_display_loses_answering_even_with_its_key(self):
+    def test_a_removed_display_loses_answering_even_paired_with_its_key(self):
         settings = {"casts": [], "clients": []}
-        self.assertFalse(
-            cq.may_answer(settings, "192.168.1.20", cq.screen_key.key("192.168.1.20"))
-        )
+        key = cq.screen_key.key(LAKE)
+        self.assertFalse(cq.may_answer(settings, LAKE, key, {f"cast:{LAKE}": {}}))
 
-    def test_a_client_set_to_control_by_name_may_not(self):
-        # Clients are trusted by address only; they get no key.
-        settings = {"casts": [], "clients": [{"ip": "192.168.1.30", "can": "control"}]}
-        self.assertFalse(cq.may_answer(settings, "192.168.1.30"))
-
-    def test_a_view_only_client_may_not(self):
-        settings = {"casts": [], "clients": [{"ip": "192.168.1.30", "can": "view"}]}
-        self.assertFalse(cq.may_answer(settings, "192.168.1.30"))
+    def test_another_screen_answers_with_its_own_key_once_paired(self):
+        settings = {"casts": [], "clients": [], "others": "control"}
+        self.assertFalse(cq.may_answer(settings, "192.168.1.40", TABLET_KEY))
+        paired = {cq.token_hash(TABLET_KEY): {}}
+        self.assertTrue(cq.may_answer(settings, "192.168.1.40", TABLET_KEY, paired))
+        # A new DHCP address keeps the pairing: the key is the screen's own.
+        self.assertTrue(cq.may_answer(settings, "192.168.1.41", TABLET_KEY, paired))
+        for bad in ("AB" * 16, "ab" * 8, "zz" * 16, None, 7):
+            self.assertFalse(cq.may_answer(settings, "192.168.1.40", bad, paired), bad)
 
     def test_the_blanket_others_grant_is_not_enough(self):
-        # DashHub's own access check gives every private address "control" here;
-        # approving a Claude tool call must not follow.
         settings = {"casts": [], "clients": [], "others": "control"}
         self.assertFalse(cq.may_answer(settings, "192.168.1.99"))
         self.assertFalse(cq.may_answer(settings, ""))
+
+
+class IdentifyTest(unittest.TestCase):
+    def test_a_display_is_named_by_hub_not_by_itself(self):
+        self.assertEqual(
+            cq.identify(CASTS, LAKE, cq.screen_key.key(LAKE)),
+            (f"cast:{LAKE}", "cast", "Lake Office display"),
+        )
+        self.assertEqual(
+            cq.identify(CASTS, "192.168.1.40", TABLET_KEY),
+            (cq.token_hash(TABLET_KEY), "screen", "Screen at 192.168.1.40"),
+        )
+        self.assertIsNone(cq.identify(CASTS, LAKE, "nope"))
+        self.assertIsNone(cq.identify(CASTS, LAKE, None))
 
 
 class LoopbackUrlTest(unittest.TestCase):
@@ -399,7 +436,7 @@ class AnswerTest(unittest.TestCase):
             json.loads(caught.exception.text), {"error": "claude_questions.not_allowed"}
         )
 
-    def test_a_display_answers_with_the_key_from_its_address(self):
+    def test_a_paired_display_answers_with_the_key_from_its_address(self):
         http = _FakeHttp(200, {"ok": True})
         plugin = _plugin(http)
         settings = {
@@ -408,6 +445,13 @@ class AnswerTest(unittest.TestCase):
             "others": "none",
         }
         key = cq.screen_key.key("192.168.1.20")
+        with self.assertRaises(_HTTPError):  # not paired yet
+            _run(
+                plugin.answer(
+                    _FakeRequest("192.168.1.20", self.BODY, settings, key=key)
+                )
+            )
+        plugin.paired["cast:192.168.1.20"] = {}
         reply = _run(
             plugin.answer(_FakeRequest("192.168.1.20", self.BODY, settings, key=key))
         )
@@ -780,6 +824,164 @@ class CastUrlTest(unittest.TestCase):
 
     def test_what_a_page_shows_ignores_the_key(self):
         self.assertEqual(self.cast.shown({"profile": "p1", "k": "abc"}), "profile:p1")
+
+
+class _Helper:
+    """A fake Remote helper for pairing: answers by path, records every call."""
+
+    def __init__(self, pair_status=200, decision="pending"):
+        self.pair_status, self.decision, self.calls = pair_status, decision, []
+
+    def _reply(self, method, url, body):
+        path = url.split("127.0.0.1:7499", 1)[-1]
+        self.calls.append((method, path, body))
+        if path == "/v1/claude/questions":
+            return _FakeReply(200, {"enabled": True, "pending": []})
+        if path == "/v1/hub/pair" and method == "POST":
+            return _FakeReply(self.pair_status, {"id": "q-9", "expires_at": "x"})
+        if path == "/v1/hub/pair":
+            return _FakeReply(200, {"decision": self.decision})
+        return _FakeReply(200, {})
+
+    def get(self, url, headers=None, timeout=None, params=None):
+        return self._reply("GET", url, params)
+
+    def post(self, url, json=None, headers=None, timeout=None):
+        return self._reply("POST", url, json)
+
+
+class _OwnerRequest(_FakeRequest):
+    def __init__(self, body=None, remote="127.0.0.1", bearer="test-admin-token"):
+        super().__init__(remote, body if body is not None else {}, CASTS)
+        if bearer is not None:
+            self.headers["Authorization"] = f"Bearer {bearer}"
+
+
+class PairingTest(unittest.TestCase):
+    def setUp(self):
+        self.helper = _Helper()
+        self.plugin = _plugin(self.helper)
+
+    def request(self, remote=LAKE, key=None):
+        key = cq.screen_key.key(LAKE) if key is None else key
+        return _run(self.plugin.pair_request(_FakeRequest(remote, {}, CASTS, key=key)))
+
+    def ask(self, remote=LAKE, key=None):
+        return json.loads(self.request(remote, key).text)
+
+    def status(self, remote=LAKE, key=None):
+        key = cq.screen_key.key(LAKE) if key is None else key
+        req = _FakeRequest(remote, {}, CASTS, key=key)
+        return json.loads(_run(self.plugin.pair_status(req)).text)
+
+    def screens(self):
+        return json.loads(_run(self.plugin.screens(_OwnerRequest())).text)
+
+    def decide(self, allow):
+        pid = self.screens()["pending"][0]["id"]
+        _run(self.plugin.screens_answer(_OwnerRequest({"id": pid, "allow": allow})))
+
+    def test_a_screen_gets_a_six_digit_code_and_the_phone_is_asked(self):
+        out = self.ask()
+        self.assertFalse(out["paired"])
+        code = out["pending"]["code"]
+        self.assertRegex(code, r"^\d{6}$")
+        asked = (
+            "POST",
+            "/v1/hub/pair",
+            {"screen": "Lake Office display", "code": code},
+        )
+        self.assertIn(asked, self.helper.calls)
+        self.assertEqual(self.screens()["pending"][0]["code"], code)
+
+    def test_asking_twice_keeps_the_same_code(self):
+        self.assertEqual(self.ask()["pending"]["code"], self.ask()["pending"]["code"])
+        self.assertEqual(len(self.screens()["pending"]), 1)
+
+    def test_allowed_on_the_mac_it_is_paired_and_the_phone_card_goes(self):
+        self.ask()
+        self.decide(True)
+        self.assertTrue(self.status()["paired"])
+        self.assertIn(("POST", "/v1/hub/pair/cancel", {"id": "q-9"}), self.helper.calls)
+        # Kept across restarts.
+        self.assertIn(f"cast:{LAKE}", _run(self.plugin.storage.get("paired")))
+        self.assertEqual(self.screens()["paired"][0]["screen"], "Lake Office display")
+
+    def test_refused_on_the_mac_the_screen_is_told(self):
+        self.ask()
+        self.decide(False)
+        st = self.status()
+        self.assertEqual(
+            (st["paired"], st["denied"], st["pending"]), (False, True, None)
+        )
+
+    def test_allowed_on_the_phone(self):
+        self.ask()
+        self.helper.decision = "allow"
+        _run(self.plugin.poll())
+        self.assertTrue(self.status()["paired"])
+        self.assertEqual(self.screens()["pending"], [])
+
+    def test_refused_on_the_phone(self):
+        self.ask()
+        self.helper.decision = "deny"
+        _run(self.plugin.poll())
+        self.assertTrue(self.status()["denied"])
+
+    def test_without_a_new_enough_helper_the_mac_still_can(self):
+        self.helper.pair_status = 404
+        self.ask()
+        self.decide(True)
+        self.assertTrue(self.status()["paired"])
+
+    def test_the_code_runs_out(self):
+        self.ask()
+        for p in self.plugin.pairing.values():
+            p["expires"] = 0
+        self.assertIsNone(self.status()["pending"])
+        self.assertEqual(self.screens()["pending"], [])
+
+    def test_only_a_few_screens_may_wait(self):
+        for i in range(cq.PAIR_MAX):
+            self.ask(remote=f"192.168.1.{50 + i}", key=f"{i:02x}" * 16)
+        self.assertEqual(self.request(remote="192.168.1.99", key="ee" * 16).status, 429)
+
+    def test_a_screen_without_a_usable_key_cant_ask(self):
+        self.assertEqual(self.request(remote="192.168.1.40", key="nope").status, 400)
+
+    def test_this_mac_is_always_paired(self):
+        reply = _run(self.plugin.pair_status(_FakeRequest("127.0.0.1", {}, CASTS)))
+        self.assertTrue(json.loads(reply.text)["paired"])
+
+    def test_only_atrium_on_this_mac_decides(self):
+        self.ask()
+        pid = next(iter(self.plugin.pairing))
+        for req in (
+            _OwnerRequest({"id": pid, "allow": True}, bearer=None),
+            _OwnerRequest({"id": pid, "allow": True}, bearer="wrong"),
+            _OwnerRequest({"id": pid, "allow": True}, remote=LAKE),
+        ):
+            with self.assertRaises(_HTTPError) as caught:
+                _run(self.plugin.screens_answer(req))
+            self.assertEqual(caught.exception.status, 403)
+        with unittest.mock.patch.dict(os.environ, {"VITRUVIAN_HUB_ADMIN_TOKEN": ""}):
+            with self.assertRaises(_HTTPError):
+                _run(self.plugin.screens(_OwnerRequest(bearer="")))
+        self.assertFalse(self.status()["paired"])
+
+    def test_forget_and_removed_displays(self):
+        self.plugin.paired = {
+            f"cast:{LAKE}": {"screen": "Lake"},
+            cq.token_hash(TABLET_KEY): {"screen": "Tablet"},
+            "cast:192.168.1.21": {"screen": "Gone"},
+        }
+        ids = [p["id"] for p in self.screens()["paired"]]
+        self.assertNotIn("cast:192.168.1.21", ids)  # no longer a registered display
+        _run(self.plugin.screens_forget(_OwnerRequest({"id": f"cast:{LAKE}"})))
+        self.assertFalse(self.status()["paired"])
+
+    def test_the_phones_pair_card_never_reaches_a_screen(self):
+        self.assertIsNone(cq.screen_entry({**ENTRY, "kind": "pair"}))
 
 
 class TokenFilesTest(unittest.TestCase):

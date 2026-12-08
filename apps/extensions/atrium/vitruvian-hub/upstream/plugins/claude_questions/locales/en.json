@@ -9,7 +9,7 @@
   "claude_questions.token_refused": "The Remote helper refused its pairing token. Pair again in Vitruvian Remote.",
   "claude_questions.helper_too_old": "The Remote helper on this Mac is too old for Claude questions. Update it.",
   "claude_questions.hook_off": "Claude Code questions are off in the Remote helper. Turn them on in Vitruvian Remote.",
-  "claude_questions.not_allowed": "Only this Mac or a Cast display added in Hub can answer Claude. If this is one, cast it again from Hub.",
+  "claude_questions.not_allowed": "This screen isn't paired yet. Pair it to answer Claude here.",
   "claude_questions.nothing_waiting": "Claude isn't asking anything",
   "claude_questions.nothing_waiting_hint": "Questions from Claude Code show up here.",
   "claude_questions.unavailable": "Claude questions aren't available",
@@ -40,5 +40,13 @@
   "claude_questions.announce_text_help": "Leave empty for the default.",
   "claude_questions.announce_default": "Claude has a question for you.",
   "claude_questions.speaker_missing": "Can't announce: Vitruvian Speaker isn't installed.",
-  "claude_questions.speaker_failed": "Vitruvian Speaker couldn't announce: {reason}"
+  "claude_questions.speaker_failed": "Vitruvian Speaker couldn't announce: {reason}",
+  "claude_questions.pair_needed": "To answer Claude from this screen, pair it once.",
+  "claude_questions.pair_button": "Pair this screen",
+  "claude_questions.pair_confirm": "Allow this screen on your phone, or in Vitruvian Hub in Atrium on the Mac. Check it shows this code:",
+  "claude_questions.pair_left": "The code works for {seconds} s more",
+  "claude_questions.pair_denied": "Pairing was refused. You can ask again.",
+  "claude_questions.pair_no_key": "This screen can't be paired: open it from Vitruvian Hub, or cast it again.",
+  "claude_questions.pair_busy": "Too many screens are waiting to pair. Try again in a couple of minutes.",
+  "claude_questions.pair_gone": "That screen isn't waiting any more."
 }
