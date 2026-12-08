@@ -42,6 +42,7 @@ export {
   type ToolOptions,
 } from "./tool.js";
 export {
+  actions,
   type Badge,
   button,
   chips,
@@ -52,6 +53,7 @@ export {
   image,
   link,
   list,
+  message,
   Panel,
   type PanelActed,
   type PanelAnswer,

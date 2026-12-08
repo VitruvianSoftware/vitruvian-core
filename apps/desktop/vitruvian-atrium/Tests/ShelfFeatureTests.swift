@@ -16,7 +16,30 @@ import VitruvianAtriumServices
 import VitruvianAtriumUI
 
 enum ShelfFeatureTests {
+    /// A decoded thumbnail swaps a tile's icon without changing what it is,
+    /// so the tile view keeps its place in an ongoing drag (#4341).
+    private static func thumbnailUpdates(_ suite: TestSuite) {
+        let id = UUID(), url = URL(fileURLWithPath: "/tmp/shelf-thumbnail.png")
+        let generic = NSImage(size: NSSize(width: 16, height: 16))
+        let decoded = NSImage(size: NSSize(width: 16, height: 16))
+        let pending = ShelfService.Item(id: id, payload: .file(url), title: "shot.png", icon: generic, isImage: true)
+        let ready = ShelfService.Item(id: id, payload: .file(url), title: "shot.png", icon: decoded,
+                                      isImage: true, hasContentThumbnail: true)
+        suite.expect(!pending.hasSameContent(as: ready) && pending.hasSameContent(as: ready, ignoringThumbnails: true),
+                     "a decoded thumbnail is a visual change but the same shelf item")
+        let pile = ShelfService.Item(payload: .batch([pending]), title: "1", icon: generic, isImage: false)
+        let pileReady = ShelfService.Item(id: pile.id, payload: .batch([ready]), title: "1", icon: decoded,
+                                          isImage: false)
+        suite.expect(!pile.hasSameContent(as: pileReady) && pile.hasSameContent(as: pileReady, ignoringThumbnails: true),
+                     "a pile's new face and its members' thumbnails keep the same pile")
+        let renamed = ShelfService.Item(id: id, payload: .file(url), title: "renamed.png", icon: decoded,
+                                        isImage: true, hasContentThumbnail: true)
+        suite.expect(!pending.hasSameContent(as: renamed, ignoringThumbnails: true),
+                     "a changed title is still a different item when thumbnails are ignored")
+    }
+
     static func run(_ suite: TestSuite) {
+        thumbnailUpdates(suite)
         func expectEqual(_ actual: String, _ expected: String, _ label: String,
                          file: StaticString = #filePath, line: UInt = #line) {
             suite.expect(actual == expected, "\(label): got \(actual), expected \(expected)",

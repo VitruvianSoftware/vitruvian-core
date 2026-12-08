@@ -29,6 +29,7 @@ enum ToolPanelScreensTests {
         aDisabledChipSaysWhy(suite)
         helpShowsUnderItsControl(suite)
         sectionHeadingsAreListed(suite)
+        richNativeBlocks(suite)
     }
 
     static let id = ExternalToolTests.id
@@ -80,7 +81,7 @@ enum ToolPanelScreensTests {
             .button(id: "again", title: "Redéployer", style: .prominent, enabled: false),
             .toggle(id: "notify", title: "Tell me", isOn: true, enabled: true, help: nil),
             .field(id: "project", title: "Project", value: "acme/web", placeholder: "owner/name", kind: .secret,
-                   help: nil),
+                   help: nil, submitTitle: nil, submitSymbol: nil, clearOnSubmit: false),
             .list(id: "deploys", rows: [Row(id: "api", title: "api 3.8.1", subtitle: "failed", symbol: nil, trailing: nil)]),
             .progress(value: 0.5, label: "worker"),
             .divider,
@@ -109,7 +110,8 @@ enum ToolPanelScreensTests {
         }
         suite.expect(kinds.dropFirst() == [
             .button(id: "go", title: "Go", style: .plain, enabled: true),
-            .field(id: "name", title: nil, value: "", placeholder: "", kind: .text, help: nil),
+            .field(id: "name", title: nil, value: "", placeholder: "", kind: .text, help: nil,
+                   submitTitle: nil, submitSymbol: nil, clearOnSubmit: false),
             .progress(value: nil, label: nil),
             .spacer(BlockTreeContent.spacerSize),
         ], "a field left out is the protocol's default: a plain button that can be pressed, an empty text field, "
@@ -479,7 +481,8 @@ extension ToolPanelScreensTests {
             .choice(id: "c", title: "Room", selected: "all",
                     options: [ExternalToolSetting.Choice(value: "all", title: "All", isStored: false)],
                     enabled: true, help: "Where it is said."),
-            .field(id: "f", title: "Name", value: "", placeholder: "", kind: .text, help: "What it is called."),
+            .field(id: "f", title: "Name", value: "", placeholder: "", kind: .text, help: "What it is called.",
+                   submitTitle: nil, submitSymbol: nil, clearOnSubmit: false),
             .chips(id: "k", title: nil,
                    options: [BlockTreeContent.Chip(value: "a", title: "A", on: false, enabled: true, reason: nil)],
                    enabled: true, help: "Pick any."),
@@ -511,5 +514,36 @@ extension ToolPanelScreensTests {
                          + "it leaves out: \(sections)")
         suite.expect(content(#"{"blocks": [{"type": "heading", "text": "Today"}]}"#)?.sections.isEmpty == true,
                      "a page with no section headings lists none")
+    }
+
+    static func richNativeBlocks(_ suite: TestSuite) {
+        let drawn = content(#"""
+            {
+              "scrollToBottom": true,
+              "blocks": [
+                {"type": "actions", "id": "bar", "items": [
+                  {"id": "back", "title": "Back", "icon": "chevron.left"},
+                  {"id": "archive", "title": "Archive", "style": "destructive", "enabled": false}
+                ]},
+                {"type": "row", "id": "r1", "title": "Alice", "subtitle": "Hey", "badge": "3", "emphasis": true},
+                {"type": "message", "sender": "Alice", "text": "Hello!", "timestamp": "3:20 PM", "outgoing": false, "caption": "Delivered"},
+                {"type": "field", "id": "reply", "placeholder": "Reply...", "submitIcon": "arrow.up.circle.fill", "submitTitle": "Send", "clearOnSubmit": true}
+              ]
+            }
+            """#)
+        suite.expect(drawn?.scrollToBottom == true, "scrollToBottom is read on the page")
+        let kinds = drawn?.items.map(\.kind) ?? []
+        suite.expect(kinds == [
+            .actions(id: "bar", items: [
+                BlockTreeContent.Action(id: "back", title: "Back", symbol: "chevron.left", style: .plain, enabled: true),
+                BlockTreeContent.Action(id: "archive", title: "Archive", symbol: nil, style: .destructive, enabled: false),
+            ]),
+            .row(BlockTreeContent.Row(id: "r1", title: "Alice", subtitle: "Hey", symbol: nil, trailing: nil,
+                                      avatar: nil, badge: "3", emphasis: true), tappable: true),
+            .message(BlockTreeContent.Message(sender: "Alice", text: "Hello!", timestamp: "3:20 PM",
+                                              outgoing: false, avatar: nil, caption: "Delivered")),
+            .field(id: "reply", title: nil, value: "", placeholder: "Reply...", kind: .text, help: nil,
+                   submitTitle: "Send", submitSymbol: "arrow.up.circle.fill", clearOnSubmit: true),
+        ], "actions, rich rows, message bubbles and composer field options are decoded into native block kinds")
     }
 }

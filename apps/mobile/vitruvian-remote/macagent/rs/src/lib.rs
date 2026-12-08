@@ -25,6 +25,8 @@ pub mod antigravity;
 pub mod exec;
 pub mod hook;
 pub mod http_util;
+pub mod hub;
+pub mod hubpair;
 pub mod mcp;
 pub mod notify;
 pub mod pair;

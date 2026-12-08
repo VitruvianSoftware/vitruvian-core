@@ -44,7 +44,8 @@ type Handler func(ctx context.Context, app *App) error
 
 // Tool is a tool that runs as its own program: its commands, its panels,
 // and the loop that reads what the app sends and answers it. Make one with New, add its
-// commands, then call Run. Use a Tool and its App from one goroutine only.
+// commands, then call Run. Use a Tool and its App from Serve's goroutine only;
+// background goroutines can schedule callbacks onto Serve's goroutine with Tool.Post.
 type Tool struct {
 	// AnswerTimeout is how long a call to the app waits for its answer.
 	AnswerTimeout time.Duration
@@ -78,6 +79,7 @@ type Tool struct {
 	// nothing, which is every app before 3.48.
 	features map[string]bool
 	ctx      context.Context
+	posts    chan func(*App)
 }
 
 // New makes a tool that talks to the app over standard input and output.
@@ -94,12 +96,13 @@ func NewLink(version string, in io.Reader, out io.Writer) *Tool {
 		AnswerTimeout: 10 * time.Second,
 		version:       version,
 		in:            in,
-		link:          link{out: out},
+		link:          link{out: out, done: make(chan struct{})},
 		handlers:      map[string]Handler{},
 		panels:        map[string]*PanelHandle{},
 		language:      "en",
 		dataFolder:    folder,
 		ctx:           context.Background(),
+		posts:         make(chan func(*App), 64),
 	}
 	tool.app = newApp(tool)
 	return tool
@@ -108,6 +111,29 @@ func NewLink(version string, in io.Reader, out io.Writer) *Tool {
 // Command says what a command does. id is the one the manifest gives it.
 func (t *Tool) Command(id string, handler Handler) {
 	t.handlers[id] = handler
+}
+
+// Post schedules fn to run on Serve's goroutine, safe to call from any
+// goroutine (for example, a background watcher pushing live ui/render or
+// ui/status updates). Returns false without running fn if the tool has
+// stopped or the post queue is full.
+func (t *Tool) Post(fn func(*App)) bool {
+	if fn == nil || t.posts == nil || t.link.done == nil {
+		return false
+	}
+	select {
+	case <-t.link.done:
+		return false
+	default:
+	}
+	select {
+	case <-t.link.done:
+		return false
+	case t.posts <- fn:
+		return true
+	default:
+		return false
+	}
 }
 
 // Run reads and answers until the app says goodbye, then exits with 0.
@@ -127,7 +153,12 @@ func (t *Tool) Serve() int {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.ctx = ctx
 	t.link.inbox = make(chan message)
-	t.link.done = make(chan struct{})
+	if t.link.done == nil {
+		t.link.done = make(chan struct{})
+	}
+	if t.posts == nil {
+		t.posts = make(chan func(*App), 64)
+	}
 	go t.link.read(t.in, cancel)
 	defer close(t.link.done)
 	defer cancel()
@@ -138,12 +169,32 @@ func (t *Tool) Serve() int {
 			t.handle(next)
 			continue
 		}
-		next, state := t.link.next(nil)
-		if state != got {
+		if t.link.broken {
 			t.stopping = true
 			continue
 		}
-		t.handle(next)
+		select {
+		case next, ok := <-t.link.inbox:
+			if !ok {
+				t.stopping = true
+				continue
+			}
+			t.handle(next)
+			continue
+		default:
+		}
+		select {
+		case next, ok := <-t.link.inbox:
+			if !ok {
+				t.stopping = true
+				continue
+			}
+			t.handle(next)
+		case fn := <-t.posts:
+			if fn != nil && t.greeted && !t.stopping {
+				fn(t.app)
+			}
+		}
 	}
 	return 0
 }

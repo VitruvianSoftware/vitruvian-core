@@ -518,7 +518,10 @@ impl HubState {
             }
         }
 
-        UiTree { blocks }
+        UiTree {
+            blocks,
+            scroll_to_bottom: None,
+        }
     }
 
     fn settings_page(&mut self, app: &App<'_>) -> UiTree {

@@ -93,6 +93,14 @@ export const Feature = {
   slot: "ui.slot",
   /** `picker: "folder"` on a text preference: a Choose… button that picks a folder. */
   folderPicker: "preferences.folder",
+  /** The `actions` horizontal button bar block. */
+  actions: "ui.actions",
+  /** The `message` conversation bubble block. */
+  messages: "ui.messages",
+  /** Optional `avatar`, `badge` and `emphasis` on `row` and `list` rows. */
+  richRows: "ui.richRows",
+  /** Optional `submitTitle`, `submitIcon` and `clearOnSubmit` on `field`, plus `scrollToBottom` on `UITree`. */
+  composer: "ui.composer",
 } as const;
 
 /** A command that will not run. Throw it from a handler; the app is answered with -32010 and `message`. */

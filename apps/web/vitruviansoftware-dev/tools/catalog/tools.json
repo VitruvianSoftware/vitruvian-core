@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-07T09:19:31Z",
+  "generated": "2026-12-08T02:30:09Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.49.3",
+      "version": "1.49.4",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.3/VitruvianSpeaker-1.49.3-tool.zip",
-        "sha256": "c97a1d59c094bb7ce989610925ad6ca6bd52b4d301514224536836e33b022705",
-        "size": 6379282
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.4/VitruvianSpeaker-1.49.4-tool.zip",
+        "sha256": "17daeb5524e462f5d67592e637803b80ae894f7939003ed72f16fc71fb478f13",
+        "size": 6398007
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [
@@ -206,14 +206,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.66",
+      "version": "0.1.67",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.66/VitruvianRemote-0.1.66-tool.zip",
-        "sha256": "dbb40d41045fe80374c0588987c088b675ed9e89fab27fe5d0cbb4012928acc3",
-        "size": 2690555
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.67/VitruvianRemote-0.1.67-tool.zip",
+        "sha256": "4a2bc34a1170dc6a769f09d41315b0883713636a8c506318faca90195892c09d",
+        "size": 2694890
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
@@ -454,14 +454,14 @@
       "summary": {
         "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
       },
-      "version": "0.1.2",
+      "version": "0.1.3",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.2/VitruvianHub-0.1.2-tool.zip",
-        "sha256": "6ac079dc45b9d2a4b6f249ce46bbf6f4fe8f196a013c7aa852410f852270d953",
-        "size": 4954123
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.3/VitruvianHub-0.1.3-tool.zip",
+        "sha256": "9673a062810b86e02ac3b2dd92738a136ebf256fd76420f7aee8434ce23c78c3",
+        "size": 5025405
       },
       "uses": ["notify", "open", "storage"],
       "commands": [

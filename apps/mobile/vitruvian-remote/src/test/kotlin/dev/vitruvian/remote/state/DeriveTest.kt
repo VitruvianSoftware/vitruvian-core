@@ -5771,4 +5771,54 @@ public class DeriveTest {
     // lima/homelab/speaker are hidden in the gallery; docker is shown but has no source.
     assertEquals(listOf("claude", "prs"), visible)
   }
+
+  @Test
+  public fun `Screen Hub hides shell dock and unpaired empty state and pops back cleanly`() {
+    assertFalse(
+        Derive.showsShellDock(
+            showRail = true,
+            dockOpen = true,
+            screen = Screen.Hub,
+            isUnpaired = false,
+            isHalfOpen = false,
+        ),
+    )
+    assertFalse(Derive.showsUnpairedEmptyState(Screen.Hub, isUnpaired = true))
+    assertTrue(Derive.PollSource.Hub in Derive.moduleSources("hub"))
+
+    val entered =
+        Derive.navigateToScreen(
+            Derive.NavState(current = Screen.Apps.name),
+            Screen.Hub.name,
+            isUnpaired = false,
+        )
+    assertEquals(Screen.Hub.name, entered.current)
+    val popped = Derive.popNav(entered, isUnpaired = false)
+    assertNotNull(popped)
+    assertEquals(Screen.Apps.name, popped!!.current)
+
+    val fallbackPop = Derive.popNav(Derive.NavState(current = Screen.Hub.name), isUnpaired = false)
+    assertNotNull(fallbackPop)
+    assertEquals(Screen.Apps.name, fallbackPop!!.current)
+  }
+
+  @Test
+  public fun `Hub target options include default profiles and pages`() {
+    val status =
+        HubStatus(
+            available = true,
+            reason = "",
+            profiles = listOf(HubProfile("desk", "Desk Stand")),
+            pages = listOf(HubPage("cluster", "Cluster")),
+        )
+    val options = Derive.hubTargetOptions(status)
+    assertEquals(
+        listOf(
+            "" to "All pages", "profile:desk" to "Desk Stand", "pages:cluster" to "Page · Cluster"),
+        options,
+    )
+    assertEquals("Desk Stand", Derive.hubShowLabel("profile:desk", status))
+    assertEquals("Cluster", Derive.hubShowLabel("pages:cluster", status))
+    assertEquals("All pages", Derive.hubShowLabel("", status))
+  }
 }

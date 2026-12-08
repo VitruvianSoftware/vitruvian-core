@@ -54,6 +54,7 @@ package_group(
     name = "tools",
     packages = [
         "//apps/desktop/vitruvian-code/macos",
+        "//apps/desktop/vitruvian-courier/atrium-extension",
         "//apps/desktop/vitruvian-speaker",
         "//apps/extensions/atrium/vitruvian-github",
         "//apps/extensions/atrium/vitruvian-hub",

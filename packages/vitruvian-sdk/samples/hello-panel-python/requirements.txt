@@ -1,1 +1,1 @@
-vitruvian-tool-kit==1.9.4  # x-release-please-version
+vitruvian-tool-kit==1.10.0  # x-release-please-version

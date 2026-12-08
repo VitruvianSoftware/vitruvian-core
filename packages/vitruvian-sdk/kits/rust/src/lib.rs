@@ -73,8 +73,8 @@ pub use app::{
 };
 pub use error::{codes, RefusalCode, ToolError};
 pub use panels::{
-    button, chips, choice, divider, field, heading, image, link, list, progress, row, section,
-    spacer, text, toggle, Button, Chips, Choice, Field, Image, IntoBlocks, Panel, PanelAnswer,
-    PanelEvent, Progress, Row, Text, Toggle,
+    actions, button, chips, choice, divider, field, heading, image, link, list, message, progress,
+    row, section, spacer, text, toggle, Actions, Button, Chips, Choice, Field, Image, IntoBlocks,
+    Message, Panel, PanelAnswer, PanelEvent, Progress, Row, Text, Toggle,
 };
 pub use tool::Tool;

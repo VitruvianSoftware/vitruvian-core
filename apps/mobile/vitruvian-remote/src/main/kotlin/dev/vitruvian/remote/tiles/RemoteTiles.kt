@@ -108,7 +108,7 @@ public class SpeakerMuteTile : TileService() {
       val volume =
           runCatching {
                 withTimeout(TILE_TIMEOUT_MS) {
-                  AgentClient(host.url, host.token)
+                  AgentClient.forHost(host)
                       .vitruvianSpeakerVolume(readTimeoutMs = TILE_READ_TIMEOUT_MS)
                 }
               }
@@ -159,7 +159,7 @@ public class SpeakerMuteTile : TileService() {
       val updated =
           runCatching {
                 withTimeout(TILE_TIMEOUT_MS) {
-                  AgentClient(host.url, host.token)
+                  AgentClient.forHost(host)
                       .setVitruvianSpeakerVolume(
                           muted = nextMuted, readTimeoutMs = TILE_READ_TIMEOUT_MS)
                 }

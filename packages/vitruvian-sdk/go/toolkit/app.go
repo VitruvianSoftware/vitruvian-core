@@ -74,6 +74,10 @@ func (a *App) Language() string { return a.tool.language }
 // the folder the app starts the tool in.
 func (a *App) DataFolder() string { return a.tool.dataFolder }
 
+// Done is closed when Serve exits (the app said goodbye or the link ended).
+// Background goroutines started by the tool should watch it to stop cleanly.
+func (a *App) Done() <-chan struct{} { return a.tool.link.done }
+
 // What an app may have beyond the first release of a protocol version, by
 // the name it gives at hello. Ask with App.Supports.
 const (
@@ -104,6 +108,15 @@ const (
 	// FeatureFolderPicker is picker "folder" on a text preference: a
 	// Choose… button that picks a folder.
 	FeatureFolderPicker = "preferences.folder"
+	// FeatureActions is the actions horizontal button bar block.
+	FeatureActions = "ui.actions"
+	// FeatureMessages is the message conversation bubble block.
+	FeatureMessages = "ui.messages"
+	// FeatureRichRows is avatar, badge and emphasis on row and list rows.
+	FeatureRichRows = "ui.richRows"
+	// FeatureComposer is submitTitle, submitIcon and clearOnSubmit on a
+	// field, plus scrollToBottom on uiTree.
+	FeatureComposer = "ui.composer"
 )
 
 // Supports is whether this app has something a later release added to the

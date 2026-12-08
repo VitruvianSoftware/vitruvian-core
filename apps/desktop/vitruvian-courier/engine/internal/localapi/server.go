@@ -84,12 +84,13 @@ type Server struct {
 	mcp   *mcp.Server
 	http  http.Handler
 
-	mu     sync.Mutex // guards cfg, status, ln and srv: Apply runs one at a time
-	cfg    Config
-	status Status
-	ln     net.Listener
-	srv    *http.Server
-	served chan struct{} // closed when srv's Serve returns
+	mu      sync.Mutex // guards cfg, status, ln and srv: Apply runs one at a time
+	cfg     Config
+	status  Status
+	ln      net.Listener
+	srv     *http.Server
+	served  chan struct{} // closed when srv's Serve returns
+	closing chan struct{} // closed on shutdown/reconfigure so streaming handlers exit promptly
 
 	remote atomic.Bool  // Remote Access as the listener was opened with: read on every request
 	port   atomic.Int64 // the port listened on: the Host guard's
@@ -98,7 +99,8 @@ type Server struct {
 
 	appLocked atomic.Bool // the app is locked, as it last said (SetAppLocked): focus_app can't open a chat
 
-	idleTimeout time.Duration // IdleTimeout unless a test sets it (SetIdleTimeout)
+	idleTimeout     time.Duration // IdleTimeout unless a test sets it (SetIdleTimeout)
+	eventsKeepalive time.Duration // eventsKeepaliveDefault unless a test sets it (SetEventsKeepalive)
 }
 
 // SetAppLocked records whether the app is locked, as it says through app.setLocked: when it is, focus_app says so
@@ -137,9 +139,11 @@ func New(s *store.Store, d Dispatcher, p Publisher, log zerolog.Logger) *Server 
 	authed := auth.RequireBearerToken(srv.verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(streamable)
 	mux := http.NewServeMux()
 	mux.Handle(MCPPath, srv.requireToken(authed))
-	// The two read-only REST endpoints Vitruvian Speaker reads (rest.go), behind the same token check and guards.
+	// The two read-only REST endpoints Vitruvian Speaker reads (rest.go), and the live SSE event stream (events.go),
+	// behind the same token check and guards.
 	mux.Handle(AccountsPath, srv.requireToken(srv.rest("accounts", srv.restAccounts)))
 	mux.Handle(MessagesSearchPath, srv.requireToken(srv.rest("messages.search", srv.restSearchMessages)))
+	mux.Handle(EventsPath, srv.requireToken(http.HandlerFunc(srv.serveEvents)))
 	mux.HandleFunc(PairPath, srv.servePair)
 	srv.http = srv.guard(mux)
 	return srv
@@ -205,6 +209,7 @@ func (s *Server) Apply(ctx context.Context, cfg Config) Status {
 	// IdleTimeout closes a kept-alive connection that has sat with no request; a response still being written is
 	// not idle, so in-flight requests aren't cut.
 	s.srv = &http.Server{Handler: s.http, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: idle}
+	s.closing = make(chan struct{})
 	s.served = make(chan struct{})
 	go func(srv *http.Server, done chan struct{}) {
 		defer close(done)
@@ -224,6 +229,10 @@ func (s *Server) Close() {
 }
 
 func (s *Server) closeLocked() {
+	if s.closing != nil {
+		close(s.closing)
+		s.closing = nil
+	}
 	if s.srv == nil {
 		return
 	}

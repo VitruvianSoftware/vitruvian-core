@@ -218,7 +218,7 @@ package struct SettingsSheetIndex: Equatable {
                 add(title ?? "", help: help(own), more: options.map(\.title))
             case .chips(_, let title, let options, _, let own):
                 add(title ?? "", help: help(own), more: options.map(\.title))
-            case .field(_, let title, _, let placeholder, _, let own):
+            case .field(_, let title, _, let placeholder, _, let own, _, _, _):
                 // A field may be named only by its placeholder.
                 add(title ?? "", help: help(own), more: placeholder.isEmpty ? [] : [placeholder])
             case .button(_, let title, _, _), .link(let title, _):
@@ -227,7 +227,9 @@ package struct SettingsSheetIndex: Equatable {
                 add(row.title, help: help(nil), more: [row.subtitle].compactMap { $0 })
             case .list(_, let rows):
                 for row in rows { add(row.title, help: nil, more: [row.subtitle].compactMap { $0 }) }
-            case .text, .progress, .image, .divider, .spacer, .fallback:
+            case .actions(_, let items):
+                for action in items { add(action.title, help: nil) }
+            case .text, .progress, .image, .divider, .spacer, .message, .fallback:
                 break
             }
         }

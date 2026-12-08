@@ -256,6 +256,12 @@ private fun ColumnScope.DashboardsPane(state: RemoteState) {
     }
   }
 
+  if (module.id == "hub") {
+    Box(modifier = Modifier.padding(start = Space.s4, end = Space.s4, bottom = Space.s4)) {
+      HubLaunchPlate(state)
+    }
+  }
+
   Box(modifier = Modifier.padding(start = Space.s4, end = Space.s4, top = Space.s4)) {
     AutoGrid(minItemWidth = TWO_UP_MIN, gap = Space.s4) {
       item { StreamPlate(state = state, module = module) }
@@ -264,6 +270,68 @@ private fun ColumnScope.DashboardsPane(state: RemoteState) {
         item { key(list.label) { ModuleListPlate(list.label, list.rows) } }
       }
     }
+  }
+}
+
+@Composable
+private fun HubLaunchPlate(state: RemoteState) {
+  val colors = Vitruvian
+  var sheetOpen by remember { mutableStateOf(false) }
+  val status = state.agentHubStatus
+  val available = status?.available != false
+  Plate(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier.padding(Space.s4),
+        verticalArrangement = Arrangement.spacedBy(Space.s3),
+    ) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Label("Vitruvian Hub")
+        Status(
+            tone = if (available) StatusTone.Ok else StatusTone.Warn,
+            text =
+                if (status == null) "ready to connect" else if (available) "running" else "stopped",
+        )
+      }
+      if (status != null && !status.available && status.reason.isNotBlank()) {
+        VText(text = status.reason, style = VitruvianType.listSub, color = colors.warn)
+      }
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Space.s3),
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        VButton(
+            label = state.hubSelectedLabel,
+            onClick = { sheetOpen = true },
+            trailingIcon = VitruvianIcons.CHEVRON_DOWN,
+            modifier = Modifier.weight(1f),
+            variant = ButtonVariant.Secondary,
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+        VButton(
+            label = "Open Hub",
+            onClick = { state.openHub() },
+            variant = ButtonVariant.Primary,
+            enabled = available,
+        )
+      }
+    }
+  }
+  if (sheetOpen) {
+    val options = state.hubOptions
+    OptionSheet(
+        title = "Hub view",
+        options =
+            options.map { (key, label) ->
+              SheetOption(label = label, selected = key == state.hubShow)
+            },
+        onSelect = { index -> options.getOrNull(index)?.first?.let(state::selectHubShow) },
+        onDismissRequest = { sheetOpen = false },
+    )
   }
 }
 
@@ -950,6 +1018,15 @@ private fun ColumnScope.GalleryPane(state: RemoteState) {
               else -> StatusTone.Neutral
             },
     ) {
+      if (entry.id == "hub") {
+        VButton(
+            label = "Open Hub",
+            onClick = { state.openHub() },
+            variant = ButtonVariant.Primary,
+            enabled = installed || why == null,
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+      }
       if (entry.source == "config") {
         VButton(
             label = "Config",
