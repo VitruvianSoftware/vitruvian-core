@@ -395,6 +395,8 @@ pub struct PhoneDeviceStatus {
     pub tools: Vec<String>,
     pub capabilities: Vec<String>,
     pub hub_active: bool,
+    pub battery: Option<PhoneBattery>,
+    pub connectivity: Option<PhoneConnectivity>,
     pub call_state: Option<PhoneCallState>,
 }
 
@@ -434,6 +436,12 @@ impl PhoneDeviceStatus {
             ),
         );
         m.insert("hub_active", JsonValue::from_bool(self.hub_active));
+        if let Some(bat) = &self.battery {
+            m.insert("battery", bat.to_json_value());
+        }
+        if let Some(conn) = &self.connectivity {
+            m.insert("connectivity", conn.to_json_value());
+        }
         if let Some(cs) = &self.call_state {
             m.insert("call_state", cs.to_json_value());
         }
@@ -524,6 +532,8 @@ struct PhoneLinkState {
     capabilities: Vec<String>,
     trust_until: Option<TrustUntil>,
     hub_active: bool,
+    battery: Option<PhoneBattery>,
+    connectivity: Option<PhoneConnectivity>,
     call_state: Option<PhoneCallState>,
 }
 
@@ -642,14 +652,38 @@ impl PhoneBridge {
         battery: Option<PhoneBattery>,
         connectivity: Option<PhoneConnectivity>,
     ) {
+        self.update_device_telemetry(None, battery, connectivity);
+    }
+
+    pub fn update_device_telemetry(
+        &self,
+        device_id: Option<&str>,
+        battery: Option<PhoneBattery>,
+        connectivity: Option<PhoneConnectivity>,
+    ) {
         if let Ok(mut g) = self.inner.lock() {
-            if let Some(b) = battery {
-                g.telemetry.battery = Some(b);
+            if let Some(ref b) = battery {
+                g.telemetry.battery = Some(b.clone());
             }
-            if let Some(c) = connectivity {
-                g.telemetry.connectivity = Some(c);
+            if let Some(ref c) = connectivity {
+                g.telemetry.connectivity = Some(c.clone());
             }
             g.telemetry.updated_at = Some(Timestamp::now());
+            let target = device_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| g.primary_id.clone());
+            if let Some(id) = target {
+                if let Some(link) = g.links.get_mut(&id) {
+                    if let Some(b) = battery {
+                        link.battery = Some(b);
+                    }
+                    if let Some(c) = connectivity {
+                        link.connectivity = Some(c);
+                    }
+                }
+            }
         }
     }
 
@@ -722,7 +756,15 @@ impl PhoneBridge {
         if bat.is_none() && conn.is_none() {
             return HttpResponse::json_error(400, "battery or connectivity is required");
         }
-        self.update_telemetry(bat, conn);
+        let dev_id = val
+            .get_opt_str("device_id")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let hdr = req.header("X-Device-Id").trim();
+                (!hdr.is_empty()).then(|| hdr.to_string())
+            });
+        self.update_device_telemetry(dev_id.as_deref(), bat, conn);
         HttpResponse::json(200, &self.status().to_json_value())
     }
 
@@ -747,25 +789,43 @@ impl PhoneBridge {
         let mut sorted: Vec<(&String, &PhoneLinkState)> = g.links.iter().collect();
         sorted.sort_by_key(|(_, l)| l.id);
 
+        let primary_id = g.primary_id.clone();
         let devices: Vec<PhoneDeviceStatus> = sorted
             .iter()
-            .map(|(dev_id, l)| PhoneDeviceStatus {
-                id: (*dev_id).clone(),
-                name: if l.device.name.is_empty() {
-                    l.device.model.clone()
-                } else {
-                    l.device.name.clone()
-                },
-                model: l.device.model.clone(),
-                android: l.device.android.clone(),
-                app_version: l.device.app_version.clone(),
-                connected: true,
-                since: Some(l.since),
-                trust_until: l.trust_until,
-                tools: l.tools.iter().map(|t| t.name.clone()).collect(),
-                capabilities: l.capabilities.clone(),
-                hub_active: l.hub_active,
-                call_state: l.call_state.clone(),
+            .map(|(dev_id, l)| {
+                let is_primary = primary_id.as_deref() == Some(dev_id.as_str());
+                PhoneDeviceStatus {
+                    id: (*dev_id).clone(),
+                    name: if l.device.name.is_empty() {
+                        l.device.model.clone()
+                    } else {
+                        l.device.name.clone()
+                    },
+                    model: l.device.model.clone(),
+                    android: l.device.android.clone(),
+                    app_version: l.device.app_version.clone(),
+                    connected: true,
+                    since: Some(l.since),
+                    trust_until: l.trust_until,
+                    tools: l.tools.iter().map(|t| t.name.clone()).collect(),
+                    capabilities: l.capabilities.clone(),
+                    hub_active: l.hub_active,
+                    battery: l.battery.clone().or_else(|| {
+                        if is_primary {
+                            g.telemetry.battery.clone()
+                        } else {
+                            None
+                        }
+                    }),
+                    connectivity: l.connectivity.clone().or_else(|| {
+                        if is_primary {
+                            g.telemetry.connectivity.clone()
+                        } else {
+                            None
+                        }
+                    }),
+                    call_state: l.call_state.clone(),
+                }
             })
             .collect();
 
@@ -1001,6 +1061,8 @@ impl PhoneBridge {
                 capabilities: capabilities.clone(),
                 trust_until: None,
                 hub_active: false,
+                battery: None,
+                connectivity: None,
                 call_state: None,
             },
         );

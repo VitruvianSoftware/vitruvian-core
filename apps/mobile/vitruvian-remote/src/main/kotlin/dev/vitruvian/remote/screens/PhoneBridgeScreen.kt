@@ -561,4 +561,23 @@ private fun CommsMirrorSection(state: RemoteState) {
         color = colors.warn,
     )
   }
+
+  VSwitch(
+      checked = state.agentPauseMusic?.enabled == true,
+      onCheckedChange = { state.togglePauseOnCall() },
+      enabled = (state.paired || state.isDemoMode) && !state.pauseMusicPending,
+      label = "Pause Mac media during calls",
+  )
+  VText(
+      text =
+          when {
+            !state.paired && !state.isDemoMode ->
+                "Pair a Mac to pause Mac media when a call arrives."
+            state.telephonyMirrorEnabled && hasPhoneState ->
+                "Automatically pauses active Mac media when a call rings or connects, and resumes afterwards."
+            else -> "Requires Mirror incoming calls & caller ID above plus Phone state permission."
+          },
+      style = VitruvianType.listSub,
+      color = colors.textDim,
+  )
 }

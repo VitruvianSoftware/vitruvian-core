@@ -121,6 +121,8 @@ public enum RemotePages {
         public var smsRecipientDraft: String
         public var smsBodyDraft: String
         public var smsConfirmingSend: Bool
+        public var phoneMedia: PhoneMediaState
+        public var phoneVolume: PhoneVolumeState
 
         public init(
             profile: RemoteProfile,
@@ -155,7 +157,9 @@ public enum RemotePages {
             contactQueryDraft: String = "",
             smsRecipientDraft: String = "",
             smsBodyDraft: String = "",
-            smsConfirmingSend: Bool = false
+            smsConfirmingSend: Bool = false,
+            phoneMedia: PhoneMediaState = PhoneMediaState(),
+            phoneVolume: PhoneVolumeState = PhoneVolumeState()
         ) {
             self.profile = profile
             self.role = role
@@ -190,6 +194,8 @@ public enum RemotePages {
             self.smsRecipientDraft = smsRecipientDraft
             self.smsBodyDraft = smsBodyDraft
             self.smsConfirmingSend = smsConfirmingSend
+            self.phoneMedia = phoneMedia
+            self.phoneVolume = phoneVolume
         }
     }
 
@@ -232,6 +238,16 @@ public enum RemotePages {
         public static let islandNotifRowPrefix = "islandNotifRow_"
         public static let islandNotifDismissPrefix = "islandNotifDismiss_"
         public static let islandNotifReplyPrefix = "islandNotifReply_"
+        public static let islandToggleKeepAwake = "islandToggleKeepAwake"
+        public static let islandLockPhone = "islandLockPhone"
+        public static let islandRefreshPhoneMedia = "islandRefreshPhoneMedia"
+        public static let islandPhoneMediaPrev = "islandPhoneMediaPrev"
+        public static let islandPhoneMediaPlayPause = "islandPhoneMediaPlayPause"
+        public static let islandPhoneMediaNext = "islandPhoneMediaNext"
+        public static let islandRefreshPhoneVolume = "islandRefreshPhoneVolume"
+        public static let islandPhoneVolDownPrefix = "islandPhoneVolDown_"
+        public static let islandPhoneVolUpPrefix = "islandPhoneVolUp_"
+        public static let islandPhoneVolMutePrefix = "islandPhoneVolMute_"
 
         // SMS window panel
         public static let smsContactQuery = "smsContactQuery"
@@ -506,6 +522,81 @@ public enum RemotePages {
                     isOn: state.settings.clipboardSyncEnabled
                 )
             )
+            blocks.append(
+                button(
+                    Block.islandLockPhone,
+                    .plain("Lock Phone")
+                )
+            )
+            blocks.append(divider())
+            blocks.append(heading(.plain("Phone Media")))
+            blocks.append(
+                button(
+                    Block.islandRefreshPhoneMedia,
+                    .plain("Refresh Phone Media")
+                )
+            )
+            if let session = state.phoneMedia.primarySession {
+                let title = session.title.isEmpty ? (session.app.isEmpty ? "Phone Media" : session.app) : session.title
+                let sub = [session.artist, session.playing ? "Playing" : "Paused"]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · ")
+                blocks.append(
+                    row(
+                        "islandPhoneMediaRow",
+                        .plain(title),
+                        subtitle: sub.isEmpty ? nil : .plain(sub),
+                        icon: session.playing ? "play.circle.fill" : "pause.circle"
+                    )
+                )
+                blocks.append(button(Block.islandPhoneMediaPrev, .plain("Previous Track")))
+                blocks.append(
+                    button(
+                        Block.islandPhoneMediaPlayPause,
+                        .plain(session.playing ? "Pause Phone Media" : "Play Phone Media"),
+                        style: .prominent
+                    )
+                )
+                blocks.append(button(Block.islandPhoneMediaNext, .plain("Next Track")))
+            } else {
+                blocks.append(
+                    text(
+                        .plain(state.phoneMedia.reason.isEmpty ? "No active phone media session." : state.phoneMedia.reason),
+                        style: .caption
+                    )
+                )
+            }
+            blocks.append(divider())
+            blocks.append(heading(.plain("Phone Volume")))
+            blocks.append(
+                button(
+                    Block.islandRefreshPhoneVolume,
+                    .plain("Refresh Phone Volume")
+                )
+            )
+            if state.phoneVolume.streams.isEmpty {
+                blocks.append(text(.plain("Tap Refresh Phone Volume to load streams."), style: .caption))
+            } else {
+                for stream in state.phoneVolume.streams {
+                    let trailingText = stream.muted ? "Muted" : "\(stream.percent)%"
+                    blocks.append(
+                        row(
+                            "islandPhoneVolRow_\(stream.stream)",
+                            .plain(stream.displayLabel),
+                            icon: stream.muted ? "speaker.slash" : "speaker.wave.2",
+                            trailing: .plain(trailingText)
+                        )
+                    )
+                    blocks.append(button("\(Block.islandPhoneVolDownPrefix)\(stream.stream)", .plain("\(stream.displayLabel) −10%")))
+                    blocks.append(button("\(Block.islandPhoneVolUpPrefix)\(stream.stream)", .plain("\(stream.displayLabel) +10%")))
+                    blocks.append(
+                        button(
+                            "\(Block.islandPhoneVolMutePrefix)\(stream.stream)",
+                            .plain(stream.muted ? "Unmute \(stream.displayLabel)" : "Mute \(stream.displayLabel)")
+                        )
+                    )
+                }
+            }
             blocks.append(divider())
             blocks.append(heading(.plain("Phone Notifications")))
             blocks.append(
@@ -551,6 +642,13 @@ public enum RemotePages {
             blocks.append(divider())
         }
 
+        blocks.append(
+            toggle(
+                Block.islandToggleKeepAwake,
+                .plain("Keep Mac awake (inhibit sleep)"),
+                isOn: state.snapshot.inhibit?.active ?? false
+            )
+        )
         if state.settings.notificationsConfigured {
             blocks.append(
                 toggle(

@@ -41,6 +41,8 @@ import dev.vitruvian.remote.comms.TelephonyAndSmsMonitor
 import dev.vitruvian.remote.continuity.ContinuityBridgeTools
 import dev.vitruvian.remote.continuity.RingManager
 import dev.vitruvian.remote.continuity.TelemetryCollector
+import dev.vitruvian.remote.media.PhoneMediaAndVolumeTools
+import dev.vitruvian.remote.media.PhoneMediaMonitor
 import dev.vitruvian.remote.state.AgentClient
 import dev.vitruvian.remote.state.AgentHostEntry
 import dev.vitruvian.remote.state.BridgeDecision
@@ -90,6 +92,7 @@ public class PhoneBridgeService : Service() {
   @Volatile private var activeHost: AgentHostEntry? = null
   private var telemetryCollector: TelemetryCollector? = null
   private var commsMonitor: TelephonyAndSmsMonitor? = null
+  private var mediaMonitor: PhoneMediaMonitor? = null
 
   /**
    * "Dial now": cuts the backoff short. Conflated, because three taps on Reconnect while the loop
@@ -116,6 +119,7 @@ public class PhoneBridgeService : Service() {
     registry.registerAll(ScreenTools.all(applicationContext))
     registry.registerAll(ContinuityBridgeTools.all(applicationContext) { activeHost })
     registry.registerAll(CommsTools.all(applicationContext))
+    registry.registerAll(PhoneMediaAndVolumeTools.all(applicationContext))
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -177,6 +181,8 @@ public class PhoneBridgeService : Service() {
     running = false
     commsMonitor?.stop()
     commsMonitor = null
+    mediaMonitor?.stop()
+    mediaMonitor = null
     CommsEventBus.detach()
     telemetryCollector?.stop()
     telemetryCollector = null
@@ -253,6 +259,8 @@ public class PhoneBridgeService : Service() {
     } finally {
       commsMonitor?.stop()
       commsMonitor = null
+      mediaMonitor?.stop()
+      mediaMonitor = null
       CommsEventBus.detach()
       telemetryCollector?.stop()
       activeHost = null
@@ -278,6 +286,8 @@ public class PhoneBridgeService : Service() {
         scope?.let { activeScope -> CommsEventBus.attach(client, activeScope) }
         commsMonitor?.stop()
         commsMonitor = TelephonyAndSmsMonitor(applicationContext).also { it.start() }
+        mediaMonitor?.stop()
+        mediaMonitor = PhoneMediaMonitor(applicationContext).also { it.start() }
         BridgeNotificationListener.pushInitialSnapshot(applicationContext)
         updateNotification()
       }

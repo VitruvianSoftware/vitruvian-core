@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vitruvian_remote_macagent_metrics::json::{JsonObject, JsonValue};
-use vitruvian_remote_macagent_metrics::{parse_volume_settings, Timestamp};
+use vitruvian_remote_macagent_metrics::Timestamp;
 
 use crate::antigravity::{
     default_agy_summaries, handle_agy_resume_sse, handle_agy_sessions, real_agy_stream, AgyStreamFn,
@@ -34,8 +34,8 @@ use crate::antigravity::{
 use crate::comms::CommsState;
 use crate::continuity::ContinuityState;
 use crate::exec::{
-    is_valid_power_action, pbcopy, pbpaste, power_action, run_act, run_argv, run_cmd_simple,
-    set_volume, ExecRequest, CLAUDE_RESUME_TIMEOUT_SEC, MAX_OUTPUT,
+    is_valid_power_action, pbcopy, pbpaste, power_action, run_act, run_argv, ExecRequest,
+    CLAUDE_RESUME_TIMEOUT_SEC, MAX_OUTPUT,
 };
 use crate::hook::{default_claude_settings, hook_command_line_for_dir};
 use crate::http_util::{
@@ -47,6 +47,7 @@ use crate::hub::{
 };
 use crate::hubpair::{handle_pair_ask, handle_pair_cancel, handle_pair_status, PairRegistry};
 use crate::mcp::{handle_mcp_phone, is_loopback_host};
+use crate::media::MediaAndAudioState;
 use crate::notify::{Notification, ERR_NOTIFY_DISABLED, ERR_NOTIFY_NOT_CONFIGURED};
 use crate::pair::Store;
 use crate::pairpage::handle_pair_page;
@@ -55,6 +56,7 @@ use crate::permission::{
     handle_permission_enabled, handle_permission_list, PermissionBroker,
 };
 use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
+use crate::presenter::PresenterAndInhibitState;
 use crate::questions::{
     get_form_wait, handle_question_answer, handle_question_ask, handle_question_busy,
     handle_question_list, handle_question_settled, AskDeps, QuestionBroker, A2UI_CAPABILITY,
@@ -109,6 +111,8 @@ pub struct Server {
     pub phone: Arc<PhoneBridge>,
     pub continuity: Arc<ContinuityState>,
     pub comms: Arc<CommsState>,
+    pub media_audio: Arc<MediaAndAudioState>,
+    pub presenter: Arc<PresenterAndInhibitState>,
     pub perms: Arc<PermissionBroker>,
     pub questions: Arc<QuestionBroker>,
     /// Vitruvian Hub's screen pairing requests (v1.20, `hubpair`).
@@ -167,6 +171,8 @@ impl Server {
             phone: Arc::new(PhoneBridge::new()),
             continuity,
             comms: Arc::new(CommsState::new()),
+            media_audio: Arc::new(MediaAndAudioState::new()),
+            presenter: Arc::new(PresenterAndInhibitState::new()),
             perms: Arc::new(PermissionBroker::new()),
             questions: Arc::new(QuestionBroker::new()),
             hub_pairs: Arc::new(PairRegistry::new()),
@@ -198,6 +204,26 @@ impl Server {
     pub fn with_comms(mut self: Arc<Self>, comms: Arc<CommsState>) -> Arc<Self> {
         if let Some(s) = Arc::get_mut(&mut self) {
             s.comms = comms;
+        }
+        self
+    }
+
+    pub fn with_media_and_audio(
+        mut self: Arc<Self>,
+        media_audio: Arc<MediaAndAudioState>,
+    ) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.media_audio = media_audio;
+        }
+        self
+    }
+
+    pub fn with_presenter(
+        mut self: Arc<Self>,
+        presenter: Arc<PresenterAndInhibitState>,
+    ) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.presenter = presenter;
         }
         self
     }
@@ -320,10 +346,21 @@ impl Server {
 
             // --- read + act on the same path ---
             "/v1/audio" => match req.method.as_str() {
-                "GET" | "HEAD" => HttpResponse::json(200, &self.sampler.audio().to_json()),
-                "POST" => self.act(req, |r| self.set_audio(r)),
+                "GET" | "HEAD" => self.media_audio.handle_audio_get(&self.sampler),
+                "POST" => self.act(req, |r| {
+                    self.media_audio.handle_audio_post(&self.sampler, r)
+                }),
                 _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
             },
+            "/v1/audio/device" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.media_audio.handle_audio_device_post(&self.sampler, r2)
+                })
+            }),
+            "/v1/media" => self.get_only(req, |_| self.media_audio.handle_media_get()),
+            "/v1/media/control" => self.post_only(req, |r| {
+                self.act(r, |r2| self.media_audio.handle_media_control(r2))
+            }),
             "/v1/clipboard" => match req.method.as_str() {
                 "GET" => self.act(req, |r| self.get_clipboard(r)),
                 "POST" => self.act(req, |r| self.set_clipboard(r)),
@@ -594,6 +631,41 @@ impl Server {
                 "POST" => self.act(req, |r| self.comms.handle_pausemusic_post(r)),
                 _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
             },
+
+            // --- KDE Connect Slice 3: Media, Presenter, Keep Awake, Lock ---
+            "/v1/phone/media" => match req.method.as_str() {
+                "GET" | "HEAD" => self.act(req, |r| {
+                    self.media_audio.handle_phone_media_get(&self.phone, r)
+                }),
+                "POST" => self.act(req, |r| {
+                    self.media_audio.handle_phone_media_post(&self.phone, r)
+                }),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
+            "/v1/phone/volume" => match req.method.as_str() {
+                "GET" | "HEAD" => self.act(req, |r| {
+                    self.media_audio.handle_phone_volume_get(&self.phone, r)
+                }),
+                "POST" => self.act(req, |r| {
+                    self.media_audio.handle_phone_volume_post(&self.phone, r)
+                }),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
+            "/v1/presenter" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.presenter.handle_presenter_post(&self.continuity, r2)
+                })
+            }),
+            "/v1/inhibit" => match req.method.as_str() {
+                "GET" | "HEAD" => self.presenter.handle_inhibit_get(),
+                "POST" => self.act(req, |r| {
+                    self.presenter.handle_inhibit_post(&self.continuity, r)
+                }),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
+            "/v1/phone/lock" => self.post_only(req, |r| {
+                self.act(r, |r2| self.presenter.handle_phone_lock(&self.phone, r2))
+            }),
 
             _ if is_hub_proxy_path(path) => self.hub.handle_proxy(req, &self.store),
 
@@ -967,25 +1039,6 @@ impl Server {
         }
     }
 
-    pub fn set_audio(&self, req: &HttpRequest) -> HttpResponse {
-        let val = match req.json() {
-            Ok(v) => v,
-            Err(e) => return HttpResponse::error(400, &e),
-        };
-        let vol = val.get_i64("volume_percent") as i32;
-        log_act("audio", &format!("volume {}", vol));
-        if let Err(e) = set_volume(vol, &req.cancel) {
-            return HttpResponse::error(500, &format!("set volume: {}", e));
-        }
-        if let Ok(out) = run_cmd_simple("osascript", &["-e", "get volume settings"], &req.cancel) {
-            if let Ok(a) = parse_volume_settings(&out) {
-                self.sampler.set_audio(a.clone());
-                return HttpResponse::json(200, &a.to_json());
-            }
-        }
-        HttpResponse::json(200, &self.sampler.audio().to_json())
-    }
-
     pub fn power(&self, req: &HttpRequest) -> HttpResponse {
         let val = match req.json() {
             Ok(v) => v,
@@ -995,7 +1048,10 @@ impl Server {
         if !is_valid_power_action(&action) {
             return HttpResponse::error(
                 400,
-                &format!("unknown action {} (want sleep or restart)", action),
+                &format!(
+                    "unknown action {} (want sleep, display_sleep, lock, or restart)",
+                    action
+                ),
             );
         }
         log_act("power", &action);

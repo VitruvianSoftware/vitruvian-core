@@ -521,7 +521,7 @@ impl ContinuityState {
         rx
     }
 
-    fn subscribe_mac(&self) -> Receiver<(String, String)> {
+    pub fn subscribe_mac(&self) -> Receiver<(String, String)> {
         let (tx, rx) = mpsc::channel();
         if let Ok(mut subs) = self.mac_subs.lock() {
             subs.push(tx);
@@ -1226,14 +1226,18 @@ impl ContinuityState {
             match kind {
                 "battery.changed" => {
                     if let Some(b) = PhoneBattery::from_json(&payload) {
-                        phone.update_telemetry(Some(b), None);
+                        let dev_ref =
+                            (!batch_device_id.is_empty()).then_some(batch_device_id.as_str());
+                        phone.update_device_telemetry(dev_ref, Some(b), None);
                         self.emit_mac_event("battery.changed", &payload.to_json_string());
                         processed += 1;
                     }
                 }
                 "connectivity.changed" => {
                     if let Some(c) = PhoneConnectivity::from_json(&payload) {
-                        phone.update_telemetry(None, Some(c));
+                        let dev_ref =
+                            (!batch_device_id.is_empty()).then_some(batch_device_id.as_str());
+                        phone.update_device_telemetry(dev_ref, None, Some(c));
                         self.emit_mac_event("connectivity.changed", &payload.to_json_string());
                         processed += 1;
                     }
@@ -1307,6 +1311,20 @@ impl ContinuityState {
                     if !from.is_empty() || !fallback_from.is_empty() {
                         log_line("phone-events: sms.received");
                         self.emit_mac_event("sms.received", &payload.to_json_string());
+                        processed += 1;
+                    }
+                }
+                "media.changed" => {
+                    if let Some(obj) = payload.as_object() {
+                        let mut out = obj.clone();
+                        if !batch_device_id.is_empty() && !out.contains_key("device_id") {
+                            out.insert("device_id", JsonValue::Str(batch_device_id.clone()));
+                        }
+                        log_line("phone-events: media.changed");
+                        self.emit_mac_event(
+                            "media.changed",
+                            &JsonValue::Object(out).to_json_string(),
+                        );
                         processed += 1;
                     }
                 }

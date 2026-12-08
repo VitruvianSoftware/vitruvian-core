@@ -144,9 +144,6 @@ public data class AgentNode(
     val roles: List<String>,
 )
 
-/** `GET /v1/audio` - the one output figure the Mac will actually tell us. */
-public data class AgentAudio(val volumePercent: Int, val muted: Boolean)
-
 /** One Claude Code session, as the agent infers it from `~/.claude/projects`. */
 public data class AgentSession(val project: String, val lastActive: String, val path: String)
 
@@ -836,10 +833,78 @@ public class AgentClient(
         }
       }
 
-  public suspend fun setVolume(percent: Int): AgentAudio =
+  public suspend fun setVolume(percent: Int): AgentAudio = setAudio(volumePercent = percent)
+
+  public suspend fun setAudio(volumePercent: Int? = null, muted: Boolean? = null): AgentAudio =
       withContext(Dispatchers.IO) {
-        val body = JSONObject().put("volume_percent", percent.coerceIn(0, 100)).toString()
+        val body = Slice3Wire.encodeAudioBody(volumePercent = volumePercent, muted = muted)
         parseAudio(post("/v1/audio", body))
+      }
+
+  public suspend fun setAudioDevice(id: String): AgentAudio =
+      withContext(Dispatchers.IO) {
+        parseAudio(post("/v1/audio/device", Slice3Wire.encodeAudioDeviceBody(id)))
+      }
+
+  public suspend fun media(): AgentMediaState =
+      withContext(Dispatchers.IO) { parseMedia(get("/v1/media")) }
+
+  public suspend fun mediaControl(
+      action: String,
+      player: String? = null,
+      positionMs: Long? = null,
+  ): AgentMediaState =
+      withContext(Dispatchers.IO) {
+        val body =
+            Slice3Wire.encodeMediaControlBody(
+                action = action,
+                player = player,
+                positionMs = positionMs,
+            )
+        parseMedia(post("/v1/media/control", body))
+      }
+
+  public suspend fun inhibit(): AgentInhibitState =
+      withContext(Dispatchers.IO) { parseInhibit(get("/v1/inhibit")) }
+
+  public suspend fun setInhibit(
+      enabled: Boolean,
+      reason: String = "vitruvian-remote",
+      ttlSeconds: Int? = null,
+  ): AgentInhibitState =
+      withContext(Dispatchers.IO) {
+        val body =
+            Slice3Wire.encodeInhibitBody(
+                enabled = enabled,
+                reason = reason,
+                ttlSeconds = ttlSeconds,
+            )
+        parseInhibit(post("/v1/inhibit", body))
+      }
+
+  public suspend fun presenter(
+      action: String,
+      x: Float? = null,
+      y: Float? = null,
+      dx: Float? = null,
+      dy: Float? = null,
+  ): AgentPresenterState =
+      withContext(Dispatchers.IO) {
+        val body = Slice3Wire.encodePresenterBody(action = action, x = x, y = y, dx = dx, dy = dy)
+        parsePresenter(post("/v1/presenter", body))
+      }
+
+  public suspend fun pauseMusic(): AgentPauseMusicState =
+      withContext(Dispatchers.IO) { parsePauseMusic(get("/v1/pausemusic")) }
+
+  public suspend fun setPauseMusic(
+      enabled: Boolean? = null,
+      resumeAfterCall: Boolean? = null,
+  ): AgentPauseMusicState =
+      withContext(Dispatchers.IO) {
+        val body =
+            Slice3Wire.encodePauseMusicBody(enabled = enabled, resumeAfterCall = resumeAfterCall)
+        parsePauseMusic(post("/v1/pausemusic", body))
       }
 
   public suspend fun power(action: String) {
@@ -1968,13 +2033,16 @@ public class AgentClient(
       )
     }
 
-    public fun parseAudio(json: String): AgentAudio {
-      val o = JSONObject(json)
-      return AgentAudio(
-          volumePercent = o.optInt("volume_percent", 0),
-          muted = o.optBoolean("muted", false),
-      )
-    }
+    public fun parseAudio(json: String): AgentAudio = Slice3Wire.parseAudio(json)
+
+    public fun parseMedia(json: String): AgentMediaState = Slice3Wire.parseMedia(json)
+
+    public fun parseInhibit(json: String): AgentInhibitState = Slice3Wire.parseInhibit(json)
+
+    public fun parsePresenter(json: String): AgentPresenterState = Slice3Wire.parsePresenter(json)
+
+    public fun parsePauseMusic(json: String): AgentPauseMusicState =
+        Slice3Wire.parsePauseMusic(json)
 
     public fun parseSessions(json: String): AgentSessions {
       val o = JSONObject(json)

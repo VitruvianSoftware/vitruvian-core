@@ -143,6 +143,16 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "toggleKeepAwake",
+        "title": {
+          "en": "Keep Mac Awake (Inhibit Sleep)"
+        },
+        "icon": "bolt.shield",
+        "surfaces": [
+          "commandBar"
+        ]
       }
     ],
     "panels": [

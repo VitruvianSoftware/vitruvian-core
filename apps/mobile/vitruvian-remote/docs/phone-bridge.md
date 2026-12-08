@@ -115,6 +115,11 @@ service and the link.
 | `phone.share.receive` | act | — | saves Mac-staged file to Downloads (with SHA-256 check, 256 MiB cap) or opens HTTP(S) URL |
 | `phone.clipboard.push` | act | foreground focus | reads phone clipboard when foregrounded (honest notice if blocked by Android 10+) |
 | `phone.clipboard.set` | read | opt-in switch | updates phone clipboard when "Auto-sync when open" is enabled, with SHA-256 echo suppression |
+| `phone.media.state` | read | notification access | active phone media sessions (`session_id`, `app`, `playing`, `title`, `artist`, `album`, `duration_ms`, `position_ms`, `can_seek`) |
+| `phone.media.control` | act | notification access | `play`, `pause`, `play_pause`, `next`, `prev`, `stop`, or `seek` (`position_ms`) on a phone media session |
+| `phone.volume.get` | read | — | phone audio stream percentages and mute state (`music`, `ring`, `notification`, `alarm`, `voice_call`) |
+| `phone.volume.set` | act | — | sets phone volume percentage or mute state on a stream (`music`, `ring`, `notification`, `alarm`, `voice_call`) |
+| `phone.lock` | act | accessibility service | locks the phone screen immediately via `GLOBAL_ACTION_LOCK_SCREEN` |
 | `hub.open` / `hub.close` | read | — | opens or dismisses the Vitruvian Hub WebView cast on that phone |
 
 Screen coordinates are the phone's own screen pixels, in one space: the `bounds` (`"left,top,right,bottom"`) that `screen.tree` prints on every node are what `screen.tap`, `screen.long_press` and `screen.swipe` take, so the centre of a node's bounds is where to tap it. `screen.screenshot` is downscaled and its text item carries both sizes — taps use the phone's size, never the picture's.
@@ -125,7 +130,8 @@ list. **Settings → Phone Bridge** lists every permission with a **Grant** butt
 `READ_PHONE_STATE`, `ANSWER_PHONE_CALLS`, `RECEIVE_SMS`, and Notification access). Opt-in live
 mirroring switches on that page also push real-time notification events (filtered by a local
 allowlist/blocklist and skipping ongoing/sensitive alerts), call-state + Contacts caller ID updates
-(`ringing` / `offhook` / `idle`), and incoming SMS alerts directly to the paired Mac helper's
+(`ringing` / `offhook` / `idle`), active phone media metadata changes (`media.changed` when notification
+access is granted), and incoming SMS alerts directly to the paired Mac helper's
 `/v1/phone/events` endpoint; sensitive message and notification contents are redacted from local
 logs.
 
