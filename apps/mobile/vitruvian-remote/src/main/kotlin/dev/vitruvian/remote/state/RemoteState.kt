@@ -175,6 +175,27 @@ public class RemoteState(
   public var clipboardSyncEnabled: Boolean by mutableStateOf(persistence.clipboardSyncEnabled)
     private set
 
+  public var notificationMirrorEnabled: Boolean by
+      mutableStateOf(persistence.notificationMirrorEnabled)
+    private set
+
+  public var notificationFilterMode: NotificationFilterMode by
+      mutableStateOf(persistence.notificationFilterMode)
+    private set
+
+  public var notificationFilterPackages: Set<String> by
+      mutableStateOf(persistence.notificationFilterPackages)
+    private set
+
+  public var notificationFilterPackageDraft: String by mutableStateOf("")
+    private set
+
+  public var telephonyMirrorEnabled: Boolean by mutableStateOf(persistence.telephonyMirrorEnabled)
+    private set
+
+  public var smsMirrorEnabled: Boolean by mutableStateOf(persistence.smsMirrorEnabled)
+    private set
+
   private var navBackStack: List<String> by mutableStateOf(emptyList())
 
   public var fallbackUrl: String? by mutableStateOf(null)
@@ -7641,6 +7662,44 @@ public class RemoteState(
   public fun updateClipboardSyncEnabled(enabled: Boolean) {
     clipboardSyncEnabled = enabled
     persistence.clipboardSyncEnabled = enabled
+  }
+
+  public fun updateNotificationMirrorEnabled(enabled: Boolean) {
+    notificationMirrorEnabled = enabled
+    persistence.notificationMirrorEnabled = enabled
+  }
+
+  public fun updateNotificationFilterMode(mode: NotificationFilterMode) {
+    notificationFilterMode = mode
+    persistence.notificationFilterMode = mode
+  }
+
+  public fun updateNotificationFilterPackageDraft(value: String) {
+    notificationFilterPackageDraft = value
+  }
+
+  public fun addNotificationFilterPackage() {
+    val pkg = CommsPolicy.parsePackageToken(notificationFilterPackageDraft) ?: return
+    val next = notificationFilterPackages + pkg
+    notificationFilterPackages = next
+    persistence.notificationFilterPackages = next
+    notificationFilterPackageDraft = ""
+  }
+
+  public fun removeNotificationFilterPackage(pkg: String) {
+    val next = notificationFilterPackages - pkg
+    notificationFilterPackages = next
+    persistence.notificationFilterPackages = next
+  }
+
+  public fun updateTelephonyMirrorEnabled(enabled: Boolean) {
+    telephonyMirrorEnabled = enabled
+    persistence.telephonyMirrorEnabled = enabled
+  }
+
+  public fun updateSmsMirrorEnabled(enabled: Boolean) {
+    smsMirrorEnabled = enabled
+    persistence.smsMirrorEnabled = enabled
   }
 
   public fun restoreScreen(savedName: String?) {

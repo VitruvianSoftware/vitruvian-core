@@ -1194,3 +1194,38 @@ Read-only status polling (`GET /v1/find-mac`, `GET /v1/find`, `GET /v1/clipboard
 
 - `POST /v1/phone/telemetry` (act) — Accepts `{"battery":{"percent":0..100,"charging":bool},"connectivity":{"type":"wifi|cellular|ethernet|vpn|offline|other","name":"…","signal_level":0..4,"metered":bool}}` and fans updates out on `/v1/events/mac`.
 - `GET /v1/phone` (read) — Now includes optional `battery` and `connectivity` objects when the linked phone has reported telemetry (cleared on unlink).
+
+# v1.23: KDE Connect Slice 2 Comms
+
+All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; `POST` mutators and Phone Bridge proxies that read private messages, notifications, or contacts are `act`-tier and emit `audit` lines with message/reply bodies redacted.
+
+## Real-time Comms Events (`/v1/phone/events` & `/v1/events/mac`)
+
+- `POST /v1/phone/events` (act) also accepts:
+  - `notification.posted`: `{"key","app","package","title","text","when","can_reply":bool,"ongoing":bool,"device_id"?}` — stored in a bounded 100-entry ring buffer and broadcast on `/v1/events/mac`.
+  - `notification.removed`: `{"key","device_id"?}` — evicts matching notification keys and broadcasts on `/v1/events/mac`.
+  - `telephony.state`: `{"state":"ringing|offhook|idle","number"?:string,"name"?:string,"updated_at"?:string,"device_id"?}` — updates `call_state`, drives opt-in `pausemusic`, and broadcasts on `/v1/events/mac`.
+  - `sms.received`: `{"thread_id"?:string,"address":string,"contact_name"?:string,"body":string,"date"?:string,"device_id"?}` — broadcasts incoming SMS alerts on `/v1/events/mac`.
+- `GET /v1/phone` (read) — Now also includes optional `call_state` (`{"state","number","name","updated_at"}`) at top level and per connected device (cleared on unlink or `idle`).
+
+## Notifications
+
+- `GET /v1/phone/notifications` (act) — Returns `{notifications:[…], count, source:"buffer"|"live"}`. Uses the buffered ring buffer when populated unless `?refresh=1` is passed, in which case it invokes `notifications.list` on the phone (`?device_id=…` optional).
+- `POST /v1/phone/notifications/action` (act) — Body: `{"key":"…","action":"dismiss"|"reply","text"?:string,"device_id"?:string}` (`text` required for `reply`, 4 KiB max). Dispatches `notifications.dismiss` or `notifications.reply` to the phone.
+
+## Telephony & Contacts
+
+- `POST /v1/phone/call-action` (act) — Body: `{"action":"mute_ringer"|"decline"|"reply_sms"|"dismiss","number"?:string,"text"?:string,"device_id"?:string}`. `dismiss` clears the Mac call banner locally; `mute_ringer`, `decline`, and `reply_sms` dispatch `phone.telephony.action` (with `sms.send` fallback for `reply_sms`).
+- `GET /v1/phone/contacts` (act) — Query `?q=…&limit=1..200&offset=0..&device_id=…`. Dispatches `contacts.search` when `q` is non-empty, otherwise `contacts.list`.
+
+## SMS Threads & Composer
+
+- `GET /v1/phone/sms/threads` (act) — Query `?limit=1..100&device_id=…`. Dispatches `sms.threads`.
+- `GET /v1/phone/sms/messages` (act) — Query `?thread_id=…&limit=1..200&before_ms=…&device_id=…`. Dispatches `sms.thread`.
+- `POST /v1/phone/sms/send` (act) — Body: `{"to":"…","text":"…"|"body":"…","device_id"?:string}` (4 KiB max). Dispatches `sms.send` (which remains subject to phone approval or open trust window).
+
+## PauseMusic
+
+- `GET /v1/pausemusic` (read) — Returns `{"enabled":bool,"resume_after_call":bool,"paused_by_call":bool,"paused_players":[…],"last_call_state":"…"}`.
+- `POST /v1/pausemusic` (act) — Body: `{"enabled"?:bool,"resume_after_call"?:bool}`. Enables or configures opt-in automatic pausing of active macOS players (`Spotify`, `Music`, `QuickTime Player`) during incoming/active calls and resuming on `idle` only when paused by `pausemusic`.
+- Flag/env: `--pause-on-call` / `VITRUVIAN_REMOTE_PAUSE_ON_CALL` enables `pausemusic` at daemon startup (default `false`).

@@ -219,6 +219,28 @@ public object BridgePolicy {
   }
 
   /**
+   * Resolves the effective approval tier for a call, allowing `phone.telephony.action` to gate
+   * `mute_ringer` at [ToolTier.Act] while keeping `decline` and `reply_sms` at [ToolTier.Outbound].
+   */
+  public fun effectiveTier(
+      toolName: String,
+      registeredTier: ToolTier,
+      arguments: List<Pair<String, String>>,
+  ): ToolTier {
+    if (toolName == "phone.telephony.action") {
+      val action =
+          arguments
+              .firstOrNull { it.first.equals("action", ignoreCase = true) }
+              ?.second
+              ?.trim()
+              ?.lowercase()
+              .orEmpty()
+      return if (action == "mute_ringer") ToolTier.Act else ToolTier.Outbound
+    }
+    return registeredTier
+  }
+
+  /**
    * How long the trust window has left, for the service notification and the plate.
    *
    * "closed" rather than "0 min left" when it has run out, because a countdown that reaches zero

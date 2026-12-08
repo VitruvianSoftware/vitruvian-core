@@ -67,6 +67,7 @@ kt_android_library(
             "src/main/kotlin/dev/vitruvian/remote/state/BridgePolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/ClaudeQuestions.kt",
+            "src/main/kotlin/dev/vitruvian/remote/state/CommsPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/ContinuityPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Derive.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Format.kt",
@@ -396,7 +397,10 @@ kt_jvm_test(
 
 kt_jvm_library(
     name = "continuity_policy",
-    srcs = ["src/main/kotlin/dev/vitruvian/remote/state/ContinuityPolicy.kt"],
+    srcs = [
+        "src/main/kotlin/dev/vitruvian/remote/state/CommsPolicy.kt",
+        "src/main/kotlin/dev/vitruvian/remote/state/ContinuityPolicy.kt",
+    ],
 )
 
 # The three wire formats the phone parses by hand -- server-sent events, the
@@ -527,6 +531,7 @@ kt_jvm_test(
     name = "bridge_policy_test",
     srcs = [
         "src/test/kotlin/dev/vitruvian/remote/state/BridgePolicyTest.kt",
+        "src/test/kotlin/dev/vitruvian/remote/state/CommsPolicyTest.kt",
         "src/test/kotlin/dev/vitruvian/remote/state/ContinuityPolicyTest.kt",
     ],
     test_class = "dev.vitruvian.remote.state.BridgePolicyTest",

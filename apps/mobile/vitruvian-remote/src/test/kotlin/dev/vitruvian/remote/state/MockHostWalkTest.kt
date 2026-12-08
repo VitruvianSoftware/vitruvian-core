@@ -1299,4 +1299,39 @@ public class MockHostWalkTest {
     state.closeHub()
     assertEquals(Screen.Hosts, state.effectiveScreen)
   }
+
+  @Test
+  public fun `RemoteState persists Slice 2 comms opt-ins and notification filters safely`() {
+    val store = InMemoryKeyValueStore()
+    val state =
+        RemoteState(
+            persistence = Persistence(store),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+    assertFalse(state.notificationMirrorEnabled)
+    assertFalse(state.telephonyMirrorEnabled)
+    assertFalse(state.smsMirrorEnabled)
+    assertEquals(NotificationFilterMode.All, state.notificationFilterMode)
+    assertTrue(state.notificationFilterPackages.isEmpty())
+
+    state.updateNotificationMirrorEnabled(true)
+    state.updateNotificationFilterMode(NotificationFilterMode.Allowlist)
+    state.updateNotificationFilterPackageDraft(" Com.Slack ")
+    state.addNotificationFilterPackage()
+    state.updateTelephonyMirrorEnabled(true)
+    state.updateSmsMirrorEnabled(true)
+
+    assertEquals(setOf("com.slack"), state.notificationFilterPackages)
+    assertEquals("", state.notificationFilterPackageDraft)
+
+    val reloaded = Persistence(store)
+    assertTrue(reloaded.notificationMirrorEnabled)
+    assertEquals(NotificationFilterMode.Allowlist, reloaded.notificationFilterMode)
+    assertEquals(setOf("com.slack"), reloaded.notificationFilterPackages)
+    assertTrue(reloaded.telephonyMirrorEnabled)
+    assertTrue(reloaded.smsMirrorEnabled)
+
+    state.removeNotificationFilterPackage("com.slack")
+    assertTrue(Persistence(store).notificationFilterPackages.isEmpty())
+  }
 }

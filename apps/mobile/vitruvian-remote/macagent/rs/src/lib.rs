@@ -22,6 +22,7 @@
 
 pub mod a2ui;
 pub mod antigravity;
+pub mod comms;
 pub mod continuity;
 pub mod exec;
 pub mod hook;

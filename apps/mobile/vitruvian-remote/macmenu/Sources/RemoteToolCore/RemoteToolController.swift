@@ -29,6 +29,7 @@ import VitruvianToolProtocol
 /// QR and 6-digit pairing, and Protocol 2 panel events and commands.
 public final class RemoteToolController: @unchecked Sendable {
     public static let islandPanelID = "remote"
+    public static let smsPanelID = "sms"
     public static let settingsPanelID = "settings"
 
     public enum Command {
@@ -42,6 +43,8 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let ringPhone = "ringPhone"
         public static let shareFileToPhone = "shareFileToPhone"
         public static let toggleClipboardSync = "toggleClipboardSync"
+        public static let silenceIncomingCall = "silenceIncomingCall"
+        public static let togglePauseOnCall = "togglePauseOnCall"
 
         public static let all: [String] = [
             pairWithQR,
@@ -54,6 +57,8 @@ public final class RemoteToolController: @unchecked Sendable {
             ringPhone,
             shareFileToPhone,
             toggleClipboardSync,
+            silenceIncomingCall,
+            togglePauseOnCall,
         ]
     }
 
@@ -63,6 +68,7 @@ public final class RemoteToolController: @unchecked Sendable {
     public let settingsStore: RemoteSettingsStore
     public let supervisor: AgentSupervisor
     public let continuityClient: ContinuityClient
+    public let commsClient: CommsClient
     public let clipboardWatcher: ClipboardWatcher
     private let pickShareFile: @Sendable () -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
@@ -84,7 +90,18 @@ public final class RemoteToolController: @unchecked Sendable {
     /// Whether the app draws sections (`ui.sections`), as its hello said:
     /// `App.supports(.sections)`. Set once the app has said hello.
     public var offersSections = false
+    public var offersMessages = false
+    public var offersComposer = false
     public private(set) var lastSnapshot: StatusSnapshot = StatusSnapshot(state: .down)
+    public private(set) var phoneNotifications: [PhoneNotificationItem] = []
+    public private(set) var smsThreads: [SmsThreadItem] = []
+    public private(set) var selectedSmsThreadId: String?
+    public private(set) var smsMessages: [SmsMessageItem] = []
+    public private(set) var contacts: [PhoneContactItem] = []
+    public private(set) var contactQueryDraft: String = ""
+    public private(set) var smsRecipientDraft: String = ""
+    public private(set) var smsBodyDraft: String = ""
+    public private(set) var smsConfirmingSend: Bool = false
     private var lastStatusSent: RemotePages.StatusMark?
 
     public init(
@@ -93,6 +110,7 @@ public final class RemoteToolController: @unchecked Sendable {
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         supervisor: AgentSupervisor? = nil,
         continuityClient: ContinuityClient? = nil,
+        commsClient: CommsClient? = nil,
         clipboardWatcher: ClipboardWatcher? = nil,
         pickShareFile: (@Sendable () -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
@@ -109,7 +127,9 @@ public final class RemoteToolController: @unchecked Sendable {
         self.home = home
         self.settingsStore = RemoteSettingsStore(profile: profile)
         self.supervisor = supervisor ?? AgentSupervisor(profile: profile, home: home)
-        self.continuityClient = continuityClient ?? ContinuityClient(tokenURL: profile.tokenURL)
+        let resolvedContinuity = continuityClient ?? ContinuityClient(tokenURL: profile.tokenURL)
+        self.continuityClient = resolvedContinuity
+        self.commsClient = commsClient ?? CommsClient(continuityClient: resolvedContinuity)
         self.clipboardWatcher = clipboardWatcher ?? ClipboardWatcher()
         self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
@@ -259,12 +279,27 @@ public final class RemoteToolController: @unchecked Sendable {
         }
 
         let simulatedContinuity: ContinuityClient?
+        let simulatedComms: CommsClient?
         if let cmdOverride = env["REMOTETOOL_AGENT_COMMAND"], cmdOverride.isEmpty {
-            simulatedContinuity = ContinuityClient(tokenURL: extProfile.tokenURL) { _, _, _, _ in
-                .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+            let client = ContinuityClient(tokenURL: extProfile.tokenURL) { _, url, _, _ in
+                switch url.path {
+                case "/v1/phone/notifications":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"notifications\":[]}".utf8)))
+                case "/v1/phone/sms/threads":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"threads\":[]}".utf8)))
+                case "/v1/phone/sms/messages":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"messages\":[]}".utf8)))
+                case "/v1/phone/contacts":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"contacts\":[]}".utf8)))
+                default:
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+                }
             }
+            simulatedContinuity = client
+            simulatedComms = CommsClient(continuityClient: client)
         } else {
             simulatedContinuity = nil
+            simulatedComms = nil
         }
 
         return RemoteToolController(
@@ -273,6 +308,7 @@ public final class RemoteToolController: @unchecked Sendable {
             home: home,
             supervisor: sup,
             continuityClient: simulatedContinuity,
+            commsClient: simulatedComms,
             pollSnapshot: pollFn,
             resolveTailscaleAddress: tsFn,
             resolveLanAddress: lanFn,
@@ -421,7 +457,18 @@ public final class RemoteToolController: @unchecked Sendable {
             extensionSummary: RemoteSideSummary.inspect(profile),
             standaloneAppBundleExists: checkStandaloneAppBundleExists(),
             notice: notice,
-            offersSections: offersSections
+            offersSections: offersSections,
+            offersMessages: offersMessages,
+            offersComposer: offersComposer,
+            phoneNotifications: phoneNotifications,
+            smsThreads: smsThreads,
+            selectedSmsThreadId: selectedSmsThreadId,
+            smsMessages: smsMessages,
+            contacts: contacts,
+            contactQueryDraft: contactQueryDraft,
+            smsRecipientDraft: smsRecipientDraft,
+            smsBodyDraft: smsBodyDraft,
+            smsConfirmingSend: smsConfirmingSend
         )
     }
 
@@ -437,7 +484,27 @@ public final class RemoteToolController: @unchecked Sendable {
 
     public func islandPage() -> UITree {
         let state = reconcileProcessAndPoll()
-        return RemotePages.islandPage(state)
+        if state.snapshot.phone?.connected == true,
+           case .success(let items) = commsClient.fetchNotifications(refresh: false)
+        {
+            phoneNotifications = items
+        }
+        return RemotePages.islandPage(currentState())
+    }
+
+    public func smsPage() -> UITree {
+        let state = reconcileProcessAndPoll()
+        if state.snapshot.phone?.connected == true,
+           case .success(let threads) = commsClient.fetchSmsThreads(limit: 30)
+        {
+            smsThreads = threads
+            if let sel = selectedSmsThreadId,
+               case .success(let msgs) = commsClient.fetchSmsMessages(threadId: sel, limit: 50)
+            {
+                smsMessages = msgs
+            }
+        }
+        return RemotePages.smsPage(currentState())
     }
 
     public func settingsPage() -> UITree {
@@ -449,6 +516,10 @@ public final class RemoteToolController: @unchecked Sendable {
 
     public func handleIslandEvent(_ event: PanelEvent, app: App? = nil) -> PanelAnswer {
         handleEvent(event, in: Self.islandPanelID, app: app)
+    }
+
+    public func handleSmsEvent(_ event: PanelEvent, app: App? = nil) -> PanelAnswer {
+        handleEvent(event, in: Self.smsPanelID, app: app)
     }
 
     public func handleSettingsEvent(_ event: PanelEvent, app: App? = nil) -> PanelAnswer {
@@ -782,6 +853,194 @@ public final class RemoteToolController: @unchecked Sendable {
                 setClipboardSyncEnabled(on)
             }
 
+        case RemotePages.Block.pauseOnCallToggle:
+            if let on = event.isOn {
+                setPauseOnCallEnabled(on)
+            }
+
+        // --- Slice 2 Comms (Island) ---
+        case RemotePages.Block.islandOpenSMS:
+            return .open(Self.smsPanelID)
+
+        case RemotePages.Block.islandCallMute:
+            switch commsClient.callAction(action: "mute_ringer") {
+            case .success:
+                notice = "Silenced incoming call ringer."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandCallDecline:
+            switch commsClient.callAction(action: "decline") {
+            case .success:
+                lastSnapshot = pollSnapshot()
+                notice = "Declined call on paired phone."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandCallDismiss:
+            switch commsClient.callAction(action: "dismiss") {
+            case .success:
+                lastSnapshot = pollSnapshot()
+                notice = "Dismissed call banner."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandCallReplyField:
+            if let text = event.text {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return .keep }
+                let num = lastSnapshot.phone?.callState?.number
+                switch commsClient.callAction(action: "reply_sms", number: num, text: trimmed) {
+                case .success:
+                    notice = "Sent quick SMS reply."
+                case .failure(let err):
+                    notice = err.userMessage
+                }
+            }
+
+        case RemotePages.Block.islandRefreshNotifications:
+            switch commsClient.fetchNotifications(refresh: true) {
+            case .success(let items):
+                phoneNotifications = items
+                notice = "Refreshed \(items.count) phone notification(s)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandNotifDismissPrefix):
+            let idxStr = String(b.dropFirst(RemotePages.Block.islandNotifDismissPrefix.count))
+            guard let idx = Int(idxStr), phoneNotifications.indices.contains(idx) else { return .keep }
+            let item = phoneNotifications[idx]
+            switch commsClient.dismissNotification(key: item.key) {
+            case .success:
+                phoneNotifications.remove(at: idx)
+                notice = "Dismissed notification."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandNotifReplyPrefix):
+            let idxStr = String(b.dropFirst(RemotePages.Block.islandNotifReplyPrefix.count))
+            guard let idx = Int(idxStr),
+                  phoneNotifications.indices.contains(idx),
+                  let text = event.text
+            else { return .keep }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return .keep }
+            let item = phoneNotifications[idx]
+            switch commsClient.replyNotification(key: item.key, text: trimmed) {
+            case .success:
+                notice = "Replied to \(item.app.isEmpty ? "notification" : item.app)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        // --- Slice 2 SMS Window Panel ---
+        case RemotePages.Block.smsContactQuery:
+            if let q = event.text {
+                contactQueryDraft = q
+                if event.kind == .submit {
+                    switch commsClient.searchContacts(query: q) {
+                    case .success(let found):
+                        contacts = found
+                        notice = found.isEmpty ? "No matching contacts." : "Found \(found.count) contact(s)."
+                    case .failure(let err):
+                        notice = err.userMessage
+                    }
+                }
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.smsPickContactPrefix):
+            let idxStr = String(b.dropFirst(RemotePages.Block.smsPickContactPrefix.count))
+            guard let idx = Int(idxStr), contacts.indices.contains(idx) else { return .keep }
+            let contact = contacts[idx]
+            if let num = contact.numbers.first, !num.isEmpty {
+                smsRecipientDraft = num
+                smsConfirmingSend = false
+                if let match = smsThreads.first(where: { $0.address.contains(num) || num.contains($0.address) }) {
+                    selectedSmsThreadId = match.threadId
+                    if case .success(let msgs) = commsClient.fetchSmsMessages(threadId: match.threadId) {
+                        smsMessages = msgs
+                    }
+                }
+                notice = "Selected \(contact.name) (\(num))."
+            } else {
+                notice = "\(contact.name) has no phone number."
+            }
+
+        case RemotePages.Block.smsRecipientField:
+            if let text = event.text {
+                smsRecipientDraft = text
+                smsConfirmingSend = false
+            }
+
+        case RemotePages.Block.smsRefreshThreads:
+            switch commsClient.fetchSmsThreads(limit: 30) {
+            case .success(let threads):
+                smsThreads = threads
+                if let sel = selectedSmsThreadId,
+                   case .success(let msgs) = commsClient.fetchSmsMessages(threadId: sel)
+                {
+                    smsMessages = msgs
+                }
+                notice = "Loaded \(threads.count) SMS thread(s)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.smsSelectThreadPrefix):
+            let idxStr = String(b.dropFirst(RemotePages.Block.smsSelectThreadPrefix.count))
+            guard let idx = Int(idxStr), smsThreads.indices.contains(idx) else { return .keep }
+            let thread = smsThreads[idx]
+            selectedSmsThreadId = thread.threadId
+            smsRecipientDraft = thread.address
+            smsConfirmingSend = false
+            switch commsClient.fetchSmsMessages(threadId: thread.threadId) {
+            case .success(let msgs):
+                smsMessages = msgs
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.smsComposerBody:
+            if let text = event.text {
+                smsBodyDraft = text
+                if event.kind == .submit {
+                    beginSmsSendReview()
+                }
+            }
+
+        case RemotePages.Block.smsReviewSend:
+            beginSmsSendReview()
+
+        case RemotePages.Block.smsCancelSend:
+            smsConfirmingSend = false
+            notice = "Cancelled SMS send."
+
+        case RemotePages.Block.smsConfirmSend:
+            let to = smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            smsConfirmingSend = false
+            guard !to.isEmpty, !body.isEmpty else {
+                notice = "Recipient number and message text are required."
+                break
+            }
+            switch commsClient.sendSms(to: to, text: body) {
+            case .success:
+                smsBodyDraft = ""
+                notice = "SMS sent to \(to)."
+                if let sel = selectedSmsThreadId,
+                   case .success(let msgs) = commsClient.fetchSmsMessages(threadId: sel)
+                {
+                    smsMessages = msgs
+                }
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         default:
             return .keep
         }
@@ -790,7 +1049,16 @@ public final class RemoteToolController: @unchecked Sendable {
             syncClosedIslandStatus(to: app)
         }
         let state = currentState()
-        return .page(panelID == Self.islandPanelID ? RemotePages.islandPage(state) : RemotePages.settingsPage(state))
+        let tree: UITree
+        switch panelID {
+        case Self.islandPanelID:
+            tree = RemotePages.islandPage(state)
+        case Self.smsPanelID:
+            tree = RemotePages.smsPage(state)
+        default:
+            tree = RemotePages.settingsPage(state)
+        }
+        return .page(tree)
     }
 
     // MARK: - Commands
@@ -870,6 +1138,20 @@ public final class RemoteToolController: @unchecked Sendable {
             try? app.showMessage(
                 next ? "Clipboard sync to phone turned on" : "Clipboard sync turned off",
                 icon: "doc.on.clipboard"
+            )
+        case Command.silenceIncomingCall:
+            switch commsClient.callAction(action: "mute_ringer") {
+            case .success:
+                try? app.showMessage("Silenced incoming call ringer", icon: "speaker.slash")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.togglePauseOnCall:
+            let next = !settingsStore.load().pauseOnCall
+            setPauseOnCallEnabled(next)
+            try? app.showMessage(
+                next ? "Auto-pause Mac media on call turned on" : "Auto-pause Mac media on call turned off",
+                icon: "pause.circle"
             )
         default:
             throw CommandRefused("Unknown command \(commandID)")
@@ -1007,6 +1289,25 @@ public final class RemoteToolController: @unchecked Sendable {
         notice = enabled
             ? "Auto-syncing Mac clipboard to paired phone."
             : "Clipboard sync turned off."
+    }
+
+    public func setPauseOnCallEnabled(_ enabled: Bool) {
+        _ = try? settingsStore.update { $0.pauseOnCall = enabled }
+        _ = commsClient.setPauseOnCall(enabled: enabled)
+        notice = enabled
+            ? "Will auto-pause Mac media on incoming phone calls."
+            : "Auto-pause media on phone calls turned off."
+    }
+
+    private func beginSmsSendReview() {
+        let to = smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if to.isEmpty || body.isEmpty {
+            notice = "Enter both a recipient phone number and message text."
+            smsConfirmingSend = false
+        } else {
+            smsConfirmingSend = true
+        }
     }
 
     public func reconcileClipboardWatcher() {

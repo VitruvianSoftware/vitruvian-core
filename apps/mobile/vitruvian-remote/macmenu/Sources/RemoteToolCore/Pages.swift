@@ -110,6 +110,17 @@ public enum RemotePages {
         /// and a caption that explains one control is that control's help.
         /// Without it the page is four tab buttons and one section.
         public var offersSections: Bool
+        public var offersMessages: Bool
+        public var offersComposer: Bool
+        public var phoneNotifications: [PhoneNotificationItem]
+        public var smsThreads: [SmsThreadItem]
+        public var selectedSmsThreadId: String?
+        public var smsMessages: [SmsMessageItem]
+        public var contacts: [PhoneContactItem]
+        public var contactQueryDraft: String
+        public var smsRecipientDraft: String
+        public var smsBodyDraft: String
+        public var smsConfirmingSend: Bool
 
         public init(
             profile: RemoteProfile,
@@ -133,7 +144,18 @@ public enum RemotePages {
             extensionSummary: RemoteSideSummary = RemoteSideSummary(door: .extension),
             standaloneAppBundleExists: Bool = false,
             notice: String? = nil,
-            offersSections: Bool = false
+            offersSections: Bool = false,
+            offersMessages: Bool = false,
+            offersComposer: Bool = false,
+            phoneNotifications: [PhoneNotificationItem] = [],
+            smsThreads: [SmsThreadItem] = [],
+            selectedSmsThreadId: String? = nil,
+            smsMessages: [SmsMessageItem] = [],
+            contacts: [PhoneContactItem] = [],
+            contactQueryDraft: String = "",
+            smsRecipientDraft: String = "",
+            smsBodyDraft: String = "",
+            smsConfirmingSend: Bool = false
         ) {
             self.profile = profile
             self.role = role
@@ -157,6 +179,17 @@ public enum RemotePages {
             self.standaloneAppBundleExists = standaloneAppBundleExists
             self.notice = notice
             self.offersSections = offersSections
+            self.offersMessages = offersMessages
+            self.offersComposer = offersComposer
+            self.phoneNotifications = phoneNotifications
+            self.smsThreads = smsThreads
+            self.selectedSmsThreadId = selectedSmsThreadId
+            self.smsMessages = smsMessages
+            self.contacts = contacts
+            self.contactQueryDraft = contactQueryDraft
+            self.smsRecipientDraft = smsRecipientDraft
+            self.smsBodyDraft = smsBodyDraft
+            self.smsConfirmingSend = smsConfirmingSend
         }
     }
 
@@ -188,7 +221,28 @@ public enum RemotePages {
         public static let islandPingPhone = "islandPingPhone"
         public static let islandRingPhone = "islandRingPhone"
         public static let islandShareFile = "islandShareFile"
+        public static let islandOpenSMS = "islandOpenSMS"
         public static let islandToggleClipboardSync = "islandToggleClipboardSync"
+        public static let islandCallBanner = "islandCallBanner"
+        public static let islandCallMute = "islandCallMute"
+        public static let islandCallDecline = "islandCallDecline"
+        public static let islandCallDismiss = "islandCallDismiss"
+        public static let islandCallReplyField = "islandCallReplyField"
+        public static let islandRefreshNotifications = "islandRefreshNotifications"
+        public static let islandNotifRowPrefix = "islandNotifRow_"
+        public static let islandNotifDismissPrefix = "islandNotifDismiss_"
+        public static let islandNotifReplyPrefix = "islandNotifReply_"
+
+        // SMS window panel
+        public static let smsContactQuery = "smsContactQuery"
+        public static let smsPickContactPrefix = "smsPickContact_"
+        public static let smsRecipientField = "smsRecipientField"
+        public static let smsRefreshThreads = "smsRefreshThreads"
+        public static let smsSelectThreadPrefix = "smsSelectThread_"
+        public static let smsComposerBody = "smsComposerBody"
+        public static let smsReviewSend = "smsReviewSend"
+        public static let smsConfirmSend = "smsConfirmSend"
+        public static let smsCancelSend = "smsCancelSend"
         public static let islandToggleNotifications = "islandToggleNotifications"
         public static let islandTogglePermissionHook = "islandTogglePermissionHook"
         public static let islandRestartAgent = "islandRestartAgent"
@@ -245,6 +299,7 @@ public enum RemotePages {
         public static let prometheusTokenField = "prometheusTokenField"
         public static let clearPrometheusToken = "clearPrometheusToken"
         public static let clipboardSyncToggle = "clipboardSyncToggle"
+        public static let pauseOnCallToggle = "pauseOnCallToggle"
         public static let settingsFilePath = "settingsFilePath"
         public static let configDirPath = "configDirPath"
         public static let logFilePath = "logFilePath"
@@ -311,6 +366,14 @@ public enum RemotePages {
                 )
             }
             if state.snapshot.phone?.connected == true {
+                if let call = state.snapshot.phone?.callState, call.isActive {
+                    let prefix = call.state.lowercased() == "ringing" ? "Incoming call" : "On call"
+                    return StatusMark(
+                        state: .attention,
+                        text: "\(prefix): \(call.displayCaller)",
+                        icon: "phone.fill"
+                    )
+                }
                 let base = state.snapshot.phoneLine(now: now) ?? "Phone connected"
                 let text: String
                 if let telemetry = state.snapshot.phone?.telemetrySummary {
@@ -377,6 +440,40 @@ public enum RemotePages {
         blocks.append(divider())
 
         if state.snapshot.phone?.connected == true {
+            if let call = state.snapshot.phone?.callState, call.isActive {
+                let isRinging = call.state.lowercased() == "ringing"
+                blocks.append(
+                    row(
+                        Block.islandCallBanner,
+                        .plain(isRinging ? "Incoming Call" : "Active Call"),
+                        subtitle: .plain(call.displayCaller),
+                        icon: "phone.fill"
+                    )
+                )
+                if isRinging {
+                    blocks.append(button(Block.islandCallMute, .plain("Silence Ringer")))
+                }
+                blocks.append(
+                    button(
+                        Block.islandCallDecline,
+                        .plain(isRinging ? "Decline Call" : "End Call"),
+                        style: .destructive
+                    )
+                )
+                blocks.append(button(Block.islandCallDismiss, .plain("Dismiss Call Banner")))
+                if let num = call.number, !num.isEmpty {
+                    blocks.append(
+                        field(
+                            Block.islandCallReplyField,
+                            title: .plain("Quick SMS reply to \(call.displayCaller)"),
+                            placeholder: .plain("I'll call you back shortly"),
+                            submitTitle: state.offersComposer ? .plain("Send") : nil,
+                            clearOnSubmit: state.offersComposer
+                        )
+                    )
+                }
+                blocks.append(divider())
+            }
             blocks.append(
                 button(
                     Block.islandPingPhone,
@@ -396,12 +493,60 @@ public enum RemotePages {
                 )
             )
             blocks.append(
+                button(
+                    Block.islandOpenSMS,
+                    .plain("Messages (SMS)…")
+                )
+            )
+            blocks.append(
                 toggle(
                     Block.islandToggleClipboardSync,
                     .plain("Sync Mac clipboard to phone"),
                     isOn: state.settings.clipboardSyncEnabled
                 )
             )
+            blocks.append(divider())
+            blocks.append(heading(.plain("Phone Notifications")))
+            blocks.append(
+                button(
+                    Block.islandRefreshNotifications,
+                    .plain("Refresh Notifications")
+                )
+            )
+            if state.phoneNotifications.isEmpty {
+                blocks.append(
+                    text(.plain("No mirrored phone notifications."), style: .caption)
+                )
+            } else {
+                for (index, notif) in state.phoneNotifications.prefix(5).enumerated() {
+                    let headingText = notif.app.isEmpty ? notif.title : "\(notif.app): \(notif.title)"
+                    blocks.append(
+                        row(
+                            "\(Block.islandNotifRowPrefix)\(index)",
+                            .plain(headingText.isEmpty ? notif.package : headingText),
+                            subtitle: notif.text.isEmpty ? nil : .plain(notif.text),
+                            icon: "bell"
+                        )
+                    )
+                    blocks.append(
+                        button(
+                            "\(Block.islandNotifDismissPrefix)\(index)",
+                            .plain("Dismiss")
+                        )
+                    )
+                    if notif.canReply {
+                        blocks.append(
+                            field(
+                                "\(Block.islandNotifReplyPrefix)\(index)",
+                                title: .plain("Reply to \(notif.app.isEmpty ? "notification" : notif.app)"),
+                                placeholder: .plain("Write a reply…"),
+                                submitTitle: state.offersComposer ? .plain("Reply") : nil,
+                                clearOnSubmit: state.offersComposer
+                            )
+                        )
+                    }
+                }
+            }
             blocks.append(divider())
         }
 
@@ -1094,6 +1239,13 @@ public enum RemotePages {
                 isOn: state.settings.clipboardSyncEnabled
             )
         )
+        blocks.append(
+            toggle(
+                Block.pauseOnCallToggle,
+                .plain("Pause Mac media on incoming phone call (--pause-on-call)"),
+                isOn: state.settings.pauseOnCall
+            )
+        )
         blocks.append(divider())
         blocks.append(heading(.plain("Files")))
         blocks.append(
@@ -1118,5 +1270,137 @@ public enum RemotePages {
             )
         )
         return blocks
+    }
+
+    // MARK: - SMS Window Panel
+
+    public static func smsPage(_ state: State) -> UITree {
+        var blocks: [UIBlock] = []
+        if let notice = state.notice, !notice.isEmpty {
+            blocks.append(text(.plain(notice), style: .caption))
+            blocks.append(divider())
+        }
+        guard state.snapshot.phone?.connected == true else {
+            blocks.append(heading(.plain("Messages (SMS)")))
+            blocks.append(
+                text(
+                    .plain("Connect your paired phone over Phone Bridge to view threads, search contacts, and send SMS."),
+                    style: .caption
+                )
+            )
+            blocks.append(button(Block.smsRefreshThreads, .plain("Refresh")))
+            return UITree(blocks: blocks)
+        }
+
+        blocks.append(heading(.plain("Recipient & Contacts")))
+        blocks.append(
+            field(
+                Block.smsContactQuery,
+                title: .plain("Search contacts"),
+                value: state.contactQueryDraft,
+                placeholder: .plain("Name or phone number…"),
+                submitTitle: state.offersComposer ? .plain("Search") : nil
+            )
+        )
+        for (index, contact) in state.contacts.prefix(4).enumerated() {
+            let numberLabel = contact.numbers.first ?? ""
+            blocks.append(
+                row(
+                    "\(Block.smsPickContactPrefix)\(index)",
+                    .plain(contact.name),
+                    subtitle: numberLabel.isEmpty ? nil : .plain(numberLabel),
+                    icon: "person.circle"
+                )
+            )
+        }
+        blocks.append(
+            field(
+                Block.smsRecipientField,
+                title: .plain("To (phone number)"),
+                value: state.smsRecipientDraft,
+                placeholder: .plain("+15551234567")
+            )
+        )
+
+        blocks.append(divider())
+        blocks.append(heading(.plain("Recent Threads")))
+        blocks.append(button(Block.smsRefreshThreads, .plain("Refresh Threads")))
+        if state.smsThreads.isEmpty {
+            blocks.append(text(.plain("No SMS threads loaded yet."), style: .caption))
+        } else {
+            for (index, thread) in state.smsThreads.prefix(6).enumerated() {
+                let isSelected = state.selectedSmsThreadId == thread.threadId
+                let title = isSelected ? "● \(thread.displayTitle)" : thread.displayTitle
+                let badgeText: UIText? = thread.unreadCount > 0 ? .plain("\(thread.unreadCount)") : nil
+                blocks.append(
+                    row(
+                        "\(Block.smsSelectThreadPrefix)\(index)",
+                        .plain(title),
+                        subtitle: thread.snippet.isEmpty ? nil : .plain(thread.snippet),
+                        icon: "bubble.left.and.bubble.right",
+                        trailing: badgeText
+                    )
+                )
+            }
+        }
+
+        if let selectedId = state.selectedSmsThreadId {
+            let title = state.smsThreads.first(where: { $0.threadId == selectedId })?.displayTitle ?? "Conversation"
+            blocks.append(divider())
+            blocks.append(heading(.plain(title)))
+            if state.smsMessages.isEmpty {
+                blocks.append(text(.plain("No messages in this thread."), style: .caption))
+            } else {
+                for msg in state.smsMessages.suffix(12) {
+                    let senderLabel = msg.isOutgoing ? "You" : (title.isEmpty ? msg.address : title)
+                    if state.offersMessages {
+                        blocks.append(
+                            message(
+                                sender: .plain(senderLabel),
+                                text: .plain(msg.body),
+                                timestamp: msg.date.isEmpty ? nil : .plain(msg.date),
+                                outgoing: msg.isOutgoing
+                            )
+                        )
+                    } else {
+                        blocks.append(
+                            row(
+                                nil,
+                                .plain("\(senderLabel): \(msg.body)"),
+                                subtitle: msg.date.isEmpty ? nil : .plain(msg.date)
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        blocks.append(divider())
+        blocks.append(heading(.plain("Compose SMS")))
+        blocks.append(
+            field(
+                Block.smsComposerBody,
+                title: .plain("Message"),
+                value: state.smsBodyDraft,
+                placeholder: .plain("Write a text message…"),
+                submitTitle: state.offersComposer ? .plain("Review") : nil
+            )
+        )
+        if state.smsConfirmingSend {
+            let target = state.smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let preview = String(state.smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            blocks.append(
+                text(
+                    .plain("Confirm sending SMS to \(target): \"\(preview)\" (phone approval or open trust window required)."),
+                    style: .caption
+                )
+            )
+            blocks.append(button(Block.smsConfirmSend, .plain("Send SMS Now"), style: .prominent))
+            blocks.append(button(Block.smsCancelSend, .plain("Cancel")))
+        } else {
+            blocks.append(button(Block.smsReviewSend, .plain("Review & Send SMS…"), style: .prominent))
+        }
+
+        return UITree(blocks: blocks)
     }
 }

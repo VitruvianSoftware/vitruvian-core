@@ -211,6 +211,10 @@ fn main() {
         std::env::var("VITRUVIAN_REMOTE_LAN").as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE")
     );
+    let mut pause_on_call = matches!(
+        std::env::var("VITRUVIAN_REMOTE_PAUSE_ON_CALL").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE")
+    );
     let mut interval = Duration::from_secs(2);
     let mut config_dir = String::new();
     let mut kube_cfg = String::new();
@@ -258,6 +262,13 @@ fn main() {
                     lan = v == "true" || v == "1";
                 } else {
                     lan = true;
+                }
+            }
+            "pause-on-call" => {
+                if let Some(ref v) = val_opt {
+                    pause_on_call = v == "true" || v == "1";
+                } else {
+                    pause_on_call = true;
                 }
             }
             "interval" => {
@@ -348,6 +359,9 @@ fn main() {
     thread::spawn(move || sampler_bg.run(cancel_bg));
 
     let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok)).with_lan(lan);
+    if pause_on_call {
+        srv.comms.pause_music.set_config(Some(true), None);
+    }
     match repair_claude_hooks(&srv.claude_settings, &srv.hook_command) {
         Ok(Some(msg)) => log_line(&format!("claude hooks: {msg}")),
         Ok(None) => {}

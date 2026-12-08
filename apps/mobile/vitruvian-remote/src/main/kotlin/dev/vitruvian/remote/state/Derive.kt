@@ -4126,9 +4126,12 @@ public object Derive {
   public fun bridgePermissionSubtitle(id: String, granted: Boolean): String {
     val base =
         when (id) {
-          "read_sms" -> "Read text messages"
+          "read_sms" -> "Read text messages and threads"
+          "receive_sms" -> "Receive live incoming SMS events"
           "send_sms" -> "Send text messages (asks first)"
-          "read_contacts" -> "Look up contacts"
+          "read_contacts" -> "Look up contacts and caller ID"
+          "read_phone_state" -> "Detect calls and silence ringer"
+          "answer_phone_calls" -> "Decline calls from Mac (asks first)"
           "read_call_log" -> "Read call history"
           "call_phone" -> "Place phone calls (asks first)"
           "location" -> "Read current location"

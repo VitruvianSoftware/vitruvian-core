@@ -54,6 +54,18 @@ let settingsPanel = tool.panel(
     }
 )
 
+let smsPanel = tool.panel(
+    RemoteToolController.smsPanelID,
+    onOpen: { app, _ in
+        let tree = controller.smsPage()
+        controller.syncClosedIslandStatus(to: app)
+        return tree
+    },
+    onEvent: { app, _, event in
+        controller.handleSmsEvent(event, app: app)
+    }
+)
+
 for commandID in RemoteToolController.Command.all {
     tool.command(commandID) { app in
         try controller.runCommand(commandID, app: app)
@@ -63,6 +75,8 @@ for commandID in RemoteToolController.Command.all {
 tool.onStart = { app in
     // The app's hello has been read: whether it draws sections is known.
     controller.offersSections = app.supports(.sections)
+    controller.offersMessages = app.supports(.messages)
+    controller.offersComposer = app.supports(.composer)
     controller.start()
     controller.syncClosedIslandStatus(to: app)
 }
@@ -75,6 +89,9 @@ tool.every(seconds: 5) { app in
     }
     if settingsPanel.isOpen {
         _ = settingsPanel.render(RemotePages.settingsPage(state))
+    }
+    if smsPanel.isOpen {
+        _ = smsPanel.render(RemotePages.smsPage(state))
     }
 }
 
