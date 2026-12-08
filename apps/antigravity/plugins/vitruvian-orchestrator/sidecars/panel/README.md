@@ -53,6 +53,13 @@ Posts default to `main`. Once the lead creates a non-`main` channel (`[a-z0-9][a
 
 The model, worktree, and channel are only ever read from the lead's brief, never from board posts, and are checked before use.
 
+## Live AG-UI streaming and mid-run steering
+
+When running as a standalone HTTP server, the panel also exposes AG-UI (Agent–User Interaction) endpoints alongside `/api/state`:
+
+- `GET /api/ag-ui/stream` (and `POST /api/ag-ui/run` with optional JSON `{ threadId, runId, cid, workspaceUri, cwd }`): Opens a Server-Sent Events (`text/event-stream`) feed starting with `RUN_STARTED`, `STEP_STARTED`, `STATE_SNAPSHOT`, and a compact A2UI v0.9 flow-summary surface (`vitruvian.a2ui.surface`), followed by incremental `STATE_DELTA` JSON Patch updates, phase step transitions, new board post events (`vitruvian.board.post`), stall alerts (`vitruvian.stall.detected`), and `RUN_FINISHED` when the flow closes. Pass `?once=1` to receive the initial snapshot and close immediately. In standalone browser mode, the panel UI subscribes via `EventSource` and falls back to `/api/state` polling on error.
+- `POST /api/ag-ui/steer`: Accepts `{ to, message, channel, kind, cid }` (with `message` up to 4000 characters and `kind` in `note`, `question`, `result`, or `defect`) and appends a user steering post to the active flow so open streams receive the update immediately.
+
 ## Subdirectories & Verification
 
 - Subdirectory: [lib](./lib/README.md)

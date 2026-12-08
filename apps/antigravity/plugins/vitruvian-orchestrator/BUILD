@@ -33,6 +33,7 @@ package(default_visibility = ["//apps/antigravity/plugins/vitruvian-orchestrator
 js_library(
     name = "orchestrator_core_lib",
     srcs = [
+        "sidecars/panel/lib/ag-ui.mjs",
         "sidecars/panel/lib/orchestrator-core.mjs",
         "sidecars/panel/lib/prices.mjs",
         "sidecars/panel/lib/tier-defaults.mjs",
@@ -88,6 +89,15 @@ js_test(
         ":server_lib",
     ],
     entry_point = "sidecars/panel/main.test.mjs",
+)
+
+js_test(
+    name = "ag_ui_test",
+    size = "small",
+    data = [
+        ":panel_lib",
+    ],
+    entry_point = "sidecars/panel/lib/ag-ui.test.mjs",
 )
 
 js_test(
@@ -180,6 +190,7 @@ pipeline_unit(
     persona = "backend",
     runner = "ubuntu-26.04",
     test_targets = [
+        ":ag_ui_test",
         ":drift_test",
         ":panel_test",
         ":server_test",

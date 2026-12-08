@@ -2096,6 +2096,185 @@ async function refresh() {
   }
 }
 
+function cloneJsonSafe(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => cloneJsonSafe(item));
+  const out = {};
+  for (const key of Object.keys(value)) {
+    const val = value[key];
+    if (val === undefined) continue;
+    if (key === "__proto__") {
+      Object.defineProperty(out, key, {
+        value: cloneJsonSafe(val),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } else {
+      out[key] = cloneJsonSafe(val);
+    }
+  }
+  return out;
+}
+
+function decodePointerTokens(pointer) {
+  if (pointer === "") return [];
+  if (typeof pointer !== "string" || !pointer.startsWith("/")) {
+    throw new Error(`Invalid JSON Pointer: ${String(pointer)}`);
+  }
+  return pointer
+    .slice(1)
+    .split("/")
+    .map((seg) => seg.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function setJsonProp(obj, key, val) {
+  if (key === "__proto__") {
+    Object.defineProperty(obj, key, {
+      value: val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  } else {
+    obj[key] = val;
+  }
+}
+
+function applyAgUiJsonPatch(target, ops) {
+  if (!Array.isArray(ops)) return target;
+  let doc = cloneJsonSafe(target);
+  for (const op of ops) {
+    if (!op || typeof op !== "object") continue;
+    const tokens = decodePointerTokens(op.path);
+    if (tokens.length === 0) {
+      if (op.op === "add" || op.op === "replace") {
+        doc = cloneJsonSafe(op.value);
+      } else if (op.op === "remove") {
+        doc = null;
+      }
+      continue;
+    }
+    let parent = doc;
+    for (let i = 0; i < tokens.length - 1; i += 1) {
+      const tok = tokens[i];
+      if (Array.isArray(parent)) {
+        parent = parent[Number(tok)];
+      } else if (
+        parent &&
+        typeof parent === "object" &&
+        Object.prototype.hasOwnProperty.call(parent, tok)
+      ) {
+        parent = parent[tok];
+      } else {
+        throw new Error(`Missing container for path ${op.path}`);
+      }
+    }
+    const key = tokens[tokens.length - 1];
+    if (op.op === "add") {
+      const val = cloneJsonSafe(op.value);
+      if (Array.isArray(parent)) {
+        const idx = key === "-" ? parent.length : Number(key);
+        parent.splice(idx, 0, val);
+      } else if (parent && typeof parent === "object") {
+        setJsonProp(parent, key, val);
+      }
+    } else if (op.op === "replace") {
+      const val = cloneJsonSafe(op.value);
+      if (Array.isArray(parent)) {
+        parent[Number(key)] = val;
+      } else if (
+        parent &&
+        typeof parent === "object" &&
+        Object.prototype.hasOwnProperty.call(parent, key)
+      ) {
+        setJsonProp(parent, key, val);
+      }
+    } else if (op.op === "remove") {
+      if (Array.isArray(parent)) {
+        parent.splice(Number(key), 1);
+      } else if (
+        parent &&
+        typeof parent === "object" &&
+        Object.prototype.hasOwnProperty.call(parent, key)
+      ) {
+        delete parent[key];
+      }
+    }
+  }
+  return doc;
+}
+
+let pollTimer = null;
+let agUiSource = null;
+
+function startPollingFallback() {
+  void refresh();
+  if (!pollTimer) {
+    pollTimer = setInterval(refresh, 2500);
+  }
+}
+
+function connectAgUiStream() {
+  const isStandalone =
+    typeof window.EventSource === "function" &&
+    (sidecar?.standalone === true ||
+      typeof sidecar?.getWorkspaceUris !== "function");
+  if (!isStandalone) {
+    return false;
+  }
+
+  const params = new URLSearchParams();
+  if (sidecar?.conversationId) {
+    params.set("cid", sidecar.conversationId);
+  }
+  const qs = params.toString();
+  const streamUrl = `/api/ag-ui/stream${qs ? `?${qs}` : ""}`;
+
+  let agUiState = null;
+  try {
+    agUiSource = new window.EventSource(streamUrl);
+  } catch {
+    return false;
+  }
+
+  agUiSource.onmessage = (evt) => {
+    try {
+      const msg = JSON.parse(evt.data);
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "STATE_SNAPSHOT" && msg.snapshot) {
+        agUiState = msg.snapshot;
+        renderState(agUiState);
+      } else if (
+        msg.type === "STATE_DELTA" &&
+        Array.isArray(msg.delta) &&
+        agUiState
+      ) {
+        agUiState = applyAgUiJsonPatch(agUiState, msg.delta);
+        renderState(agUiState);
+      } else if (
+        msg.type === "CUSTOM" &&
+        msg.name === "vitruvian.a2ui.surface"
+      ) {
+        window.__agUiLatestSurface = msg.value;
+      }
+    } catch {
+      void refresh();
+    }
+  };
+
+  agUiSource.onerror = () => {
+    if (agUiSource && typeof agUiSource.close === "function") {
+      agUiSource.close();
+    }
+    agUiSource = null;
+    startPollingFallback();
+  };
+
+  return true;
+}
+
 window.addEventListener("resize", () => {
   if (lastRenderedState?.hasFlow) {
     renderBurnDownSvg(lastRenderedState.burnDown, lastRenderedState.totalTasks);
@@ -2105,5 +2284,6 @@ window.addEventListener("resize", () => {
   }
 });
 
-refresh();
-setInterval(refresh, 2500);
+if (!connectAgUiStream()) {
+  startPollingFallback();
+}

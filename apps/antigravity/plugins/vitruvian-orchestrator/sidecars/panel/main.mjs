@@ -65,6 +65,7 @@ import {
   formatLeadWakes,
   formatWake,
   initialFlow,
+  MAX_POST_TEXT,
   MAX_TEAM_FILE_BYTES,
   members as membersView,
   mentionGraph,
@@ -78,8 +79,15 @@ import {
   spend,
   stalls,
   taskBoard,
+  validatePostChannel,
   validateTeamEvent,
 } from "./lib/orchestrator-core.mjs";
+import {
+  buildAgUiInitialEvents,
+  buildAgUiTransitionEvents,
+  formatSseEvent,
+  hasMeaningfulStateChange,
+} from "./lib/ag-ui.mjs";
 import { TIER_DEFAULTS } from "./lib/tier-defaults.mjs";
 
 export { DEFAULT_QUIET_MS, DEFAULT_STALL_MS, DEFAULT_WAITING_STALL_MS, stalls };
@@ -1818,13 +1826,257 @@ export class Watchdog {
 
 const readLocal = (name) => readFileSync(join(HERE, name), "utf8");
 const STANDALONE_PRELOAD_JS = `window.sidecar = window.sidecar || {
+  standalone: true,
   conversationId: new URLSearchParams(window.location.search).get("conversationId") || "",
   fetch: (url, opts) => window.fetch(url, opts),
 };
 `;
 
+const MAX_AGUI_BODY_BYTES = 64 * 1024;
+const VALID_STEER_KINDS = new Set(["note", "question", "result", "defect"]);
+const VALID_STEER_HANDLE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function readBoundedJsonBody(
+  req,
+  { maxBytes = MAX_AGUI_BODY_BYTES, allowEmpty = false } = {},
+) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+    let tooLarge = false;
+
+    const fail = (statusCode, message) => {
+      if (settled) return;
+      settled = true;
+      const err = new Error(message);
+      err.statusCode = statusCode;
+      rejectPromise(err);
+    };
+
+    req.on("data", (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (tooLarge) {
+        if (totalBytes > maxBytes * 8) {
+          req.destroy();
+        }
+        return;
+      }
+      if (totalBytes > maxBytes) {
+        tooLarge = true;
+        chunks.length = 0;
+        req.resume();
+        fail(413, "Request body exceeds 64 KiB limit");
+        return;
+      }
+      if (!settled) {
+        chunks.push(buf);
+      }
+    });
+
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks, totalBytes).toString("utf8").trim();
+      if (!raw) {
+        if (allowEmpty) {
+          resolvePromise({});
+          return;
+        }
+        const err = new Error("Request body must be a JSON object");
+        err.statusCode = 400;
+        rejectPromise(err);
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        const err = new Error("Invalid JSON body");
+        err.statusCode = 400;
+        rejectPromise(err);
+        return;
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        const err = new Error("Request body must be a JSON object");
+        err.statusCode = 400;
+        rejectPromise(err);
+        return;
+      }
+      resolvePromise(parsed);
+    });
+
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      rejectPromise(err);
+    });
+  });
+}
+
+function normalizeSteerRecipients(rawTo) {
+  if (rawTo === undefined || rawTo === null) return { ok: true, to: [] };
+  const items = Array.isArray(rawTo)
+    ? rawTo
+    : typeof rawTo === "string"
+      ? [rawTo]
+      : null;
+  if (!items) {
+    return { ok: false, error: '"to" must be a string or array of strings' };
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (typeof item !== "string") {
+      return { ok: false, error: '"to" entries must be strings' };
+    }
+    const clean = item.trim().replace(/^@+/, "").toLowerCase();
+    if (!clean) continue;
+    if (!VALID_STEER_HANDLE_RE.test(clean)) {
+      return { ok: false, error: `Invalid recipient handle "${clean}"` };
+    }
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return { ok: true, to: out };
+}
+
 export function createStandaloneServer(options = {}) {
-  return createServer((req, res) => {
+  const sseClients = new Set();
+
+  const closeAllSseClients = () => {
+    for (const client of Array.from(sseClients)) {
+      client.close();
+    }
+  };
+
+  const openAgUiSseStream = (req, res, params) => {
+    if (res.writableEnded || res.destroyed) return;
+
+    const cid = String(params.cid || "");
+    const workspaceUri = String(params.workspaceUri || "");
+    const cwd = String(params.cwd || options.cwd || "");
+    const once = params.once === true;
+
+    const loadCurrentState = () =>
+      loadLivePanelState({
+        flowsDir: options.flowsDir,
+        brainRoots: options.brainRoots,
+        cid,
+        workspaceUri,
+        cwd,
+        quietMs: options.quietMs,
+        stallMs: options.stallMs,
+      });
+
+    let prevState = loadCurrentState();
+    const threadId = String(
+      params.threadId || prevState.conversationId || cid || "orchestrator",
+    );
+    const runId = String(
+      params.runId || `agui-${threadId}-${prevState.now || Date.now()}`,
+    );
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+
+    const initialEvents = buildAgUiInitialEvents(prevState, {
+      threadId,
+      runId,
+      now: prevState.now,
+    });
+    for (const ev of initialEvents) {
+      res.write(formatSseEvent(ev));
+    }
+
+    if (once) {
+      res.end();
+      return;
+    }
+
+    const pollMs = Math.max(10, Number(options.agUiPollMs ?? 1000) || 1000);
+    const keepaliveMs = Math.max(
+      100,
+      Number(options.agUiKeepaliveMs ?? 15000) || 15000,
+    );
+
+    let closed = false;
+    const client = {
+      close() {
+        if (closed) return;
+        closed = true;
+        clearInterval(pollTimer);
+        clearInterval(keepaliveTimer);
+        sseClients.delete(client);
+        if (!res.writableEnded && !res.destroyed) {
+          try {
+            res.end();
+          } catch {
+            // Ignore write errors on closing socket.
+          }
+        }
+      },
+    };
+
+    const pollTimer = setInterval(() => {
+      if (closed || res.writableEnded || res.destroyed) {
+        client.close();
+        return;
+      }
+      try {
+        const nextState = loadCurrentState();
+        if (!hasMeaningfulStateChange(prevState, nextState)) {
+          return;
+        }
+        const events = buildAgUiTransitionEvents(prevState, nextState, {
+          threadId,
+          runId,
+          now: nextState.now,
+        });
+        for (const ev of events) {
+          res.write(formatSseEvent(ev));
+        }
+        prevState = nextState;
+      } catch {
+        // Keep stream open on transient read/fold errors.
+      }
+    }, pollMs);
+    pollTimer.unref?.();
+
+    const keepaliveTimer = setInterval(() => {
+      if (closed || res.writableEnded || res.destroyed) {
+        client.close();
+        return;
+      }
+      try {
+        res.write(": keepalive\n\n");
+      } catch {
+        client.close();
+      }
+    }, keepaliveMs);
+    keepaliveTimer.unref?.();
+
+    sseClients.add(client);
+    req.on("aborted", () => client.close());
+    res.on("close", () => client.close());
+  };
+
+  const server = createServer((req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     if (
       req.method === "GET" &&
@@ -1864,13 +2116,239 @@ export function createStandaloneServer(options = {}) {
         workspaceUri,
         cwd,
       });
-      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify(state));
+      sendJson(res, 200, state);
       return;
     }
-    res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ error: "Not found" }));
+    if (req.method === "GET" && url.pathname === "/api/ag-ui/stream") {
+      openAgUiSseStream(req, res, {
+        cid: url.searchParams.get("cid") || "",
+        workspaceUri: url.searchParams.get("workspaceUri") || "",
+        cwd: url.searchParams.get("cwd") || "",
+        threadId: url.searchParams.get("threadId") || "",
+        runId: url.searchParams.get("runId") || "",
+        once: url.searchParams.get("once") === "1",
+      });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/ag-ui/run") {
+      let aborted = false;
+      req.on("aborted", () => {
+        aborted = true;
+      });
+      res.on("close", () => {
+        if (!res.writableFinished) aborted = true;
+      });
+      readBoundedJsonBody(req, {
+        maxBytes: MAX_AGUI_BODY_BYTES,
+        allowEmpty: true,
+      })
+        .then((body) => {
+          if (aborted || res.writableEnded || res.destroyed) return;
+          openAgUiSseStream(req, res, {
+            cid:
+              typeof body.cid === "string"
+                ? body.cid
+                : url.searchParams.get("cid") || "",
+            workspaceUri:
+              typeof body.workspaceUri === "string"
+                ? body.workspaceUri
+                : url.searchParams.get("workspaceUri") || "",
+            cwd:
+              typeof body.cwd === "string"
+                ? body.cwd
+                : url.searchParams.get("cwd") || "",
+            threadId:
+              typeof body.threadId === "string"
+                ? body.threadId
+                : url.searchParams.get("threadId") || "",
+            runId:
+              typeof body.runId === "string"
+                ? body.runId
+                : url.searchParams.get("runId") || "",
+            once: url.searchParams.get("once") === "1",
+          });
+        })
+        .catch((err) => {
+          const status =
+            err && typeof err === "object" && typeof err.statusCode === "number"
+              ? err.statusCode
+              : 400;
+          sendJson(res, status, {
+            error: err instanceof Error ? err.message : "Invalid request",
+          });
+        });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/ag-ui/steer") {
+      readBoundedJsonBody(req, {
+        maxBytes: MAX_AGUI_BODY_BYTES,
+        allowEmpty: false,
+      })
+        .then(async (body) => {
+          const message = typeof body.message === "string" ? body.message : "";
+          if (message.trim().length === 0) {
+            sendJson(res, 400, { error: "message must be a non-empty string" });
+            return;
+          }
+          if (message.length > MAX_POST_TEXT) {
+            sendJson(res, 400, {
+              error: `message exceeds ${MAX_POST_TEXT} characters`,
+            });
+            return;
+          }
+          const kind =
+            body.kind === undefined || body.kind === null || body.kind === ""
+              ? "note"
+              : typeof body.kind === "string"
+                ? body.kind.trim()
+                : "";
+          if (!VALID_STEER_KINDS.has(kind)) {
+            sendJson(res, 400, {
+              error:
+                'kind must be one of "note", "question", "result", or "defect"',
+            });
+            return;
+          }
+          const toCheck = normalizeSteerRecipients(body.to);
+          if (!toCheck.ok) {
+            sendJson(res, 400, { error: toCheck.error });
+            return;
+          }
+          if (
+            body.channel !== undefined &&
+            body.channel !== null &&
+            typeof body.channel !== "string"
+          ) {
+            sendJson(res, 400, { error: "channel must be a string" });
+            return;
+          }
+          const rawChannel =
+            typeof body.channel === "string" ? body.channel.trim() : "";
+          const rawCid =
+            typeof body.cid === "string"
+              ? body.cid.trim()
+              : url.searchParams.get("cid") || "";
+          if (rawCid && !sanitizeValidCid(rawCid)) {
+            sendJson(res, 400, { error: "Invalid cid" });
+            return;
+          }
+
+          const at = Date.now();
+          if (typeof options.onSteer === "function") {
+            const result = await options.onSteer({
+              cid: rawCid,
+              to: toCheck.to,
+              message,
+              channel: rawChannel || "main",
+              kind,
+              at,
+            });
+            if (result && typeof result === "object" && result.error) {
+              sendJson(res, result.statusCode || 400, { error: result.error });
+              return;
+            }
+            const post =
+              result && typeof result === "object" && result.post
+                ? result.post
+                : {
+                    at,
+                    from: "user",
+                    text: message,
+                    to: toCheck.to,
+                    kind,
+                    channel: rawChannel || "main",
+                  };
+            sendJson(res, 200, { ok: true, post });
+            return;
+          }
+
+          const flowsDir = resolveFlowsDir(options.flowsDir);
+          const selected = selectFlowFile(flowsDir, rawCid);
+          if (!selected) {
+            sendJson(res, 404, { error: "No active flow found" });
+            return;
+          }
+
+          let flowJsonl = "";
+          try {
+            flowJsonl = readFileSync(selected.filePath, "utf8");
+          } catch {
+            flowJsonl = "";
+          }
+          const flowEvents = parseFlowJsonl(flowJsonl);
+          const flow = foldFlowEvents(flowEvents);
+          if (!flow) {
+            sendJson(res, 404, { error: "No active flow found" });
+            return;
+          }
+
+          const chCheck = validatePostChannel(flow, rawChannel || undefined);
+          if (!chCheck.ok) {
+            sendJson(res, 400, { error: chCheck.error });
+            return;
+          }
+
+          const postEvent = {
+            type: "post",
+            at,
+            from: "user",
+            text: message,
+            kind,
+            ...(toCheck.to.length > 0 ? { to: toCheck.to } : {}),
+            ...(chCheck.channel && chCheck.channel !== "main"
+              ? { channel: chCheck.channel }
+              : {}),
+          };
+
+          const prevPostsLen = Array.isArray(flow.posts)
+            ? flow.posts.length
+            : 0;
+          const nextFlow = reduce(flow, postEvent);
+          const nextPosts = Array.isArray(nextFlow?.posts)
+            ? nextFlow.posts
+            : [];
+          const post =
+            nextPosts.length > prevPostsLen
+              ? nextPosts[nextPosts.length - 1]
+              : null;
+          if (!post) {
+            sendJson(res, 400, { error: "Steering post was rejected by flow" });
+            return;
+          }
+
+          appendFileSync(
+            selected.filePath,
+            `${JSON.stringify(postEvent)}\n`,
+            "utf8",
+          );
+          sendJson(res, 200, { ok: true, post });
+        })
+        .catch((err) => {
+          const status =
+            err && typeof err === "object" && typeof err.statusCode === "number"
+              ? err.statusCode
+              : 400;
+          sendJson(res, status, {
+            error: err instanceof Error ? err.message : "Invalid request",
+          });
+        });
+      return;
+    }
+    sendJson(res, 404, { error: "Not found" });
   });
+
+  server.on("close", closeAllSseClients);
+  const origClose = server.close.bind(server);
+  server.close = (cb) => {
+    closeAllSseClients();
+    const ret = origClose(cb);
+    if (typeof server.closeAllConnections === "function") {
+      server.closeAllConnections();
+    }
+    return ret;
+  };
+
+  return server;
 }
 
 async function startServer() {
