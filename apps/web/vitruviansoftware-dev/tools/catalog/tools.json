@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-08T06:04:08Z",
+  "generated": "2026-12-08T08:17:24Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.49.4",
+      "version": "1.50.0",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.49.4/VitruvianSpeaker-1.49.4-tool.zip",
-        "sha256": "17daeb5524e462f5d67592e637803b80ae894f7939003ed72f16fc71fb478f13",
-        "size": 6398007
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.50.0/VitruvianSpeaker-1.50.0-tool.zip",
+        "sha256": "31b966b6d433b708fc22122154b2ce7b04bf4fe3b485f05f63cf7cb8eeab4d25",
+        "size": 6397347
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [
@@ -206,14 +206,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.67",
+      "version": "0.1.69",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.67/VitruvianRemote-0.1.67-tool.zip",
-        "sha256": "4a2bc34a1170dc6a769f09d41315b0883713636a8c506318faca90195892c09d",
-        "size": 2694890
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.69/VitruvianRemote-0.1.69-tool.zip",
+        "sha256": "e3a240dfc8102ed79594108830406defe9e370d49993a2948831983f270ff2d4",
+        "size": 2866115
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [

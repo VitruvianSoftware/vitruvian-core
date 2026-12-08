@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.71](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.70...vitruvian-remote-v0.1.71) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** KDE Connect Slice 2 Comms parity ([#6070](https://github.com/VitruvianSoftware/vitruvian-core/issues/6070)) ([6535e2e](https://github.com/VitruvianSoftware/vitruvian-core/commit/6535e2e91c674724b818b165ecda8b44126b146d))
+
 ## [0.1.70](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.69...vitruvian-remote-v0.1.70) (2026-12-08)
 
 
