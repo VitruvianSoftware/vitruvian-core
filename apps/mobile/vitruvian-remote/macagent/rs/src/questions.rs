@@ -42,8 +42,8 @@ use vitruvian_remote_macagent_metrics::json::{JsonMap, JsonValue};
 use vitruvian_remote_macagent_metrics::time_util::Timestamp;
 
 use crate::a2ui::{
-    self, ScreenHeader, ACTION_ANSWER, ACTION_APPROVE, ACTION_DECLINE, ACTION_DENY, ACTION_ON_MAC,
-    ACTION_OPEN, ACTION_SUBMIT, PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
+    self, ScreenHeader, ACTION_ALLOW, ACTION_ANSWER, ACTION_APPROVE, ACTION_DECLINE, ACTION_DENY,
+    ACTION_ON_MAC, ACTION_OPEN, ACTION_SUBMIT, PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
 };
 use crate::hook::{claude_forms_hook_installed, claude_hook_installed};
 use crate::http_util::{log_act, HttpRequest, HttpResponse};
@@ -61,6 +61,9 @@ pub const KIND_CHOICE: &str = "choice";
 pub const KIND_PLAN: &str = "plan";
 pub const KIND_FORM: &str = "form";
 pub const KIND_LINK: &str = "link";
+/// A screen on the network asks to answer Claude's questions (Vitruvian Hub
+/// pairing, `POST /v1/hub/pair`). Never comes from Claude Code.
+pub const KIND_PAIR: &str = "pair";
 
 /// What a phone adds to its link's `capabilities` when it can draw A2UI.
 pub const A2UI_CAPABILITY: &str = "a2ui";
@@ -159,6 +162,11 @@ pub enum Spec {
         url: String,
         host: String,
     },
+    /// A screen (a Nest Hub showing Vitruvian Hub, say) asks to be allowed to
+    /// answer Claude's questions. `code` is the six digits that screen shows, so
+    /// the person can check they allow the right one. Made by `hubpair`, never
+    /// by a hook, so no Claude Code output is built for it.
+    Pair { screen: String, code: String },
 }
 
 impl Spec {
@@ -168,6 +176,7 @@ impl Spec {
             Spec::Plan { .. } => KIND_PLAN,
             Spec::Form { .. } => KIND_FORM,
             Spec::Link { .. } => KIND_LINK,
+            Spec::Pair { .. } => KIND_PAIR,
         }
     }
 
@@ -186,6 +195,7 @@ impl Spec {
             Spec::Form { message, .. } => message.clone(),
             Spec::Link { message, host, .. } if message.trim().is_empty() => host.clone(),
             Spec::Link { message, .. } => message.clone(),
+            Spec::Pair { screen, .. } => format!("{screen} wants to answer Claude"),
         };
         truncate_runes(s.trim(), SUMMARY_MAX_RUNES)
     }
@@ -201,6 +211,7 @@ impl Spec {
                 format!("{server} wants to open a link")
             }
             Spec::Link { .. } => "An MCP server wants to open a link".to_string(),
+            Spec::Pair { screen, .. } => format!("{screen} wants to answer Claude"),
         }
     }
 }
@@ -610,6 +621,11 @@ pub fn check_answer(spec: &Spec, name: &str, context: &JsonValue) -> Result<Json
             ACTION_DECLINE => Ok(elicitation_output("decline", None)),
             ACTION_ON_MAC => Ok(JsonValue::Null),
             other => Err(format!("{other:?} is not an answer to a link")),
+        },
+        // The decision itself; `hubpair` reads it back for the Hub.
+        Spec::Pair { .. } => match name {
+            ACTION_ALLOW | ACTION_DENY => Ok(JsonValue::String(name.to_string())),
+            other => Err(format!("{other:?} is not an answer to a pairing request")),
         },
     }
 }
@@ -1468,6 +1484,7 @@ mod tests {
     const FORM_A2UI: &str = include_str!("../../testdata/questions/form.a2ui.json");
     const LINK_IN: &str = include_str!("../../testdata/questions/link.input.json");
     const LINK_A2UI: &str = include_str!("../../testdata/questions/link.a2ui.json");
+    const PAIR_A2UI: &str = include_str!("../../testdata/questions/pair.a2ui.json");
 
     fn parse(raw: &str) -> JsonValue {
         JsonValue::parse(raw).unwrap()
@@ -1535,6 +1552,33 @@ mod tests {
                 a2ui::question_screen(&header, &spec_of(input)),
             );
         }
+        // A pairing request comes from Vitruvian Hub, not a hook input.
+        let pair = Spec::Pair {
+            screen: "Lake Office display".to_string(),
+            code: "482917".to_string(),
+        };
+        let header = ScreenHeader {
+            surface_id: "q-1",
+            project: "",
+        };
+        assert_golden("pair", PAIR_A2UI, a2ui::question_screen(&header, &pair));
+    }
+
+    #[test]
+    fn test_a_pairing_request_takes_only_allow_or_deny() {
+        let pair = Spec::Pair {
+            screen: "Lake".to_string(),
+            code: "482917".to_string(),
+        };
+        let empty = ctx("{}");
+        assert_eq!(check_answer(&pair, "allow", &empty).unwrap(), s("allow"));
+        assert_eq!(check_answer(&pair, "deny", &empty).unwrap(), s("deny"));
+        for other in ["approve", "submit", "open", "mac", "answer", ""] {
+            assert!(check_answer(&pair, other, &empty).is_err(), "{other}");
+        }
+        assert_eq!(pair.kind(), KIND_PAIR);
+        assert_eq!(pair.summary(), "Lake wants to answer Claude");
+        assert_eq!(pair.notification_title(), "Lake wants to answer Claude");
     }
 
     /// Every component a screen names exists, ids are unique, one is "root",
@@ -1560,6 +1604,13 @@ mod tests {
         for input in [CHOICE_IN, PLAN_IN, FORM_IN] {
             screens.push(a2ui::question_screen(&header, &spec_of(input)));
         }
+        screens.push(a2ui::question_screen(
+            &header,
+            &Spec::Pair {
+                screen: "Lake".to_string(),
+                code: "482917".to_string(),
+            },
+        ));
         for screen in screens {
             // v0.9, as the phone's renderer reads it: the surface, its data
             // (the whole model at "/"), then the components.

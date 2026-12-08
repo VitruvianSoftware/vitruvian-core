@@ -131,6 +131,7 @@ public object ClaudeQuestionsWire {
         "plan" -> "Plan"
         "form" -> "Form"
         "link" -> "Link"
+        "pair" -> "Pair a screen"
         else -> "Question"
       }
 

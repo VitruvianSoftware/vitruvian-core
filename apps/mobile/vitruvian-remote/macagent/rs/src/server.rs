@@ -40,6 +40,7 @@ use crate::http_util::{
     http_request, is_loopback_addr, log_act, log_line, parse_bearer, url_encode, HttpHandler,
     HttpRequest, HttpResponse,
 };
+use crate::hubpair::{handle_pair_ask, handle_pair_cancel, handle_pair_status, PairRegistry};
 use crate::mcp::{handle_mcp_phone, is_loopback_host};
 use crate::notify::{Notification, ERR_NOTIFY_DISABLED, ERR_NOTIFY_NOT_CONFIGURED};
 use crate::pair::Store;
@@ -103,6 +104,8 @@ pub struct Server {
     pub phone: Arc<PhoneBridge>,
     pub perms: Arc<PermissionBroker>,
     pub questions: Arc<QuestionBroker>,
+    /// Vitruvian Hub's screen pairing requests (v1.20, `hubpair`).
+    pub hub_pairs: Arc<PairRegistry>,
     pub permission_wait: Duration,
     pub claude_settings: PathBuf,
     pub hook_command: String,
@@ -154,6 +157,7 @@ impl Server {
             phone: Arc::new(PhoneBridge::new()),
             perms: Arc::new(PermissionBroker::new()),
             questions: Arc::new(QuestionBroker::new()),
+            hub_pairs: Arc::new(PairRegistry::new()),
             permission_wait: get_permission_wait(),
             claude_settings: default_claude_settings(),
             hook_command,
@@ -371,6 +375,24 @@ impl Server {
             "/v1/claude/questions/busy" => self.post_only(req, |r| {
                 self.act(r, |r2| {
                     handle_question_busy(r2, &self.perms, &self.questions, FORM_PHONE_WAIT)
+                })
+            }),
+
+            // --- v1.20: Vitruvian Hub asks the phone to let a screen answer ---
+            "/v1/hub/pair" => self.act(req, |r| match r.method.as_str() {
+                "POST" => handle_pair_ask(
+                    r,
+                    &self.questions,
+                    &self.hub_pairs,
+                    self.permission_wait,
+                    Some(self.sampler.notifier()),
+                ),
+                "GET" => handle_pair_status(r, &self.questions, &self.hub_pairs),
+                _ => HttpResponse::method_not_allowed("GET, POST"),
+            }),
+            "/v1/hub/pair/cancel" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    handle_pair_cancel(r2, &self.questions, &self.hub_pairs)
                 })
             }),
 
@@ -1313,6 +1335,175 @@ mod tests {
         let resp = srv.handle(&req);
         assert_eq!(resp.status, 200);
         assert_eq!(resp.body_string().trim(), r#"{"dropped":0}"#);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// v1.20: Vitruvian Hub asks the phone to let a screen answer Claude; the
+    /// phone lists it as a `pair` question, answers it, and Hub reads the decision.
+    #[test]
+    fn test_hub_screen_pairing_end_to_end() {
+        let (_, store, srv, dir) = new_test_agent("hub-pair");
+        let tok = paired_token(&store);
+        let bearer = format!("Bearer {tok}");
+        let call = |method: &str, path: &str, body: &str| {
+            let req =
+                HttpRequest::new_test(method, path, body).with_header("Authorization", &bearer);
+            let resp = srv.handle(&req);
+            (
+                resp.status,
+                JsonValue::parse(&resp.body_string()).unwrap_or(JsonValue::Null),
+            )
+        };
+
+        // Act tier, and loopback only even with the token.
+        for (method, path) in [
+            ("POST", "/v1/hub/pair"),
+            ("GET", "/v1/hub/pair"),
+            ("POST", "/v1/hub/pair/cancel"),
+        ] {
+            assert_eq!(
+                srv.handle(&HttpRequest::new_test(method, path, "{}"))
+                    .status,
+                401,
+                "{path}"
+            );
+        }
+        let far = HttpRequest::new_test(
+            "POST",
+            "/v1/hub/pair",
+            r#"{"screen":"Lake","code":"482917"}"#,
+        )
+        .with_header("Authorization", &bearer)
+        .with_remote_addr("192.168.1.20:5000");
+        assert_eq!(srv.handle(&far).status, 403);
+
+        // Bad bodies.
+        for body in [
+            r#"{"screen":"Lake","code":"48291"}"#,
+            r#"{"screen":"Lake","code":"48291x"}"#,
+            r#"{"screen":"Lake","code":"4829170"}"#,
+            r#"{"screen":"  ","code":"482917"}"#,
+            r#"{"code":"482917"}"#,
+        ] {
+            assert_eq!(call("POST", "/v1/hub/pair", body).0, 400, "{body}");
+        }
+
+        // Ask: listed for the phone at once, as kind "pair" with its screen.
+        let (status, asked) = call(
+            "POST",
+            "/v1/hub/pair",
+            r#"{"screen":" Lake Office display ","code":"482917"}"#,
+        );
+        assert_eq!(status, 200);
+        let id = asked.get_str("id").to_string();
+        assert!(id.starts_with("q-"), "{id}");
+        assert!(!asked.get_str("expires_at").is_empty());
+        let (_, list) = call("GET", "/v1/claude/questions", "");
+        let pending = list.get("pending").unwrap().as_array().unwrap().to_vec();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].get_str("kind"), "pair");
+        assert_eq!(
+            pending[0].get_str("summary"),
+            "Lake Office display wants to answer Claude"
+        );
+        assert!(pending[0]
+            .get("a2ui")
+            .unwrap()
+            .to_json_string()
+            .contains("482 917"));
+        assert_eq!(
+            call("GET", &format!("/v1/hub/pair?id={id}"), "")
+                .1
+                .get_str("decision"),
+            "pending"
+        );
+
+        // Only allow or deny answers it.
+        let answer = |name: &str| {
+            call(
+                "POST",
+                "/v1/claude/questions/answer",
+                &format!(r#"{{"id":"{id}","action":{{"name":"{name}","context":{{}}}}}}"#),
+            )
+        };
+        assert_eq!(answer("approve").0, 400);
+        let (status, body) = answer("allow");
+        assert_eq!(status, 200);
+        assert_eq!(body.to_json_string(), "{}");
+        // Gone from the list; Hub reads the decision, and reads it again.
+        let (_, list) = call("GET", "/v1/claude/questions", "");
+        assert!(list.get("pending").unwrap().as_array().unwrap().is_empty());
+        for _ in 0..2 {
+            assert_eq!(
+                call("GET", &format!("/v1/hub/pair?id={id}"), "")
+                    .1
+                    .get_str("decision"),
+                "allow"
+            );
+        }
+        assert_eq!(answer("deny").0, 404);
+
+        // Deny, and cancel (the Mac answered first): cancel takes it off the phone.
+        let (_, second) = call(
+            "POST",
+            "/v1/hub/pair",
+            r#"{"screen":"Kitchen tablet","code":"000123"}"#,
+        );
+        let id2 = second.get_str("id").to_string();
+        assert_eq!(
+            call(
+                "POST",
+                "/v1/hub/pair/cancel",
+                &format!(r#"{{"id":"{id2}"}}"#)
+            ),
+            (200, JsonValue::parse("{}").unwrap())
+        );
+        let (_, list) = call("GET", "/v1/claude/questions", "");
+        assert!(list.get("pending").unwrap().as_array().unwrap().is_empty());
+        assert_eq!(
+            call("GET", &format!("/v1/hub/pair?id={id2}"), "")
+                .1
+                .get_str("decision"),
+            "expired"
+        );
+        assert_eq!(
+            call(
+                "POST",
+                "/v1/hub/pair/cancel",
+                &format!(r#"{{"id":"{id2}"}}"#)
+            )
+            .0,
+            200
+        );
+        assert_eq!(call("POST", "/v1/hub/pair/cancel", "{}").0, 400);
+        assert_eq!(
+            call("GET", "/v1/hub/pair?id=q-nope", "")
+                .1
+                .get_str("decision"),
+            "expired"
+        );
+
+        // A pair question is never settled by a finished tool call.
+        let (_, third) = call(
+            "POST",
+            "/v1/hub/pair",
+            r#"{"screen":"Den","code":"111111"}"#,
+        );
+        assert!(!srv.questions.settle("", "", &JsonValue::Null));
+        assert_eq!(srv.questions.len(), 1);
+        let id3 = third.get_str("id").to_string();
+        let (status, _) = call(
+            "POST",
+            "/v1/claude/questions/answer",
+            &format!(r#"{{"id":"{id3}","action":{{"name":"deny"}}}}"#),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(
+            call("GET", &format!("/v1/hub/pair?id={id3}"), "")
+                .1
+                .get_str("decision"),
+            "deny"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
