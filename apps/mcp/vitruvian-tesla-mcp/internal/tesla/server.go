@@ -81,6 +81,7 @@ func (s *Server) MCP() *mcp.Server {
 		&mcp.ServerOptions{Instructions: Instructions})
 	s.addReadTools(srv)
 	s.addCommandTools(srv)
+	s.addResources(srv)
 	return srv
 }
 
@@ -194,6 +195,7 @@ func (s *Server) addReadTools(srv *mcp.Server) {
 		Name:        "get_vehicle_status",
 		Description: "Battery and range, charging, cabin temperature and climate, locks, open doors, trunks and windows, sentry mode, location, gear and speed, odometer and software version. If the car is asleep it does not wake it: it returns the last values the car reported to Tesla (no location, possibly hours old), unless wake=true.",
 		Annotations: readOnly("Vehicle status"),
+		Meta:        vehicleAppMeta(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in StatusInput) (*mcp.CallToolResult, Status, error) {
 		vin, err := s.resolveVIN(ctx, in.VIN)
 		if err != nil {

@@ -121,6 +121,10 @@ Tesla requires all of these before the first call works.
 the agent is told to call them only when you asked for that exact action. In
 Claude Code, leave them off your allow-list so each one asks you first.
 
+### Interactive MCP App (`ui://tesla/vehicle`)
+
+`get_vehicle_status` also exposes an embedded MCP App resource at `ui://tesla/vehicle` (`text/html;profile=mcp-app`). In MCP Apps-capable clients, it renders an interactive vehicle card with battery level and charge limit controls, cabin temperature controls, lock/sentry/trunk/frunk/charge-port actions (with two-tap confirmation for sensitive actions), and non-waking or explicit-wake status refresh.
+
 ## Costs (Tesla's, as of 2026-11)
 
 Tesla bills Fleet API use: about $0.002 per data read, $0.001 per command and
