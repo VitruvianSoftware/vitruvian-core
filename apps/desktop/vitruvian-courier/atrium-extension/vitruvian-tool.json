@@ -1,0 +1,103 @@
+{
+  "id": "dev.vitruvian.courier",
+  "name": {
+    "en": "Vitruvian Courier"
+  },
+  "description": {
+    "en": "Read, triage, snooze, and reply to Vitruvian Courier chats from the Dynamic Island, Command Bar, and pop-out windows."
+  },
+  "version": "0.1.0",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "AGPL-3.0-or-later",
+  "icon": "bubble.left.and.bubble.right.fill",
+  "uses": [
+    "notify",
+    "storage"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "openCourier",
+        "title": {
+          "en": "Open Vitruvian Courier"
+        },
+        "icon": "arrow.up.forward.app",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
+      {
+        "id": "refresh",
+        "title": {
+          "en": "Refresh Courier inbox"
+        },
+        "icon": "arrow.clockwise",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "inbox",
+        "title": {
+          "en": "Courier"
+        },
+        "placement": "island",
+        "icon": "bubble.left.and.bubble.right.fill"
+      },
+      {
+        "id": "thread",
+        "title": {
+          "en": "Conversation"
+        },
+        "placement": "window",
+        "icon": "bubble.left.and.text.bubble.right"
+      },
+      {
+        "id": "settings",
+        "title": {
+          "en": "Courier"
+        },
+        "placement": "settings"
+      }
+    ],
+    "status": {
+      "placement": "island",
+      "activity": true
+    }
+  },
+  "preferences": [
+    {
+      "id": "baseURL",
+      "title": {
+        "en": "Courier API URL"
+      },
+      "type": "string",
+      "default": "http://127.0.0.1:23390"
+    },
+    {
+      "id": "token",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "showIslandStatus",
+      "title": {
+        "en": "Show unread status on closed island"
+      },
+      "type": "boolean",
+      "default": true
+    }
+  ],
+  "activation": [
+    "onLaunch"
+  ],
+  "runtime": {
+    "kind": "external",
+    "exec": "bin/tool"
+  }
+}

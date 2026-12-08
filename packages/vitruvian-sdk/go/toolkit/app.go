@@ -74,6 +74,10 @@ func (a *App) Language() string { return a.tool.language }
 // the folder the app starts the tool in.
 func (a *App) DataFolder() string { return a.tool.dataFolder }
 
+// Done is closed when Serve exits (the app said goodbye or the link ended).
+// Background goroutines started by the tool should watch it to stop cleanly.
+func (a *App) Done() <-chan struct{} { return a.tool.link.done }
+
 // What an app may have beyond the first release of a protocol version, by
 // the name it gives at hello. Ask with App.Supports.
 const (
