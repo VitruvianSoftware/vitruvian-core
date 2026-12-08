@@ -83,6 +83,46 @@
         "surfaces": [
           "commandBar"
         ]
+      },
+      {
+        "id": "pingPhone",
+        "title": {
+          "en": "Ping paired phone"
+        },
+        "icon": "bell.badge",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "ringPhone",
+        "title": {
+          "en": "Ring paired phone"
+        },
+        "icon": "iphone.radiowaves.left.and.right",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "shareFileToPhone",
+        "title": {
+          "en": "Send file to paired phone…"
+        },
+        "icon": "paperplane",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "toggleClipboardSync",
+        "title": {
+          "en": "Turn clipboard sync on or off"
+        },
+        "icon": "doc.on.clipboard",
+        "surfaces": [
+          "commandBar"
+        ]
       }
     ],
     "panels": [

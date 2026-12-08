@@ -56,6 +56,7 @@ private const val KEY_CONFIRM_DESTRUCTIVE = "confirmDestructive"
 private const val KEY_REFRESH_INTERVAL = "refreshInterval"
 private const val KEY_SEND_CRASH_REPORTS = "sendCrashReports"
 private const val KEY_ASKED_BLUETOOTH = "askedForBluetooth"
+private const val KEY_CLIPBOARD_SYNC = "clipboardSyncEnabled"
 private const val KEY_DEVICE_ID = "deviceId"
 private const val KEY_DEVICE_NAME = "deviceName"
 private const val KEY_HUB_KEEP_SCREEN_ON = "hubKeepScreenOn"
@@ -427,6 +428,11 @@ public class Persistence public constructor(private val prefs: PrefsStore) {
     get() = prefs.getBoolean(KEY_ASKED_BLUETOOTH, false)
     set(value) = prefs.edit().putBoolean(KEY_ASKED_BLUETOOTH, value).apply()
 
+  /** Opt-in automatic clipboard sync when foregrounded or pushed from Mac. Default off. */
+  public var clipboardSyncEnabled: Boolean
+    get() = prefs.getBoolean(KEY_CLIPBOARD_SYNC, false)
+    set(value) = prefs.edit().putBoolean(KEY_CLIPBOARD_SYNC, value).apply()
+
   /**
    * Stable per-install UUID used to key this handset in the Mac's multi-phone bridge table without
    * displacing other paired phones.
@@ -483,6 +489,14 @@ public fun readPhoneVoice(context: Context): String =
         .getString(KEY_PHONE_VOICE, "")
         .orEmpty()
         .trim()
+
+/**
+ * Thread-safe read of the opt-in clipboard sync switch without triggering Persistence migrations.
+ */
+public fun readClipboardSyncEnabled(context: Context): Boolean =
+    context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_CLIPBOARD_SYNC, false)
 
 /** Creates a [Persistence] backed by the app's Android [SharedPreferences]. */
 public fun Persistence(context: Context): Persistence =

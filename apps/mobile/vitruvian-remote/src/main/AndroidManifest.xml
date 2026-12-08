@@ -105,6 +105,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
     <!--
       Dictation runs in the phone's OWN speech recognizer, which is why this
@@ -179,6 +181,48 @@
                 <data android:scheme="vitruvian-remote" />
             </intent-filter>
         </activity>
+
+        <!--
+          Android Share Sheet target: shares files to ~/Downloads, opens
+          http/https URLs, or pushes text snippets to the paired Mac.
+        -->
+        <activity
+            android:name=".continuity.ShareReceiverActivity"
+            android:exported="true"
+            android:label="@string/share_to_mac"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!--
+          Full-screen Find My Phone alarm UI raised only by Phone Bridge's
+          phone.ring command; exported="false" keeps external apps out.
+        -->
+        <activity
+            android:name=".continuity.RingActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:turnScreenOn="true" />
+
+        <receiver
+            android:name=".continuity.RingStopReceiver"
+            android:exported="false" />
 
         <!--
           The phone bridge's foreground service: one outbound link to the Mac
@@ -312,6 +356,17 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_speaker"
             android:label="@string/tile_speaker"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".tiles.ClipboardPushTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_clipboard_push"
+            android:label="@string/tile_clipboard_push"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
