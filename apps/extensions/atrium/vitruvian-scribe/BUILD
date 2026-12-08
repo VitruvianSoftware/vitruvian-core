@@ -73,6 +73,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":CTranscribe",
+        "//packages/colab-gpu:ColabGPU",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
@@ -90,6 +91,7 @@ swift_test(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":ScribeToolCore",
+        "//packages/colab-gpu:ColabGPU",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
@@ -105,6 +107,7 @@ swift_binary(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":ScribeToolCore",
+        "//packages/colab-gpu:ColabGPU",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],

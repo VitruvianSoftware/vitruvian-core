@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import ColabGPU
 import Foundation
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -31,6 +32,7 @@ extension ScribeTool {
         let micPerm = audio.microphonePermission()
         let supportsChoice = host.supports(.choice)
         let supportsSections = host.supports(.sections)
+        let supportsComposer = host.supports(.composer)
 
         let readySubtitle: String = {
             guard let m = model else { return "Ready" }
@@ -85,6 +87,11 @@ extension ScribeTool {
                 progress(frac, label: .plain(detail))
                 button("cancel_dictation", "Cancel Download", style: .destructive)
 
+            case .offloadingToColab(let fileName, let stage, let frac):
+                row(nil, .plain("Colab GPU: \(fileName)"), subtitle: .plain(stage), icon: "cloud.bolt")
+                progress(frac, label: .plain(stage))
+                button("cancel_dictation", "Cancel Colab Job", style: .destructive)
+
             case .error(let message):
                 row(nil, "Attention needed", subtitle: .plain(message), icon: "exclamationmark.triangle")
                 if micPerm == .denied || micPerm == .restricted {
@@ -131,6 +138,21 @@ extension ScribeTool {
                 } else if let m = model {
                     row(nil, "Model", subtitle: .plain(m.name), icon: "cpu")
                 }
+            }
+
+            if case .idle = state {
+                divider()
+                heading("Colab Batch & Diarization", section: supportsSections ? true : nil)
+                field(
+                    "colab_file_path",
+                    title: "Audio / Video File",
+                    value: colabFilePath,
+                    placeholder: "/path/to/meeting.m4a",
+                    help: supportsSections ? "Offload long recordings to Google Colab GPU." : nil,
+                    submitTitle: supportsComposer ? "Offload" : nil,
+                    submitIcon: supportsComposer ? "cloud.bolt" : nil
+                )
+                button("transcribe_colab_file", "Transcribe File on Colab GPU", style: .plain)
             }
 
             if !recentRows.isEmpty {
@@ -204,6 +226,28 @@ extension ScribeTool {
             }
             host.showMessage("Open Vitruvian Atrium Settings -> Vitruvian Scribe", icon: "gearshape")
             return .keep
+
+        case "colab_file_path":
+            if let path = event.text {
+                colabFilePath = path
+            }
+            if event.kind == .submit {
+                do {
+                    try transcribeFileOnColab()
+                } catch {
+                    host.showMessage(error.localizedDescription, icon: "exclamationmark.triangle")
+                }
+                return .page(islandPage())
+            }
+            return .keep
+
+        case "transcribe_colab_file":
+            do {
+                try transcribeFileOnColab()
+            } catch {
+                host.showMessage(error.localizedDescription, icon: "exclamationmark.triangle")
+            }
+            return .page(islandPage())
 
         default:
             return .keep
@@ -342,6 +386,81 @@ extension ScribeTool {
             )
 
             divider()
+            heading("Google Colab GPU Offload", section: supportsSections ? true : nil)
+
+            if case .offloadingToColab(let fileName, let stage, let frac) = state {
+                progress(frac, label: .plain("\(fileName): \(stage)"))
+                button("cancel_dictation", "Cancel Colab Job", style: .destructive)
+            }
+
+            switch colabAvailability {
+            case .available(let path, let version, let balance, let isAuth):
+                let balanceLabel = balance.map { String(format: "%.1f compute units · ", $0) } ?? ""
+                let sub = isAuth
+                    ? "\(balanceLabel)\(path)"
+                    : "Not authenticated · run 'colab auth login'"
+                row(
+                    nil,
+                    .plain("Colab CLI \(version)"),
+                    subtitle: .plain(sub),
+                    icon: isAuth ? "checkmark.circle.fill" : "exclamationmark.triangle"
+                )
+            case .notInstalled(let installHint):
+                row(
+                    nil,
+                    "Colab CLI not installed",
+                    subtitle: .plain("Install with: \(installHint)"),
+                    icon: "arrow.down.circle"
+                )
+            case .error(let detail):
+                row(
+                    nil,
+                    "Colab CLI unavailable",
+                    subtitle: .plain(detail),
+                    icon: "exclamationmark.triangle"
+                )
+            case nil:
+                row(
+                    nil,
+                    "Colab CLI",
+                    subtitle: .plain("Install with: \(ColabCLIAvailability.installHint)"),
+                    icon: "cloud.bolt"
+                )
+            }
+            button("refresh_colab_status", "Check Colab CLI Status", style: .plain)
+
+            if supportsChoice {
+                choice(
+                    "settings_colab_gpu",
+                    title: "Colab GPU tier",
+                    value: prefs.colabGpuTier,
+                    options: [
+                        UIChoiceOption(value: "T4", title: "NVIDIA T4"),
+                        UIChoiceOption(value: "L4", title: "NVIDIA L4"),
+                        UIChoiceOption(value: "A100", title: "NVIDIA A100"),
+                        UIChoiceOption(value: "H100", title: "NVIDIA H100"),
+                    ]
+                )
+                choice(
+                    "settings_colab_model",
+                    title: "Colab Whisper model",
+                    value: prefs.colabModel,
+                    options: [
+                        UIChoiceOption(value: "large-v3-turbo", title: "Whisper Large v3 Turbo"),
+                        UIChoiceOption(value: "large-v3", title: "Whisper Large v3"),
+                        UIChoiceOption(value: "medium", title: "Whisper Medium"),
+                    ]
+                )
+            }
+
+            toggle(
+                "settings_colab_diarize",
+                "Speaker diarization on Colab",
+                isOn: prefs.colabDiarize,
+                help: supportsSections ? "Uses whisperx + pyannote on Colab GPU (requires HF_TOKEN)." : nil
+            )
+
+            divider()
             heading("macOS Permissions", section: supportsSections ? true : nil)
             row(
                 nil,
@@ -455,6 +574,31 @@ extension ScribeTool {
                 prefs.showIslandStatus = on
                 host.setValue(.bool(on), for: "showIslandStatus")
                 publishStatusAndCommands()
+            }
+            return .page(settingsPage())
+
+        case "refresh_colab_status":
+            refreshColabAvailability(renderSettings: true)
+            return .keep
+
+        case "settings_colab_gpu":
+            if let picked = event.text, !picked.isEmpty {
+                prefs.colabGpuTier = picked
+                host.setValue(.string(picked), for: "colabGpuTier")
+            }
+            return .page(settingsPage())
+
+        case "settings_colab_model":
+            if let picked = event.text, !picked.isEmpty {
+                prefs.colabModel = picked
+                host.setValue(.string(picked), for: "colabModel")
+            }
+            return .page(settingsPage())
+
+        case "settings_colab_diarize":
+            if let on = event.isOn {
+                prefs.colabDiarize = on
+                host.setValue(.bool(on), for: "colabDiarize")
             }
             return .page(settingsPage())
 
