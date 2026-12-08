@@ -348,9 +348,10 @@ What we learned:
   controls took 6–13 seconds of the 20; a person who also has to notice the notification would
   often miss it. Raised to 45 seconds on 2026-12-07 (helper API v1.18); the Mac form waits that
   long when the phone doesn't answer.
-  On a real Nest Hub even 45 seconds ran out while typing one form by touch, so v1.19 lets a
-  screen say someone is still answering: the deadline moves 45 seconds on with each ping, never
-  past `--permission-wait` (120 seconds by default).
+  On a real Nest Hub even 45 seconds ran out, once before anyone reached the display and once
+  while typing one form by touch. v1.19 lets a screen say someone is still answering, and v1.22 makes
+  the window `--form-wait`, 90 seconds by default and settable in Remote's settings. Each ping moves
+  the deadline one window on, never past `--permission-wait` (120 seconds by default).
 - **The repo's vulnerability scan does not read `maven_install.json`.** The seven new artifacts
   were checked against OSV directly (no advisories).
 

@@ -147,6 +147,7 @@ can see from Activity Monitor.
 | `--gh-extra-repos`  | *(empty)*                          | comma-separated `owner/repo` whose open PRs are listed whoever wrote them |
 | `--exec-dir`        | *(empty = the agent's cwd, `~`)*   | working directory for console commands and macros; point it at the repo so `bazel run //:tidy` finds its workspace |
 | `--permission-wait` | `120s`                             | how long a Claude Code permission prompt waits for the phone before the Mac dialog shows; clamped to 5s–140s |
+| `--form-wait`       | `90s`                              | how long an MCP form or link waits for a screen before the Mac form shows, and how far each "still answering" ping from a screen pushes it; clamped to 10s–140s and never past `--permission-wait` |
 
 `bazel run //apps/mobile/vitruvian-remote/macagent:install` passes every flag after `--` straight through into the
 LaunchAgent plist, so the v1.2 flags are installed the same way the older ones

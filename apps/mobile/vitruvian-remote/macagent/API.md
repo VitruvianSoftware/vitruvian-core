@@ -904,7 +904,7 @@ when the hook hangs up, and `{"decision":"ask"}` on timeout. For `permission`, `
 the Mac dialog stays open while the phone has the question; whichever answers first wins (v1.14
 clears the phone's copy when the Mac wins). **A `form` is different:** Claude Code shows the Mac
 form only after the hook replies (measured on Claude Code 2.1.336), so a form waits for the phone
-at most 45 seconds, or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18). Its entry's `expires_at`
+at most `--form-wait` (90 seconds by default), or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18, 45 before v1.22). Its entry's `expires_at`
 says so. The ntfy title says what kind of question it
 is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
 
@@ -1159,3 +1159,15 @@ and passes it through into `vitruvian-remote://pair?...&lan=...` when LAN mode i
   `403 Forbidden` by `macagent`.
 - SSE streams (`/api/events`, `/api/audio`, or `Content-Type: text/event-stream`) stream chunks
   directly without buffering and close the upstream connection cleanly on client disconnect.
+
+# v1.22: a longer, settable form window
+
+A form or link waited 45 seconds on a screen before it moved to the Mac (v1.18), and a `/busy` call
+(v1.19) pushed it back by the same 45 seconds. On a real Nest Hub the first 45 seconds ran out
+before anyone had walked over to the display.
+
+**The window is now `--form-wait`, 90 seconds by default** (clamped to 10–140 seconds, and never
+longer than `--permission-wait`). Remote's settings page in Atrium sets it ("Screen wait for MCP
+forms and links"). `POST /v1/claude/questions/busy` now moves the deadline to `--form-wait` from
+now, with the same limits as before: never past `--permission-wait` after the question arrived, and
+never earlier than it already is. Nothing else changes; `expires_at` still carries each deadline.

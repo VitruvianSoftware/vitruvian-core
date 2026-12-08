@@ -217,6 +217,7 @@ public enum RemotePages {
         public static let settingsCancelUnpair = "settingsCancelUnpair"
         public static let permissionHookToggle = "permissionHookToggle"
         public static let permissionWaitSeconds = "permissionWaitSeconds"
+        public static let formWaitSeconds = "formWaitSeconds"
         public static let mcpBridgeStatus = "mcpBridgeStatus"
         public static let copyMCPCommand = "copyMCPCommand"
 
@@ -842,6 +843,14 @@ public enum RemotePages {
                 title: .plain("Phone wait timeout before Mac dialog (5–140 seconds)"),
                 value: "\(state.settings.clampedPermissionWaitSeconds)",
                 placeholder: .plain("120")
+            )
+        )
+        blocks.append(
+            field(
+                Block.formWaitSeconds,
+                title: .plain("Screen wait for MCP forms and links before the Mac (10–140 seconds)"),
+                value: "\(state.settings.clampedFormWaitSeconds)",
+                placeholder: .plain("90")
             )
         )
 

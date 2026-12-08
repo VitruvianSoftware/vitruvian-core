@@ -724,7 +724,7 @@ pub mod tests {
         pub store: Store,
         pub perms: PermissionBroker,
         pub permission_wait: Duration,
-        /// The first window for forms and links (the agent uses `FORM_PHONE_WAIT`).
+        /// The first window for forms and links (the agent uses `--form-wait`).
         pub form_wait: Duration,
         pub settings: PathBuf,
         pub hook_command: String,
@@ -738,7 +738,7 @@ pub mod tests {
 
     impl PermAgent {
         pub fn new(wait: Duration) -> Self {
-            Self::with_form_wait(wait, crate::questions::FORM_PHONE_WAIT)
+            Self::with_form_wait(wait, crate::questions::FORM_WAIT_DEFAULT)
         }
 
         /// A test agent whose forms and links first wait `form_wait`.
