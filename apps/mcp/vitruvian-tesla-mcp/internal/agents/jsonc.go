@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -154,17 +155,312 @@ func trailingEnd(doc string, i int) int {
 	return j
 }
 
+type jsoncPut int
+
+const (
+	jsoncAdded jsoncPut = iota
+	jsoncReplaced
+	jsoncUnchanged
+)
+
+func hasJSONCMember(doc string, path ...string) (bool, error) {
+	if len(path) == 0 {
+		return false, errors.New("empty path")
+	}
+	root, err := parseJSONC(doc)
+	if err != nil {
+		return false, err
+	}
+	return root.lookup(path...), nil
+}
+
+func jsoncMemberValue(doc string, path ...string) (any, bool, error) {
+	if len(path) == 0 {
+		return nil, false, errors.New("empty path")
+	}
+	root, err := parseJSONC(doc)
+	if err != nil {
+		return nil, false, err
+	}
+	obj := root
+	for _, key := range path[:len(path)-1] {
+		i := obj.index(key)
+		if i < 0 || obj.members[i].obj == nil {
+			return nil, false, nil
+		}
+		obj = obj.members[i].obj
+	}
+	idx := obj.index(path[len(path)-1])
+	if idx < 0 {
+		return nil, false, nil
+	}
+	m := obj.members[idx]
+	var v any
+	if err := json.Unmarshal([]byte(stripJSONC(doc[m.valueStart:m.valueEnd])), &v); err != nil {
+		return nil, true, nil
+	}
+	return v, true, nil
+}
+
+func stripJSONC(text string) string {
+	const (
+		inCode = iota
+		inStr
+		inLine
+		inBlock
+	)
+	var noComments strings.Builder
+	noComments.Grow(len(text))
+	state := inCode
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		var next byte
+		if i+1 < len(text) {
+			next = text[i+1]
+		}
+		switch state {
+		case inCode:
+			switch {
+			case c == '"':
+				state = inStr
+				noComments.WriteByte(c)
+			case c == '/' && next == '/':
+				state = inLine
+				i++
+			case c == '/' && next == '*':
+				state = inBlock
+				noComments.WriteByte(' ')
+				i++
+			default:
+				noComments.WriteByte(c)
+			}
+		case inStr:
+			noComments.WriteByte(c)
+			if c == '\\' && i+1 < len(text) {
+				noComments.WriteByte(next)
+				i++
+			} else if c == '"' {
+				state = inCode
+			}
+		case inLine:
+			if c == '\n' {
+				state = inCode
+				noComments.WriteByte(c)
+			}
+		case inBlock:
+			if c == '*' && next == '/' {
+				state = inCode
+				i++
+			}
+		}
+	}
+	clean := noComments.String()
+	var out strings.Builder
+	out.Grow(len(clean))
+	inString := false
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if inString {
+			out.WriteByte(c)
+			if c == '\\' && i+1 < len(clean) {
+				out.WriteByte(clean[i+1])
+				i++
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			out.WriteByte(c)
+			continue
+		}
+		if c == ',' {
+			rest := strings.TrimLeft(clean[i+1:], " \t\r\n")
+			if strings.HasPrefix(rest, "}") || strings.HasPrefix(rest, "]") {
+				continue
+			}
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
+
+func putJSONCMember(doc string, parents []string, key string, value any) (string, jsoncPut, error) {
+	if strings.TrimSpace(doc) == "" {
+		inner := map[string]any{key: value}
+		for i := len(parents) - 1; i >= 0; i-- {
+			inner = map[string]any{parents[i]: inner}
+		}
+		text, err := prettyJSONC(inner, "  ", 0, "\n")
+		if err != nil {
+			return doc, jsoncUnchanged, err
+		}
+		return text + "\n", jsoncAdded, nil
+	}
+	root, err := parseJSONC(doc)
+	if err != nil {
+		return doc, jsoncUnchanged, err
+	}
+	obj := root
+	depth := 0
+	var missing []string
+	for i, p := range parents {
+		j := obj.index(p)
+		if j < 0 {
+			missing = parents[i:]
+			break
+		}
+		if obj.members[j].obj == nil {
+			return doc, jsoncUnchanged, fmt.Errorf("%q is not an object", p)
+		}
+		obj = obj.members[j].obj
+		depth++
+	}
+	unit := indentUnitJSONC(doc, root)
+	nl := "\n"
+	if strings.Contains(doc, "\r\n") {
+		nl = "\r\n"
+	}
+	var out string
+	var put jsoncPut
+	if len(missing) == 0 {
+		if idx := obj.index(key); idx >= 0 {
+			m := obj.members[idx]
+			normVal, err := normalizeJSONValue(value)
+			if err != nil {
+				return doc, jsoncUnchanged, err
+			}
+			var existing any
+			if json.Unmarshal([]byte(doc[m.valueStart:m.valueEnd]), &existing) == nil && reflect.DeepEqual(existing, normVal) {
+				return doc, jsoncUnchanged, nil
+			}
+			text, err := prettyJSONC(value, unit, depth+1, nl)
+			if err != nil {
+				return doc, jsoncUnchanged, err
+			}
+			out = doc[:m.valueStart] + text + doc[m.valueEnd:]
+			put = jsoncReplaced
+		} else {
+			out, err = addJSONCMember(doc, obj, key, value, unit, depth, nl)
+			if err != nil {
+				return doc, jsoncUnchanged, err
+			}
+			put = jsoncAdded
+		}
+	} else {
+		inner := map[string]any{key: value}
+		for i := len(missing) - 1; i >= 1; i-- {
+			inner = map[string]any{missing[i]: inner}
+		}
+		out, err = addJSONCMember(doc, obj, missing[0], inner, unit, depth, nl)
+		if err != nil {
+			return doc, jsoncUnchanged, err
+		}
+		put = jsoncAdded
+	}
+	check, err := parseJSONC(out)
+	if err != nil {
+		return doc, jsoncUnchanged, fmt.Errorf("the edit would break the file: %w", err)
+	}
+	full := append(append([]string(nil), parents...), key)
+	if !check.lookup(full...) {
+		return doc, jsoncUnchanged, errors.New("the edit did not leave the entry in the file")
+	}
+	return out, put, nil
+}
+
+func normalizeJSONValue(v any) (any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func indentUnitJSONC(doc string, root *jsoncObject) string {
+	if len(root.members) == 0 {
+		return "  "
+	}
+	keyStart := root.members[0].keyStart
+	ls := strings.LastIndexByte(doc[:keyStart], '\n') + 1
+	lead := doc[ls:keyStart]
+	if lead != "" && strings.TrimSpace(lead) == "" {
+		return lead
+	}
+	return "  "
+}
+
+func prettyJSONC(value any, unit string, depth int, nl string) (string, error) {
+	b, err := json.MarshalIndent(value, "", unit)
+	if err != nil {
+		return "", err
+	}
+	pad := strings.Repeat(unit, depth)
+	return strings.ReplaceAll(string(b), "\n", nl+pad), nil
+}
+
+func addJSONCMember(doc string, obj *jsoncObject, key string, value any, unit string, depth int, nl string) (string, error) {
+	keyBytes, err := json.Marshal(key)
+	if err != nil {
+		return "", err
+	}
+	keyJSON := string(keyBytes)
+	innerPad := strings.Repeat(unit, depth+1)
+	outerPad := strings.Repeat(unit, depth)
+	prettyVal, err := prettyJSONC(value, unit, depth+1, nl)
+	if err != nil {
+		return "", err
+	}
+	member := keyJSON + ": " + prettyVal
+	oneLine := !strings.Contains(doc[obj.open:obj.close], "\n")
+	if len(obj.members) == 0 {
+		between := doc[obj.open+1 : obj.close]
+		if strings.TrimSpace(between) == "" {
+			return doc[:obj.open+1] + nl + innerPad + member + nl + outerPad + doc[obj.close:], nil
+		}
+		return doc[:obj.open+1] + nl + innerPad + member + doc[obj.open+1:], nil
+	}
+	last := obj.members[len(obj.members)-1]
+	if oneLine {
+		compactBytes, err := json.Marshal(value)
+		if err != nil {
+			return "", err
+		}
+		compact := keyJSON + ": " + string(compactBytes)
+		at := last.valueEnd
+		sep := ", "
+		if last.comma >= 0 {
+			at = last.comma + 1
+			sep = " "
+		}
+		return doc[:at] + sep + compact + doc[at:], nil
+	}
+	if last.comma >= 0 {
+		at := lineRestEnd(doc, last.comma+1)
+		return doc[:at] + nl + innerPad + member + "," + doc[at:], nil
+	}
+	at := lineRestEnd(doc, last.valueEnd)
+	return doc[:last.valueEnd] + "," + doc[last.valueEnd:at] + nl + innerPad + member + doc[at:], nil
+}
+
 type jsoncObject struct {
 	open    int
+	close   int
 	members []jsoncMember
 }
 
 type jsoncMember struct {
-	key      string
-	keyStart int
-	valueEnd int
-	comma    int          // -1 when no comma follows
-	obj      *jsoncObject // set when the value is an object
+	key        string
+	keyStart   int
+	valueStart int
+	valueEnd   int
+	comma      int          // -1 when no comma follows
+	obj        *jsoncObject // set when the value is an object
 }
 
 func (o *jsoncObject) index(key string) int {
@@ -193,7 +489,11 @@ func (o *jsoncObject) lookup(path ...string) bool {
 }
 
 func parseJSONC(doc string) (*jsoncObject, error) {
-	p := &jsoncParser{s: doc}
+	start := 0
+	if strings.HasPrefix(doc, "\ufeff") {
+		start = 3
+	}
+	p := &jsoncParser{s: doc, i: start}
 	if err := p.space(); err != nil {
 		return nil, err
 	}
@@ -306,6 +606,7 @@ func (p *jsoncParser) object() (*jsoncObject, error) {
 			return nil, err
 		}
 		if p.i < len(p.s) && p.s[p.i] == '}' {
+			o.close = p.i
 			p.i++
 			return o, nil
 		}
@@ -321,6 +622,10 @@ func (p *jsoncParser) object() (*jsoncObject, error) {
 		if err := p.expect(':'); err != nil {
 			return nil, err
 		}
+		if err := p.space(); err != nil {
+			return nil, err
+		}
+		m.valueStart = p.i
 		if m.obj, err = p.value(); err != nil {
 			return nil, err
 		}
@@ -337,6 +642,7 @@ func (p *jsoncParser) object() (*jsoncObject, error) {
 			if err := p.expect('}'); err != nil {
 				return nil, err
 			}
+			o.close = p.i - 1
 			return o, nil
 		}
 	}

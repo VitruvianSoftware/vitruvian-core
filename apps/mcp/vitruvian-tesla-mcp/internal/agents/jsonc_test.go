@@ -21,6 +21,7 @@
 package agents
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -227,5 +228,61 @@ func TestRemoveJSONCMemberRealOpenCodeConfig(t *testing.T) {
       },
 `, "", 1); got != want {
 		t.Errorf("more than the entry changed:\n%s", got)
+	}
+}
+
+func TestPutAndReadJSONCMember(t *testing.T) {
+	entry := map[string]any{"command": "/usr/local/bin/teslactl", "args": []string{"mcp"}}
+
+	// Empty document creates parent objects.
+	doc, put, err := putJSONCMember("", []string{"mcpServers"}, "vitruvian-tesla-mcp", entry)
+	if err != nil || put != jsoncAdded {
+		t.Fatalf("empty doc: put=%v err=%v", put, err)
+	}
+	if ok, err := hasJSONCMember(doc, "mcpServers", "vitruvian-tesla-mcp"); err != nil || !ok {
+		t.Fatalf("hasJSONCMember: ok=%v err=%v", ok, err)
+	}
+	gotVal, found, err := jsoncMemberValue(doc, "mcpServers", "vitruvian-tesla-mcp")
+	if err != nil || !found {
+		t.Fatalf("jsoncMemberValue: found=%v err=%v", found, err)
+	}
+	wantVal := map[string]any{"command": "/usr/local/bin/teslactl", "args": []any{"mcp"}}
+	if !reflect.DeepEqual(gotVal, wantVal) {
+		t.Fatalf("val = %#v, want %#v", gotVal, wantVal)
+	}
+
+	// Re-putting the same value is unchanged.
+	doc2, put, err := putJSONCMember(doc, []string{"mcpServers"}, "vitruvian-tesla-mcp", entry)
+	if err != nil || put != jsoncUnchanged || doc2 != doc {
+		t.Fatalf("unchanged: put=%v err=%v", put, err)
+	}
+
+	// Comments and sibling entries survive add, replace, and remove.
+	commented := `{
+  // Keep this note.
+  "mcpServers": {
+    "other": { "command": "/bin/other" } // trailing note
+  }
+}
+`
+	added, put, err := putJSONCMember(commented, []string{"mcpServers"}, "vitruvian-tesla-mcp", entry)
+	if err != nil || put != jsoncAdded {
+		t.Fatalf("add to commented: put=%v err=%v", put, err)
+	}
+	if !strings.Contains(added, "// Keep this note.") || !strings.Contains(added, "// trailing note") {
+		t.Fatalf("lost comments:\n%s", added)
+	}
+
+	updatedEntry := map[string]any{"command": "/opt/bin/teslactl", "args": []string{"mcp"}}
+	replaced, put, err := putJSONCMember(added, []string{"mcpServers"}, "vitruvian-tesla-mcp", updatedEntry)
+	if err != nil || put != jsoncReplaced || !strings.Contains(replaced, "/opt/bin/teslactl") {
+		t.Fatalf("replace: put=%v err=%v\n%s", put, err, replaced)
+	}
+	removed, ok, err := removeJSONCMember(replaced, "mcpServers", "vitruvian-tesla-mcp")
+	if err != nil || !ok {
+		t.Fatalf("remove: ok=%v err=%v", ok, err)
+	}
+	if !strings.Contains(removed, "// Keep this note.") || strings.Contains(removed, "teslactl") {
+		t.Fatalf("after remove:\n%s", removed)
 	}
 }

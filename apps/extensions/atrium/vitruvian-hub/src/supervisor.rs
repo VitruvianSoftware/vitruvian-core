@@ -40,7 +40,10 @@ use crate::sha256;
 const CAST_POLL_EVERY: Duration = Duration::from_secs(5);
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const PHONE_HTTP_TIMEOUT: Duration = Duration::from_secs(2);
 const DISCOVER_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_REMOTE_AGENT_URL: &str = "http://127.0.0.1:7411";
+const HUB_CLIENT_FILE: &str = "hub-client.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HubPhase {
@@ -70,9 +73,37 @@ pub struct DiscoveredDevice {
     pub touch: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemotePhone {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    pub connected: bool,
+    pub hub_active: bool,
+}
+
+impl RemotePhone {
+    pub fn display_name(&self) -> &str {
+        if !self.name.is_empty() {
+            &self.name
+        } else if !self.model.is_empty() {
+            &self.model
+        } else {
+            &self.id
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubProfile {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct HubPreferences {
     pub default_display_ip: String,
+    pub default_phone_profile: String,
     pub auto_cast: bool,
     pub lan_access: String,
     pub allow_marketplace: bool,
@@ -83,6 +114,7 @@ impl Default for HubPreferences {
     fn default() -> Self {
         Self {
             default_display_ip: String::new(),
+            default_phone_profile: String::new(),
             auto_cast: false,
             lan_access: "none".to_string(),
             allow_marketplace: false,
@@ -97,8 +129,11 @@ pub struct HubSnapshot {
     pub port: Option<u16>,
     pub hub_url: Option<String>,
     pub admin_token: String,
+    pub client_token: String,
     pub casts: Vec<CastScreen>,
     pub discovered: Vec<DiscoveredDevice>,
+    pub remote_phones: Vec<RemotePhone>,
+    pub profiles: Vec<HubProfile>,
     pub last_notice: Option<String>,
     pub discovering: bool,
     pub log_path: PathBuf,
@@ -119,16 +154,32 @@ impl HubSnapshot {
     }
 
     pub fn active_cast_count(&self) -> usize {
-        self.casts.iter().filter(|c| c.phase == "showing").count()
+        let cast_count = self.casts.iter().filter(|c| c.phase == "showing").count();
+        let phone_count = self.remote_phones.iter().filter(|p| p.hub_active).count();
+        cast_count + phone_count
     }
 }
 
 pub enum SupervisorCmd {
     Start,
     Discover,
-    Cast { ip: String, name: String },
+    Cast {
+        ip: String,
+        name: String,
+    },
+    CastPhone {
+        device_id: String,
+        name: String,
+        show: String,
+    },
+    StopPhone {
+        device_id: String,
+        name: String,
+    },
     RecastAll,
-    Uncast { ip: String },
+    Uncast {
+        ip: String,
+    },
     UncastAll,
     UpdatePrefs(HubPreferences),
     RepairRuntime,
@@ -180,6 +231,105 @@ fn random_token_hex() -> String {
         .unwrap_or_else(|_| format!("vhub-{}-{now}", std::process::id()))
 }
 
+fn random_distinct_token_hex(other: &str) -> String {
+    loop {
+        let tok = random_token_hex();
+        if tok != other {
+            return tok;
+        }
+    }
+}
+
+pub fn hub_client_info_path(runtime_root: &Path) -> PathBuf {
+    runtime_root.join(HUB_CLIENT_FILE)
+}
+
+pub fn write_hub_client_info(
+    runtime_root: &Path,
+    port: u16,
+    client_token: &str,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(runtime_root).map_err(|e| format!("create runtime dir: {e}"))?;
+    let target = hub_client_info_path(runtime_root);
+    let tmp = runtime_root.join(format!(".hub-client.{}.tmp", std::process::id()));
+    let body = serde_json::to_string(&json!({
+        "port": port,
+        "client_token": client_token,
+    }))
+    .map_err(|e| format!("serialize hub-client.json: {e}"))?;
+
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    let write_res = (|| -> Result<(), String> {
+        let mut file = opts
+            .open(&tmp)
+            .map_err(|e| format!("open temp hub-client.json: {e}"))?;
+        file.write_all(body.as_bytes())
+            .and_then(|()| file.write_all(b"\n"))
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("write hub-client.json: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("chmod hub-client.json: {e}"))?;
+        }
+        fs::rename(&tmp, &target).map_err(|e| format!("rename hub-client.json: {e}"))?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res.map(|()| target)
+}
+
+pub fn remove_hub_client_info(runtime_root: &Path) {
+    let _ = fs::remove_file(hub_client_info_path(runtime_root));
+}
+
+pub fn resolve_remote_agent_url() -> String {
+    std::env::var("VITRUVIAN_REMOTE_AGENT_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_REMOTE_AGENT_URL.to_string())
+}
+
+pub fn remote_token_candidates(env_override: Option<&str>, home: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(p) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
+        return vec![PathBuf::from(p)];
+    }
+    let mut out = Vec::new();
+    if let Some(h) = home {
+        out.push(h.join(
+            "Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.remote/config/token",
+        ));
+        out.push(h.join(".config/vitruvian-remote-agent/token"));
+    }
+    out
+}
+
+pub fn discover_remote_token() -> Option<String> {
+    let env_override = std::env::var("VITRUVIAN_REMOTE_TOKEN_FILE").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    for path in remote_token_candidates(env_override.as_deref(), home.as_deref()) {
+        if let Ok(raw) = fs::read_to_string(&path) {
+            let trimmed = raw.trim().to_string();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
 pub fn sanitize_lan_access(raw: &str) -> &'static str {
     match raw.trim() {
         "view" => "view",
@@ -202,6 +352,8 @@ impl Supervisor {
     pub fn new(data_folder: PathBuf, initial_prefs: HubPreferences) -> Self {
         let dry_run = is_dry_run(&data_folder);
         let dashhub_data = data_folder.join("dashhub");
+        let admin_token = random_token_hex();
+        let client_token = random_distinct_token_hex(&admin_token);
         let snapshot = HubSnapshot {
             phase: if dry_run {
                 HubPhase::DryRun
@@ -210,9 +362,12 @@ impl Supervisor {
             },
             port: None,
             hub_url: None,
-            admin_token: random_token_hex(),
+            admin_token,
+            client_token,
             casts: Vec::new(),
             discovered: Vec::new(),
+            remote_phones: Vec::new(),
+            profiles: Vec::new(),
             last_notice: None,
             discovering: false,
             log_path: dashhub_data.join("dashhub.log"),
@@ -279,6 +434,7 @@ struct ChildServer {
     port: u16,
     hub_url: String,
     token: String,
+    client_token: String,
     marketplace: bool,
     stdout_rx: Receiver<Value>,
 }
@@ -334,6 +490,7 @@ fn spawn_dashhub(
     upstream: &Path,
     dashhub_data: &Path,
     token: &str,
+    client_token: &str,
     prefs: &HubPreferences,
 ) -> Result<ChildServer, String> {
     seed_dashhub_settings(dashhub_data, prefs)?;
@@ -351,6 +508,7 @@ fn spawn_dashhub(
         .env("PYTHONPATH", &server_dir)
         .env("DASHHUB_BUNDLE", upstream)
         .env("VITRUVIAN_HUB_ADMIN_TOKEN", token)
+        .env("VITRUVIAN_HUB_CLIENT_TOKEN", client_token)
         .env(
             "VITRUVIAN_HUB_MARKETPLACE",
             if prefs.allow_marketplace { "1" } else { "0" },
@@ -416,6 +574,7 @@ fn spawn_dashhub(
         port,
         hub_url: ready_hub_url.unwrap_or_else(|| format!("http://127.0.0.1:{port}/")),
         token: token.to_string(),
+        client_token: client_token.to_string(),
         marketplace: prefs.allow_marketplace,
         stdout_rx: evt_rx,
     })
@@ -490,6 +649,99 @@ fn parse_discovered(val: &Value) -> Vec<DiscoveredDevice> {
         .unwrap_or_default()
 }
 
+pub fn parse_remote_phones(val: &Value) -> Vec<RemotePhone> {
+    val.get("devices")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|d| {
+                    let connected = d.get("connected").and_then(Value::as_bool).unwrap_or(false);
+                    if !connected {
+                        return None;
+                    }
+                    let has_hub_cap = d
+                        .get("capabilities")
+                        .and_then(Value::as_array)
+                        .is_some_and(|caps| caps.iter().any(|c| c.as_str() == Some("hub")));
+                    let has_hub_tool =
+                        d.get("tools")
+                            .and_then(Value::as_array)
+                            .is_some_and(|tools| {
+                                tools.iter().any(|t| {
+                                    t.as_str() == Some("hub.open")
+                                        || t.get("name").and_then(Value::as_str) == Some("hub.open")
+                                })
+                            });
+                    if !has_hub_cap && !has_hub_tool {
+                        return None;
+                    }
+                    let id = d
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    let model = d
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let name = d
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            if model.is_empty() {
+                                id.clone()
+                            } else {
+                                model.clone()
+                            }
+                        });
+                    let hub_active = d
+                        .get("hub_active")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    Some(RemotePhone {
+                        id,
+                        name,
+                        model,
+                        connected,
+                        hub_active,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_hub_profiles(val: &Value) -> Vec<HubProfile> {
+    val.get("profiles")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let id = p
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    let name = p
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    Some(HubProfile { id, name })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn refresh_cast_status(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
     if let Ok((200, val)) = http_local::request_json(
         srv.port,
@@ -504,6 +756,93 @@ fn refresh_cast_status(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
             g.casts = casts;
         }
     }
+}
+
+fn refresh_profiles(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
+    if let Ok((200, val)) = http_local::request_json(
+        srv.port,
+        "GET",
+        "/api/client/meta",
+        &srv.token,
+        None,
+        HTTP_TIMEOUT,
+    ) {
+        let profiles = parse_hub_profiles(&val);
+        if let Ok(mut g) = shared.lock() {
+            g.profiles = profiles;
+        }
+    }
+}
+
+pub fn refresh_remote_phones_from(
+    base_url: &str,
+    token: Option<&str>,
+    shared: &Arc<Mutex<HubSnapshot>>,
+) {
+    let Some(tok) = token.filter(|t| !t.trim().is_empty()) else {
+        if let Ok(mut g) = shared.lock() {
+            g.remote_phones.clear();
+        }
+        return;
+    };
+    match http_local::request_url_json(
+        base_url,
+        "GET",
+        "/v1/phone",
+        Some(tok),
+        None,
+        PHONE_HTTP_TIMEOUT,
+    ) {
+        Ok((200, val)) => {
+            let phones = parse_remote_phones(&val);
+            if let Ok(mut g) = shared.lock() {
+                g.remote_phones = phones;
+            }
+        }
+        _ => {
+            if let Ok(mut g) = shared.lock() {
+                g.remote_phones.clear();
+            }
+        }
+    }
+}
+
+fn refresh_remote_phones(shared: &Arc<Mutex<HubSnapshot>>) {
+    let tok = discover_remote_token();
+    let base_url = resolve_remote_agent_url();
+    refresh_remote_phones_from(&base_url, tok.as_deref(), shared);
+}
+
+pub fn cast_phone_request(
+    base_url: &str,
+    token: &str,
+    device_id: &str,
+    action: &str,
+    show: Option<&str>,
+) -> Result<(), String> {
+    let mut body = json!({
+        "device_id": device_id,
+        "action": action,
+    });
+    if let Some(s) = show.map(str::trim).filter(|s| !s.is_empty()) {
+        body["show"] = json!(s);
+    }
+    let (code, val) = http_local::request_url_json(
+        base_url,
+        "POST",
+        "/v1/phone/cast",
+        Some(token),
+        Some(&body),
+        HTTP_TIMEOUT,
+    )?;
+    if code != 200 || !val.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        let err = val
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("phone cast failed");
+        return Err(format!("HTTP {code}: {err}"));
+    }
+    Ok(())
 }
 
 fn run_discover_sync(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
@@ -588,6 +927,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
     let mut auto_cast_done = false;
 
     let start_all = |shared: &Arc<Mutex<HubSnapshot>>, server: &mut Option<ChildServer>| {
+        remove_hub_client_info(&layout.root);
         if let Some(old) = server.take() {
             old.stop();
         }
@@ -613,19 +953,32 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
         };
 
         set_phase(shared, HubPhase::Starting);
-        let (token, prefs) = {
-            let g = shared.lock().unwrap();
-            (g.admin_token.clone(), g.prefs.clone())
+        let (token, client_token, prefs) = {
+            let mut g = shared.lock().unwrap();
+            let fresh_client_token = random_distinct_token_hex(&g.admin_token);
+            g.client_token = fresh_client_token.clone();
+            (g.admin_token.clone(), fresh_client_token, g.prefs.clone())
         };
-        match spawn_dashhub(&python, &upstream, &dashhub_data, &token, &prefs) {
+        match spawn_dashhub(
+            &python,
+            &upstream,
+            &dashhub_data,
+            &token,
+            &client_token,
+            &prefs,
+        ) {
             Ok(srv) => {
+                let write_err =
+                    write_hub_client_info(&layout.root, srv.port, &srv.client_token).err();
                 if let Ok(mut g) = shared.lock() {
                     g.port = Some(srv.port);
                     g.hub_url = Some(srv.hub_url.clone());
                     g.phase = HubPhase::Ready;
-                    g.last_notice = None;
+                    g.last_notice = write_err.map(|e| format!("hub-client.json: {e}"));
                 }
                 refresh_cast_status(&srv, shared);
+                refresh_profiles(&srv, shared);
+                refresh_remote_phones(shared);
                 let needs_initial_discover = shared
                     .lock()
                     .map(|g| g.casts.is_empty() && g.discovered.is_empty())
@@ -636,6 +989,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 *server = Some(srv);
             }
             Err(err) => {
+                remove_hub_client_info(&layout.root);
                 set_phase(shared, HubPhase::Error(err));
             }
         }
@@ -647,9 +1001,14 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
         if let Some(srv) = server.as_mut() {
             while let Ok(evt) = srv.stdout_rx.try_recv() {
                 if evt.get("event").and_then(Value::as_str) == Some("ready") {
+                    let new_port = evt.get("port").and_then(Value::as_u64).map(|p| p as u16);
+                    if let Some(p) = new_port {
+                        srv.port = p;
+                        let _ = write_hub_client_info(&layout.root, p, &srv.client_token);
+                    }
                     if let Ok(mut g) = shared.lock() {
-                        if let Some(p) = evt.get("port").and_then(Value::as_u64) {
-                            g.port = Some(p as u16);
+                        if let Some(p) = new_port {
+                            g.port = Some(p);
                         }
                         if let Some(u) = evt.get("hub_url").and_then(Value::as_str) {
                             g.hub_url = Some(u.to_string());
@@ -666,6 +1025,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
             }
         }
         if crashed {
+            remove_hub_client_info(&layout.root);
             server = None;
         }
 
@@ -690,6 +1050,8 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
             }
             if last_poll.elapsed() >= CAST_POLL_EVERY {
                 refresh_cast_status(srv, &shared);
+                refresh_profiles(srv, &shared);
+                refresh_remote_phones(&shared);
                 last_poll = Instant::now();
             }
         }
@@ -704,6 +1066,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 start_all(&shared, &mut server);
             }
             Ok(SupervisorCmd::RepairRuntime) => {
+                remove_hub_client_info(&layout.root);
                 if let Some(old) = server.take() {
                     old.stop();
                 }
@@ -743,6 +1106,66 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                             Err(e) => format!("Cast failed: {e}"),
                         });
                     }
+                }
+            }
+            Ok(SupervisorCmd::CastPhone {
+                device_id,
+                name,
+                show,
+            }) => {
+                let display_name = if name.is_empty() {
+                    device_id.clone()
+                } else {
+                    name
+                };
+                let outcome = match discover_remote_token() {
+                    Some(tok) => {
+                        let base_url = resolve_remote_agent_url();
+                        cast_phone_request(&base_url, &tok, &device_id, "open", Some(&show))
+                    }
+                    None => Err("Vitruvian Remote pairing token not found".to_string()),
+                };
+                if outcome.is_ok() {
+                    if let Ok(mut g) = shared.lock() {
+                        if let Some(p) = g.remote_phones.iter_mut().find(|p| p.id == device_id) {
+                            p.hub_active = true;
+                        }
+                    }
+                    refresh_remote_phones(&shared);
+                }
+                if let Ok(mut g) = shared.lock() {
+                    g.last_notice = Some(match outcome {
+                        Ok(()) => format!("Casting dashboard to {display_name}"),
+                        Err(e) => format!("Phone cast failed: {e}"),
+                    });
+                }
+            }
+            Ok(SupervisorCmd::StopPhone { device_id, name }) => {
+                let display_name = if name.is_empty() {
+                    device_id.clone()
+                } else {
+                    name
+                };
+                let outcome = match discover_remote_token() {
+                    Some(tok) => {
+                        let base_url = resolve_remote_agent_url();
+                        cast_phone_request(&base_url, &tok, &device_id, "close", None)
+                    }
+                    None => Err("Vitruvian Remote pairing token not found".to_string()),
+                };
+                if outcome.is_ok() {
+                    if let Ok(mut g) = shared.lock() {
+                        if let Some(p) = g.remote_phones.iter_mut().find(|p| p.id == device_id) {
+                            p.hub_active = false;
+                        }
+                    }
+                    refresh_remote_phones(&shared);
+                }
+                if let Ok(mut g) = shared.lock() {
+                    g.last_notice = Some(match outcome {
+                        Ok(()) => format!("Stopped dashboard on {display_name}"),
+                        Err(e) => format!("Stop phone cast failed: {e}"),
+                    });
                 }
             }
             Ok(SupervisorCmd::RecastAll) => {
@@ -804,6 +1227,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 }
             }
             Ok(SupervisorCmd::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                remove_hub_client_info(&layout.root);
                 if let Some(old) = server.take() {
                     old.stop();
                 }
@@ -838,8 +1262,11 @@ mod tests {
             port: Some(47732),
             hub_url: Some("http://192.168.86.23:47732/".to_string()),
             admin_token: "abc123".to_string(),
+            client_token: "client456".to_string(),
             casts: vec![],
             discovered: vec![],
+            remote_phones: vec![],
+            profiles: vec![],
             last_notice: None,
             discovering: false,
             log_path: PathBuf::from("/tmp/dashhub.log"),
@@ -849,6 +1276,268 @@ mod tests {
             snap.editor_url().as_deref(),
             Some("http://127.0.0.1:47732/edit?token=abc123")
         );
+    }
+
+    #[test]
+    fn active_cast_count_includes_active_phones() {
+        let snap = HubSnapshot {
+            phase: HubPhase::Ready,
+            port: Some(47732),
+            hub_url: None,
+            admin_token: "a".to_string(),
+            client_token: "b".to_string(),
+            casts: vec![CastScreen {
+                ip: "192.168.1.10".to_string(),
+                name: "Nest".to_string(),
+                phase: "showing".to_string(),
+                page: true,
+                reachable: true,
+                error: None,
+            }],
+            discovered: vec![],
+            remote_phones: vec![
+                RemotePhone {
+                    id: "p1".to_string(),
+                    name: "Pixel".to_string(),
+                    model: "Pixel 9".to_string(),
+                    connected: true,
+                    hub_active: true,
+                },
+                RemotePhone {
+                    id: "p2".to_string(),
+                    name: "Spare".to_string(),
+                    model: "Pixel 7".to_string(),
+                    connected: true,
+                    hub_active: false,
+                },
+            ],
+            profiles: vec![],
+            last_notice: None,
+            discovering: false,
+            log_path: PathBuf::from("/tmp/dashhub.log"),
+            prefs: HubPreferences::default(),
+        };
+        assert_eq!(snap.active_cast_count(), 2);
+    }
+
+    #[test]
+    fn write_and_remove_hub_client_json_has_0600_mode() {
+        let tmp = std::env::temp_dir().join(format!("vhub-client-json-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let path = write_hub_client_info(&tmp, 47732, "tok-xyz").expect("write hub-client.json");
+        assert!(path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let parsed: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).expect("json");
+        assert_eq!(parsed["port"], 47732);
+        assert_eq!(parsed["client_token"], "tok-xyz");
+        remove_hub_client_info(&tmp);
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn remote_token_candidates_respect_override_and_fallbacks() {
+        let override_cands =
+            remote_token_candidates(Some("/tmp/custom-token"), Some(Path::new("/Users/test")));
+        assert_eq!(override_cands, vec![PathBuf::from("/tmp/custom-token")]);
+
+        let default_cands = remote_token_candidates(None, Some(Path::new("/Users/test")));
+        assert_eq!(
+            default_cands,
+            vec![
+                PathBuf::from("/Users/test/Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.remote/config/token"),
+                PathBuf::from("/Users/test/.config/vitruvian-remote-agent/token"),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_remote_phones_filtering_hub_capabilities_and_connected() {
+        let payload = json!({
+            "devices": [
+                {
+                    "id": "dev-1",
+                    "name": "Pixel 9 Pro",
+                    "model": "Pixel 9 Pro",
+                    "connected": true,
+                    "hub_active": true,
+                    "capabilities": ["a2ui", "hub"],
+                    "tools": ["hub.open", "hub.close"]
+                },
+                {
+                    "id": "dev-2",
+                    "name": "Desk Phone",
+                    "model": "Pixel 7",
+                    "connected": true,
+                    "hub_active": false,
+                    "capabilities": ["a2ui"],
+                    "tools": ["hub.open"]
+                },
+                {
+                    "id": "dev-3",
+                    "name": "Offline",
+                    "model": "Pixel 8",
+                    "connected": false,
+                    "hub_active": false,
+                    "capabilities": ["hub"],
+                    "tools": ["hub.open"]
+                },
+                {
+                    "id": "dev-4",
+                    "name": "No Hub",
+                    "model": "Pixel 6",
+                    "connected": true,
+                    "hub_active": false,
+                    "capabilities": ["a2ui"],
+                    "tools": ["screen.snapshot"]
+                }
+            ]
+        });
+        let phones = parse_remote_phones(&payload);
+        assert_eq!(phones.len(), 2);
+        assert_eq!(phones[0].id, "dev-1");
+        assert!(phones[0].hub_active);
+        assert_eq!(phones[1].id, "dev-2");
+        assert!(!phones[1].hub_active);
+    }
+
+    #[test]
+    fn refresh_and_cast_phone_talk_to_mock_macagent() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock macagent");
+        let port = listener.local_addr().unwrap().port();
+        let captured = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let captured_srv = Arc::clone(&captured);
+
+        let handle = thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            raw.extend_from_slice(&buf[..n]);
+                            if header_end.is_none() {
+                                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                                    header_end = Some(pos + 4);
+                                    let head = String::from_utf8_lossy(&raw[..pos]);
+                                    for line in head.lines() {
+                                        if let Some((k, v)) = line.split_once(':') {
+                                            if k.trim().eq_ignore_ascii_case("content-length") {
+                                                content_len = v.trim().parse().unwrap_or(0);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(end) = header_end {
+                                if raw.len() >= end + content_len {
+                                    break;
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let end = header_end.unwrap_or(raw.len());
+                let req = String::from_utf8_lossy(&raw[..end]).to_string();
+                let first_line = req.lines().next().unwrap_or("").to_string();
+                let body = String::from_utf8_lossy(&raw[end..]).to_string();
+                assert!(
+                    req.contains("Authorization: Bearer test-remote-tok"),
+                    "missing bearer auth: {req}"
+                );
+                captured_srv
+                    .lock()
+                    .unwrap()
+                    .push((first_line.clone(), body));
+
+                let resp_body = if first_line.starts_with("GET /v1/phone ") {
+                    json!({
+                        "devices": [{
+                            "id": "pixel-9",
+                            "name": "Pixel 9",
+                            "model": "Pixel 9",
+                            "connected": true,
+                            "hub_active": false,
+                            "capabilities": ["a2ui", "hub"],
+                            "tools": ["hub.open", "hub.close"]
+                        }]
+                    })
+                } else {
+                    json!({ "ok": true, "device_id": "pixel-9" })
+                };
+                let body_str = resp_body.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body_str.len(),
+                    body_str
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let shared = Arc::new(Mutex::new(HubSnapshot {
+            phase: HubPhase::Ready,
+            port: Some(47732),
+            hub_url: None,
+            admin_token: "a".to_string(),
+            client_token: "c".to_string(),
+            casts: vec![],
+            discovered: vec![],
+            remote_phones: vec![],
+            profiles: vec![],
+            last_notice: None,
+            discovering: false,
+            log_path: PathBuf::from("/tmp/dashhub.log"),
+            prefs: HubPreferences::default(),
+        }));
+        let base_url = format!("http://127.0.0.1:{port}");
+        refresh_remote_phones_from(&base_url, Some("test-remote-tok"), &shared);
+        {
+            let g = shared.lock().unwrap();
+            assert_eq!(g.remote_phones.len(), 1);
+            assert_eq!(g.remote_phones[0].id, "pixel-9");
+            assert!(!g.remote_phones[0].hub_active);
+        }
+
+        cast_phone_request(
+            &base_url,
+            "test-remote-tok",
+            "pixel-9",
+            "open",
+            Some("profile:work"),
+        )
+        .expect("cast open");
+        cast_phone_request(&base_url, "test-remote-tok", "pixel-9", "close", None)
+            .expect("cast close");
+        handle.join().unwrap();
+
+        let log = captured.lock().unwrap();
+        assert_eq!(log.len(), 3);
+        assert!(log[0].0.starts_with("GET /v1/phone "));
+        assert!(log[1].0.starts_with("POST /v1/phone/cast "));
+        let open_body: Value = serde_json::from_str(&log[1].1).unwrap();
+        assert_eq!(open_body["device_id"], "pixel-9");
+        assert_eq!(open_body["action"], "open");
+        assert_eq!(open_body["show"], "profile:work");
+        let close_body: Value = serde_json::from_str(&log[2].1).unwrap();
+        assert_eq!(close_body["action"], "close");
+        assert!(close_body.get("show").is_none());
     }
 
     #[test]

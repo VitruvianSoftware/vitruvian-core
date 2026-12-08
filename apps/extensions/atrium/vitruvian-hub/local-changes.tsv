@@ -48,8 +48,9 @@ plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the sh
 promo/	deleted	109 MB upstream promotional media excluded to stay well below Atrium's extension bundle size limit.
 server/dashhub/paths.py	modified	Patch 001: honors DASHHUB_BUNDLE so bin/tool runs DashHub directly against the bundled upstream/ folder.
 server/dashhub/power.py	modified	Patch 005: adds stdlib ctypes macOS (darwin) IOKit sleep/wake watcher (IORegisterForSystemPower + CFRunLoop) so sleep notifies Cast screens and wake triggers CastKeeper immediately.
-server/dashhub/routes/base.py	modified	Patch 002: enforces VITRUVIAN_HUB_ADMIN_TOKEN on admin/PC routes.
+server/dashhub/routes/base.py	modified	Patch 002 & 006: enforces VITRUVIAN_HUB_ADMIN_TOKEN on admin/PC routes and downgrades X-Vitruvian-Hub-Client requests to control role under VITRUVIAN_HUB_CLIENT_TOKEN.
 server/dashhub/routes/extensions.py	modified	Patch 002: gates marketplace installs behind VITRUVIAN_HUB_MARKETPLACE=1.
+server/dashhub/web.py	modified	Patch 006: preserves phone_client control role in SSE/manifest and adds GET /api/client/meta for control/admin clients.
 server/requirements.txt	deleted	Upstream loose requirements file replaced by hash-locked binary wheel locks in python/requirements-{arm64,x86_64}.lock.
 server/test_audio_features.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_core.py	deleted	Upstream server test omitted from the shipped runtime bundle.

@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Unit tests for Vitruvian Hub local security & bundle patches (001 & 002)."""
+"""Unit tests for Vitruvian Hub local security & bundle patches (001, 002 & 006)."""
 
 import asyncio
 import importlib
@@ -61,6 +61,15 @@ def _load_routes_modules():
     class _HTTPBadRequest(Exception):
         pass
 
+    class _HTTPNotFound(Exception):
+        pass
+
+    class _HTTPNotAcceptable(Exception):
+        pass
+
+    class _HTTPConflict(Exception):
+        pass
+
     class _HTTPFound(Exception):
         def __init__(self, location):
             super().__init__(location)
@@ -81,6 +90,9 @@ def _load_routes_modules():
     aiohttp_web.middleware = lambda fn: fn
     aiohttp_web.HTTPForbidden = _HTTPForbidden
     aiohttp_web.HTTPBadRequest = _HTTPBadRequest
+    aiohttp_web.HTTPNotFound = _HTTPNotFound
+    aiohttp_web.HTTPNotAcceptable = _HTTPNotAcceptable
+    aiohttp_web.HTTPConflict = _HTTPConflict
     aiohttp_web.HTTPFound = _HTTPFound
     aiohttp_web.json_response = lambda data, status=200, **_kw: {
         "status": status,
@@ -144,7 +156,8 @@ def _load_routes_modules():
             inserted = True
         routes_base = importlib.import_module("dashhub.routes.base")
         routes_ext = importlib.import_module("dashhub.routes.extensions")
-        return aiohttp_web, routes_base, routes_ext
+        routes_web = importlib.import_module("dashhub.web")
+        return aiohttp_web, routes_base, routes_ext, routes_web
     finally:
         if inserted:
             sys.path.remove(str(_SERVER_DIR))
@@ -178,9 +191,21 @@ class _FakeRequest(dict):
         self.app = {"refused": {}}
 
 
+_LOADED = None
+
+
+def _get_routes_modules():
+    global _LOADED
+    if _LOADED is None:
+        _LOADED = _load_routes_modules()
+    return _LOADED
+
+
 class SecurityPatchesTest(unittest.TestCase):
     def setUp(self):
-        self.web, self.routes_base, self.routes_ext = _load_routes_modules()
+        self.web, self.routes_base, self.routes_ext, self.routes_web = (
+            _get_routes_modules()
+        )
 
     def test_paths_honors_dashhub_bundle_env(self):
         bundle_dir = str(_SERVER_DIR.parent)
@@ -250,6 +275,159 @@ class SecurityPatchesTest(unittest.TestCase):
             self.assertEqual(res_install["status"], 403)
             res_manual = asyncio.run(self.routes_ext.market_manual(req))
             self.assertEqual(res_manual["status"], 403)
+
+    def test_client_token_forces_control_role_and_blocks_admin(self):
+        settings = {
+            "port": 44444,
+            "pc_ip": "192.168.1.50",
+            "casts": [],
+            "clients": [],
+            "others": "none",
+        }
+        middleware = self.routes_base.guard(settings)
+
+        async def ok_handler(req):
+            return req
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "VITRUVIAN_HUB_ADMIN_TOKEN": "admin-secret-123",
+                "VITRUVIAN_HUB_CLIENT_TOKEN": "client-secret-456",
+            },
+        ):
+            # Valid client header from loopback forces role="control" and phone_client=True.
+            req_root = _FakeRequest(
+                "/",
+                headers={
+                    "Host": "127.0.0.1:44444",
+                    "Origin": "http://127.0.0.1:44444",
+                    "X-Vitruvian-Hub-Client": "client-secret-456",
+                },
+            )
+            res = asyncio.run(middleware(req_root, ok_handler))
+            self.assertEqual(res["role"], "control")
+            self.assertTrue(res.get("phone_client"))
+
+            # Control actions (POST /api/press/...) work with rewritten Origin and Host.
+            req_press = _FakeRequest(
+                "/api/press/w1",
+                method="POST",
+                headers={
+                    "Host": "127.0.0.1:44444",
+                    "Origin": "http://127.0.0.1:44444",
+                    "X-Vitruvian-Hub-Client": "client-secret-456",
+                },
+            )
+            res_press = asyncio.run(middleware(req_press, ok_handler))
+            self.assertEqual(res_press["role"], "control")
+
+            # Admin and PC-only routes remain 403 Forbidden, even with admin bearer/cookie!
+            for blocked_path in (
+                "/api/admin/settings",
+                "/api/admin/deck",
+                "/edit",
+                "/setup",
+                "/app",
+            ):
+                req_blocked = _FakeRequest(
+                    blocked_path,
+                    headers={
+                        "Host": "127.0.0.1:44444",
+                        "Origin": "http://127.0.0.1:44444",
+                        "X-Vitruvian-Hub-Client": "client-secret-456",
+                        "Authorization": "Bearer admin-secret-123",
+                    },
+                    cookies={"vhub_admin": "admin-secret-123"},
+                )
+                with self.assertRaises(self.web.HTTPForbidden, msg=blocked_path):
+                    asyncio.run(middleware(req_blocked, ok_handler))
+
+            # Wrong client token from loopback must be rejected (never falls back to admin).
+            req_wrong = _FakeRequest(
+                "/",
+                headers={"X-Vitruvian-Hub-Client": "wrong-token"},
+            )
+            with self.assertRaises(self.web.HTTPForbidden):
+                asyncio.run(middleware(req_wrong, ok_handler))
+
+    def test_client_meta_and_manifest_respect_control_role(self):
+        settings = {
+            "port": 44444,
+            "pc_ip": "192.168.1.50",
+            "casts": [],
+            "clients": [{"ip": "192.168.1.77", "can": "view"}],
+            "others": "none",
+        }
+        middleware = self.routes_base.guard(settings)
+
+        class _StubHost:
+            def __init__(self):
+                self.deck = {
+                    "profiles": [{"id": "work", "name": "Work"}],
+                    "pages": [{"id": "main", "name": "Main", "icon": "grid"}],
+                    "apis": [
+                        {
+                            "id": "api1",
+                            "name": "SecretAPI",
+                            "every": 60,
+                            "open": True,
+                            "enabled": True,
+                            "headers": {"Authorization": "Bearer secret"},
+                            "body": "secret-body",
+                        }
+                    ],
+                }
+
+            def manifest(self, admin):
+                return {"plugins": [{"id": "p", "admin_seen": admin}]}
+
+        host = _StubHost()
+
+        async def call_meta(req):
+            req.app["host"] = host
+            req.app["settings"] = settings
+            return await self.routes_web.client_meta(req)
+
+        async def call_manifest(req):
+            req.app["host"] = host
+            req.app["settings"] = settings
+            return await self.routes_web.manifest(req)
+
+        with mock.patch.dict(
+            os.environ, {"VITRUVIAN_HUB_CLIENT_TOKEN": "client-secret-456"}
+        ):
+            req_client = _FakeRequest(
+                "/api/client/meta",
+                headers={"X-Vitruvian-Hub-Client": "client-secret-456"},
+            )
+            meta_resp = asyncio.run(middleware(req_client, call_meta))
+            self.assertEqual(meta_resp["status"], 200)
+            self.assertEqual(
+                meta_resp["data"]["profiles"], [{"id": "work", "name": "Work"}]
+            )
+            self.assertEqual(
+                meta_resp["data"]["pages"],
+                [{"id": "main", "name": "Main", "icon": "grid"}],
+            )
+
+            req_manifest = _FakeRequest(
+                "/api/manifest",
+                headers={"X-Vitruvian-Hub-Client": "client-secret-456"},
+            )
+            man_resp = asyncio.run(middleware(req_manifest, call_manifest))
+            self.assertEqual(man_resp["data"]["access"], "control")
+            self.assertFalse(man_resp["data"]["plugins"][0]["admin_seen"])
+
+            # View-only client must be forbidden on /api/client/meta.
+            req_view = _FakeRequest("/api/client/meta", remote="192.168.1.77")
+            with self.assertRaises(self.web.HTTPForbidden):
+                asyncio.run(middleware(req_view, call_meta))
+
+            # _screen_deck redacts API headers/body when role != "admin".
+            redacted = self.routes_web._screen_deck(host.deck, "control")
+            self.assertNotIn("headers", redacted["apis"][0])
+            self.assertNotIn("body", redacted["apis"][0])
 
 
 if __name__ == "__main__":
