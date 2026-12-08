@@ -204,6 +204,116 @@ esac
         }
     }
 
+    /// Fake `uv` and `curl` on PATH, optionally with `google-colab-cli`
+    /// already installed under `<root>/uv/tools/google-colab-cli`.
+    fn uv_tool(&mut self, installed: Option<(&str, bool)>, latest: &str) -> PathBuf {
+        let dir = self.root.join("uvbin");
+        let tools_dir = self.root.join("uv/tools");
+        let pkg_dir = tools_dir.join("google-colab-cli");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&tools_dir).unwrap();
+
+        write_exec(
+            &dir.join("curl"),
+            &format!(
+                r#"#!/bin/sh
+echo "curl $*" >> "$DEVTOOL_LOG"
+echo '{{"info":{{"name":"google-colab-cli","version":"{latest}","yanked":false}}}}'
+"#
+            ),
+        );
+
+        write_exec(
+            &dir.join("uv"),
+            &format!(
+                r#"#!/bin/sh
+echo "uv[$(pwd -P)] $*" >> "$DEVTOOL_LOG"
+case "$1 $2" in
+"tool list")
+  if [ -f "{pkg_dir}/VERSION" ]; then
+    echo "google-colab-cli v$(cat "{pkg_dir}/VERSION") ({pkg_dir})"
+    echo "- colab ({dir}/colab)"
+  else
+    echo "No tools installed"
+  fi
+  ;;
+"tool install")
+  if [ -n "$FAKE_UV_FAIL" ]; then
+    echo "uv error fake failure" >&2
+    exit 1
+  fi
+  for a in "$@"; do last=$a; done
+  case "$last" in
+    *==*) ver=${{last##*==}} ;;
+    *) ver="{latest}" ;;
+  esac
+  mkdir -p "{pkg_dir}/bin"
+  printf '%s' "$ver" > "{pkg_dir}/VERSION"
+  rm -f "{pkg_dir}/BROKEN"
+  [ -n "$FAKE_STAY_BROKEN" ] && touch "{pkg_dir}/BROKEN"
+  cat > "{pkg_dir}/bin/colab" <<'SCRIPT'
+#!/bin/sh
+PKG="{pkg_dir}"
+if [ -f "$PKG/BROKEN" ]; then
+  echo "ModuleNotFoundError: No module named 'colab_cli'" >&2
+  exit 1
+fi
+if [ "$1" = "version" ]; then
+  echo "Version: $(cat "$PKG/VERSION")"
+else
+  echo "unexpected flag: $*" >&2
+  exit 2
+fi
+SCRIPT
+  chmod +x "{pkg_dir}/bin/colab"
+  ln -sf "{pkg_dir}/bin/colab" "{dir}/colab"
+  ;;
+*)
+  echo "unexpected uv args: $*" >&2
+  exit 1
+  ;;
+esac
+"#,
+                pkg_dir = pkg_dir.display(),
+                dir = dir.display(),
+                latest = latest,
+            ),
+        );
+
+        if let Some((ver, broken)) = installed {
+            std::fs::create_dir_all(pkg_dir.join("bin")).unwrap();
+            std::fs::write(pkg_dir.join("VERSION"), ver).unwrap();
+            if broken {
+                std::fs::write(pkg_dir.join("BROKEN"), "").unwrap();
+            }
+            write_exec(
+                &pkg_dir.join("bin/colab"),
+                &format!(
+                    r#"#!/bin/sh
+PKG="{}"
+if [ -f "$PKG/BROKEN" ]; then
+  echo "ModuleNotFoundError: No module named 'colab_cli'" >&2
+  exit 1
+fi
+if [ "$1" = "version" ]; then
+  echo "Version: $(cat "$PKG/VERSION")"
+else
+  echo "unexpected flag: $*" >&2
+  exit 2
+fi
+"#,
+                    pkg_dir.display()
+                ),
+            );
+            symlink(pkg_dir.join("bin/colab"), dir.join("colab")).unwrap();
+        }
+
+        if !self.path.contains(&dir) {
+            self.path.push(dir);
+        }
+        pkg_dir
+    }
+
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Out {
         let mut path = self.path.clone();
         path.push(PathBuf::from("/usr/bin"));
@@ -337,7 +447,7 @@ fn status_without_a_name_covers_every_tool_and_ignores_ones_not_installed() {
     w.npm_prefix("a", "0.173.0", false);
     let o = w.run(&["status"], &[]);
     assert_eq!(o.code, 0, "{}", o.all());
-    for t in ["codex", "opencode", "claude"] {
+    for t in ["codex", "opencode", "claude", "colab"] {
         assert!(
             o.stdout.contains(&format!("{t}  (")),
             "{t} missing:\n{}",
@@ -684,4 +794,153 @@ fn list_shows_each_tool_and_how_it_is_installed() {
     );
     assert!(o.stdout.contains("npm global package"), "{}", o.stdout);
     assert!(o.stdout.contains("Homebrew cask"), "{}", o.stdout);
+    assert!(
+        o.stdout.contains("colab")
+            && o.stdout.contains("google-colab-cli")
+            && o.stdout.contains("uv Python tool"),
+        "{}",
+        o.stdout
+    );
+}
+
+#[test]
+fn uv_tool_fresh_install_runs_in_home_and_verifies_colab_version() {
+    let mut w = World::new("uv-install");
+    let pkg_dir = w.uv_tool(None, "0.8.1");
+    let o = w.run(&["install", "colab"], &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let home = std::fs::canonicalize(w.root.join("home")).unwrap();
+    let log = w.log();
+    assert!(
+        log.contains(&format!(
+            "uv[{}] tool install google-colab-cli",
+            home.display()
+        )),
+        "{log}"
+    );
+    assert!(!log.contains("uninstall"), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(pkg_dir.join("VERSION")).unwrap(),
+        "0.8.1"
+    );
+    assert!(
+        o.stdout.contains("ok: colab 0.8.1 runs from"),
+        "{}",
+        o.stdout
+    );
+}
+
+#[test]
+fn uv_tool_upgrade_uses_upgrade_flag_without_uninstalling() {
+    let mut w = World::new("uv-upgrade");
+    let pkg_dir = w.uv_tool(Some(("0.7.0", false)), "0.8.1");
+    let o = w.run(&["upgrade", "colab"], &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let log = w.log();
+    assert!(
+        log.contains("tool install --upgrade google-colab-cli"),
+        "{log}"
+    );
+    assert!(!log.contains("uninstall"), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(pkg_dir.join("VERSION")).unwrap(),
+        "0.8.1"
+    );
+    assert!(
+        o.stdout.contains("ok: colab 0.8.1 runs from"),
+        "{}",
+        o.stdout
+    );
+}
+
+#[test]
+fn uv_tool_broken_copy_is_repaired_with_force_and_status_reports_package_version() {
+    let mut w = World::new("uv-broken");
+    let pkg_dir = w.uv_tool(Some(("0.8.0", true)), "0.8.1");
+    let st = w.run(&["status", "colab"], &[]);
+    assert_eq!(st.code, 1, "{}", st.all());
+    assert!(st.stdout.contains("BROKEN"), "{}", st.stdout);
+    assert!(st.stdout.contains("package 0.8.0"), "{}", st.stdout);
+    assert!(st.stdout.contains("ModuleNotFoundError"), "{}", st.stdout);
+
+    let o = w.run(&["install", "colab"], &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let log = w.log();
+    assert!(
+        log.contains("tool install --force --upgrade google-colab-cli"),
+        "{log}"
+    );
+    assert!(!log.contains("uninstall"), "{log}");
+    assert_eq!(
+        std::fs::read_to_string(pkg_dir.join("VERSION")).unwrap(),
+        "0.8.1"
+    );
+}
+
+#[test]
+fn uv_tool_pinned_version_skips_pypi_and_installs_exact_pin() {
+    let mut w = World::new("uv-pin");
+    let pkg_dir = w.uv_tool(Some(("0.8.1", false)), "0.8.1");
+    let o = w.run(&["install", "colab", "--version", "0.8.0"], &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    let log = w.log();
+    assert!(
+        !log.contains("curl "),
+        "pinned install must not query PyPI: {log}"
+    );
+    assert!(
+        log.contains("tool install --force google-colab-cli==0.8.0"),
+        "{log}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(pkg_dir.join("VERSION")).unwrap(),
+        "0.8.0"
+    );
+}
+
+#[test]
+fn uv_tool_dry_run_queries_pypi_only_and_changes_nothing() {
+    let mut w = World::new("uv-dry-run");
+    let pkg_dir = w.uv_tool(Some(("0.7.0", false)), "0.8.1");
+    let o = w.run(&["upgrade", "colab", "--dry-run"], &[]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert!(
+        o.stdout
+            .contains("uv tool install --upgrade google-colab-cli"),
+        "{}",
+        o.stdout
+    );
+    assert!(o.stdout.contains("dry run"), "{}", o.stdout);
+    assert!(!w.log().contains("tool install"), "{}", w.log());
+    assert_eq!(
+        std::fs::read_to_string(pkg_dir.join("VERSION")).unwrap(),
+        "0.7.0"
+    );
+}
+
+#[test]
+fn uv_tool_failed_reinstall_leaves_working_copy_working() {
+    let mut w = World::new("uv-force-fails");
+    let pkg_dir = w.uv_tool(Some(("0.8.1", false)), "0.8.1");
+    let o = w.run(&["install", "colab", "--force"], &[("FAKE_UV_FAIL", "1")]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(!w.log().contains("uninstall"), "{}", w.log());
+    assert!(o.stderr.contains("nothing was uninstalled"), "{}", o.stderr);
+    let st = w.run(&["status", "colab"], &[]);
+    assert_eq!(st.code, 0, "{}", st.all());
+    assert!(st.stdout.contains("verdict: OK"), "{}", st.stdout);
+    assert_eq!(
+        std::fs::read_to_string(pkg_dir.join("VERSION")).unwrap(),
+        "0.8.1"
+    );
+}
+
+#[test]
+fn uv_tool_failed_check_after_install_reports_exact_error() {
+    let mut w = World::new("uv-verify-fails");
+    w.uv_tool(None, "0.8.1");
+    let o = w.run(&["install", "colab"], &[("FAKE_STAY_BROKEN", "1")]);
+    assert_eq!(o.code, 2, "{}", o.all());
+    assert!(o.stderr.contains("still fails"), "{}", o.stderr);
+    assert!(o.stderr.contains("ModuleNotFoundError"), "{}", o.stderr);
 }

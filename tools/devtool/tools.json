@@ -1,5 +1,5 @@
 {
-  "_comment": "The tools //tools/devtool may install. Nothing else is accepted. method is one of: npm (a global npm package), brew (a Homebrew formula), brew-cask (a Homebrew cask). package is the registry or Homebrew name. bin is the command on PATH (defaults to the key). check is the argument list that proves it runs (defaults to [\"--version\"]); its output must contain a version number. See tools/devtool/README.md for how to add one.",
+  "_comment": "The tools //tools/devtool may install. Nothing else is accepted. method is one of: npm (a global npm package), brew (a Homebrew formula), brew-cask (a Homebrew cask), uv-tool (a Python CLI installed via uv tool). package is the registry or Homebrew name. bin is the command on PATH (defaults to the key). check is the argument list that proves it runs (defaults to [\"--version\"]); its output must contain a version number. See tools/devtool/README.md for how to add one.",
   "tools": {
     "codex": {
       "method": "npm",
@@ -21,6 +21,13 @@
       "bin": "claude",
       "check": ["--version"],
       "note": "Claude Code, from the Homebrew cask claude-code@latest, the latest-release channel (the plain claude-code cask is the stable channel and trails it; it is a different cask, so naming it would add a second copy). A Homebrew install does not update itself, so this is how it moves."
+    },
+    "colab": {
+      "method": "uv-tool",
+      "package": "google-colab-cli",
+      "bin": "colab",
+      "check": ["version"],
+      "note": "Official Google Colab CLI (google-colab-cli on PyPI, Python >= 3.12). Uses `colab version` rather than `--version`."
     }
   }
 }

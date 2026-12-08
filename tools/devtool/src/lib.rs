@@ -58,7 +58,7 @@ usage: bazel run //tools/devtool -- <command> [options]
   upgrade <name> | --all        move to the latest version
 
 options:
-  --version X     install exactly X (npm tools only)
+  --version X     install exactly X (npm and uv-tool tools)
   --force         reinstall even if it is current and working
   --all-copies    also repair other npm copies of the tool on PATH
   --dry-run       print the commands, run nothing that changes the machine
@@ -76,6 +76,8 @@ pub enum Method {
     Brew,
     /// A Homebrew cask.
     BrewCask,
+    /// A Python CLI tool installed via `uv tool`.
+    UvTool,
 }
 
 impl Method {
@@ -84,6 +86,7 @@ impl Method {
             Method::Npm => "npm global package",
             Method::Brew => "Homebrew formula",
             Method::BrewCask => "Homebrew cask",
+            Method::UvTool => "uv Python tool",
         }
     }
 }
@@ -124,10 +127,11 @@ pub fn parse_tools(text: &str) -> Result<BTreeMap<String, Tool>, String> {
             Some("npm") => Method::Npm,
             Some("brew") => Method::Brew,
             Some("brew-cask") => Method::BrewCask,
+            Some("uv-tool") => Method::UvTool,
             other => {
                 return Err(format!(
-                    "tools.json: {name}: method must be npm, brew or brew-cask, got {other:?}"
-                ))
+                "tools.json: {name}: method must be npm, brew, brew-cask or uv-tool, got {other:?}"
+            ))
             }
         };
         let package = field("package")
@@ -464,6 +468,8 @@ pub enum Origin {
     Npm(PathBuf),
     BrewFormula,
     BrewCask,
+    /// A Python CLI installed by `uv tool` under this environment directory.
+    UvTool(PathBuf),
     /// A version-manager shim, which runs whatever the manager has selected.
     Shim,
     Other,
@@ -475,6 +481,7 @@ impl Origin {
             Origin::Npm(p) => format!("npm, prefix {}", p.display()),
             Origin::BrewFormula => "Homebrew formula".to_string(),
             Origin::BrewCask => "Homebrew cask".to_string(),
+            Origin::UvTool(p) => format!("uv tool, env {}", p.display()),
             Origin::Shim => {
                 "version-manager shim: runs whichever copy the manager selects".to_string()
             }
@@ -511,6 +518,20 @@ fn npm_prefix_of(real: &Path, package: &str) -> Option<PathBuf> {
     s.find(&marker).map(|i| PathBuf::from(&s[..i]))
 }
 
+fn uv_tool_dir_of(real: &Path, package: &str) -> Option<PathBuf> {
+    let s = real.to_string_lossy();
+    let lower = package.to_ascii_lowercase();
+    let hyphen = lower.replace('_', "-");
+    let under = lower.replace('-', "_");
+    for candidate in [package, hyphen.as_str(), under.as_str()] {
+        let marker = format!("/uv/tools/{candidate}/");
+        if let Some(i) = s.find(&marker) {
+            return Some(PathBuf::from(&s[..i + marker.len() - 1]));
+        }
+    }
+    None
+}
+
 fn classify(tool: &Tool, path: &Path, real: &Path) -> Origin {
     let s = real.to_string_lossy();
     if let Some(prefix) = npm_prefix_of(real, &tool.package) {
@@ -520,6 +541,8 @@ fn classify(tool: &Tool, path: &Path, real: &Path) -> Origin {
     {
         // Checked before Homebrew: mise itself is usually a Homebrew formula.
         Origin::Shim
+    } else if let Some(env_dir) = uv_tool_dir_of(real, &tool.package) {
+        Origin::UvTool(env_dir)
     } else if s.contains("/Cellar/") {
         Origin::BrewFormula
     } else if s.contains("/Caskroom/") {
@@ -569,6 +592,7 @@ fn probe(env: &Env, tool: &Tool, path: &Path) -> Health {
 /// Every copy of the tool on PATH, in PATH order. The first one is the one that runs.
 pub fn scan_copies(env: &Env, tool: &Tool) -> Vec<Copy> {
     let mut copies: Vec<Copy> = Vec::new();
+    let mut uv_installed_version: Option<Option<String>> = None;
     for path in env.find_all(&tool.bin) {
         let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         // PATH often lists a directory twice, or two directories that link to one file.
@@ -581,6 +605,16 @@ pub fn scan_copies(env: &Env, tool: &Tool) -> Vec<Copy> {
         let origin = classify(tool, &path, &real);
         let package_version = match &origin {
             Origin::Npm(prefix) => package_version(prefix, &tool.package),
+            Origin::UvTool(_) => uv_installed_version
+                .get_or_insert_with(|| {
+                    env.find_all("uv")
+                        .into_iter()
+                        .next()
+                        .and_then(|uv| uv_tool_list(env, &uv).ok())
+                        .and_then(|list| list.get(&normalize_py_pkg(&tool.package)).cloned())
+                        .map(|e| e.version)
+                })
+                .clone(),
             _ => None,
         };
         let health = probe(env, tool, &path);
@@ -698,6 +732,111 @@ fn brew_info(env: &Env, brew: &Path, tool: &Tool) -> Result<BrewInfo, String> {
     parse_brew_info(&o.stdout, cask)
 }
 
+/// One tool entry parsed from `uv tool list [--show-paths]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UvToolEntry {
+    pub package: String,
+    pub version: String,
+    pub env_dir: Option<PathBuf>,
+    pub bins: BTreeMap<String, Option<PathBuf>>,
+}
+
+fn normalize_py_pkg(name: &str) -> String {
+    name.to_ascii_lowercase().replace('_', "-")
+}
+
+fn split_uv_paren(s: &str) -> (&str, Option<PathBuf>) {
+    if let Some(rest) = s.strip_suffix(')') {
+        if let Some((head, path)) = rest.rsplit_once(" (") {
+            return (head.trim(), Some(PathBuf::from(path)));
+        }
+    }
+    (s, None)
+}
+
+/// Parses `uv tool list [--show-paths]` output, keyed by normalized package name.
+pub fn parse_uv_tool_list(output: &str) -> BTreeMap<String, UvToolEntry> {
+    let mut out: BTreeMap<String, UvToolEntry> = BTreeMap::new();
+    let mut current_key: Option<String> = None;
+    for raw in output.lines() {
+        let line = raw.trim_end();
+        if line.trim().is_empty() || line.trim() == "No tools installed" {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("- ") {
+            if let Some(key) = &current_key {
+                let (bin_name, bin_path) = split_uv_paren(rest.trim());
+                if let Some(entry) = out.get_mut(key) {
+                    entry.bins.insert(bin_name.to_string(), bin_path);
+                }
+            }
+            continue;
+        }
+        let (head, env_dir) = split_uv_paren(line.trim());
+        let mut parts = head.split_whitespace();
+        if let (Some(pkg), Some(ver_raw)) = (parts.next(), parts.next()) {
+            let version = ver_raw.trim_start_matches('v').to_string();
+            let key = normalize_py_pkg(pkg);
+            out.insert(
+                key.clone(),
+                UvToolEntry {
+                    package: pkg.to_string(),
+                    version,
+                    env_dir,
+                    bins: BTreeMap::new(),
+                },
+            );
+            current_key = Some(key);
+        } else {
+            current_key = None;
+        }
+    }
+    out
+}
+
+fn uv_tool_list(env: &Env, uv: &Path) -> Result<BTreeMap<String, UvToolEntry>, String> {
+    let args = vec![
+        "tool".to_string(),
+        "list".to_string(),
+        "--show-paths".to_string(),
+    ];
+    let o = run_capture(uv, &args, None, &env.home, env.timeout);
+    if !o.ok() {
+        return Err(format!("`uv tool list` failed: {}", o.detail()));
+    }
+    Ok(parse_uv_tool_list(&o.stdout))
+}
+
+/// Reads PyPI's `https://pypi.org/pypi/<package>/json` response for the latest version.
+pub fn parse_pypi_latest(json: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(json)
+        .map_err(|e| format!("PyPI JSON response could not be parsed: {e}"))?;
+    let info = v.get("info").ok_or("PyPI JSON has no \"info\" object")?;
+    if info.get("yanked").and_then(|x| x.as_bool()) == Some(true) {
+        return Err("PyPI marks the latest release as yanked".to_string());
+    }
+    let ver = info
+        .get("version")
+        .and_then(|x| x.as_str())
+        .ok_or("PyPI JSON gives no info.version")?;
+    extract_version(ver).ok_or_else(|| format!("PyPI answered {ver:?} for the latest version"))
+}
+
+fn pypi_latest(env: &Env, tool: &Tool) -> Result<String, String> {
+    let curl = env
+        .find_all("curl")
+        .into_iter()
+        .next()
+        .ok_or_else(|| "no curl on PATH; cannot query PyPI".to_string())?;
+    let url = format!("https://pypi.org/pypi/{}/json", tool.package);
+    let args = vec!["-fsSL".to_string(), url.clone()];
+    let o = run_capture(&curl, &args, None, &env.home, env.timeout);
+    if !o.ok() {
+        return Err(format!("`curl -fsSL {url}` failed: {}", o.detail()));
+    }
+    parse_pypi_latest(&o.stdout)
+}
+
 // ---------------------------------------------------------------- deciding
 
 /// What a copy needs.
@@ -804,6 +943,53 @@ fn brew_steps(brew: &Path, tool: &Tool, action: Action, already_installed: bool)
     args.push(tool.package.clone());
     vec![Step {
         program: brew.to_path_buf(),
+        args,
+        path_first: None,
+    }]
+}
+
+/// The one `uv tool install` command that installs, upgrades or repairs a Python CLI.
+///
+/// It never uninstalls first, so a failure cannot leave the user without the
+/// tool they had. A broken copy or `--force` adds `--force`; an unpinned
+/// upgrade adds `--upgrade`.
+fn uv_tool_steps(
+    uv: &Path,
+    package: &str,
+    want: &str,
+    pinned: bool,
+    action: Action,
+    in_uv_list: bool,
+) -> Vec<Step> {
+    let mut args = vec!["tool".to_string(), "install".to_string()];
+    match action {
+        Action::Reinstall => {
+            args.push("--force".to_string());
+            if !pinned {
+                args.push("--upgrade".to_string());
+            }
+        }
+        Action::Upgrade => {
+            if pinned {
+                args.push("--force".to_string());
+            } else {
+                args.push("--upgrade".to_string());
+            }
+        }
+        Action::Install | Action::Current => {
+            if in_uv_list {
+                args.push("--force".to_string());
+            }
+        }
+    }
+    let spec = if pinned {
+        format!("{package}=={want}")
+    } else {
+        package.to_string()
+    };
+    args.push(spec);
+    vec![Step {
+        program: uv.to_path_buf(),
         args,
         path_first: None,
     }]
@@ -1074,12 +1260,18 @@ fn status_one(env: &Env, tool: &Tool, asked_by_name: bool) -> bool {
         Method::Npm => {
             npm_for_runner(env, &copies).and_then(|(h, _)| npm_latest(env, &h.npm, tool))
         }
-        _ => env
+        Method::Brew | Method::BrewCask => env
             .find_all("brew")
             .into_iter()
             .next()
             .ok_or_else(|| "no brew on PATH".to_string())
             .and_then(|b| brew_info(env, &b, tool).map(|i| i.latest)),
+        Method::UvTool => env
+            .find_all("uv")
+            .into_iter()
+            .next()
+            .ok_or_else(|| "no uv on PATH".to_string())
+            .and_then(|_| pypi_latest(env, tool)),
     };
     println!("{}  ({}: {})", tool.name, tool.method.label(), tool.package);
     match &latest {
@@ -1193,6 +1385,7 @@ fn apply(env: &Env, tool: &Tool, opts: &Opts, mode: Mode) -> Result<i32, String>
     match tool.method {
         Method::Npm => apply_npm(env, tool, opts, &copies),
         Method::Brew | Method::BrewCask => apply_brew(env, tool, opts, &copies),
+        Method::UvTool => apply_uv_tool(env, tool, opts, &copies),
     }
 }
 
@@ -1347,26 +1540,7 @@ fn apply_npm(env: &Env, tool: &Tool, opts: &Opts, copies: &[Copy]) -> Result<i32
             verify(env, tool, &bin, &want, pinned)?;
         }
     }
-    let after = scan_copies(env, tool);
-    let first = after
-        .first()
-        .ok_or_else(|| format!("installed, but `{}` is still not on PATH", tool.bin))?;
-    match &first.health {
-        Health::Works(v) if meets(v, &want, pinned) => {
-            println!("ok: {} {} runs from {}", tool.name, v, first.path.display());
-            Ok(EXIT_OK)
-        }
-        Health::Works(v) => Err(format!(
-            "installed {want}, but `{}` on PATH is {} and still runs {v}. A different copy comes first on PATH.",
-            tool.bin,
-            first.path.display()
-        )),
-        Health::Broken { why, detail } => Err(format!(
-            "installed, but `{}` ({}) still does not run: {why}\n{detail}",
-            first.path.display(),
-            tool.check.join(" ")
-        )),
-    }
+    verify_first_on_path(env, tool, &want, pinned, None)
 }
 
 fn verify(env: &Env, tool: &Tool, bin: &Path, want: &str, pinned: bool) -> Result<(), String> {
@@ -1379,6 +1553,36 @@ fn verify(env: &Env, tool: &Tool, bin: &Path, want: &str, pinned: bool) -> Resul
         Health::Broken { why, detail } => Err(format!(
             "installed, but `{} {}` still fails ({why}):\n{detail}",
             bin.display(),
+            tool.check.join(" ")
+        )),
+    }
+}
+
+fn verify_first_on_path(
+    env: &Env,
+    tool: &Tool,
+    want: &str,
+    pinned: bool,
+    missing_hint: Option<&str>,
+) -> Result<i32, String> {
+    let after = scan_copies(env, tool);
+    let first = after.first().ok_or_else(|| match missing_hint {
+        Some(h) => format!("installed, but `{}` is still not on PATH ({h})", tool.bin),
+        None => format!("installed, but `{}` is still not on PATH", tool.bin),
+    })?;
+    match &first.health {
+        Health::Works(v) if meets(v, want, pinned) => {
+            println!("ok: {} {} runs from {}", tool.name, v, first.path.display());
+            Ok(EXIT_OK)
+        }
+        Health::Works(v) => Err(format!(
+            "installed {want}, but `{}` on PATH is {} and still runs {v}. A different copy comes first on PATH.",
+            tool.bin,
+            first.path.display()
+        )),
+        Health::Broken { why, detail } => Err(format!(
+            "installed, but `{}` ({}) still does not run: {why}\n{detail}",
+            first.path.display(),
             tool.check.join(" ")
         )),
     }
@@ -1457,24 +1661,96 @@ fn apply_brew(env: &Env, tool: &Tool, opts: &Opts, copies: &[Copy]) -> Result<i3
             )
         })?;
     }
-    let after = scan_copies(env, tool);
-    let first = after
-        .first()
-        .ok_or_else(|| format!("installed, but `{}` is still not on PATH", tool.bin))?;
-    match &first.health {
-        Health::Works(v) if meets(v, &want, false) => {
-            println!("ok: {} {} runs from {}", tool.name, v, first.path.display());
-            Ok(EXIT_OK)
+    verify_first_on_path(env, tool, &want, false, None)
+}
+
+fn apply_uv_tool(env: &Env, tool: &Tool, opts: &Opts, copies: &[Copy]) -> Result<i32, String> {
+    let uv = env
+        .find_all("uv")
+        .into_iter()
+        .next()
+        .ok_or("no uv on PATH; install uv first")?;
+    let uv_list = uv_tool_list(env, &uv).unwrap_or_default();
+    let in_uv_list = uv_list.contains_key(&normalize_py_pkg(&tool.package));
+
+    let pinned = opts.version.is_some();
+    let want = match &opts.version {
+        Some(v) => v.clone(),
+        None => pypi_latest(env, tool)?,
+    };
+    println!(
+        "{}: {} {}, using {}",
+        tool.name,
+        if pinned { "pinned to" } else { "latest is" },
+        want,
+        uv.display()
+    );
+    if let Some(c) = copies.first() {
+        if !matches!(c.origin, Origin::UvTool(_)) {
+            println!(
+                "note: the copy that runs ({}) was not installed by uv tool, so uv's copy may not be the one that runs",
+                c.path.display()
+            );
         }
-        Health::Works(v) => Err(format!(
-            "installed {want}, but `{}` on PATH is {} and runs {v}",
-            tool.bin,
-            first.path.display()
-        )),
-        Health::Broken { why, detail } => Err(format!(
-            "installed, but `{}` ({}) still does not run: {why}\n{detail}",
-            first.path.display(),
-            tool.check.join(" ")
-        )),
     }
+    for c in copies.iter().skip(1) {
+        println!(
+            "other copy, left alone: {} ({}){}",
+            c.path.display(),
+            c.origin.describe(),
+            if matches!(c.health, Health::Broken { .. }) {
+                " is BROKEN"
+            } else {
+                ""
+            }
+        );
+    }
+
+    let action = decide(copies.first().map(|c| &c.health), &want, pinned, opts.force);
+    println!(
+        "  {}",
+        describe_action(action, copies.first().map(|c| &c.health))
+    );
+    if action == Action::Current {
+        println!(
+            "{} {} is current and runs. Nothing to do (--force reinstalls).",
+            tool.name, want
+        );
+        return Ok(EXIT_FINDING);
+    }
+
+    let steps = uv_tool_steps(&uv, &tool.package, &want, pinned, action, in_uv_list);
+    if opts.dry_run {
+        for s in &steps {
+            println!("+ {}   (dry run, not run)", s.display());
+        }
+        println!("dry run: nothing was changed.");
+        return Ok(EXIT_OK);
+    }
+    for s in &steps {
+        run_step(env, s).map_err(|e| {
+            format!(
+                "{e}\ndevtool installs over the existing copy and never uninstalls first, so nothing was uninstalled. \
+                 See what is there now with: bazel run //tools/devtool -- status {}",
+                tool.name
+            )
+        })?;
+    }
+
+    if let Ok(after_list) = uv_tool_list(env, &uv) {
+        if let Some(entry) = after_list.get(&normalize_py_pkg(&tool.package)) {
+            if let Some(Some(bin_path)) = entry.bins.get(&tool.bin) {
+                if bin_path.exists() {
+                    verify(env, tool, bin_path, &want, pinned)?;
+                }
+            }
+        }
+    }
+    verify_first_on_path(
+        env,
+        tool,
+        &want,
+        pinned,
+        Some("add uv's tool bin directory, e.g. ~/.local/bin, to PATH"),
+    )
 }
