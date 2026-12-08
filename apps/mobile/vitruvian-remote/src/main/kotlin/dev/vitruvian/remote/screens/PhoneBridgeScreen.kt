@@ -563,7 +563,7 @@ private fun CommsMirrorSection(state: RemoteState) {
   }
 
   VSwitch(
-      checked = state.agentPauseMusic?.pauseOnCall == true,
+      checked = state.agentPauseMusic?.enabled == true,
       onCheckedChange = { state.togglePauseOnCall() },
       enabled = (state.paired || state.isDemoMode) && !state.pauseMusicPending,
       label = "Pause Mac media during calls",

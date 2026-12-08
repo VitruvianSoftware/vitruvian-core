@@ -8862,22 +8862,29 @@ public class RemoteState(
 
   public fun togglePauseOnCall() {
     if (isDemoMode) {
-      val next = !(agentPauseMusic?.pauseOnCall ?: false)
-      agentPauseMusic = AgentPauseMusicState(pauseOnCall = next, autoPaused = false, inCall = false)
+      val next = !(agentPauseMusic?.enabled ?: false)
+      agentPauseMusic =
+          AgentPauseMusicState(
+              enabled = next,
+              resumeAfterCall = true,
+              pausedByCall = false,
+              pausedPlayers = emptyList(),
+              lastCallState = "",
+          )
       return
     }
     if (pauseMusicPending) return
     val client = actClient("pause on call") ?: return
-    val next = !(agentPauseMusic?.pauseOnCall ?: false)
+    val next = !(agentPauseMusic?.enabled ?: false)
     pauseMusicPending = true
     scope.launch {
       try {
-        runCatching { client.setPauseMusic(next) }
+        runCatching { client.setPauseMusic(enabled = next) }
             .onSuccess { updated ->
               agentPauseMusic = updated
               log(
                   "ok",
-                  if (updated.pauseOnCall) "media · pause Mac music on call enabled"
+                  if (updated.enabled) "media · pause Mac music on call enabled"
                   else "media · pause Mac music on call disabled",
               )
             }

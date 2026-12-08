@@ -144,69 +144,6 @@ public data class AgentNode(
     val roles: List<String>,
 )
 
-/** One macOS audio output device reported inside `GET /v1/audio`. */
-public data class AgentAudioDevice(
-    val id: String,
-    val name: String,
-    val uid: String,
-    val isDefault: Boolean,
-    val volumePercent: Int?,
-    val muted: Boolean?,
-    val supportsVolume: Boolean,
-)
-
-/** `GET /v1/audio` - the Mac's output volume, mute state, and available output devices. */
-public data class AgentAudio(
-    val volumePercent: Int,
-    val muted: Boolean,
-    val devices: List<AgentAudioDevice> = emptyList(),
-)
-
-/** One running macOS media player from `GET /v1/media` (`mpriscontrol`). */
-public data class AgentMediaPlayer(
-    val id: String,
-    val name: String,
-    val playing: Boolean,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val durationMs: Long,
-    val positionMs: Long,
-    val canSeek: Boolean,
-)
-
-/** `GET /v1/media` and `POST /v1/media/control` response. */
-public data class AgentMediaState(
-    val available: Boolean,
-    val reason: String,
-    val activePlayer: String,
-    val players: List<AgentMediaPlayer>,
-)
-
-/** `GET /v1/inhibit` and `POST /v1/inhibit` response (`screensaver-inhibit`). */
-public data class AgentInhibitState(
-    val active: Boolean,
-    val reasons: List<String>,
-    val expiresAt: String?,
-)
-
-/** `POST /v1/presenter` response (`presenter`). */
-public data class AgentPresenterState(
-    val ok: Boolean,
-    val action: String,
-    val active: Boolean,
-    val pointerVisible: Boolean,
-    val x: Float,
-    val y: Float,
-)
-
-/** `GET /v1/pausemusic` and `POST /v1/pausemusic` response (`pausemusic`). */
-public data class AgentPauseMusicState(
-    val pauseOnCall: Boolean,
-    val autoPaused: Boolean,
-    val inCall: Boolean,
-)
-
 /** One Claude Code session, as the agent infers it from `~/.claude/projects`. */
 public data class AgentSession(val project: String, val lastActive: String, val path: String)
 
@@ -900,16 +837,13 @@ public class AgentClient(
 
   public suspend fun setAudio(volumePercent: Int? = null, muted: Boolean? = null): AgentAudio =
       withContext(Dispatchers.IO) {
-        val obj = JSONObject()
-        if (volumePercent != null) obj.put("volume_percent", volumePercent.coerceIn(0, 100))
-        if (muted != null) obj.put("muted", muted)
-        parseAudio(post("/v1/audio", obj.toString()))
+        val body = Slice3Wire.encodeAudioBody(volumePercent = volumePercent, muted = muted)
+        parseAudio(post("/v1/audio", body))
       }
 
   public suspend fun setAudioDevice(id: String): AgentAudio =
       withContext(Dispatchers.IO) {
-        val body = JSONObject().put("id", id).toString()
-        parseAudio(post("/v1/audio/device", body))
+        parseAudio(post("/v1/audio/device", Slice3Wire.encodeAudioDeviceBody(id)))
       }
 
   public suspend fun media(): AgentMediaState =
@@ -921,10 +855,13 @@ public class AgentClient(
       positionMs: Long? = null,
   ): AgentMediaState =
       withContext(Dispatchers.IO) {
-        val obj = JSONObject().put("action", action)
-        if (!player.isNullOrBlank()) obj.put("player", player)
-        if (positionMs != null) obj.put("position_ms", positionMs.coerceAtLeast(0L))
-        parseMedia(post("/v1/media/control", obj.toString()))
+        val body =
+            Slice3Wire.encodeMediaControlBody(
+                action = action,
+                player = player,
+                positionMs = positionMs,
+            )
+        parseMedia(post("/v1/media/control", body))
       }
 
   public suspend fun inhibit(): AgentInhibitState =
@@ -936,9 +873,13 @@ public class AgentClient(
       ttlSeconds: Int? = null,
   ): AgentInhibitState =
       withContext(Dispatchers.IO) {
-        val obj = JSONObject().put("enabled", enabled).put("reason", reason)
-        if (ttlSeconds != null) obj.put("ttl_seconds", ttlSeconds)
-        parseInhibit(post("/v1/inhibit", obj.toString()))
+        val body =
+            Slice3Wire.encodeInhibitBody(
+                enabled = enabled,
+                reason = reason,
+                ttlSeconds = ttlSeconds,
+            )
+        parseInhibit(post("/v1/inhibit", body))
       }
 
   public suspend fun presenter(
@@ -949,20 +890,20 @@ public class AgentClient(
       dy: Float? = null,
   ): AgentPresenterState =
       withContext(Dispatchers.IO) {
-        val obj = JSONObject().put("action", action)
-        if (x != null) obj.put("x", x.toDouble())
-        if (y != null) obj.put("y", y.toDouble())
-        if (dx != null) obj.put("dx", dx.toDouble())
-        if (dy != null) obj.put("dy", dy.toDouble())
-        parsePresenter(post("/v1/presenter", obj.toString()))
+        val body = Slice3Wire.encodePresenterBody(action = action, x = x, y = y, dx = dx, dy = dy)
+        parsePresenter(post("/v1/presenter", body))
       }
 
   public suspend fun pauseMusic(): AgentPauseMusicState =
       withContext(Dispatchers.IO) { parsePauseMusic(get("/v1/pausemusic")) }
 
-  public suspend fun setPauseMusic(pauseOnCall: Boolean): AgentPauseMusicState =
+  public suspend fun setPauseMusic(
+      enabled: Boolean? = null,
+      resumeAfterCall: Boolean? = null,
+  ): AgentPauseMusicState =
       withContext(Dispatchers.IO) {
-        val body = JSONObject().put("pause_on_call", pauseOnCall).toString()
+        val body =
+            Slice3Wire.encodePauseMusicBody(enabled = enabled, resumeAfterCall = resumeAfterCall)
         parsePauseMusic(post("/v1/pausemusic", body))
       }
 
@@ -2092,88 +2033,16 @@ public class AgentClient(
       )
     }
 
-    public fun parseAudio(json: String): AgentAudio {
-      val o = JSONObject(json)
-      val devices =
-          o.optJSONArray("devices").mapObjects { d ->
-            AgentAudioDevice(
-                id = d.optString("id"),
-                name = d.optString("name"),
-                uid = d.optString("uid"),
-                isDefault = d.optBoolean("is_default", false),
-                volumePercent =
-                    if (d.has("volume_percent") && !d.isNull("volume_percent"))
-                        d.optInt("volume_percent")
-                    else null,
-                muted = if (d.has("muted") && !d.isNull("muted")) d.optBoolean("muted") else null,
-                supportsVolume = d.optBoolean("supports_volume", false),
-            )
-          }
-      return AgentAudio(
-          volumePercent = o.optInt("volume_percent", 0),
-          muted = o.optBoolean("muted", false),
-          devices = devices,
-      )
-    }
+    public fun parseAudio(json: String): AgentAudio = Slice3Wire.parseAudio(json)
 
-    public fun parseMedia(json: String): AgentMediaState {
-      val o = JSONObject(json)
-      val players =
-          o.optJSONArray("players").mapObjects { p ->
-            AgentMediaPlayer(
-                id = p.optString("id"),
-                name = p.optString("name"),
-                playing = p.optBoolean("playing", false),
-                title = p.optString("title"),
-                artist = p.optString("artist"),
-                album = p.optString("album"),
-                durationMs = p.optLong("duration_ms", 0L),
-                positionMs = p.optLong("position_ms", 0L),
-                canSeek = p.optBoolean("can_seek", false),
-            )
-          }
-      return AgentMediaState(
-          available = o.optBoolean("available", false),
-          reason = o.optString("reason"),
-          activePlayer = o.optString("active_player"),
-          players = players,
-      )
-    }
+    public fun parseMedia(json: String): AgentMediaState = Slice3Wire.parseMedia(json)
 
-    public fun parseInhibit(json: String): AgentInhibitState {
-      val o = JSONObject(json)
-      val reasonsArr = o.optJSONArray("reasons")
-      val reasons =
-          (0 until (reasonsArr?.length() ?: 0)).mapNotNull {
-            reasonsArr?.optString(it)?.takeIf { s -> s.isNotBlank() }
-          }
-      return AgentInhibitState(
-          active = o.optBoolean("active", false),
-          reasons = reasons,
-          expiresAt = o.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },
-      )
-    }
+    public fun parseInhibit(json: String): AgentInhibitState = Slice3Wire.parseInhibit(json)
 
-    public fun parsePresenter(json: String): AgentPresenterState {
-      val o = JSONObject(json)
-      return AgentPresenterState(
-          ok = o.optBoolean("ok", false),
-          action = o.optString("action"),
-          active = o.optBoolean("active", false),
-          pointerVisible = o.optBoolean("pointer_visible", false),
-          x = o.optDouble("x", 0.5).toFloat(),
-          y = o.optDouble("y", 0.5).toFloat(),
-      )
-    }
+    public fun parsePresenter(json: String): AgentPresenterState = Slice3Wire.parsePresenter(json)
 
-    public fun parsePauseMusic(json: String): AgentPauseMusicState {
-      val o = JSONObject(json)
-      return AgentPauseMusicState(
-          pauseOnCall = o.optBoolean("pause_on_call", false),
-          autoPaused = o.optBoolean("auto_paused", false),
-          inCall = o.optBoolean("in_call", false),
-      )
-    }
+    public fun parsePauseMusic(json: String): AgentPauseMusicState =
+        Slice3Wire.parsePauseMusic(json)
 
     public fun parseSessions(json: String): AgentSessions {
       val o = JSONObject(json)

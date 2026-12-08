@@ -1478,3 +1478,290 @@ public object TvWire {
     )
   }
 }
+
+// --- Slice 3 & PauseMusic (`/v1/audio`, `/v1/media`, `/v1/inhibit`, `/v1/presenter`,
+// `/v1/pausemusic`) ---
+
+/** One macOS audio output device reported inside `GET /v1/audio`. */
+public data class AgentAudioDevice(
+    val id: String,
+    val name: String,
+    val uid: String,
+    val isDefault: Boolean,
+    val volumePercent: Int?,
+    val muted: Boolean?,
+    val supportsVolume: Boolean,
+)
+
+/** `GET /v1/audio` - the Mac's output volume, mute state, and available output devices. */
+public data class AgentAudio(
+    val volumePercent: Int,
+    val muted: Boolean,
+    val devices: List<AgentAudioDevice> = emptyList(),
+)
+
+/** One running macOS media player from `GET /v1/media` (`mpriscontrol`). */
+public data class AgentMediaPlayer(
+    val id: String,
+    val name: String,
+    val playing: Boolean,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val positionMs: Long,
+    val canSeek: Boolean,
+)
+
+/** `GET /v1/media` and `POST /v1/media/control` response. */
+public data class AgentMediaState(
+    val available: Boolean,
+    val reason: String,
+    val activePlayer: String,
+    val players: List<AgentMediaPlayer>,
+)
+
+/** `GET /v1/inhibit` and `POST /v1/inhibit` response (`screensaver-inhibit`). */
+public data class AgentInhibitState(
+    val active: Boolean,
+    val reasons: List<String>,
+    val expiresAt: String?,
+)
+
+/** `POST /v1/presenter` response (`presenter`). */
+public data class AgentPresenterState(
+    val ok: Boolean,
+    val action: String,
+    val active: Boolean,
+    val pointerVisible: Boolean,
+    val x: Float,
+    val y: Float,
+)
+
+/** `GET /v1/pausemusic` and `POST /v1/pausemusic` response (`pausemusic`, API.md v1.24). */
+public data class AgentPauseMusicState(
+    val enabled: Boolean,
+    val resumeAfterCall: Boolean,
+    val pausedByCall: Boolean,
+    val pausedPlayers: List<String>,
+    val lastCallState: String,
+)
+
+/** Pure-JVM wire codecs for Slice 3 endpoints and `/v1/pausemusic`. */
+public object Slice3Wire {
+  private fun readObject(json: String): Map<*, *> =
+      runCatching { JsonReader(json).readValue() as? Map<*, *> }.getOrNull() ?: emptyMap<Any, Any>()
+
+  private fun appendFieldSep(sb: StringBuilder, first: Boolean): Boolean {
+    if (!first) sb.append(',')
+    return false
+  }
+
+  public fun parseAudio(json: String): AgentAudio {
+    val o = readObject(json)
+    val devices =
+        (o["devices"] as? List<*>).orEmpty().mapNotNull { item ->
+          val d = item as? Map<*, *> ?: return@mapNotNull null
+          AgentAudioDevice(
+              id = (d["id"] as? String).orEmpty(),
+              name = (d["name"] as? String).orEmpty(),
+              uid = (d["uid"] as? String).orEmpty(),
+              isDefault = (d["is_default"] as? Boolean) ?: false,
+              volumePercent = (d["volume_percent"] as? Number)?.toInt(),
+              muted = d["muted"] as? Boolean,
+              supportsVolume = (d["supports_volume"] as? Boolean) ?: false,
+          )
+        }
+    return AgentAudio(
+        volumePercent = (o["volume_percent"] as? Number)?.toInt() ?: 0,
+        muted = (o["muted"] as? Boolean) ?: false,
+        devices = devices,
+    )
+  }
+
+  public fun encodeAudioBody(volumePercent: Int? = null, muted: Boolean? = null): String =
+      buildString {
+        append('{')
+        var first = true
+        if (volumePercent != null) {
+          first = appendFieldSep(this, first)
+          jsonQuote("volume_percent")
+          append(':').append(volumePercent.coerceIn(0, 100))
+        }
+        if (muted != null) {
+          appendFieldSep(this, first)
+          jsonQuote("muted")
+          append(':').append(muted)
+        }
+        append('}')
+      }
+
+  public fun encodeAudioDeviceBody(id: String): String = buildString {
+    append('{')
+    jsonQuote("id")
+    append(':')
+    jsonQuote(id)
+    append('}')
+  }
+
+  public fun parseMedia(json: String): AgentMediaState {
+    val o = readObject(json)
+    val players =
+        (o["players"] as? List<*>).orEmpty().mapNotNull { item ->
+          val p = item as? Map<*, *> ?: return@mapNotNull null
+          AgentMediaPlayer(
+              id = (p["id"] as? String).orEmpty(),
+              name = (p["name"] as? String).orEmpty(),
+              playing = (p["playing"] as? Boolean) ?: false,
+              title = (p["title"] as? String).orEmpty(),
+              artist = (p["artist"] as? String).orEmpty(),
+              album = (p["album"] as? String).orEmpty(),
+              durationMs = (p["duration_ms"] as? Number)?.toLong() ?: 0L,
+              positionMs = (p["position_ms"] as? Number)?.toLong() ?: 0L,
+              canSeek = (p["can_seek"] as? Boolean) ?: false,
+          )
+        }
+    return AgentMediaState(
+        available = (o["available"] as? Boolean) ?: false,
+        reason = (o["reason"] as? String).orEmpty(),
+        activePlayer = (o["active_player"] as? String).orEmpty(),
+        players = players,
+    )
+  }
+
+  public fun encodeMediaControlBody(
+      action: String,
+      player: String? = null,
+      positionMs: Long? = null,
+  ): String = buildString {
+    append('{')
+    jsonQuote("action")
+    append(':')
+    jsonQuote(action)
+    if (!player.isNullOrBlank()) {
+      append(',')
+      jsonQuote("player")
+      append(':')
+      jsonQuote(player)
+    }
+    if (positionMs != null) {
+      append(',')
+      jsonQuote("position_ms")
+      append(':').append(positionMs.coerceAtLeast(0L))
+    }
+    append('}')
+  }
+
+  public fun parseInhibit(json: String): AgentInhibitState {
+    val o = readObject(json)
+    val reasons =
+        (o["reasons"] as? List<*>).orEmpty().mapNotNull {
+          (it as? String)?.takeIf { s -> s.isNotBlank() }
+        }
+    val expires = (o["expires_at"] as? String)?.takeIf { it.isNotBlank() && it != "null" }
+    return AgentInhibitState(
+        active = (o["active"] as? Boolean) ?: false,
+        reasons = reasons,
+        expiresAt = expires,
+    )
+  }
+
+  public fun encodeInhibitBody(
+      enabled: Boolean,
+      reason: String = "vitruvian-remote",
+      ttlSeconds: Int? = null,
+  ): String = buildString {
+    append('{')
+    jsonQuote("enabled")
+    append(':').append(enabled).append(',')
+    jsonQuote("reason")
+    append(':')
+    jsonQuote(reason)
+    if (ttlSeconds != null) {
+      append(',')
+      jsonQuote("ttl_seconds")
+      append(':').append(ttlSeconds)
+    }
+    append('}')
+  }
+
+  public fun parsePresenter(json: String): AgentPresenterState {
+    val o = readObject(json)
+    return AgentPresenterState(
+        ok = (o["ok"] as? Boolean) ?: false,
+        action = (o["action"] as? String).orEmpty(),
+        active = (o["active"] as? Boolean) ?: false,
+        pointerVisible = (o["pointer_visible"] as? Boolean) ?: false,
+        x = (o["x"] as? Number)?.toFloat() ?: 0.5f,
+        y = (o["y"] as? Number)?.toFloat() ?: 0.5f,
+    )
+  }
+
+  public fun encodePresenterBody(
+      action: String,
+      x: Float? = null,
+      y: Float? = null,
+      dx: Float? = null,
+      dy: Float? = null,
+  ): String = buildString {
+    append('{')
+    jsonQuote("action")
+    append(':')
+    jsonQuote(action)
+    if (x != null && x.isFinite()) {
+      append(',')
+      jsonQuote("x")
+      append(':').append(x.toDouble())
+    }
+    if (y != null && y.isFinite()) {
+      append(',')
+      jsonQuote("y")
+      append(':').append(y.toDouble())
+    }
+    if (dx != null && dx.isFinite()) {
+      append(',')
+      jsonQuote("dx")
+      append(':').append(dx.toDouble())
+    }
+    if (dy != null && dy.isFinite()) {
+      append(',')
+      jsonQuote("dy")
+      append(':').append(dy.toDouble())
+    }
+    append('}')
+  }
+
+  public fun parsePauseMusic(json: String): AgentPauseMusicState {
+    val o = readObject(json)
+    val pausedPlayers =
+        (o["paused_players"] as? List<*>).orEmpty().mapNotNull {
+          (it as? String)?.takeIf { s -> s.isNotBlank() }
+        }
+    return AgentPauseMusicState(
+        enabled = (o["enabled"] as? Boolean) ?: false,
+        resumeAfterCall = (o["resume_after_call"] as? Boolean) ?: true,
+        pausedByCall = (o["paused_by_call"] as? Boolean) ?: false,
+        pausedPlayers = pausedPlayers,
+        lastCallState = (o["last_call_state"] as? String).orEmpty(),
+    )
+  }
+
+  public fun encodePauseMusicBody(
+      enabled: Boolean? = null,
+      resumeAfterCall: Boolean? = null,
+  ): String = buildString {
+    append('{')
+    var first = true
+    if (enabled != null) {
+      first = appendFieldSep(this, first)
+      jsonQuote("enabled")
+      append(':').append(enabled)
+    }
+    if (resumeAfterCall != null) {
+      appendFieldSep(this, first)
+      jsonQuote("resume_after_call")
+      append(':').append(resumeAfterCall)
+    }
+    append('}')
+  }
+}

@@ -1334,4 +1334,125 @@ public class MockHostWalkTest {
     state.removeNotificationFilterPackage("com.slack")
     assertTrue(Persistence(store).notificationFilterPackages.isEmpty())
   }
+
+  @Test
+  public fun `AgentClient parses Slice 3 and pausemusic payloads and sends exact POST bodies`() {
+    val recordedBodies = linkedMapOf<String, String>()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val mediaJson =
+        """{"available":true,"reason":"","active_player":"spotify","players":[{"id":"spotify","name":"Spotify","playing":true,"title":"Everything In Its Right Place","artist":"Radiohead","album":"Kid A","duration_ms":251000,"position_ms":42000,"can_seek":true}]}"""
+    val audioJson =
+        """{"volume_percent":64,"muted":false,"devices":[{"id":"68","name":"Studio Display Speakers","uid":"AudioDevice-1","is_default":true,"volume_percent":64,"muted":false,"supports_volume":true},{"id":"72","name":"External HDMI","uid":"HDMI-1","is_default":false,"volume_percent":null,"muted":null,"supports_volume":false}]}"""
+    val inhibitJson =
+        """{"active":true,"reasons":["vitruvian-remote"],"expires_at":"2026-12-08T02:30:00Z"}"""
+    val pauseMusicJson =
+        """{"enabled":true,"resume_after_call":true,"paused_by_call":true,"paused_players":["Spotify"],"last_call_state":"offhook"}"""
+
+    fun parseObj(raw: String): Map<*, *> = JsonReader(raw).readValue() as Map<*, *>
+
+    fun respond(exchange: com.sun.net.httpserver.HttpExchange, code: Int, body: String) {
+      val bytes = body.toByteArray()
+      exchange.sendResponseHeaders(code, bytes.size.toLong())
+      exchange.responseBody.use { it.write(bytes) }
+    }
+
+    server.createContext("/v1/media/control") { ex ->
+      recordedBodies["POST /v1/media/control"] = ex.requestBody.readBytes().decodeToString()
+      respond(ex, 200, mediaJson)
+    }
+    server.createContext("/v1/media") { ex -> respond(ex, 200, mediaJson) }
+    server.createContext("/v1/audio/device") { ex ->
+      recordedBodies["POST /v1/audio/device"] = ex.requestBody.readBytes().decodeToString()
+      respond(ex, 200, audioJson)
+    }
+    server.createContext("/v1/audio") { ex ->
+      if (ex.requestMethod == "POST") {
+        recordedBodies["POST /v1/audio"] = ex.requestBody.readBytes().decodeToString()
+      }
+      respond(ex, 200, audioJson)
+    }
+    server.createContext("/v1/inhibit") { ex ->
+      if (ex.requestMethod == "POST") {
+        recordedBodies["POST /v1/inhibit"] = ex.requestBody.readBytes().decodeToString()
+      }
+      respond(ex, 200, inhibitJson)
+    }
+    server.createContext("/v1/presenter") { ex ->
+      recordedBodies["POST /v1/presenter"] = ex.requestBody.readBytes().decodeToString()
+      respond(
+          ex,
+          200,
+          """{"ok":true,"action":"pointer_move","active":true,"pointer_visible":true,"x":0.62,"y":0.38}""")
+    }
+    server.createContext("/v1/pausemusic") { ex ->
+      if (ex.requestMethod == "POST") {
+        val raw = ex.requestBody.readBytes().decodeToString()
+        recordedBodies["POST /v1/pausemusic"] = raw
+        val parsed = parseObj(raw)
+        if (!parsed.containsKey("enabled") && !parsed.containsKey("resume_after_call")) {
+          respond(ex, 400, """{"error":"enabled or resume_after_call is required"}""")
+          return@createContext
+        }
+      }
+      respond(ex, 200, pauseMusicJson)
+    }
+    server.start()
+    try {
+      val client = AgentClient("http://127.0.0.1:${server.address.port}", token = "tok")
+      runBlocking {
+        val m = client.media()
+        assertTrue(m.available)
+        assertEquals("spotify", m.activePlayer)
+        assertEquals(1, m.players.size)
+        assertTrue(m.players[0].canSeek)
+        assertEquals(251_000L, m.players[0].durationMs)
+
+        client.mediaControl(action = "seek", player = "spotify", positionMs = 90_000L)
+        val mcReq = parseObj(recordedBodies.getValue("POST /v1/media/control"))
+        assertEquals("seek", mcReq["action"])
+        assertEquals("spotify", mcReq["player"])
+        assertEquals(90_000L, (mcReq["position_ms"] as Number).toLong())
+
+        val a = client.audio()
+        assertEquals(64, a.volumePercent)
+        assertEquals(2, a.devices.size)
+        assertTrue(a.devices[0].isDefault)
+        assertNull(a.devices[1].volumePercent)
+        assertFalse(a.devices[1].supportsVolume)
+
+        client.setAudio(muted = true)
+        assertEquals(true, parseObj(recordedBodies.getValue("POST /v1/audio"))["muted"])
+
+        client.setAudioDevice("68")
+        assertEquals("68", parseObj(recordedBodies.getValue("POST /v1/audio/device"))["id"])
+
+        val inh = client.setInhibit(enabled = true, reason = "presenter", ttlSeconds = 3600)
+        assertTrue(inh.active)
+        assertEquals(listOf("vitruvian-remote"), inh.reasons)
+        val inhReq = parseObj(recordedBodies.getValue("POST /v1/inhibit"))
+        assertEquals(true, inhReq["enabled"])
+        assertEquals(3600, (inhReq["ttl_seconds"] as Number).toInt())
+
+        val pres = client.presenter(action = "pointer_move", dx = 0.12f, dy = -0.12f)
+        assertTrue(pres.ok)
+        assertTrue(pres.pointerVisible)
+        assertEquals(0.62f, pres.x, 0.001f)
+
+        val pmGet = client.pauseMusic()
+        assertTrue(pmGet.enabled)
+        assertTrue(pmGet.resumeAfterCall)
+        assertTrue(pmGet.pausedByCall)
+        assertEquals(listOf("Spotify"), pmGet.pausedPlayers)
+        assertEquals("offhook", pmGet.lastCallState)
+
+        val pmSet = client.setPauseMusic(enabled = false)
+        assertTrue(pmSet.enabled)
+        val pmReq = parseObj(recordedBodies.getValue("POST /v1/pausemusic"))
+        assertFalse(pmReq.containsKey("pause_on_call"))
+        assertEquals(false, pmReq["enabled"])
+      }
+    } finally {
+      server.stop(0)
+    }
+  }
 }
