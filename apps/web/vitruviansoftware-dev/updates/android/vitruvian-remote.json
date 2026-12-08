@@ -2,14 +2,16 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.72",
-  "versionCode": 172,
+  "version": "0.1.73",
+  "versionCode": 173,
   "minSdk": 26,
   "published": "2026-12-08",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.72/VitruvianRemote-0.1.72.apk",
-    "size": 16951615,
-    "sha256": "64c40152c47e6efdd678edca18cfcbda74c780f63915dedbe59eadb4c4933859"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.73/VitruvianRemote-0.1.73.apk",
+    "size": 17008959,
+    "sha256": "0a91befaa063f54074feab4d6216025ff453ad81844a05f4b2a4b375ae560977"
   },
-  "notes": ["KDE Connect Slice 3 media, presenter, volume, inhibit, lock"]
+  "notes": [
+    "KDE Connect Slice 4 — input fallback, commands, SAF files, opt-in LAN"
+  ]
 }
