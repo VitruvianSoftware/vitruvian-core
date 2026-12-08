@@ -24,7 +24,8 @@ package final class ExternalToolStore {
     nonisolated package static let features: [ProtocolFeature] = [.status, .choice, .preferenceOptions,
                                                                   .statusActivity, .openSettings,
                                                                   .chips, .sections, .notice, .slot,
-                                                                  .folderPicker]
+                                                                  .folderPicker, .actions, .messages,
+                                                                  .richRows, .composer]
     /// Names of the protocol this app knows but does not claim at hello,
     /// because it does not draw them yet: a tool that asks first sends it
     /// what it sends an app without them. The change that draws one moves

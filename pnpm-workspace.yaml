@@ -30,6 +30,8 @@ packages:
   - packages/design-system/web
   - apps/desktop/vitruvian-code
   - apps/desktop/vitruvian-code/macos/claude-helper
+  # Bundles the A2UI core for Vitruvian Hub's Claude questions widget.
+  - apps/extensions/atrium/vitruvian-hub/a2ui
   - apps/web/oauth-user-inspector
   - apps/web/gods-eye-view
   - apps/web/mini-party

@@ -135,6 +135,9 @@ final class ProtocolExamplesTests: XCTestCase {
         ("choiceBlock", ChoiceBlock(value: "", options: [])),
         ("uiChipOption", UIChipOption(value: "", title: "", on: false)),
         ("chipsBlock", ChipsBlock(options: [])),
+        ("uiAction", UIAction(id: "", title: "")),
+        ("actionsBlock", ActionsBlock(items: [])),
+        ("messageBlock", MessageBlock(text: "")),
     ]
 
     /// The definitions that are the message itself, read by `RPCMessage`.
@@ -290,8 +293,8 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(listed("fieldBlock", "kind"), FieldBlock.Kind.allCases.map(\.rawValue))
         let said = definitions?["uiTree"]?["description"]?.stringValue ?? ""
         XCTAssertTrue(said.contains("262,144 bytes"), "the schema says the number the code holds: \(said)")
-        XCTAssertEqual(UIBlock.kinds.count, 14)
-        XCTAssertEqual(UIBlock.kinds.last, "chips")
+        XCTAssertEqual(UIBlock.kinds.count, 16)
+        XCTAssertEqual(UIBlock.kinds.last, "message")
         let choice = definitions?["choiceBlock"]?["properties"]
         XCTAssertEqual(choice?["options"]?["maxItems"]?.numberValue, Double(UILimits.maxChoiceOptions))
         XCTAssertEqual(choice?["options"]?["minItems"]?.numberValue, 1)
@@ -359,7 +362,8 @@ final class ProtocolExamplesTests: XCTestCase {
         let read = try JSONValue(encoding: new).decode(InitializeParams.self)
         XCTAssertEqual(read.features, ["ui.status", "ui.choice", "preferences.options", "ui.status.activity",
                                        "ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot",
-                                       "preferences.folder", "ui.later"],
+                                       "preferences.folder", "ui.actions", "ui.messages", "ui.richRows",
+                                       "ui.composer", "ui.later"],
                        "a name nobody knows is kept, not refused")
         let said = ProtocolFiles.json("protocol/messages.schema.json")["$defs"]?["initializeParams"]?["properties"]?[
             "features"]?["description"]?.stringValue ?? ""
@@ -397,11 +401,16 @@ final class ProtocolExamplesTests: XCTestCase {
     func testTheAppMayHaveTenFeatures() {
         XCTAssertEqual(ProtocolFeature.allCases.map(\.rawValue),
                        ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
-                        "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder"])
+                        "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
+                        "ui.actions", "ui.messages", "ui.richRows", "ui.composer"])
         XCTAssertEqual(ProtocolFeature.statusActivity.rawValue, "ui.status.activity")
         XCTAssertEqual(ProtocolFeature.openSettings.rawValue, "ui.open.settings")
         XCTAssertEqual(ProtocolFeature.chips.rawValue, "ui.chips")
         XCTAssertEqual(ProtocolFeature.sections.rawValue, "ui.sections")
+        XCTAssertEqual(ProtocolFeature.actions.rawValue, "ui.actions")
+        XCTAssertEqual(ProtocolFeature.messages.rawValue, "ui.messages")
+        XCTAssertEqual(ProtocolFeature.richRows.rawValue, "ui.richRows")
+        XCTAssertEqual(ProtocolFeature.composer.rawValue, "ui.composer")
     }
 
     func testAChoiceIsHeldToItsRules() throws {
@@ -535,5 +544,36 @@ final class ProtocolExamplesTests: XCTestCase {
         for name in ["toggleBlock", "choiceBlock", "fieldBlock", "chipsBlock"] {
             XCTAssertEqual(definitions?[name]?["properties"]?["help"]?["$ref"]?.stringValue, "#/$defs/uiText", name)
         }
+    }
+
+    func testRichNativeBlocksAreHeldToTheirRules() throws {
+        func reads(_ block: JSONValue) -> Bool { (try? block.decode(UIBlock.self)) != nil }
+        let validActions: JSONValue = .object([
+            "type": .string("actions"), "id": .string("bar"),
+            "items": .array([
+                .object(["id": .string("back"), "title": .string("Back"), "icon": .string("chevron.left")]),
+                .object(["id": .string("archive"), "title": .string("Archive"), "style": .string("destructive")]),
+            ]),
+        ])
+        XCTAssertTrue(reads(validActions))
+        XCTAssertFalse(reads(.object(["type": .string("actions"), "items": .array([.object(["id": .string("ok"), "title": .string("OK")])])]) ),
+                       "actions requires an id")
+        XCTAssertFalse(reads(.object(["type": .string("actions"), "id": .string("bar"), "items": .array([])])),
+                       "actions requires at least one item")
+        XCTAssertFalse(reads(.object(["type": .string("actions"), "id": .string("bar"), "items": .array([
+            .object(["id": .string("ok"), "title": .string("A")]),
+            .object(["id": .string("ok"), "title": .string("B")]),
+        ])])), "actions rejects duplicate item ids")
+        let msg: JSONValue = .object([
+            "type": .string("message"), "sender": .string("Alice"), "text": .string("Hello"),
+            "timestamp": .string("3:20 PM"), "outgoing": .bool(false), "caption": .string("Delivered"),
+        ])
+        XCTAssertTrue(reads(msg))
+        XCTAssertFalse(reads(.object(["type": .string("message"), "sender": .string("Alice")])), "message requires text")
+        let tree = try JSONValue.object([
+            "scrollToBottom": .bool(true),
+            "blocks": .array([validActions, msg]),
+        ]).decode(UITree.self)
+        XCTAssertEqual(tree.scrollToBottom, true)
     }
 }

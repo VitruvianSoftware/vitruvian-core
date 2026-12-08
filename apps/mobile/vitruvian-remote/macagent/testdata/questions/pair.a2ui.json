@@ -1,0 +1,85 @@
+[
+  {
+    "version": "v0.9",
+    "createSurface": {
+      "surfaceId": "q-1",
+      "catalogId": "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateDataModel": {
+      "surfaceId": "q-1",
+      "path": "/",
+      "value": {}
+    }
+  },
+  {
+    "version": "v0.9",
+    "updateComponents": {
+      "surfaceId": "q-1",
+      "components": [
+        {
+          "id": "title",
+          "component": "Text",
+          "text": "Let a screen answer Claude?"
+        },
+        {
+          "id": "message",
+          "component": "Text",
+          "text": "Lake Office display wants to answer Claude Code's questions on this network. Allow it only if it shows this code:"
+        },
+        {
+          "id": "code",
+          "component": "Text",
+          "text": "482 917",
+          "variant": "h2"
+        },
+        {
+          "id": "allow_label",
+          "component": "Text",
+          "text": "Allow"
+        },
+        {
+          "id": "allow",
+          "component": "Button",
+          "child": "allow_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "allow",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "deny_label",
+          "component": "Text",
+          "text": "Deny"
+        },
+        {
+          "id": "deny",
+          "component": "Button",
+          "child": "deny_label",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "deny",
+              "context": {}
+            }
+          }
+        },
+        {
+          "id": "actions",
+          "component": "Row",
+          "children": ["allow", "deny"]
+        },
+        {
+          "id": "root",
+          "component": "Column",
+          "children": ["title", "message", "code", "actions"]
+        }
+      ]
+    }
+  }
+]

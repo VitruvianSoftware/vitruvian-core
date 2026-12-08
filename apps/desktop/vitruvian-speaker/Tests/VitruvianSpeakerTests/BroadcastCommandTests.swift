@@ -274,6 +274,27 @@ private func makeSampleConfig(
         #expect(BroadcastCommand.parse(["Build", "done", "-", "green"]) == .success(.speak(message: "Build done - green", target: nil, force: false)))
     }
 
+    @Test func homeOnlySpeaksOnceOnTheHomeTargetByAssistantBroadcast() {
+        #expect(BroadcastCommand.parse(["--home-only", "-t", "kitchen_hub", "Claude", "has", "a", "question"])
+            == .success(.speak(message: "Claude has a question", target: "kitchen_hub", force: false, homeOnly: true)))
+        #expect(BroadcastCommand.parse(["--home-only"]) == .failure(UsageError("--home-only requires a message")))
+        if case .failure = BroadcastCommand.parse(["--home-only", "--status"]) {} else {
+            Issue.record("--home-only with a mode flag must be refused")
+        }
+        // The in-memory settings: Home alone, Assistant broadcast; the rest kept.
+        var config = makeSampleConfig(speakHome: false, speakLocal: true)
+        config.speakPhone = true
+        config.homeCastVoice = true
+        let once = BroadcastCommand.homeOnly(config)
+        #expect(once.speakHome == true)
+        #expect(once.speakLocal == false)
+        #expect(once.speakPhone == false)
+        #expect(once.homeCastVoice == false)
+        #expect(once.enabled == config.enabled)
+        #expect(once.quietHoursEnabled == config.quietHoursEnabled)
+        #expect(once.defaultTarget == config.defaultTarget)
+    }
+
     @Test func rejectsInvalidOrConflictingArguments() {
         #expect({ if case .failure = BroadcastCommand.parse(["--unknown"]) { return true }; return false }())
         #expect({ if case .failure = BroadcastCommand.parse(["-x"]) { return true }; return false }())

@@ -1068,7 +1068,38 @@ Replies `200 {"expires_at":"…"}` with the deadline now in force (the list's `e
 too), `404` when the question is unknown, answered or expired, `400` without an `id`. An older
 agent answers `404` for the path itself; a screen should treat that as "no extension".
 
-# v1.20: KDE Connect Slice 1 core continuity
+# v1.20: Vitruvian Hub asks the phone to let a screen answer
+
+Vitruvian Hub shows Claude's questions on Cast displays and other screens. Before a screen may
+answer them, the person allows it once, the way a TV sign-in is confirmed on a phone: the screen
+shows a six-digit code, and the phone shows a card with the same code and Allow / Deny. Hub runs
+on this Mac and asks through these three endpoints. All three are act tier (the pairing token, as
+a bearer) and **loopback only** (`403` otherwise, even with the token).
+
+`POST /v1/hub/pair` with `{"screen":"Lake Office display","code":"482917"}`. `screen` is trimmed
+and must be 1–80 characters with no control characters; `code` must be exactly six ASCII digits
+(`400` with a reason otherwise). Parks a question of kind `pair`, so `GET /v1/claude/questions`
+lists it at once with summary `"<screen> wants to answer Claude"` and its A2UI screen
+(`testdata/questions/pair.a2ui.json`). Replies `200 {"id":"q-…","expires_at":"…"}` without
+waiting. It waits 120 seconds, or `--permission-wait` if shorter. `503` when 64 questions already
+wait. If push is set up, ntfy gets "<screen> wants to answer Claude".
+
+The phone answers it through `POST /v1/claude/questions/answer` like any question, with action
+`allow` or `deny` (context ignored); any other action is `400`. Reply `200 {}`.
+
+`GET /v1/hub/pair?id=q-…` → `200 {"decision":"pending"|"allow"|"deny"|"expired"}`. An unknown,
+cancelled or timed-out id is `expired`. A decision stays readable for 5 minutes after it was made,
+so a poll every few seconds never misses it.
+
+`POST /v1/hub/pair/cancel` with `{"id":"q-…"}` → `200 {}`, also for an id already gone (`400`
+without an `id`). It takes the card off the phone; Hub sends it when the person allowed or refused
+the screen on the Mac first.
+
+A `pair` question never reaches Claude Code: no hook waits on it, `settled` never matches it, and
+`busy` does not lengthen it. An older agent answers `404` for these paths; Hub then confirms on the
+Mac only.
+
+# v1.21: KDE Connect Slice 1 core continuity
 
 Mutating and phone-control Slice 1 endpoints (`act` tier) require `Authorization: Bearer <token>`.
 Read-only status polling (`GET /v1/find-mac`, `GET /v1/find`, `GET /v1/clipboard/sync`) matches

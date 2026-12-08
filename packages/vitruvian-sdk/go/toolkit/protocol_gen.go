@@ -157,14 +157,19 @@ type InitializeParams struct {
 	// What this app has beyond the first release of the protocol version,
 	// by name: ui.status, ui.choice, preferences.options,
 	// ui.status.activity, ui.open.settings, ui.chips, ui.sections,
-	// notify.notice, ui.slot, preferences.folder. A name the tool does
-	// not know is ignored. An app before 3.48 sends none, and has none of
+	// notify.notice, ui.slot, preferences.folder, ui.actions,
+	// ui.messages, ui.richRows, ui.composer. A name the tool does not
+	// know is ignored. An app before 3.48 sends none, and has none of
 	// them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first
 	// four, 3.58 and later at least the first five. ui.chips is the chips
 	// block; ui.sections is section on a heading and help on a control.
 	// notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for
 	// a tool whose manifest declares contributes.slot; preferences.folder
-	// is picker: folder on a text preference.
+	// is picker: folder on a text preference; ui.actions is the actions
+	// block; ui.messages is the message block; ui.richRows is avatar,
+	// badge and emphasis on rows and list rows; ui.composer is
+	// submitTitle, submitIcon and clearOnSubmit on a field, plus
+	// scrollToBottom on uiTree.
 	Features []string `json:"features,omitempty"`
 }
 
@@ -413,22 +418,24 @@ type UIEventParams struct {
 	// The id of the block the person acted on. Left out for bridge.
 	Block *string `json:"block,omitempty"`
 
-	// What the person did. tap: a button, a row or a list's row was
-	// pressed. toggle: a switch was turned. submit: Return was pressed in
-	// a field. change: a field was left with other text in it, an option
-	// of a choice was picked, or a chip was turned on or off. bridge: a
-	// web panel's page called window.vitruvian.call. One of: tap, toggle,
-	// submit, change, bridge.
+	// What the person did. tap: a button, a row, a list's row or an
+	// action in an actions bar was pressed. toggle: a switch was turned.
+	// submit: Return or a field's submit button was pressed. change: a
+	// field was left with other text in it, an option of a choice was
+	// picked, or a chip was turned on or off. bridge: a web panel's page
+	// called window.vitruvian.call. One of: tap, toggle, submit, change,
+	// bridge.
 	Event string `json:"event"`
 
 	// For toggle, the switch's new state. For submit and change, the
 	// field's text; for the change of a choice, the picked option's
 	// value; for the change of chips, an array of the values of every
 	// option now on, in the options' order, empty when none is. For a tap
-	// on a list's row, the row's id. For bridge, an object: method, the
-	// request the page made, and params, what it carries. A tool sends
-	// such a request to the app as its own; a method that starts with
-	// tool/ is the tool's own.
+	// on a list's row, the row's id; for a tap on an actions bar, the
+	// pressed action's id. For bridge, an object: method, the request the
+	// page made, and params, what it carries. A tool sends such a request
+	// to the app as its own; a method that starts with tool/ is the
+	// tool's own.
 	Value any `json:"value,omitempty"`
 }
 
@@ -554,6 +561,11 @@ type UIStatusParams struct {
 type UITree struct {
 	// The blocks, at most 200.
 	Blocks []UIBlock `json:"blocks"`
+
+	// True: scroll the panel to its bottom when this page loads or
+	// updates, useful for conversation threads. Ignored by apps without
+	// ui.composer.
+	ScrollToBottom *bool `json:"scrollToBottom,omitempty"`
 }
 
 // MarshalJSON writes UITree with an empty list or map, not null, for
@@ -566,17 +578,19 @@ func (v UITree) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(v))
 }
 
-// UIBlock: One block. type says which of the fourteen kinds it is, and the
+// UIBlock: One block. type says which of the sixteen kinds it is, and the
 // kind's own fields go beside it. A kind the app does not know is drawn as
 // its fallback, or left out: that is how a later version adds one.
 type UIBlock struct {
 	// The kind: text, heading, row, button, toggle, field, list,
-	// progress, image, divider, link, spacer, choice or chips.
+	// progress, image, divider, link, spacer, choice, chips, actions or
+	// message.
 	Type string `json:"type"`
 
 	// The block's name within the page, as the events it causes name it.
-	// Required for button, toggle, field, list, choice and chips; a row
-	// with one can be tapped. The same characters as a command id.
+	// Required for button, toggle, field, list, choice, chips and
+	// actions; a row with one can be tapped. The same characters as a
+	// command id.
 	ID *string `json:"id,omitempty"`
 
 	// What an app that does not know this kind draws instead, as plain
@@ -599,6 +613,8 @@ type UIBlock struct {
 	Spacer *SpacerBlock `json:"-"`
 	Choice *ChoiceBlock `json:"-"`
 	Chips *ChipsBlock `json:"-"`
+	Actions *ActionsBlock `json:"-"`
+	Message *MessageBlock `json:"-"`
 	Other map[string]any `json:"-"`
 }
 
@@ -634,6 +650,10 @@ func (v UIBlock) MarshalJSON() ([]byte, error) {
 		own = v.Choice
 	case "chips":
 		own = v.Chips
+	case "actions":
+		own = v.Actions
+	case "message":
+		own = v.Message
 	}
 	fields := map[string]any{}
 	if own != nil {
@@ -712,6 +732,12 @@ func (v *UIBlock) UnmarshalJSON(data []byte) error {
 	case "chips":
 		v.Chips = &ChipsBlock{}
 		return json.Unmarshal(data, v.Chips)
+	case "actions":
+		v.Actions = &ActionsBlock{}
+		return json.Unmarshal(data, v.Actions)
+	case "message":
+		v.Message = &MessageBlock{}
+		return json.Unmarshal(data, v.Message)
 	default:
 		if err := json.Unmarshal(data, &v.Other); err != nil {
 			return err
@@ -771,6 +797,18 @@ type RowBlock struct {
 
 	// A few words at the row's end, such as a time.
 	Trailing UIText `json:"trailing,omitempty"`
+
+	// A circular avatar picture: a file in the tool's folder, or a data:
+	// address of a PNG or JPEG. Ignored by apps without ui.richRows.
+	Avatar *string `json:"avatar,omitempty"`
+
+	// A short pill shown beside trailing text, such as an unread count.
+	// Ignored by apps without ui.richRows.
+	Badge UIText `json:"badge,omitempty"`
+
+	// True draws an unread dot and accented title emphasis. Ignored by
+	// apps without ui.richRows.
+	Emphasis *bool `json:"emphasis,omitempty"`
 }
 
 // ButtonBlock: A button. Pressing it is the event tap.
@@ -824,6 +862,18 @@ type FieldBlock struct {
 	// search also reads. An app that does not name ui.sections ignores
 	// it: send such an app a text block after the control instead.
 	Help UIText `json:"help,omitempty"`
+
+	// Title for a compact trailing submit button beside the field.
+	// Ignored by apps without ui.composer.
+	SubmitTitle UIText `json:"submitTitle,omitempty"`
+
+	// SF Symbol name for a compact trailing submit button beside the
+	// field. Ignored by apps without ui.composer.
+	SubmitIcon *string `json:"submitIcon,omitempty"`
+
+	// True clears the local draft text immediately on submit. Ignored by
+	// apps without ui.composer.
+	ClearOnSubmit *bool `json:"clearOnSubmit,omitempty"`
 }
 
 // UIListRow: One row of a list.
@@ -842,6 +892,18 @@ type UIListRow struct {
 
 	// A few words at the row's end.
 	Trailing UIText `json:"trailing,omitempty"`
+
+	// A circular avatar picture: a file in the tool's folder, or a data:
+	// address of a PNG or JPEG. Ignored by apps without ui.richRows.
+	Avatar *string `json:"avatar,omitempty"`
+
+	// A short pill shown beside trailing text, such as an unread count.
+	// Ignored by apps without ui.richRows.
+	Badge UIText `json:"badge,omitempty"`
+
+	// True draws an unread dot and accented title emphasis. Ignored by
+	// apps without ui.richRows.
+	Emphasis *bool `json:"emphasis,omitempty"`
 }
 
 // ListBlock: Rows, drawn together. Tapping one is the event tap; its value is
@@ -1000,6 +1062,73 @@ func (v ChipsBlock) MarshalJSON() ([]byte, error) {
 		v.Options = []UIChipOption{}
 	}
 	return json.Marshal(plain(v))
+}
+
+// UIAction: One button in an actions bar.
+type UIAction struct {
+	// The action's name, sent as tap event value when pressed.
+	ID string `json:"id"`
+
+	// What the action says.
+	Title UIText `json:"title"`
+
+	// An SF Symbol name.
+	Icon *string `json:"icon,omitempty"`
+
+	// plain when left out. prominent is the main action; destructive one
+	// that deletes or archives permanently. One of: plain, prominent,
+	// destructive.
+	Style *string `json:"style,omitempty"`
+
+	// False draws it dimmed, and it cannot be pressed. True when left
+	// out.
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// ActionsBlock: A horizontal bar of compact action buttons. Pressing one is
+// the event tap, with the action's id. No two actions share an id: JSON
+// Schema cannot say that, and the app refuses a page that breaks it. An app
+// without ui.actions does not know this kind and draws its fallback: ask
+// supports first, and send button blocks to an app without it.
+type ActionsBlock struct {
+	// The actions, from 1 to 8.
+	Items []UIAction `json:"items"`
+}
+
+// MarshalJSON writes ActionsBlock with an empty list or map, not null, for
+// one left nil.
+func (v ActionsBlock) MarshalJSON() ([]byte, error) {
+	type plain ActionsBlock
+	if v.Items == nil {
+		v.Items = []UIAction{}
+	}
+	return json.Marshal(plain(v))
+}
+
+// MessageBlock: One conversation message bubble. An app without ui.messages
+// does not know this kind and draws its fallback: ask supports first, and
+// send a text block to an app without it.
+type MessageBlock struct {
+	// Who sent it, drawn above incoming bubbles when present.
+	Sender UIText `json:"sender,omitempty"`
+
+	// The message body.
+	Text UIText `json:"text"`
+
+	// Quiet timestamp shown beside or below the message.
+	Timestamp UIText `json:"timestamp,omitempty"`
+
+	// True aligns right with an accent bubble; false or left out aligns
+	// left.
+	Outgoing *bool `json:"outgoing,omitempty"`
+
+	// A circular sender avatar: a file in the tool's folder, or a data:
+	// address of a PNG or JPEG.
+	Avatar *string `json:"avatar,omitempty"`
+
+	// A quiet metadata line under the bubble, such as reactions or edited
+	// status.
+	Caption UIText `json:"caption,omitempty"`
 }
 
 // Manifest: The file vitruvian-tool.json at the top of a tool's folder. It
@@ -1337,6 +1466,12 @@ func roundTrip(name string, raw []byte) ([]byte, bool, error) {
 		value = &UIChipOption{}
 	case "ChipsBlock":
 		value = &ChipsBlock{}
+	case "UIAction":
+		value = &UIAction{}
+	case "ActionsBlock":
+		value = &ActionsBlock{}
+	case "MessageBlock":
+		value = &MessageBlock{}
 	case "Manifest":
 		value = &Manifest{}
 	case "Contributes":

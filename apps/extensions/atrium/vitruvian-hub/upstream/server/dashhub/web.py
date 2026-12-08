@@ -6,7 +6,7 @@ import time
 
 from aiohttp import web
 
-from . import i18n, power
+from . import i18n, power, screen_key
 from .automations import Automations
 from .cast import shown
 from .host import Host
@@ -34,7 +34,7 @@ async def events(req):
     queue.ip = req.remote
     host.clients.add(queue)
     viewers[req.remote] = viewers.get(req.remote, 0) + 1
-    req.app["shown"][req.remote] = shown(req.query)
+    req.app["shown"][req.remote] = screen_key.mark(req.remote, req.query, shown(req.query))
     host.kick()
     try:
         await resp.write(_sse("time", time.time()))

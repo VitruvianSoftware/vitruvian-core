@@ -112,7 +112,7 @@ private struct ToolPanelWindowContent: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             page
-            ScrollView { page }
+            ToolScrollView(key: key) { page }
         }
         .frame(width: ToolPanelWindowLook.blocksWidth)
         .frame(minHeight: ToolPanelWindowLook.blocksHeight.lowerBound, maxHeight: ToolPanelWindowLook.blocksHeight.upperBound)

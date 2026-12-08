@@ -72,6 +72,53 @@ package struct ToolPanelView: View {
     }
 }
 
+/// A `ScrollView` wrapping `ToolPanelView` that scrolls to its bottom anchor when
+/// the current page sets `scrollToBottom: true`.
+package struct ToolScrollView<Content: View>: View {
+    package let key: ToolPanelHost.Key
+    package let showsIndicators: Bool
+    @ObservedObject private var host: ToolPanelHost
+    @ViewBuilder private let content: () -> Content
+
+    package init(key: ToolPanelHost.Key, showsIndicators: Bool = true, host: ToolPanelHost = .shared,
+                 @ViewBuilder content: @escaping () -> Content) {
+        self.key = key
+        self.showsIndicators = showsIndicators
+        self.host = host
+        self.content = content
+    }
+
+    private var shouldScroll: Bool {
+        if case .page(let tree)? = host.shown[key] {
+            return tree.scrollToBottom == true
+        }
+        return false
+    }
+
+    private var revision: Int { host.revisions[key] ?? 0 }
+
+    package var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: showsIndicators) {
+                VStack(spacing: 0) {
+                    content()
+                    Color.clear.frame(height: 0).id("toolPanelBottom")
+                }
+            }
+            .onAppear {
+                if shouldScroll {
+                    proxy.scrollTo("toolPanelBottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: revision) { _, _ in
+                if shouldScroll {
+                    proxy.scrollTo("toolPanelBottom", anchor: .bottom)
+                }
+            }
+        }
+    }
+}
+
 /// Where a panel would be, when it could not be shown: why, when the app
 /// knows, or else the app's one sentence that the tool's log says why.
 package struct ToolPanelNotShown: View {

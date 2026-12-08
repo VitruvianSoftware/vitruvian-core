@@ -53,6 +53,8 @@ public enum UILimits {
     /// longest value one may have, in characters as JSON Schema counts them.
     public static let maxChoiceOptions = 64
     public static let maxChoiceValueLength = 128
+    /// The most items an `actions` block may hold.
+    public static let maxActions = 8
 }
 
 /// Where a panel is shown.
@@ -121,18 +123,22 @@ extension UIText: ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
 /// A page: blocks, drawn one under the other.
 public struct UITree: Codable, Equatable, Sendable {
     public let blocks: [UIBlock]
+    /// True: scroll the panel to its bottom when this page loads or updates.
+    public let scrollToBottom: Bool?
 
-    public init(blocks: [UIBlock]) {
+    public init(blocks: [UIBlock], scrollToBottom: Bool? = nil) {
         self.blocks = blocks
+        self.scrollToBottom = scrollToBottom
     }
 
     private enum CodingKeys: String, CodingKey {
-        case blocks
+        case blocks, scrollToBottom
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         blocks = try container.decode([UIBlock].self, forKey: .blocks)
+        scrollToBottom = try container.decodeIfPresent(Bool.self, forKey: .scrollToBottom)
         guard blocks.count <= UILimits.maxBlocks else {
             throw DecodingError.dataCorruptedError(forKey: .blocks, in: container,
                                                    debugDescription: "more than \(UILimits.maxBlocks) blocks")
@@ -159,6 +165,8 @@ public struct UIBlock: Codable, Equatable, Sendable {
         case spacer(SpacerBlock)
         case choice(ChoiceBlock)
         case chips(ChipsBlock)
+        case actions(ActionsBlock)
+        case message(MessageBlock)
         /// A kind this version does not have, by its name.
         case unknown(String)
     }
@@ -190,17 +198,19 @@ public struct UIBlock: Codable, Equatable, Sendable {
         case .spacer: return "spacer"
         case .choice: return "choice"
         case .chips: return "chips"
+        case .actions: return "actions"
+        case .message: return "message"
         case .unknown(let name): return name
         }
     }
 
-    /// The fourteen kinds, by name, in the order the protocol lists them.
+    /// The sixteen kinds, by name, in the order the protocol lists them.
     public static let kinds = ["text", "heading", "row", "button", "toggle", "field", "list", "progress", "image",
-                               "divider", "link", "spacer", "choice", "chips"]
+                               "divider", "link", "spacer", "choice", "chips", "actions", "message"]
 
     /// The kinds a block must have an `id` for: the ones whose events
     /// name it.
-    public static let kindsWithID: Set<String> = ["button", "toggle", "field", "list", "choice", "chips"]
+    public static let kindsWithID: Set<String> = ["button", "toggle", "field", "list", "choice", "chips", "actions"]
 
     private enum CodingKeys: String, CodingKey {
         case type, id, fallback
@@ -233,6 +243,8 @@ public struct UIBlock: Codable, Equatable, Sendable {
         case "spacer": content = .spacer(try SpacerBlock(from: decoder))
         case "choice": content = .choice(try ChoiceBlock(from: decoder))
         case "chips": content = .chips(try ChipsBlock(from: decoder))
+        case "actions": content = .actions(try ActionsBlock(from: decoder))
+        case "message": content = .message(try MessageBlock(from: decoder))
         // A later protocol's kind: kept by its name, drawn as its fallback.
         default: content = .unknown(type)
         }
@@ -254,6 +266,8 @@ public struct UIBlock: Codable, Equatable, Sendable {
         case .spacer(let block): try block.encode(to: encoder)
         case .choice(let block): try block.encode(to: encoder)
         case .chips(let block): try block.encode(to: encoder)
+        case .actions(let block): try block.encode(to: encoder)
+        case .message(let block): try block.encode(to: encoder)
         }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(type, forKey: .type)
@@ -324,12 +338,22 @@ public struct RowBlock: Codable, Equatable, Sendable {
     public let icon: String?
     /// A few words at the row's end, such as a time.
     public let trailing: UIText?
+    /// A circular avatar picture (path or `data:` PNG/JPEG). Requires `ui.richRows`.
+    public let avatar: String?
+    /// A short pill beside trailing text. Requires `ui.richRows`.
+    public let badge: UIText?
+    /// True draws an unread dot and accented title emphasis. Requires `ui.richRows`.
+    public let emphasis: Bool?
 
-    public init(title: UIText, subtitle: UIText? = nil, icon: String? = nil, trailing: UIText? = nil) {
+    public init(title: UIText, subtitle: UIText? = nil, icon: String? = nil, trailing: UIText? = nil,
+                avatar: String? = nil, badge: UIText? = nil, emphasis: Bool? = nil) {
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
         self.trailing = trailing
+        self.avatar = avatar
+        self.badge = badge
+        self.emphasis = emphasis
     }
 }
 
@@ -368,8 +392,8 @@ public struct ToggleBlock: Codable, Equatable, Sendable {
     }
 }
 
-/// A field to type in. Return is the event `submit`; leaving it changed is
-/// the event `change`. Both carry the text.
+/// A field to type in. Return or the submit button is the event `submit`;
+/// leaving it changed is the event `change`. Both carry the text.
 public struct FieldBlock: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case text, number, secret
@@ -382,14 +406,24 @@ public struct FieldBlock: Codable, Equatable, Sendable {
     /// A line or two under it that says what it is for. An app that does
     /// not name `ProtocolFeature.sections` ignores it.
     public let help: UIText?
+    /// Title for a compact trailing submit button. Requires `ui.composer`.
+    public let submitTitle: UIText?
+    /// SF Symbol name for a compact trailing submit button. Requires `ui.composer`.
+    public let submitIcon: String?
+    /// True clears local draft text immediately on submit. Requires `ui.composer`.
+    public let clearOnSubmit: Bool?
 
     public init(title: UIText? = nil, value: String? = nil, placeholder: UIText? = nil, kind: Kind? = nil,
-                help: UIText? = nil) {
+                help: UIText? = nil, submitTitle: UIText? = nil, submitIcon: String? = nil,
+                clearOnSubmit: Bool? = nil) {
         self.title = title
         self.value = value
         self.placeholder = placeholder
         self.kind = kind
         self.help = help
+        self.submitTitle = submitTitle
+        self.submitIcon = submitIcon
+        self.clearOnSubmit = clearOnSubmit
     }
 }
 
@@ -400,17 +434,24 @@ public struct UIListRow: Codable, Equatable, Sendable {
     public let subtitle: UIText?
     public let icon: String?
     public let trailing: UIText?
+    public let avatar: String?
+    public let badge: UIText?
+    public let emphasis: Bool?
 
-    public init(id: String, title: UIText, subtitle: UIText? = nil, icon: String? = nil, trailing: UIText? = nil) {
+    public init(id: String, title: UIText, subtitle: UIText? = nil, icon: String? = nil, trailing: UIText? = nil,
+                avatar: String? = nil, badge: UIText? = nil, emphasis: Bool? = nil) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
         self.trailing = trailing
+        self.avatar = avatar
+        self.badge = badge
+        self.emphasis = emphasis
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, subtitle, icon, trailing
+        case id, title, subtitle, icon, trailing, avatar, badge, emphasis
     }
 
     public init(from decoder: any Decoder) throws {
@@ -423,6 +464,9 @@ public struct UIListRow: Codable, Equatable, Sendable {
         subtitle = try container.decodeIfPresent(UIText.self, forKey: .subtitle)
         icon = try container.decodeIfPresent(String.self, forKey: .icon)
         trailing = try container.decodeIfPresent(UIText.self, forKey: .trailing)
+        avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
+        badge = try container.decodeIfPresent(UIText.self, forKey: .badge)
+        emphasis = try container.decodeIfPresent(Bool.self, forKey: .emphasis)
     }
 }
 
@@ -673,6 +717,90 @@ public struct ChipsBlock: Codable, Equatable, Sendable {
         try OptionRules.check(options.map(\.value)) {
             DecodingError.dataCorruptedError(forKey: .options, in: container, debugDescription: $0)
         }
+    }
+}
+
+/// One button of an `actions` bar.
+public struct UIAction: Codable, Equatable, Sendable {
+    public let id: String
+    public let title: UIText
+    public let icon: String?
+    public let style: ButtonBlock.Style?
+    public let enabled: Bool?
+
+    public init(id: String, title: UIText, icon: String? = nil, style: ButtonBlock.Style? = nil,
+                enabled: Bool? = nil) {
+        self.id = id
+        self.title = title
+        self.icon = icon
+        self.style = style
+        self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, icon, style, enabled
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        guard ManifestRules.isWellFormedName(id) else {
+            throw DecodingError.dataCorruptedError(forKey: .id, in: container, debugDescription: "not a well-formed id")
+        }
+        title = try container.decode(UIText.self, forKey: .title)
+        icon = try container.decodeIfPresent(String.self, forKey: .icon)
+        style = try container.decodeIfPresent(ButtonBlock.Style.self, forKey: .style)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled)
+    }
+}
+
+/// A horizontal bar of compact action buttons. Pressing one is `tap`,
+/// carrying the action's id. An app that does not name
+/// `ProtocolFeature.actions` draws the block's `fallback`.
+public struct ActionsBlock: Codable, Equatable, Sendable {
+    public let items: [UIAction]
+
+    public init(items: [UIAction]) {
+        self.items = items
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case items
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = try container.decode([UIAction].self, forKey: .items)
+        guard (1...UILimits.maxActions).contains(items.count) else {
+            throw DecodingError.dataCorruptedError(forKey: .items, in: container,
+                                                   debugDescription: "not from 1 to \(UILimits.maxActions) actions")
+        }
+        let ids = items.map(\.id)
+        guard Set(ids).count == ids.count else {
+            throw DecodingError.dataCorruptedError(forKey: .items, in: container,
+                                                   debugDescription: "two actions with one id")
+        }
+    }
+}
+
+/// One conversation message bubble. An app that does not name
+/// `ProtocolFeature.messages` draws the block's `fallback`.
+public struct MessageBlock: Codable, Equatable, Sendable {
+    public let sender: UIText?
+    public let text: UIText
+    public let timestamp: UIText?
+    public let outgoing: Bool?
+    public let avatar: String?
+    public let caption: UIText?
+
+    public init(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil, outgoing: Bool? = nil,
+                avatar: String? = nil, caption: UIText? = nil) {
+        self.sender = sender
+        self.text = text
+        self.timestamp = timestamp
+        self.outgoing = outgoing
+        self.avatar = avatar
+        self.caption = caption
     }
 }
 

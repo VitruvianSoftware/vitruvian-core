@@ -113,7 +113,7 @@ ACTIVATIONS: Tuple[str, ...] = ("onCommand", "onLaunch",)
 
 
 ButtonStyle = Literal["plain", "prominent", "destructive"]
-"""plain when left out. prominent is the page's main action; destructive one that deletes."""
+"""plain when left out. prominent is the main action; destructive one that deletes or archives permanently."""
 BUTTON_STYLES: Tuple[str, ...] = ("plain", "prominent", "destructive",)
 
 
@@ -180,7 +180,7 @@ TEXT_STYLES: Tuple[str, ...] = ("body", "secondary", "caption", "monospaced",)
 
 
 UIEventKind = Literal["tap", "toggle", "submit", "change", "bridge"]
-"""What the person did. tap: a button, a row or a list's row was pressed. toggle: a switch was turned. submit: Return was pressed in a field. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call."""
+"""What the person did. tap: a button, a row, a list's row or an action in an actions bar was pressed. toggle: a switch was turned. submit: Return or a field's submit button was pressed. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call."""
 UI_EVENT_KINDS: Tuple[str, ...] = ("tap", "toggle", "submit", "change", "bridge",)
 
 
@@ -264,7 +264,7 @@ class InitializeParams:
     data_folder: str
     """The folder the tool may keep its own files in. It is also the folder the tool is started in."""
     features: Optional[List[str]] = None
-    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference."""
+    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "initializeParams") -> "InitializeParams":
@@ -793,11 +793,11 @@ class UIEventParams:
     panel: str
     """The panel's id."""
     event: UIEventKind
-    """What the person did. tap: a button, a row or a list's row was pressed. toggle: a switch was turned. submit: Return was pressed in a field. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call."""
+    """What the person did. tap: a button, a row, a list's row or an action in an actions bar was pressed. toggle: a switch was turned. submit: Return or a field's submit button was pressed. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call."""
     block: Optional[str] = None
     """The id of the block the person acted on. Left out for bridge."""
     value: Optional[Any] = None
-    """For toggle, the switch's new state. For submit and change, the field's text; for the change of a choice, the picked option's value; for the change of chips, an array of the values of every option now on, in the options' order, empty when none is. For a tap on a list's row, the row's id. For bridge, an object: method, the request the page made, and params, what it carries. A tool sends such a request to the app as its own; a method that starts with tool/ is the tool's own."""
+    """For toggle, the switch's new state. For submit and change, the field's text; for the change of a choice, the picked option's value; for the change of chips, an array of the values of every option now on, in the options' order, empty when none is. For a tap on a list's row, the row's id; for a tap on an actions bar, the pressed action's id. For bridge, an object: method, the request the page made, and params, what it carries. A tool sends such a request to the app as its own; a method that starts with tool/ is the tool's own."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "uiEventParams") -> "UIEventParams":
@@ -1017,30 +1017,35 @@ class UITree:
 
     blocks: List[UIBlock]
     """The blocks, at most 200."""
+    scroll_to_bottom: Optional[bool] = None
+    """True: scroll the panel to its bottom when this page loads or updates, useful for conversation threads. Ignored by apps without ui.composer."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "uiTree") -> "UITree":
         found = _object(value, where)
         return cls(
             blocks=[UIBlock.from_json(item, where + ".blocks" + f"[{index}]") for index, item in enumerate(_array(_required(found, "blocks", where), where + ".blocks"))],
+            scroll_to_bottom=None if found.get("scrollToBottom") is None else _boolean(found["scrollToBottom"], where + ".scrollToBottom"),
         )
 
     def to_json(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
         out["blocks"] = [item.to_json() for item in self.blocks]
+        if self.scroll_to_bottom is not None:
+            out["scrollToBottom"] = self.scroll_to_bottom
         return out
 
 
 @dataclass(frozen=True)
 class UIBlock:
-    """One block. type says which of the fourteen kinds it is, and the kind's own fields go beside it. A kind the app does not know is drawn as its fallback, or left out: that is how a later version adds one."""
+    """One block. type says which of the sixteen kinds it is, and the kind's own fields go beside it. A kind the app does not know is drawn as its fallback, or left out: that is how a later version adds one."""
 
     type: str
-    """The kind: text, heading, row, button, toggle, field, list, progress, image, divider, link, spacer, choice or chips."""
-    content: Union[TextBlock, HeadingBlock, RowBlock, ButtonBlock, ToggleBlock, FieldBlock, ListBlock, ProgressBlock, ImageBlock, DividerBlock, LinkBlock, SpacerBlock, ChoiceBlock, ChipsBlock, Dict[str, Any]]
+    """The kind: text, heading, row, button, toggle, field, list, progress, image, divider, link, spacer, choice, chips, actions or message."""
+    content: Union[TextBlock, HeadingBlock, RowBlock, ButtonBlock, ToggleBlock, FieldBlock, ListBlock, ProgressBlock, ImageBlock, DividerBlock, LinkBlock, SpacerBlock, ChoiceBlock, ChipsBlock, ActionsBlock, MessageBlock, Dict[str, Any]]
     """The kind's own fields: the one `type` names, or, for a kind these types do not have, its fields as they came."""
     id: Optional[str] = None
-    """The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice and chips; a row with one can be tapped. The same characters as a command id."""
+    """The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice, chips and actions; a row with one can be tapped. The same characters as a command id."""
     fallback: Optional[UIText] = None
     """What an app that does not know this kind draws instead, as plain text."""
 
@@ -1077,6 +1082,10 @@ class UIBlock:
             content = ChoiceBlock.from_json(value, where)
         elif kind == "chips":
             content = ChipsBlock.from_json(value, where)
+        elif kind == "actions":
+            content = ActionsBlock.from_json(value, where)
+        elif kind == "message":
+            content = MessageBlock.from_json(value, where)
         else:
             content = {key: item for key, item in found.items() if key not in ("type", "id", "fallback",)}
         return cls(
@@ -1171,6 +1180,12 @@ class RowBlock:
     """An SF Symbol name."""
     trailing: Optional[UIText] = None
     """A few words at the row's end, such as a time."""
+    avatar: Optional[str] = None
+    """A circular avatar picture: a file in the tool's folder, or a data: address of a PNG or JPEG. Ignored by apps without ui.richRows."""
+    badge: Optional[UIText] = None
+    """A short pill shown beside trailing text, such as an unread count. Ignored by apps without ui.richRows."""
+    emphasis: Optional[bool] = None
+    """True draws an unread dot and accented title emphasis. Ignored by apps without ui.richRows."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "rowBlock") -> "RowBlock":
@@ -1180,6 +1195,9 @@ class RowBlock:
             subtitle=None if found.get("subtitle") is None else _text(found["subtitle"], where + ".subtitle"),
             icon=None if found.get("icon") is None else _string(found["icon"], where + ".icon"),
             trailing=None if found.get("trailing") is None else _text(found["trailing"], where + ".trailing"),
+            avatar=None if found.get("avatar") is None else _string(found["avatar"], where + ".avatar"),
+            badge=None if found.get("badge") is None else _text(found["badge"], where + ".badge"),
+            emphasis=None if found.get("emphasis") is None else _boolean(found["emphasis"], where + ".emphasis"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -1191,6 +1209,12 @@ class RowBlock:
             out["icon"] = self.icon
         if self.trailing is not None:
             out["trailing"] = self.trailing
+        if self.avatar is not None:
+            out["avatar"] = self.avatar
+        if self.badge is not None:
+            out["badge"] = self.badge
+        if self.emphasis is not None:
+            out["emphasis"] = self.emphasis
         return out
 
 
@@ -1272,6 +1296,12 @@ class FieldBlock:
     """text when left out. number takes digits; secret hides what is typed."""
     help: Optional[UIText] = None
     """A line or two under it that says what it does, which the app's search also reads. An app that does not name ui.sections ignores it: send such an app a text block after the control instead."""
+    submit_title: Optional[UIText] = None
+    """Title for a compact trailing submit button beside the field. Ignored by apps without ui.composer."""
+    submit_icon: Optional[str] = None
+    """SF Symbol name for a compact trailing submit button beside the field. Ignored by apps without ui.composer."""
+    clear_on_submit: Optional[bool] = None
+    """True clears the local draft text immediately on submit. Ignored by apps without ui.composer."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "fieldBlock") -> "FieldBlock":
@@ -1282,6 +1312,9 @@ class FieldBlock:
             placeholder=None if found.get("placeholder") is None else _text(found["placeholder"], where + ".placeholder"),
             kind=None if found.get("kind") is None else _one_of(found["kind"], where + ".kind", FIELD_KINDS),
             help=None if found.get("help") is None else _text(found["help"], where + ".help"),
+            submit_title=None if found.get("submitTitle") is None else _text(found["submitTitle"], where + ".submitTitle"),
+            submit_icon=None if found.get("submitIcon") is None else _string(found["submitIcon"], where + ".submitIcon"),
+            clear_on_submit=None if found.get("clearOnSubmit") is None else _boolean(found["clearOnSubmit"], where + ".clearOnSubmit"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -1296,6 +1329,12 @@ class FieldBlock:
             out["kind"] = self.kind
         if self.help is not None:
             out["help"] = self.help
+        if self.submit_title is not None:
+            out["submitTitle"] = self.submit_title
+        if self.submit_icon is not None:
+            out["submitIcon"] = self.submit_icon
+        if self.clear_on_submit is not None:
+            out["clearOnSubmit"] = self.clear_on_submit
         return out
 
 
@@ -1313,6 +1352,12 @@ class UIListRow:
     """An SF Symbol name."""
     trailing: Optional[UIText] = None
     """A few words at the row's end."""
+    avatar: Optional[str] = None
+    """A circular avatar picture: a file in the tool's folder, or a data: address of a PNG or JPEG. Ignored by apps without ui.richRows."""
+    badge: Optional[UIText] = None
+    """A short pill shown beside trailing text, such as an unread count. Ignored by apps without ui.richRows."""
+    emphasis: Optional[bool] = None
+    """True draws an unread dot and accented title emphasis. Ignored by apps without ui.richRows."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "uiListRow") -> "UIListRow":
@@ -1323,6 +1368,9 @@ class UIListRow:
             subtitle=None if found.get("subtitle") is None else _text(found["subtitle"], where + ".subtitle"),
             icon=None if found.get("icon") is None else _string(found["icon"], where + ".icon"),
             trailing=None if found.get("trailing") is None else _text(found["trailing"], where + ".trailing"),
+            avatar=None if found.get("avatar") is None else _string(found["avatar"], where + ".avatar"),
+            badge=None if found.get("badge") is None else _text(found["badge"], where + ".badge"),
+            emphasis=None if found.get("emphasis") is None else _boolean(found["emphasis"], where + ".emphasis"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -1335,6 +1383,12 @@ class UIListRow:
             out["icon"] = self.icon
         if self.trailing is not None:
             out["trailing"] = self.trailing
+        if self.avatar is not None:
+            out["avatar"] = self.avatar
+        if self.badge is not None:
+            out["badge"] = self.badge
+        if self.emphasis is not None:
+            out["emphasis"] = self.emphasis
         return out
 
 
@@ -1606,4 +1660,108 @@ class ChipsBlock:
             out["enabled"] = self.enabled
         if self.help is not None:
             out["help"] = self.help
+        return out
+
+
+@dataclass(frozen=True)
+class UIAction:
+    """One button in an actions bar."""
+
+    id: str
+    """The action's name, sent as tap event value when pressed."""
+    title: UIText
+    """What the action says."""
+    icon: Optional[str] = None
+    """An SF Symbol name."""
+    style: Optional[ButtonStyle] = None
+    """plain when left out. prominent is the main action; destructive one that deletes or archives permanently."""
+    enabled: Optional[bool] = None
+    """False draws it dimmed, and it cannot be pressed. True when left out."""
+
+    @classmethod
+    def from_json(cls, value: Any, where: str = "uiAction") -> "UIAction":
+        found = _object(value, where)
+        return cls(
+            id=_string(_required(found, "id", where), where + ".id"),
+            title=_text(_required(found, "title", where), where + ".title"),
+            icon=None if found.get("icon") is None else _string(found["icon"], where + ".icon"),
+            style=None if found.get("style") is None else _one_of(found["style"], where + ".style", BUTTON_STYLES),
+            enabled=None if found.get("enabled") is None else _boolean(found["enabled"], where + ".enabled"),
+        )
+
+    def to_json(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        out["id"] = self.id
+        out["title"] = self.title
+        if self.icon is not None:
+            out["icon"] = self.icon
+        if self.style is not None:
+            out["style"] = self.style
+        if self.enabled is not None:
+            out["enabled"] = self.enabled
+        return out
+
+
+@dataclass(frozen=True)
+class ActionsBlock:
+    """A horizontal bar of compact action buttons. Pressing one is the event tap, with the action's id. No two actions share an id: JSON Schema cannot say that, and the app refuses a page that breaks it. An app without ui.actions does not know this kind and draws its fallback: ask supports first, and send button blocks to an app without it."""
+
+    items: List[UIAction]
+    """The actions, from 1 to 8."""
+
+    @classmethod
+    def from_json(cls, value: Any, where: str = "actionsBlock") -> "ActionsBlock":
+        found = _object(value, where)
+        return cls(
+            items=[UIAction.from_json(item, where + ".items" + f"[{index}]") for index, item in enumerate(_array(_required(found, "items", where), where + ".items"))],
+        )
+
+    def to_json(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        out["items"] = [item.to_json() for item in self.items]
+        return out
+
+
+@dataclass(frozen=True)
+class MessageBlock:
+    """One conversation message bubble. An app without ui.messages does not know this kind and draws its fallback: ask supports first, and send a text block to an app without it."""
+
+    text: UIText
+    """The message body."""
+    sender: Optional[UIText] = None
+    """Who sent it, drawn above incoming bubbles when present."""
+    timestamp: Optional[UIText] = None
+    """Quiet timestamp shown beside or below the message."""
+    outgoing: Optional[bool] = None
+    """True aligns right with an accent bubble; false or left out aligns left."""
+    avatar: Optional[str] = None
+    """A circular sender avatar: a file in the tool's folder, or a data: address of a PNG or JPEG."""
+    caption: Optional[UIText] = None
+    """A quiet metadata line under the bubble, such as reactions or edited status."""
+
+    @classmethod
+    def from_json(cls, value: Any, where: str = "messageBlock") -> "MessageBlock":
+        found = _object(value, where)
+        return cls(
+            text=_text(_required(found, "text", where), where + ".text"),
+            sender=None if found.get("sender") is None else _text(found["sender"], where + ".sender"),
+            timestamp=None if found.get("timestamp") is None else _text(found["timestamp"], where + ".timestamp"),
+            outgoing=None if found.get("outgoing") is None else _boolean(found["outgoing"], where + ".outgoing"),
+            avatar=None if found.get("avatar") is None else _string(found["avatar"], where + ".avatar"),
+            caption=None if found.get("caption") is None else _text(found["caption"], where + ".caption"),
+        )
+
+    def to_json(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if self.sender is not None:
+            out["sender"] = self.sender
+        out["text"] = self.text
+        if self.timestamp is not None:
+            out["timestamp"] = self.timestamp
+        if self.outgoing is not None:
+            out["outgoing"] = self.outgoing
+        if self.avatar is not None:
+            out["avatar"] = self.avatar
+        if self.caption is not None:
+            out["caption"] = self.caption
         return out

@@ -9,6 +9,7 @@ from aiohttp import web
 
 from .. import i18n
 from ..cast import CastKeeper, cast_url
+from .. import screen_key
 from ..updates import ACTIONS
 from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
 from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, _host, _announce
@@ -57,7 +58,7 @@ def _casts(value, errors):
 
 def _keepers(app):
     settings, page = app["settings"], app["shown"].get
-    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(settings["hub_url"], cast["show"]), cast["show"], cast.get("patient", False), page)
+    return {cast["ip"]: CastKeeper(cast["ip"], cast_url(settings["hub_url"], cast["show"], screen_key.key(cast["ip"])), cast["show"], cast.get("patient", False), page)
             for cast in settings["casts"]}
 
 
