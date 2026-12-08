@@ -33,9 +33,46 @@ import {
   actionsRegistryServiceRef,
 } from "@backstage/backend-plugin-api/alpha";
 import { CatalogClient } from "@backstage/catalog-client";
-import { parseEntityRef } from "@backstage/catalog-model";
+import { type Entity, parseEntityRef } from "@backstage/catalog-model";
 import { evaluateEntityScorecard } from "../scorecards/evaluator";
 import { githubTokenSource } from "../scorecards/githubToken";
+import { buildEntityA2uiSurface } from "./a2uiSurface";
+import { ENTITY_APP_URI, MCP_APP_MIME_TYPE } from "./entityApp";
+
+async function resolveCatalogEntity(
+  catalogClient: CatalogClient,
+  entityRefInput: string,
+  token: string,
+): Promise<{
+  parsedRef: { kind: string; namespace: string; name: string };
+  resolvedEntityRef: string;
+  entity: Entity;
+}> {
+  let parsedRef: { kind: string; namespace: string; name: string };
+  try {
+    parsedRef = parseEntityRef(entityRefInput, {
+      defaultKind: "Component",
+      defaultNamespace: "default",
+    });
+  } catch {
+    parsedRef = {
+      kind: "Component",
+      namespace: "default",
+      name: entityRefInput,
+    };
+  }
+
+  const entity = await catalogClient.getEntityByRef(parsedRef, { token });
+  if (!entity) {
+    throw new Error(`Entity '${entityRefInput}' not found in catalog`);
+  }
+
+  return {
+    parsedRef,
+    resolvedEntityRef: `${parsedRef.kind.toLowerCase()}:${parsedRef.namespace}/${parsedRef.name}`,
+    entity,
+  };
+}
 
 /**
  * Registers Backstage Software Catalog, TechDocs, Scaffolder, Search, and
@@ -993,26 +1030,11 @@ When querying for entity relationships, prefer using relations over spec fields.
         targetPluginId: "catalog",
       });
 
-      let parsedRef: { kind: string; namespace: string; name: string };
-      try {
-        parsedRef = parseEntityRef(input.entity_ref, {
-          defaultKind: "Component",
-          defaultNamespace: "default",
-        });
-      } catch {
-        parsedRef = {
-          kind: "Component",
-          namespace: "default",
-          name: input.entity_ref,
-        };
-      }
-
-      const entity = await catalogClient.getEntityByRef(parsedRef, { token });
-      if (!entity) {
-        throw new Error(
-          `Entity '${input.entity_ref}' not found in catalog for scorecard evaluation`,
-        );
-      }
+      const { resolvedEntityRef, entity } = await resolveCatalogEntity(
+        catalogClient,
+        input.entity_ref,
+        token,
+      );
 
       const repoRoot =
         optionsRepoRoot ?? resolve(__dirname, "../../../../../../..");
@@ -1037,7 +1059,7 @@ When querying for entity relationships, prefer using relations over spec fields.
 
       return {
         output: {
-          entity_ref: `${parsedRef.kind.toLowerCase()}:${parsedRef.namespace}/${parsedRef.name}`,
+          entity_ref: resolvedEntityRef,
           archetype: scorecard.archetype,
           tier: scorecard.overallTier,
           percentage: scorecard.overallScore,
@@ -1054,6 +1076,98 @@ When querying for entity relationships, prefer using relations over spec fields.
               message: c.message,
             })),
           })),
+        },
+      };
+    },
+  });
+
+  // Action: render_entity_a2ui_surface
+  actionsRegistry.register({
+    name: "render_entity_a2ui_surface",
+    title: "Render Entity A2UI Surface",
+    description:
+      "Resolve a Backstage catalog entity and optional Level 3 operational maturity scorecard into a canonical Vitruvian A2UI v0.9 trust-catalog surface and MCP App metadata (ui://backstage/entity).",
+    attributes: {
+      readOnly: true,
+      idempotent: true,
+    },
+    schema: {
+      input: (z) =>
+        z.object({
+          entity_ref: z
+            .string()
+            .describe(
+              "Entity reference, e.g. 'component:default/vitruvian-slack-mcp' or 'component:devx'",
+            ),
+          include_scorecard: z
+            .boolean()
+            .optional()
+            .default(true)
+            .describe(
+              "Whether to evaluate and include Level 3 operational maturity scorecard metrics (default: true)",
+            ),
+        }),
+      output: (z) =>
+        z.object({
+          entity_ref: z.string().describe("Resolved entity reference"),
+          mcp_app_uri: z
+            .string()
+            .describe("MCP App resource URI (ui://backstage/entity)"),
+          mcp_app_mime_type: z
+            .string()
+            .describe("MCP App MIME type (text/html;profile=mcp-app)"),
+          surface: z
+            .object({
+              surfaceId: z.string().describe("Unique A2UI surface identifier"),
+              catalogId: z
+                .string()
+                .describe("Vitruvian A2UI trust catalog URI"),
+              a2uiVersion: z.string().describe("A2UI protocol version (0.9)"),
+              rootId: z.string().describe("Root component ID in the surface"),
+              dataModel: z
+                .record(z.unknown())
+                .describe("Structured entity and scorecard data model"),
+              components: z
+                .array(z.record(z.unknown()))
+                .describe("A2UI v0.9 trust-catalog component nodes"),
+            })
+            .describe("Canonical Vitruvian A2UI v0.9 trust-catalog surface"),
+        }),
+    },
+    async action({ input, credentials }) {
+      const { token } = await auth.getPluginRequestToken({
+        onBehalfOf: credentials,
+        targetPluginId: "catalog",
+      });
+
+      const { resolvedEntityRef, entity } = await resolveCatalogEntity(
+        catalogClient,
+        input.entity_ref,
+        token,
+      );
+
+      let scorecard = null;
+      if (input.include_scorecard ?? true) {
+        const repoRoot =
+          optionsRepoRoot ?? resolve(__dirname, "../../../../../../..");
+        const githubToken = githubTokenSource({
+          githubToken: optionsGithubToken,
+          config,
+        });
+        scorecard = await evaluateEntityScorecard(
+          entity,
+          repoRoot,
+          githubToken,
+        );
+      }
+
+      const surface = buildEntityA2uiSurface(entity, scorecard);
+      return {
+        output: {
+          entity_ref: resolvedEntityRef,
+          mcp_app_uri: ENTITY_APP_URI,
+          mcp_app_mime_type: MCP_APP_MIME_TYPE,
+          surface,
         },
       };
     },
