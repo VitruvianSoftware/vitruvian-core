@@ -3,7 +3,14 @@
 
 # gazelle:ignore
 
+load("@build_bazel_rules_apple//apple:apple.bzl", "apple_universal_binary")
 load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
+load("//apps/desktop/vitruvian-courier/app:version.bzl", "VITRUVIAN_COURIER_VERSION")
+
+exports_files(
+    ["vitruvian-tool.json"],
+    visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
+)
 
 go_library(
     name = "atrium_extension_lib",
@@ -23,6 +30,17 @@ go_library(
 go_binary(
     name = "vitruvian-courier-tool",
     embed = [":atrium_extension_lib"],
+    visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
+    x_defs = {"main.ExtensionVersion": VITRUVIAN_COURIER_VERSION},
+)
+
+apple_universal_binary(
+    name = "tool_universal",
+    binary = ":vitruvian-courier-tool",
+    minimum_os_version = "14.0",
+    platform_type = "macos",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
     visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
 )
 

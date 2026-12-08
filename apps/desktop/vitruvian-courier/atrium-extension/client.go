@@ -18,12 +18,11 @@ import (
 	"time"
 )
 
-const (
-	// DefaultBaseURL is Courier's default loopback Local API address.
-	DefaultBaseURL = "http://127.0.0.1:23390"
-	// ExtensionVersion matches vitruvian-tool.json.
-	ExtensionVersion = "0.1.0"
-)
+// DefaultBaseURL is Courier's default loopback Local API address.
+const DefaultBaseURL = "http://127.0.0.1:23390"
+
+// ExtensionVersion matches vitruvian-tool.json and is stamped at link time.
+var ExtensionVersion = "0.3.45"
 
 // LiveMode describes how the extension is receiving updates from Courier.
 type LiveMode string

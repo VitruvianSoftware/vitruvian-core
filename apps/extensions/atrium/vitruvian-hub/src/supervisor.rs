@@ -73,6 +73,22 @@ pub struct DiscoveredDevice {
     pub touch: bool,
 }
 
+/// A screen waiting for the owner to let it answer Claude (the Claude questions
+/// widget's pairing, `GET /p/claude_questions/screens`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenPairRequest {
+    pub id: String,
+    pub screen: String,
+    pub code: String,
+}
+
+/// A screen the owner already let answer Claude.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairedScreen {
+    pub id: String,
+    pub screen: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemotePhone {
     pub id: String,
@@ -134,6 +150,8 @@ pub struct HubSnapshot {
     pub discovered: Vec<DiscoveredDevice>,
     pub remote_phones: Vec<RemotePhone>,
     pub profiles: Vec<HubProfile>,
+    pub pair_requests: Vec<ScreenPairRequest>,
+    pub paired_screens: Vec<PairedScreen>,
     pub last_notice: Option<String>,
     pub discovering: bool,
     pub log_path: PathBuf,
@@ -175,6 +193,17 @@ pub enum SupervisorCmd {
     StopPhone {
         device_id: String,
         name: String,
+    },
+    /// Allow or refuse a screen asking to answer Claude.
+    AnswerPair {
+        id: String,
+        screen: String,
+        allow: bool,
+    },
+    /// Stop a paired screen answering Claude.
+    ForgetScreen {
+        id: String,
+        screen: String,
     },
     RecastAll,
     Uncast {
@@ -423,6 +452,8 @@ impl Supervisor {
             discovered: Vec::new(),
             remote_phones: Vec::new(),
             profiles: Vec::new(),
+            pair_requests: Vec::new(),
+            paired_screens: Vec::new(),
             last_notice: None,
             discovering: false,
             log_path: dashhub_data.join("dashhub.log"),
@@ -704,6 +735,49 @@ fn parse_discovered(val: &Value) -> Vec<DiscoveredDevice> {
         .unwrap_or_default()
 }
 
+fn str_field(v: &Value, key: &str) -> String {
+    v.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// Parses the Claude questions widget's `GET /p/claude_questions/screens`.
+pub fn parse_screens(val: &Value) -> (Vec<ScreenPairRequest>, Vec<PairedScreen>) {
+    let list = |key: &str| {
+        val.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let pending = list("pending")
+        .iter()
+        .filter_map(|p| {
+            let (id, code) = (str_field(p, "id"), str_field(p, "code"));
+            if id.is_empty() || code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some(ScreenPairRequest {
+                id,
+                screen: str_field(p, "screen"),
+                code,
+            })
+        })
+        .collect();
+    let paired = list("paired")
+        .iter()
+        .filter_map(|p| {
+            let id = str_field(p, "id");
+            (!id.is_empty()).then(|| PairedScreen {
+                id,
+                screen: str_field(p, "screen"),
+            })
+        })
+        .collect();
+    (pending, paired)
+}
+
 pub fn parse_remote_phones(val: &Value) -> Vec<RemotePhone> {
     val.get("devices")
         .and_then(Value::as_array)
@@ -810,6 +884,37 @@ fn refresh_cast_status(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
         if let Ok(mut g) = shared.lock() {
             g.casts = casts;
         }
+    }
+}
+
+/// Screens waiting to answer Claude, and screens paired. A 404 (the widget is
+/// off) clears both.
+fn refresh_screens(srv: &ChildServer, shared: &Arc<Mutex<HubSnapshot>>) {
+    let parsed = match http_local::request_json(
+        srv.port,
+        "GET",
+        "/p/claude_questions/screens",
+        &srv.token,
+        None,
+        HTTP_TIMEOUT,
+    ) {
+        Ok((200, val)) => parse_screens(&val),
+        _ => (Vec::new(), Vec::new()),
+    };
+    if let Ok(mut g) = shared.lock() {
+        (g.pair_requests, g.paired_screens) = parsed;
+    }
+}
+
+fn screens_post(srv: &ChildServer, path: &str, body: &Value) -> Result<(), String> {
+    match http_local::request_json(srv.port, "POST", path, &srv.token, Some(body), HTTP_TIMEOUT) {
+        Ok((200, _)) => Ok(()),
+        Ok((code, val)) => Err(val
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("HTTP {code}"))),
+        Err(e) => Err(e),
     }
 }
 
@@ -1034,6 +1139,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 refresh_cast_status(&srv, shared);
                 refresh_profiles(&srv, shared);
                 refresh_remote_phones(shared, Some(&data_folder));
+                refresh_screens(&srv, shared);
                 let needs_initial_discover = shared
                     .lock()
                     .map(|g| g.casts.is_empty() && g.discovered.is_empty())
@@ -1107,6 +1213,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 refresh_cast_status(srv, &shared);
                 refresh_profiles(srv, &shared);
                 refresh_remote_phones(&shared, Some(&data_folder));
+                refresh_screens(srv, &shared);
                 last_poll = Instant::now();
             }
         }
@@ -1249,6 +1356,39 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                     refresh_cast_status(srv, &shared);
                 }
             }
+            Ok(SupervisorCmd::AnswerPair { id, screen, allow }) => {
+                if let Some(srv) = server.as_ref() {
+                    let outcome = screens_post(
+                        srv,
+                        "/p/claude_questions/screens_answer",
+                        &json!({ "id": id, "allow": allow }),
+                    );
+                    refresh_screens(srv, &shared);
+                    if let Ok(mut g) = shared.lock() {
+                        g.last_notice = Some(match outcome {
+                            Ok(()) if allow => format!("{screen} can now answer Claude"),
+                            Ok(()) => format!("Refused {screen}"),
+                            Err(e) => format!("Pairing {screen} failed: {e}"),
+                        });
+                    }
+                }
+            }
+            Ok(SupervisorCmd::ForgetScreen { id, screen }) => {
+                if let Some(srv) = server.as_ref() {
+                    let outcome = screens_post(
+                        srv,
+                        "/p/claude_questions/screens_forget",
+                        &json!({ "id": id }),
+                    );
+                    refresh_screens(srv, &shared);
+                    if let Ok(mut g) = shared.lock() {
+                        g.last_notice = Some(match outcome {
+                            Ok(()) => format!("{screen} can no longer answer Claude"),
+                            Err(e) => format!("Forgetting {screen} failed: {e}"),
+                        });
+                    }
+                }
+            }
             Ok(SupervisorCmd::UncastAll) => {
                 if let Some(srv) = server.as_ref() {
                     let _ = http_local::request_json(
@@ -1298,6 +1438,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parse_screens_keeps_well_formed_requests_and_paired_screens() {
+        let val = json!({
+            "pending": [
+                {"id": "a1b2c3", "screen": "Lake Office display", "code": "482917", "expires_at": "x"},
+                {"id": "bad1", "screen": "Short code", "code": "4829"},
+                {"id": "bad2", "screen": "Letters", "code": "48291x"},
+                {"id": "", "screen": "No id", "code": "123456"}
+            ],
+            "paired": [
+                {"id": "cast:192.168.1.20", "screen": "Lake Office display", "kind": "cast"},
+                {"id": "", "screen": "No id"}
+            ]
+        });
+        let (pending, paired) = parse_screens(&val);
+        assert_eq!(
+            pending,
+            vec![ScreenPairRequest {
+                id: "a1b2c3".into(),
+                screen: "Lake Office display".into(),
+                code: "482917".into()
+            }]
+        );
+        assert_eq!(
+            paired,
+            vec![PairedScreen {
+                id: "cast:192.168.1.20".into(),
+                screen: "Lake Office display".into()
+            }]
+        );
+        assert_eq!(parse_screens(&json!({})), (vec![], vec![]));
+    }
+
+    #[test]
     fn dry_run_triggers_outside_application_support() {
         assert!(is_dry_run(Path::new("/tmp/conformance-123")));
     }
@@ -1322,6 +1495,8 @@ mod tests {
             discovered: vec![],
             remote_phones: vec![],
             profiles: vec![],
+            pair_requests: vec![],
+            paired_screens: vec![],
             last_notice: None,
             discovering: false,
             log_path: PathBuf::from("/tmp/dashhub.log"),
@@ -1367,6 +1542,8 @@ mod tests {
                 },
             ],
             profiles: vec![],
+            pair_requests: vec![],
+            paired_screens: vec![],
             last_notice: None,
             discovering: false,
             log_path: PathBuf::from("/tmp/dashhub.log"),
@@ -1674,6 +1851,8 @@ mod tests {
             discovered: vec![],
             remote_phones: vec![],
             profiles: vec![],
+            pair_requests: vec![],
+            paired_screens: vec![],
             last_notice: None,
             discovering: false,
             log_path: PathBuf::from("/tmp/dashhub.log"),

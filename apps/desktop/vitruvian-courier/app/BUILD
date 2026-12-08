@@ -337,6 +337,7 @@ rust_test(
     data = [
         "Resources/VitruvianCourier.entitlements",
         "version.bzl",
+        "//apps/desktop/vitruvian-courier/atrium-extension:vitruvian-tool.json",
         "//apps/desktop/vitruvian-courier/seed:scenarios",
     ],
     edition = "2021",
@@ -448,6 +449,7 @@ rust_test(
     # publish's test reads the real version.bzl, as release-please rewrites it; run_test_copy's, every seed scenario.
     data = [
         "version.bzl",
+        "//apps/desktop/vitruvian-courier/atrium-extension:vitruvian-tool.json",
         "//apps/desktop/vitruvian-courier/seed:scenarios",
     ],
     edition = "2021",

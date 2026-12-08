@@ -16,6 +16,11 @@
         {
           "type": "generic",
           "path": "app/version.bzl"
+        },
+        {
+          "type": "json",
+          "path": "atrium-extension/vitruvian-tool.json",
+          "jsonpath": "$.version"
         }
       ]
     }

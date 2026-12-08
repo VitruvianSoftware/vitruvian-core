@@ -697,6 +697,21 @@ public final class RemoteToolController: @unchecked Sendable {
                 }
             }
 
+        case RemotePages.Block.formWaitSeconds:
+            if let raw = event.text {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let val = Int(trimmed),
+                   (RemoteSettings.minFormWaitSeconds...RemoteSettings.maxFormWaitSeconds).contains(val)
+                {
+                    let updated = (try? settingsStore.update { $0.formWaitSeconds = val }) ?? settingsStore.load()
+                    _ = supervisor.restartAgent(settings: updated)
+                    lastSnapshot = pollSnapshot()
+                    notice = "MCP forms and links now wait \(val)s for a screen."
+                } else {
+                    notice = "Form wait must be a whole number between 10 and 140 seconds."
+                }
+            }
+
         case RemotePages.Block.copyMCPCommand:
             copyMCPSetupCommand(app: app)
 

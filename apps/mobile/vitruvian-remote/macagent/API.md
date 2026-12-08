@@ -904,7 +904,7 @@ when the hook hangs up, and `{"decision":"ask"}` on timeout. For `permission`, `
 the Mac dialog stays open while the phone has the question; whichever answers first wins (v1.14
 clears the phone's copy when the Mac wins). **A `form` is different:** Claude Code shows the Mac
 form only after the hook replies (measured on Claude Code 2.1.336), so a form waits for the phone
-at most 45 seconds, or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18). Its entry's `expires_at`
+at most `--form-wait` (90 seconds by default), or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18, 45 before v1.23). Its entry's `expires_at`
 says so. The ntfy title says what kind of question it
 is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
 
@@ -1195,7 +1195,19 @@ Read-only status polling (`GET /v1/find-mac`, `GET /v1/find`, `GET /v1/clipboard
 - `POST /v1/phone/telemetry` (act) — Accepts `{"battery":{"percent":0..100,"charging":bool},"connectivity":{"type":"wifi|cellular|ethernet|vpn|offline|other","name":"…","signal_level":0..4,"metered":bool}}` and fans updates out on `/v1/events/mac`.
 - `GET /v1/phone` (read) — Now includes optional `battery` and `connectivity` objects when the linked phone has reported telemetry (cleared on unlink).
 
-# v1.23: KDE Connect Slice 2 Comms
+# v1.23: a longer, settable form window
+
+A form or link waited 45 seconds on a screen before it moved to the Mac (v1.18), and a `/busy` call
+(v1.19) pushed it back by the same 45 seconds. On a real Nest Hub the first 45 seconds ran out
+before anyone had walked over to the display.
+
+**The window is now `--form-wait`, 90 seconds by default** (clamped to 10–140 seconds, and never
+longer than `--permission-wait`). Remote's settings page in Atrium sets it ("Screen wait for MCP
+forms and links"). `POST /v1/claude/questions/busy` now moves the deadline to `--form-wait` from
+now, with the same limits as before: never past `--permission-wait` after the question arrived, and
+never earlier than it already is. Nothing else changes; `expires_at` still carries each deadline.
+
+# v1.24: KDE Connect Slice 2 Comms
 
 All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; `POST` mutators and Phone Bridge proxies that read private messages, notifications, or contacts are `act`-tier and emit `audit` lines with message/reply bodies redacted.
 

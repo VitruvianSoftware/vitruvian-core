@@ -30,10 +30,16 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public static let maxPermissionWaitSeconds = 140
     public static let defaultPermissionWaitSeconds = 120
 
+    /// How long an MCP form or link waits for a screen before the Mac (`--form-wait`).
+    public static let minFormWaitSeconds = 10
+    public static let maxFormWaitSeconds = 140
+    public static let defaultFormWaitSeconds = 90
+
     public var tailscale: Bool
     public var allowLan: Bool
     public var intervalSeconds: Int
     public var permissionWaitSeconds: Int
+    public var formWaitSeconds: Int
     public var kubeconfig: String
     public var kubeContext: String
     public var prometheusURL: String
@@ -50,6 +56,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         allowLan: Bool = false,
         intervalSeconds: Int = Self.defaultIntervalSeconds,
         permissionWaitSeconds: Int = Self.defaultPermissionWaitSeconds,
+        formWaitSeconds: Int = Self.defaultFormWaitSeconds,
         kubeconfig: String = "",
         kubeContext: String = "",
         prometheusURL: String = "",
@@ -65,6 +72,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         self.allowLan = allowLan
         self.intervalSeconds = Self.clampInterval(intervalSeconds)
         self.permissionWaitSeconds = Self.clampPermissionWait(permissionWaitSeconds)
+        self.formWaitSeconds = Self.clampFormWait(formWaitSeconds)
         self.kubeconfig = kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines)
         self.kubeContext = kubeContext.trimmingCharacters(in: .whitespacesAndNewlines)
         self.prometheusURL = prometheusURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,6 +96,12 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public var clampedIntervalSeconds: Int { Self.clampInterval(intervalSeconds) }
     public var clampedPermissionWaitSeconds: Int { Self.clampPermissionWait(permissionWaitSeconds) }
 
+    public static func clampFormWait(_ seconds: Int) -> Int {
+        min(maxFormWaitSeconds, max(minFormWaitSeconds, seconds))
+    }
+
+    public var clampedFormWaitSeconds: Int { Self.clampFormWait(formWaitSeconds) }
+
     /// Whether both `ntfyURL` and `ntfyTopic` are configured so push notifications can work.
     public var notificationsConfigured: Bool {
         !ntfyURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -104,6 +118,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         case allowLan = "allow_lan"
         case intervalSeconds = "interval_seconds"
         case permissionWaitSeconds = "permission_wait_seconds"
+        case formWaitSeconds = "form_wait_seconds"
         case kubeconfig
         case kubeContext = "kube_context"
         case prometheusURL = "prometheus_url"
@@ -122,6 +137,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let allowLan = try c.decodeIfPresent(Bool.self, forKey: .allowLan) ?? false
         let interval = try c.decodeIfPresent(Int.self, forKey: .intervalSeconds) ?? Self.defaultIntervalSeconds
         let permWait = try c.decodeIfPresent(Int.self, forKey: .permissionWaitSeconds) ?? Self.defaultPermissionWaitSeconds
+        let formWait = try c.decodeIfPresent(Int.self, forKey: .formWaitSeconds) ?? Self.defaultFormWaitSeconds
         let kubeconfig = try c.decodeIfPresent(String.self, forKey: .kubeconfig) ?? ""
         let kubeContext = try c.decodeIfPresent(String.self, forKey: .kubeContext) ?? ""
         let prometheusURL = try c.decodeIfPresent(String.self, forKey: .prometheusURL) ?? ""
@@ -137,6 +153,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
             allowLan: allowLan,
             intervalSeconds: interval,
             permissionWaitSeconds: permWait,
+            formWaitSeconds: formWait,
             kubeconfig: kubeconfig,
             kubeContext: kubeContext,
             prometheusURL: prometheusURL,
@@ -186,6 +203,10 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let wait = clampedPermissionWaitSeconds
         if wait != Self.defaultPermissionWaitSeconds {
             args += ["--permission-wait", "\(wait)s"]
+        }
+        let formWait = clampedFormWaitSeconds
+        if formWait != Self.defaultFormWaitSeconds {
+            args += ["--form-wait", "\(formWait)s"]
         }
         let kcfg = kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines)
         if !kcfg.isEmpty {
@@ -340,6 +361,10 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
             case "--permission-wait", "-permission-wait":
                 if let v = nextValue(), let secs = parseDurationSeconds(v) {
                     settings.permissionWaitSeconds = clampPermissionWait(secs)
+                }
+            case "--form-wait", "-form-wait":
+                if let v = nextValue(), let secs = parseDurationSeconds(v) {
+                    settings.formWaitSeconds = clampFormWait(secs)
                 }
             case "--kubeconfig", "-kubeconfig":
                 if let v = nextValue() { settings.kubeconfig = v }

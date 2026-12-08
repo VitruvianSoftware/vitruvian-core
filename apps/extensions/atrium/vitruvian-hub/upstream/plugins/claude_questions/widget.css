@@ -73,3 +73,8 @@
 .cq-soon { color: var(--minus, var(--accent-hi)); font-weight: 600; }
 .cq-notice { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 0.6rem 0.8rem;
   font-size: 0.95rem; }
+
+/* Pairing: the code is the thing to read from across the room. */
+.cq-pair { display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; padding: 0.75rem;
+  border-radius: 0.75rem; background: var(--surface-2, rgba(127, 127, 127, 0.12)); }
+.cq-code { font-size: 2.5rem; font-weight: 700; letter-spacing: 0.15em; font-variant-numeric: tabular-nums; }

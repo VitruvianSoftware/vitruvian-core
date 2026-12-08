@@ -39,6 +39,7 @@ use vitruvian_remote_macagent::pair::{default_config_dir, expand_home, Store, PA
 use vitruvian_remote_macagent::permission::{
     clamp_permission_wait, log_permission_wait, set_permission_wait, PERMISSION_WAIT_DEFAULT,
 };
+use vitruvian_remote_macagent::questions::{clamp_form_wait, set_form_wait};
 use vitruvian_remote_macagent::sampler::{extend_path, split_repos, Sampler};
 use vitruvian_remote_macagent::server::{Server, DEFAULT_PORT, VERSION};
 use vitruvian_remote_macagent::tailnet::{tailscale_ipv4, TailnetListener, TailnetWatcher};
@@ -227,6 +228,7 @@ fn main() {
     let mut gh_repos = String::new();
     let mut exec_dir_f = String::new();
     let mut perm_wait = PERMISSION_WAIT_DEFAULT;
+    let mut form_wait: Option<Duration> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -293,6 +295,12 @@ fn main() {
                     perm_wait = d;
                 }
             }
+            "form-wait" => {
+                let v = next_val();
+                if let Some(d) = parse_duration(&v) {
+                    form_wait = Some(d);
+                }
+            }
             _ => {}
         }
         i += 1;
@@ -301,6 +309,13 @@ fn main() {
     let clamped_wait = clamp_permission_wait(perm_wait);
     set_permission_wait(clamped_wait);
     log_permission_wait(perm_wait, clamped_wait);
+    if let Some(requested) = form_wait {
+        let clamped = clamp_form_wait(requested);
+        if clamped != requested {
+            log_line(&format!("form-wait {requested:?} clamped to {clamped:?}"));
+        }
+        set_form_wait(clamped);
+    }
 
     let store_path = if config_dir.is_empty() {
         default_config_dir()
