@@ -85,7 +85,9 @@ kt_android_library(
     name = "lib",
     srcs = glob(
         ["src/main/kotlin/**/*.kt"],
-        exclude = OVERLAY_RULES,
+        exclude = OVERLAY_RULES + [
+            "src/main/kotlin/dev/vitruvian/design/a2ui/**/*.kt",
+        ],
     ),
     custom_package = "dev.vitruvian.design",
     manifest = "src/main/AndroidManifest.xml",
@@ -111,6 +113,49 @@ kt_android_library(
 kt_jvm_library(
     name = "overlay_rules",
     srcs = OVERLAY_RULES,
+)
+
+kt_jvm_library(
+    name = "a2ui_spec",
+    srcs = ["src/main/kotlin/dev/vitruvian/design/a2ui/VitruvianCatalogSpec.kt"],
+)
+
+kt_android_library(
+    name = "a2ui_catalog",
+    srcs = ["src/main/kotlin/dev/vitruvian/design/a2ui/VitruvianA2uiCatalog.kt"],
+    custom_package = "dev.vitruvian.design.a2ui",
+    manifest = "src/main/AndroidManifest.xml",
+    plugins = [":compose_compiler"],
+    exports = [
+        ":a2ui_spec",
+        ":lib",
+    ],
+    deps = [
+        ":a2ui_spec",
+        ":lib",
+        "@maven//:androidx_a2ui_a2ui_engine",
+        "@maven//:androidx_a2ui_a2ui_model",
+        "@maven//:androidx_a2ui_compose_compose_runtime",
+        "@maven//:androidx_a2ui_compose_compose_ui",
+        "@maven//:androidx_compose_foundation_foundation",
+        "@maven//:androidx_compose_foundation_foundation_layout",
+        "@maven//:androidx_compose_runtime_runtime",
+        "@maven//:androidx_compose_ui_ui",
+        "@maven//:androidx_compose_ui_ui_unit",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
+    ],
+)
+
+kt_jvm_test(
+    name = "a2ui_catalog_test",
+    size = "small",
+    srcs = ["src/test/kotlin/dev/vitruvian/design/a2ui/VitruvianA2uiCatalogTest.kt"],
+    data = ["//packages/design-system/web:src/a2ui/catalog.json"],
+    test_class = "dev.vitruvian.design.a2ui.VitruvianA2uiCatalogTest",
+    deps = [
+        ":a2ui_spec",
+        "@maven//:junit_junit",
+    ],
 )
 
 kt_jvm_test(
@@ -217,6 +262,8 @@ pipeline_unit(
     runner = "ubuntu-26.04",
     test_targets = [
         ":a11y_test",
+        ":a2ui_catalog",
+        ":a2ui_catalog_test",
         ":banner_layout_test",
         ":lib",
         ":option_list_test",

@@ -333,6 +333,56 @@ impl PhoneConnectivity {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneCallState {
+    pub state: String,
+    pub number: String,
+    pub name: String,
+    pub updated_at: Option<Timestamp>,
+}
+
+impl PhoneCallState {
+    pub fn from_json(v: &JsonValue) -> Option<Self> {
+        let obj = v.as_object()?;
+        let state = obj.get_str("state").trim().to_ascii_lowercase();
+        if !matches!(state.as_str(), "idle" | "ringing" | "offhook") {
+            return None;
+        }
+        let number: String = obj
+            .get_str("number")
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
+        let name: String = obj
+            .get_str("name")
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect();
+        Some(Self {
+            state,
+            number,
+            name,
+            updated_at: Some(Timestamp::now()),
+        })
+    }
+
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("state", JsonValue::from_str_val(&self.state));
+        if !self.number.is_empty() {
+            m.insert("number", JsonValue::from_str_val(&self.number));
+        }
+        if !self.name.is_empty() {
+            m.insert("name", JsonValue::from_str_val(&self.name));
+        }
+        JsonValue::Object(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PhoneDeviceStatus {
     pub id: String,
     pub name: String,
@@ -345,6 +395,7 @@ pub struct PhoneDeviceStatus {
     pub tools: Vec<String>,
     pub capabilities: Vec<String>,
     pub hub_active: bool,
+    pub call_state: Option<PhoneCallState>,
 }
 
 impl PhoneDeviceStatus {
@@ -383,6 +434,9 @@ impl PhoneDeviceStatus {
             ),
         );
         m.insert("hub_active", JsonValue::from_bool(self.hub_active));
+        if let Some(cs) = &self.call_state {
+            m.insert("call_state", cs.to_json_value());
+        }
         JsonValue::Object(m)
     }
 }
@@ -391,6 +445,7 @@ impl PhoneDeviceStatus {
 pub struct PhoneTelemetry {
     pub battery: Option<PhoneBattery>,
     pub connectivity: Option<PhoneConnectivity>,
+    pub call_state: Option<PhoneCallState>,
     pub updated_at: Option<Timestamp>,
 }
 
@@ -405,6 +460,7 @@ pub struct PhoneStatus {
     pub capabilities: Vec<String>,
     pub battery: Option<PhoneBattery>,
     pub connectivity: Option<PhoneConnectivity>,
+    pub call_state: Option<PhoneCallState>,
     pub devices: Vec<PhoneDeviceStatus>,
 }
 
@@ -447,6 +503,9 @@ impl PhoneStatus {
         if let Some(conn) = &self.connectivity {
             m.insert("connectivity", conn.to_json_value());
         }
+        if let Some(cs) = &self.call_state {
+            m.insert("call_state", cs.to_json_value());
+        }
         m.insert(
             "devices",
             JsonValue::Array(self.devices.iter().map(|d| d.to_json_value()).collect()),
@@ -465,6 +524,7 @@ struct PhoneLinkState {
     capabilities: Vec<String>,
     trust_until: Option<TrustUntil>,
     hub_active: bool,
+    call_state: Option<PhoneCallState>,
 }
 
 #[derive(Default)]
@@ -593,6 +653,64 @@ impl PhoneBridge {
         }
     }
 
+    pub fn update_call_state(&self, device_id: Option<&str>, call_state: PhoneCallState) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.telemetry.call_state = Some(call_state.clone());
+            g.telemetry.updated_at = Some(Timestamp::now());
+            let target = device_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| g.primary_id.clone());
+            if let Some(id) = target {
+                if let Some(link) = g.links.get_mut(&id) {
+                    link.call_state = Some(call_state);
+                }
+            }
+        }
+    }
+
+    pub fn current_call_state(&self) -> Option<PhoneCallState> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.telemetry.call_state.clone())
+    }
+
+    pub fn primary_device_id(&self) -> Option<String> {
+        self.inner.lock().ok().and_then(|g| g.primary_id.clone())
+    }
+
+    pub fn has_tool(&self, device_id: Option<&str>, tool: &str) -> bool {
+        let Ok(g) = self.inner.lock() else {
+            return false;
+        };
+        if let Some(id) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            return g
+                .links
+                .get(id)
+                .is_some_and(|l| l.tools.iter().any(|t| t.name == tool));
+        }
+        g.links
+            .values()
+            .any(|l| l.tools.iter().any(|t| t.name == tool))
+            || g.test_tools.iter().any(|t| t.name == tool)
+    }
+
+    pub fn call_target(
+        &self,
+        device_id: Option<&str>,
+        tool: &str,
+        args: JsonValue,
+        timeout: Duration,
+    ) -> Result<PhoneResult, String> {
+        if let Some(id) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
+            self.call_device(id, tool, args, timeout)
+        } else {
+            self.call(tool, args, timeout)
+        }
+    }
+
     pub fn handle_telemetry(&self, req: &HttpRequest) -> HttpResponse {
         let Ok(val) = req.json() else {
             return HttpResponse::json_error(400, "invalid JSON");
@@ -622,6 +740,7 @@ impl PhoneBridge {
                 capabilities: g.last_capabilities.clone(),
                 battery: g.telemetry.battery.clone(),
                 connectivity: g.telemetry.connectivity.clone(),
+                call_state: g.telemetry.call_state.clone(),
                 devices: Vec::new(),
             };
         }
@@ -646,6 +765,7 @@ impl PhoneBridge {
                 tools: l.tools.iter().map(|t| t.name.clone()).collect(),
                 capabilities: l.capabilities.clone(),
                 hub_active: l.hub_active,
+                call_state: l.call_state.clone(),
             })
             .collect();
 
@@ -666,6 +786,10 @@ impl PhoneBridge {
             capabilities: primary.capabilities.clone(),
             battery: g.telemetry.battery.clone(),
             connectivity: g.telemetry.connectivity.clone(),
+            call_state: primary
+                .call_state
+                .clone()
+                .or_else(|| g.telemetry.call_state.clone()),
             devices,
         }
     }
@@ -877,6 +1001,7 @@ impl PhoneBridge {
                 capabilities: capabilities.clone(),
                 trust_until: None,
                 hub_active: false,
+                call_state: None,
             },
         );
         g.primary_id = Some(dev_id.clone());

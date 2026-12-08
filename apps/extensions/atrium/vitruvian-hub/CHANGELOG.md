@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.6...vitruvian-hub-v0.1.7) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-hub:** pair a screen before it can answer Claude ([#6031](https://github.com/VitruvianSoftware/vitruvian-core/issues/6031)) ([11a73c1](https://github.com/VitruvianSoftware/vitruvian-core/commit/11a73c19b153362252ad2bf3e51cb43e169de8ba))
+
 ## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.5...vitruvian-hub-v0.1.6) (2026-12-08)
 
 

@@ -35,6 +35,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.vitruvian.remote.MainActivity
 import dev.vitruvian.remote.R
+import dev.vitruvian.remote.comms.CommsEventBus
+import dev.vitruvian.remote.comms.CommsTools
+import dev.vitruvian.remote.comms.TelephonyAndSmsMonitor
 import dev.vitruvian.remote.continuity.ContinuityBridgeTools
 import dev.vitruvian.remote.continuity.RingManager
 import dev.vitruvian.remote.continuity.TelemetryCollector
@@ -86,6 +89,7 @@ public class PhoneBridgeService : Service() {
   private val handle = ExecStreamHandle()
   @Volatile private var activeHost: AgentHostEntry? = null
   private var telemetryCollector: TelemetryCollector? = null
+  private var commsMonitor: TelephonyAndSmsMonitor? = null
 
   /**
    * "Dial now": cuts the backoff short. Conflated, because three taps on Reconnect while the loop
@@ -111,6 +115,7 @@ public class PhoneBridgeService : Service() {
     registry.registerAll(NotificationTools.all(applicationContext))
     registry.registerAll(ScreenTools.all(applicationContext))
     registry.registerAll(ContinuityBridgeTools.all(applicationContext) { activeHost })
+    registry.registerAll(CommsTools.all(applicationContext))
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -170,6 +175,9 @@ public class PhoneBridgeService : Service() {
 
   private fun stop(status: String = BridgeRestartPolicy.STATUS_OFF) {
     running = false
+    commsMonitor?.stop()
+    commsMonitor = null
+    CommsEventBus.detach()
     telemetryCollector?.stop()
     telemetryCollector = null
     activeHost = null
@@ -243,6 +251,9 @@ public class PhoneBridgeService : Service() {
             BridgeHub.setLink(false, failure.message?.lineSequence()?.first() ?: "no answer")
           }
     } finally {
+      commsMonitor?.stop()
+      commsMonitor = null
+      CommsEventBus.detach()
       telemetryCollector?.stop()
       activeHost = null
     }
@@ -264,6 +275,10 @@ public class PhoneBridgeService : Service() {
       "hello" -> {
         BridgeHub.setLink(true, "linked")
         telemetryCollector?.start(client)
+        scope?.let { activeScope -> CommsEventBus.attach(client, activeScope) }
+        commsMonitor?.stop()
+        commsMonitor = TelephonyAndSmsMonitor(applicationContext).also { it.start() }
+        BridgeNotificationListener.pushInitialSnapshot(applicationContext)
         updateNotification()
       }
       "ping" -> Unit
@@ -286,14 +301,17 @@ public class PhoneBridgeService : Service() {
       name: String,
       arguments: JSONObject,
   ) {
-    val summary = BridgePolicy.summarize(flatten(arguments))
+    val flatArgs = flatten(arguments)
+    val summary = BridgePolicy.summarize(flatArgs)
     val tool = registry.get(name)
     if (tool == null) {
       BridgeHub.record(name, summary, "no such tool", "—")
       client.phoneResult(id, "this phone has no tool called $name", true)
       return
     }
-    val decision = BridgePolicy.decide(tool.tier, BridgeHub.trustUntil, System.currentTimeMillis())
+    val effectiveTier = BridgePolicy.effectiveTier(tool.name, tool.tier, flatArgs)
+    val decision =
+        BridgePolicy.decide(effectiveTier, BridgeHub.trustUntil, System.currentTimeMillis())
     val approver: String
     when (decision) {
       is BridgeDecision.Deny -> {
@@ -304,7 +322,7 @@ public class PhoneBridgeService : Service() {
       BridgeDecision.Allow ->
           // Read tools are never gated; act and outbound got here because the
           // window is open, and the audit line must say which of the two it was.
-          approver = if (tool.tier == ToolTier.Read) "read tier" else "trust window"
+          approver = if (effectiveTier == ToolTier.Read) "read tier" else "trust window"
       BridgeDecision.Prompt -> {
         val answer = BridgeHub.awaitApproval(id, name, question(name, arguments))
         when (answer) {
@@ -342,6 +360,14 @@ public class PhoneBridgeService : Service() {
             "send SMS to ${arguments.optString("to")} : " +
                 "\"${arguments.optString("body").take(BridgePolicy.TEXT_VALUE_MAX)}…\""
         "calls.dial" -> "call ${arguments.optString("number")}"
+        "phone.telephony.action" ->
+            when (arguments.optString("action").trim().lowercase()) {
+              "decline" -> "decline incoming phone call"
+              "reply_sms" ->
+                  "send SMS to ${arguments.optString("number")} : " +
+                      "\"${arguments.optString("text").take(BridgePolicy.TEXT_VALUE_MAX)}…\""
+              else -> "run $name ${BridgePolicy.summarize(flatten(arguments))}"
+            }
         else -> "run $name ${BridgePolicy.summarize(flatten(arguments))}"
       }
 

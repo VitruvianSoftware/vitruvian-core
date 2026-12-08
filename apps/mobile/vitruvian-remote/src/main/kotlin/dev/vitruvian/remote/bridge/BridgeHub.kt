@@ -93,8 +93,15 @@ public object BridgePermissions {
               id = "read_sms",
               label = "Read SMS",
               permission = Manifest.permission.READ_SMS,
-              tools = "sms.list",
+              tools = "sms.list, sms.threads, sms.thread",
               howTo = "Grant SMS: Settings → Phone bridge → Read SMS → Grant.",
+          ),
+          BridgePermission(
+              id = "receive_sms",
+              label = "Live incoming SMS",
+              permission = Manifest.permission.RECEIVE_SMS,
+              tools = "sms.received events",
+              howTo = "Grant SMS: Settings → Phone bridge → Live incoming SMS → Grant.",
           ),
           BridgePermission(
               id = "send_sms",
@@ -107,8 +114,23 @@ public object BridgePermissions {
               id = "read_contacts",
               label = "Contacts",
               permission = Manifest.permission.READ_CONTACTS,
-              tools = "contacts.search",
+              tools = "contacts.search, contacts.list, caller ID",
               howTo = "Grant Contacts: Settings → Phone bridge → Contacts → Grant.",
+          ),
+          BridgePermission(
+              id = "read_phone_state",
+              label = "Phone state (telephony)",
+              permission = Manifest.permission.READ_PHONE_STATE,
+              tools = "telephony.state events, mute_ringer",
+              howTo =
+                  "Grant Phone state: Settings → Phone bridge → Phone state (telephony) → Grant.",
+          ),
+          BridgePermission(
+              id = "answer_phone_calls",
+              label = "Manage calls",
+              permission = Manifest.permission.ANSWER_PHONE_CALLS,
+              tools = "phone.telephony.action (decline)",
+              howTo = "Grant Manage calls: Settings → Phone bridge → Manage calls → Grant.",
           ),
           BridgePermission(
               id = "read_call_log",

@@ -155,3 +155,32 @@ export type {
   PlateFigureProps,
   DuotoneImageProps,
 } from "./Illustrations.js";
+export {
+  VITRUVIAN_A2UI_CATALOG_ID,
+  VITRUVIAN_A2UI_VERSION,
+  VITRUVIAN_A2UI_COMPONENTS,
+  resolveA2uiPath,
+  resolveA2uiValue,
+  validateCatalogComponent,
+  VitruvianA2uiSurface,
+} from "./a2ui/renderer.js";
+export type { VitruvianA2uiSurfaceProps } from "./a2ui/renderer.js";
+export type {
+  A2uiVersion,
+  A2uiSpaceToken,
+  A2uiTextVariant,
+  A2uiBannerTone,
+  A2uiMeterTone,
+  A2uiComponentType,
+  BoundValue,
+  A2uiComponentDescriptor,
+  A2uiComponentNode,
+  A2uiKeyValueItem,
+  A2uiTerminalLineItem,
+  A2uiActionItem,
+  A2uiSurface,
+  A2uiActionEvent,
+  A2uiValidationResult,
+  A2uiSignalValue,
+  A2uiTagToneValue,
+} from "./a2ui/types.js";

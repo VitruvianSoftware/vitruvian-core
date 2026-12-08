@@ -62,6 +62,11 @@ private const val KEY_DEVICE_NAME = "deviceName"
 private const val KEY_HUB_KEEP_SCREEN_ON = "hubKeepScreenOn"
 private const val KEY_HUB_DIM_ON_SLEEP = "hubDimOnSleep"
 private const val KEY_HUB_SELECTED_SHOW = "hubSelectedShow"
+private const val KEY_NOTIFICATION_MIRROR = "notificationMirrorEnabled"
+private const val KEY_NOTIFICATION_FILTER_MODE = "notificationFilterMode"
+private const val KEY_NOTIFICATION_FILTER_PACKAGES = "notificationFilterPackages"
+private const val KEY_TELEPHONY_MIRROR = "telephonyMirrorEnabled"
+private const val KEY_SMS_MIRROR = "smsMirrorEnabled"
 
 /** How many console commands are remembered. Beyond this the oldest fall off. */
 private const val RECENT_COMMAND_LIMIT = 20
@@ -466,6 +471,37 @@ public class Persistence public constructor(private val prefs: PrefsStore) {
     get() = prefs.getString(KEY_HUB_SELECTED_SHOW, "").orEmpty()
     set(value) = prefs.edit().putString(KEY_HUB_SELECTED_SHOW, value.trim()).apply()
 
+  /** Opt-in live notification mirroring to the paired Mac. Default off. */
+  public var notificationMirrorEnabled: Boolean
+    get() = prefs.getBoolean(KEY_NOTIFICATION_MIRROR, false)
+    set(value) = prefs.edit().putBoolean(KEY_NOTIFICATION_MIRROR, value).apply()
+
+  /** Per-app notification filter mode (`all`, `allowlist`, `blocklist`). */
+  public var notificationFilterMode: NotificationFilterMode
+    get() = NotificationFilterMode.parse(prefs.getString(KEY_NOTIFICATION_FILTER_MODE, "all"))
+    set(value) = prefs.edit().putString(KEY_NOTIFICATION_FILTER_MODE, value.wire).apply()
+
+  /** Package names included in the local notification allowlist/blocklist. */
+  public var notificationFilterPackages: Set<String>
+    get() =
+        CommsPolicy.decodePackageSet(
+            prefs.getString(KEY_NOTIFICATION_FILTER_PACKAGES, "").orEmpty())
+    set(value) =
+        prefs
+            .edit()
+            .putString(KEY_NOTIFICATION_FILTER_PACKAGES, CommsPolicy.encodePackageSet(value))
+            .apply()
+
+  /** Opt-in live phone call state events (`telephony.state`) to the paired Mac. Default off. */
+  public var telephonyMirrorEnabled: Boolean
+    get() = prefs.getBoolean(KEY_TELEPHONY_MIRROR, false)
+    set(value) = prefs.edit().putBoolean(KEY_TELEPHONY_MIRROR, value).apply()
+
+  /** Opt-in live incoming SMS notifications (`sms.received`) to the paired Mac. Default off. */
+  public var smsMirrorEnabled: Boolean
+    get() = prefs.getBoolean(KEY_SMS_MIRROR, false)
+    set(value) = prefs.edit().putBoolean(KEY_SMS_MIRROR, value).apply()
+
   private companion object {
     const val FIELD_COUNT = 5
 
@@ -497,6 +533,34 @@ public fun readClipboardSyncEnabled(context: Context): Boolean =
     context.applicationContext
         .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         .getBoolean(KEY_CLIPBOARD_SYNC, false)
+
+public fun readNotificationMirrorEnabled(context: Context): Boolean =
+    context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_NOTIFICATION_MIRROR, false)
+
+public fun readNotificationFilterMode(context: Context): NotificationFilterMode =
+    NotificationFilterMode.parse(
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_NOTIFICATION_FILTER_MODE, "all"))
+
+public fun readNotificationFilterPackages(context: Context): Set<String> =
+    CommsPolicy.decodePackageSet(
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_NOTIFICATION_FILTER_PACKAGES, "")
+            .orEmpty())
+
+public fun readTelephonyMirrorEnabled(context: Context): Boolean =
+    context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_TELEPHONY_MIRROR, false)
+
+public fun readSmsMirrorEnabled(context: Context): Boolean =
+    context.applicationContext
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_SMS_MIRROR, false)
 
 /** Creates a [Persistence] backed by the app's Android [SharedPreferences]. */
 public fun Persistence(context: Context): Persistence =

@@ -29,7 +29,12 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import dev.vitruvian.remote.comms.CommsEventBus
+import dev.vitruvian.remote.state.CommsPolicy
 import dev.vitruvian.remote.state.ToolTier
+import dev.vitruvian.remote.state.readNotificationFilterMode
+import dev.vitruvian.remote.state.readNotificationFilterPackages
+import dev.vitruvian.remote.state.readNotificationMirrorEnabled
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
@@ -63,6 +68,7 @@ public class BridgeNotificationListener : NotificationListenerService() {
         ?.let { current ->
           active.clear()
           current.forEach { active[it.key] = it }
+          pushInitialSnapshot(applicationContext)
         }
   }
 
@@ -75,11 +81,27 @@ public class BridgeNotificationListener : NotificationListenerService() {
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
     sbn ?: return
     active[sbn.key] = sbn
+    val ctx = applicationContext
+    if (shouldMirror(ctx, sbn)) {
+      CommsEventBus.emitEvent(
+          "notification.posted",
+          NotificationTools.describeSbn(ctx, sbn),
+          CommsPolicy.redactNotificationLogSummary(sbn.packageName, "posted"),
+      )
+    }
   }
 
   override fun onNotificationRemoved(sbn: StatusBarNotification?) {
     sbn ?: return
     active.remove(sbn.key)
+    val ctx = applicationContext
+    if (readNotificationMirrorEnabled(ctx) && sbn.packageName != ctx.packageName) {
+      CommsEventBus.emitEvent(
+          "notification.removed",
+          JSONObject().put("key", sbn.key).put("package", sbn.packageName),
+          CommsPolicy.redactNotificationLogSummary(sbn.packageName, "removed"),
+      )
+    }
   }
 
   override fun onDestroy() {
@@ -113,6 +135,35 @@ public class BridgeNotificationListener : NotificationListenerService() {
                   .contains(context.packageName)
             }
             .getOrDefault(false)
+
+    public fun shouldMirror(context: Context, sbn: StatusBarNotification): Boolean {
+      val notification = sbn.notification ?: return false
+      val isSecret = notification.visibility == Notification.VISIBILITY_SECRET
+      return CommsPolicy.shouldMirrorNotification(
+          mirrorEnabled = readNotificationMirrorEnabled(context),
+          filterMode = readNotificationFilterMode(context),
+          filteredPackages = readNotificationFilterPackages(context),
+          packageName = sbn.packageName.orEmpty(),
+          selfPackageName = context.packageName,
+          isOngoing = sbn.isOngoing,
+          isSecretVisibility = isSecret,
+          category = notification.category,
+      )
+    }
+
+    public fun pushInitialSnapshot(context: Context) {
+      val appCtx = context.applicationContext
+      if (!readNotificationMirrorEnabled(appCtx) || !CommsEventBus.isAttached()) return
+      val events =
+          active.values
+              .asSequence()
+              .filter { shouldMirror(appCtx, it) }
+              .sortedByDescending { it.postTime }
+              .take(30)
+              .map { "notification.posted" to NotificationTools.describeSbn(appCtx, it) }
+              .toList()
+      CommsEventBus.emitBatch(events)
+    }
   }
 }
 
@@ -176,6 +227,9 @@ public object NotificationTools {
   }
 
   private class Row(val sbn: StatusBarNotification, val label: String)
+
+  internal fun describeSbn(context: Context, sbn: StatusBarNotification): JSONObject =
+      describe(Row(sbn, appLabel(context, sbn.packageName)))
 
   private fun describe(row: Row): JSONObject {
     val notification = row.sbn.notification

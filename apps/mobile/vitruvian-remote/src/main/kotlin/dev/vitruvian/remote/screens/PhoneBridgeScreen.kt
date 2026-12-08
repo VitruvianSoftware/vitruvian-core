@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,14 +51,17 @@ import dev.vitruvian.design.Tag
 import dev.vitruvian.design.TagTone
 import dev.vitruvian.design.VButton
 import dev.vitruvian.design.VDialog
+import dev.vitruvian.design.VInput
 import dev.vitruvian.design.VSwitch
 import dev.vitruvian.design.VText
 import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianType
 import dev.vitruvian.remote.state.AppInfo
 import dev.vitruvian.remote.state.BridgePolicy
+import dev.vitruvian.remote.state.CommsPolicy
 import dev.vitruvian.remote.state.Derive
 import dev.vitruvian.remote.state.Format
+import dev.vitruvian.remote.state.NotificationFilterMode
 import dev.vitruvian.remote.state.RemoteState
 import dev.vitruvian.remote.state.TrustDuration
 import java.time.Instant
@@ -253,6 +258,9 @@ public fun ColumnScope.PhoneBridgeScreen(state: RemoteState) {
         }
 
         Rule(modifier = Modifier.fillMaxWidth().height(1.dp))
+        CommsMirrorSection(state)
+
+        Rule(modifier = Modifier.fillMaxWidth().height(1.dp))
         Label("Permissions")
         state.bridgePermissions.forEach { permission ->
           ListItem(
@@ -427,5 +435,130 @@ private fun AnnouncementVoicePicker(state: RemoteState) {
   }
   state.phoneVoiceNote?.let {
     VText(text = it, style = VitruvianType.listSub, color = colors.textDim)
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CommsMirrorSection(state: RemoteState) {
+  val colors = Vitruvian
+  val hasNotifAccess =
+      state.bridgePermissions.firstOrNull { it.id == "notification_access" }?.granted == true
+  val hasPhoneState =
+      state.bridgePermissions.firstOrNull { it.id == "read_phone_state" }?.granted == true
+  val hasReceiveSms =
+      state.bridgePermissions.firstOrNull { it.id == "receive_sms" }?.granted == true
+
+  Label("Live comms mirroring")
+  VText(
+      text =
+          "Off by default. When turned on, live notifications, call state, and incoming SMS " +
+              "alerts stream directly to your paired Mac over Phone Bridge.",
+      style = VitruvianType.listSub,
+      color = colors.textDim,
+  )
+
+  VSwitch(
+      checked = state.notificationMirrorEnabled,
+      onCheckedChange = state::updateNotificationMirrorEnabled,
+      label = "Mirror notifications to Mac",
+  )
+  if (state.notificationMirrorEnabled && !hasNotifAccess) {
+    VText(
+        text = "Grant Notification access below so notifications can be mirrored.",
+        style = VitruvianType.listSub,
+        color = colors.warn,
+    )
+  }
+  if (state.notificationMirrorEnabled) {
+    VText(
+        text = "Notification filter mode",
+        style = VitruvianType.listSub,
+        color = colors.textDim,
+    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalArrangement = Arrangement.spacedBy(Space.s2),
+    ) {
+      NotificationFilterMode.entries.forEach { mode ->
+        val active = state.notificationFilterMode == mode
+        VButton(
+            label = mode.label,
+            onClick = { state.updateNotificationFilterMode(mode) },
+            variant = if (active) ButtonVariant.Primary else ButtonVariant.Secondary,
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+      }
+    }
+    if (state.notificationFilterMode != NotificationFilterMode.All) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(Space.s2),
+      ) {
+        VInput(
+            value = state.notificationFilterPackageDraft,
+            onValueChange = state::updateNotificationFilterPackageDraft,
+            modifier = Modifier.weight(1f),
+            placeholder = "com.slack",
+        )
+        VButton(
+            label = "Add",
+            onClick = state::addNotificationFilterPackage,
+            enabled = CommsPolicy.parsePackageToken(state.notificationFilterPackageDraft) != null,
+        )
+      }
+      if (state.notificationFilterPackages.isEmpty()) {
+        VText(
+            text =
+                if (state.notificationFilterMode == NotificationFilterMode.Allowlist) {
+                  "Allowlist is empty — no app notifications will be mirrored until you add a package."
+                } else {
+                  "Blocklist is empty — all non-ongoing notifications will be mirrored."
+                },
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+      } else {
+        state.notificationFilterPackages.sorted().forEach { pkg ->
+          ListItem(
+              title = pkg,
+              subtitle =
+                  if (state.notificationFilterMode == NotificationFilterMode.Allowlist) "Allowed"
+                  else "Blocked",
+              contentPadding = PaddingValues(vertical = Space.s2),
+          ) {
+            VButton("Remove", { state.removeNotificationFilterPackage(pkg) })
+          }
+        }
+      }
+    }
+  }
+
+  VSwitch(
+      checked = state.telephonyMirrorEnabled,
+      onCheckedChange = state::updateTelephonyMirrorEnabled,
+      label = "Mirror incoming calls & caller ID",
+  )
+  if (state.telephonyMirrorEnabled && !hasPhoneState) {
+    VText(
+        text = "Grant Phone state (telephony) below to emit live call state events.",
+        style = VitruvianType.listSub,
+        color = colors.warn,
+    )
+  }
+
+  VSwitch(
+      checked = state.smsMirrorEnabled,
+      onCheckedChange = state::updateSmsMirrorEnabled,
+      label = "Mirror incoming SMS alerts",
+  )
+  if (state.smsMirrorEnabled && !hasReceiveSms) {
+    VText(
+        text = "Grant Live incoming SMS below to stream incoming text alerts.",
+        style = VitruvianType.listSub,
+        color = colors.warn,
+    )
   }
 }

@@ -1,0 +1,405 @@
+{
+  "catalogId": "https://vitruviansoftware.dev/a2ui/catalog/v1",
+  "a2uiVersion": "0.9",
+  "description": "Vitruvian custom A2UI trust catalog backed by @vitruviansoftware/design-system (Web) and dev.vitruvian.design (Android).",
+  "components": {
+    "VColumn": {
+      "category": "layout",
+      "description": "Vertical stack using Fibonacci spacing tokens.",
+      "requiredProps": ["children"],
+      "optionalProps": ["gap", "align"],
+      "props": {
+        "children": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered child component IDs."
+        },
+        "gap": {
+          "type": "string",
+          "enum": ["s1", "s2", "s3", "s4", "s5", "s6"],
+          "default": "s3",
+          "description": "Fibonacci spacing token between children."
+        },
+        "align": {
+          "type": "string",
+          "enum": ["start", "center", "end", "stretch"],
+          "default": "stretch",
+          "description": "Cross-axis alignment."
+        }
+      }
+    },
+    "VRow": {
+      "category": "layout",
+      "description": "Horizontal layout using Fibonacci spacing tokens.",
+      "requiredProps": ["children"],
+      "optionalProps": ["gap", "align", "wrap"],
+      "props": {
+        "children": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered child component IDs."
+        },
+        "gap": {
+          "type": "string",
+          "enum": ["s1", "s2", "s3", "s4", "s5", "s6"],
+          "default": "s3",
+          "description": "Fibonacci spacing token between children."
+        },
+        "align": {
+          "type": "string",
+          "enum": ["start", "center", "end", "baseline"],
+          "default": "center",
+          "description": "Cross-axis alignment."
+        },
+        "wrap": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether children wrap onto additional lines."
+        }
+      }
+    },
+    "VCard": {
+      "category": "layout",
+      "description": "Vitruvian Card plate with optional kicker, title, meta, surface treatment, and live indicator.",
+      "requiredProps": [],
+      "optionalProps": [
+        "child",
+        "children",
+        "kicker",
+        "title",
+        "meta",
+        "surface",
+        "live"
+      ],
+      "props": {
+        "child": {
+          "type": "string",
+          "description": "Single child component ID."
+        },
+        "children": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered child component IDs rendered in card body."
+        },
+        "kicker": {
+          "type": "string",
+          "bound": true,
+          "description": "Uppercase mono kicker above the title."
+        },
+        "title": {
+          "type": "string",
+          "bound": true,
+          "description": "Card title."
+        },
+        "meta": {
+          "type": "string",
+          "bound": true,
+          "description": "Mono metadata caption."
+        },
+        "surface": {
+          "type": "string",
+          "enum": ["plate", "fill", "glass"],
+          "default": "plate",
+          "description": "Card surface treatment."
+        },
+        "live": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to show the live running indicator."
+        }
+      }
+    },
+    "VText": {
+      "category": "layout",
+      "description": "Typography primitive mapped to the Vitruvian type ramp.",
+      "requiredProps": ["text"],
+      "optionalProps": ["variant", "dim"],
+      "props": {
+        "text": {
+          "type": "string",
+          "bound": true,
+          "description": "Plain text content (never raw HTML)."
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["h1", "h2", "h3", "body", "caption", "label", "mono"],
+          "default": "body",
+          "description": "Vitruvian type role."
+        },
+        "dim": {
+          "type": "boolean",
+          "default": false,
+          "description": "Render using dimmed secondary ink."
+        }
+      }
+    },
+    "VStatus": {
+      "category": "trust",
+      "description": "7px status square paired with required state text.",
+      "requiredProps": ["signal", "text"],
+      "optionalProps": ["label"],
+      "props": {
+        "signal": {
+          "type": "string",
+          "enum": ["ok", "warn", "crit", "run", "idle"],
+          "bound": true,
+          "description": "Semantic status signal."
+        },
+        "text": {
+          "type": "string",
+          "bound": true,
+          "description": "Required visible status word."
+        },
+        "label": {
+          "type": "string",
+          "bound": true,
+          "description": "Optional accessibility override."
+        }
+      }
+    },
+    "VMetric": {
+      "category": "trust",
+      "description": "KPI readout with label, tabular numeric value, and optional delta.",
+      "requiredProps": ["label", "value"],
+      "optionalProps": ["delta", "down"],
+      "props": {
+        "label": {
+          "type": "string",
+          "bound": true,
+          "description": "Metric label."
+        },
+        "value": {
+          "type": "string",
+          "bound": true,
+          "description": "Primary metric readout."
+        },
+        "delta": {
+          "type": "string",
+          "bound": true,
+          "description": "Optional delta caption."
+        },
+        "down": {
+          "type": "boolean",
+          "bound": true,
+          "default": false,
+          "description": "Mark delta as negative/sanguine."
+        }
+      }
+    },
+    "VMeter": {
+      "category": "trust",
+      "description": "Normalized 0-1 progress/utilization bar with optional tone and label.",
+      "requiredProps": ["value"],
+      "optionalProps": ["tone", "label"],
+      "props": {
+        "value": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "bound": true,
+          "description": "Normalized fill value between 0 and 1."
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["default", "warn", "crit"],
+          "default": "default",
+          "bound": true,
+          "description": "Escalation tone."
+        },
+        "label": {
+          "type": "string",
+          "bound": true,
+          "description": "Optional mono label rendered above the meter."
+        }
+      }
+    },
+    "VSegBar": {
+      "category": "trust",
+      "description": "Discrete segmented capacity/pressure bar.",
+      "requiredProps": ["total", "filled"],
+      "optionalProps": ["warn"],
+      "props": {
+        "total": {
+          "type": "integer",
+          "minimum": 1,
+          "bound": true,
+          "description": "Total number of segments."
+        },
+        "filled": {
+          "type": "integer",
+          "minimum": 0,
+          "bound": true,
+          "description": "Number of active/steel segments."
+        },
+        "warn": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "bound": true,
+          "description": "Number of warning segments after filled segments."
+        }
+      }
+    },
+    "VTag": {
+      "category": "trust",
+      "description": "Uppercase mono badge with semantic tone.",
+      "requiredProps": ["text"],
+      "optionalProps": ["tone"],
+      "props": {
+        "text": {
+          "type": "string",
+          "bound": true,
+          "description": "Tag text."
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["accent", "sanguine", "neutral", "outline", "ok", "warn"],
+          "default": "neutral",
+          "bound": true,
+          "description": "Semantic tag tone."
+        }
+      }
+    },
+    "VBanner": {
+      "category": "trust",
+      "description": "Bordered notice strip with leading severity rule, label, and body copy.",
+      "requiredProps": ["label", "body"],
+      "optionalProps": ["tone"],
+      "props": {
+        "tone": {
+          "type": "string",
+          "enum": ["info", "warn", "err"],
+          "default": "info",
+          "bound": true,
+          "description": "Banner severity."
+        },
+        "label": {
+          "type": "string",
+          "bound": true,
+          "description": "Banner heading label."
+        },
+        "body": {
+          "type": "string",
+          "bound": true,
+          "description": "Banner detail copy."
+        }
+      }
+    },
+    "VKeyValue": {
+      "category": "trust",
+      "description": "Two-column structured key-value technical ledger.",
+      "requiredProps": ["items"],
+      "optionalProps": [],
+      "props": {
+        "items": {
+          "type": "array",
+          "bound": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string", "bound": true },
+              "value": { "type": "string", "bound": true },
+              "mono": { "type": "boolean", "default": true }
+            }
+          },
+          "description": "Key-value entries."
+        }
+      }
+    },
+    "VCode": {
+      "category": "trust",
+      "description": "Monospace snippet block with optional title header.",
+      "requiredProps": ["code"],
+      "optionalProps": ["title", "copyable"],
+      "props": {
+        "code": {
+          "type": "string",
+          "bound": true,
+          "description": "Monospace code string."
+        },
+        "title": {
+          "type": "string",
+          "bound": true,
+          "description": "Optional snippet title."
+        },
+        "copyable": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show copy button when supported."
+        }
+      }
+    },
+    "VTerminal": {
+      "category": "trust",
+      "description": "Dark command transcript surface with prompt/outcome line kinds.",
+      "requiredProps": ["lines"],
+      "optionalProps": ["title", "framed", "cursor"],
+      "props": {
+        "title": {
+          "type": "string",
+          "bound": true,
+          "description": "Optional terminal header bar title."
+        },
+        "lines": {
+          "type": "array",
+          "bound": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["cmd", "out", "ok", "warn", "err"]
+              },
+              "text": { "type": "string", "bound": true }
+            }
+          },
+          "description": "Ordered transcript lines."
+        },
+        "framed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Render registration marks around terminal."
+        },
+        "cursor": {
+          "type": "boolean",
+          "default": false,
+          "description": "Render trailing blinking block cursor."
+        }
+      }
+    },
+    "VActionRow": {
+      "category": "trust",
+      "description": "Row of Vitruvian action buttons with optional two-tap confirmTap arming.",
+      "requiredProps": ["actions"],
+      "optionalProps": ["gap"],
+      "props": {
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string", "bound": true },
+              "action": { "type": "string" },
+              "variant": {
+                "type": "string",
+                "enum": ["primary", "secondary", "ghost", "danger"],
+                "default": "secondary"
+              },
+              "confirmTap": { "type": "boolean", "default": false },
+              "disabled": { "type": "boolean", "default": false },
+              "context": { "type": "object" }
+            }
+          },
+          "description": "Action button descriptors."
+        },
+        "gap": {
+          "type": "string",
+          "enum": ["s1", "s2", "s3", "s4", "s5", "s6"],
+          "default": "s3",
+          "description": "Fibonacci spacing token between buttons."
+        }
+      }
+    }
+  }
+}

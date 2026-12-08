@@ -99,6 +99,7 @@ rust_library(
     srcs = [
         "rs/src/a2ui.rs",
         "rs/src/antigravity.rs",
+        "rs/src/comms.rs",
         "rs/src/continuity.rs",
         "rs/src/exec.rs",
         "rs/src/hook.rs",
