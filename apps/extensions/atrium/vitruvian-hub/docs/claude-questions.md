@@ -1,7 +1,8 @@
-# Claude's questions on a Cast display (spike)
+# Claude's questions on a Cast display
 
-Status: spike, built and tested on 2026-12-07 against a test Remote helper, then on a real Nest Hub
-(the Lake Office display).
+Status: built and tested on 2026-12-07 against a test Remote helper, then on a real Nest Hub (the
+Lake Office display). Ships off: the owner turns the widget on. It started as a spike; the notes
+below keep the order things were found in.
 
 **Verdict: it works, and it is worth keeping.** A Nest Hub can show and answer every kind of
 Claude Code question the phone can: tool permissions, multiple-choice questions, plans and MCP
