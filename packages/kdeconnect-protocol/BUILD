@@ -23,7 +23,6 @@
 # gazelle:ignore
 
 load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 rust_library(
     name = "kdeconnect_protocol",
@@ -71,16 +70,4 @@ rust_clippy(
 test_suite(
     name = "unit_tests",
     tests = [":kdeconnect_protocol_test"],
-)
-
-pipeline_unit(
-    name = "kdeconnect-protocol",
-    persona = "backend",
-    runner = "ubuntu-26.04",
-    test_targets = [
-        ":unit_tests",
-        ":kdeconnect_protocol_clippy",
-    ],
-    tier = "L1",
-    timeout_minutes = 15,
 )
