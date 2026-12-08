@@ -3,7 +3,7 @@
   "name": "io.github.VitruvianSoftware/vitruvian-slack-mcp",
   "title": "Vitruvian Slack MCP",
   "description": "Dual-token Slack MCP server with 40+ tools for channels, search, files, and Canvases.",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "websiteUrl": "https://vitruviansoftware.dev/ai/",
   "repository": {
     "url": "https://github.com/VitruvianSoftware/vitruvian-slack-mcp",

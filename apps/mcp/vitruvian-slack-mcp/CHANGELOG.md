@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.28.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-slack-mcp-v1.27.0...vitruvian-slack-mcp-v1.28.0) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-slack-mcp:** add interactive thread & message MCP App (ui://slack/thread) ([#6103](https://github.com/VitruvianSoftware/vitruvian-core/issues/6103)) ([24db5a6](https://github.com/VitruvianSoftware/vitruvian-core/commit/24db5a6b9d0c81d38353263ce6de5ce68e82b09b))
+
 ## [1.27.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-slack-mcp-v1.26.1...vitruvian-slack-mcp-v1.27.0) (2026-12-04)
 
 
