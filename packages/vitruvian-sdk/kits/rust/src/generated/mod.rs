@@ -351,14 +351,17 @@ pub struct InitializeParams {
     /// What this app has beyond the first release of the protocol version, by
     /// name: ui.status, ui.choice, preferences.options, ui.status.activity,
     /// ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot,
-    /// preferences.folder. A name the tool does not know is ignored. An app
-    /// before 3.48 sends none, and has none of them; 3.48 and 3.49 send the
-    /// first three, 3.50 to 3.57 the first four, 3.58 and later at least the
-    /// first five. ui.chips is the chips block; ui.sections is section on a
-    /// heading and help on a control. notify.notice is notify/notice; ui.slot
-    /// is ui/slot and ui/dock, for a tool whose manifest declares
-    /// contributes.slot; preferences.folder is picker: folder on a text
-    /// preference.
+    /// preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer. A
+    /// name the tool does not know is ignored. An app before 3.48 sends none,
+    /// and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57
+    /// the first four, 3.58 and later at least the first five. ui.chips is the
+    /// chips block; ui.sections is section on a heading and help on a control.
+    /// notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a
+    /// tool whose manifest declares contributes.slot; preferences.folder is
+    /// picker: folder on a text preference; ui.actions is the actions block;
+    /// ui.messages is the message block; ui.richRows is avatar, badge and
+    /// emphasis on rows and list rows; ui.composer is submitTitle, submitIcon
+    /// and clearOnSubmit on a field, plus scrollToBottom on uiTree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
 }
@@ -574,20 +577,21 @@ pub struct UiEventParams {
     /// The id of the block the person acted on. Left out for bridge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<String>,
-    /// What the person did. tap: a button, a row or a list's row was pressed.
-    /// toggle: a switch was turned. submit: Return was pressed in a field.
-    /// change: a field was left with other text in it, an option of a choice
-    /// was picked, or a chip was turned on or off. bridge: a web panel's page
-    /// called window.vitruvian.call. One of: tap, toggle, submit, change,
-    /// bridge.
+    /// What the person did. tap: a button, a row, a list's row or an action in
+    /// an actions bar was pressed. toggle: a switch was turned. submit: Return
+    /// or a field's submit button was pressed. change: a field was left with
+    /// other text in it, an option of a choice was picked, or a chip was turned
+    /// on or off. bridge: a web panel's page called window.vitruvian.call. One
+    /// of: tap, toggle, submit, change, bridge.
     pub event: String,
     /// For toggle, the switch's new state. For submit and change, the field's
     /// text; for the change of a choice, the picked option's value; for the
     /// change of chips, an array of the values of every option now on, in the
     /// options' order, empty when none is. For a tap on a list's row, the row's
-    /// id. For bridge, an object: method, the request the page made, and
-    /// params, what it carries. A tool sends such a request to the app as its
-    /// own; a method that starts with tool/ is the tool's own.
+    /// id; for a tap on an actions bar, the pressed action's id. For bridge, an
+    /// object: method, the request the page made, and params, what it carries.
+    /// A tool sends such a request to the app as its own; a method that starts
+    /// with tool/ is the tool's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
 }
@@ -717,16 +721,24 @@ pub struct UiStatusParams {
 pub struct UiTree {
     /// The blocks, at most 200.
     pub blocks: Vec<UiBlock>,
+    /// True: scroll the panel to its bottom when this page loads or updates,
+    /// useful for conversation threads. Ignored by apps without ui.composer.
+    #[serde(
+        rename = "scrollToBottom",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scroll_to_bottom: Option<bool>,
 }
 
-/// One block. type says which of the fourteen kinds it is, and the kind's own
+/// One block. type says which of the sixteen kinds it is, and the kind's own
 /// fields go beside it. A kind the app does not know is drawn as its fallback,
 /// or left out: that is how a later version adds one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UiBlock {
     /// The block's name within the page, as the events it causes name it.
-    /// Required for button, toggle, field, list, choice and chips; a row with
-    /// one can be tapped. The same characters as a command id.
+    /// Required for button, toggle, field, list, choice, chips and actions; a
+    /// row with one can be tapped. The same characters as a command id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// What an app that does not know this kind draws instead, as plain text.
@@ -770,6 +782,10 @@ pub enum UiBlockContent {
     Choice(ChoiceBlock),
     #[serde(rename = "chips")]
     Chips(ChipsBlock),
+    #[serde(rename = "actions")]
+    Actions(ActionsBlock),
+    #[serde(rename = "message")]
+    Message(MessageBlock),
     /// A kind these types do not have, from a later protocol.
     #[serde(untagged)]
     Other(Map<String, Value>),
@@ -850,6 +866,18 @@ pub struct RowBlock {
     /// A few words at the row's end, such as a time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trailing: Option<UiText>,
+    /// A circular avatar picture: a file in the tool's folder, or a data:
+    /// address of a PNG or JPEG. Ignored by apps without ui.richRows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// A short pill shown beside trailing text, such as an unread count.
+    /// Ignored by apps without ui.richRows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<UiText>,
+    /// True draws an unread dot and accented title emphasis. Ignored by apps
+    /// without ui.richRows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emphasis: Option<bool>,
 }
 
 /// A button. Pressing it is the event tap.
@@ -905,6 +933,30 @@ pub struct FieldBlock {
     /// an app a text block after the control instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<UiText>,
+    /// Title for a compact trailing submit button beside the field. Ignored by
+    /// apps without ui.composer.
+    #[serde(
+        rename = "submitTitle",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub submit_title: Option<UiText>,
+    /// SF Symbol name for a compact trailing submit button beside the field.
+    /// Ignored by apps without ui.composer.
+    #[serde(
+        rename = "submitIcon",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub submit_icon: Option<String>,
+    /// True clears the local draft text immediately on submit. Ignored by apps
+    /// without ui.composer.
+    #[serde(
+        rename = "clearOnSubmit",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub clear_on_submit: Option<bool>,
 }
 
 /// One row of a list.
@@ -923,6 +975,18 @@ pub struct UiListRow {
     /// A few words at the row's end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trailing: Option<UiText>,
+    /// A circular avatar picture: a file in the tool's folder, or a data:
+    /// address of a PNG or JPEG. Ignored by apps without ui.richRows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// A short pill shown beside trailing text, such as an unread count.
+    /// Ignored by apps without ui.richRows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<UiText>,
+    /// True draws an unread dot and accented title emphasis. Ignored by apps
+    /// without ui.richRows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emphasis: Option<bool>,
 }
 
 /// Rows, drawn together. Tapping one is the event tap; its value is the row's
@@ -1057,6 +1121,62 @@ pub struct ChipsBlock {
     /// an app a text block after the control instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<UiText>,
+}
+
+/// One button in an actions bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct UiAction {
+    /// The action's name, sent as tap event value when pressed.
+    pub id: String,
+    /// What the action says.
+    pub title: UiText,
+    /// An SF Symbol name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// plain when left out. prominent is the main action; destructive one that
+    /// deletes or archives permanently. One of: plain, prominent, destructive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    /// False draws it dimmed, and it cannot be pressed. True when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// A horizontal bar of compact action buttons. Pressing one is the event tap,
+/// with the action's id. No two actions share an id: JSON Schema cannot say
+/// that, and the app refuses a page that breaks it. An app without ui.actions
+/// does not know this kind and draws its fallback: ask supports first, and send
+/// button blocks to an app without it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ActionsBlock {
+    /// The actions, from 1 to 8.
+    pub items: Vec<UiAction>,
+}
+
+/// One conversation message bubble. An app without ui.messages does not know
+/// this kind and draws its fallback: ask supports first, and send a text block
+/// to an app without it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MessageBlock {
+    /// Who sent it, drawn above incoming bubbles when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<UiText>,
+    /// The message body.
+    pub text: UiText,
+    /// Quiet timestamp shown beside or below the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<UiText>,
+    /// True aligns right with an accent bubble; false or left out aligns left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outgoing: Option<bool>,
+    /// A circular sender avatar: a file in the tool's folder, or a data:
+    /// address of a PNG or JPEG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// A quiet metadata line under the bubble, such as reactions or edited
+    /// status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<UiText>,
 }
 
 /// The file vitruvian-tool.json at the top of a tool's folder. It says what the
@@ -1330,6 +1450,9 @@ pub fn round_trip(name: &str, value: &Value) -> Option<serde_json::Result<Value>
         "ChoiceBlock" => again::<ChoiceBlock>(value),
         "UiChipOption" => again::<UiChipOption>(value),
         "ChipsBlock" => again::<ChipsBlock>(value),
+        "UiAction" => again::<UiAction>(value),
+        "ActionsBlock" => again::<ActionsBlock>(value),
+        "MessageBlock" => again::<MessageBlock>(value),
         "Manifest" => again::<Manifest>(value),
         "Contributes" => again::<Contributes>(value),
         "StatusContribution" => again::<StatusContribution>(value),

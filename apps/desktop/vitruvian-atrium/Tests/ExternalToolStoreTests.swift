@@ -509,7 +509,9 @@ enum ExternalToolStoreTests {
                                                           .string("ui.status.activity"),
                                                           .string("ui.open.settings"), .string("ui.chips"),
                                                           .string("ui.sections"), .string("notify.notice"),
-                                                          .string("ui.slot"), .string("preferences.folder")])])
+                                                          .string("ui.slot"), .string("preferences.folder"),
+                                                          .string("ui.actions"), .string("ui.messages"),
+                                                          .string("ui.richRows"), .string("ui.composer")])])
         suite.expect(bench.current.sent == [.request(id: .number(1), method: "initialize", params: hello)],
                      "it is greeted with the versions the app speaks, the app's language, its data folder, and "
                          + "what the app has beyond the first release of the version")
@@ -1806,7 +1808,8 @@ extension ExternalToolStoreTests {
             said = params?["features"]?.arrayValue?.compactMap(\.stringValue) ?? []
         }
         suite.expect(said == ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
-                              "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder"]
+                              "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
+                              "ui.actions", "ui.messages", "ui.richRows", "ui.composer"]
                          && said == ExternalToolStore.features.map(\.rawValue),
                      "the hello names what this app has: a status, a choice block, options on a preference, a "
                          + "status's words, a tool's own settings opened from its panel, chips, sections and help, a notice, "

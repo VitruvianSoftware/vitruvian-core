@@ -51,6 +51,8 @@ pub const ACTION_DECLINE: &str = "decline";
 pub const ACTION_OPEN: &str = "open";
 /// Leave a link request to the Mac's own dialog.
 pub const ACTION_ON_MAC: &str = "mac";
+/// Let a screen answer Claude's questions (a pairing request; `deny` refuses it).
+pub const ACTION_ALLOW: &str = "allow";
 
 /// Plan approval modes offered on the plan screen. `default` leaves Claude in
 /// the mode where it asks before edits; `auto` switches it to auto mode.
@@ -113,7 +115,38 @@ pub fn question_screen(h: &ScreenHeader, spec: &Spec) -> Vec<JsonValue> {
             url,
             host,
         } => link_screen(h, server, message, url, host),
+        Spec::Pair { screen, code } => pair_screen(h, screen, code),
     }
+}
+
+/// Six digits as two groups of three ("482 917"), easier to compare at a glance.
+pub fn spaced_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+/// A screen asks to answer Claude's questions. The code is the one that screen
+/// shows; the person allows it only if the two match, the way a TV sign-in is
+/// confirmed on a phone.
+fn pair_screen(h: &ScreenHeader, screen: &str, code: &str) -> Vec<JsonValue> {
+    let mut c = Components::default();
+    let mut root = vec![c.text("title", "Let a screen answer Claude?", None)];
+    root.push(c.text(
+        "message",
+        &format!(
+            "{screen} wants to answer Claude Code's questions on this network. Allow it only if it shows this code:"
+        ),
+        None,
+    ));
+    root.push(c.text("code", &spaced_code(code), Some("h2")));
+    let allow = c.button("allow", "Allow", "primary", ACTION_ALLOW, JsonMap::new());
+    let deny = c.button("deny", "Deny", "default", ACTION_DENY, JsonMap::new());
+    root.push(c.row("actions", vec![allow, deny]));
+    c.column("root", root);
+    messages(h.surface_id, JsonMap::new(), c)
 }
 
 /// The longest stretch of a link shown under its host; the whole of it is opened.

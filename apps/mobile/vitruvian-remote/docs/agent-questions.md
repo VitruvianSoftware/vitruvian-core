@@ -136,6 +136,15 @@ The hook subcommand changes in one way: it posts to `/v1/claude/questions/ask` a
 reply's hook output as-is. The "never make Claude Code worse" rule is unchanged: any error, a
 timeout, or bad JSON prints nothing and exits 0.
 
+### Screen pairing for Vitruvian Hub (API v1.20)
+
+Vitruvian Hub draws these same screens on Cast displays. A screen may answer only once the person
+has allowed it, confirmed like a TV sign-in: the screen shows six digits, Hub calls
+`POST /v1/hub/pair`, and the phone gets a `pair` question ("Let a screen answer Claude?", the code,
+Allow / Deny). Hub polls `GET /v1/hub/pair?id=…` for the decision and calls
+`POST /v1/hub/pair/cancel` if the Mac answered first. The question goes through the same broker
+and answer route, but never to Claude Code. Details in `macagent/API.md` (v1.20).
+
 ### Phone
 
 - Add `androidx.a2ui.compose` (`compose-runtime`, `compose-ui`; `compose-ui-testing` for tests),

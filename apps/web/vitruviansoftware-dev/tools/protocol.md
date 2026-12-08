@@ -149,9 +149,9 @@ app from a page the tool sends. A `web` panel is a page from the tool's own
 folder, named by `entry`.
 
 - **At most 8 panels**, one in the island and one in Settings at most.
-- **A page is a list of blocks**, of fourteen kinds: `text`, `heading`, `row`,
+- **A page is a list of blocks**, of sixteen kinds: `text`, `heading`, `row`,
   `button`, `toggle`, `field`, `list`, `progress`, `image`, `divider`,
-  `link`, `spacer`, `choice`, `chips`. Each kind's fields are in `messages.schema.json`. A block
+  `link`, `spacer`, `choice`, `chips`, `actions`, `message`. Each kind's fields are in `messages.schema.json`. A block
   of a kind the app does not know is drawn as its `fallback`, or left out.
 - **Limits**: a page is at most 262,144 bytes as JSON, an image written into
   it included, and at most 200 blocks; a list at most 200 rows. The app draws
@@ -275,6 +275,13 @@ new request with failure -32601.
   Choose… button beside the text field, which picks a folder and saves its
   path. `preferences.folder` in `features` says the app draws it; an app
   without it draws the text field alone.
+
+Rich native blocks (`ui.actions`, `ui.messages`, `ui.richRows`, `ui.composer`)
+extend pages with horizontal action bars (`actions`, 1 to 8 `uiAction` items),
+conversation message bubbles (`message`), circular avatars/badges/unread
+emphasis on `row` and `list` rows, and composer ergonomics (`submitTitle`,
+`submitIcon`, `clearOnSubmit` on `field`, plus `scrollToBottom` on `uiTree`).
+Each degrades cleanly on older apps that do not advertise those features.
 
 ## Changing the protocol
 

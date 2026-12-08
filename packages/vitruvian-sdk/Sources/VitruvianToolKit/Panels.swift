@@ -211,10 +211,12 @@ extension UIBlock {
         UIBlock(.heading(HeadingBlock(text: text, section: section)))
     }
 
-    /// A row. With an `id` it can be tapped.
+    /// The row. With an `id` it can be tapped.
     public static func row(_ id: String? = nil, _ title: UIText, subtitle: UIText? = nil, icon: String? = nil,
-                           trailing: UIText? = nil) -> UIBlock {
-        UIBlock(id: id, .row(RowBlock(title: title, subtitle: subtitle, icon: icon, trailing: trailing)))
+                           trailing: UIText? = nil, avatar: String? = nil, badge: UIText? = nil,
+                           emphasis: Bool? = nil) -> UIBlock {
+        UIBlock(id: id, .row(RowBlock(title: title, subtitle: subtitle, icon: icon, trailing: trailing,
+                                      avatar: avatar, badge: badge, emphasis: emphasis)))
     }
 
     public static func button(_ id: String, _ title: UIText, style: ButtonBlock.Style? = nil,
@@ -232,9 +234,12 @@ extension UIBlock {
 
     /// A field. `help` is as a switch's.
     public static func field(_ id: String, title: UIText? = nil, value: String? = nil, placeholder: UIText? = nil,
-                             kind: FieldBlock.Kind? = nil, help: UIText? = nil) -> UIBlock {
+                             kind: FieldBlock.Kind? = nil, help: UIText? = nil,
+                             submitTitle: UIText? = nil, submitIcon: String? = nil,
+                             clearOnSubmit: Bool? = nil) -> UIBlock {
         UIBlock(id: id, .field(FieldBlock(title: title, value: value, placeholder: placeholder, kind: kind,
-                                          help: help)))
+                                          help: help, submitTitle: submitTitle, submitIcon: submitIcon,
+                                          clearOnSubmit: clearOnSubmit)))
     }
 
     public static func list(_ id: String, _ rows: [UIListRow]) -> UIBlock {
@@ -289,6 +294,56 @@ extension UIBlock {
         let block = ChipsBlock(title: title, options: options, enabled: enabled, help: help)
         return UIBlock(id: id, fallback: fallback ?? block.saidPlainly, .chips(block))
     }
+
+    /// A horizontal bar of compact action buttons. Pressing one is the event
+    /// `tap`, with the pressed action's id.
+    ///
+    /// An app without `.actions` does not know this kind and draws `fallback`.
+    public static func actions(_ id: String, items: [UIAction], fallback: UIText? = nil) -> UIBlock {
+        let block = ActionsBlock(items: items)
+        return UIBlock(id: id, fallback: fallback ?? block.saidPlainly, .actions(block))
+    }
+
+    /// One conversation message bubble.
+    ///
+    /// An app without `.messages` does not know this kind and draws `fallback`.
+    public static func message(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
+                               outgoing: Bool? = nil, avatar: String? = nil, caption: UIText? = nil,
+                               fallback: UIText? = nil) -> UIBlock {
+        let block = MessageBlock(sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
+                                 avatar: avatar, caption: caption)
+        return UIBlock(fallback: fallback ?? block.saidPlainly, .message(block))
+    }
+}
+
+extension ActionsBlock {
+    var saidPlainly: UIText {
+        let titles = items.map(\.title)
+        var languages = Set<String>()
+        for case .languages(let text) in titles {
+            languages.formUnion(text.byLanguage.keys)
+        }
+        func said(_ language: String) -> String {
+            titles.map { $0.text(for: language) }.joined(separator: " · ")
+        }
+        if languages.isEmpty { return .plain(said("en")) }
+        return .languages(LocalizedText(Dictionary(uniqueKeysWithValues: languages.map { ($0, said($0)) })))
+    }
+}
+
+extension MessageBlock {
+    var saidPlainly: UIText {
+        guard let sender else { return text }
+        var languages = Set<String>()
+        for case .languages(let t) in [sender, text] {
+            languages.formUnion(t.byLanguage.keys)
+        }
+        func said(_ language: String) -> String {
+            "\(sender.text(for: language)): \(text.text(for: language))"
+        }
+        if languages.isEmpty { return .plain(said("en")) }
+        return .languages(LocalizedText(Dictionary(uniqueKeysWithValues: languages.map { ($0, said($0)) })))
+    }
 }
 
 extension ChoiceBlock {
@@ -326,7 +381,7 @@ extension ChipsBlock {
     }
 }
 
-// The same fourteen, as functions, for a page written in `UITree { }`. A line
+// The same sixteen, as functions, for a page written in `UITree { }`. A line
 // that starts with a dot would join the line above it, so a page is written
 // with these, one block a line.
 
@@ -337,8 +392,10 @@ public func text(_ text: UIText, style: TextBlock.Style? = nil, lines: Int? = ni
 public func heading(_ text: UIText, section: Bool? = nil) -> UIBlock { .heading(text, section: section) }
 
 public func row(_ id: String? = nil, _ title: UIText, subtitle: UIText? = nil, icon: String? = nil,
-                trailing: UIText? = nil) -> UIBlock {
-    .row(id, title, subtitle: subtitle, icon: icon, trailing: trailing)
+                trailing: UIText? = nil, avatar: String? = nil, badge: UIText? = nil,
+                emphasis: Bool? = nil) -> UIBlock {
+    .row(id, title, subtitle: subtitle, icon: icon, trailing: trailing, avatar: avatar, badge: badge,
+         emphasis: emphasis)
 }
 
 public func button(_ id: String, _ title: UIText, style: ButtonBlock.Style? = nil, enabled: Bool? = nil) -> UIBlock {
@@ -350,8 +407,11 @@ public func toggle(_ id: String, _ title: UIText, isOn: Bool, enabled: Bool? = n
 }
 
 public func field(_ id: String, title: UIText? = nil, value: String? = nil, placeholder: UIText? = nil,
-                  kind: FieldBlock.Kind? = nil, help: UIText? = nil) -> UIBlock {
-    .field(id, title: title, value: value, placeholder: placeholder, kind: kind, help: help)
+                  kind: FieldBlock.Kind? = nil, help: UIText? = nil,
+                  submitTitle: UIText? = nil, submitIcon: String? = nil,
+                  clearOnSubmit: Bool? = nil) -> UIBlock {
+    .field(id, title: title, value: value, placeholder: placeholder, kind: kind, help: help,
+           submitTitle: submitTitle, submitIcon: submitIcon, clearOnSubmit: clearOnSubmit)
 }
 
 public func list(_ id: String, _ rows: [UIListRow]) -> UIBlock { .list(id, rows) }
@@ -378,6 +438,17 @@ public func chips(_ id: String, title: UIText? = nil, options: [UIChipOption], e
     .chips(id, title: title, options: options, enabled: enabled, help: help, fallback: fallback)
 }
 
+public func actions(_ id: String, items: [UIAction], fallback: UIText? = nil) -> UIBlock {
+    .actions(id, items: items, fallback: fallback)
+}
+
+public func message(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
+                    outgoing: Bool? = nil, avatar: String? = nil, caption: UIText? = nil,
+                    fallback: UIText? = nil) -> UIBlock {
+    .message(sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
+             avatar: avatar, caption: caption, fallback: fallback)
+}
+
 /// Writes a page as the blocks it holds, one under the other:
 ///
 ///     UITree {
@@ -398,7 +469,7 @@ public enum UITreeBuilder {
 }
 
 extension UITree {
-    public init(@UITreeBuilder _ blocks: () -> [UIBlock]) {
-        self.init(blocks: blocks())
+    public init(scrollToBottom: Bool? = nil, @UITreeBuilder _ blocks: () -> [UIBlock]) {
+        self.init(blocks: blocks(), scrollToBottom: scrollToBottom)
     }
 }

@@ -591,8 +591,11 @@ version: `ui.status` (the `ui/status` request), `ui.choice` (the `choice`
 block), `preferences.options` (a preference's `options`, drawn as a
 menu), `ui.status.activity` (a status's `activity` and `since`, drawn
 beside the mark), `ui.open.settings` (an answer's `open` may name your
-settings panel), `ui.chips` (the `chips` block) and `ui.sections` (a
-heading's `section`, and a control's `help`). Vitruvian Atrium 3.48 and later send
+settings panel), `ui.chips` (the `chips` block), `ui.sections` (a
+heading's `section`, and a control's `help`), `ui.actions` (the `actions`
+block), `ui.messages` (the `message` block and `scrollToBottom`), `ui.richRows`
+(row `avatar`, `badge`, and `emphasis`), and `ui.composer` (a field's
+`submitTitle`, `submitIcon`, and `clearOnSubmit`). Vitruvian Atrium 3.48 and later send
 it; 3.48 and 3.49 name the first three, 3.50 to 3.57 the first four, and
 3.58 and later at least the first five. An older app sends no `features` at
 all, and has none of them. Ignore a name you do not know.
@@ -878,17 +881,17 @@ Extensions".
 {"jsonrpc":"2.0","id":16,"result":{"open":"settings"}}
 ```
 
-### The fourteen kinds of block
+### The sixteen kinds of block
 
 | Kind | Fields | What the person does |
 |---|---|---|
 | `text` | `text`, `style` (`body`, `secondary`, `caption`, `monospaced`), `lines` (1 to 10; 4 when left out) | |
 | `heading` | `text`; two lines at most; `section`: true when it starts a section of the page | |
-| `row` | `title`, `subtitle`, `icon`, `trailing` | taps it, when it has an `id`: `tap` |
+| `row` | `title`, `subtitle`, `icon`, `trailing`, `avatar`, `badge`, `emphasis` | taps it, when it has an `id`: `tap` |
 | `button` | `title`, `style` (`plain`, `prominent`, `destructive`), `enabled`; needs an `id` | presses it: `tap` |
 | `toggle` | `title`, `value`, `enabled`, `help`; needs an `id` | turns it: `toggle`, with the new state |
-| `field` | `title`, `value`, `placeholder`, `kind` (`text`, `number`, `secret`), `help`; needs an `id` | presses Return: `submit`; leaves it changed: `change`; each with the text |
-| `list` | `rows`, each `{ id, title, subtitle, icon, trailing }`, at most 200; needs an `id` | taps a row: `tap`, with the row's id |
+| `field` | `title`, `value`, `placeholder`, `kind` (`text`, `number`, `secret`), `help`, `submitTitle`, `submitIcon`, `clearOnSubmit`; needs an `id` | presses Return or the submit button: `submit`; leaves it changed: `change`; each with the text |
+| `list` | `rows`, each `{ id, title, subtitle, icon, trailing, avatar, badge, emphasis }`, at most 200; needs an `id` | taps a row: `tap`, with the row's id |
 | `progress` | `value` from 0 to 1, or none when nobody knows; `label` | |
 | `image` | `source`: a path inside your folder, or a `data:` PNG or JPEG; `alt`; `height` up to 300 | |
 | `divider` | none | |
@@ -896,6 +899,8 @@ Extensions".
 | `spacer` | `size`, up to 40 points | |
 | `choice` | `title`, `value`, `options`, each `{ value, title }`, from 1 to 64, no two with one `value`; `enabled`, `help`; needs an `id` | picks an option: `change`, with the option's `value` |
 | `chips` | `title`, `options`, each `{ value, title, on, enabled, reason }`, from 1 to 64, no two with one `value`; `enabled`, `help`; needs an `id` | turns a chip on or off: `change`, with the `value` of every option then on, as an array |
+| `actions` | `items`, each `{ id, title, icon, style, enabled }`, from 1 to 8, unique well-formed `id`; needs an `id` | presses an item: `tap`, with the item's `id` |
+| `message` | `sender`, `text`, `timestamp`, `outgoing`, `avatar`, `caption` | reads the conversation bubble (incoming left, outgoing right) |
 
 Any text is a string or a map of languages, and it is drawn as you wrote it:
 never as markdown, never as a link, and cut to its lines. A block of a kind
@@ -1884,6 +1889,16 @@ the new kind and fields and ignores them:
 | A heading has `section` | A plain heading. | A heading that starts a section, which the app may list to jump to. |
 | A `toggle`, `field`, `choice` or `chips` has `help` | Nothing under the control. So send the help as a `text` after it. | A line or two under the control. |
 | It asks `supports("ui.chips")` or `supports("ui.sections")` | false | true |
+
+Action rows, message bubbles, rich inbox rows, and composer fields came next,
+with no new version:
+
+| What your tool does | An app without `ui.actions`, `ui.messages`, `ui.richRows`, `ui.composer` | An app that names them |
+|---|---|---|
+| A page has an `actions` block | Its `fallback`, as plain words. Send individual `button` blocks if you support older apps. | A compact row of action buttons (`id`s identify clicks in `ui/event`). |
+| A page has a `message` block or `scrollToBottom` | Its `fallback`, as plain words, scrolled at the top. | Incoming/outgoing message bubbles, anchored to the bottom when `scrollToBottom` is true. |
+| A `row` or list row has `avatar`, `badge`, or `emphasis` | Ignored; draws `title` and `subtitle`. | Circular avatar, count badge pill, and emphasized title with unread indicator. |
+| A `field` has `submitTitle`, `submitIcon`, or `clearOnSubmit` | Plain Return-to-send field without clearing. | Inline send button beside the field, clearing the draft after submit when `clearOnSubmit` is true. |
 
 - **Never write a preference `type` the manifest's table does not list**,
   such as `"type": "choice"`. Every app refuses the whole tool for a type it

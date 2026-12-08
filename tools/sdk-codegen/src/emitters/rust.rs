@@ -173,11 +173,23 @@ fn field_lines(field: &PField) -> PyResult<Vec<String>> {
     }
     let mut kind = rust_type(&field.kind);
     if !field.required {
-        options.push("default, skip_serializing_if = \"Option::is_none\"".into());
+        options.push("default".into());
+        options.push("skip_serializing_if = \"Option::is_none\"".into());
         kind = format!("Option<{}>", kind);
     }
     if !options.is_empty() {
-        lines.push(format!("    #[serde({})]", options.join(", ")));
+        // Match rustfmt's attr_fn_like_width (= 70) on the #[serde(...)] argument list.
+        let args = options.join(", ");
+        if args.len() <= 70 {
+            lines.push(format!("    #[serde({})]", args));
+        } else {
+            lines.push("    #[serde(".into());
+            for (i, opt) in options.iter().enumerate() {
+                let comma = if i + 1 < options.len() { "," } else { "" };
+                lines.push(format!("        {}{}", opt, comma));
+            }
+            lines.push("    )]".into());
+        }
     }
     lines.push(format!("    pub {}: {},", rust, kind));
     Ok(lines)
