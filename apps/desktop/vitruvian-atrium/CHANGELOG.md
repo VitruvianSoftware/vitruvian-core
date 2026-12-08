@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.107.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.106.0...vitruvian-atrium-v3.107.0) (2026-12-08)
+
+
+### Features
+
+* **agent-telemetry,vitruvian-hub,vitruvian-atrium:** add shared Swift telemetry package and standalone Hub widget ([#6102](https://github.com/VitruvianSoftware/vitruvian-core/issues/6102)) ([4c1ffc1](https://github.com/VitruvianSoftware/vitruvian-core/commit/4c1ffc13318a4b70f166ec29c3048aee7da51bc9))
+
 ## [3.106.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.4...vitruvian-atrium-v3.106.0) (2026-12-08)
 
 
