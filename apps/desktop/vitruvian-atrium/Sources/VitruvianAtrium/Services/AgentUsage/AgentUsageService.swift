@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Vorssaint
 
+import AgentTelemetry
 import Combine
 import Foundation
 import Network
@@ -130,6 +131,8 @@ package final class AgentUsageService: ObservableObject {
     nonisolated(unsafe) private var isProbingAntigravity = false
     /// Claude's limits as CodexBar last read them from the account.
     nonisolated(unsafe) private var claudeAccountLimits: AgentLimits?
+    nonisolated(unsafe) private var lastExportedTelemetry: AgentTelemetrySnapshot?
+    nonisolated(unsafe) private var lastTelemetryExportAt = Date.distantPast
 
     private init() {}
 
@@ -250,6 +253,8 @@ package final class AgentUsageService: ObservableObject {
             claudeAccountLimits = nil
             savedMark = nil
             lastSave = .distantPast
+            lastExportedTelemetry = nil
+            lastTelemetryExportAt = .distantPast
         }
     }
 
@@ -724,6 +729,15 @@ package final class AgentUsageService: ObservableObject {
         let listed = AgentPricing.list.updated
         let prices = listed == AgentPriceList.empty.updated ? nil : listed
         let identity = claudeIdentity
+        let now = Date()
+        let exported = Self.telemetrySnapshot(from: next, claudeIdentity: claudeIdentity, now: now)
+        if let exportURL = Self.telemetryExportURL(home: home),
+           lastExportedTelemetry?.equalsIgnoringTimestamp(exported) != true
+            || now.timeIntervalSince(lastTelemetryExportAt) >= 60 {
+            try? AgentTelemetryStore.save(exported, to: exportURL)
+            lastExportedTelemetry = exported
+            lastTelemetryExportAt = now
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.running, self.session == session else { return }
             if self.claudeAppChecked != checked { self.claudeAppChecked = checked }
@@ -731,6 +745,144 @@ package final class AgentUsageService: ObservableObject {
             if self.pricesUpdated != prices { self.pricesUpdated = prices }
             if self.snapshot != next { self.snapshot = next }
         }
+    }
+
+    nonisolated private static func telemetryExportURL(
+        home: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL? {
+        if let raw = environment[AgentTelemetryStore.envOverride]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            return URL(fileURLWithPath: raw)
+        }
+        if let bundleID = Bundle.main.bundleIdentifier,
+           bundleID.hasPrefix("com.vitruviansoftware.vitruvian") {
+            return AgentTelemetryStore.defaultURL(home: home, bundleID: bundleID)
+        }
+        return nil
+    }
+
+    nonisolated package static func telemetrySnapshot(
+        from snapshot: AgentUsageSnapshot,
+        claudeIdentity: ClaudeAccountProfile.Identity?,
+        now: Date = Date()
+    ) -> AgentTelemetrySnapshot {
+        let weekUsage = snapshot.usage(.week)
+        let todayUsage = snapshot.usage(.today)
+        let monthUsage = snapshot.usage(.month)
+
+        let order: [AgentProvider] = [.claude, .antigravity, .codex, .opencode, .copilot]
+        var providers: [ProviderTelemetry] = []
+        for provider in order {
+            let active = snapshot.seen.contains(provider)
+                || snapshot.limits[provider] != nil
+                || snapshot.lastActivity[provider] != nil
+                || weekUsage.byProvider[provider] != nil
+                || snapshot.identities[provider] != nil
+            guard active else { continue }
+
+            let identity = snapshot.identities[provider]
+            let account = provider == .claude ? (claudeIdentity?.email ?? identity?.email) : identity?.email
+            let plan = identity?.planTier ?? snapshot.plans[provider]?.name
+            let lastActiveAt = snapshot.lastActivity[provider]
+
+            let windows = (snapshot.limits[provider]?.windows ?? []).map { window -> AgentTelemetry.QuotaWindow in
+                let kind: AgentTelemetry.QuotaWindow.Kind
+                switch window.kind {
+                case .session: kind = .session
+                case .weekly: kind = .weekly
+                case .other: kind = .other
+                }
+                let shortLabel: String
+                switch provider {
+                case .claude:
+                    shortLabel = window.kind == .session
+                        ? "Claude 5 h"
+                        : (window.scope.map { "\($0) 7 d" } ?? "Claude 7 d")
+                case .codex:
+                    shortLabel = window.kind == .session ? "Codex 5 h" : "Codex 7 d"
+                case .antigravity:
+                    if window.id.contains("gemini-5h") { shortLabel = "Gemini 5 h" }
+                    else if window.id.contains("gemini-weekly") { shortLabel = "Gemini 7 d" }
+                    else if window.id.contains("3p-5h") { shortLabel = "Claude/GPT 5 h" }
+                    else if window.id.contains("3p-weekly") { shortLabel = "Claude/GPT 7 d" }
+                    else { shortLabel = window.name }
+                default:
+                    shortLabel = window.name
+                }
+                return AgentTelemetry.QuotaWindow(
+                    id: window.id,
+                    label: window.name,
+                    shortLabel: shortLabel,
+                    kind: kind,
+                    minutes: window.minutes,
+                    scope: window.scope,
+                    usedPercent: window.usedPercent,
+                    resetsAt: window.resetsAt
+                )
+            }
+
+            let spend: AgentTelemetry.ProviderSpend?
+            if let weekTotals = weekUsage.byProvider[provider],
+               weekTotals.requests > 0 || weekTotals.cost > 0 || weekTotals.tokens.total > 0 {
+                let routes: [AgentTelemetry.RouteSpend] = provider == .opencode
+                    ? weekUsage.openCodeRoutes.map {
+                        AgentTelemetry.RouteSpend(name: $0.name, requests: $0.totals.requests, costUsd: $0.totals.cost)
+                    }
+                    : []
+                let sessions = provider == .opencode && weekUsage.openCodeSessions > 0 ? weekUsage.openCodeSessions : nil
+                spend = AgentTelemetry.ProviderSpend(
+                    periodDays: AgentPeriod.week.days,
+                    totalUsd: weekTotals.cost,
+                    requests: weekTotals.requests,
+                    sessions: sessions,
+                    tokens: weekTotals.tokens.total,
+                    cacheHitPercent: weekTotals.tokens.cacheHitRate.map { $0 * 100 },
+                    routes: routes
+                )
+            } else {
+                spend = nil
+            }
+
+            let statusNote = (provider == .codex && windows.isEmpty) ? "Limits appear after the next reply" : nil
+            providers.append(
+                AgentTelemetry.ProviderTelemetry(
+                    id: provider.rawValue,
+                    displayName: provider.displayName,
+                    account: account,
+                    plan: plan,
+                    lastActiveAt: lastActiveAt,
+                    windows: windows,
+                    spend: spend,
+                    statusNote: statusNote
+                )
+            )
+        }
+
+        let metrics = snapshot.costMetrics[.claude] ?? snapshot.costMetrics.values.first
+        let todayUsd = metrics?.todayCost ?? todayUsage.total.cost
+        let thirtyDayUsd = metrics?.thirtyDayCost ?? monthUsage.total.cost
+        let todayTokens = metrics?.latestTokens ?? todayUsage.total.tokens.total
+        let thirtyDayTokens = metrics?.thirtyDayTokens ?? monthUsage.total.tokens.total
+        let cachePct = monthUsage.total.tokens.cacheHitRate.map { $0 * 100 }
+            ?? todayUsage.total.tokens.cacheHitRate.map { $0 * 100 }
+        let spending: AgentTelemetry.TotalSpending? = (todayUsd > 0 || thirtyDayUsd > 0 || todayTokens > 0 || thirtyDayTokens > 0)
+            ? AgentTelemetry.TotalSpending(
+                todayUsd: todayUsd,
+                thirtyDayUsd: thirtyDayUsd,
+                todayTokens: todayTokens,
+                thirtyDayTokens: thirtyDayTokens,
+                cacheHitPercent: cachePct
+            )
+            : nil
+
+        return AgentTelemetrySnapshot(
+            version: AgentTelemetrySnapshot.currentVersion,
+            updatedAt: now,
+            source: "atrium",
+            providers: providers,
+            spending: spending
+        )
     }
 
     // MARK: Alerts

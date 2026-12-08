@@ -212,6 +212,7 @@ swift_library(
         # The tool protocol's types, for the runtime under Services/Platform/
         # External that talks to a tool running as its own program.
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
+        "//packages/agent-telemetry:AgentTelemetry",
     ],
 )
 
@@ -840,6 +841,7 @@ swift_test(
         ":VitruvianAtriumUI",
         # ExternalToolManifestTests names the manifest file's own types.
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
+        "//packages/agent-telemetry:AgentTelemetry",
     ],
 )
 

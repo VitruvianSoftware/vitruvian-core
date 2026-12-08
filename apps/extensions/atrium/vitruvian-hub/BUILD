@@ -69,6 +69,10 @@ filegroup(
 vitruvian_hub_folder(
     name = "tool-folder",
     binary = ":vitruvian_hub",
+    helpers = select({
+        "//tools/apple:apple_cc_toolchain": ["//packages/agent-telemetry:vitruvian-telemetry"],
+        "//conditions:default": [],
+    }),
     license_file = "LICENSE",
     manifest = "vitruvian-tool.json",
     notices_file = "THIRD_PARTY_NOTICES.md",
@@ -178,6 +182,14 @@ py_test(
     srcs = ["scripts/security_test.py"],
     data = [":upstream_files"],
     main = "scripts/security_test.py",
+)
+
+py_test(
+    name = "vitruvian_telemetry_test",
+    size = "small",
+    srcs = ["scripts/vitruvian_telemetry_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/vitruvian_telemetry_test.py",
 )
 
 upstream_tracking(

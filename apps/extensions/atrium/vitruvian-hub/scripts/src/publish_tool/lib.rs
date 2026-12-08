@@ -90,6 +90,7 @@ pub fn check_manifest_version(tool_dir: &Path, version: &str) -> Result<(), Stri
 fn bazel_build(root: &Path) -> Result<(), String> {
     let mut cmd = Command::new("bazel");
     cmd.arg("build");
+    cmd.arg("--config=macos-app");
     if let Ok(key) = std::env::var("BUILDBUDDY_API_KEY") {
         cmd.arg("--config=remotecache-ci");
         cmd.arg(format!("--remote_header=x-buildbuddy-api-key={}", key));

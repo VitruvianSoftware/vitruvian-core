@@ -30,7 +30,7 @@ def _vitruvian_hub_folder_impl(ctx):
         ctx.file.binary,
         ctx.file.license_file,
         ctx.file.notices_file,
-    ] + ctx.files.upstream
+    ] + ctx.files.upstream + ctx.files.helpers
 
     # Write a manifest mapping each upstream input path to its relative path inside out_dir/upstream.
     manifest_lines = []
@@ -50,6 +50,13 @@ def _vitruvian_hub_folder_impl(ctx):
         content = "\n".join(manifest_lines) + "\n",
     )
 
+    helper_lines = ["{}|{}".format(f.path, f.basename) for f in ctx.files.helpers]
+    helper_file = ctx.actions.declare_file(ctx.label.name + "_helpers_map.txt")
+    ctx.actions.write(
+        output = helper_file,
+        content = ("\n".join(helper_lines) + "\n") if helper_lines else "",
+    )
+
     script = """set -euo pipefail
 OUT="$1"
 MANIFEST="$2"
@@ -57,6 +64,7 @@ BIN="$3"
 LIC="$4"
 NOTICES="$5"
 MAP="$6"
+HELPERS="$7"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/upstream"
@@ -65,6 +73,12 @@ cp -L "$BIN" "$OUT/bin/tool"
 chmod 755 "$OUT/bin/tool"
 cp -L "$LIC" "$OUT/LICENSE"
 cp -L "$NOTICES" "$OUT/THIRD_PARTY_NOTICES.md"
+
+while IFS='|' read -r src name; do
+  [ -n "$src" ] || continue
+  cp -L "$src" "$OUT/bin/$name"
+  chmod 755 "$OUT/bin/$name"
+done < "$HELPERS"
 
 while IFS='|' read -r src rel; do
   [ -n "$src" ] || continue
@@ -75,7 +89,7 @@ done < "$MAP"
 """
 
     ctx.actions.run_shell(
-        inputs = inputs + [map_file],
+        inputs = inputs + [map_file, helper_file],
         outputs = [out_dir],
         command = script,
         arguments = [
@@ -85,6 +99,7 @@ done < "$MAP"
             ctx.file.license_file.path,
             ctx.file.notices_file.path,
             map_file.path,
+            helper_file.path,
         ],
         mnemonic = "VitruvianHubFolder",
         progress_message = "Assembling Vitruvian Hub extension folder",
@@ -100,5 +115,6 @@ vitruvian_hub_folder = rule(
         "license_file": attr.label(allow_single_file = True, mandatory = True),
         "notices_file": attr.label(allow_single_file = True, mandatory = True),
         "upstream": attr.label_list(allow_files = True, mandatory = True),
+        "helpers": attr.label_list(allow_files = True, default = []),
     },
 )
