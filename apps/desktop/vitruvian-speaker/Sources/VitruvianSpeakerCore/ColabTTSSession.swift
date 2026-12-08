@@ -645,35 +645,46 @@ public struct ColabTTSSessionManager: Sendable {
     // MARK: - Persistence & System Helpers
 
     public static func saveSessionInfo(_ info: ColabTTSSessionInfo, to fileURL: URL) throws {
-        let fm = FileManager.default
         let dirURL = fileURL.deletingLastPathComponent()
-        if !fm.fileExists(atPath: dirURL.path) {
-            try fm.createDirectory(
-                at: dirURL,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-        }
-
+        try FileManager.default.createDirectory(
+            at: dirURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(info)
 
         let tempURL = dirURL.appendingPathComponent(".\(fileURL.lastPathComponent).tmp-\(UUID().uuidString)")
-        guard fm.createFile(
-            atPath: tempURL.path,
-            contents: data,
-            attributes: [.posixPermissions: NSNumber(value: Int16(0o600))]
-        ) else {
+        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else {
             throw ColabError.tunnelFailed(detail: "Unable to create session file at \(fileURL.path).")
         }
-
-        if fm.fileExists(atPath: fileURL.path) {
-            try fm.removeItem(at: fileURL)
+        var closed = false
+        defer { if !closed { Darwin.close(fd) } }
+        do {
+            try data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress, !raw.isEmpty else { return }
+                var written = 0
+                while written < raw.count {
+                    let n = Darwin.write(fd, base + written, raw.count - written)
+                    if n <= 0 {
+                        if n < 0 && errno == EINTR { continue }
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    written += n
+                }
+            }
+            Darwin.close(fd)
+            closed = true
+            guard Darwin.rename(tempURL.path, fileURL.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tempURL)
+            throw error
         }
-        try fm.moveItem(at: tempURL, to: fileURL)
-        try fm.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: fileURL.path)
     }
 
     public static func loadSessionInfo(from fileURL: URL) throws -> ColabTTSSessionInfo? {
