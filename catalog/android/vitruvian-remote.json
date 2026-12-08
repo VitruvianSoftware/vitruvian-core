@@ -2,17 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.68",
-  "versionCode": 168,
+  "version": "0.1.69",
+  "versionCode": 169,
   "minSdk": 26,
   "published": "2026-12-08",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.68/VitruvianRemote-0.1.68.apk",
-    "size": 16738538,
-    "sha256": "3d9038692cc5ef8bf7898f4c4822ce69bbc6afcdf0c1668316e49ac58f080832"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.69/VitruvianRemote-0.1.69.apk",
+    "size": 16795882,
+    "sha256": "a0c7a08e2141e2b0bd62cdeab17a2c8ad4191e7195a44821565cb21169db3ef2"
   },
-  "notes": [
-    "add safe LAN mode, multi-phone bridge, and Hub proxy",
-    "let the phone allow a screen to answer Claude"
-  ]
+  "notes": ["add Hub WebView module, cast notification, and LAN fallback"]
 }
