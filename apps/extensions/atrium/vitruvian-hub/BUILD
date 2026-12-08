@@ -26,6 +26,7 @@ universe (@crates) with no new Cargo dependencies.
 
 # gazelle:ignore
 
+load("@aspect_rules_js//js:defs.bzl", "js_test")
 load("@aspect_rules_py//py:defs.bzl", "py_test")
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
@@ -174,6 +175,17 @@ py_test(
     srcs = ["scripts/claude_questions_test.py"],
     data = [":upstream_files"],
     main = "scripts/claude_questions_test.py",
+)
+
+js_test(
+    name = "claude_questions_widget_test",
+    size = "small",
+    data = [
+        "upstream/plugins/claude_questions/a2ui-core.js",
+        "upstream/plugins/claude_questions/widget.css",
+        "upstream/plugins/claude_questions/widget.js",
+    ],
+    entry_point = "scripts/claude_questions_widget_test.mjs",
 )
 
 py_test(
