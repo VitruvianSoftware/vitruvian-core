@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.71",
-  "versionCode": 171,
+  "version": "0.1.72",
+  "versionCode": 172,
   "minSdk": 26,
   "published": "2026-12-08",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.71/VitruvianRemote-0.1.71.apk",
-    "size": 16894271,
-    "sha256": "72c51c2194cded0174f6ee178effaabb0045cc75b0899262425fd9b24eabefa9"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.72/VitruvianRemote-0.1.72.apk",
+    "size": 16951615,
+    "sha256": "64c40152c47e6efdd678edca18cfcbda74c780f63915dedbe59eadb4c4933859"
   },
-  "notes": ["KDE Connect Slice 2 Comms parity"]
+  "notes": ["KDE Connect Slice 3 media, presenter, volume, inhibit, lock"]
 }
