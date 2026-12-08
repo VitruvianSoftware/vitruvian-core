@@ -25,6 +25,15 @@ Only the runtime-required DashHub components live in `upstream/`:
 - `packaging/`, `docs/`, `.github/`, `.impeccable/`
 - `web/src/`, `web/package.json`, `web/pnpm-lock.yaml` (omitted from the checked-in tree so DashHub's TypeScript 7 frontend does not conflict with `vitruvian-core`'s TypeScript 6 pnpm workspace; rebuild `web/dist/` from the pinned upstream tarball via `pnpm install --frozen-lockfile && pnpm build` when syncing)
 
+## Added plugin (`upstream/plugins/claude_questions/`)
+
+Vitruvian Hub's own widget, not part of DashHub: it draws the Vitruvian Remote
+helper's A2UI screens for Claude Code's questions and forwards answers to the
+helper. Purely added files (listed in `local-changes.tsv` as `added`), so a sync
+never conflicts with it. `a2ui-core.js` is generated: refresh it with
+`bazel run //apps/extensions/atrium/vitruvian-hub:update_a2ui_bundle`. Design and
+findings: [docs/claude-questions.md](./docs/claude-questions.md).
+
 ## Local Patches (`patches/`)
 
 All patches are env-gated so upstream semantics stay intact when env vars are unset:
@@ -35,3 +44,4 @@ All patches are env-gated so upstream semantics stay intact when env vars are un
 4. [`patches/004-macos-native-adapters.patch`](./patches/004-macos-native-adapters.patch) — keeps direct SteelSeries HID / offline status handling on macOS (`plugins/sonar/plugin.py` and `plugins/sonar/macos.py`); all other macOS adapters (system controls, app metadata/icons, clipboard, batteries, Spotify/Music playback, internal notifications) now come directly from upstream DashHub's native macOS support (`server/dashhub/macos/` and plugin modules).
 5. [`patches/005-macos-power-watch.patch`](./patches/005-macos-power-watch.patch) — adds a stdlib `ctypes` macOS (`darwin`) IOKit power watcher (`IORegisterForSystemPower` + `CFRunLoop`) in `server/dashhub/power.py` that acknowledges `kIOMessageCanSystemSleep` / `kIOMessageSystemWillSleep` via `IOAllowPowerChange`, emits `"sleep"` on `kIOMessageSystemWillSleep` (so DashHub publishes SSE `power: {"state": "sleep"}` to Cast displays), and emits `"wake"` on `kIOMessageSystemHasPoweredOn` (waking `CastKeeper` instances immediately).
 6. [`patches/006-phone-client-token.patch`](./patches/006-phone-client-token.patch) — honors `VITRUVIAN_HUB_CLIENT_TOKEN` (`X-Vitruvian-Hub-Client` header) in `server/dashhub/routes/base.py` (`guard`) to force `role = "control"` and `req["phone_client"] = True` (never `"admin"`, even from loopback, keeping `/api/admin/*` and `/edit`, `/setup`, `/app` returning `403 Forbidden`), preserves that `"control"` role in `server/dashhub/web.py` SSE/manifest responses, and exposes read-only `GET /api/client/meta` (allowed for `"control"` and `"admin"`).
+7. [`patches/007-cast-screen-keys.patch`](./patches/007-cast-screen-keys.patch) — gives each registered Cast display a key (`server/dashhub/screen_key.py`, added: an HMAC of the display's address under `VITRUVIAN_HUB_ADMIN_TOKEN`). `cast_url` in `server/dashhub/cast.py` appends it as `k=`, `_keepers` in `server/dashhub/routes/preferences.py` passes it, and `server/dashhub/web.py`'s events stream marks a page without its key so `CastKeeper` recasts it. The Claude questions widget requires the key to answer. Off when `VITRUVIAN_HUB_ADMIN_TOKEN` is unset.
