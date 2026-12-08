@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.45](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.44...vitruvian-courier-v0.3.45) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-courier,vitruvian-sdk:** add native Vitruvian Atrium extension and Go Tool.Post ([#6045](https://github.com/VitruvianSoftware/vitruvian-core/issues/6045)) ([775707f](https://github.com/VitruvianSoftware/vitruvian-core/commit/775707fc92fe94b4c4bbb3eb15b0f6eba3b1d6aa))
+
 ## [0.3.44](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.43...vitruvian-courier-v0.3.44) (2026-12-08)
 
 
