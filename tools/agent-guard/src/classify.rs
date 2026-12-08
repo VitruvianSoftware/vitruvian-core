@@ -132,6 +132,10 @@ pub const T_SYNC: Target = t(
     "bazel run //tools/git:sync",
     Some(("tools/git/BUILD", Some("sync"))),
 );
+pub const T_CLONE: Target = t(
+    "bazel run //tools/git:clone -- <url> <dest>",
+    Some(("tools/git/BUILD", Some("\"clone\""))),
+);
 pub const T_WT_NEW: Target = t("bazel run //tools/worktree -- <branch> [base-ref]", None);
 pub const T_WT_DETACH: Target = t("bazel run //tools/worktree -- --detach <ref>", None);
 pub const T_WT_REMOVE: Target = t("bazel run //tools/worktree -- --remove <branch>", None);
@@ -911,6 +915,9 @@ To restore files, use `git checkout -- <path>` or `git restore <path>`.",
     }
     if verb == "hash-object" && !has(&vargs, &["-w"]) {
         return r(None);
+    }
+    if verb == "clone" {
+        return r(vt("git-other", "git clone", T_CLONE));
     }
     r(vn("git-other", &op))
 }
@@ -2587,6 +2594,7 @@ mod tests {
         ("T_COMMIT", T_COMMIT),
         ("T_PUSH", T_PUSH),
         ("T_SYNC", T_SYNC),
+        ("T_CLONE", T_CLONE),
         ("T_WT_NEW", T_WT_NEW),
         ("T_WT_DETACH", T_WT_DETACH),
         ("T_WT_REMOVE", T_WT_REMOVE),
