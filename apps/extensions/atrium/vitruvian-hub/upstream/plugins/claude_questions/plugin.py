@@ -72,6 +72,12 @@ HOME_TOKEN = "~/.config/vitruvian-remote-agent/token"
 LOOPBACK = {"127.0.0.1", "::1"}
 KINDS = {"permission", "choice", "plan", "form", "link"}
 TIMEOUT = ClientTimeout(total=5)
+STREAM_TIMEOUT = ClientTimeout(total=None)
+AGUI_STREAM_PATH = "/v1/claude/ag-ui/stream"
+STREAM_READ_TIMEOUT = 45
+STREAM_BACKOFF_MIN = 2.0
+STREAM_BACKOFF_MAX = 30.0
+STREAM_BACKOFF_404 = 60.0
 # DashHub's built-in sounds (server/dashhub/builtin/sound.py), played on the
 # display by window.DashHub.sound; labelled with DashHub's own strings.
 SOUNDS = ("chime", "ding", "pop", "bubbles", "glass", "message", "kalimba", "marimba", "soft", "tap", "knock",
@@ -165,6 +171,45 @@ def screen_entry(q):
     }
 
 
+class SseParser:
+    """Incremental Server-Sent Events parser for AG-UI streams."""
+
+    def __init__(self):
+        self._event = ""
+        self._data = []
+
+    def feed(self, raw_line):
+        """Feeds one decoded line; returns (event_name, data) when a blank line ends an event."""
+        line = raw_line.rstrip("\r\n")
+        if line == "":
+            if not self._data:
+                self._event = ""
+                return None
+            ev = (self._event or "message", "\n".join(self._data))
+            self._event = ""
+            self._data = []
+            return ev
+        if line.startswith(":"):
+            return None
+        field_name, sep, value = line.partition(":")
+        if sep and value.startswith(" "):
+            value = value[1:]
+        if field_name == "event":
+            self._event = value
+        elif field_name == "data":
+            self._data.append(value)
+        return None
+
+
+def _upsert_entry(pending, entry):
+    for idx, cur in enumerate(pending):
+        if cur.get("id") == entry["id"]:
+            pending[idx] = entry
+            return pending
+    pending.append(entry)
+    return pending
+
+
 class ClaudeQuestions(Plugin):
     id = "claude_questions"
     name = "claude_questions.name"
@@ -200,6 +245,17 @@ class ClaudeQuestions(Plugin):
         self.speaker_problem = None
         self._seen = set()
         self._announcing = None
+        self._stream_task = None
+        self._stream_connected = False
+        self._stream_has_snapshot = False
+        self._stream_enabled = True
+        self._stream_pending = []
+        self._stream_raw = {}
+        self._stream_surfaces = {}
+        self._stream_retry_at = 0.0
+        self._stream_backoff = STREAM_BACKOFF_MIN
+        self._stream_helper_url = None
+        self._stream_had_event = False
         self.pairing = {}   # request id -> a screen waiting for the owner
         self.decided = {}   # identity -> ("allow" | "deny", when)
         stored = await self.storage.get("paired", {})
@@ -208,6 +264,20 @@ class ClaudeQuestions(Plugin):
     async def stop(self):
         if self._announcing and not self._announcing.done():
             self._announcing.cancel()
+        if self._stream_task and not self._stream_task.done():
+            self._stream_task.cancel()
+        self._stream_connected = False
+        self._stream_has_snapshot = False
+
+    async def configure(self):
+        desired = self.config.get("helper_url") or DEFAULT_HELPER
+        if desired != self._stream_helper_url:
+            if self._stream_task and not self._stream_task.done():
+                self._stream_task.cancel()
+            self._stream_task = None
+            self._reset_stream_state()
+            self._stream_retry_at = 0.0
+            self._stream_backoff = STREAM_BACKOFF_MIN
 
     def status(self):
         return self.error or self.reason or self.speaker_problem
@@ -240,12 +310,217 @@ class ClaudeQuestions(Plugin):
                 return token
         return None
 
+    def _reset_stream_state(self):
+        self._stream_connected = False
+        self._stream_has_snapshot = False
+        self._stream_pending = []
+        self._stream_raw = {}
+        self._stream_surfaces = {}
+
+    def _should_stream(self):
+        return bool(self.always or getattr(self.host, "clients", None))
+
+    def _build_state(self, enabled, pending):
+        return {"available": True, "enabled": bool(enabled), "pending": pending, **self._sound()}
+
+    def _emit_state(self, state):
+        if hasattr(self, "publish"):
+            self.publish(state)
+        elif hasattr(self.host, "set_state"):
+            self.host.set_state(self.id, state)
+        elif isinstance(getattr(self.host, "state", None), dict):
+            self.host.state[self.id] = state
+
+    def _merge_entry(self, raw):
+        if not isinstance(raw, dict) or raw.get("kind") not in KINDS or not isinstance(raw.get("id"), str):
+            return None, None
+        qid = raw["id"]
+        candidate = dict(raw)
+        if not candidate.get("a2ui") and qid in self._stream_surfaces:
+            candidate["a2ui"] = self._stream_surfaces[qid]
+        return qid, screen_entry(candidate)
+
+    def handle_ag_ui_event(self, event_name, raw_data):
+        """Applies one parsed SSE event from `/v1/claude/ag-ui/stream`; returns True if Hub state changed."""
+        if event_name == "ping" or not raw_data:
+            return False
+        try:
+            ev = json.loads(raw_data)
+        except ValueError:
+            return False
+        if not isinstance(ev, dict):
+            return False
+        ev_type = ev.get("type")
+        if ev_type == "RUN_STARTED":
+            self._stream_connected = True
+            self._stream_had_event = True
+            self._stream_backoff = STREAM_BACKOFF_MIN
+            return False
+        if ev_type == "STATE_SNAPSHOT":
+            snapshot = ev.get("snapshot")
+            if not isinstance(snapshot, dict):
+                return False
+            self._stream_enabled = bool(snapshot.get("enabled"))
+            self.reason = None if self._stream_enabled else self.t("claude_questions.hook_off")
+            self._stream_raw = {}
+            pending = []
+            for item in snapshot.get("pending") or []:
+                qid, entry = self._merge_entry(item)
+                if qid is not None:
+                    self._stream_raw[qid] = dict(item)
+                if entry:
+                    _upsert_entry(pending, entry)
+            self._stream_pending = pending
+            self._stream_connected = True
+            self._stream_has_snapshot = True
+            self._stream_had_event = True
+            self._stream_backoff = STREAM_BACKOFF_MIN
+            self._announce_new(self._stream_pending)
+            self._emit_state(self._build_state(self._stream_enabled, list(self._stream_pending)))
+            return True
+        if ev_type != "CUSTOM":
+            return False
+        name = ev.get("name")
+        val = ev.get("value")
+        if name == "vitruvian.question.added":
+            qid, entry = self._merge_entry(val)
+            if qid is None:
+                return False
+            self._stream_raw[qid] = dict(val)
+            if not entry:
+                return False
+            _upsert_entry(self._stream_pending, entry)
+            self._announce_new(self._stream_pending)
+            self._emit_state(self._build_state(self._stream_enabled, list(self._stream_pending)))
+            return True
+        if name == "vitruvian.a2ui.surface":
+            if not isinstance(val, dict):
+                return False
+            sid = val.get("surfaceId")
+            msgs = val.get("messages")
+            if not isinstance(sid, str) or not isinstance(msgs, list) or not msgs:
+                return False
+            self._stream_surfaces[sid] = msgs
+            for idx, cur in enumerate(self._stream_pending):
+                if cur.get("id") == sid:
+                    if cur.get("a2ui") == msgs:
+                        return False
+                    self._stream_pending[idx] = {**cur, "a2ui": msgs}
+                    self._emit_state(self._build_state(self._stream_enabled, list(self._stream_pending)))
+                    return True
+            raw = self._stream_raw.get(sid)
+            if raw is not None:
+                _, entry = self._merge_entry({**raw, "a2ui": msgs})
+                if entry:
+                    _upsert_entry(self._stream_pending, entry)
+                    self._announce_new(self._stream_pending)
+                    self._emit_state(self._build_state(self._stream_enabled, list(self._stream_pending)))
+                    return True
+            return False
+        if name == "vitruvian.question.settled":
+            if not isinstance(val, dict) or not isinstance(val.get("id"), str):
+                return False
+            sid = val["id"]
+            self._stream_raw.pop(sid, None)
+            self._stream_surfaces.pop(sid, None)
+            before = len(self._stream_pending)
+            self._stream_pending = [q for q in self._stream_pending if q.get("id") != sid]
+            if len(self._stream_pending) == before:
+                return False
+            self._announce_new(self._stream_pending)
+            self._emit_state(self._build_state(self._stream_enabled, list(self._stream_pending)))
+            return True
+        return False
+
+    async def consume_ag_ui_stream(self, token):
+        """Connects to the helper's loopback AG-UI SSE stream until disconnect or error."""
+        base = self._helper()
+        self._stream_helper_url = self.config.get("helper_url") or DEFAULT_HELPER
+        url = base + AGUI_STREAM_PATH
+        parser = SseParser()
+        async with self.http.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=STREAM_TIMEOUT) as r:
+            if r.status in (401, 403):
+                self._reset_stream_state()
+                self.reason = self.t("claude_questions.token_refused")
+                self._emit_state({"available": False, "pending": []})
+                return "auth_error"
+            if r.status == 404:
+                self._reset_stream_state()
+                return "unsupported"
+            if r.status >= 400:
+                self._reset_stream_state()
+                return "http_error"
+            content = getattr(r, "content", None)
+            if content is None or not hasattr(content, "readline"):
+                self._reset_stream_state()
+                return "error"
+            while True:
+                raw_line = await asyncio.wait_for(content.readline(), timeout=STREAM_READ_TIMEOUT)
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", "replace") if isinstance(raw_line, (bytes, bytearray)) else str(raw_line)
+                parsed = parser.feed(line)
+                if parsed is not None:
+                    self.handle_ag_ui_event(parsed[0], parsed[1])
+        self._reset_stream_state()
+        return "disconnected"
+
+    async def _ag_ui_loop(self):
+        while self._should_stream():
+            now = time.monotonic()
+            if now < self._stream_retry_at:
+                await asyncio.sleep(self._stream_retry_at - now)
+                continue
+            token = self._token()
+            if not token:
+                self._reset_stream_state()
+                self._stream_retry_at = time.monotonic() + STREAM_BACKOFF_MIN
+                continue
+            self._stream_had_event = False
+            try:
+                outcome = await self.consume_ag_ui_stream(token)
+            except asyncio.CancelledError:
+                self._reset_stream_state()
+                raise
+            except Exception:
+                self._reset_stream_state()
+                outcome = "error"
+            if outcome == "unsupported":
+                self._stream_retry_at = time.monotonic() + STREAM_BACKOFF_404
+            else:
+                if self._stream_had_event:
+                    self._stream_backoff = STREAM_BACKOFF_MIN
+                delay = self._stream_backoff
+                self._stream_backoff = min(STREAM_BACKOFF_MAX, self._stream_backoff * 2)
+                self._stream_retry_at = time.monotonic() + delay
+            self.refresh()
+
+    def _ensure_stream(self):
+        if not self._should_stream():
+            return
+        if self._stream_task and not self._stream_task.done():
+            return
+        if time.monotonic() < self._stream_retry_at:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._stream_task = loop.create_task(self._ag_ui_loop())
+
     async def poll(self):
         token = self._token()
         if not token:
+            self._reset_stream_state()
             self.reason = self.t("claude_questions.not_paired")
             return {"available": False, "pending": []}
-        url = self._helper() + "/v1/claude/questions"
+        helper = self._helper()
+        if (self._stream_connected and self._stream_has_snapshot
+                and self._stream_task and not self._stream_task.done()):
+            self.reason = None if self._stream_enabled else self.t("claude_questions.hook_off")
+            await self._check_pairing(token)
+            return self._build_state(self._stream_enabled, list(self._stream_pending))
+        url = helper + "/v1/claude/questions"
         async with self.http.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=TIMEOUT) as r:
             if r.status in (401, 403):
                 self.reason = self.t("claude_questions.token_refused")
@@ -259,7 +534,8 @@ class ClaudeQuestions(Plugin):
         pending = [e for e in map(screen_entry, body.get("pending") or []) if e]
         self._announce_new(pending)
         await self._check_pairing(token)
-        return {"available": True, "enabled": bool(body.get("enabled")), "pending": pending, **self._sound()}
+        self._ensure_stream()
+        return self._build_state(body.get("enabled"), pending)
 
     def _sound(self):
         """The chime settings a screen plays with, kept to known values."""
