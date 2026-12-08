@@ -84,6 +84,21 @@ func runMCPStdio(argv []string, stdin io.ReadCloser, stdout io.WriteCloser, stde
 		tools = append(tools, tool)
 	}
 
+	var resources []*mcp.Resource
+	if init := remote.InitializeResult(); init != nil && init.Capabilities != nil && init.Capabilities.Resources != nil {
+		for res, err := range remote.Resources(ctx, nil) {
+			if err != nil {
+				if isUnauthorized(err) {
+					fmt.Fprintln(stderr, stdioBadToken)
+				} else {
+					fmt.Fprintln(stderr, stdioToolsFailed)
+				}
+				return exitFailed
+			}
+			resources = append(resources, res)
+		}
+	}
+
 	instructions := ""
 	if init := remote.InitializeResult(); init != nil {
 		instructions = init.Instructions
@@ -91,6 +106,9 @@ func runMCPStdio(argv []string, stdin io.ReadCloser, stdout io.WriteCloser, stde
 	local := mcp.NewServer(&mcp.Implementation{Name: "vitruvian-courier", Title: "Vitruvian Courier", Version: version}, &mcp.ServerOptions{Instructions: instructions})
 	for _, tool := range tools {
 		local.AddTool(tool, forward(remote, tool.Name))
+	}
+	for _, res := range resources {
+		local.AddResource(res, forwardResource(remote, res.URI))
 	}
 	if err := local.Run(ctx, &mcp.IOTransport{Reader: stdin, Writer: stdout}); err != nil && ctx.Err() == nil && !errors.Is(err, io.EOF) {
 		return exitFailed
@@ -115,6 +133,12 @@ func forward(remote *mcp.ClientSession, name string) mcp.ToolHandler {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil
 		}
 		return res, nil
+	}
+}
+
+func forwardResource(remote *mcp.ClientSession, uri string) mcp.ResourceHandler {
+	return func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return remote.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
 	}
 }
 

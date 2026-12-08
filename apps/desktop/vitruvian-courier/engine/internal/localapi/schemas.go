@@ -3,6 +3,8 @@
 
 package localapi
 
+import "github.com/modelcontextprotocol/go-sdk/mcp"
+
 // toolDef is one tool as tools/list shows it. Its name and input schema (property names, types, enums, formats,
 // required) match protocol/mcp-tools.json exactly (TestToolsMatchReferenceSchemas), based on the reference
 // app plus Vitruvian Courier's send_file. The descriptions are Vitruvian Courier's own.
@@ -10,6 +12,7 @@ type toolDef struct {
 	name        string
 	description string
 	schema      string // the input schema, JSON
+	meta        mcp.Meta
 }
 
 // SearchDocsText is search_docs's one answer.
@@ -71,6 +74,7 @@ var toolDefs = []toolDef{
   "query":{"type":"string","description":"Words the message must contain: at least 2 letters. Quotes make a phrase."},
   "sender":{"anyOf":[{"type":"string","enum":["me","others"]},{"type":"string"}],"description":"me, others, or one person's senderID."}
 },"required":[]}`,
+		meta: chatAppMeta(),
 	},
 	{
 		name:        "get_chat",
@@ -79,6 +83,7 @@ var toolDefs = []toolDef{
   "chatID":{"type":"string","description":"The chat's ID."},
   "maxParticipantCount":{"type":"integer","description":"How many members to list: 0 to 500, or -1 for all. Defaults to 20."}
 },"required":["chatID"]}`,
+		meta: chatAppMeta(),
 	},
 	{
 		name: "list_messages",
@@ -91,6 +96,7 @@ var toolDefs = []toolDef{
   "cursor":{"type":"string","description":"A cursor from an earlier page."},
   "direction":{"type":"string","enum":["after","before"],"description":"Which way to page from cursor: before is older, after is newer. Defaults to before."}
 },"required":["chatID"]}`,
+		meta: chatAppMeta(),
 	},
 	{
 		name: "send_message",

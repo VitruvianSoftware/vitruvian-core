@@ -126,6 +126,7 @@ func New(s *store.Store, d Dispatcher, p Publisher, log zerolog.Logger) *Server 
 			"These tools read its chats and messages, and send messages when this connection is allowed to.",
 	})
 	srv.addTools()
+	srv.addResources(srv.mcp)
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv.mcp }, &mcp.StreamableHTTPOptions{
 		// The SDK's own guard refuses any Host but a loopback one whenever a request arrives on loopback. Ours
 		// (guard) is the same with Remote Access off, and must let any Host through with it on.
