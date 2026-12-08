@@ -52,7 +52,10 @@ def _load_agents_modules():
     aiohttp_web.HTTPNotFound = Exception
     aiohttp_web.HTTPConflict = Exception
     aiohttp_web.HTTPUnsupportedMediaType = Exception
-    aiohttp_web.json_response = lambda data, status=200, **_kw: {"status": status, "data": data}
+    aiohttp_web.json_response = lambda data, status=200, **_kw: {
+        "status": status,
+        "data": data,
+    }
     aiohttp_mod = types.ModuleType("aiohttp")
     aiohttp_mod.web = aiohttp_web
     sys.modules["aiohttp"] = aiohttp_mod
@@ -85,7 +88,11 @@ def _load_agents_modules():
             return path
 
     dashhub_api.Plugin = _Plugin
-    dashhub_api.field = lambda key, label, **extra: {"key": key, "label": label, **extra}
+    dashhub_api.field = lambda key, label, **extra: {
+        "key": key,
+        "label": label,
+        **extra,
+    }
 
     dashhub_paths = types.ModuleType("dashhub.paths")
 
@@ -123,7 +130,9 @@ def _load_agents_modules():
     sys.modules[pkg_name] = pkg
 
     def _load(sub):
-        spec = importlib.util.spec_from_file_location(f"{pkg_name}.{sub}", _AGENTS_DIR / f"{sub}.py")
+        spec = importlib.util.spec_from_file_location(
+            f"{pkg_name}.{sub}", _AGENTS_DIR / f"{sub}.py"
+        )
         mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = mod
         assert spec.loader is not None
@@ -137,7 +146,9 @@ def _load_agents_modules():
         return vu, acc, plg
     finally:
         for name in list(sys.modules):
-            if name not in saved and (name.startswith("aiohttp") or name.startswith("dashhub")):
+            if name not in saved and (
+                name.startswith("aiohttp") or name.startswith("dashhub")
+            ):
                 sys.modules.pop(name, None)
         for name, mod in saved.items():
             if mod is not None:
@@ -226,7 +237,13 @@ class TestClaudeUsage(unittest.TestCase):
     def test_claude_cli_protocol_handshake_and_cleanup(self):
         responses = [
             json.dumps({"type": "system", "subtype": "boot"}) + "\n",
-            json.dumps({"type": "control_response", "response": {"request_id": "1", "subtype": "success"}}) + "\n",
+            json.dumps(
+                {
+                    "type": "control_response",
+                    "response": {"request_id": "1", "subtype": "success"},
+                }
+            )
+            + "\n",
             json.dumps(
                 {
                     "type": "control_response",
@@ -287,15 +304,24 @@ class TestClaudeUsage(unittest.TestCase):
         self.assertEqual(usage["seven_day"]["pct"], 50)
         self.assertEqual(usage["plan"], "max")
         self.assertTrue(fake.terminated)
-        sent_lines = [json.loads(line) for line in fake.stdin.captured.decode("utf-8").splitlines()]
+        sent_lines = [
+            json.loads(line)
+            for line in fake.stdin.captured.decode("utf-8").splitlines()
+        ]
         self.assertEqual(sent_lines[0]["request"]["subtype"], "initialize")
         self.assertEqual(sent_lines[1]["request"]["subtype"], "get_usage")
 
     def test_accounts_claude_falls_back_on_missing_or_expired_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home / ".claude")}, clear=False):
-                with mock.patch.object(VU, "claude_cli", return_value={"seven_day": {"pct": 50, "resets_at": 2000000000}}) as cli:
+            with mock.patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(home / ".claude")}, clear=False
+            ):
+                with mock.patch.object(
+                    VU,
+                    "claude_cli",
+                    return_value={"seven_day": {"pct": 50, "resets_at": 2000000000}},
+                ) as cli:
                     res = ACCOUNTS.claude("2.1.0")
                     self.assertEqual(res["seven_day"]["pct"], 50)
                     cli.assert_called_once()
@@ -303,11 +329,19 @@ class TestClaudeUsage(unittest.TestCase):
             cfg = home / ".claude"
             cfg.mkdir()
             (cfg / ".credentials.json").write_text(
-                json.dumps({"claudeAiOauth": {"accessToken": "tok", "expiresAt": 1000}}),
+                json.dumps(
+                    {"claudeAiOauth": {"accessToken": "tok", "expiresAt": 1000}}
+                ),
                 "utf-8",
             )
-            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)}, clear=False):
-                with mock.patch.object(VU, "claude_cli", return_value={"seven_day": {"pct": 51, "resets_at": 2000000000}}) as cli:
+            with mock.patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)}, clear=False
+            ):
+                with mock.patch.object(
+                    VU,
+                    "claude_cli",
+                    return_value={"seven_day": {"pct": 51, "resets_at": 2000000000}},
+                ) as cli:
                     res = ACCOUNTS.claude("2.1.0")
                     self.assertEqual(res["seven_day"]["pct"], 51)
                     cli.assert_called_once()
@@ -317,12 +351,29 @@ class TestClaudeUsage(unittest.TestCase):
             cfg = Path(tmp) / ".claude"
             cfg.mkdir()
             (cfg / ".credentials.json").write_text(
-                json.dumps({"claudeAiOauth": {"accessToken": "tok", "expiresAt": 9999999999000}}),
+                json.dumps(
+                    {
+                        "claudeAiOauth": {
+                            "accessToken": "tok",
+                            "expiresAt": 9999999999000,
+                        }
+                    }
+                ),
                 "utf-8",
             )
-            err = urllib.error.HTTPError("https://api.anthropic.com", 429, "Too Many Requests", {"Retry-After": "1200"}, None)
-            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)}, clear=False):
-                with mock.patch.object(ACCOUNTS.urllib.request, "urlopen", side_effect=err):
+            err = urllib.error.HTTPError(
+                "https://api.anthropic.com",
+                429,
+                "Too Many Requests",
+                {"Retry-After": "1200"},
+                None,
+            )
+            with mock.patch.dict(
+                os.environ, {"CLAUDE_CONFIG_DIR": str(cfg)}, clear=False
+            ):
+                with mock.patch.object(
+                    ACCOUNTS.urllib.request, "urlopen", side_effect=err
+                ):
                     with self.assertRaises(ACCOUNTS.Later) as ctx:
                         ACCOUNTS.claude("2.1.0")
                     self.assertEqual(ctx.exception.seconds, 1200)
@@ -402,9 +453,14 @@ class TestAgentsPluginIntegration(unittest.TestCase):
             plugin = self._make_plugin(data_dir)
             asyncio.run(plugin.start())
             self.assertEqual(plugin.store, plugins_dir / "agents_usage.json")
-            self.assertEqual(plugin.claude_usage, {"seven_day": {"pct": 43, "resets_at": 9999999999}})
+            self.assertEqual(
+                plugin.claude_usage, {"seven_day": {"pct": 43, "resets_at": 9999999999}}
+            )
 
-            plugin.claude_usage = {"seven_day": {"pct": 50, "resets_at": 9999999999}, "stale": False}
+            plugin.claude_usage = {
+                "seven_day": {"pct": 50, "resets_at": 9999999999},
+                "stale": False,
+            }
             PLUGIN.write_json(plugin.store, plugin.claude_usage)
             self.assertEqual(json.loads(cfg_file.read_text("utf-8")), original_cfg)
 
@@ -435,12 +491,30 @@ class TestAgentsPluginIntegration(unittest.TestCase):
             # account_usage=True uses _accounts and falls back to codex app-server on Stale
             plugin.config = {"account_usage": True, "codex": True}
             with (
-                mock.patch.object(PLUGIN.accounts, "claude", return_value={"seven_day": {"pct": 50, "resets_at": future}}),
-                mock.patch.object(PLUGIN.accounts, "codex", side_effect=PLUGIN.accounts.Stale()),
-                mock.patch.object(PLUGIN.accounts, "gemini", side_effect=PLUGIN.accounts.Stale()),
-                mock.patch.object(PLUGIN.accounts, "antigravity", return_value={"gemini_weekly": {"pct": 26, "resets_at": future}}),
-                mock.patch.object(PLUGIN.codex_app, "executable", return_value="/opt/homebrew/bin/codex"),
-                mock.patch.object(plugin, "_codex_refresh", new=mock.AsyncMock()) as codex_ref,
+                mock.patch.object(
+                    PLUGIN.accounts,
+                    "claude",
+                    return_value={"seven_day": {"pct": 50, "resets_at": future}},
+                ),
+                mock.patch.object(
+                    PLUGIN.accounts, "codex", side_effect=PLUGIN.accounts.Stale()
+                ),
+                mock.patch.object(
+                    PLUGIN.accounts, "gemini", side_effect=PLUGIN.accounts.Stale()
+                ),
+                mock.patch.object(
+                    PLUGIN.accounts,
+                    "antigravity",
+                    return_value={"gemini_weekly": {"pct": 26, "resets_at": future}},
+                ),
+                mock.patch.object(
+                    PLUGIN.codex_app,
+                    "executable",
+                    return_value="/opt/homebrew/bin/codex",
+                ),
+                mock.patch.object(
+                    plugin, "_codex_refresh", new=mock.AsyncMock()
+                ) as codex_ref,
             ):
                 asyncio.run(plugin._accounts())
                 codex_ref.assert_awaited_once()
@@ -452,20 +526,41 @@ class TestAgentsPluginIntegration(unittest.TestCase):
             asyncio.run(plugin2.start())
             plugin2.config = {"account_usage": False, "codex": False}
             with (
-                mock.patch.object(PLUGIN.vitruvian_usage, "find_claude", return_value="/opt/homebrew/bin/claude"),
-                mock.patch.object(PLUGIN.vitruvian_usage, "find_agy", return_value="/usr/local/bin/agy"),
-                mock.patch.object(PLUGIN.vitruvian_usage, "claude_cli", return_value={"seven_day": {"pct": 52, "resets_at": future}}),
-                mock.patch.object(PLUGIN.vitruvian_usage, "antigravity_cli", return_value={"gemini_five_hour": {"pct": 19, "resets_at": future}}),
+                mock.patch.object(
+                    PLUGIN.vitruvian_usage,
+                    "find_claude",
+                    return_value="/opt/homebrew/bin/claude",
+                ),
+                mock.patch.object(
+                    PLUGIN.vitruvian_usage,
+                    "find_agy",
+                    return_value="/usr/local/bin/agy",
+                ),
+                mock.patch.object(
+                    PLUGIN.vitruvian_usage,
+                    "claude_cli",
+                    return_value={"seven_day": {"pct": 52, "resets_at": future}},
+                ),
+                mock.patch.object(
+                    PLUGIN.vitruvian_usage,
+                    "antigravity_cli",
+                    return_value={"gemini_five_hour": {"pct": 19, "resets_at": future}},
+                ),
             ):
                 asyncio.run(plugin2._cli_usage())
                 self.assertEqual(plugin2.claude_usage["seven_day"]["pct"], 52)
-                self.assertEqual(plugin2.antigravity_usage["gemini_five_hour"]["pct"], 19)
+                self.assertEqual(
+                    plugin2.antigravity_usage["gemini_five_hour"]["pct"], 19
+                )
 
     def test_widget_translation_keys_exist_in_en_and_fr(self):
         widget = (_AGENTS_DIR / "widget.js").read_text("utf-8")
         en = json.loads((_AGENTS_DIR / "locales" / "en.json").read_text("utf-8"))
         fr = json.loads((_AGENTS_DIR / "locales" / "fr.json").read_text("utf-8"))
-        keys = set(re.findall(r'"(agents\.[a-z0-9_]+)"', widget)) - {"agents.sessions", "agents.usage"}
+        keys = set(re.findall(r'"(agents\.[a-z0-9_]+)"', widget)) - {
+            "agents.sessions",
+            "agents.usage",
+        }
         self.assertTrue(keys)
         for key in keys:
             self.assertIn(key, en, f"missing {key} in en.json")
