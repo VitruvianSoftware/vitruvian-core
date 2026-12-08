@@ -18,6 +18,7 @@
     "./vitruvian.css": "./src/vitruvian.css",
     "./tokens.css": "./src/tokens.css",
     "./tokens.json": "./src/tokens.json",
+    "./a2ui/catalog.json": "./src/a2ui/catalog.json",
     "./brand/*": "./src/brand/*"
   },
   "files": [
