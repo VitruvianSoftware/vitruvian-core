@@ -2,16 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.73",
-  "versionCode": 173,
+  "version": "0.1.74",
+  "versionCode": 174,
   "minSdk": 26,
   "published": "2026-12-08",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.73/VitruvianRemote-0.1.73.apk",
-    "size": 17008959,
-    "sha256": "0a91befaa063f54074feab4d6216025ff453ad81844a05f4b2a4b375ae560977"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.74/VitruvianRemote-0.1.74.apk",
+    "size": 17054015,
+    "sha256": "c2268a2145d690cb0fd79072ce708a3fc0c969b3ab10a487c1ee702f9e65be1f"
   },
-  "notes": [
-    "KDE Connect Slice 4 — input fallback, commands, SAF files, opt-in LAN"
-  ]
+  "notes": ["wire Vitruvian A2UI trust catalog and macagent AG-UI SSE stream"]
 }
