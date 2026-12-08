@@ -1096,16 +1096,75 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
     def test_live_sse_events_update_hub_state_and_fallback_on_disconnect(self):
         q2 = {**ENTRY, "id": "q-2", "summary": "Approve?"}
         updated_a2ui = [
-            {"version": "v0.9", "createSurface": {"surfaceId": "q-2", "catalogId": "https://vitruviansoftware.dev/a2ui/catalog/v1"}},
-            {"version": "v0.9", "updateComponents": {"surfaceId": "q-2", "components": [{"id": "root", "component": "VStatus", "signal": "ok", "text": "Ready"}]}},
+            {
+                "version": "v0.9",
+                "createSurface": {
+                    "surfaceId": "q-2",
+                    "catalogId": "https://vitruviansoftware.dev/a2ui/catalog/v1",
+                },
+            },
+            {
+                "version": "v0.9",
+                "updateComponents": {
+                    "surfaceId": "q-2",
+                    "components": [
+                        {
+                            "id": "root",
+                            "component": "VStatus",
+                            "signal": "ok",
+                            "text": "Ready",
+                        }
+                    ],
+                },
+            },
         ]
         sse_chunks = (
-            _sse_lines("message", {"type": "RUN_STARTED", "protocolVersion": "0.1", "threadId": "claude-questions", "runId": "r-1"})
-            + _sse_lines("message", {"type": "STATE_SNAPSHOT", "snapshot": {"enabled": True, "forms": True, "wait_seconds": 30, "pending": [ENTRY]}})
+            _sse_lines(
+                "message",
+                {
+                    "type": "RUN_STARTED",
+                    "protocolVersion": "0.1",
+                    "threadId": "claude-questions",
+                    "runId": "r-1",
+                },
+            )
+            + _sse_lines(
+                "message",
+                {
+                    "type": "STATE_SNAPSHOT",
+                    "snapshot": {
+                        "enabled": True,
+                        "forms": True,
+                        "wait_seconds": 30,
+                        "pending": [ENTRY],
+                    },
+                },
+            )
             + _sse_lines("ping", {})
-            + _sse_lines("message", {"type": "CUSTOM", "name": "vitruvian.question.added", "value": q2})
-            + _sse_lines("message", {"type": "CUSTOM", "name": "vitruvian.a2ui.surface", "value": {"version": "v0.9", "surfaceId": "q-2", "messages": updated_a2ui}})
-            + _sse_lines("message", {"type": "CUSTOM", "name": "vitruvian.question.settled", "value": {"id": "q-1", "kind": "choice"}})
+            + _sse_lines(
+                "message",
+                {"type": "CUSTOM", "name": "vitruvian.question.added", "value": q2},
+            )
+            + _sse_lines(
+                "message",
+                {
+                    "type": "CUSTOM",
+                    "name": "vitruvian.a2ui.surface",
+                    "value": {
+                        "version": "v0.9",
+                        "surfaceId": "q-2",
+                        "messages": updated_a2ui,
+                    },
+                },
+            )
+            + _sse_lines(
+                "message",
+                {
+                    "type": "CUSTOM",
+                    "name": "vitruvian.question.settled",
+                    "value": {"id": "q-1", "kind": "choice"},
+                },
+            )
         )
         http = _RoutedHttp()
         http.stream_replies.append(_StreamReply(200, sse_chunks))
@@ -1113,7 +1172,9 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
 
         outcome = _run(plugin.consume_ag_ui_stream("tok-123"))
         self.assertEqual(outcome, "disconnected")
-        self.assertEqual(http.calls[0][1], "http://127.0.0.1:7499/v1/claude/ag-ui/stream")
+        self.assertEqual(
+            http.calls[0][1], "http://127.0.0.1:7499/v1/claude/ag-ui/stream"
+        )
         self.assertEqual(http.calls[0][2], {"Authorization": "Bearer tok-123"})
 
         # Verify each live state push: snapshot([q-1]), added([q-1, q-2]), surface update(q-2), settled([q-2]).
@@ -1161,7 +1222,9 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
             _run(plugin.consume_ag_ui_stream("tok-123"))
         self.assertEqual(http.calls, [])
 
-    def test_poll_skips_http_questions_while_live_stream_is_connected_then_falls_back(self):
+    def test_poll_skips_http_questions_while_live_stream_is_connected_then_falls_back(
+        self,
+    ):
         gate = asyncio.Event()
 
         async def wait_eof():
@@ -1173,7 +1236,13 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
             _StreamReply(
                 200,
                 _sse_lines("message", {"type": "RUN_STARTED", "protocolVersion": "0.1"})
-                + _sse_lines("message", {"type": "STATE_SNAPSHOT", "snapshot": {"enabled": True, "pending": [ENTRY]}})
+                + _sse_lines(
+                    "message",
+                    {
+                        "type": "STATE_SNAPSHOT",
+                        "snapshot": {"enabled": True, "pending": [ENTRY]},
+                    },
+                )
                 + [wait_eof],
             )
         )
@@ -1188,7 +1257,9 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
             s1 = await plugin.poll()
             self.assertEqual([q["id"] for q in s1["pending"]], ["q-1"])
             self.assertEqual(len(http.calls), 1)
-            self.assertEqual(http.calls[0][1], "http://127.0.0.1:7499/v1/claude/ag-ui/stream")
+            self.assertEqual(
+                http.calls[0][1], "http://127.0.0.1:7499/v1/claude/ag-ui/stream"
+            )
 
             # Disconnect the SSE stream -> poll() immediately falls back to /v1/claude/questions.
             gate.set()
@@ -1196,7 +1267,9 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
             plugin._stream_retry_at = 1e18
             s2 = await plugin.poll()
             self.assertEqual([q["id"] for q in s2["pending"]], ["q-polled"])
-            self.assertEqual(http.calls[-1][1], "http://127.0.0.1:7499/v1/claude/questions")
+            self.assertEqual(
+                http.calls[-1][1], "http://127.0.0.1:7499/v1/claude/questions"
+            )
 
         _run(scenario())
 
@@ -1204,8 +1277,18 @@ class AgUiStreamSubscriberTest(unittest.TestCase):
         plugin, published = self._plugin_with_state(_RoutedHttp())
         self.assertFalse(plugin.handle_ag_ui_event("ping", "{}"))
         self.assertFalse(plugin.handle_ag_ui_event("message", "not-json"))
-        self.assertFalse(plugin.handle_ag_ui_event("message", '{"type":"CUSTOM","name":"vitruvian.question.added","value":{"id":"x","kind":"pair"}}'))
-        self.assertFalse(plugin.handle_ag_ui_event("message", '{"type":"CUSTOM","name":"vitruvian.question.settled","value":{"id":"missing"}}'))
+        self.assertFalse(
+            plugin.handle_ag_ui_event(
+                "message",
+                '{"type":"CUSTOM","name":"vitruvian.question.added","value":{"id":"x","kind":"pair"}}',
+            )
+        )
+        self.assertFalse(
+            plugin.handle_ag_ui_event(
+                "message",
+                '{"type":"CUSTOM","name":"vitruvian.question.settled","value":{"id":"missing"}}',
+            )
+        )
         self.assertEqual(published, [])
 
 
@@ -1225,20 +1308,51 @@ class TrustCatalogWidgetTest(unittest.TestCase):
     def test_widget_supports_basic_and_trust_catalogs_and_fails_closed(self):
         js = self._WIDGET_JS.read_text(encoding="utf-8")
         css = self._WIDGET_CSS.read_text(encoding="utf-8")
-        for basic_comp in ("Text", "Column", "Row", "Card", "Divider", "Button", "TextField", "CheckBox", "ChoicePicker"):
+        for basic_comp in (
+            "Text",
+            "Column",
+            "Row",
+            "Card",
+            "Divider",
+            "Button",
+            "TextField",
+            "CheckBox",
+            "ChoicePicker",
+        ):
             self.assertIn(f'case "{basic_comp}"', js)
         for trust_comp in (
-            "VColumn", "VRow", "VCard", "VText",
-            "VStatus", "VMetric", "VMeter", "VSegBar", "VTag",
-            "VBanner", "VKeyValue", "VCode", "VTerminal", "VActionRow",
+            "VColumn",
+            "VRow",
+            "VCard",
+            "VText",
+            "VStatus",
+            "VMetric",
+            "VMeter",
+            "VSegBar",
+            "VTag",
+            "VBanner",
+            "VKeyValue",
+            "VCode",
+            "VTerminal",
+            "VActionRow",
         ):
             self.assertIn(trust_comp, js)
         self.assertIn("Unsupported A2UI component type", js)
         self.assertIn("Unsupported A2UI catalog", js)
         self.assertIn("NEEDS_SECOND_TAP", js)
         self.assertIn("confirmTap", js)
-        for css_cls in (".cq-v-status", ".cq-v-metric", ".cq-v-meter", ".cq-v-segbar", ".cq-v-tag",
-                        ".cq-v-banner", ".cq-v-kv", ".cq-v-code", ".cq-v-term", ".cq-v-action-row"):
+        for css_cls in (
+            ".cq-v-status",
+            ".cq-v-metric",
+            ".cq-v-meter",
+            ".cq-v-segbar",
+            ".cq-v-tag",
+            ".cq-v-banner",
+            ".cq-v-kv",
+            ".cq-v-code",
+            ".cq-v-term",
+            ".cq-v-action-row",
+        ):
             self.assertIn(css_cls, css)
 
 

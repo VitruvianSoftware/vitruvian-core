@@ -43,7 +43,9 @@ class FakeElement {
         return "";
       },
       set() {
-        throw new Error("innerHTML assignment is forbidden in claude_questions widget");
+        throw new Error(
+          "innerHTML assignment is forbidden in claude_questions widget",
+        );
       },
     });
   }
@@ -110,7 +112,11 @@ const fakeDoc = {
     return {};
   },
   createTreeWalker() {
-    return { nextNode() { return null; } };
+    return {
+      nextNode() {
+        return null;
+      },
+    };
   },
 };
 
@@ -119,37 +125,74 @@ globalThis.customElements = { define() {}, get() {} };
 globalThis.document = fakeDoc;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const widgetPath = join(__dirname, "..", "upstream", "plugins", "claude_questions", "widget.js");
-const cssPath = join(__dirname, "..", "upstream", "plugins", "claude_questions", "widget.css");
+const widgetPath = join(
+  __dirname,
+  "..",
+  "upstream",
+  "plugins",
+  "claude_questions",
+  "widget.js",
+);
+const cssPath = join(
+  __dirname,
+  "..",
+  "upstream",
+  "plugins",
+  "claude_questions",
+  "widget.css",
+);
 
 const widget = await import(widgetPath);
 
 test("widget.js contains zero innerHTML and uses safe DOM APIs", () => {
   const src = readFileSync(widgetPath, "utf8");
-  assert.equal(/\binnerHTML\b/.test(src), false, "widget.js must not use innerHTML");
-  assert.equal(/\bouterHTML\b/.test(src), false, "widget.js must not use outerHTML");
-  assert.equal(/\binsertAdjacentHTML\b/.test(src), false, "widget.js must not use insertAdjacentHTML");
+  assert.equal(
+    /\binnerHTML\b/.test(src),
+    false,
+    "widget.js must not use innerHTML",
+  );
+  assert.equal(
+    /\bouterHTML\b/.test(src),
+    false,
+    "widget.js must not use outerHTML",
+  );
+  assert.equal(
+    /\binsertAdjacentHTML\b/.test(src),
+    false,
+    "widget.js must not use insertAdjacentHTML",
+  );
   assert.match(src, /createElement/);
   assert.match(src, /textContent/);
 });
 
 test("resolveTrustPath and resolveTrustActionContext block prototype pollution", () => {
-  const model = { pr: { title: "Safe", checks: [{ status: "ok" }] }, "a/b": { "c~d": "val" } };
+  const model = {
+    pr: { title: "Safe", checks: [{ status: "ok" }] },
+    "a/b": { "c~d": "val" },
+  };
   assert.equal(widget.resolveTrustPath("/pr/title", model), "Safe");
   assert.equal(widget.resolveTrustPath("/pr/checks/0/status", model), "ok");
   assert.equal(widget.resolveTrustPath("/a~1b/c~0d", model), "val");
-  assert.equal(widget.resolveTrustPath("/__proto__/polluted", model), undefined);
+  assert.equal(
+    widget.resolveTrustPath("/__proto__/polluted", model),
+    undefined,
+  );
   assert.equal(widget.resolveTrustPath("/constructor/name", model), undefined);
   assert.equal(widget.resolveTrustPath("/prototype", model), undefined);
 
   const ctx = widget.resolveTrustActionContext(
-    { title: { path: "/pr/title" }, __proto__: { polluted: true }, constructor: "bad", literalVal: { literal: 42 } },
+    {
+      title: { path: "/pr/title" },
+      __proto__: { polluted: true },
+      constructor: "bad",
+      literalVal: { literal: 42 },
+    },
     model,
   );
   assert.equal(ctx.title, "Safe");
   assert.equal(ctx.literalVal, 42);
   assert.equal(Object.prototype.hasOwnProperty.call(ctx, "constructor"), false);
-  assert.equal(({}).polluted, undefined);
+  assert.equal({}.polluted, undefined);
 });
 
 test("renders all 14 Vitruvian trust catalog components safely and escapes HTML-like text", () => {
@@ -157,7 +200,10 @@ test("renders all 14 Vitruvian trust catalog components safely and escapes HTML-
     [
       {
         version: "v0.9",
-        createSurface: { surfaceId: "trust-1", catalogId: widget.VITRUVIAN_TRUST_CATALOG_ID },
+        createSurface: {
+          surfaceId: "trust-1",
+          catalogId: widget.VITRUVIAN_TRUST_CATALOG_ID,
+        },
       },
       {
         version: "v0.9",
@@ -181,19 +227,81 @@ test("renders all 14 Vitruvian trust catalog components safely and escapes HTML-
               id: "root",
               component: "VColumn",
               gap: "s3",
-              children: ["row", "card", "meter", "seg", "tag", "ban", "kv", "code", "term", "acts"],
+              children: [
+                "row",
+                "card",
+                "meter",
+                "seg",
+                "tag",
+                "ban",
+                "kv",
+                "code",
+                "term",
+                "acts",
+              ],
             },
-            { id: "row", component: "VRow", wrap: true, children: ["st", "mt"] },
-            { id: "st", component: "VStatus", signal: "ok", text: { path: "/statusText" } },
-            { id: "mt", component: "VMetric", label: "Host", value: "99.9%", delta: "-0.1%", down: true },
-            { id: "card", component: "VCard", kicker: "GATE", title: "Release", meta: "v1.0", live: true, child: "txt" },
-            { id: "txt", component: "VText", variant: "mono", text: { path: "/xss" } },
-            { id: "meter", component: "VMeter", value: { path: "/cpu" }, tone: "warn", label: "CPU" },
+            {
+              id: "row",
+              component: "VRow",
+              wrap: true,
+              children: ["st", "mt"],
+            },
+            {
+              id: "st",
+              component: "VStatus",
+              signal: "ok",
+              text: { path: "/statusText" },
+            },
+            {
+              id: "mt",
+              component: "VMetric",
+              label: "Host",
+              value: "99.9%",
+              delta: "-0.1%",
+              down: true,
+            },
+            {
+              id: "card",
+              component: "VCard",
+              kicker: "GATE",
+              title: "Release",
+              meta: "v1.0",
+              live: true,
+              child: "txt",
+            },
+            {
+              id: "txt",
+              component: "VText",
+              variant: "mono",
+              text: { path: "/xss" },
+            },
+            {
+              id: "meter",
+              component: "VMeter",
+              value: { path: "/cpu" },
+              tone: "warn",
+              label: "CPU",
+            },
             { id: "seg", component: "VSegBar", total: 5, filled: 3, warn: 1 },
             { id: "tag", component: "VTag", text: "L1", tone: "accent" },
-            { id: "ban", component: "VBanner", tone: "info", label: "Policy", body: "Verified" },
-            { id: "kv", component: "VKeyValue", items: [{ key: "Branch", value: { path: "/branch" } }] },
-            { id: "code", component: "VCode", title: "Cmd", code: "bazel test //..." },
+            {
+              id: "ban",
+              component: "VBanner",
+              tone: "info",
+              label: "Policy",
+              body: "Verified",
+            },
+            {
+              id: "kv",
+              component: "VKeyValue",
+              items: [{ key: "Branch", value: { path: "/branch" } }],
+            },
+            {
+              id: "code",
+              component: "VCode",
+              title: "Cmd",
+              code: "bazel test //...",
+            },
             {
               id: "term",
               component: "VTerminal",
@@ -210,7 +318,14 @@ test("renders all 14 Vitruvian trust catalog components safely and escapes HTML-
               id: "acts",
               component: "VActionRow",
               actions: [
-                { id: "a1", action: "approve", label: "Approve", variant: "primary", confirmTap: true, context: { b: { path: "/branch" } } },
+                {
+                  id: "a1",
+                  action: "approve",
+                  label: "Approve",
+                  variant: "primary",
+                  confirmTap: true,
+                  context: { b: { path: "/branch" } },
+                },
                 { id: "a2", action: "deny", label: "Deny", variant: "danger" },
               ],
             },
@@ -253,7 +368,9 @@ test("renders all 14 Vitruvian trust catalog components safely and escapes HTML-
 
   // Two-tap arming on Approve: first tap arms only, second tap fires action with resolved context.
   const buttons = findAll(dom, (n) => n.tagName === "BUTTON");
-  const approveBtn = buttons.find((b) => b.getAttribute("data-action") === "approve");
+  const approveBtn = buttons.find(
+    (b) => b.getAttribute("data-action") === "approve",
+  );
   const denyBtn = buttons.find((b) => b.getAttribute("data-action") === "deny");
   assert.ok(approveBtn);
   assert.ok(denyBtn);
@@ -292,7 +409,9 @@ test("trust catalog fails closed on unknown components, unknown catalogId, cycle
       { id: "evil", component: "RawHtml", html: "<img onerror=alert(1)>" },
     ],
   };
-  const domUnknown = widget.renderTrustSurface(unknownTypeSurface, { doc: fakeDoc });
+  const domUnknown = widget.renderTrustSurface(unknownTypeSurface, {
+    doc: fakeDoc,
+  });
   assert.match(domUnknown.textContent, /Unsupported A2UI component type/);
   assert.equal(findAll(domUnknown, (n) => n.tagName === "IMG").length, 0);
 
@@ -327,7 +446,18 @@ test("trust catalog fails closed on unknown components, unknown catalogId, cycle
   assert.match(cycleDom.textContent, /Cyclic A2UI reference/);
 
   const css = readFileSync(cssPath, "utf8");
-  for (const cls of [".cq-v-status", ".cq-v-metric", ".cq-v-meter", ".cq-v-segbar", ".cq-v-tag", ".cq-v-banner", ".cq-v-kv", ".cq-v-code", ".cq-v-term", ".cq-v-action-row"]) {
+  for (const cls of [
+    ".cq-v-status",
+    ".cq-v-metric",
+    ".cq-v-meter",
+    ".cq-v-segbar",
+    ".cq-v-tag",
+    ".cq-v-banner",
+    ".cq-v-kv",
+    ".cq-v-code",
+    ".cq-v-term",
+    ".cq-v-action-row",
+  ]) {
     assert.ok(css.includes(cls), `widget.css must define ${cls}`);
   }
 });
