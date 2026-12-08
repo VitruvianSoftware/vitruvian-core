@@ -13,6 +13,7 @@ bazel run //tools/git:commit -- --agent <you> -m "fix(scope): what changed" <pat
 bazel run //tools/git:push -- --agent <you>
 bazel run //tools/git:sync                                # catch up with main
 bazel run //tools/git:update-main                         # fast-forward the main checkout to origin/main
+bazel run //tools/git:clone -- <url> <dest>               # clone an external repo outside this checkout
 ```
 
 ## Commit
@@ -119,6 +120,14 @@ Untracked files are fine; git stops on its own if one would be overwritten.
   commit you are fixing up: autosquash replays that commit before its fixups,
   so it would hit the conflict first. Fold in place, then run a plain `sync`.
 - On `main` it refuses and points at `git pull --ff-only`.
+
+## Clone
+
+```sh
+bazel run //tools/git:clone -- <url> <dest> [--branch <ref>] [--depth <n>] [--single-branch]
+```
+
+Clones an external repository into `<dest>` outside this repo and its worktrees (for example `~/.local/share/<name>`). It allows `https://`, `ssh://`, `git@<host>:<path>`, and `file://` URLs, disables `ext::` transport, refuses to clone into any checkout/worktree of this repo, refuses to overwrite an existing `<dest>`, and refuses to clone `origin` again (use `//tools/worktree` for new branches here).
 
 ## Tests
 

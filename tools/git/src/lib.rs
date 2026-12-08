@@ -79,6 +79,9 @@ const GIT_SH_HEADER: &str = r#"# git.sh — the git writes agents make, with the
 #   commits of its own, or has uncommitted changes to tracked files. Untracked
 #   files are left alone. It never merges, rebases or stashes.
 #
+# Clone an external repository (outside this checkout and its worktrees):
+#   bazel run //tools/git:clone -- <url> <dest> [--branch <ref>] [--depth <n>] [--single-branch]
+#
 # Exit codes: 0 done, 1 refused or failed (the reason and what to run instead
 # are printed), 2 bad arguments.
 
@@ -1021,6 +1024,7 @@ struct EnvState {
     name: Vec<u8>,
     here: Vec<u8>,
     wd: Vec<u8>,
+    raw_wd: Vec<u8>,
     git_dir: Vec<u8>,
     common_dir: Vec<u8>,
     branch: Vec<u8>,
@@ -1334,6 +1338,7 @@ pub fn run_os(args: &[OsString]) -> i32 {
         name,
         here,
         wd,
+        raw_wd: wd_canon,
         git_dir,
         common_dir,
         branch,
@@ -1346,13 +1351,14 @@ pub fn run_os(args: &[OsString]) -> i32 {
         b"push" => cmd_push(&state, sub_args),
         b"sync" => cmd_sync(&state, sub_args),
         b"update-main" => cmd_update_main(&state, sub_args),
+        b"clone" => cmd_clone(&state, sub_args),
         _ => bad_args_bytes(
             &state.prog,
             b"//tools/git",
             &bconcat(&[
                 b"unknown command: ",
                 cmd,
-                b" (one of: commit, push, sync, update-main)",
+                b" (one of: commit, push, sync, update-main, clone)",
             ]),
         ),
     }
@@ -2424,6 +2430,449 @@ fn cmd_update_main(state: &EnvState, args: &[OsString]) -> i32 {
     0
 }
 
+pub fn validate_clone_url(url: &str) -> Result<(), String> {
+    if url.is_empty() {
+        return Err("clone URL must not be empty".to_string());
+    }
+    if url.starts_with('-') {
+        return Err(format!("clone URL must not start with '-': {url}"));
+    }
+    if url.chars().any(char::is_whitespace) {
+        return Err(format!("clone URL must not contain whitespace: {url}"));
+    }
+    let lower = url.to_ascii_lowercase();
+    for blocked in ["ext::", "fd::", "http://", "git://"] {
+        if lower.starts_with(blocked) {
+            return Err(format!(
+                "unsupported or unsafe clone URL scheme ({blocked}): {url}"
+            ));
+        }
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        if rest.is_empty() || !rest.contains('/') || rest.starts_with('/') {
+            return Err(format!("invalid https:// clone URL: {url}"));
+        }
+        return Ok(());
+    }
+    if let Some(rest) = url.strip_prefix("ssh://") {
+        if rest.is_empty() || !rest.contains('/') || rest.starts_with('/') {
+            return Err(format!("invalid ssh:// clone URL: {url}"));
+        }
+        return Ok(());
+    }
+    if let Some(rest) = url.strip_prefix("file://") {
+        if rest.is_empty() || !rest.starts_with('/') {
+            return Err(format!(
+                "file:// clone URL must use an absolute path: {url}"
+            ));
+        }
+        return Ok(());
+    }
+    // SCP-style git@<host>:<path> (must not contain "://" or look like a local path).
+    if !url.contains("://") && !url.starts_with('/') && !url.starts_with('.') {
+        if let Some((left, path)) = url.split_once(':') {
+            if let Some((user, host)) = left.split_once('@') {
+                if !user.is_empty() && !host.is_empty() && !path.is_empty() && !host.contains('/') {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(format!(
+        "clone URL must use https://, ssh://, git@<host>:<path>, or file://: {url}"
+    ))
+}
+
+pub fn normalize_repo_url(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (host_port, raw_path) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        rest.split_once('/')?
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        rest.split_once('/')?
+    } else if let Some(rest) = trimmed.strip_prefix("ssh://") {
+        let after_user = rest.split_once('@').map_or(rest, |(_, h)| h);
+        after_user.split_once('/')?
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        let p = rest.trim_end_matches('/');
+        let p = p.strip_suffix(".git").unwrap_or(p);
+        return Some(format!("file://{p}"));
+    } else if !trimmed.contains("://") {
+        let (left, path) = trimmed.split_once(':')?;
+        let host = left.split_once('@').map_or(left, |(_, h)| h);
+        (host, path)
+    } else {
+        return None;
+    };
+
+    let host_only = host_port
+        .split_once('@')
+        .map_or(host_port, |(_, h)| h)
+        .split_once(':')
+        .map_or_else(
+            || host_port.split_once('@').map_or(host_port, |(_, h)| h),
+            |(h, _)| h,
+        );
+    let host_lower = host_only.to_ascii_lowercase();
+    let path_clean = raw_path.trim_matches('/');
+    let path_clean = path_clean.strip_suffix(".git").unwrap_or(path_clean);
+    if host_lower.is_empty() || path_clean.is_empty() {
+        return None;
+    }
+    Some(format!("{host_lower}/{path_clean}"))
+}
+
+fn lexical_normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            Component::Normal(c) => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn resolve_clone_dest(
+    dest: &str,
+    raw_wd: &Path,
+    home: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if dest.is_empty() {
+        return Err("clone destination must not be empty".to_string());
+    }
+    if dest.starts_with('-') {
+        return Err(format!("clone destination must not start with '-': {dest}"));
+    }
+    let expanded = if dest == "~" {
+        return Err("refusing to clone directly over $HOME".to_string());
+    } else if let Some(rest) = dest.strip_prefix("~/") {
+        let home_dir = home.ok_or_else(|| "HOME is not set to expand '~/'".to_string())?;
+        home_dir.join(rest)
+    } else {
+        let p = Path::new(dest);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            raw_wd.join(p)
+        }
+    };
+    let normalized = lexical_normalize_path(&expanded);
+
+    // Canonicalize the deepest existing ancestor so symlinks like /var -> /private/var
+    // match canonicalized checkout/worktree roots.
+    let mut existing = normalized.as_path();
+    let mut tail: Vec<OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent;
+    }
+    let mut resolved = if existing.exists() {
+        fs::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf())
+    } else {
+        existing.to_path_buf()
+    };
+    for part in tail.iter().rev() {
+        resolved.push(part);
+    }
+    Ok(resolved)
+}
+
+pub fn path_inside_any(dest: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    for root in roots {
+        if dest == root || dest.starts_with(root) {
+            return Some(root.clone());
+        }
+    }
+    None
+}
+
+fn collect_forbidden_clone_roots(state: &EnvState) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let push_root = |roots: &mut Vec<PathBuf>, raw: &[u8]| {
+        if raw.is_empty() {
+            return;
+        }
+        let p = PathBuf::from(OsStr::from_bytes(raw));
+        let canon = fs::canonicalize(&p).unwrap_or(p);
+        if !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    };
+    push_root(&mut roots, &state.here);
+    if let Some(main_dir) = main_checkout_dir(&state.common_dir) {
+        push_root(&mut roots, &main_dir);
+    }
+    let (rc, wt_out) = git_output_bytes(
+        &state.prog,
+        2650,
+        &[b"-C", &state.here, b"worktree", b"list", b"--porcelain"],
+        &[],
+        true,
+    );
+    if rc == 0 {
+        for line in wt_out.split(|&b| b == b'\n') {
+            if let Some(wt_path) = line.strip_prefix(b"worktree ") {
+                let trimmed = wt_path.strip_suffix(b"\r").unwrap_or(wt_path);
+                push_root(&mut roots, trimmed);
+            }
+        }
+    }
+    roots
+}
+
+fn cmd_clone(state: &EnvState, args: &[OsString]) -> i32 {
+    let mut branch: Option<Vec<u8>> = None;
+    let mut depth: Option<u32> = None;
+    let mut single_branch = false;
+    let mut positional: Vec<String> = Vec::new();
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg_bytes = args[i].as_bytes();
+        match arg_bytes {
+            b"-h" | b"--help" => {
+                return print_usage(&state.prog);
+            }
+            b"--single-branch" => {
+                single_branch = true;
+            }
+            b"-b" | b"--branch" => {
+                i += 1;
+                if i >= args.len() {
+                    return bad_args_bytes(
+                        &state.prog,
+                        &state.name,
+                        b"--branch needs a branch or tag name",
+                    );
+                }
+                let val = args[i].as_bytes();
+                if val.is_empty() || val.starts_with(b"-") {
+                    return bad_args_bytes(
+                        &state.prog,
+                        &state.name,
+                        b"--branch value must not be empty or start with '-'",
+                    );
+                }
+                branch = Some(val.to_vec());
+            }
+            _ if arg_bytes.starts_with(b"--branch=") => {
+                let val = &arg_bytes[b"--branch=".len()..];
+                if val.is_empty() || val.starts_with(b"-") {
+                    return bad_args_bytes(
+                        &state.prog,
+                        &state.name,
+                        b"--branch value must not be empty or start with '-'",
+                    );
+                }
+                branch = Some(val.to_vec());
+            }
+            b"--depth" => {
+                i += 1;
+                if i >= args.len() {
+                    return bad_args_bytes(
+                        &state.prog,
+                        &state.name,
+                        b"--depth needs a positive integer",
+                    );
+                }
+                let Ok(s) = args[i].to_str().ok_or(()) else {
+                    return bad_args_bytes(&state.prog, &state.name, b"--depth must be UTF-8");
+                };
+                match s.parse::<u32>() {
+                    Ok(n) if n >= 1 => depth = Some(n),
+                    _ => {
+                        return bad_args_bytes(
+                            &state.prog,
+                            &state.name,
+                            b"--depth must be a positive integer >= 1",
+                        );
+                    }
+                }
+            }
+            _ if arg_bytes.starts_with(b"--depth=") => {
+                let val = &arg_bytes[b"--depth=".len()..];
+                let Ok(s) = std::str::from_utf8(val) else {
+                    return bad_args_bytes(&state.prog, &state.name, b"--depth must be UTF-8");
+                };
+                match s.parse::<u32>() {
+                    Ok(n) if n >= 1 => depth = Some(n),
+                    _ => {
+                        return bad_args_bytes(
+                            &state.prog,
+                            &state.name,
+                            b"--depth must be a positive integer >= 1",
+                        );
+                    }
+                }
+            }
+            _ if arg_bytes.starts_with(b"-") => {
+                return bad_args_bytes(
+                    &state.prog,
+                    &state.name,
+                    &bconcat(&[b"unknown flag: ", arg_bytes]),
+                );
+            }
+            _ => match args[i].to_str() {
+                Some(s) => positional.push(s.to_string()),
+                None => {
+                    return bad_args_bytes(
+                        &state.prog,
+                        &state.name,
+                        b"clone arguments must be valid UTF-8",
+                    );
+                }
+            },
+        }
+        i += 1;
+    }
+
+    if positional.len() != 2 {
+        return bad_args_bytes(
+            &state.prog,
+            &state.name,
+            b"expected <url> <dest> (see: bazel run //tools/git:clone -- --help)",
+        );
+    }
+    let url = &positional[0];
+    let dest_arg = &positional[1];
+
+    if let Err(msg) = validate_clone_url(url) {
+        return refuse_bytes(&state.prog, &state.name, msg.as_bytes(), &[]);
+    }
+
+    // Refuse self-cloning this repo's origin (agents should use //tools/worktree).
+    let (rc_origin, origin_url_bytes) = git_output_bytes(
+        &state.prog,
+        2651,
+        &[b"-C", &state.here, b"remote", b"get-url", b"origin"],
+        &[],
+        true,
+    );
+    if rc_origin == 0 {
+        if let Ok(origin_url) = std::str::from_utf8(&origin_url_bytes) {
+            if let (Some(req_norm), Some(orig_norm)) =
+                (normalize_repo_url(url), normalize_repo_url(origin_url))
+            {
+                if req_norm == orig_norm {
+                    return refuse_bytes(
+                        &state.prog,
+                        &state.name,
+                        b"this URL is the current repository's origin; do not clone a second copy",
+                        &[b"bazel run //tools/worktree -- <branch>"],
+                    );
+                }
+            }
+        }
+    }
+
+    let raw_wd_path = Path::new(OsStr::from_bytes(&state.raw_wd));
+    let home_dir = env::var_os("HOME").map(PathBuf::from);
+    let dest_path = match resolve_clone_dest(dest_arg, raw_wd_path, home_dir.as_deref()) {
+        Ok(p) => p,
+        Err(msg) => {
+            return refuse_bytes(&state.prog, &state.name, msg.as_bytes(), &[]);
+        }
+    };
+
+    let forbidden = collect_forbidden_clone_roots(state);
+    if let Some(root) = path_inside_any(&dest_path, &forbidden) {
+        return refuse_bytes(
+            &state.prog,
+            &state.name,
+            format!(
+                "destination {} is inside checkout/worktree {}",
+                dest_path.display(),
+                root.display()
+            )
+            .as_bytes(),
+            &[b"clone external repositories outside this checkout, e.g. under ~/.local/share/<name>"],
+        );
+    }
+
+    if dest_path.exists() {
+        return refuse_bytes(
+            &state.prog,
+            &state.name,
+            format!("destination already exists: {}", dest_path.display()).as_bytes(),
+            &[],
+        );
+    }
+
+    if let Some(parent) = dest_path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                return refuse_bytes(
+                    &state.prog,
+                    &state.name,
+                    format!(
+                        "could not create parent directory {}: {}",
+                        parent.display(),
+                        e
+                    )
+                    .as_bytes(),
+                    &[],
+                );
+            }
+        }
+    }
+
+    let mut git_args: Vec<Vec<u8>> = vec![
+        b"-c".to_vec(),
+        b"protocol.ext.allow=never".to_vec(),
+        b"clone".to_vec(),
+    ];
+    if let Some(b) = &branch {
+        git_args.push(b"--branch".to_vec());
+        git_args.push(b.clone());
+    }
+    if let Some(d) = depth {
+        git_args.push(b"--depth".to_vec());
+        git_args.push(d.to_string().into_bytes());
+    }
+    if single_branch {
+        git_args.push(b"--single-branch".to_vec());
+    }
+    git_args.push(b"--".to_vec());
+    git_args.push(url.as_bytes().to_vec());
+    git_args.push(dest_path.as_os_str().as_bytes().to_vec());
+
+    let arg_refs: Vec<&[u8]> = git_args.iter().map(Vec::as_slice).collect();
+    let rc = git_status_bytes(&state.prog, 2652, &arg_refs, &[], false, false);
+    if rc != 0 {
+        return rc;
+    }
+
+    let _ = echo_stdout(
+        &state.prog,
+        2653,
+        format!(
+            "{}: cloned {} into {}",
+            String::from_utf8_lossy(&state.name),
+            url,
+            dest_path.display()
+        )
+        .as_bytes(),
+    );
+    0
+}
+
 fn cmd_sync(state: &EnvState, args: &[OsString]) -> i32 {
     let mut mode = "rebase";
     let mut autosquash = false;
@@ -3259,5 +3708,187 @@ export GIT_COMMITTER_EMAIL='4521094+vitruvian-wren-agent[bot]@users.noreply.gith
             locale_sort_unique_bytes(items),
             vec![b"a.txt".to_vec(), b"b.txt".to_vec(), b"c.txt".to_vec()]
         );
+    }
+
+    #[test]
+    fn test_validate_clone_url() {
+        assert!(validate_clone_url("https://github.com/google/artemis.git").is_ok());
+        assert!(validate_clone_url("ssh://git@github.com/google/artemis.git").is_ok());
+        assert!(validate_clone_url("git@github.com:google/artemis.git").is_ok());
+        assert!(validate_clone_url("file:///tmp/upstream.git").is_ok());
+
+        assert!(validate_clone_url("").is_err());
+        assert!(validate_clone_url("--upload-pack=evil").is_err());
+        assert!(validate_clone_url("https://github.com/a b").is_err());
+        assert!(validate_clone_url("http://github.com/google/artemis.git").is_err());
+        assert!(validate_clone_url("git://github.com/google/artemis.git").is_err());
+        assert!(validate_clone_url("ext::sh -c touch% /tmp/pwned").is_err());
+        assert!(validate_clone_url("fd::1").is_err());
+        assert!(validate_clone_url("/tmp/local-repo").is_err());
+        assert!(validate_clone_url("../local-repo").is_err());
+    }
+
+    #[test]
+    fn test_normalize_repo_url() {
+        assert_eq!(
+            normalize_repo_url("https://github.com/VitruvianSoftware/vitruvian-core.git"),
+            Some("github.com/VitruvianSoftware/vitruvian-core".to_string())
+        );
+        assert_eq!(
+            normalize_repo_url("git@GITHUB.com:VitruvianSoftware/vitruvian-core"),
+            Some("github.com/VitruvianSoftware/vitruvian-core".to_string())
+        );
+        assert_eq!(
+            normalize_repo_url("ssh://git@github.com:22/VitruvianSoftware/vitruvian-core.git/"),
+            Some("github.com/VitruvianSoftware/vitruvian-core".to_string())
+        );
+    }
+
+    #[test]
+    fn test_resolve_clone_dest_and_inside_check() {
+        let tmp = env::temp_dir().join(format!("git_clone_dest_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let existing_sub = tmp.join("existing");
+        fs::create_dir_all(&existing_sub).unwrap();
+        let canon_tmp = fs::canonicalize(&tmp).unwrap();
+        let canon_existing = fs::canonicalize(&existing_sub).unwrap();
+
+        let home = canon_tmp.join("home");
+        let resolved_tilde =
+            resolve_clone_dest("~/tools/artemis", &canon_existing, Some(&home)).unwrap();
+        assert_eq!(resolved_tilde, home.join("tools/artemis"));
+
+        let resolved_rel = resolve_clone_dest("../nested/repo", &canon_existing, None).unwrap();
+        assert_eq!(resolved_rel, canon_tmp.join("nested/repo"));
+
+        assert!(resolve_clone_dest("~", &canon_existing, Some(&home)).is_err());
+        assert!(resolve_clone_dest("--bad", &canon_existing, Some(&home)).is_err());
+
+        let roots = vec![canon_existing.clone()];
+        assert_eq!(
+            path_inside_any(&canon_existing.join("sub/repo"), &roots),
+            Some(canon_existing.clone())
+        );
+        assert_eq!(path_inside_any(&resolved_rel, &roots), None);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_cmd_clone_end_to_end() {
+        let base = env::temp_dir().join(format!("git_clone_e2e_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+
+        let upstream = base.join("upstream.git");
+        let seed = base.join("seed");
+        let self_origin = base.join("self_origin.git");
+        let workspace = base.join("workspace");
+        let ext_dest = base.join("external/cloned_upstream");
+
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let st = Command::new("git")
+                .current_dir(cwd)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("spawn git");
+            assert!(st.success(), "git {:?} failed", args);
+        };
+
+        // Create external upstream bare repo with one commit.
+        fs::create_dir_all(&upstream).unwrap();
+        run_git(&upstream, &["init", "--bare", "-b", "main"]);
+        fs::create_dir_all(&seed).unwrap();
+        run_git(&seed, &["init", "-b", "main"]);
+        fs::write(seed.join("README.md"), "hello\n").unwrap();
+        run_git(&seed, &["add", "README.md"]);
+        run_git(&seed, &["commit", "-m", "init"]);
+        run_git(
+            &seed,
+            &["remote", "add", "origin", upstream.to_str().unwrap()],
+        );
+        run_git(&seed, &["push", "origin", "main"]);
+
+        // Create workspace repo with its own origin remote.
+        fs::create_dir_all(&self_origin).unwrap();
+        run_git(&self_origin, &["init", "--bare", "-b", "main"]);
+        fs::create_dir_all(&workspace).unwrap();
+        run_git(&workspace, &["init", "-b", "main"]);
+        run_git(
+            &workspace,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/VitruvianSoftware/vitruvian-core.git",
+            ],
+        );
+
+        let state = EnvState {
+            prog: b"git".to_vec(),
+            name: b"//tools/git:clone".to_vec(),
+            here: workspace.as_os_str().as_bytes().to_vec(),
+            wd: workspace.as_os_str().as_bytes().to_vec(),
+            raw_wd: workspace.as_os_str().as_bytes().to_vec(),
+            git_dir: workspace.join(".git").as_os_str().as_bytes().to_vec(),
+            common_dir: workspace.join(".git").as_os_str().as_bytes().to_vec(),
+            branch: b"main".to_vec(),
+            secret_scan: Vec::new(),
+            agent_app: Vec::new(),
+        };
+
+        // 1. Refuse cloning inside workspace.
+        let rc_inside = cmd_clone(
+            &state,
+            &[
+                OsString::from(format!("file://{}", upstream.display())),
+                OsString::from("vendor/upstream"),
+            ],
+        );
+        assert_eq!(rc_inside, 1);
+        assert!(!workspace.join("vendor/upstream").exists());
+
+        // 2. Refuse cloning this repo's own origin (HTTPS or SSH).
+        let rc_self = cmd_clone(
+            &state,
+            &[
+                OsString::from("git@github.com:VitruvianSoftware/vitruvian-core.git"),
+                OsString::from(base.join("self_copy")),
+            ],
+        );
+        assert_eq!(rc_self, 1);
+        assert!(!base.join("self_copy").exists());
+
+        // 3. Succeed cloning external upstream outside workspace.
+        let rc_ok = cmd_clone(
+            &state,
+            &[
+                OsString::from(format!("file://{}", upstream.display())),
+                OsString::from(&ext_dest),
+                OsString::from("--depth"),
+                OsString::from("1"),
+            ],
+        );
+        assert_eq!(rc_ok, 0);
+        assert!(ext_dest.join("README.md").is_file());
+
+        // 4. Refuse cloning over an existing destination.
+        let rc_exists = cmd_clone(
+            &state,
+            &[
+                OsString::from(format!("file://{}", upstream.display())),
+                OsString::from(&ext_dest),
+            ],
+        );
+        assert_eq!(rc_exists, 1);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -165,6 +165,7 @@ prints the command to use instead. If no target fits, stop and say which one is 
 | Push | `bazel run //tools/git:push` (`--agent <you>`; `--force-with-lease` after a rebase) |
 | Catch up with main | `bazel run //tools/git:sync` (`--autosquash [--keep-base]`; `--merge` for a pushed branch; `--abort`) |
 | Bring the main checkout up to date | `bazel run //tools/git:update-main` (fast-forward only; from any worktree) |
+| Clone an external repository | `bazel run //tools/git:clone -- <url> <dest> [--branch <ref>] [--depth <n>]` |
 | Finish a merge | `bazel run //tools/git:commit -- <fixed files>` |
 | Scan for secrets | `bazel run //tools/secret-scan` (`--staged`, `--range a..b`) |
 | Install or repair a developer CLI (codex, …) | `bazel run //tools/devtool -- install <name>` (also `status`, `upgrade`, `list`; `--dry-run`) |

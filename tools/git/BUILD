@@ -3,6 +3,7 @@
   bazel run //tools/git:commit -- -m "fix(scope): what changed" <paths>...
   bazel run //tools/git:push [-- --agent <name>] [-- --force-with-lease]
   bazel run //tools/git:sync [-- --autosquash | --merge [--from origin/<branch>] | --abort]
+  bazel run //tools/git:clone -- <url> <dest> [--branch <ref>] [--depth <n>] [--single-branch]
 
 Agents are about to be blocked from raw `git commit`, `git push`, `git rebase`
 and friends (a hook reads their commands; `bazel run` is what it lets through).
@@ -83,6 +84,17 @@ rust_binary(
     name = "update-main",
     srcs = ["src/main.rs"],
     args = ["update-main"],
+    data = _DATA,
+    edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
+    visibility = ["//visibility:public"],
+    deps = [":git_lib"],
+)
+
+rust_binary(
+    name = "clone",
+    srcs = ["src/main.rs"],
+    args = ["clone"],
     data = _DATA,
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
