@@ -32,8 +32,10 @@ For a broken npm copy, the version shown is the one in the package's own
 `package.json` (`package 0.118.0`), because the program itself cannot say.
 
 The latest version comes from the registry: `npm view <package> version` for npm
-tools, and `brew info --json=v2` for Homebrew ones. Homebrew's answer is only as
-fresh as its last `brew update`; `brew install` and `brew upgrade` update first.
+tools, `brew info --json=v2` for Homebrew ones, and PyPI JSON
+(`https://pypi.org/pypi/<package>/json`) for `uv-tool` Python CLIs. Homebrew's
+answer is only as fresh as its last `brew update`; `brew install` and
+`brew upgrade` update first.
 
 ## Options
 
@@ -41,7 +43,7 @@ fresh as its last `brew update`; `brew install` and `brew upgrade` update first.
 |---|---|
 | `--dry-run` | Print the commands that would run, and run none of them. It still reads (versions, the registry), because it has to know what to plan. |
 | `--force` | Reinstall even when the tool is current and working. |
-| `--version X` | Install exactly `X` (npm tools only). Homebrew cannot install an arbitrary version. |
+| `--version X` | Install exactly `X` (npm and `uv-tool` tools). Homebrew cannot install an arbitrary version. |
 | `--all-copies` | Also repair other npm copies of the tool on `PATH` (for example one under a mise node). |
 | `--all` | With `upgrade`: every tool on the list that is installed. |
 
@@ -81,6 +83,10 @@ Homebrew tools use `brew install`, `brew upgrade` or `brew reinstall` (with
 `brew uninstall`. `brew reinstall` is Homebrew's own operation; if it fails,
 devtool prints Homebrew's output and points you at `status`.
 
+`uv-tool` tools inspect `uv tool list --show-paths` and use `uv tool install`
+(with `--upgrade` when updating, `--force` when repairing or reinstalling, and
+`<package>==<version>` when pinned). devtool never runs `uv tool uninstall`.
+
 ## After every install
 
 devtool re-runs the version check. It must succeed and report the version it
@@ -115,6 +121,7 @@ not, it exits `2` and prints the exact output of the failing check.
 | `codex` | npm global package | `@openai/codex` |
 | `opencode` | Homebrew formula | `opencode` |
 | `claude` | Homebrew cask | `claude-code@latest` |
+| `colab` | uv Python tool | `google-colab-cli` |
 
 The Homebrew names were checked against real Homebrew (`brew info --json=v2
 opencode`, `brew info --json=v2 --cask claude-code@latest`). There are two Claude
@@ -139,8 +146,8 @@ Add an entry to [`tools.json`](tools.json) and open a PR:
 
 ```json
 "name": {
-  "method": "npm",              // npm | brew | brew-cask
-  "package": "@scope/package",  // registry or Homebrew name
+  "method": "npm",              // npm | brew | brew-cask | uv-tool
+  "package": "@scope/package",  // registry, Homebrew, or PyPI package name
   "bin": "name",                // command on PATH (defaults to the key)
   "check": ["--version"],       // must print a version number
   "note": "why it is here"
@@ -148,15 +155,16 @@ Add an entry to [`tools.json`](tools.json) and open a PR:
 ```
 
 The unit tests parse the list, so a malformed entry fails `bazel test //tools/devtool/...`.
-`uv tool` and other methods are not built in: they have no tool here yet. Add the
-method to `src/lib.rs` along with the test that fakes its package manager.
+Add any new package manager method to `src/lib.rs` along with tests that fake
+the package manager.
 
 ## Tests
 
 `bazel test //tools/devtool/...`. The unit tests cover version comparison and
-the decisions. The CLI tests run the real binary against fake `npm`, `brew` and
-tool binaries on a scratch `PATH` and `HOME`, and never touch the machine they
-run on. They cover a broken copy being detected, repair using the owning prefix's
-npm (with a decoy `npm` first on `PATH`), refusing a name not on the list, dry
-run running nothing, a failed check after install failing cleanly, and a failed
-repair or `--force` reinstall leaving the existing copy in place.
+the decisions. The CLI tests run the real binary against fake `npm`, `brew`,
+`uv`, `curl` and tool binaries on a scratch `PATH` and `HOME`, and never touch
+the machine they run on. They cover a broken copy being detected, repair using
+the owning prefix's npm (with a decoy `npm` first on `PATH`), `uv tool install`
+upgrade/force/pinning with `colab version`, refusing a name not on the list,
+dry run running nothing, a failed check after install failing cleanly, and a
+failed repair or `--force` reinstall leaving the existing copy in place.

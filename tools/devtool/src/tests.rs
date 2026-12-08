@@ -192,6 +192,7 @@ fn a_bad_allowlist_entry_is_rejected() {
     assert!(bad(r#"{"method":"npm","package":"x","bin":"../x"}"#).is_err());
     assert!(bad(r#"{"method":"npm","package":"x","check":[]}"#).is_err());
     assert!(bad(r#"{"method":"npm","package":"x"}"#).is_ok());
+    assert!(bad(r#"{"method":"uv-tool","package":"x"}"#).is_ok());
 }
 
 #[test]
@@ -318,4 +319,116 @@ fn the_claude_cask_is_the_latest_channel_one_that_is_installed_here() {
     assert_eq!(tools["claude"].package, "claude-code@latest");
     assert_eq!(tools["opencode"].method, Method::Brew);
     assert_eq!(tools["opencode"].package, "opencode");
+}
+
+#[test]
+fn colab_is_configured_as_uv_tool_with_version_subcommand() {
+    let tools = load_tools().unwrap();
+    let colab = &tools["colab"];
+    assert_eq!(colab.method, Method::UvTool);
+    assert_eq!(colab.package, "google-colab-cli");
+    assert_eq!(colab.bin, "colab");
+    assert_eq!(colab.check, vec!["version"]);
+    assert_eq!(
+        extract_version("Version: 0.8.1\n").as_deref(),
+        Some("0.8.1")
+    );
+}
+
+#[test]
+fn uv_tool_list_is_parsed_with_and_without_paths() {
+    assert!(parse_uv_tool_list("No tools installed\n").is_empty());
+    let sample = "\
+black v25.1.0
+- black
+google-colab-cli v0.8.1 (/Users/james/.local/share/uv/tools/google-colab-cli)
+- colab (/Users/james/.local/bin/colab)
+";
+    let parsed = parse_uv_tool_list(sample);
+    assert_eq!(parsed["black"].version, "25.1.0");
+    assert!(parsed["black"].bins.contains_key("black"));
+    let colab = &parsed["google-colab-cli"];
+    assert_eq!(colab.version, "0.8.1");
+    assert_eq!(
+        colab.env_dir.as_deref(),
+        Some(Path::new(
+            "/Users/james/.local/share/uv/tools/google-colab-cli"
+        ))
+    );
+    assert_eq!(
+        colab.bins["colab"].as_deref(),
+        Some(Path::new("/Users/james/.local/bin/colab"))
+    );
+}
+
+#[test]
+fn pypi_json_is_parsed_and_rejects_yanked() {
+    let ok = r#"{"info":{"name":"google-colab-cli","version":"0.8.1","yanked":false}}"#;
+    assert_eq!(parse_pypi_latest(ok).unwrap(), "0.8.1");
+    let yanked = r#"{"info":{"name":"google-colab-cli","version":"0.8.1","yanked":true}}"#;
+    assert!(parse_pypi_latest(yanked).is_err());
+    assert!(parse_pypi_latest("not json").is_err());
+}
+
+#[test]
+fn uv_tool_steps_never_uninstall_and_handle_upgrade_force_and_pin() {
+    let uv = Path::new("/opt/homebrew/bin/uv");
+    let fresh = uv_tool_steps(
+        uv,
+        "google-colab-cli",
+        "0.8.1",
+        false,
+        Action::Install,
+        false,
+    );
+    assert_eq!(
+        fresh[0].display(),
+        "/opt/homebrew/bin/uv tool install google-colab-cli"
+    );
+    let upgrade = uv_tool_steps(
+        uv,
+        "google-colab-cli",
+        "0.8.1",
+        false,
+        Action::Upgrade,
+        true,
+    );
+    assert_eq!(
+        upgrade[0].display(),
+        "/opt/homebrew/bin/uv tool install --upgrade google-colab-cli"
+    );
+    let repair = uv_tool_steps(
+        uv,
+        "google-colab-cli",
+        "0.8.1",
+        false,
+        Action::Reinstall,
+        true,
+    );
+    assert_eq!(
+        repair[0].display(),
+        "/opt/homebrew/bin/uv tool install --force --upgrade google-colab-cli"
+    );
+    let pinned = uv_tool_steps(uv, "google-colab-cli", "0.8.0", true, Action::Upgrade, true);
+    assert_eq!(
+        pinned[0].display(),
+        "/opt/homebrew/bin/uv tool install --force google-colab-cli==0.8.0"
+    );
+    for step in [&fresh[0], &upgrade[0], &repair[0], &pinned[0]] {
+        assert!(!step.args.iter().any(|a| a == "uninstall"));
+    }
+}
+
+#[test]
+fn uv_tool_copy_is_classified_by_uv_tools_dir() {
+    let tools = load_tools().unwrap();
+    let colab = &tools["colab"];
+    let path = Path::new("/Users/u/.local/bin/colab");
+    let real = Path::new("/Users/u/.local/share/uv/tools/google-colab-cli/bin/colab");
+    assert_eq!(
+        classify(colab, path, real),
+        Origin::UvTool(PathBuf::from(
+            "/Users/u/.local/share/uv/tools/google-colab-cli"
+        ))
+    );
 }
