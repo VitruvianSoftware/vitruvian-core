@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "localapi",
     srcs = [
+        "events.go",
         "markdown.go",
         "pair.go",
         "rest.go",
@@ -26,6 +27,7 @@ go_library(
 go_test(
     name = "localapi_test",
     srcs = [
+        "events_test.go",
         "helpers_test.go",
         "markdown_test.go",
         "rest_test.go",
