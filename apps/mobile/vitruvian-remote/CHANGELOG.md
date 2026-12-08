@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.74](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.73...vitruvian-remote-v0.1.74) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** wire Vitruvian A2UI trust catalog and macagent AG-UI SSE stream ([#6106](https://github.com/VitruvianSoftware/vitruvian-core/issues/6106)) ([c7a813f](https://github.com/VitruvianSoftware/vitruvian-core/commit/c7a813fb86e5255bb891ffc22176010628e4fb35))
+
 ## [0.1.73](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.72...vitruvian-remote-v0.1.73) (2026-12-08)
 
 
