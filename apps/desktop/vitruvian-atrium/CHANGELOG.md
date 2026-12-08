@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.106.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.4...vitruvian-atrium-v3.106.0) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-sdk,vitruvian-atrium:** add rich native UI blocks ([#6022](https://github.com/VitruvianSoftware/vitruvian-core/issues/6022)) ([c033d7e](https://github.com/VitruvianSoftware/vitruvian-core/commit/c033d7e4bd050ec5986a50c8aeba9b334b862d14))
+
 ## [3.105.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.105.3...vitruvian-atrium-v3.105.4) (2026-12-05)
 
 
