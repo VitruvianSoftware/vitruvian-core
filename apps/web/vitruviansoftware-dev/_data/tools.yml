@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-08T00:48:13Z"
+generated: "2026-12-08T02:30:09Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -56,11 +56,11 @@ tools:
     name: "Vitruvian Remote"
     publisher: "VitruvianSoftware"
     summary: "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
-    version: "0.1.66"
+    version: "0.1.67"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.66/VitruvianRemote-0.1.66-tool.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.67/VitruvianRemote-0.1.67-tool.zip"
     size: "2.6 MB"
-    sha256: "dbb40d41045fe80374c0588987c088b675ed9e89fab27fe5d0cbb4012928acc3"
+    sha256: "4a2bc34a1170dc6a769f09d41315b0883713636a8c506318faca90195892c09d"
     uses:
       - "Show messages and play the alert sound"
       - "Write to the clipboard"
