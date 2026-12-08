@@ -80,6 +80,10 @@ rust_test(
     name = "vitruvian_hub_test",
     size = "small",
     srcs = ["scripts/src/vitruvian_hub_test.rs"],
+    compile_data = [
+        "python/requirements-arm64.lock",
+        "python/requirements-x86_64.lock",
+    ],
     data = [
         ":tool-folder",
         "//packages/vitruvian-sdk:conformance",
@@ -89,6 +93,7 @@ rust_test(
         "TOOL_FOLDER": "$(rootpath :tool-folder)",
         "CONFORMANCE_BIN": "$(rootpath //packages/vitruvian-sdk:conformance)",
     },
+    deps = ["@crates//:serde_json"],
 )
 
 rust_library(

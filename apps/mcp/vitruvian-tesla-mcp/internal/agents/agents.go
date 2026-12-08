@@ -42,6 +42,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -60,13 +61,16 @@ const AntigravityServer = "tesla"
 type Agent string
 
 const (
-	ClaudeCode  Agent = "claude-code"
-	Antigravity Agent = "antigravity"
-	OpenCode    Agent = "opencode"
+	ClaudeCode    Agent = "claude-code"
+	Antigravity   Agent = "antigravity"
+	OpenCode      Agent = "opencode"
+	Codex         Agent = "codex"
+	ClaudeDesktop Agent = "claude-desktop"
+	Gemini        Agent = "gemini"
 )
 
 // All is every supported agent, in the order results are reported.
-var All = []Agent{ClaudeCode, Antigravity, OpenCode}
+var All = []Agent{ClaudeCode, Antigravity, OpenCode, Codex, ClaudeDesktop, Gemini}
 
 // Title is the agent's product name.
 func (a Agent) Title() string {
@@ -77,6 +81,12 @@ func (a Agent) Title() string {
 		return "Antigravity"
 	case OpenCode:
 		return "OpenCode"
+	case Codex:
+		return "Codex"
+	case ClaudeDesktop:
+		return "Claude Desktop"
+	case Gemini:
+		return "Gemini CLI"
 	}
 	return string(a)
 }
@@ -92,6 +102,9 @@ func ParseAgents(list string) ([]Agent, error) {
 	var out []Agent
 	for _, part := range strings.Split(list, ",") {
 		a := Agent(strings.ToLower(strings.TrimSpace(part)))
+		if a == "gemini-cli" {
+			a = Gemini
+		}
 		if a == "" || seen[a] {
 			continue
 		}
@@ -100,7 +113,7 @@ func ParseAgents(list string) ([]Agent, error) {
 			known = known || a == k
 		}
 		if !known {
-			return nil, fmt.Errorf("unknown agent %q: use claude-code, antigravity or opencode", part)
+			return nil, fmt.Errorf("unknown agent %q: use claude-code, antigravity, opencode, codex, claude-desktop or gemini", part)
 		}
 		seen[a] = true
 		out = append(out, a)
@@ -155,10 +168,11 @@ type Installer struct {
 	Home       string                       // the user's home folder
 	ConfigHome string                       // XDG_CONFIG_HOME, if set
 	DataDir    string                       // teslactl's own folder; Claude Code's marketplace is kept in it
+	DesktopDir string                       // overrides Claude Desktop's app data folder when set (tests)
 	Command    string                       // absolute path of the teslactl the agents run (install only)
 	Plugin     fs.FS                        // the plugin folder: plugin.json, skills/...
-	Run        Runner                       // runs claude and opencode
-	LookPath   func(string) (string, error) // finds claude, agy and opencode
+	Run        Runner                       // runs claude, opencode, codex and gemini
+	LookPath   func(string) (string, error) // finds claude, agy, opencode, codex and gemini
 }
 
 // Install sets the plugin up in each agent and reports one result per agent.
@@ -172,8 +186,16 @@ func (in *Installer) Install(ctx context.Context, agents []Agent) []Result {
 			return in.installClaude(ctx)
 		case Antigravity:
 			return in.installAntigravity()
-		default:
+		case OpenCode:
 			return in.installOpenCode(ctx)
+		case Codex:
+			return in.installCodex(ctx)
+		case ClaudeDesktop:
+			return in.installClaudeDesktop()
+		case Gemini:
+			return in.installGemini(ctx)
+		default:
+			return "", "", fmt.Errorf("unknown agent %q", a)
 		}
 	})
 }
@@ -189,8 +211,16 @@ func (in *Installer) Uninstall(ctx context.Context, agents []Agent) []Result {
 			return in.uninstallClaude(ctx)
 		case Antigravity:
 			return in.uninstallAntigravity()
-		default:
+		case OpenCode:
 			return in.uninstallOpenCode()
+		case Codex:
+			return in.uninstallCodex(ctx)
+		case ClaudeDesktop:
+			return in.uninstallClaudeDesktop()
+		case Gemini:
+			return in.uninstallGemini(ctx)
+		default:
+			return "", "", fmt.Errorf("unknown agent %q", a)
 		}
 	})
 }
@@ -449,12 +479,48 @@ func (in *Installer) installAntigravity() (Outcome, string, error) {
 		if err := writeFile(filepath.Join(tmp, "mcp_config.json"), mcp); err != nil {
 			return err
 		}
-		return copyTree(in.Plugin, "skills", filepath.Join(tmp, "skills"))
+		if icon, err := fs.ReadFile(in.Plugin, "icon.svg"); err == nil {
+			if err := writeFile(filepath.Join(tmp, "icon.svg"), icon); err != nil {
+				return err
+			}
+		}
+		if err := copyTree(in.Plugin, "skills", filepath.Join(tmp, "skills")); err != nil {
+			return err
+		}
+		if _, err := fs.Stat(in.Plugin, "sidecars"); err == nil {
+			if err := copyTree(in.Plugin, "sidecars", filepath.Join(tmp, "sidecars")); err != nil {
+				return err
+			}
+			if err := in.rewriteSidecarManifest(filepath.Join(tmp, "sidecars", "panel", "sidecar.json")); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return "", "", err
 	}
 	return Installed, "plugin folder " + dir, nil
+}
+
+func (in *Installer) rewriteSidecarManifest(path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return fmt.Errorf("reading sidecar.json: %w", err)
+	}
+	m["args"] = []string{"main.mjs", "--teslactl", in.Command}
+	out, err := marshal(m)
+	if err != nil {
+		return err
+	}
+	return writeFile(path, out)
 }
 
 func (in *Installer) uninstallAntigravity() (Outcome, string, error) {
@@ -649,6 +715,504 @@ func (in *Installer) removeOpenCodeServer() (file string, found bool, err error)
 		return file, true, nil
 	}
 	return "", false, nil
+}
+
+// ---- Codex ------------------------------------------------------------------
+
+func (in *Installer) codexDir() string { return filepath.Join(in.DataDir, "agents", "codex") }
+
+func (in *Installer) installCodex(ctx context.Context) (Outcome, string, error) {
+	codex, err := in.LookPath("codex")
+	if err != nil {
+		return Skipped, "codex is not on PATH", nil
+	}
+	dir := in.codexDir()
+	markets, err := in.codexMarketplaces(ctx, codex)
+	if err != nil {
+		return "", "", err
+	}
+	if where, ok := markets[Name]; ok && !samePath(where, dir) {
+		return "", "", fmt.Errorf(
+			"a Codex marketplace named %s is registered from %s, not by teslactl install, so it was left alone: remove it with `codex plugin marketplace remove %s` and run this again",
+			Name, where, Name,
+		)
+	}
+	if err := replaceDir(dir, in.writeCodexMarketplace); err != nil {
+		return "", "", err
+	}
+	id := Name + "@" + Name
+	if _, ok := markets[Name]; !ok {
+		if _, err := in.Run(ctx, codex, "plugin", "marketplace", "add", dir); err != nil {
+			return "", "", err
+		}
+	}
+	if _, err := in.Run(ctx, codex, "plugin", "add", id); err != nil {
+		return "", "", err
+	}
+	return Installed, "plugin " + id + ", read from " + dir, nil
+}
+
+func (in *Installer) uninstallCodex(ctx context.Context) (Outcome, string, error) {
+	dir := in.codexDir()
+	_, statErr := os.Stat(dir)
+	hadDir := statErr == nil
+	codex, err := in.LookPath("codex")
+	if err != nil {
+		if !hadDir {
+			return Skipped, "codex is not on PATH", nil
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return "", "", err
+		}
+		_ = os.Remove(filepath.Dir(dir))
+		return Removed, "deleted " + dir + " (codex is not on PATH, so its settings were left alone)", nil
+	}
+	did := hadDir
+	markets, err := in.codexMarketplaces(ctx, codex)
+	if err != nil {
+		return "", "", err
+	}
+	if where, ok := markets[Name]; ok && !samePath(where, dir) {
+		if err := os.RemoveAll(dir); err != nil {
+			return "", "", err
+		}
+		_ = os.Remove(filepath.Dir(dir))
+		return Skipped, fmt.Sprintf("registered from %s, not by teslactl install, so it was left alone (remove it with `codex plugin marketplace remove %s`)", where, Name), nil
+	}
+	id := Name + "@" + Name
+	_, mine := markets[Name]
+	if mine {
+		installed, err := in.codexPluginInstalled(ctx, codex, id)
+		if err != nil {
+			return "", "", err
+		}
+		if installed {
+			if _, err := in.Run(ctx, codex, "plugin", "remove", id); err != nil {
+				return "", "", err
+			}
+			did = true
+		}
+		if _, err := in.Run(ctx, codex, "plugin", "marketplace", "remove", Name); err != nil {
+			return "", "", err
+		}
+		did = true
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return "", "", err
+	}
+	_ = os.Remove(filepath.Dir(dir))
+	if !did {
+		return Skipped, "not installed", nil
+	}
+	return Removed, "plugin and marketplace " + Name, nil
+}
+
+func (in *Installer) writeCodexMarketplace(dir string) error {
+	marketJSON, err := marshal(map[string]any{
+		"name": Name,
+		"plugins": []any{
+			map[string]any{
+				"name":     Name,
+				"source":   map[string]any{"source": "local", "path": "./plugins/" + Name},
+				"policy":   map[string]any{"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+				"category": "Productivity",
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	manifest, err := fs.ReadFile(in.Plugin, ".codex-plugin/plugin.json")
+	if err != nil {
+		return fmt.Errorf("reading the Codex plugin manifest: %w", err)
+	}
+	mcp, err := in.mcpConfig(Name)
+	if err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(dir, ".agents", "plugins", "marketplace.json"), marketJSON); err != nil {
+		return err
+	}
+	pluginDir := filepath.Join(dir, "plugins", Name)
+	if err := writeFile(filepath.Join(pluginDir, ".codex-plugin", "plugin.json"), manifest); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(pluginDir, ".mcp.json"), mcp); err != nil {
+		return err
+	}
+	return copyTree(in.Plugin, "skills", filepath.Join(pluginDir, "skills"))
+}
+
+func (in *Installer) codexMarketplaces(ctx context.Context, codex string) (map[string]string, error) {
+	out, err := in.Run(ctx, codex, "plugin", "marketplace", "list")
+	if err != nil {
+		return nil, err
+	}
+	markets := map[string]string{}
+	lines := strings.Split(string(out), "\n")
+	started := false
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if !started {
+			if strings.HasPrefix(line, "No plugin marketplaces") {
+				return markets, nil
+			}
+			if !strings.HasPrefix(line, "MARKETPLACE") {
+				return nil, fmt.Errorf("reading `codex plugin marketplace list`: did not expect %q", line)
+			}
+			started = true
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 {
+			markets[fields[0]] = strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
+		}
+	}
+	return markets, nil
+}
+
+func (in *Installer) codexPluginInstalled(ctx context.Context, codex, id string) (bool, error) {
+	out, err := in.Run(ctx, codex, "plugin", "list", "--json")
+	if err != nil {
+		return false, err
+	}
+	var payload struct {
+		Installed []struct {
+			PluginID string `json:"pluginId"`
+		} `json:"installed"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &payload); err != nil {
+		return false, fmt.Errorf("reading `codex plugin list --json`: %w", err)
+	}
+	for _, p := range payload.Installed {
+		if p.PluginID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// ---- Claude Desktop ---------------------------------------------------------
+
+func (in *Installer) desktopDir() string {
+	if in.DesktopDir != "" {
+		return in.DesktopDir
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(in.Home, "Library", "Application Support", "Claude")
+	}
+	base := in.ConfigHome
+	if base == "" {
+		base = filepath.Join(in.Home, ".config")
+	}
+	return filepath.Join(base, "Claude")
+}
+
+func (in *Installer) desktopConfig() string {
+	return filepath.Join(in.desktopDir(), "claude_desktop_config.json")
+}
+
+func desktopEntryIsOurs(v any) bool {
+	o, ok := v.(map[string]any)
+	if !ok || len(o) != 2 {
+		return false
+	}
+	args, ok := o["args"].([]any)
+	if !ok || len(args) != 1 || args[0] != "mcp" {
+		return false
+	}
+	cmd, ok := o["command"].(string)
+	if !ok || !filepath.IsAbs(cmd) {
+		return false
+	}
+	return filepath.Base(cmd) == "teslactl"
+}
+
+func (in *Installer) readDesktopConfig() (target string, text string, exists bool, err error) {
+	file := in.desktopConfig()
+	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+		return file, "", false, nil
+	} else if err != nil {
+		return "", "", false, err
+	}
+	target, err = filepath.EvalSymlinks(file)
+	if err != nil {
+		return "", "", false, err
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return "", "", false, err
+	}
+	return target, string(data), true, nil
+}
+
+func (in *Installer) installClaudeDesktop() (Outcome, string, error) {
+	if !isDir(in.desktopDir()) {
+		return Skipped, "Claude Desktop has not been run (no " + in.desktopDir() + ")", nil
+	}
+	if !filepath.IsAbs(in.Command) {
+		return "", "", fmt.Errorf("the teslactl path must be absolute, got %q", in.Command)
+	}
+	entry := map[string]any{"command": in.Command, "args": []string{"mcp"}}
+	file := in.desktopConfig()
+	target, text, exists, err := in.readDesktopConfig()
+	if err != nil {
+		return "", "", err
+	}
+	if exists && strings.TrimSpace(text) != "" {
+		has, err := hasJSONCMember(text, "mcpServers", Name)
+		if err != nil {
+			return "", "", fmt.Errorf("%s is not JSON teslactl can edit (%v), so it was left alone", file, err)
+		}
+		if has {
+			val, _, err := jsoncMemberValue(text, "mcpServers", Name)
+			if err != nil {
+				return "", "", fmt.Errorf("%s is not JSON teslactl can edit (%v), so it was left alone", file, err)
+			}
+			if !desktopEntryIsOurs(val) {
+				return "", "", fmt.Errorf("%s already has an mcpServers entry named %q that teslactl did not write, so it was left alone: remove it (or rename it) and run this again", file, Name)
+			}
+		}
+	}
+	next, put, err := putJSONCMember(text, []string{"mcpServers"}, Name, entry)
+	if err != nil {
+		return "", "", fmt.Errorf("could not edit %s (%v): add the %q entry by hand", file, err, Name)
+	}
+	if put == jsoncUnchanged {
+		return Installed, "mcpServers." + Name + " in " + file + " is already set", nil
+	}
+	mode := os.FileMode(0o644)
+	if exists {
+		if info, err := os.Stat(target); err == nil {
+			mode = info.Mode().Perm()
+		}
+	}
+	if err := writeFileMode(target, []byte(next), mode); err != nil {
+		return "", "", err
+	}
+	what := "added"
+	if put == jsoncReplaced {
+		what = "updated"
+	}
+	return Installed, fmt.Sprintf("%s mcpServers.%s in %s (restart Claude Desktop to use it)", what, Name, file), nil
+}
+
+func (in *Installer) uninstallClaudeDesktop() (Outcome, string, error) {
+	file := in.desktopConfig()
+	target, text, exists, err := in.readDesktopConfig()
+	if err != nil {
+		return "", "", err
+	}
+	if !exists {
+		return Skipped, "not installed", nil
+	}
+	has, err := hasJSONCMember(text, "mcpServers", Name)
+	if err != nil {
+		return "", "", fmt.Errorf("%s is not JSON teslactl can edit (%v), so it was left alone", file, err)
+	}
+	if !has {
+		return Skipped, "not installed", nil
+	}
+	val, _, err := jsoncMemberValue(text, "mcpServers", Name)
+	if err != nil {
+		return "", "", fmt.Errorf("%s is not JSON teslactl can edit (%v), so it was left alone", file, err)
+	}
+	if !desktopEntryIsOurs(val) {
+		return Skipped, fmt.Sprintf("the mcpServers entry named %q in %s was not written by teslactl, so it was left alone", Name, file), nil
+	}
+	next, _, err := removeJSONCMember(text, "mcpServers", Name)
+	if err != nil {
+		return "", "", fmt.Errorf("could not edit %s (%v): remove the %q entry under \"mcpServers\" by hand", file, err, Name)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return "", "", err
+	}
+	if err := writeFileMode(target, []byte(next), info.Mode().Perm()); err != nil {
+		return "", "", err
+	}
+	return Removed, "mcpServers." + Name + " in " + file, nil
+}
+
+// ---- Gemini CLI -------------------------------------------------------------
+
+func (in *Installer) geminiSource() string { return filepath.Join(in.DataDir, "agents", "gemini") }
+
+func (in *Installer) geminiDir() string {
+	return filepath.Join(in.Home, ".gemini", "extensions", Name)
+}
+
+func (in *Installer) installGemini(ctx context.Context) (Outcome, string, error) {
+	gemini, err := in.LookPath("gemini")
+	if err != nil {
+		return Skipped, "gemini is not on PATH", nil
+	}
+	if !filepath.IsAbs(in.Command) {
+		return "", "", fmt.Errorf("the teslactl path must be absolute, got %q", in.Command)
+	}
+	source := in.geminiSource()
+	installed := in.geminiDir()
+	linkedToUs, err := checkGeminiOwned(installed, source)
+	if err != nil {
+		return "", "", err
+	}
+	if err := replaceDir(source, in.writeGeminiExtension); err != nil {
+		return "", "", err
+	}
+	if !linkedToUs {
+		if _, err := os.Lstat(installed); err == nil {
+			if _, err := in.Run(ctx, gemini, "extensions", "uninstall", Name); err != nil {
+				return "", "", err
+			}
+		}
+		if _, err := in.Run(ctx, gemini, "extensions", "link", "--consent", source); err != nil {
+			return "", "", err
+		}
+	}
+	return Installed, "extension " + Name + ", linked from " + source, nil
+}
+
+func (in *Installer) uninstallGemini(ctx context.Context) (Outcome, string, error) {
+	source := in.geminiSource()
+	installed := in.geminiDir()
+	_, srcErr := os.Lstat(source)
+	hadSource := srcErr == nil
+	_, instErr := os.Lstat(installed)
+	hasInstalled := instErr == nil
+
+	var done []string
+	if hasInstalled {
+		if _, err := checkGeminiOwned(installed, source); err != nil {
+			return "", "", err
+		}
+		if gemini, err := in.LookPath("gemini"); err == nil {
+			if _, err := in.Run(ctx, gemini, "extensions", "uninstall", Name); err != nil {
+				return "", "", err
+			}
+			done = append(done, "extension "+Name)
+		} else {
+			if err := os.RemoveAll(installed); err != nil {
+				return "", "", err
+			}
+			done = append(done, fmt.Sprintf("deleted %s (gemini is not on PATH, so its settings were left alone)", installed))
+		}
+	}
+	if hadSource {
+		if err := os.RemoveAll(source); err != nil {
+			return "", "", err
+		}
+		_ = os.Remove(filepath.Dir(source))
+		done = append(done, "deleted "+source)
+	}
+	if len(done) == 0 {
+		if _, err := in.LookPath("gemini"); err != nil {
+			return Skipped, "gemini is not on PATH", nil
+		}
+		return Skipped, "not installed", nil
+	}
+	return Removed, strings.Join(done, ", "), nil
+}
+
+func (in *Installer) writeGeminiExtension(dir string) error {
+	manifestData, err := fs.ReadFile(in.Plugin, "plugin.json")
+	if err != nil {
+		return fmt.Errorf("reading the plugin manifest: %w", err)
+	}
+	var meta struct {
+		Version     string `json:"version"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(manifestData, &meta); err != nil {
+		return fmt.Errorf("reading the plugin manifest: %w", err)
+	}
+	if meta.Version == "" {
+		meta.Version = "0.1.0"
+	}
+	extJSON, err := marshal(map[string]any{
+		"name":            Name,
+		"version":         meta.Version,
+		"description":     meta.Description,
+		"contextFileName": "GEMINI.md",
+		"mcpServers": map[string]any{
+			Name: map[string]any{"command": in.Command, "args": []string{"mcp"}},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(dir, "gemini-extension.json"), extJSON); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(dir, skillMarker), []byte(skillMarkerNote)); err != nil {
+		return err
+	}
+	if err := copyTree(in.Plugin, "skills", filepath.Join(dir, "skills")); err != nil {
+		return err
+	}
+	contextDoc, err := in.geminiContextDoc()
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(dir, "GEMINI.md"), []byte(contextDoc))
+}
+
+func (in *Installer) geminiContextDoc() (string, error) {
+	skills, err := in.skillNames()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("# Vitruvian Tesla MCP\n\n")
+	for _, s := range skills {
+		raw, err := fs.ReadFile(in.Plugin, path.Join("skills", s, "SKILL.md"))
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(stripFrontmatter(string(raw)))
+		b.WriteString("\n\n")
+	}
+	return strings.TrimSpace(b.String()) + "\n", nil
+}
+
+func stripFrontmatter(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if !strings.HasPrefix(trimmed, "---\n") {
+		return trimmed
+	}
+	rest := trimmed[4:]
+	if idx := strings.Index(rest, "\n---\n"); idx >= 0 {
+		return strings.TrimSpace(rest[idx+5:])
+	}
+	return trimmed
+}
+
+func checkGeminiOwned(installed, source string) (linkedToUs bool, err error) {
+	info, err := os.Lstat(installed)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(installed)
+		if err == nil {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(installed), target)
+			}
+			if samePath(target, source) {
+				return true, nil
+			}
+		}
+		return false, fmt.Errorf("%s is a link to %s, not teslactl's %s, so it was left alone", installed, target, source)
+	}
+	if _, err := os.Stat(filepath.Join(installed, skillMarker)); err == nil {
+		return false, nil
+	}
+	return false, fmt.Errorf("%s exists but was not installed by teslactl, so it was left alone: move it away and run this again", installed)
 }
 
 // skillMarker is left in each skill folder install writes, so a later install

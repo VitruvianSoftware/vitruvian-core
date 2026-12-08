@@ -1,0 +1,18 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Tesla",
+  "description": "Check on and control your Tesla from Antigravity without waking a sleeping car unnecessarily.",
+  "has_web_ui": true,
+  "ui_config": {
+    "display_name": "Tesla",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Tesla"
+      }
+    ]
+  }
+}

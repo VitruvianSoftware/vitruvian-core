@@ -44,7 +44,7 @@ func runAgents(ctx context.Context, paths tesla.Paths, args []string, remove boo
 		name = "uninstall"
 	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	only := fs.String("agents", "all", "comma-separated: claude-code, antigravity, opencode")
+	only := fs.String("agents", "all", "comma-separated: claude-code, antigravity, opencode, codex, claude-desktop, gemini")
 	command := new(string)
 	if !remove {
 		command = fs.String("command", "", "the teslactl the agents should run (default: this one)")

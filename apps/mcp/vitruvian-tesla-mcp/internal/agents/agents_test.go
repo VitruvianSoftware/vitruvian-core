@@ -36,27 +36,41 @@ import (
 const teslactl = "/opt/bin/teslactl"
 
 var plugin = fstest.MapFS{
-	"plugin.json":                   {Data: []byte(`{"name":"vitruvian-tesla-mcp","version":"0.1.0"}`)},
+	"plugin.json":                   {Data: []byte(`{"name":"vitruvian-tesla-mcp","version":"0.1.0","description":"Tesla control"}`)},
+	"icon.svg":                      {Data: []byte(`<svg/>`)},
 	".claude-plugin/plugin.json":    {Data: []byte(`{"name":"vitruvian-tesla-mcp","version":"0.1.0","description":"d","author":{"name":"V"}}`)},
+	".codex-plugin/plugin.json":     {Data: []byte(`{"name":"vitruvian-tesla-mcp","version":"0.1.0","description":"d"}`)},
 	".mcp.json":                     {Data: []byte(`{"mcpServers":{}}`)},
 	"skills/tesla-setup/SKILL.md":   {Data: []byte("---\nname: tesla-setup\n---\nRun teslactl doctor.\n")},
 	"skills/tesla-control/SKILL.md": {Data: []byte("---\nname: tesla-control\n---\nUse teslactl.\n")},
+	"sidecars/panel/sidecar.json":   {Data: []byte(`{"command":"node","args":["main.mjs"],"has_web_ui":true}`)},
+	"sidecars/panel/main.mjs":       {Data: []byte("// sidecar\n")},
 }
 
-// fakeAgents stands in for the claude and opencode programs, keeping just
-// enough state to answer the list commands.
+// fakeAgents stands in for the claude, opencode, codex and gemini programs,
+// keeping just enough state to answer the list commands.
 type fakeAgents struct {
-	t        *testing.T
-	markets  map[string]string // name -> folder
-	plugins  map[string]bool   // id -> installed
-	calls    []string
-	failOn   string
-	onPath   map[string]bool
-	openCode string // the config file `opencode mcp add` writes to
+	t            *testing.T
+	markets      map[string]string // name -> folder
+	plugins      map[string]bool   // id -> installed
+	codexMarkets map[string]string // name -> folder
+	codexPlugins map[string]bool   // id -> installed
+	geminiHome   string            // if set, link/uninstall creates/removes symlink under ~/.gemini/extensions
+	calls        []string
+	failOn       string
+	onPath       map[string]bool
+	openCode     string // the config file `opencode mcp add` writes to
 }
 
 func newFake(t *testing.T, onPath ...string) *fakeAgents {
-	f := &fakeAgents{t: t, markets: map[string]string{}, plugins: map[string]bool{}, onPath: map[string]bool{}}
+	f := &fakeAgents{
+		t:            t,
+		markets:      map[string]string{},
+		plugins:      map[string]bool{},
+		codexMarkets: map[string]string{},
+		codexPlugins: map[string]bool{},
+		onPath:       map[string]bool{},
+	}
 	for _, p := range onPath {
 		f.onPath[p] = true
 	}
@@ -116,6 +130,48 @@ func (f *fakeAgents) run(_ context.Context, name string, args ...string) ([]byte
 				f.t.Fatal(err)
 			}
 		}
+	case call == "codex plugin marketplace list":
+		if len(f.codexMarkets) == 0 {
+			return []byte("No plugin marketplaces configured.\n"), nil
+		}
+		var b strings.Builder
+		b.WriteString("MARKETPLACE  ROOT\n")
+		for n, p := range f.codexMarkets {
+			b.WriteString(n + "  " + p + "\n")
+		}
+		return []byte(b.String()), nil
+	case call == "codex plugin list --json":
+		var list []map[string]string
+		for id, ok := range f.codexPlugins {
+			if ok {
+				list = append(list, map[string]string{"pluginId": id})
+			}
+		}
+		return json.Marshal(map[string]any{"installed": list})
+	case strings.HasPrefix(call, "codex plugin marketplace add "):
+		f.codexMarkets[Name] = args[3]
+	case strings.HasPrefix(call, "codex plugin marketplace remove "):
+		delete(f.codexMarkets, args[3])
+	case strings.HasPrefix(call, "codex plugin add "):
+		f.codexPlugins[args[2]] = true
+	case strings.HasPrefix(call, "codex plugin remove "):
+		delete(f.codexPlugins, args[2])
+	case strings.HasPrefix(call, "gemini extensions link "):
+		if f.geminiHome != "" {
+			src := args[len(args)-1]
+			dst := filepath.Join(f.geminiHome, ".gemini", "extensions", Name)
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				f.t.Fatal(err)
+			}
+			_ = os.RemoveAll(dst)
+			if err := os.Symlink(src, dst); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	case strings.HasPrefix(call, "gemini extensions uninstall "):
+		if f.geminiHome != "" {
+			_ = os.RemoveAll(filepath.Join(f.geminiHome, ".gemini", "extensions", args[2]))
+		}
 	default:
 		f.t.Fatalf("unexpected command %q", call)
 	}
@@ -124,13 +180,15 @@ func (f *fakeAgents) run(_ context.Context, name string, args ...string) ([]byte
 
 func newInstaller(t *testing.T, f *fakeAgents) *Installer {
 	home := t.TempDir()
+	f.geminiHome = home
 	return &Installer{
-		Home:     home,
-		DataDir:  filepath.Join(home, ".config", "vitruvian", "tesla-mcp"),
-		Command:  teslactl,
-		Plugin:   plugin,
-		Run:      f.run,
-		LookPath: f.lookPath,
+		Home:       home,
+		DataDir:    filepath.Join(home, ".config", "vitruvian", "tesla-mcp"),
+		DesktopDir: filepath.Join(home, "ClaudeDesktop"),
+		Command:    teslactl,
+		Plugin:     plugin,
+		Run:        f.run,
+		LookPath:   f.lookPath,
 	}
 }
 
@@ -168,6 +226,7 @@ func TestParseAgents(t *testing.T) {
 		"":                                 All,
 		"all":                              All,
 		"opencode":                         {OpenCode},
+		"codex,claude-desktop,gemini-cli":  {Codex, ClaudeDesktop, Gemini},
 		" Claude-Code , opencode,opencode": {ClaudeCode, OpenCode},
 	} {
 		got, err := ParseAgents(in)
@@ -183,9 +242,12 @@ func TestParseAgents(t *testing.T) {
 }
 
 func TestInstallAllAgents(t *testing.T) {
-	f := newFake(t, "claude", "agy", "opencode")
+	f := newFake(t, "claude", "agy", "opencode", "codex", "gemini")
 	in := newInstaller(t, f)
 	f.openCode = filepath.Join(in.Home, ".config", "opencode", "opencode.jsonc")
+	if err := os.MkdirAll(in.desktopDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	results := in.Install(context.Background(), All)
 	for _, r := range results {
@@ -211,7 +273,7 @@ func TestInstallAllAgents(t *testing.T) {
 		t.Errorf("claude state: markets=%v plugins=%v", f.markets, f.plugins)
 	}
 
-	// Antigravity: the plugin folder, with mcp_config.json and no .mcp.json.
+	// Antigravity: the plugin folder, with mcp_config.json, icon, sidecar, and no .mcp.json.
 	ag := in.antigravityDir()
 	wantServer(t, filepath.Join(ag, "mcp_config.json"), AntigravityServer)
 	if _, err := os.Stat(filepath.Join(ag, ".mcp.json")); !os.IsNotExist(err) {
@@ -219,6 +281,13 @@ func TestInstallAllAgents(t *testing.T) {
 	}
 	if readJSON(t, filepath.Join(ag, "plugin.json"))["name"] != Name {
 		t.Error("Antigravity plugin.json missing")
+	}
+	if _, err := os.Stat(filepath.Join(ag, "icon.svg")); err != nil {
+		t.Error("Antigravity icon.svg missing")
+	}
+	sidecar := readJSON(t, filepath.Join(ag, "sidecars", "panel", "sidecar.json"))
+	if !reflect.DeepEqual(sidecar["args"], []any{"main.mjs", "--teslactl", teslactl}) {
+		t.Errorf("sidecar args = %v", sidecar["args"])
 	}
 
 	// OpenCode: its own command adds the server; the skills are copied.
@@ -234,7 +303,30 @@ func TestInstallAllAgents(t *testing.T) {
 		}
 	}
 
-	// A second run changes nothing for Claude's marketplace and still succeeds.
+	// Codex: marketplace + plugin installed.
+	cd := in.codexDir()
+	wantServer(t, filepath.Join(cd, "plugins", Name, ".mcp.json"), Name)
+	if _, err := os.Stat(filepath.Join(cd, ".agents", "plugins", "marketplace.json")); err != nil {
+		t.Error(err)
+	}
+	if f.codexMarkets[Name] != cd || !f.codexPlugins[Name+"@"+Name] {
+		t.Errorf("codex state: markets=%v plugins=%v", f.codexMarkets, f.codexPlugins)
+	}
+
+	// Claude Desktop: config entry written.
+	wantServer(t, in.desktopConfig(), Name)
+
+	// Gemini CLI: source built and linked.
+	gs := in.geminiSource()
+	wantServer(t, filepath.Join(gs, "gemini-extension.json"), Name)
+	if data, err := os.ReadFile(filepath.Join(gs, "GEMINI.md")); err != nil || !strings.Contains(string(data), "Use teslactl.") {
+		t.Errorf("GEMINI.md: err=%v data=%q", err, data)
+	}
+	if target, err := os.Readlink(in.geminiDir()); err != nil || !samePath(target, gs) {
+		t.Errorf("gemini link = %q, %v; want %q", target, err, gs)
+	}
+
+	// A second run changes nothing for Claude/Codex marketplaces and Gemini link.
 	f.calls = nil
 	for _, r := range in.Install(context.Background(), All) {
 		if r.Outcome != Installed {
@@ -242,8 +334,8 @@ func TestInstallAllAgents(t *testing.T) {
 		}
 	}
 	for _, c := range f.calls {
-		if strings.Contains(c, "marketplace add") || strings.Contains(c, "marketplace remove") {
-			t.Errorf("second run re-registered the marketplace: %v", f.calls)
+		if strings.Contains(c, "marketplace add") || strings.Contains(c, "marketplace remove") || strings.Contains(c, "extensions link") {
+			t.Errorf("second run re-registered marketplace/link: %v", f.calls)
 		}
 	}
 }
@@ -273,7 +365,14 @@ func TestInstallSkipsMissingAgents(t *testing.T) {
 	f := newFake(t)
 	in := newInstaller(t, f)
 	got := outcomes(in.Install(context.Background(), All))
-	want := map[Agent]Outcome{ClaudeCode: Skipped, Antigravity: Skipped, OpenCode: Skipped}
+	want := map[Agent]Outcome{
+		ClaudeCode:    Skipped,
+		Antigravity:   Skipped,
+		OpenCode:      Skipped,
+		Codex:         Skipped,
+		ClaudeDesktop: Skipped,
+		Gemini:        Skipped,
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", got)
 	}
@@ -367,8 +466,11 @@ func TestInstallReplacesOldSkillLinks(t *testing.T) {
 }
 
 func TestInstallRefusesRelativeCommand(t *testing.T) {
-	f := newFake(t, "agy", "claude", "opencode")
+	f := newFake(t, "agy", "claude", "opencode", "codex", "gemini")
 	in := newInstaller(t, f)
+	if err := os.MkdirAll(in.desktopDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	in.Command = "teslactl"
 	for _, r := range in.Install(context.Background(), All) {
 		if r.Outcome != Failed {
@@ -388,8 +490,11 @@ func TestInstallReportsCommandFailure(t *testing.T) {
 }
 
 func TestUninstallAfterInstall(t *testing.T) {
-	f := newFake(t, "claude", "agy", "opencode")
+	f := newFake(t, "claude", "agy", "opencode", "codex", "gemini")
 	in := newInstaller(t, f)
+	if err := os.MkdirAll(in.desktopDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.openCode = filepath.Join(in.Home, ".config", "opencode", "opencode.jsonc")
 	for _, r := range in.Install(context.Background(), All) {
 		if r.Outcome != Installed {
@@ -408,11 +513,11 @@ func TestUninstallAfterInstall(t *testing.T) {
 			t.Errorf("%s: %s %s", r.Agent, r.Outcome, r.Detail)
 		}
 	}
-	if len(f.markets) != 0 || len(f.plugins) != 0 {
-		t.Errorf("claude state left: %v %v", f.markets, f.plugins)
+	if len(f.markets) != 0 || len(f.plugins) != 0 || len(f.codexMarkets) != 0 || len(f.codexPlugins) != 0 {
+		t.Errorf("state left: claude=%v/%v codex=%v/%v", f.markets, f.plugins, f.codexMarkets, f.codexPlugins)
 	}
 	for _, gone := range []string{
-		filepath.Dir(in.claudeDir()), in.antigravityDir(),
+		filepath.Dir(in.claudeDir()), in.antigravityDir(), in.codexDir(), in.geminiDir(), in.geminiSource(),
 		filepath.Join(in.Home, ".config", "opencode", "skills", "tesla-setup"),
 		filepath.Join(in.Home, ".config", "opencode", "skills", "tesla-control"),
 	} {
@@ -754,5 +859,99 @@ func TestAntigravityServerName(t *testing.T) {
 	}
 	if _, err := os.Stat(in.antigravityDir()); !os.IsNotExist(err) {
 		t.Error("uninstall left the Antigravity folder")
+	}
+}
+
+func TestCodexInstallAndUninstallOwnership(t *testing.T) {
+	f := newFake(t, "codex")
+	in := newInstaller(t, f)
+	f.codexMarkets[Name] = "/elsewhere/codex"
+	if r := in.Install(context.Background(), []Agent{Codex})[0]; r.Outcome != Failed {
+		t.Fatalf("foreign marketplace should fail: %+v", r)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{Codex})[0]; r.Outcome != Skipped {
+		t.Fatalf("foreign marketplace uninstall should skip: %+v", r)
+	}
+
+	delete(f.codexMarkets, Name)
+	if r := in.Install(context.Background(), []Agent{Codex})[0]; r.Outcome != Installed {
+		t.Fatalf("install: %+v", r)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{Codex})[0]; r.Outcome != Removed {
+		t.Fatalf("uninstall: %+v", r)
+	}
+	if _, err := os.Stat(in.codexDir()); !os.IsNotExist(err) {
+		t.Error("uninstall left Codex dir behind")
+	}
+}
+
+func TestClaudeDesktopOwnershipAndComments(t *testing.T) {
+	f := newFake(t)
+	in := newInstaller(t, f)
+	if err := os.MkdirAll(in.desktopDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{
+  // User comment.
+  "mcpServers": {
+    "other": { "command": "/bin/other" }
+  }
+}
+`
+	writeTestFile(t, in.desktopConfig(), cfg)
+	if r := in.Install(context.Background(), []Agent{ClaudeDesktop})[0]; r.Outcome != Installed {
+		t.Fatalf("install: %+v", r)
+	}
+	data, _ := os.ReadFile(in.desktopConfig())
+	if !strings.Contains(string(data), "// User comment.") || !strings.Contains(string(data), teslactl) {
+		t.Fatalf("unexpected config:\n%s", data)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{ClaudeDesktop})[0]; r.Outcome != Removed {
+		t.Fatalf("uninstall: %+v", r)
+	}
+	data, _ = os.ReadFile(in.desktopConfig())
+	if strings.Contains(string(data), teslactl) || !strings.Contains(string(data), "// User comment.") {
+		t.Fatalf("after uninstall:\n%s", data)
+	}
+
+	// Foreign entry is left untouched.
+	foreign := `{"mcpServers":{"` + Name + `":{"command":"/usr/bin/custom","args":["serve"]}}}`
+	writeTestFile(t, in.desktopConfig(), foreign)
+	if r := in.Install(context.Background(), []Agent{ClaudeDesktop})[0]; r.Outcome != Failed {
+		t.Fatalf("foreign install should fail: %+v", r)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{ClaudeDesktop})[0]; r.Outcome != Skipped {
+		t.Fatalf("foreign uninstall should skip: %+v", r)
+	}
+	if after, _ := os.ReadFile(in.desktopConfig()); string(after) != foreign {
+		t.Fatalf("modified foreign entry: %s", after)
+	}
+}
+
+func TestGeminiInstallAndUninstallOwnership(t *testing.T) {
+	f := newFake(t, "gemini")
+	in := newInstaller(t, f)
+
+	// Foreign directory is left untouched.
+	writeTestFile(t, filepath.Join(in.geminiDir(), "gemini-extension.json"), `{"name":"custom"}`)
+	if r := in.Install(context.Background(), []Agent{Gemini})[0]; r.Outcome != Failed {
+		t.Fatalf("foreign install should fail: %+v", r)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{Gemini})[0]; r.Outcome != Failed {
+		t.Fatalf("foreign uninstall should fail: %+v", r)
+	}
+	_ = os.RemoveAll(in.geminiDir())
+
+	if r := in.Install(context.Background(), []Agent{Gemini})[0]; r.Outcome != Installed {
+		t.Fatalf("install: %+v", r)
+	}
+	if r := in.Uninstall(context.Background(), []Agent{Gemini})[0]; r.Outcome != Removed {
+		t.Fatalf("uninstall: %+v", r)
+	}
+	if _, err := os.Lstat(in.geminiDir()); !os.IsNotExist(err) {
+		t.Error("uninstall left gemini link")
+	}
+	if _, err := os.Lstat(in.geminiSource()); !os.IsNotExist(err) {
+		t.Error("uninstall left gemini source")
 	}
 }

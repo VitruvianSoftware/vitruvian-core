@@ -23,6 +23,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -222,5 +223,38 @@ func TestKeygenRejectsArguments(t *testing.T) {
 	}
 	if _, statErr := os.Stat(paths.PrivateKey()); !os.IsNotExist(statErr) {
 		t.Fatal("keygen made a key despite refusing its arguments")
+	}
+}
+
+func TestRunCall(t *testing.T) {
+	paths := tesla.Paths{Dir: t.TempDir()}
+	var out bytes.Buffer
+	if err := runCall(context.Background(), paths, []string{"get_setup_status"}, &out); err != nil {
+		t.Fatalf("get_setup_status: %v", err)
+	}
+	var report tesla.SetupReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("invalid JSON %q: %v", out.String(), err)
+	}
+	if report.ConfigDir != paths.Dir || report.Configured {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+
+	out.Reset()
+	if err := runCall(context.Background(), paths, []string{"get_setup_status", "{}"}, &out); err != nil {
+		t.Fatalf("get_setup_status with empty json: %v", err)
+	}
+
+	for _, bad := range [][]string{
+		nil,
+		{"get_setup_status", "{not-json"},
+		{"get_setup_status", "[]"},
+		{"get_setup_status", "{}", "extra"},
+		{"no_such_tool", "{}"},
+	} {
+		out.Reset()
+		if err := runCall(context.Background(), paths, bad, &out); err == nil {
+			t.Errorf("runCall(%v): expected error", bad)
+		}
 	}
 }

@@ -1050,9 +1050,27 @@ A `form` or `link` question now waits for the phone at most 45 seconds (was 20),
 `--permission-wait` if shorter. Twenty seconds left too little time for a person to notice the
 notification and fill the form. Nothing else changes; `expires_at` still carries each deadline.
 
+# v1.19: a screen can say someone is still answering
+
+A form or link waits 45 seconds on a screen before it moves to the Mac (v1.18). That is enough to
+tap a button, but not to type a form on a touch keyboard: on a Nest Hub one field took about 30
+seconds, and the card vanished as the time ran out.
+
+`POST /v1/claude/questions/busy` (act tier) with `{"id":"q-1"}` says someone is answering that
+question on a screen right now. For a `form` or `link` it moves the deadline to 45 seconds from
+now, never past `--permission-wait` after the question arrived (the wait every other kind gets
+anyway), and never earlier than it already is. A screen sends it when someone starts filling the
+question in, and again every 20 seconds or so while they keep going; once it stops, the question
+moves to the Mac 45 seconds after the last one. Other kinds already have the full wait, so the
+call changes nothing for them.
+
+Replies `200 {"expires_at":"…"}` with the deadline now in force (the list's `expires_at` shows it
+too), `404` when the question is unknown, answered or expired, `400` without an `id`. An older
+agent answers `404` for the path itself; a screen should treat that as "no extension".
+
 ---
 
-# v1.19: Opt-in Safe LAN Mode, Multi-Phone Bridge, and Vitruvian Hub Proxy
+# v1.20: Opt-in Safe LAN Mode, Multi-Phone Bridge, and Vitruvian Hub Proxy
 
 ## Opt-in Safe LAN Mode (`--lan` / `VITRUVIAN_REMOTE_LAN=1`)
 

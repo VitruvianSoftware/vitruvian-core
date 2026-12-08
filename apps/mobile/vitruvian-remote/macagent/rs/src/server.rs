@@ -53,8 +53,8 @@ use crate::permission::{
 };
 use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
 use crate::questions::{
-    handle_question_answer, handle_question_ask, handle_question_list, handle_question_settled,
-    AskDeps, QuestionBroker, A2UI_CAPABILITY,
+    handle_question_answer, handle_question_ask, handle_question_busy, handle_question_list,
+    handle_question_settled, AskDeps, QuestionBroker, A2UI_CAPABILITY, FORM_PHONE_WAIT,
 };
 use crate::sampler::{
     argo_sync_argv, parse_screen_region, pr_action_argv, resume_argv, run_tool_within,
@@ -65,7 +65,7 @@ use crate::speaker::VitruvianSpeaker;
 use crate::stream::handle_exec_stream;
 use crate::tv::{handle_tv_get, handle_tv_post, TVController};
 
-pub const VERSION: &str = "0.1.66"; // x-release-please-version
+pub const VERSION: &str = "0.1.67"; // x-release-please-version
 pub const DEFAULT_PORT: &str = "7411";
 
 /// Where the agent listens unless `--listen` says otherwise. The permission
@@ -405,6 +405,7 @@ impl Server {
                         perms: &self.perms,
                         questions: &self.questions,
                         wait: self.permission_wait,
+                        form_wait: FORM_PHONE_WAIT,
                         notifier: Some(self.sampler.notifier()),
                         a2ui_phone: &gate,
                     },
@@ -431,6 +432,12 @@ impl Server {
             "/v1/claude/questions/answer" => self.post_only(req, |r| {
                 self.act(r, |r2| {
                     handle_question_answer(r2, &self.perms, &self.questions)
+                })
+            }),
+            // v1.19: someone is still answering on a screen; hold the Mac off.
+            "/v1/claude/questions/busy" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    handle_question_busy(r2, &self.perms, &self.questions, FORM_PHONE_WAIT)
                 })
             }),
 
@@ -1407,6 +1414,7 @@ mod tests {
         for (method, path) in [
             ("GET", "/v1/claude/questions"),
             ("POST", "/v1/claude/questions/answer"),
+            ("POST", "/v1/claude/questions/busy"),
         ] {
             let resp = srv.handle(&HttpRequest::new_test(method, path, "{}"));
             assert_eq!(resp.status, 401, "{path}");

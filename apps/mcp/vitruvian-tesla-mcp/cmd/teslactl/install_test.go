@@ -42,16 +42,24 @@ func TestEmbeddedPluginHasEveryFile(t *testing.T) {
 	for _, name := range []string{
 		"plugin.json",
 		".claude-plugin/plugin.json",
+		".codex-plugin/plugin.json",
 		"icon.svg",
 		"skills/tesla-setup/SKILL.md",
 		"skills/tesla-control/SKILL.md",
+		"sidecars/panel/sidecar.json",
+		"sidecars/panel/package.json",
+		"sidecars/panel/main.mjs",
+		"sidecars/panel/lib/tesla_client.mjs",
+		"sidecars/panel/index.html",
+		"sidecars/panel/app.js",
+		"sidecars/panel/styles.css",
 	} {
 		data, err := fs.ReadFile(p, name)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if strings.HasSuffix(name, ".json") {
+		if name == "plugin.json" || name == ".claude-plugin/plugin.json" || name == ".codex-plugin/plugin.json" {
 			var m struct {
 				Name    string `json:"name"`
 				Version string `json:"version"`
@@ -61,6 +69,11 @@ func TestEmbeddedPluginHasEveryFile(t *testing.T) {
 			}
 			if m.Name != agents.Name || m.Version != tesla.Version {
 				t.Errorf("%s: name %q version %q, want %q %q", name, m.Name, m.Version, agents.Name, tesla.Version)
+			}
+		} else if strings.HasSuffix(name, ".json") {
+			var anyObj map[string]any
+			if err := json.Unmarshal(data, &anyObj); err != nil {
+				t.Errorf("%s: %v", name, err)
 			}
 		}
 	}

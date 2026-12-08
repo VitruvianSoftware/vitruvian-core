@@ -1,0 +1,60 @@
+--- a/server/dashhub/routes/base.py
++++ b/server/dashhub/routes/base.py
+@@ -64,6 +64,13 @@ def guard(settings):
+     @web.middleware
+     async def middleware(req, handler):
+         role = access(settings, req.remote)
++        client_token = os.environ.get("VITRUVIAN_HUB_CLIENT_TOKEN", "")
++        client_hdr = req.headers.get("X-Vitruvian-Hub-Client", "")
++        if client_token and client_hdr:
++            if not hmac.compare_digest(client_hdr, client_token):
++                raise web.HTTPForbidden()
++            role = "control"
++            req["phone_client"] = True
+         # Speakers on the network fetch the built-in sounds without being allowed as screens.
+         if role == "none" and not (req.method == "GET" and req.path.startswith("/sounds/") and _private(req.remote)):
+             _refused(req.app, req.remote)
+--- a/server/dashhub/web.py
++++ b/server/dashhub/web.py
+@@ -62,7 +62,7 @@ async def events(req):
+                 if held[0] != "state":
+                     break
+                 data, held = {**data, **held[1]}, None
+-            role = access(settings, req.remote)
++            role = "control" if req.get("phone_client") else access(settings, req.remote)
+             if event is None or role == "none":
+                 break
+             await resp.write(_sse(event, host.visible(data, role) if event == "state" else _screen_deck(data, role) if event == "deck" else data))
+@@ -93,7 +93,7 @@ async def audio_events(req):
+     await resp.prepare(req)
+     try:
+         async with host.audio.listen() as frames:
+-            while access(req.app["settings"], req.remote) != "none":
++            while req.get("phone_client") or access(req.app["settings"], req.remote) != "none":
+                 try:
+                     async with asyncio.timeout(2):
+                         frame = await frames.get()
+@@ -158,10 +158,22 @@ async def ping(_):
+ 
+ @routes.get("/api/manifest")
+ async def manifest(req):
+-    role = access(req.app["settings"], req.remote)
++    role = req.get("role") or access(req.app["settings"], req.remote)
+     return web.json_response({**_host(req).manifest(admin=role == "admin"), "access": role})
+ 
+ 
++@routes.get("/api/client/meta")
++async def client_meta(req):
++    role = req.get("role") or access(req.app["settings"], req.remote)
++    if role not in ("control", "admin"):
++        raise web.HTTPForbidden()
++    d = _host(req).deck
++    return web.json_response({
++        "profiles": [{"id": p["id"], "name": p["name"]} for p in d.get("profiles", []) if "id" in p and "name" in p],
++        "pages": [{"id": p["id"], "name": p["name"], "icon": p.get("icon", "grid")} for p in d.get("pages", []) if "id" in p and "name" in p],
++    })
++
++
+ @routes.post("/api/press/{wid}")
+ async def press(req):
+     host, widget = _host(req), _widget(req)

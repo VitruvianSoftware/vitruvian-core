@@ -927,7 +927,7 @@ enum ClipboardFeatureTests {
             expectFormat(alertStrings.cpuBodyFormat, ["d"], "\(language.rawValue) CPU alert format")
             expectFormat(alertStrings.cpuTemperatureBodyFormat, ["@"],
                          "\(language.rawValue) CPU temperature alert format")
-            expectFormat(alertStrings.diskBodyFormat, ["@", "d"], "\(language.rawValue) disk alert format")
+            expectFormat(alertStrings.diskBodyFormat, ["@", "@"], "\(language.rawValue) disk alert format")
             expectFormat(alertStrings.batteryBodyFormat, ["d"], "\(language.rawValue) battery alert format")
             expectFormat(alertStrings.batteryTemperatureBodyFormat, ["@"],
                          "\(language.rawValue) battery temperature alert format")
@@ -1308,6 +1308,41 @@ enum ClipboardFeatureTests {
                                                                  plainText: "/tmp/example.txt") ?? "",
                     "/tmp/example.txt",
                     "clipboard history ignores non-web URL pasteboard types")
+        suite.expect(ClipboardHistoryPasteboardText.containsHTMLCells(
+                        "<TABLE class='sheet'><TR><TH>total</TH></TR></TABLE>"),
+                     "cell markup may include attributes and a single header cell")
+        for html in ["<p>chart</p>", "<table></table>",
+                     "<table-view><tr><td>chart</td></tr></table-view>",
+                     "<table><tr><td><img src='chart.png'></td></tr></table>"] {
+            suite.expect(!ClipboardHistoryPasteboardText.containsHTMLCells(html),
+                         "rich content and pictures in layout tables keep their image")
+        }
+        // Upstream checks these through a generated copy of the history
+        // service; here the production reader runs on a private pasteboard.
+        do {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            func cells(_ values: [(NSPasteboard.PasteboardType, String)], preview: Bool) -> String? {
+                board.clearContents()
+                let item = NSPasteboardItem()
+                for (type, value) in values { item.setString(value, forType: type) }
+                if preview { item.setData(Data([0x4D, 0x4D, 0x00, 0x2A]), forType: .tiff) }
+                board.writeObjects([item])
+                return ClipboardHistoryPasteboardText.cellText(from: board, types: board.types ?? [])
+            }
+            let sheet = "<table><tr><td>A1</td><td>B1</td></tr></table>"
+            suite.expect(cells([(.tabularText, " A1\tB1 \n"), (.string, "A1 B1")], preview: true) == " A1\tB1 \n",
+                         "tabular text is kept as copied, surrounding space included")
+            suite.expect(cells([(.html, sheet), (.string, "A1\tB1")], preview: true) == "A1\tB1",
+                         "cells in HTML beside a picture preview are read as their text")
+            suite.expect(cells([(.html, sheet), (.string, "A1\tB1")], preview: false) == nil,
+                         "HTML cells without a picture preview are left to the plain text reader")
+            suite.expect(cells([(.html, "<table><tr><td><img src='chart.png'></td></tr></table>"),
+                                (.string, "chart")], preview: true) == nil,
+                         "a picture in a layout table keeps its image")
+            suite.expect(cells([(.tabularText, "  \n"), (.string, "A1")], preview: false) == "A1",
+                         "blank tabular text falls back to the plain text")
+        }
         suite.expect(!ClipboardHistorySensitiveText.looksSensitive("http://localhost:3000/page"),
                "clipboard history does not treat normal web URLs as secrets")
         suite.expect(ClipboardHistorySensitiveText.looksSensitive("https://example.com/callback?token=abc"),

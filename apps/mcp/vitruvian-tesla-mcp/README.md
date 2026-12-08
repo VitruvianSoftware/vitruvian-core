@@ -1,7 +1,7 @@
 # Vitruvian Tesla MCP
 
-> Check on and control a Tesla from a terminal (`teslactl`) or from an AI agent
-> (Claude Code, Antigravity, OpenCode), through Tesla's official Fleet API.
+> Check on and control a Tesla from a terminal (`teslactl`), from an AI agent
+> (Claude Code, Antigravity, OpenCode, Codex, Claude Desktop, Gemini CLI), or from Vitruvian Atrium, through Tesla's official Fleet API.
 
 Ask "is the car charging?", "warm it up to 70", "lock it", or "send it to the
 airport", and the agent does it. Commands are signed on your machine with your
@@ -48,26 +48,40 @@ Or with Go: `go install github.com/VitruvianSoftware/vitruvian-tesla-mcp/cmd/tes
 Then add the plugin to your agents (`teslactl install`), or install the plugin directly:
 - **Claude Code:** `claude plugin marketplace add VitruvianSoftware/vitruvian-tesla-mcp && claude plugin install vitruvian-tesla-mcp`
 - **Antigravity:** `agy plugin install https://github.com/VitruvianSoftware/vitruvian-tesla-mcp`
+- **Gemini CLI:** `gemini extensions install https://github.com/VitruvianSoftware/vitruvian-tesla-mcp`
 
 ```bash
 teslactl install
 ```
 
-It finds Claude Code, Antigravity and OpenCode on the machine and gives each
-one the skills and an MCP server that runs this `teslactl` by its full path, so
+It finds Claude Code, Antigravity, OpenCode, Codex, Claude Desktop, and Gemini CLI on the machine and gives each
+one the skills and an MCP server (plus the Antigravity sidecar control panel) that runs this `teslactl` by its full path, so
 nothing depends on `PATH`. Run it again after moving or upgrading `teslactl`;
-it is safe to repeat. `--agents opencode` limits it to some agents, and
+it is safe to repeat. `--agents codex,opencode` limits it to some agents, and
 `teslactl uninstall` takes it all out again.
 
 | Agent | What install does |
 |---|---|
 | Claude Code | Writes a one-plugin marketplace to `~/.config/vitruvian/tesla-mcp/agents/claude-code` and installs it with `claude plugin` (user scope). |
-| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-tesla-mcp`. The MCP server is named `tesla` there, not `vitruvian-tesla-mcp`: Antigravity names each tool `mcp_<plugin>_<server>_<tool>` and drops any name over 64 characters. |
+| Antigravity | Writes the plugin folder `~/.gemini/config/plugins/vitruvian-tesla-mcp` with the `tesla` MCP server and the **Tesla** sidecar panel (`sidecars/panel`). |
 | OpenCode | Adds the server with `opencode mcp add --global`, and copies the skills to `~/.config/opencode/skills`. |
+| Codex | Writes a one-plugin marketplace to `~/.config/vitruvian/tesla-mcp/agents/codex` and installs it with `codex plugin`. |
+| Claude Desktop | Adds `mcpServers.vitruvian-tesla-mcp` to `claude_desktop_config.json` without disturbing existing entries or comments. |
+| Gemini CLI | Writes the extension to `~/.config/vitruvian/tesla-mcp/agents/gemini` and links it with `gemini extensions link`. |
 
-It never overwrites a folder that is not this plugin's, and uninstall edits
-OpenCode's config without disturbing its comments. Any other MCP client can run
-`teslactl mcp` directly, or install the `.mcpb` bundle attached to each GitHub release.
+It never overwrites a folder, entry, or link that is not this plugin's, and uninstall edits
+OpenCode's and Claude Desktop's configs without disturbing their comments. Any other MCP client can run
+`teslactl mcp` directly, or install the `.mcpb` bundle attached to each GitHub release. You can also invoke any MCP tool directly from the shell with `teslactl call <tool> [json]`.
+
+## Vitruvian Atrium extension
+
+The [atrium-extension](./atrium-extension/README.md) (`dev.vitruvian.tesla`) brings glanceable closed-island battery status, a Dynamic Island control panel, and Command Bar shortcuts (`refreshStatus`, `startClimate`, `stopClimate`, `lockDoors`, `startCharging`, `stopCharging`, `flashLights`, `sendClipboardNav`) to Vitruvian Atrium using your existing `teslactl` keys and audit log:
+
+```bash
+bazel build //apps/mcp/vitruvian-tesla-mcp/atrium-extension:tool-folder
+```
+
+Add the built folder (`bazel-bin/apps/mcp/vitruvian-tesla-mcp/atrium-extension/built/vitruvian-tesla`) in Vitruvian Atrium via **Settings -> Extensions -> Add from Folder…**.
 
 ## One-time setup
 
