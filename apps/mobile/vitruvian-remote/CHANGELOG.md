@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.73](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.72...vitruvian-remote-v0.1.73) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** KDE Connect Slice 4 — input fallback, commands, SAF files, opt-in LAN ([#6089](https://github.com/VitruvianSoftware/vitruvian-core/issues/6089)) ([cf335ce](https://github.com/VitruvianSoftware/vitruvian-core/commit/cf335ce81a8b3f7867795831c4842512943ae893))
+
 ## [0.1.72](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.71...vitruvian-remote-v0.1.72) (2026-12-08)
 
 
