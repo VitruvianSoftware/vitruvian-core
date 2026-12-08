@@ -33,8 +33,19 @@ public enum AIVoicePlatform {
     /// True on Apple silicon, also when this program runs under Rosetta.
     public static let isSupported: Bool = supports(arm64: hardwareIsARM64())
 
-    /// The rule, apart from asking the hardware: Apple silicon only.
+    /// The rule, apart from asking the hardware: Apple silicon only,
+    /// unless an opt-in Colab TTS work session is active.
     public static func supports(arm64: Bool) -> Bool { arm64 }
+
+    /// Whether AI voice is available given hardware support or an active Colab session.
+    public static func supports(arm64: Bool, colabSessionActive: Bool) -> Bool {
+        arm64 || colabSessionActive
+    }
+
+    /// True on Apple silicon or when `profile` has an active, non-expired Colab TTS session.
+    public static func isSupported(profile: VitruvianSpeakerProfile) -> Bool {
+        supports(arm64: isSupported, colabSessionActive: ColabTTSSessionManager.hasActiveSession(profile: profile))
+    }
 
     /// What is said where the AI voice was chosen on a Mac that cannot run it.
     public static let unsupportedNote =
@@ -229,6 +240,56 @@ public enum AIVoiceRequest {
         case .missing:
             return nil
         }
+    }
+
+    /// The body for `text` in `choice` sent to a remote Colab TTS server.
+    /// For saved/cloned voices, local `reference.wav` paths do not exist on Colab,
+    /// so `ref_audio_base64` is embedded alongside `ref_text`.
+    public static func remoteSpeech(
+        _ text: String,
+        choice: AIVoiceChoice,
+        store: AIVoiceStore,
+        model: ColabTTSModel
+    ) throws -> [String: Any]? {
+        let tokens = AIVoiceSpeed.allowance(for: text, choice: choice, store: store).tokens
+        var body: [String: Any] = [
+            "model": model.rawValue,
+            "input": text,
+            "lang_code": language,
+            "response_format": "pcm",
+            "stream": true,
+            "streaming_interval": streamingInterval,
+            "max_tokens": tokens,
+        ]
+        switch choice {
+        case .stock(let stock):
+            body["voice"] = stock.speaker
+            return body
+        case .saved(let entry):
+            let refURL = store.referenceURL(entry.id)
+            let wavData = try Data(contentsOf: refURL)
+            body["ref_audio_base64"] = wavData.base64EncodedString()
+            body["ref_text"] = entry.transcript
+            return body
+        case .missing:
+            return nil
+        }
+    }
+
+    /// A designed voice reading `text` on a remote Colab TTS server, returning one WAV.
+    public static func remoteDesign(
+        _ text: String,
+        description: String,
+        model: ColabTTSModel = .qwen3TtsBf16
+    ) -> [String: Any] {
+        [
+            "model": model.rawValue,
+            "input": text,
+            "instruct": description,
+            "lang_code": language,
+            "response_format": "wav",
+            "stream": false,
+        ]
     }
 
     private static func streaming(_ text: String, model: AIVoiceModel, maxTokens: Int?,

@@ -205,6 +205,7 @@ public struct SharedMediaPause: MediaPausing {
 public struct Announcer: Sendable {
     public static let shared = Announcer(
         ai: AIVoiceSpeaker(profile: .app(), keepsClips: true),
+        aiSupportedCheck: { AIVoicePlatform.isSupported(profile: .app()) },
         speechLockURL: SpeechLock.defaultURL, snoozeQueue: .shared,
         phoneLink: PhoneLinkStatusFile(url: VitruvianSpeakerProfile.app().phoneLinkStatusURL))
 
@@ -220,8 +221,8 @@ public struct Announcer: Sendable {
     let gemini: GeminiSpeaking
     /// Speaks on this Mac when `local_engine` is the AI voice.
     let ai: AIVoiceSpeaking
-    /// Whether this Mac can run the AI voice (`AIVoicePlatform`).
-    let aiSupported: Bool
+    /// Whether this Mac can run the AI voice (`AIVoicePlatform`) or has an active Colab session.
+    let aiSupportedCheck: @Sendable () -> Bool
     /// Words a coding agent's reply in `announcement_style`.
     let stylist: AnnouncementStyling
     /// The saved Gemini API key, read at each announcement.
@@ -246,6 +247,7 @@ public struct Announcer: Sendable {
         gemini: GeminiSpeaking = GeminiSpeaker(cache: .shared),
         ai: AIVoiceSpeaking = AIVoiceSpeaker(profile: .app()),
         aiSupported: Bool = AIVoicePlatform.isSupported,
+        aiSupportedCheck: (@Sendable () -> Bool)? = nil,
         stylist: AnnouncementStyling? = nil,
         geminiKey: @escaping @Sendable () -> String? = { SecretStore.shared.load().geminiApiKey },
         speechLockURL: URL? = nil,
@@ -261,7 +263,7 @@ public struct Announcer: Sendable {
         self.media = media
         self.gemini = gemini
         self.ai = ai
-        self.aiSupported = aiSupported
+        self.aiSupportedCheck = aiSupportedCheck ?? { aiSupported }
         self.stylist = stylist ?? AnnouncementStylist(geminiKey: geminiKey)
         self.geminiKey = geminiKey
         self.speechLockURL = speechLockURL
@@ -620,7 +622,7 @@ public struct Announcer: Sendable {
     /// cancellation says nothing more. Like Gemini, the media pause is kept
     /// alive until the first audio plays.
     private func speakAIVoice(_ spoken: String, config: SpeakerConfig, hold: (id: String, extra: Double)?) async -> AIVoiceResult {
-        guard aiSupported else {
+        guard aiSupportedCheck() else {
             log("AI voice: \(AIVoicePlatform.unsupportedNote)")
             return .useMacVoice
         }

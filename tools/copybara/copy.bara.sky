@@ -788,6 +788,14 @@ COMPONENTS = [
             "apps/desktop/vitruvian-speaker/.release-please-manifest.json",
             "apps/desktop/vitruvian-speaker/scripts/src/sync_secrets/**",
         ],
+        "extra_exports": {"packages/colab-gpu": "colab-gpu"},
+        "export_transformations": [
+            core.replace(
+                before = 'path: "../../../packages/colab-gpu"',
+                after = 'path: "colab-gpu"',
+                paths = glob(["Package.swift"]),
+            ),
+        ],
         "export_only": True,
     },
     # vitruvian-remote: EXPORT-ONLY mirror of apps/mobile/vitruvian-remote (MIT),

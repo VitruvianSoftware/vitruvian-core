@@ -195,7 +195,12 @@ public enum VitruvianSpeakerStateContract {
                     return LiveLock.isHeld(at: lockURL)
                 },
                 systemVoices: { LocalSpeaker.shared.englishVoices() },
-                aiVoices: { AIVoiceOptions(saved: AIVoiceStore(profile: profile).list()) },
+                aiVoices: {
+                    AIVoiceOptions(
+                        supported: AIVoicePlatform.isSupported(profile: profile),
+                        saved: AIVoiceStore(profile: profile).list()
+                    )
+                },
                 speakerVolume: { nil },
                 speakerOnline: { [:] },
                 gwsInstalled: { GwsChatClient.locate() != nil },

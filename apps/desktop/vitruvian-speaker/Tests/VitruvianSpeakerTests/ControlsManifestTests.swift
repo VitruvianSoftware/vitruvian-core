@@ -74,10 +74,15 @@ struct ControlsManifestTests {
             tokens.append("50")
         } else if tokens.last == "--home" {
             tokens.append("home-structure-1")
+        } else if tokens == ["--voice-lab", "design"] {
+            tokens.append(contentsOf: ["Narrator", "Warm voice"])
+        } else if tokens == ["--voice-lab", "clone"] {
+            tokens.append(contentsOf: ["Voice", "/tmp/clip.wav", "Exact transcript"])
         }
         guard let parsed = VitruvianSpeakerCommandLine.parse(tokens) else { return false }
         switch parsed {
-        case .usage, .state(.some), .apply(.failure), .app(.failure), .chatMonitor(.failure), .volume(.invalidLevel):
+        case .usage, .state(.some), .apply(.failure), .app(.failure), .chatMonitor(.failure), .volume(.invalidLevel),
+             .colabTTS(.failure), .voiceLab(.failure):
             return false
         default:
             return true

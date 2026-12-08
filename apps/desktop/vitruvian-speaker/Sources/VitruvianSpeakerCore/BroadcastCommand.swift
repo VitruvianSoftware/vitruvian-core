@@ -735,7 +735,10 @@ public enum BroadcastCommand {
             var lines = formatStatus(
                 config: config,
                 systemVoices: systemVoices(),
-                aiVoices: AIVoiceOptions(saved: AIVoiceStore(profile: targetEngine.profile).list()),
+                aiVoices: AIVoiceOptions(
+                    supported: AIVoicePlatform.isSupported(profile: targetEngine.profile),
+                    saved: AIVoiceStore(profile: targetEngine.profile).list()
+                ),
                 hasGeminiKey: hasGeminiKey,
                 queuedCount: targetEngine.snoozeQueue.count(),
                 // No watcher may be running: look once before saying it is down.

@@ -449,6 +449,203 @@ public struct UnixSocketHTTP: AIVoiceHTTP, AIVoiceStreaming {
     }
 }
 
+/// HTTP/1.1 streaming PCM and non-streaming request transport restricted strictly
+/// to loopback (`127.0.0.1` / `localhost`) URLs, used for opt-in Colab SSH
+/// port-forwarded TTS sessions.
+public struct LoopbackHTTPStreamer: AIVoiceHTTP, AIVoiceStreaming, Sendable {
+    private let configurationFactory: @Sendable () -> URLSessionConfiguration
+
+    public init(configuration: (@Sendable () -> URLSessionConfiguration)? = nil) {
+        self.configurationFactory = configuration ?? { Self.defaultConfiguration() }
+    }
+
+    public init(configuration: URLSessionConfiguration) {
+        let copied = (configuration.copy() as? URLSessionConfiguration) ?? configuration
+        self.configurationFactory = { copied }
+    }
+
+    public static func defaultConfiguration() -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return config
+    }
+
+    /// Returns true only when `url` uses plain `http` on `127.0.0.1`, `localhost`,
+    /// or `::1` with no embedded credentials.
+    public static func isLoopbackURL(_ url: URL?) -> Bool {
+        guard let url,
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http",
+              url.user == nil,
+              url.password == nil,
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+    }
+
+    public func send(_ request: URLRequest) async throws -> (Data, Int) {
+        guard Self.isLoopbackURL(request.url) else {
+            throw AIVoiceError.server("LoopbackHTTPStreamer refuses non-loopback URL: \(request.url?.absoluteString ?? "nil")")
+        }
+        let session = URLSession(configuration: configurationFactory())
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw AIVoiceError.server("Expected HTTP response from loopback TTS server.")
+            }
+            return (data, http.statusCode)
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .timedOut {
+            throw AIVoiceError.timedOut
+        }
+    }
+
+    public func stream(_ request: URLRequest) -> AIVoiceAudioStream {
+        guard Self.isLoopbackURL(request.url) else {
+            return AIVoiceAudioStream(AsyncThrowingStream { continuation in
+                continuation.finish(
+                    throwing: AIVoiceError.server(
+                        "LoopbackHTTPStreamer refuses non-loopback URL: \(request.url?.absoluteString ?? "nil")"
+                    )
+                )
+            })
+        }
+
+        let config = configurationFactory()
+        let controller = LoopbackStreamController()
+        let stream = AsyncThrowingStream<Data, Error> { continuation in
+            let delegate = LoopbackStreamDelegate(continuation: continuation, controller: controller)
+            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            let task = session.dataTask(with: request)
+            controller.attach(task: task, session: session)
+            continuation.onTermination = { _ in
+                controller.cancel()
+            }
+            task.resume()
+        }
+        return AIVoiceAudioStream(stream, onCancel: { controller.cancel() })
+    }
+
+    private final class LoopbackStreamController: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionDataTask?
+        private var session: URLSession?
+        private var cancelled = false
+
+        var isCancelled: Bool { lock.withLock { cancelled } }
+
+        func attach(task: URLSessionDataTask, session: URLSession) {
+            let shouldCancel: Bool = lock.withLock {
+                if cancelled { return true }
+                self.task = task
+                self.session = session
+                return false
+            }
+            if shouldCancel {
+                task.cancel()
+                session.invalidateAndCancel()
+            }
+        }
+
+        func cancel() {
+            let pair: (URLSessionDataTask?, URLSession?) = lock.withLock {
+                cancelled = true
+                let t = task
+                let s = session
+                task = nil
+                session = nil
+                return (t, s)
+            }
+            pair.0?.cancel()
+            pair.1?.invalidateAndCancel()
+        }
+
+        func finishSession() {
+            let s: URLSession? = lock.withLock {
+                let current = session
+                task = nil
+                session = nil
+                return current
+            }
+            s?.finishTasksAndInvalidate()
+        }
+    }
+
+    private final class LoopbackStreamDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+        private let controller: LoopbackStreamController
+        private let lock = NSLock()
+        private var statusCode: Int = 0
+        private var errorBody = Data()
+
+        init(continuation: AsyncThrowingStream<Data, Error>.Continuation, controller: LoopbackStreamController) {
+            self.continuation = continuation
+            self.controller = controller
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            if let http = response as? HTTPURLResponse {
+                lock.withLock { statusCode = http.statusCode }
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            let code = lock.withLock { statusCode }
+            if code == 200 {
+                continuation.yield(data)
+            } else {
+                lock.withLock {
+                    if errorBody.count < 512 {
+                        errorBody.append(data.prefix(512 - errorBody.count))
+                    }
+                }
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            defer { controller.finishSession() }
+            if controller.isCancelled {
+                continuation.finish(throwing: CancellationError())
+                return
+            }
+            if let error {
+                if let urlError = error as? URLError {
+                    switch urlError.code {
+                    case .cancelled:
+                        continuation.finish(throwing: CancellationError())
+                    case .timedOut:
+                        continuation.finish(throwing: AIVoiceError.timedOut)
+                    default:
+                        continuation.finish(throwing: AIVoiceError.server(urlError.localizedDescription))
+                    }
+                } else {
+                    continuation.finish(throwing: AIVoiceError.server(error.localizedDescription))
+                }
+                return
+            }
+            let (code, body) = lock.withLock { (statusCode, errorBody) }
+            if code != 200 {
+                let detail = String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.finish(throwing: AIVoiceError.server("HTTP \(code): \(detail)"))
+            } else {
+                continuation.finish()
+            }
+        }
+    }
+}
+
 /// The folders `UnixSocketHTTP.socketPath` makes its short links in, and
 /// their cleanup: the supervisor removes its runtime's link when it stops,
 /// and at start sweeps links whose socket folder is gone (a data folder
