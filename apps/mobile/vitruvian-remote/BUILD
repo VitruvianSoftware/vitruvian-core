@@ -399,16 +399,6 @@ kt_jvm_library(
     srcs = ["src/main/kotlin/dev/vitruvian/remote/state/ContinuityPolicy.kt"],
 )
 
-kt_jvm_test(
-    name = "continuity_policy_test",
-    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/ContinuityPolicyTest.kt"],
-    test_class = "dev.vitruvian.remote.state.ContinuityPolicyTest",
-    deps = [
-        ":continuity_policy",
-        "@maven//:junit_junit",
-    ],
-)
-
 # The three wire formats the phone parses by hand -- server-sent events, the
 # saved host list and the deep-link URL -- split out for the same reason as
 # :hid_codes and :wake_on_lan: every one of them fails SILENTLY.
@@ -535,10 +525,14 @@ kt_jvm_library(
 
 kt_jvm_test(
     name = "bridge_policy_test",
-    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/BridgePolicyTest.kt"],
+    srcs = [
+        "src/test/kotlin/dev/vitruvian/remote/state/BridgePolicyTest.kt",
+        "src/test/kotlin/dev/vitruvian/remote/state/ContinuityPolicyTest.kt",
+    ],
     test_class = "dev.vitruvian.remote.state.BridgePolicyTest",
     deps = [
         ":bridge_policy",
+        ":continuity_policy",
         ":wire",
         "@maven//:junit_junit",
     ],
@@ -627,7 +621,6 @@ pipeline_unit(
         ":app_info_test",
         ":bridge_policy_test",
         ":bridge_restart_policy_test",
-        ":continuity_policy_test",
         ":derive_test",
         ":ed25519_test",
         ":format_test",
