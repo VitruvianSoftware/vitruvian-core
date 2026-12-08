@@ -13,6 +13,7 @@
 
 | Package | What it gives you | Languages | Depend on it | Owner |
 | --- | --- | --- | --- | --- |
+| [agent-telemetry](./agent-telemetry/README.md) | Shared Swift library and CLI for AI agent quota readers, snapshot schema, and atomic local telemetry storage used by Vitruvian Atrium and Vitruvian Hub. | swift | `//packages/agent-telemetry:AgentTelemetry`, `//packages/agent-telemetry:vitruvian-telemetry` | platform-team |
 | [android-crash-privacy](./android-crash-privacy/README.md) | Privacy-hardened Sentry initialization, device-field allowlisting, and crash-message address scrubbing for Android apps. | kotlin | `//packages/android-crash-privacy:android-crash-privacy` | platform-team |
 | [android-launch-test](./android-launch-test/README.md) | Bazel test macro and Rust runner that install an Android APK on a device or emulator, launch an activity, and fail on a crash, a linkage error, or no first frame. | rust | `//packages/android-launch-test:defs` | platform-team |
 | [design-system](./design-system/README.md) | Shared Vitruvian design tokens, self-hosted fonts, Tailwind v4 theme stylesheet, and React UI components with Storybook documentation. | typescript | `//packages/design-system/web:pkg` | platform-team |

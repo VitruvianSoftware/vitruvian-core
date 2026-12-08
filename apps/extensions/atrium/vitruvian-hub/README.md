@@ -20,6 +20,7 @@ A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github
 - DashHub's marketplace installer and AI agent auto-hook rewriter remain disabled unless explicitly enabled (`VITRUVIAN_HUB_MARKETPLACE=1`, `VITRUVIAN_HUB_AUTO_HOOKS=1`).
 - `/api/admin/*` and `/edit`, `/setup`, `/app` require the per-launch `VITRUVIAN_HUB_ADMIN_TOKEN`.
 - The **Claude questions** widget (`upstream/plugins/claude_questions/`, off until turned on) only answers Claude from this Mac or a screen the owner paired: the screen shows a six-digit code and the owner allows it on the phone (Remote helper v1.20) or in Atrium's Vitruvian Hub panel. A Cast display is known by its address plus its display key (`upstream/server/dashhub/screen_key.py`, carried in the address Hub casts), any other screen by a random key kept in its browser. An address alone never counts: not DashHub's blanket "every other device" setting, not a client set to control. It never installs a Claude Code hook; it reads the Vitruvian Remote helper's questions. See [docs/claude-questions.md](./docs/claude-questions.md).
+- The **AI Telemetry** widget (`upstream/plugins/vitruvian_telemetry/`) delegates quota probing and schema handling to `//packages/agent-telemetry` (`bin/vitruvian-telemetry`), reading Vitruvian Atrium's live snapshot when fresh and falling back to live Swift quota readers otherwise; it redacts account identifiers on view-only screens.
 
 ## Side Effects
 

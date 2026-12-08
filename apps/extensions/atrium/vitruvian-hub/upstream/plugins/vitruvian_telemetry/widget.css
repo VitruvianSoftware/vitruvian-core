@@ -1,0 +1,262 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+.vt {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: safe center;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vt::-webkit-scrollbar {
+  display: none;
+}
+
+.vt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.vt-label,
+.vt-note {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: calc(12px * var(--ts, 1));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vt-pct {
+  font-size: calc(13px * var(--ts, 1));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vt-track,
+.vts-track {
+  grid-column: 1 / -1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--raise);
+}
+
+.vt-fill,
+.vts-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-hi);
+  transition: width 500ms var(--ease);
+}
+
+.vt-row.high .vt-pct,
+.vt-row.high .vt-fill,
+.vts-window.high .vts-pct,
+.vts-window.high .vts-fill {
+  color: var(--accent);
+}
+
+.vt-row.high .vt-fill,
+.vts-window.high .vts-fill {
+  background: var(--accent);
+}
+
+.vt-note {
+  grid-column: 1 / -1;
+}
+
+@container (min-width: 300px) or ((min-width: 220px) and (max-height: 140px)) {
+  .vt {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 299px) and (max-height: 220px) {
+  .vt-note {
+    display: none;
+  }
+}
+
+.vts-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.vts-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--raise);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.vts-refresh:disabled {
+  opacity: 0.6;
+}
+
+.vts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.vts-card,
+.vts-total {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r);
+  background: var(--tile);
+}
+
+.vts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vts-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vts-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.vts-account {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vts-plan {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--raise);
+  color: var(--accent-hi);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.vts-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vts-window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+}
+
+.vts-label {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.vts-pct {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vts-reset,
+.vts-quiet,
+.vts-meta,
+.vts-route {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.vts-spend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vts-spend-head,
+.vts-route {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vts-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vts-total {
+  margin-top: 12px;
+}
+
+.vts-total-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.vts-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+
+.vts-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vts-stats small {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.vts-stats b {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}

@@ -43,6 +43,7 @@ plugins/sonar/plugin.py	modified	Patch 004: wires native macOS (darwin) SteelSer
 plugins/spotify/test_spotify.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/streamlabs/test_streamlabs.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/twitch/test_twitch.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/vitruvian_telemetry/	added	Vitruvian Hub's standalone AI telemetry widget powered by //packages/agent-telemetry (shared Swift library with Vitruvian Atrium).
 plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 promo/	deleted	109 MB upstream promotional media excluded to stay well below Atrium's extension bundle size limit.
