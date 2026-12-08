@@ -21,6 +21,9 @@
 package com.vitruviansoftware.watch.common
 
 import dev.vitruvian.crashprivacy.DeviceField
+import dev.vitruvian.design.a2ui.VitruvianA2uiNode
+import dev.vitruvian.design.a2ui.VitruvianA2uiSurfaceModel
+import dev.vitruvian.design.a2ui.VitruvianCatalogSpec
 import io.sentry.Attachment
 import io.sentry.Breadcrumb
 import io.sentry.Hint
@@ -345,5 +348,224 @@ class WatchCommonTest {
       Sentry.close()
       isAndroidField.setBoolean(null, originalIsAndroid)
     }
+  }
+
+  @Test
+  fun a2uiTrustCatalogAllowlistValidatesKnownAndRejectsUnknownComponents() {
+    for (component in VitruvianCatalogSpec.SUPPORTED_COMPONENTS) {
+      assertTrue(
+          "Expected $component to be allowlisted",
+          WatchA2uiTrustCatalog.validateComponent(component),
+      )
+    }
+
+    assertFalse(WatchA2uiTrustCatalog.validateComponent("RawHtml"))
+    assertFalse(WatchA2uiTrustCatalog.validateComponent("WebView"))
+    assertFalse(WatchA2uiTrustCatalog.validateComponent(""))
+
+    val unknownRes =
+        WatchA2uiTrustCatalog.validateComponent(
+            "ScriptTag",
+            mapOf("src" to "https://evil.example/x.js"),
+        )
+    assertFalse(unknownRes.valid)
+    assertTrue(unknownRes.errors.first().contains("Unsupported A2UI component type"))
+
+    val missingProps =
+        WatchA2uiTrustCatalog.validateComponent(
+            "VStatus",
+            mapOf("signal" to "ok"),
+        )
+    assertFalse(missingProps.valid)
+    assertTrue(missingProps.errors.first().contains("missing required prop \"text\""))
+
+    val validCard =
+        WatchA2uiTrustCatalog.validateComponent(
+            "VCard",
+            mapOf("title" to "PR #3839", "child" to "status"),
+        )
+    assertTrue(validCard.valid)
+  }
+
+  @Test
+  fun a2uiPathResolutionResolvesJsonPointersAndBlocksPrototypeKeys() {
+    val dataModel =
+        mapOf(
+            "pr" to
+                mapOf(
+                    "number" to 3839,
+                    "title" to "Wire trust catalog",
+                    "checks" to listOf(mapOf("status" to "ok"), mapOf("status" to "warn")),
+                ),
+            "a/b" to mapOf("c~d" to "escaped"),
+        )
+
+    assertEquals(dataModel, WatchA2uiTrustCatalog.resolvePath("/", dataModel))
+    assertEquals("Wire trust catalog", WatchA2uiTrustCatalog.resolvePath("/pr/title", dataModel))
+    assertEquals("warn", WatchA2uiTrustCatalog.resolvePath("/pr/checks/1/status", dataModel))
+    assertEquals("escaped", WatchA2uiTrustCatalog.resolvePath("/a~1b/c~0d", dataModel))
+
+    assertNull(WatchA2uiTrustCatalog.resolvePath("pr/title", dataModel))
+    assertNull(WatchA2uiTrustCatalog.resolvePath("/pr/missing", dataModel))
+    assertNull(WatchA2uiTrustCatalog.resolvePath("/pr/checks/99", dataModel))
+    assertNull(WatchA2uiTrustCatalog.resolvePath("/__proto__/polluted", dataModel))
+    assertNull(WatchA2uiTrustCatalog.resolvePath("/constructor/prototype", dataModel))
+    assertNull(WatchA2uiTrustCatalog.resolvePath("/prototype", dataModel))
+
+    assertEquals(
+        "Wire trust catalog",
+        WatchA2uiTrustCatalog.resolveValue(mapOf("path" to "/pr/title"), dataModel),
+    )
+    assertEquals(
+        "literal-fallback",
+        WatchA2uiTrustCatalog.resolveValue(mapOf("literal" to "literal-fallback"), dataModel),
+    )
+    assertEquals("inline", WatchA2uiTrustCatalog.resolveValue("inline", dataModel))
+
+    val resolvedCtx =
+        WatchA2uiTrustCatalog.resolveActionContext(
+            mapOf(
+                "prNumber" to mapOf("path" to "/pr/number"),
+                "mode" to mapOf("literal" to "merge-queue"),
+                "__proto__" to "blocked",
+            ),
+            dataModel,
+        ) as Map<*, *>
+    assertEquals(3839, resolvedCtx["prNumber"])
+    assertEquals("merge-queue", resolvedCtx["mode"])
+    assertFalse(resolvedCtx.containsKey("__proto__"))
+  }
+
+  @Test
+  fun a2uiSurfaceParserAndValidatorFailClosedOnUnknownCatalogUnknownComponentAndCycles() {
+    val json =
+        """
+        {
+          "surfaceId": "watch-pr-3839",
+          "catalogId": "https://vitruviansoftware.dev/a2ui/catalog/v1",
+          "rootId": "root",
+          "dataModel": {
+            "pr": { "title": "PR #3839", "status": "ok" }
+          },
+          "components": [
+            { "id": "root", "component": "VCard", "title": { "path": "/pr/title" }, "children": ["st", "act"] },
+            { "id": "st", "component": "VStatus", "signal": { "path": "/pr/status" }, "text": "passing" },
+            { "id": "act", "component": "VActionRow", "actions": [{ "id": "approve", "label": "Enqueue", "action": "approve_enqueue", "confirmTap": true }] }
+          ]
+        }
+        """
+            .trimIndent()
+
+    val parsed = WatchA2uiSurfaceParser.parse(json)
+    assertTrue(parsed is WatchA2uiParseResult.Success)
+    val surface = (parsed as WatchA2uiParseResult.Success).surface
+    val validation = WatchA2uiTrustCatalog.validateSurface(surface)
+    assertTrue(validation.valid)
+    assertTrue(validation.errors.isEmpty())
+    assertEquals("root", validation.rootId)
+
+    val unknownCatalog =
+        WatchA2uiTrustCatalog.validateSurface(
+            surface.copy(catalogId = "https://untrusted.example/a2ui/v1"),
+        )
+    assertFalse(unknownCatalog.valid)
+    assertTrue(unknownCatalog.errors.first().contains("Unsupported A2UI catalog"))
+
+    val unknownComponentSurface =
+        VitruvianA2uiSurfaceModel(
+            surfaceId = "unsafe-surface",
+            catalogId = VitruvianCatalogSpec.CATALOG_ID,
+            rootId = "root",
+            components =
+                listOf(
+                    VitruvianA2uiNode(
+                        id = "root",
+                        component = "VColumn",
+                        props = mapOf("children" to listOf("evil")),
+                    ),
+                    VitruvianA2uiNode(
+                        id = "evil",
+                        component = "RawHtml",
+                        props = mapOf("html" to "<script>alert(1)</script>"),
+                    ),
+                ),
+        )
+    val unknownCompValidation = WatchA2uiTrustCatalog.validateSurface(unknownComponentSurface)
+    assertFalse(unknownCompValidation.valid)
+    assertTrue("evil" in unknownCompValidation.invalidNodeIds)
+    assertTrue(
+        unknownCompValidation.errors.any { it.contains("Unsupported A2UI component type") },
+    )
+
+    val cyclicSurface =
+        VitruvianA2uiSurfaceModel(
+            surfaceId = "cyclic-surface",
+            catalogId = VitruvianCatalogSpec.CATALOG_ID,
+            rootId = "a",
+            components =
+                listOf(
+                    VitruvianA2uiNode("a", "VColumn", mapOf("children" to listOf("b"))),
+                    VitruvianA2uiNode("b", "VColumn", mapOf("children" to listOf("a"))),
+                ),
+        )
+    val cycleValidation = WatchA2uiTrustCatalog.validateSurface(cyclicSurface)
+    assertFalse(cycleValidation.valid)
+    assertTrue(cycleValidation.errors.any { it.contains("Cyclic A2UI reference") })
+
+    val prCard =
+        WatchA2uiApprovalCards.forPendingApproval(
+            PendingApprovalItem(
+                id = "pr-3839",
+                title = "PR #3839",
+                subtitle = "Daytona Platinum 126506",
+                agent = SpecialistAgent.SCOUT,
+                prNumber = 3839,
+            ),
+        )
+    assertTrue(WatchA2uiTrustCatalog.validateSurface(prCard).valid)
+
+    val voiceCard =
+        WatchA2uiApprovalCards.forVoiceDispatch(
+            VoiceAgentRouter.route("Enqueue pull request 3839"),
+        )
+    assertTrue(WatchA2uiTrustCatalog.validateSurface(voiceCard).valid)
+  }
+
+  @Test
+  fun twoTapConfirmControllerEnforcesFourSecondArmedWindowAndSensitiveDefaults() {
+    assertEquals(4_000L, VitruvianCatalogSpec.CONFIRM_TAP_WINDOW_MS)
+    assertTrue(WatchA2uiTrustCatalog.requiresConfirmTap("approve_enqueue", null))
+    assertTrue(WatchA2uiTrustCatalog.requiresConfirmTap("dispatch_agent", null))
+    assertTrue(WatchA2uiTrustCatalog.requiresConfirmTap("custom_action", true))
+    assertFalse(WatchA2uiTrustCatalog.requiresConfirmTap("hold_pr", false))
+
+    val controller = TwoTapConfirmController()
+    assertNull(controller.armedActionId)
+
+    // First tap arms the action for 4,000 ms without dispatching.
+    val first = controller.onActionTap("approve-pr-3839", confirmTap = true, nowMs = 10_000L)
+    assertTrue(first is TwoTapConfirmController.TapOutcome.Armed)
+    assertEquals(14_000L, (first as TwoTapConfirmController.TapOutcome.Armed).expiresAtMs)
+    assertTrue(controller.isArmed("approve-pr-3839", nowMs = 12_500L))
+    assertEquals(1_500L, controller.remainingMs("approve-pr-3839", nowMs = 12_500L))
+
+    // Second tap within 4,000 ms dispatches and clears the armed state.
+    val second = controller.onActionTap("approve-pr-3839", confirmTap = true, nowMs = 13_999L)
+    assertTrue(second is TwoTapConfirmController.TapOutcome.Dispatched)
+    assertNull(controller.armedActionId)
+    assertFalse(controller.isArmed("approve-pr-3839", nowMs = 14_000L))
+
+    // Re-arming and letting > 4,000 ms elapse expires instead of dispatching on the next tap.
+    controller.onActionTap("dispatch-scout", confirmTap = true, nowMs = 20_000L)
+    assertFalse(controller.isArmed("dispatch-scout", nowMs = 24_001L))
+    assertTrue(controller.expireIfElapsed(nowMs = 24_001L))
+    val expiredNextTap =
+        controller.onActionTap("dispatch-scout", confirmTap = true, nowMs = 24_001L)
+    assertTrue(expiredNextTap is TwoTapConfirmController.TapOutcome.Armed)
+
+    // Non-confirmTap actions dispatch immediately and clear any armed action.
+    val immediate = controller.onActionTap("hold-pr-3839", confirmTap = false, nowMs = 25_000L)
+    assertTrue(immediate is TwoTapConfirmController.TapOutcome.Dispatched)
+    assertNull(controller.armedActionId)
   }
 }

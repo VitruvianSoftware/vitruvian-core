@@ -33,6 +33,7 @@ kt_android_library(
     manifest = "src/main/AndroidManifest.xml",
     deps = [
         "//packages/android-crash-privacy",
+        "//packages/design-system/android:a2ui_spec",
         "@maven//:io_sentry_sentry",
         "@maven//:io_sentry_sentry_android_core",
     ],
@@ -62,6 +63,7 @@ kt_jvm_test(
         ":android_sdk_stub_jar",
         ":common",
         "//packages/android-crash-privacy",
+        "//packages/design-system/android:a2ui_spec",
         "@maven//:io_sentry_sentry",
         "@maven//:io_sentry_sentry_android_core",
         "@maven//:junit_junit",

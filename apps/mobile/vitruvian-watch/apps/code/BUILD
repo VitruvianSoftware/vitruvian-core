@@ -36,6 +36,7 @@ kt_android_library(
     resource_files = glob(["src/main/res/**"]),
     deps = [
         "//apps/mobile/vitruvian-watch/apps/common",
+        "//packages/design-system/android:a2ui_spec",
         "//packages/design-system/android:lib",
         "@maven//:androidx_activity_activity_compose",
         "@maven//:androidx_compose_foundation_foundation",
@@ -45,6 +46,7 @@ kt_android_library(
         "@maven//:androidx_compose_ui_ui_graphics",
         "@maven//:androidx_compose_ui_ui_unit",
         "@maven//:androidx_core_core",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
     ],
 )
 
