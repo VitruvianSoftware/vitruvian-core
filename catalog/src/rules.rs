@@ -589,12 +589,15 @@ pub fn manifest_commands(manifest: &Value) -> Res<Value> {
     Ok(Value::Arr(out))
 }
 
-/// `[p.get("placement") for p in manifest.get("contributes", {}).get("panels", [])]`.
+/// Distinct panel placements from `manifest.contributes.panels` in first-seen order.
 pub fn manifest_panels(manifest: &Value) -> Res<Value> {
     let contributes = py::get_or(manifest, "contributes", Value::Obj(json::Dict::new()))?;
     let mut out = Vec::new();
     for p in py::iterate(&py::get_or(&contributes, "panels", Value::Arr(vec![]))?)? {
-        out.push(py::get_null(&p, "placement")?);
+        let placement = py::get_null(&p, "placement")?;
+        if !out.iter().any(|existing| py::eq(existing, &placement)) {
+            out.push(placement);
+        }
     }
     Ok(Value::Arr(out))
 }
@@ -723,5 +726,51 @@ mod tests {
             .unwrap();
         let c = changed(&base, &head).unwrap();
         assert_eq!(c.len(), 2);
+    }
+
+    #[test]
+    fn manifest_panels_deduplicates_preserving_order() {
+        let manifest = loads(
+            r#"{
+                "id": "dev.vitruvian.remote",
+                "version": "0.1.73",
+                "protocol": "2",
+                "name": {"en": "Vitruvian Remote"},
+                "publisher": "VitruvianSoftware",
+                "description": {"en": "Remote"},
+                "uses": ["notify"],
+                "contributes": {
+                    "commands": [],
+                    "panels": [
+                        {"id": "remote", "placement": "island"},
+                        {"id": "sms", "placement": "window"},
+                        {"id": "phoneFiles", "placement": "window"},
+                        {"id": "settings", "placement": "settings"}
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+        let panels = manifest_panels(&manifest).unwrap();
+        assert_eq!(
+            json::dumps_plain(&panels),
+            r#"["island", "window", "settings"]"#
+        );
+
+        let entry = loads(
+            r#"{
+                "id": "dev.vitruvian.remote",
+                "version": "0.1.73",
+                "protocol": "2",
+                "name": {"en": "Vitruvian Remote"},
+                "publisher": "VitruvianSoftware",
+                "summary": {"en": "Remote"},
+                "uses": ["notify"],
+                "commands": [],
+                "panels": ["island", "window", "settings"]
+            }"#,
+        )
+        .unwrap();
+        assert!(manifest_problems(&entry, &manifest).unwrap().is_empty());
     }
 }

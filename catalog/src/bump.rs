@@ -790,14 +790,7 @@ pub fn from_manifest(entry: &mut Value, manifest: &Value) -> Res<Vec<String>> {
         ("commands", Value::Arr(commands)),
     ];
     if d_get(entry, "panels").is_some() {
-        let mut panels = Vec::new();
-        for p in contributes
-            .get_or("panels", Value::Arr(vec![]))?
-            .py_iter()?
-        {
-            panels.push(p.get_v("placement")?);
-        }
-        wanted.push(("panels", Value::Arr(panels)));
+        wanted.push(("panels", rules::manifest_panels(manifest)?));
     }
     let mut changed = Vec::new();
     for (field, value) in wanted {
@@ -4934,5 +4927,56 @@ mod tests {
             ReleaseError::Other(c) => assert!(c.msg.contains("gh auth login"), "{}", c.msg),
             other => panic!("expected Other, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn from_manifest_deduplicates_panel_placements() {
+        let manifest = json::loads(
+            r#"{
+                "id": "dev.vitruvian.remote",
+                "version": "0.1.73",
+                "protocol": "2",
+                "name": {"en": "Vitruvian Remote"},
+                "publisher": "VitruvianSoftware",
+                "description": {"en": "Remote"},
+                "uses": ["notify"],
+                "contributes": {
+                    "commands": [],
+                    "panels": [
+                        {"id": "remote", "placement": "island"},
+                        {"id": "sms", "placement": "window"},
+                        {"id": "phoneFiles", "placement": "window"},
+                        {"id": "settings", "placement": "settings"}
+                    ]
+                }
+            }"#,
+        )
+        .unwrap();
+        let mut entry = json::loads(
+            r#"{
+                "id": "dev.vitruvian.remote",
+                "version": "0.1.72",
+                "protocol": "2",
+                "name": {"en": "Vitruvian Remote"},
+                "publisher": "VitruvianSoftware",
+                "summary": {"en": "Remote"},
+                "uses": ["notify"],
+                "commands": [],
+                "panels": ["island", "settings"]
+            }"#,
+        )
+        .unwrap();
+        let changed = from_manifest(&mut entry, &manifest).unwrap();
+        assert_eq!(changed, vec!["panels".to_string()]);
+        assert_eq!(
+            json::dumps_plain(&entry.get_v("panels").unwrap()),
+            r#"["island", "window", "settings"]"#
+        );
+        if let Value::Obj(d) = &mut entry {
+            d.dict_insert("version", json::s("0.1.73"));
+        }
+        assert!(rules::manifest_problems(&entry, &manifest)
+            .unwrap()
+            .is_empty());
     }
 }
