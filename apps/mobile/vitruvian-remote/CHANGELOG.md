@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.68](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.67...vitruvian-remote-v0.1.68) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** add safe LAN mode, multi-phone bridge, and Hub proxy ([#6020](https://github.com/VitruvianSoftware/vitruvian-core/issues/6020)) ([21364dd](https://github.com/VitruvianSoftware/vitruvian-core/commit/21364ddfffe57678cdc5525728ee672bf2281556))
+* **vitruvian-remote:** let the phone allow a screen to answer Claude ([#6030](https://github.com/VitruvianSoftware/vitruvian-core/issues/6030)) ([52a3189](https://github.com/VitruvianSoftware/vitruvian-core/commit/52a318955d5380c662ce3b343034cdf3d7c5bd6e))
+
 ## [0.1.67](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.66...vitruvian-remote-v0.1.67) (2026-12-07)
 
 
