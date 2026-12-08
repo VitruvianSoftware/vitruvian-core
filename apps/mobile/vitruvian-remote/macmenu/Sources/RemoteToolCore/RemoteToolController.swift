@@ -1687,17 +1687,54 @@ public final class RemoteToolController: @unchecked Sendable {
         }
     }
 
-    private static let defaultSaveDownloadedFile: @Sendable (String, Data) -> URL? = { filename, data in
-        let safeName = filename.split(separator: "/").last.map(String.init) ?? "download"
-        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
-        try? FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
-        let target = downloads.appendingPathComponent(safeName)
+    public static func sanitizeDownloadFilename(_ raw: String) -> String? {
+        if raw.contains("/") || raw.contains("\\") ||
+            raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "." || trimmed == ".." || trimmed.contains("..") {
+            return nil
+        }
+        return String(trimmed.prefix(255))
+    }
+
+    public static func saveDownloadedFile(_ filename: String, data: Data, into directory: URL) -> URL? {
+        guard let safeName = sanitizeDownloadFilename(filename) else { return nil }
         do {
-            try data.write(to: target, options: .atomic)
-            return target
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
             return nil
         }
+        let nsName = safeName as NSString
+        let stem = nsName.deletingPathExtension
+        let ext = nsName.pathExtension
+        for attempt in 0..<10_000 {
+            let candidateName: String
+            if attempt == 0 {
+                candidateName = safeName
+            } else if ext.isEmpty {
+                candidateName = "\(stem) (\(attempt))"
+            } else {
+                candidateName = "\(stem) (\(attempt)).\(ext)"
+            }
+            let target = directory.appendingPathComponent(candidateName)
+            do {
+                try data.write(to: target, options: .withoutOverwriting)
+                return target
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+                continue
+            } catch {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private static let defaultSaveDownloadedFile: @Sendable (String, Data) -> URL? = { filename, data in
+        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+        return saveDownloadedFile(filename, data: data, into: downloads)
     }
 
     private func beginSmsSendReview() {

@@ -303,17 +303,16 @@ public final class Slice4Client: Sendable {
         filename: String,
         data: Data
     ) -> Result<Void, ContinuityClient.ContinuityError> {
-        var q = [
-            URLQueryItem(name: "root_id", value: rootId),
-            URLQueryItem(name: "filename", value: filename),
-        ]
-        if !dirPath.isEmpty {
-            q.append(URLQueryItem(name: "dir_path", value: dirPath))
-        }
+        let cleanDir = dirPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cleanName = filename.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let relPath = cleanDir.isEmpty ? cleanName : "\(cleanDir)/\(cleanName)"
         return http.requestRawData(
             method: "POST",
             path: "/v1/phone/files/upload",
-            queryItems: q,
+            queryItems: [
+                URLQueryItem(name: "root_id", value: rootId),
+                URLQueryItem(name: "path", value: relPath),
+            ],
             rawBody: data
         ).map { _ in () }
     }

@@ -89,6 +89,12 @@ final class Slice4Tests: XCTestCase {
                     return .success(.init(status: 200, body: Data("hello-phone".utf8)))
                 }
                 if path == "/v1/phone/files/upload" && method == "POST" {
+                    let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                    let items = Dictionary(uniqueKeysWithValues: (comps?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+                    XCTAssertEqual(items["root_id"], "saf_abc123")
+                    XCTAssertEqual(items["path"], "docs/up.txt")
+                    XCTAssertNil(items["filename"])
+                    XCTAssertNil(items["dir_path"])
                     XCTAssertEqual(body, Data("upload-bytes".utf8))
                     return .success(.init(status: 200, body: Data(#"{"ok":true}"#.utf8)))
                 }
@@ -125,7 +131,7 @@ final class Slice4Tests: XCTestCase {
         XCTAssertEqual(listed.entries.first?.name, "notes.txt")
         let downloaded = try s4.downloadPhoneFile(rootId: "saf_abc123", path: "notes.txt").get()
         XCTAssertEqual(String(decoding: downloaded, as: UTF8.self), "hello-phone")
-        try s4.uploadPhoneFile(rootId: "saf_abc123", dirPath: "", filename: "up.txt", data: Data("upload-bytes".utf8)).get()
+        try s4.uploadPhoneFile(rootId: "saf_abc123", dirPath: "/docs/", filename: "up.txt", data: Data("upload-bytes".utf8)).get()
         try s4.deletePhoneFile(rootId: "saf_abc123", path: "notes.txt").get()
 
         let peers = try s4.fetchKdePeers().get()
@@ -182,5 +188,31 @@ final class Slice4Tests: XCTestCase {
         let filesBytes = try encoder.encode(files).count
         XCTAssertLessThanOrEqual(files.blocks.count, UILimits.maxBlocks)
         XCTAssertLessThanOrEqual(filesBytes, UILimits.maxTreeBytes)
+    }
+
+    func testSaveDownloadedFileSanitizesNamesAndAvoidsOverwriting() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("s4-dl-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        XCTAssertNil(RemoteToolController.sanitizeDownloadFilename("."))
+        XCTAssertNil(RemoteToolController.sanitizeDownloadFilename(".."))
+        XCTAssertNil(RemoteToolController.sanitizeDownloadFilename("../../.ssh/authorized_keys"))
+        XCTAssertNil(RemoteToolController.sanitizeDownloadFilename("bad\\path.txt"))
+        XCTAssertNil(RemoteToolController.sanitizeDownloadFilename("bad\u{0000}name.txt"))
+        XCTAssertNil(RemoteToolController.saveDownloadedFile("../escape.txt", data: Data("x".utf8), into: dir))
+
+        let first = try XCTUnwrap(
+            RemoteToolController.saveDownloadedFile("report.txt", data: Data("v1".utf8), into: dir)
+        )
+        XCTAssertEqual(first.lastPathComponent, "report.txt")
+        XCTAssertEqual(try Data(contentsOf: first), Data("v1".utf8))
+
+        let second = try XCTUnwrap(
+            RemoteToolController.saveDownloadedFile("report.txt", data: Data("v2".utf8), into: dir)
+        )
+        XCTAssertEqual(second.lastPathComponent, "report (1).txt")
+        XCTAssertEqual(try Data(contentsOf: first), Data("v1".utf8))
+        XCTAssertEqual(try Data(contentsOf: second), Data("v2".utf8))
     }
 }

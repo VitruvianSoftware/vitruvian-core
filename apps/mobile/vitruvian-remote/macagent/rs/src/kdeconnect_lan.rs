@@ -57,10 +57,7 @@ use crate::comms::CommsState;
 use crate::continuity::{resolve_downloads_dir, validate_share_url, ContinuityState};
 use crate::exec::pbcopy;
 use crate::http_util::{log_act, log_line, CancelToken, HttpRequest, HttpResponse};
-use crate::input_commands::{
-    map_named_key, InputAndCommandsState, KeyCommand, KeyModifier, PointerAction, PointerButton,
-    PointerCommand,
-};
+use crate::input_commands::{map_named_key, InputAndCommandsState, PointerAction, PointerButton};
 use crate::media::MediaAndAudioState;
 use crate::notify::Notification;
 use crate::presenter::PresenterAndInhibitState;
@@ -763,27 +760,32 @@ impl LanRuntime {
             }
             TypedPacket::MousepadRequest(body) => {
                 if let Some(key) = body.key.as_deref() {
-                    if let Some(keycode) = map_named_key(key) {
-                        let mut mods = Vec::new();
+                    if map_named_key(key).is_some() {
+                        let mut mods: Vec<&'static str> = Vec::new();
                         if body.super_key.unwrap_or(false) {
-                            mods.push(KeyModifier::Cmd);
+                            mods.push("cmd");
                         }
                         if body.ctrl.unwrap_or(false) {
-                            mods.push(KeyModifier::Ctrl);
+                            mods.push("ctrl");
                         }
                         if body.alt.unwrap_or(false) {
-                            mods.push(KeyModifier::Alt);
+                            mods.push("alt");
                         }
                         if body.shift.unwrap_or(false) {
-                            mods.push(KeyModifier::Shift);
+                            mods.push("shift");
                         }
-                        let _ = KeyCommand {
-                            key: key.to_string(),
-                            keycode,
-                            modifiers: mods,
-                        };
                         let mut req_obj = JsonObject::new();
                         req_obj.push("key", JsonValue::Str(key.to_string()));
+                        if !mods.is_empty() {
+                            req_obj.push(
+                                "modifiers",
+                                JsonValue::Array(
+                                    mods.into_iter()
+                                        .map(|m| JsonValue::Str(m.to_string()))
+                                        .collect(),
+                                ),
+                            );
+                        }
                         let _ = deps.input_commands.handle_input_key(&HttpRequest::new_test(
                             "POST",
                             "/v1/input/key",
@@ -836,14 +838,6 @@ impl LanRuntime {
                         };
                         req_obj.push("action", JsonValue::Str(act_str.to_string()));
                     }
-                    let _ = PointerCommand {
-                        dx: body.dx.unwrap_or(0.0),
-                        dy: body.dy.unwrap_or(0.0),
-                        scroll_dx: 0.0,
-                        scroll_dy: 0.0,
-                        button,
-                        action,
-                    };
                     let _ = deps
                         .input_commands
                         .handle_input_pointer(&HttpRequest::new_test(
@@ -1221,7 +1215,9 @@ fn handle_incoming_tcp_connection(
 mod tests {
     use super::*;
     use crate::continuity::ContinuityState;
-    use crate::input_commands::{CommandExecOps, InputError, InputOps, KeyCommand, PointerCommand};
+    use crate::input_commands::{
+        CommandExecOps, InputError, InputOps, KeyCommand, KeyModifier, PointerCommand,
+    };
     use crate::presenter::PresenterAndInhibitState;
     use kdeconnect_protocol::packet::{BatteryBody, ClipboardBody, PingBody};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1498,5 +1494,110 @@ mod tests {
         cancel.cancel();
         let _ = fs::remove_dir_all(&dir_mac);
         let _ = fs::remove_dir_all(&dir_peer);
+    }
+
+    struct RecordingInputOps {
+        keys: Mutex<Vec<KeyCommand>>,
+    }
+
+    impl InputOps for RecordingInputOps {
+        fn inject_pointer(&self, _: &PointerCommand) -> Result<(), InputError> {
+            Ok(())
+        }
+
+        fn inject_text(&self, _: &str) -> Result<(), InputError> {
+            Ok(())
+        }
+
+        fn inject_key(&self, cmd: &KeyCommand) -> Result<(), InputError> {
+            self.keys.lock().unwrap().push(cmd.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_mousepad_request_propagates_modifiers() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vr-kde-mousepad-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let rec = Arc::new(RecordingInputOps {
+            keys: Mutex::new(Vec::new()),
+        });
+        let mut deps = test_deps(&dir);
+        deps.input_commands = Arc::new(InputAndCommandsState::with_ops(
+            dir.join("commands.json"),
+            rec.clone(),
+            Arc::new(NoopExecOps),
+        ));
+
+        let svc = KdeConnectLanService::with_device_name(&dir, true, "Mac".to_string());
+        let peer_id = "peer_mod_1234567890".to_string();
+        let peer_cert = kdeconnect_protocol::tls::DeviceCertificate::generate(&peer_id).unwrap();
+        let peer_ident = DeviceIdentity::new(
+            peer_id.clone(),
+            "Peer".to_string(),
+            DeviceType::Phone,
+            PROTOCOL_VERSION_8,
+            1716,
+        )
+        .unwrap();
+        svc.register_peer_for_test(
+            peer_ident,
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1716),
+        );
+        {
+            let rt = svc.runtime.as_ref().unwrap();
+            let _ = rt
+                .process_incoming_pair_packet(
+                    &peer_id,
+                    &PairBody {
+                        pair: true,
+                        timestamp: Some(1),
+                    },
+                    &peer_cert.cert_der,
+                )
+                .unwrap();
+        }
+        let accept = svc.handle_pair_post(&HttpRequest::new_test(
+            "POST",
+            "/v1/kdeconnect/pair",
+            format!(r#"{{"device_id":"{peer_id}","action":"accept"}}"#),
+        ));
+        assert_eq!(accept.status, 200);
+
+        let pkt = TypedPacket::MousepadRequest(kdeconnect_protocol::packet::MousepadRequestBody {
+            key: Some("space".to_string()),
+            super_key: Some(true),
+            ctrl: Some(true),
+            alt: Some(true),
+            shift: Some(true),
+            ..Default::default()
+        })
+        .into_packet(1)
+        .unwrap();
+
+        let _ = svc.handle_incoming_packet_for_test(
+            &peer_id,
+            &pkt,
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1716),
+            &deps,
+        );
+
+        let keys = rec.keys.lock().unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].key, "space");
+        assert_eq!(
+            keys[0].modifiers,
+            vec![
+                KeyModifier::Cmd,
+                KeyModifier::Ctrl,
+                KeyModifier::Alt,
+                KeyModifier::Shift
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
