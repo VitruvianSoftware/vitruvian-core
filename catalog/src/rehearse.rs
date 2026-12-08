@@ -154,7 +154,10 @@ pub fn entry(manifest: &Value, version: &str, url: &str, data: &[u8]) -> Res<Val
     let contributes = py::get_or(manifest, "contributes", Value::Obj(json::Dict::new()))?;
     let mut panels = Vec::new();
     for p in py::get_or(&contributes, "panels", Value::Arr(vec![]))?.py_iter()? {
-        panels.push(p.at("placement")?.clone());
+        let placement = p.at("placement")?;
+        if !panels.iter().any(|existing| py::eq(existing, placement)) {
+            panels.push(placement.clone());
+        }
     }
     Ok(json::dict(vec![
         ("id", manifest.at("id")?.clone()),
