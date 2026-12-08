@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.9.4...vitruvian-sdk-v1.10.0) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-courier,vitruvian-sdk:** add native Vitruvian Atrium extension and Go Tool.Post ([#6045](https://github.com/VitruvianSoftware/vitruvian-core/issues/6045)) ([775707f](https://github.com/VitruvianSoftware/vitruvian-core/commit/775707fc92fe94b4c4bbb3eb15b0f6eba3b1d6aa))
+* **vitruvian-sdk,vitruvian-atrium:** add rich native UI blocks ([#6022](https://github.com/VitruvianSoftware/vitruvian-core/issues/6022)) ([c033d7e](https://github.com/VitruvianSoftware/vitruvian-core/commit/c033d7e4bd050ec5986a50c8aeba9b334b862d14))
+
 ## [1.9.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.9.3...vitruvian-sdk-v1.9.4) (2026-12-04)
 
 
