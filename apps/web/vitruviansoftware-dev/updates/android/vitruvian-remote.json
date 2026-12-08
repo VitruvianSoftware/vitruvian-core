@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.74",
-  "versionCode": 174,
+  "version": "0.1.75",
+  "versionCode": 175,
   "minSdk": 26,
   "published": "2026-12-08",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.74/VitruvianRemote-0.1.74.apk",
-    "size": 17054015,
-    "sha256": "c2268a2145d690cb0fd79072ce708a3fc0c969b3ab10a487c1ee702f9e65be1f"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.75/VitruvianRemote-0.1.75.apk",
+    "size": 17058111,
+    "sha256": "bd8e4f2156cbc2b546b62a2b64bec9509c2303163db1e4dadd22bc0180a3caf8"
   },
-  "notes": ["wire Vitruvian A2UI trust catalog and macagent AG-UI SSE stream"]
+  "notes": ["a switch for each kind of push, only questions on by default"]
 }
