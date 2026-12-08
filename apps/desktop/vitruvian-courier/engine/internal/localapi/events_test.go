@@ -5,7 +5,6 @@ package localapi_test
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -86,7 +85,7 @@ func TestEventsRequiresAuthAndMethod(t *testing.T) {
 }
 
 func TestEventsStreamsStructuralChangesAndRedactsContent(t *testing.T) {
-	var logs bytes.Buffer
+	var logs syncBuffer
 	w := newWorldLogging(t, &logs)
 	_, secret := w.token(t, false)
 
