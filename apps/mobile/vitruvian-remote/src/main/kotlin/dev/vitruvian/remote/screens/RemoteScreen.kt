@@ -20,11 +20,17 @@
 
 package dev.vitruvian.remote.screens
 
+import android.content.Context
 import android.graphics.BitmapFactory
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +51,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,6 +71,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -85,10 +93,13 @@ import dev.vitruvian.design.Meter
 import dev.vitruvian.design.Plate
 import dev.vitruvian.design.Space
 import dev.vitruvian.design.StatusTone
+import dev.vitruvian.design.Tag
+import dev.vitruvian.design.TagTone
 import dev.vitruvian.design.Terminal
 import dev.vitruvian.design.TerminalLine
 import dev.vitruvian.design.TerminalTone
 import dev.vitruvian.design.VButton
+import dev.vitruvian.design.VDialog
 import dev.vitruvian.design.VIcon
 import dev.vitruvian.design.VInput
 import dev.vitruvian.design.VSwitch
@@ -106,6 +117,7 @@ import dev.vitruvian.remote.state.REMOTE_PALETTE_KEYS
 import dev.vitruvian.remote.state.REMOTE_WINDOW_ACTIONS
 import dev.vitruvian.remote.state.RemoteSection
 import dev.vitruvian.remote.state.RemoteState
+import dev.vitruvian.remote.state.Slice3Policy
 import dev.vitruvian.remote.state.TRACK_PERCENT
 import dev.vitruvian.remote.trackpad.TrackpadHandlers
 import dev.vitruvian.remote.trackpad.TrackpadTuning
@@ -1057,33 +1069,114 @@ private val GRID_KEY_PADDING = PaddingValues(horizontal = Space.s2)
  * simulated screen keeps its track, because there the state is the mock's own.
  */
 @Composable
-private fun MediaPlate(state: RemoteState) {
+private fun MediaTrackSummary(state: RemoteState) {
   val colors = Vitruvian
-  FoldingPlate(
-      state, RemoteSection.MEDIA, if (state.isDemoMode) "Media · Music" else "Media keys") {
-        if (state.isDemoMode) {
-          Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(Space.s3),
-              verticalAlignment = Alignment.Bottom,
-          ) {
-            VText(
-                text = state.mediaTitle,
-                modifier = Modifier.weight(1f),
-                style = VitruvianType.barTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            VText(
-                text = state.mediaSub,
-                style = VitruvianType.listSub,
-                color = colors.textDim,
-            )
-          }
-          Meter(fraction = TRACK_PERCENT / 100f)
+  Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+    VText(
+        text = state.mediaTitle,
+        style = VitruvianType.barTitle,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    VText(
+        text = state.mediaSub,
+        style = VitruvianType.listSub,
+        color = colors.textDim,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaPlate(state: RemoteState) {
+  val activePlayer = state.activeMediaPlayer
+  val players = state.agentMedia?.players.orEmpty()
+  val fallbackHeading = if (state.isDemoMode) "Media · Music" else "Media keys"
+  val heading =
+      if (!state.isDemoMode && activePlayer != null) "Media · ${activePlayer.name}"
+      else fallbackHeading
+  FoldingPlate(state, RemoteSection.MEDIA, heading) {
+    if (!state.isDemoMode && players.size > 1) {
+      FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Space.s2),
+          verticalArrangement = Arrangement.spacedBy(Space.s2),
+      ) {
+        players.forEach { p ->
+          val selected = activePlayer?.id == p.id
+          VButton(
+              label = p.name,
+              onClick = { state.selectMediaPlayer(p.id) },
+              variant = if (selected) ButtonVariant.Primary else ButtonVariant.Secondary,
+              contentPadding = PaddingValues(horizontal = Space.s3),
+          )
         }
-        MediaTransportRow(state = state)
       }
+    }
+    if (state.isDemoMode) {
+      MediaTrackSummary(state)
+      Meter(fraction = TRACK_PERCENT / 100f)
+    } else if (state.agentMedia != null) {
+      MediaTrackSummary(state)
+      val progress = state.mediaProgress
+      if (progress != null) {
+        var meterWidthPx by remember { mutableIntStateOf(1) }
+        val seekable = activePlayer?.canSeek == true
+        Meter(
+            fraction = progress,
+            modifier =
+                Modifier.fillMaxWidth()
+                    .onSizeChanged { meterWidthPx = it.width.coerceAtLeast(1) }
+                    .then(
+                        if (seekable) {
+                          Modifier.pointerInput(activePlayer.id) {
+                            detectTapGestures { offset ->
+                              val frac = (offset.x / meterWidthPx.toFloat()).coerceIn(0f, 1f)
+                              state.seekMediaFraction(frac)
+                            }
+                          }
+                        } else {
+                          Modifier
+                        }),
+        )
+      }
+    }
+    MediaTransportRow(state = state)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalArrangement = Arrangement.spacedBy(Space.s2),
+    ) {
+      if (!state.isDemoMode && activePlayer != null) {
+        if (activePlayer.canSeek) {
+          VButton(
+              label = "−15s",
+              onClick = { state.seekRelativeMedia(-15_000L) },
+              contentPadding = PaddingValues(horizontal = Space.s3),
+          )
+        }
+        VButton(
+            label = "Stop",
+            onClick = { state.mediaAction("stop") },
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+        if (activePlayer.canSeek) {
+          VButton(
+              label = "+15s",
+              onClick = { state.seekRelativeMedia(15_000L) },
+              contentPadding = PaddingValues(horizontal = Space.s3),
+          )
+        }
+      }
+      VButton(
+          label = "Presenter",
+          onClick = state::openPresenter,
+          contentPadding = PaddingValues(horizontal = Space.s3),
+      )
+    }
+  }
 }
 
 /** Shared transport key row (`Previous`, `Play/Pause` or `Play`/`Pause`, `Next`) with haptics. */
@@ -1091,6 +1184,7 @@ private fun MediaPlate(state: RemoteState) {
 internal fun MediaTransportRow(state: RemoteState, modifier: Modifier = Modifier) {
   val view = LocalView.current
   val spacing = if (modifier == Modifier) Space.s3 else Space.s2
+  val showExplicitPlayPause = state.isDemoMode || state.activeMediaPlayer != null
   Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(spacing)) {
     VButton(
         label = "",
@@ -1103,7 +1197,7 @@ internal fun MediaTransportRow(state: RemoteState, modifier: Modifier = Modifier
         contentPadding = GRID_KEY_PADDING,
         contentDescription = "Previous track",
     )
-    if (!state.isDemoMode) {
+    if (!showExplicitPlayPause) {
       VButton(
           label = "",
           icon = VitruvianIcons.PLAY_PAUSE,
@@ -1118,7 +1212,7 @@ internal fun MediaTransportRow(state: RemoteState, modifier: Modifier = Modifier
     } else {
       VButton(
           label = "",
-          icon = if (state.playing) VitruvianIcons.PAUSE else VitruvianIcons.PLAY,
+          icon = if (state.isMediaPlaying) VitruvianIcons.PAUSE else VitruvianIcons.PLAY,
           onClick = {
             view.hapticTick()
             state.togglePlay()
@@ -1126,7 +1220,7 @@ internal fun MediaTransportRow(state: RemoteState, modifier: Modifier = Modifier
           modifier = Modifier.weight(1f),
           variant = ButtonVariant.Primary,
           contentPadding = GRID_KEY_PADDING,
-          contentDescription = if (state.playing) "Pause" else "Play",
+          contentDescription = if (state.isMediaPlaying) "Pause" else "Play",
       )
     }
     VButton(
@@ -1143,9 +1237,14 @@ internal fun MediaTransportRow(state: RemoteState, modifier: Modifier = Modifier
   }
 }
 
-/** Volume, brightness and the display mirror - the "output" plate. */
+/** Volume, output device selector, brightness, display mirror, and Keep Mac Awake. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OutputPlate(state: RemoteState) {
+  val colors = Vitruvian
+  val audio = state.agentAudio
+  val devices = audio?.devices.orEmpty()
+  val defaultDevice = devices.firstOrNull { it.isDefault }
   FoldingPlate(state, RemoteSection.OUTPUT, "Volume · brightness · display") {
     Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
       NudgeRow(
@@ -1157,6 +1256,28 @@ private fun OutputPlate(state: RemoteState) {
           onDown = { state.nudgeVolume(-VOLUME_STEP) },
           onUp = { state.nudgeVolume(VOLUME_STEP) },
       )
+      if (!state.isDemoMode && state.paired) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Space.s2),
+            verticalArrangement = Arrangement.spacedBy(Space.s2),
+        ) {
+          VButton(
+              label = if (audio?.muted == true) "Unmute" else "Mute",
+              onClick = state::toggleMacMute,
+              variant =
+                  if (audio?.muted == true) ButtonVariant.Primary else ButtonVariant.Secondary,
+              contentPadding = PaddingValues(horizontal = Space.s3),
+          )
+          if (devices.isNotEmpty()) {
+            VButton(
+                label = "Output · ${defaultDevice?.name ?: "Select"}",
+                onClick = { state.updateAudioDevicePickerOpen(true) },
+                contentPadding = PaddingValues(horizontal = Space.s3),
+            )
+          }
+        }
+      }
       NudgeRow(
           label = "Brightness",
           value = state.brightnessValue,
@@ -1171,6 +1292,278 @@ private fun OutputPlate(state: RemoteState) {
           onCheckedChange = { state.toggleMirror() },
           label = "Mirror to Studio Display",
       )
+      if (state.isDemoMode || state.paired) {
+        val inhibit = state.agentInhibit
+        VSwitch(
+            checked = inhibit?.active == true,
+            onCheckedChange = { state.toggleKeepAwake() },
+            enabled = !state.inhibitPending,
+            label = "Keep Mac awake",
+        )
+        if (inhibit?.active == true) {
+          val reasonText = inhibit.reasons.joinToString(", ").ifBlank { "active" }
+          val expiryText = inhibit.expiresAt?.let { " · until $it" }.orEmpty()
+          VText(
+              text = "Awake ($reasonText$expiryText)",
+              style = VitruvianType.listSub,
+              color = colors.textDim,
+          )
+        }
+      }
+    }
+  }
+  if (state.audioDevicePickerOpen) {
+    AudioDevicePickerDialog(state)
+  }
+  if (state.presenterOpen) {
+    PresenterDialog(state)
+  }
+}
+
+@Composable
+private fun AudioDevicePickerDialog(state: RemoteState) {
+  val colors = Vitruvian
+  val devices = state.agentAudio?.devices.orEmpty()
+  VDialog(
+      onDismissRequest = { state.updateAudioDevicePickerOpen(false) },
+      kicker = "Mac audio",
+      kickerColor = colors.accent,
+      title = "Output device",
+      body = "Choose which audio output device your Mac routes sound to.",
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+      devices.forEach { device ->
+        ListItem(
+            title = device.name,
+            subtitle =
+                when {
+                  device.isDefault && device.volumePercent != null ->
+                      "Active · ${device.volumePercent}%"
+                  device.isDefault -> "Active output"
+                  device.supportsVolume && device.volumePercent != null ->
+                      "${device.volumePercent}%"
+                  else -> "Fixed level"
+                },
+            contentPadding = PaddingValues(vertical = Space.s2),
+        ) {
+          if (device.isDefault) {
+            Tag(text = "Default", tone = TagTone.Accent)
+          } else {
+            VButton(
+                label = "Use",
+                onClick = { state.selectAudioDevice(device.id) },
+                variant = ButtonVariant.Primary,
+                contentPadding = PaddingValues(horizontal = Space.s3),
+            )
+          }
+        }
+      }
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        VButton(label = "Close", onClick = { state.updateAudioDevicePickerOpen(false) })
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PresenterDialog(state: RemoteState) {
+  val colors = Vitruvian
+  val view = LocalView.current
+  val context = LocalContext.current
+  val sensorManager =
+      remember(context) { context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager }
+  val hasGyro =
+      remember(sensorManager) { sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null }
+
+  DisposableEffect(state.presenterOpen, state.presenterGyroEnabled, sensorManager) {
+    val gyro = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    if (!state.presenterOpen || !state.presenterGyroEnabled || gyro == null) {
+      onDispose {}
+    } else {
+      var lastNs = 0L
+      val listener =
+          object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+              if (lastNs == 0L) {
+                lastNs = event.timestamp
+                return
+              }
+              val dtSec = (event.timestamp - lastNs) / 1_000_000_000f
+              lastNs = event.timestamp
+              val (dx, dy) =
+                  Slice3Policy.gyroDeltaToPointerDelta(
+                      gyroXRadPerSec = event.values.getOrElse(0) { 0f },
+                      gyroZRadPerSec = event.values.getOrElse(2) { 0f },
+                      dtSec = dtSec,
+                      sensitivity = state.presenterSensitivity,
+                  )
+              if (dx != 0f || dy != 0f) {
+                state.presenterMoveBy(dx, dy)
+              }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+          }
+      sensorManager.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_GAME)
+      onDispose { sensorManager.unregisterListener(listener) }
+    }
+  }
+
+  VDialog(
+      onDismissRequest = state::closePresenter,
+      kicker = "Presenter mode",
+      kickerColor = colors.accent,
+      title = "Slides & laser pointer",
+      body = "Drag the pad or use the gyroscope to move the click-through laser on your Mac.",
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s3)) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Space.s2),
+      ) {
+        VButton(
+            label = "Prev",
+            onClick = {
+              view.hapticTick()
+              state.presenterAction("prev")
+            },
+            modifier = Modifier.weight(1f),
+        )
+        VButton(
+            label = "Blank",
+            onClick = {
+              view.hapticTick()
+              state.presenterAction("blank")
+            },
+            modifier = Modifier.weight(1f),
+        )
+        VButton(
+            label = "Next",
+            onClick = {
+              view.hapticTick()
+              state.presenterAction("next")
+            },
+            modifier = Modifier.weight(1f),
+            variant = ButtonVariant.Primary,
+        )
+      }
+      FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Space.s2),
+          verticalArrangement = Arrangement.spacedBy(Space.s2),
+      ) {
+        VButton(
+            label = "Start show",
+            onClick = { state.presenterAction("start") },
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+        VButton(
+            label = "End show",
+            onClick = { state.presenterAction("stop") },
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+        VButton(
+            label = "Hide laser",
+            onClick = { state.presenterAction("pointer_hide") },
+            contentPadding = PaddingValues(horizontal = Space.s3),
+        )
+      }
+      var padSize by remember { mutableStateOf(IntSize(1, 1)) }
+      Plate(
+          modifier =
+              Modifier.fillMaxWidth()
+                  .height(TRACKPAD_HEIGHT)
+                  .onSizeChanged { padSize = it }
+                  .pointerInput(state.presenterSensitivity) {
+                    detectDragGestures { change, dragAmount ->
+                      change.consume()
+                      val (dx, dy) =
+                          Slice3Policy.touchPadToPointerDelta(
+                              dxPx = dragAmount.x,
+                              dyPx = dragAmount.y,
+                              widthPx = padSize.width.toFloat().coerceAtLeast(1f),
+                              heightPx = padSize.height.toFloat().coerceAtLeast(1f),
+                              sensitivity = state.presenterSensitivity,
+                          )
+                      state.presenterMoveBy(dx, dy)
+                    }
+                  },
+      ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(Space.s1),
+          ) {
+            VText(
+                text =
+                    if (state.presenterPointerVisible) "Laser visible on Mac"
+                    else "Drag to aim laser pointer",
+                style = VitruvianType.barTitle,
+                color = if (state.presenterPointerVisible) colors.accent else colors.text,
+            )
+            VText(
+                text =
+                    String.format(
+                        Locale.US,
+                        "x %.0f%% · y %.0f%% · %.1fx",
+                        state.presenterPointerX * 100f,
+                        state.presenterPointerY * 100f,
+                        state.presenterSensitivity,
+                    ),
+                style = VitruvianType.listSub,
+                color = colors.textDim,
+            )
+          }
+        }
+      }
+      VSwitch(
+          checked = state.presenterGyroEnabled,
+          onCheckedChange = { state.togglePresenterGyro() },
+          enabled = hasGyro,
+          label = "Gyroscope laser aiming",
+      )
+      if (!hasGyro) {
+        VText(
+            text = "No gyroscope sensor on this device — use the touch pad above.",
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+      }
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(Space.s2),
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Label(text = "Sensitivity", modifier = Modifier.weight(1f))
+        VButton(
+            label = "−",
+            onClick = { state.nudgePresenterSensitivity(-0.25f) },
+            modifier = Modifier.width(NUDGE_SIZE),
+            contentPadding = NUDGE_PADDING,
+            contentDescription = "Decrease sensitivity",
+        )
+        VText(
+            text = String.format(Locale.US, "%.2fx", state.presenterSensitivity),
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+        VButton(
+            label = "+",
+            onClick = { state.nudgePresenterSensitivity(0.25f) },
+            modifier = Modifier.width(NUDGE_SIZE),
+            contentPadding = NUDGE_PADDING,
+            contentDescription = "Increase sensitivity",
+        )
+      }
+      VSwitch(
+          checked = state.presenterAutoInhibit,
+          onCheckedChange = { state.togglePresenterAutoInhibit() },
+          label = "Keep Mac awake while presenting",
+      )
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        VButton(label = "Done", onClick = state::closePresenter, variant = ButtonVariant.Primary)
+      }
     }
   }
 }

@@ -169,7 +169,17 @@ pub fn power_action(action: &str, _cancel: &CancelToken) -> Result<(), String> {
         return Err("empty power command".to_string());
     }
     let refs: Vec<&str> = argv[1..].iter().map(|s| s.as_str()).collect();
-    crate::sampler::run_cmd(&argv[0], &refs).map(|_| ())
+    match crate::sampler::run_cmd(&argv[0], &refs) {
+        Ok(_) => Ok(()),
+        Err(first_err) if action == "lock" => {
+            // CGSession -suspend is absent or restricted on some macOS releases;
+            // fall back cleanly to `pmset displaysleepnow`.
+            crate::sampler::run_cmd("/usr/bin/pmset", &["displaysleepnow"])
+                .map(|_| ())
+                .map_err(|fb_err| format!("{first_err}; fallback failed: {fb_err}"))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 pub fn run_exec(r: &ExecRequest) -> Result<ExecResult, String> {
@@ -432,10 +442,9 @@ pub fn power_command(action: &str) -> Result<Vec<String>, String> {
             "displaysleepnow".to_string(),
         ]),
         "lock" => Ok(vec![
-            "/usr/bin/osascript".to_string(),
-            "-e".to_string(),
-            r#"tell application "System Events" to keystroke "q" using {control down, command down}"#
+            "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession"
                 .to_string(),
+            "-suspend".to_string(),
         ]),
         other => Err(format!(
             "unknown power action {:?} (want sleep, display_sleep, or lock)",

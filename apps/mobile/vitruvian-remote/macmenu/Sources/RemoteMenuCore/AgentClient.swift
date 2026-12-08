@@ -55,6 +55,7 @@ public struct AgentClient: Sendable {
         var tailnet: Bool?
         var findMac: FindMacStatus?
         var pauseMusic: PauseMusicStatus?
+        var inhibit: InhibitStatus?
         if status != nil {
             let (_, p): (Int?, PhoneLink?) = await fetch("/v1/phone")
             phone = p
@@ -62,6 +63,8 @@ public struct AgentClient: Sendable {
             findMac = fm
             let (_, pm): (Int?, PauseMusicStatus?) = await fetch("/v1/pausemusic")
             pauseMusic = pm
+            let (_, inh): (Int?, InhibitStatus?) = await fetch("/v1/inhibit")
+            inhibit = inh
             if let address = QRPairing.tailscaleAddress() {
                 tailnet = await answers(on: address)
             }
@@ -75,7 +78,8 @@ public struct AgentClient: Sendable {
             tailnetReachable: tailnet,
             latestPhoneApp: latest,
             findMac: findMac,
-            pauseMusic: pauseMusic
+            pauseMusic: pauseMusic,
+            inhibit: inhibit
         )
     }
 

@@ -45,6 +45,7 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let toggleClipboardSync = "toggleClipboardSync"
         public static let silenceIncomingCall = "silenceIncomingCall"
         public static let togglePauseOnCall = "togglePauseOnCall"
+        public static let toggleKeepAwake = "toggleKeepAwake"
 
         public static let all: [String] = [
             pairWithQR,
@@ -59,6 +60,7 @@ public final class RemoteToolController: @unchecked Sendable {
             toggleClipboardSync,
             silenceIncomingCall,
             togglePauseOnCall,
+            toggleKeepAwake,
         ]
     }
 
@@ -69,7 +71,10 @@ public final class RemoteToolController: @unchecked Sendable {
     public let supervisor: AgentSupervisor
     public let continuityClient: ContinuityClient
     public let commsClient: CommsClient
+    public let slice3Client: Slice3Client
     public let clipboardWatcher: ClipboardWatcher
+    private let macEventsSubscriber: MacEventsSubscriber
+    private var presenterOverlay: PresenterOverlayWindow?
     private let pickShareFile: @Sendable () -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
@@ -102,6 +107,8 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var smsRecipientDraft: String = ""
     public private(set) var smsBodyDraft: String = ""
     public private(set) var smsConfirmingSend: Bool = false
+    public private(set) var phoneMedia: PhoneMediaState = PhoneMediaState()
+    public private(set) var phoneVolume: PhoneVolumeState = PhoneVolumeState()
     private var lastStatusSent: RemotePages.StatusMark?
 
     public init(
@@ -111,6 +118,7 @@ public final class RemoteToolController: @unchecked Sendable {
         supervisor: AgentSupervisor? = nil,
         continuityClient: ContinuityClient? = nil,
         commsClient: CommsClient? = nil,
+        slice3Client: Slice3Client? = nil,
         clipboardWatcher: ClipboardWatcher? = nil,
         pickShareFile: (@Sendable () -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
@@ -130,7 +138,9 @@ public final class RemoteToolController: @unchecked Sendable {
         let resolvedContinuity = continuityClient ?? ContinuityClient(tokenURL: profile.tokenURL)
         self.continuityClient = resolvedContinuity
         self.commsClient = commsClient ?? CommsClient(continuityClient: resolvedContinuity)
+        self.slice3Client = slice3Client ?? Slice3Client(continuityClient: resolvedContinuity)
         self.clipboardWatcher = clipboardWatcher ?? ClipboardWatcher()
+        self.macEventsSubscriber = MacEventsSubscriber(baseURL: resolvedContinuity.baseURL, tokenURL: profile.tokenURL)
         self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
@@ -280,6 +290,7 @@ public final class RemoteToolController: @unchecked Sendable {
 
         let simulatedContinuity: ContinuityClient?
         let simulatedComms: CommsClient?
+        let simulatedSlice3: Slice3Client?
         if let cmdOverride = env["REMOTETOOL_AGENT_COMMAND"], cmdOverride.isEmpty {
             let client = ContinuityClient(tokenURL: extProfile.tokenURL) { _, url, _, _ in
                 switch url.path {
@@ -291,15 +302,23 @@ public final class RemoteToolController: @unchecked Sendable {
                     return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"messages\":[]}".utf8)))
                 case "/v1/phone/contacts":
                     return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"contacts\":[]}".utf8)))
+                case "/v1/phone/media":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"available\":false,\"reason\":\"\",\"active_session_id\":\"\",\"sessions\":[]}".utf8)))
+                case "/v1/phone/volume":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"streams\":[]}".utf8)))
+                case "/v1/inhibit":
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"active\":false,\"reasons\":[],\"expires_at\":null}".utf8)))
                 default:
                     return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
                 }
             }
             simulatedContinuity = client
             simulatedComms = CommsClient(continuityClient: client)
+            simulatedSlice3 = Slice3Client(continuityClient: client)
         } else {
             simulatedContinuity = nil
             simulatedComms = nil
+            simulatedSlice3 = nil
         }
 
         return RemoteToolController(
@@ -309,6 +328,7 @@ public final class RemoteToolController: @unchecked Sendable {
             supervisor: sup,
             continuityClient: simulatedContinuity,
             commsClient: simulatedComms,
+            slice3Client: simulatedSlice3,
             pollSnapshot: pollFn,
             resolveTailscaleAddress: tsFn,
             resolveLanAddress: lanFn,
@@ -391,9 +411,23 @@ public final class RemoteToolController: @unchecked Sendable {
         choiceDraft.copyFromStandalone = appSummary.hasDataToCopy || appSummary.hasMCPToken
         reconcileProcessAndPoll()
         reconcileClipboardWatcher()
+        if supervisor.allowChildSpawn {
+            macEventsSubscriber.start { [weak self] eventName, data in
+                guard eventName == "presenter", let self else { return }
+                Task { @MainActor in
+                    let overlay = self.presenterOverlay ?? PresenterOverlayWindow()
+                    self.presenterOverlay = overlay
+                    overlay.handleEventJSON(data)
+                }
+            }
+        }
     }
 
     public func stop() {
+        macEventsSubscriber.stop()
+        Task { @MainActor [weak self] in
+            self?.presenterOverlay?.hideImmediately()
+        }
         clipboardWatcher.stop()
         supervisor.stopSupervisedProcess()
         liveLock?.release()
@@ -468,7 +502,9 @@ public final class RemoteToolController: @unchecked Sendable {
             contactQueryDraft: contactQueryDraft,
             smsRecipientDraft: smsRecipientDraft,
             smsBodyDraft: smsBodyDraft,
-            smsConfirmingSend: smsConfirmingSend
+            smsConfirmingSend: smsConfirmingSend,
+            phoneMedia: phoneMedia,
+            phoneVolume: phoneVolume
         )
     }
 
@@ -873,6 +909,96 @@ public final class RemoteToolController: @unchecked Sendable {
                 setPauseOnCallEnabled(on)
             }
 
+        case RemotePages.Block.islandToggleKeepAwake:
+            let wantOn = event.isOn ?? !(lastSnapshot.inhibit?.active ?? false)
+            switch slice3Client.setInhibit(enabled: wantOn, reason: "Vitruvian Atrium") {
+            case .success(let st):
+                lastSnapshot.inhibit = st
+                notice = st.active ? "Mac will stay awake." : "Keep Mac Awake turned off."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandLockPhone:
+            switch slice3Client.lockPhone() {
+            case .success:
+                notice = "Locked paired phone."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandRefreshPhoneMedia:
+            switch slice3Client.fetchPhoneMedia() {
+            case .success(let media):
+                phoneMedia = media
+                notice = media.primarySession != nil ? "Refreshed phone media." : "No active phone media."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandPhoneMediaPrev:
+            switch slice3Client.controlPhoneMedia(action: "prev", sessionId: phoneMedia.primarySession?.sessionId) {
+            case .success(let media):
+                phoneMedia = media
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandPhoneMediaPlayPause:
+            switch slice3Client.controlPhoneMedia(action: "play_pause", sessionId: phoneMedia.primarySession?.sessionId) {
+            case .success(let media):
+                phoneMedia = media
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandPhoneMediaNext:
+            switch slice3Client.controlPhoneMedia(action: "next", sessionId: phoneMedia.primarySession?.sessionId) {
+            case .success(let media):
+                phoneMedia = media
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandRefreshPhoneVolume:
+            switch slice3Client.fetchPhoneVolume() {
+            case .success(let vol):
+                phoneVolume = vol
+                notice = "Refreshed phone volume."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandPhoneVolDownPrefix):
+            let streamName = String(b.dropFirst(RemotePages.Block.islandPhoneVolDownPrefix.count))
+            let cur = phoneVolume.streams.first(where: { $0.stream == streamName })?.percent ?? 50
+            switch slice3Client.setPhoneVolume(stream: streamName, percent: max(0, cur - 10)) {
+            case .success(let vol):
+                phoneVolume = vol
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandPhoneVolUpPrefix):
+            let streamName = String(b.dropFirst(RemotePages.Block.islandPhoneVolUpPrefix.count))
+            let cur = phoneVolume.streams.first(where: { $0.stream == streamName })?.percent ?? 50
+            switch slice3Client.setPhoneVolume(stream: streamName, percent: min(100, cur + 10)) {
+            case .success(let vol):
+                phoneVolume = vol
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandPhoneVolMutePrefix):
+            let streamName = String(b.dropFirst(RemotePages.Block.islandPhoneVolMutePrefix.count))
+            let curMuted = phoneVolume.streams.first(where: { $0.stream == streamName })?.muted ?? false
+            switch slice3Client.setPhoneVolume(stream: streamName, muted: !curMuted) {
+            case .success(let vol):
+                phoneVolume = vol
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         // --- Slice 2 Comms (Island) ---
         case RemotePages.Block.islandOpenSMS:
             return .open(Self.smsPanelID)
@@ -1168,6 +1294,18 @@ public final class RemoteToolController: @unchecked Sendable {
                 next ? "Auto-pause Mac media on call turned on" : "Auto-pause Mac media on call turned off",
                 icon: "pause.circle"
             )
+        case Command.toggleKeepAwake:
+            let currentlyActive = lastSnapshot.inhibit?.active ?? false
+            switch slice3Client.setInhibit(enabled: !currentlyActive, reason: "Vitruvian Atrium") {
+            case .success(let st):
+                lastSnapshot.inhibit = st
+                try? app.showMessage(
+                    st.active ? "Keep Mac Awake turned on" : "Keep Mac Awake turned off",
+                    icon: "bolt.shield"
+                )
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
         default:
             throw CommandRefused("Unknown command \(commandID)")
         }

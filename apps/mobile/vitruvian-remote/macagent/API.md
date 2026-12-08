@@ -1,4 +1,4 @@
-# vitruvian-remote-agent · HTTP API (v1.1 contract)
+# vitruvian-remote-agent · HTTP API (v1.25 contract)
 
 Both halves of Vitruvian Remote are built against this document: the Rust agent
 (`macagent/`) serves it, the Android app (`state/AgentClient.kt`) consumes it.
@@ -1241,3 +1241,41 @@ All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; 
 - `GET /v1/pausemusic` (read) — Returns `{"enabled":bool,"resume_after_call":bool,"paused_by_call":bool,"paused_players":[…],"last_call_state":"…"}`.
 - `POST /v1/pausemusic` (act) — Body: `{"enabled"?:bool,"resume_after_call"?:bool}`. Enables or configures opt-in automatic pausing of active macOS players (`Spotify`, `Music`, `QuickTime Player`) during incoming/active calls and resuming on `idle` only when paused by `pausemusic`.
 - Flag/env: `--pause-on-call` / `VITRUVIAN_REMOTE_PAUSE_ON_CALL` enables `pausemusic` at daemon startup (default `false`).
+
+---
+
+# v1.25: KDE Connect Slice 3 Media, Presenter, Power & Telemetry
+
+## Mac Media (`mpriscontrol`)
+
+- `GET /v1/media` (read) — Returns `{"available":bool,"reason":string,"active_player":string,"players":[{"id":string,"name":string,"playing":bool,"title":string,"artist":string,"album":string,"duration_ms":int,"position_ms":int,"can_seek":bool}]}` across running macOS media players (`Spotify`, `Music`, `QuickTime Player`, `VLC`, or `nowplaying-cli` fallback).
+- `POST /v1/media/control` (act) — Body: `{"player"?:string,"action":"play"|"pause"|"play_pause"|"next"|"prev"|"stop"|"seek","position_ms"?:int}`. Executes the requested playback/seek action and replies with the refreshed `GET /v1/media` shape.
+
+## Mac Audio & Output Device Selector (`systemvolume`)
+
+- `GET /v1/audio` (read) — Extends `{volume_percent, muted}` with `devices:[{"id":string,"name":string,"uid":string,"is_default":bool,"volume_percent":int|null,"muted":bool|null,"supports_volume":bool}]` via CoreAudio (`system_profiler` fallback).
+- `POST /v1/audio` (act) — Body: `{"volume_percent"?:int,"muted"?:bool}` (at least one required). Clamps volume to `0..100`, applies volume and/or mute state, and replies with the refreshed `GET /v1/audio` shape.
+- `POST /v1/audio/device` (act) — Body: `{"id":string}` (device ID or CoreAudio UID). Switches the default macOS output device and replies with the refreshed `GET /v1/audio` shape (`404` if unknown).
+
+## Phone Media & Volume (`mprisremote`, `remotesystemvolume`)
+
+- `GET /v1/phone/media` (act) — Query `?device_id=…`. Invokes `phone.media.state` over Phone Bridge.
+- `POST /v1/phone/media` (act) — Body: `{"device_id"?:string,"session_id"?:string,"action":"play"|"pause"|"play_pause"|"next"|"prev"|"stop"|"seek","position_ms"?:int}`. Invokes `phone.media.control`.
+- `GET /v1/phone/volume` (act) — Query `?device_id=…`. Invokes `phone.volume.get` over Phone Bridge.
+- `POST /v1/phone/volume` (act) — Body: `{"device_id"?:string,"stream":"music"|"ring"|"notification"|"alarm"|"voice_call","percent"?:int,"muted"?:bool}`. Invokes `phone.volume.set`.
+- `POST /v1/phone/events` (act) also accepts `"media.changed"` and fans updates out on `/v1/events/mac`.
+
+## Presenter Mode & Laser Overlay (`presenter`)
+
+- `POST /v1/presenter` (act) — Body: `{"action":"pointer_move"|"pointer_hide"|"next"|"prev"|"blank"|"start"|"stop","x"?:float,"y"?:float,"dx"?:float,"dy"?:float}`. Updates normalized `[0.0, 1.0]` laser coordinates, emits `presenter` on `/v1/events/mac` for `macmenu`'s click-through overlay, dispatches slide keys (`Right`/`Left`/`B`/`F5`/`Esc`), and replies `200 {"ok":true,"action":string,"active":bool,"pointer_visible":bool,"x":float,"y":float}`.
+
+## Keep Mac Awake (`screensaver-inhibit`)
+
+- `GET /v1/inhibit` (read) — Returns `{"active":bool,"reasons":[string],"expires_at":string|null}`.
+- `POST /v1/inhibit` (act) — Body: `{"enabled":bool,"reason"?:string,"ttl_seconds"?:int}` (`ttl_seconds` default `3600`, max `28800` = 8 h). Manages a supervised `caffeinate -d -i -w <pid>` assertion with automatic cleanup on disable, TTL expiry, or daemon exit, and emits `inhibit.changed` on `/v1/events/mac`.
+
+## Device Lock & Per-Device Telemetry (`lockdevice`, `battery`, `connectivity-report`)
+
+- `POST /v1/power` (act) — `action` accepts `"sleep"`, `"display_sleep"`, `"lock"` (`CGSession -suspend` with `pmset displaysleepnow` fallback), and `"restart"`.
+- `POST /v1/phone/lock` (act) — Body: `{"device_id"?:string}`. Invokes `phone.lock` over Phone Bridge.
+- `GET /v1/phone` (read) — Each entry in `devices[]` now also includes optional `battery`, `connectivity`, and `call_state` alongside the top-level primary device fields.

@@ -164,6 +164,24 @@ public struct FindMacStatus: Decodable, Equatable, Sendable {
     }
 }
 
+/// Active Keep Mac Awake assertion state from `GET /v1/inhibit`.
+public struct InhibitStatus: Decodable, Equatable, Sendable {
+    public var active: Bool
+    public var reasons: [String]
+    public var expiresAt: String?
+
+    public init(active: Bool = false, reasons: [String] = [], expiresAt: String? = nil) {
+        self.active = active
+        self.reasons = reasons
+        self.expiresAt = expiresAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case active, reasons
+        case expiresAt = "expires_at"
+    }
+}
+
 /// What `GET /v1/phone` returns: whether a phone holds its link open now.
 public struct PhoneLink: Decodable, Equatable, Sendable {
     public struct Device: Decodable, Equatable, Sendable {
@@ -173,24 +191,34 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
         public var android: String?
         /// The Vitruvian Remote version on the phone; older phones leave it out.
         public var appVersion: String?
+        public var battery: PhoneBattery?
+        public var connectivity: PhoneConnectivity?
+        public var callState: PhoneCallState?
 
         public init(
             id: String? = nil,
             name: String? = nil,
             model: String? = nil,
             android: String? = nil,
-            appVersion: String? = nil
+            appVersion: String? = nil,
+            battery: PhoneBattery? = nil,
+            connectivity: PhoneConnectivity? = nil,
+            callState: PhoneCallState? = nil
         ) {
             self.id = id
             self.name = name
             self.model = model
             self.android = android
             self.appVersion = appVersion
+            self.battery = battery
+            self.connectivity = connectivity
+            self.callState = callState
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, name, model, android
+            case id, name, model, android, battery, connectivity
             case appVersion = "app_version"
+            case callState = "call_state"
         }
     }
 
@@ -201,6 +229,7 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
     public var battery: PhoneBattery?
     public var connectivity: PhoneConnectivity?
     public var callState: PhoneCallState?
+    public var devices: [Device]?
 
     public init(
         connected: Bool,
@@ -209,7 +238,8 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
         tools: [String]? = nil,
         battery: PhoneBattery? = nil,
         connectivity: PhoneConnectivity? = nil,
-        callState: PhoneCallState? = nil
+        callState: PhoneCallState? = nil,
+        devices: [Device]? = nil
     ) {
         self.connected = connected
         self.device = device
@@ -218,10 +248,11 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
         self.battery = battery
         self.connectivity = connectivity
         self.callState = callState
+        self.devices = devices
     }
 
     enum CodingKeys: String, CodingKey {
-        case connected, device, since, tools, battery, connectivity
+        case connected, device, since, tools, battery, connectivity, devices
         case callState = "call_state"
     }
 
@@ -295,6 +326,8 @@ public struct StatusSnapshot: Equatable, Sendable {
     public var findMac: FindMacStatus?
     /// PauseMusic state (`GET /v1/pausemusic`).
     public var pauseMusic: PauseMusicStatus?
+    /// Keep Mac Awake state (`GET /v1/inhibit`).
+    public var inhibit: InhibitStatus?
 
     public init(
         state: AgentState,
@@ -303,7 +336,8 @@ public struct StatusSnapshot: Equatable, Sendable {
         tailnetReachable: Bool? = nil,
         latestPhoneApp: String? = nil,
         findMac: FindMacStatus? = nil,
-        pauseMusic: PauseMusicStatus? = nil
+        pauseMusic: PauseMusicStatus? = nil,
+        inhibit: InhibitStatus? = nil
     ) {
         self.state = state
         self.health = health
@@ -312,6 +346,7 @@ public struct StatusSnapshot: Equatable, Sendable {
         self.latestPhoneApp = latestPhoneApp
         self.findMac = findMac
         self.pauseMusic = pauseMusic
+        self.inhibit = inhibit
     }
 
     /// Said only when the linked phone runs an older Vitruvian Remote than the

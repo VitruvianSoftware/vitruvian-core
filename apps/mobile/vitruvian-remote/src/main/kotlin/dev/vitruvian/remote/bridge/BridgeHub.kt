@@ -162,7 +162,7 @@ public object BridgePermissions {
               id = NOTIFICATIONS,
               label = "Notification access",
               permission = null,
-              tools = "notifications.list, reply, dismiss",
+              tools = "notifications.list, reply, dismiss, phone.media.state, phone.media.control",
               howTo =
                   "Turn on notification access: Settings → Notifications → Device & app " +
                       "notifications → Vitruvian Remote.",
@@ -172,7 +172,7 @@ public object BridgePermissions {
               id = ACCESSIBILITY,
               label = "Screen control",
               permission = null,
-              tools = "screen.tree, screenshot, tap, long_press, swipe, type, key",
+              tools = "screen.tree, screenshot, tap, long_press, swipe, type, key, phone.lock",
               howTo = "Turn on the service: Settings → Accessibility → Vitruvian Remote → turn on.",
               settingsAction = Settings.ACTION_ACCESSIBILITY_SETTINGS,
           ),

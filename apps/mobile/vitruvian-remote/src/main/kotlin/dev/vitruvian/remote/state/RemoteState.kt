@@ -853,6 +853,55 @@ public class RemoteState(
   public var agentAudio: AgentAudio? by mutableStateOf(null)
     private set
 
+  /** Live Now Playing state from `GET /v1/media` (`mpriscontrol`). */
+  public var agentMedia: AgentMediaState? by mutableStateOf(null)
+    private set
+
+  /** Active Keep Mac Awake assertion from `GET /v1/inhibit`. */
+  public var agentInhibit: AgentInhibitState? by mutableStateOf(null)
+    private set
+
+  /** Auto-pause-media-on-call status from `GET /v1/pausemusic`. */
+  public var agentPauseMusic: AgentPauseMusicState? by mutableStateOf(null)
+    private set
+
+  public var selectedMediaPlayerId: String by mutableStateOf("")
+    private set
+
+  public var audioDevicePickerOpen: Boolean by mutableStateOf(false)
+    private set
+
+  public var inhibitPending: Boolean by mutableStateOf(false)
+    private set
+
+  public var pauseMusicPending: Boolean by mutableStateOf(false)
+    private set
+
+  public var presenterOpen: Boolean by mutableStateOf(false)
+    private set
+
+  public var presenterGyroEnabled: Boolean by mutableStateOf(false)
+    private set
+
+  public var presenterSensitivity: Float by mutableStateOf(1.0f)
+    private set
+
+  public var presenterAutoInhibit: Boolean by mutableStateOf(true)
+    private set
+
+  public var presenterPointerVisible: Boolean by mutableStateOf(false)
+    private set
+
+  public var presenterPointerX: Float by mutableStateOf(0.5f)
+    private set
+
+  public var presenterPointerY: Float by mutableStateOf(0.5f)
+    private set
+
+  private var presenterMoveInFlight: Boolean = false
+  private var presenterPendingDx: Float = 0f
+  private var presenterPendingDy: Float = 0f
+
   // The v1.2 read surface.
   public var agentClaudeSessions: List<AgentClaudeSession>? by mutableStateOf(null)
     private set
@@ -2043,16 +2092,55 @@ public class RemoteState(
    * an extra helper, so the plate says that in as many words rather than keeping a track title that
    * was invented in a mock. The transport buttons underneath are real HID and stay.
    */
+  public val activeMediaPlayer: AgentMediaPlayer?
+    get() {
+      if (isDemoMode) return null
+      val m = agentMedia ?: return null
+      val players = m.players
+      if (players.isEmpty()) return null
+      return players.firstOrNull { it.id == selectedMediaPlayerId }
+          ?: players.firstOrNull { it.id == m.activePlayer }
+          ?: players.firstOrNull()
+    }
+
+  public val isMediaPlaying: Boolean
+    get() = if (isDemoMode) playing else activeMediaPlayer?.playing ?: false
+
+  public val mediaProgress: Float?
+    get() {
+      if (isDemoMode) return TRACK_PERCENT / 100f
+      val p = activeMediaPlayer ?: return null
+      if (p.durationMs <= 0L) return null
+      return Slice3Policy.mediaProgressFraction(p.positionMs, p.durationMs)
+    }
+
   public val mediaTitle: String
     get() =
         when {
-          !isDemoMode -> "Now playing · n/a"
-          playing -> "Ambient Works 85–92"
-          else -> "Paused"
+          isDemoMode -> if (playing) "Ambient Works 85–92" else "Paused"
+          activeMediaPlayer != null ->
+              activeMediaPlayer!!.title.ifBlank { activeMediaPlayer!!.name }
+          agentMedia != null -> agentMedia!!.reason.ifBlank { "No active player" }
+          else -> "Now playing · n/a"
         }
 
   public val mediaSub: String
-    get() = if (isDemoMode) "2:41 / 4:03" else "no public API without extra tools"
+    get() {
+      if (isDemoMode) return "2:41 / 4:03"
+      val p = activeMediaPlayer
+      if (p == null) {
+        return if (agentMedia != null) "Start Spotify, Music, VLC, or QuickTime on your Mac"
+        else "no public API without extra tools"
+      }
+      val who = listOf(p.artist, p.album).filter { it.isNotBlank() }.joinToString(" · ")
+      val time =
+          if (p.durationMs > 0L) {
+            "${Slice3Policy.formatMediaDurationMs(p.positionMs)} / ${Slice3Policy.formatMediaDurationMs(p.durationMs)}"
+          } else {
+            ""
+          }
+      return listOf(who, time).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { p.name }
+    }
 
   /** The volume the MAC reports, not the one we guessed. Null when nothing has said. */
   public val volumeValue: String
@@ -8280,16 +8368,28 @@ public class RemoteState(
   // before anyone treats these numbers as telemetry.
 
   public fun togglePlay() {
+    if (!isDemoMode && paired && (agentMedia?.available == true || hid == null)) {
+      mediaAction("play_pause")
+      return
+    }
     playing = !playing
     sendHid(HidAction.PlayPause)
   }
 
   public fun previousTrack() {
+    if (!isDemoMode && paired && (agentMedia?.available == true || hid == null)) {
+      mediaAction("prev")
+      return
+    }
     log("info", "media · previous")
     sendHid(HidAction.PreviousTrack)
   }
 
   public fun nextTrack() {
+    if (!isDemoMode && paired && (agentMedia?.available == true || hid == null)) {
+      mediaAction("next")
+      return
+    }
     log("info", "media · next")
     sendHid(HidAction.NextTrack)
   }
@@ -8305,6 +8405,19 @@ public class RemoteState(
    */
   public fun nudgeVolume(delta: Int) {
     volume = (volume + delta).coerceIn(0, 100)
+    if (!isDemoMode && paired && hid == null) {
+      val base = agentAudio?.volumePercent ?: volume
+      val target = (base + delta).coerceIn(0, 100)
+      val client = actClient("audio")
+      if (client != null) {
+        scope.launch {
+          runCatching { client.setAudio(volumePercent = target) }
+              .onSuccess { agentAudio = it }
+              .onFailure { e -> log("warn", "audio · ${e.message ?: "volume failed"}") }
+        }
+        return
+      }
+    }
     sendHid(if (delta >= 0) HidAction.VolumeUp else HidAction.VolumeDown)
   }
 
@@ -8505,6 +8618,274 @@ public class RemoteState(
   public fun onRemoteScreenVisited() {
     bluetoothCoordinator.onRemoteScreenVisited()
     syncBluetoothState()
+    if (!isDemoMode && paired) {
+      scope.launch { refreshRemoteExtras() }
+    }
+  }
+
+  private suspend fun refreshRemoteExtras() {
+    if (agentUrl.isBlank() || !paired) return
+    val client = hostClient()
+    runCatching { client.audio() }.onSuccess { agentAudio = it }
+    runCatching { client.media() }
+        .onSuccess { media ->
+          agentMedia = media
+          if (selectedMediaPlayerId.isNotBlank() &&
+              media.players.none { it.id == selectedMediaPlayerId }) {
+            selectedMediaPlayerId = media.activePlayer
+          }
+        }
+    runCatching { client.inhibit() }.onSuccess { agentInhibit = it }
+    runCatching { client.pauseMusic() }.onSuccess { agentPauseMusic = it }
+  }
+
+  public fun selectMediaPlayer(playerId: String) {
+    selectedMediaPlayerId = playerId
+  }
+
+  public fun mediaAction(action: String, positionMs: Long? = null) {
+    if (isDemoMode) {
+      when (action) {
+        "play" -> playing = true
+        "pause",
+        "stop" -> playing = false
+        "play_pause" -> playing = !playing
+      }
+      log("info", "media · $action")
+      return
+    }
+    val targetPlayer = activeMediaPlayer?.id?.takeIf { it.isNotBlank() }
+    val client = actClient("media") ?: return
+    scope.launch {
+      runCatching {
+            client.mediaControl(action = action, player = targetPlayer, positionMs = positionMs)
+          }
+          .onSuccess { updated ->
+            agentMedia = updated
+            log("info", "media · $action")
+          }
+          .onFailure { e -> log("warn", "media · ${e.message ?: "failed"}") }
+    }
+  }
+
+  public fun seekRelativeMedia(deltaMs: Long) {
+    val player = activeMediaPlayer ?: return
+    if (!player.canSeek) return
+    val target = (player.positionMs + deltaMs).coerceIn(0L, player.durationMs.coerceAtLeast(0L))
+    mediaAction(action = "seek", positionMs = target)
+  }
+
+  public fun seekMediaFraction(fraction: Float) {
+    val player = activeMediaPlayer ?: return
+    if (!player.canSeek || player.durationMs <= 0L) return
+    val target = (fraction.coerceIn(0f, 1f) * player.durationMs).toLong()
+    mediaAction(action = "seek", positionMs = target)
+  }
+
+  public fun toggleMacMute() {
+    if (isDemoMode) {
+      volume = if (volume == 0) 62 else 0
+      return
+    }
+    val nextMuted = !(agentAudio?.muted ?: false)
+    val client = actClient("audio") ?: return
+    scope.launch {
+      runCatching { client.setAudio(muted = nextMuted) }
+          .onSuccess { updated ->
+            agentAudio = updated
+            log("info", if (updated.muted) "audio · muted" else "audio · unmuted")
+          }
+          .onFailure { e -> log("warn", "audio · ${e.message ?: "mute failed"}") }
+    }
+  }
+
+  public fun updateAudioDevicePickerOpen(open: Boolean) {
+    audioDevicePickerOpen = open
+  }
+
+  public fun selectAudioDevice(deviceId: String) {
+    audioDevicePickerOpen = false
+    if (isDemoMode) return
+    val client = actClient("audio") ?: return
+    scope.launch {
+      runCatching { client.setAudioDevice(deviceId) }
+          .onSuccess { updated ->
+            agentAudio = updated
+            val label = updated.devices.firstOrNull { it.isDefault }?.name ?: deviceId
+            log("ok", "audio · output set to $label")
+          }
+          .onFailure { e -> log("warn", "audio · ${e.message ?: "device switch failed"}") }
+    }
+  }
+
+  public fun toggleKeepAwake() {
+    if (isDemoMode) {
+      val next = !(agentInhibit?.active ?: false)
+      agentInhibit =
+          AgentInhibitState(
+              active = next,
+              reasons = if (next) listOf("vitruvian-remote") else emptyList(),
+              expiresAt = null,
+          )
+      return
+    }
+    if (inhibitPending) return
+    val client = actClient("keep awake") ?: return
+    val next = !(agentInhibit?.active ?: false)
+    inhibitPending = true
+    scope.launch {
+      try {
+        runCatching {
+              client.setInhibit(
+                  enabled = next,
+                  reason = "vitruvian-remote",
+                  ttlSeconds = Slice3Policy.DEFAULT_INHIBIT_TTL_SECONDS,
+              )
+            }
+            .onSuccess { updated ->
+              agentInhibit = updated
+              log(
+                  "ok",
+                  if (updated.active) "power · keeping $hostShortName awake"
+                  else "power · normal sleep restored",
+              )
+            }
+            .onFailure { e -> log("warn", "keep awake · ${e.message ?: "failed"}") }
+      } finally {
+        inhibitPending = false
+      }
+    }
+  }
+
+  public fun openPresenter() {
+    presenterOpen = true
+    if (!isDemoMode &&
+        paired &&
+        agentUrl.isNotBlank() &&
+        presenterAutoInhibit &&
+        agentInhibit?.active != true) {
+      val client = hostClient()
+      scope.launch {
+        runCatching {
+              client.setInhibit(
+                  enabled = true,
+                  reason = "presenter",
+                  ttlSeconds = Slice3Policy.DEFAULT_INHIBIT_TTL_SECONDS,
+              )
+            }
+            .onSuccess { agentInhibit = it }
+      }
+    }
+  }
+
+  public fun closePresenter() {
+    presenterOpen = false
+    presenterGyroEnabled = false
+    presenterPointerVisible = false
+    presenterPendingDx = 0f
+    presenterPendingDy = 0f
+    if (!isDemoMode && paired && agentUrl.isNotBlank()) {
+      val client = hostClient()
+      scope.launch {
+        runCatching { client.presenter(action = "pointer_hide") }
+        if (presenterAutoInhibit && agentInhibit?.reasons?.contains("presenter") == true) {
+          runCatching { client.setInhibit(enabled = false, reason = "presenter") }
+              .onSuccess { agentInhibit = it }
+        }
+      }
+    }
+  }
+
+  public fun togglePresenterGyro() {
+    presenterGyroEnabled = !presenterGyroEnabled
+  }
+
+  public fun nudgePresenterSensitivity(delta: Float) {
+    presenterSensitivity = (presenterSensitivity + delta).coerceIn(0.4f, 2.5f)
+  }
+
+  public fun togglePresenterAutoInhibit() {
+    presenterAutoInhibit = !presenterAutoInhibit
+  }
+
+  public fun presenterAction(action: String) {
+    if (isDemoMode) {
+      if (action == "pointer_hide") presenterPointerVisible = false
+      log("info", "presenter · $action")
+      return
+    }
+    val client = actClient("presenter") ?: return
+    scope.launch {
+      runCatching { client.presenter(action = action) }
+          .onSuccess { st ->
+            presenterPointerVisible = st.pointerVisible
+            presenterPointerX = st.x
+            presenterPointerY = st.y
+            if (action != "pointer_move") {
+              log("info", "presenter · $action")
+            }
+          }
+          .onFailure { e -> log("warn", "presenter · ${e.message ?: "failed"}") }
+    }
+  }
+
+  public fun presenterMoveBy(dx: Float, dy: Float) {
+    if (!dx.isFinite() || !dy.isFinite() || (dx == 0f && dy == 0f)) return
+    presenterPointerVisible = true
+    presenterPointerX = (presenterPointerX + dx).coerceIn(0f, 1f)
+    presenterPointerY = (presenterPointerY + dy).coerceIn(0f, 1f)
+    if (isDemoMode || !paired || agentUrl.isBlank()) return
+    val client = hostClient()
+    presenterPendingDx += dx
+    presenterPendingDy += dy
+    if (presenterMoveInFlight) return
+    presenterMoveInFlight = true
+    scope.launch {
+      try {
+        while (presenterPendingDx != 0f || presenterPendingDy != 0f) {
+          val sendDx = presenterPendingDx
+          val sendDy = presenterPendingDy
+          presenterPendingDx = 0f
+          presenterPendingDy = 0f
+          runCatching { client.presenter(action = "pointer_move", dx = sendDx, dy = sendDy) }
+              .onSuccess { st ->
+                presenterPointerVisible = st.pointerVisible
+                presenterPointerX = st.x
+                presenterPointerY = st.y
+              }
+        }
+      } finally {
+        presenterMoveInFlight = false
+      }
+    }
+  }
+
+  public fun togglePauseOnCall() {
+    if (isDemoMode) {
+      val next = !(agentPauseMusic?.pauseOnCall ?: false)
+      agentPauseMusic = AgentPauseMusicState(pauseOnCall = next, autoPaused = false, inCall = false)
+      return
+    }
+    if (pauseMusicPending) return
+    val client = actClient("pause on call") ?: return
+    val next = !(agentPauseMusic?.pauseOnCall ?: false)
+    pauseMusicPending = true
+    scope.launch {
+      try {
+        runCatching { client.setPauseMusic(next) }
+            .onSuccess { updated ->
+              agentPauseMusic = updated
+              log(
+                  "ok",
+                  if (updated.pauseOnCall) "media · pause Mac music on call enabled"
+                  else "media · pause Mac music on call disabled",
+              )
+            }
+            .onFailure { e -> log("warn", "pause on call · ${e.message ?: "failed"}") }
+      } finally {
+        pauseMusicPending = false
+      }
+    }
   }
 
   /** Dispatches the action button of the Remote screen's Bluetooth readiness banner. */
@@ -8930,7 +9311,19 @@ public class RemoteState(
         Derive.PollSource.Host -> Unit
         Derive.PollSource.Processes ->
             runCatching { client.processes() }.onSuccess { agentProcesses = it }
-        Derive.PollSource.Audio -> runCatching { client.audio() }.onSuccess { agentAudio = it }
+        Derive.PollSource.Audio -> {
+          runCatching { client.audio() }.onSuccess { agentAudio = it }
+          runCatching { client.media() }
+              .onSuccess { media ->
+                agentMedia = media
+                if (selectedMediaPlayerId.isNotBlank() &&
+                    media.players.none { it.id == selectedMediaPlayerId }) {
+                  selectedMediaPlayerId = media.activePlayer
+                }
+              }
+          runCatching { client.inhibit() }.onSuccess { agentInhibit = it }
+          runCatching { client.pauseMusic() }.onSuccess { agentPauseMusic = it }
+        }
         Derive.PollSource.ClaudeSessions ->
             runCatching { client.claudeSessions() }.onSuccess { agentClaudeSessions = it }
         Derive.PollSource.Sessions ->
@@ -9529,8 +9922,19 @@ public class RemoteState(
     }
   }
 
-  /** Ctrl+Cmd+Q. Distinct from Sleep: this demands a password on return, sleep does not. */
+  /** Ctrl+Cmd+Q or Mac helper `/v1/power` `"lock"`. */
   public fun lock() {
+    if (!isDemoMode && hid == null && paired) {
+      val client = actClient("power")
+      if (client != null) {
+        scope.launch {
+          runCatching { client.power("lock") }
+              .onSuccess { log("ok", "power · screen locked") }
+              .onFailure { e -> log("warn", "power · lock failed: ${e.message ?: "error"}") }
+        }
+        return
+      }
+    }
     log("ok", "power · screen locked")
     sendHid(HidAction.LockScreen)
   }

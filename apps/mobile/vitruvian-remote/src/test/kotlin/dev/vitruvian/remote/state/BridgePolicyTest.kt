@@ -37,7 +37,12 @@ import org.junit.runners.Suite
  * writes a copy of the inbox into SharedPreferences without anything looking wrong.
  */
 @RunWith(Suite::class)
-@Suite.SuiteClasses(BridgePolicyCases::class, ContinuityPolicyTest::class, CommsPolicyTest::class)
+@Suite.SuiteClasses(
+    BridgePolicyCases::class,
+    ContinuityPolicyTest::class,
+    CommsPolicyTest::class,
+    Slice3PolicyTest::class,
+)
 public class BridgePolicyTest
 
 public class BridgePolicyCases {
