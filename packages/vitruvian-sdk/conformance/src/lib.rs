@@ -29,12 +29,13 @@ pub mod session;
 
 pub use cli::{check, check_to, main_with_args, parse_args, resolve_folder, Options, ParseOutcome};
 pub use protocol::{
-    check_params, is_block, is_chips, is_choice, is_count, is_equivalent, is_flag, is_id,
-    is_number, is_saved, is_since, is_state, is_text, is_tree, is_ui_text, is_whole, kind_of,
-    misnamed, name_rule_broken, newer_than, Failure, MsgKind, ANSWER_SECONDS, EXIT_SECONDS,
-    FEATURES, FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS, MAX_BLOCKS, MAX_CHOICE_OPTIONS,
-    MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME, MAX_STATUS_AFTER_REFUSAL, MAX_TREE_BYTES,
-    METHOD_NOT_FOUND, NEEDS_ID, NOT_IN_USES, STATES, UNAVAILABLE, VERSIONS,
+    check_params, is_actions, is_block, is_chips, is_choice, is_count, is_equivalent, is_flag,
+    is_id, is_message, is_number, is_saved, is_since, is_state, is_text, is_tree, is_ui_text,
+    is_whole, kind_of, misnamed, name_rule_broken, newer_than, Failure, MsgKind, ANSWER_SECONDS,
+    EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS, MAX_ACTIONS,
+    MAX_BLOCKS, MAX_CHOICE_OPTIONS, MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME,
+    MAX_STATUS_AFTER_REFUSAL, MAX_TREE_BYTES, METHOD_NOT_FOUND, NEEDS_ID, NOT_IN_USES, STATES,
+    UNAVAILABLE, VERSIONS,
 };
 pub use session::{an_older_app, Link, Run, TempDir, Transport};
 

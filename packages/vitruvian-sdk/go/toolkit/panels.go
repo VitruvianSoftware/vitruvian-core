@@ -42,7 +42,8 @@ type PanelEvent struct {
 	Value any
 }
 
-// Row is, for a tap on a row of a list, the row's id.
+// Row is, for a tap on a row of a list or an item of an actions bar, the
+// tapped row's or action's id.
 func (e PanelEvent) Row() (string, bool) {
 	if e.Kind != "tap" {
 		return "", false
@@ -50,6 +51,9 @@ func (e PanelEvent) Row() (string, bool) {
 	row, ok := e.Value.(string)
 	return row, ok
 }
+
+// Action is, for a tap on an actions bar, the pressed action's id.
+func (e PanelEvent) Action() (string, bool) { return e.Row() }
 
 // Text is, for submit and change, the field's text. For the change of a
 // choice it is the picked option's value.

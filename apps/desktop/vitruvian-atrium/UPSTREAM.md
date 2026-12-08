@@ -139,6 +139,8 @@ byte identical to upstream except `.gitignore` (listed below). Left out:
 GPL-3.0 §5(a) requires a notice that the work was modified, with a date. This log
 is that notice. Add an entry for every change to upstream files.
 
+- **2026-12-07**: Added native rendering for rich extension SDK blocks (`ui.actions`, `ui.messages`, `ui.richRows`, `ui.composer`) and bottom-anchored `ToolScrollView` scrolling, and bumped the pinned tool protocol digest. Upstream files changed:
+  - `Sources/VitruvianAtrium/UI/Notch/NotchView.swift`: wrapped hosted extension panels in `ToolScrollView` so `scrollToBottom` trees auto-scroll on open and update.
 - **2026-12-05**: Removed `.contentTransition(.numericText(...))` across all live-updating numeric readouts because macOS SwiftUI rasterizes every intermediate glyph scale into CoreGraphics' process-global `CGFontCacheGetLocalCache`, permanently leaking ~1.3 MB of font-cache strikes per numeric transition. Upstream files changed:
   - `Sources/VitruvianAtrium/UI/Notch/NotchComponents.swift`: changed `NotchRollingDigits.body(content:)` to return `content` without `.contentTransition(.numericText(countsDown:))` or `.animation(...)`.
   - `Sources/VitruvianAtrium/UI/Notch/NotchCapsuleViews.swift`: removed `.contentTransition(.numericText())` and its `.animation(...)` on `NotchCapsuleNoticeView`'s level readout.

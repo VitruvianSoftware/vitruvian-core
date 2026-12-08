@@ -55,6 +55,7 @@ pub fn enum_name(owner: &str, field: &str) -> Option<&'static str> {
         ("uiEventParams", "event") => "UIEventKind",
         ("textBlock", "style") => "TextStyle",
         ("buttonBlock", "style") => "ButtonStyle",
+        ("uiAction", "style") => "ButtonStyle",
         ("fieldBlock", "kind") => "FieldKind",
         ("uiStatusParams", "state") => "StatusState",
         ("statusContribution", "placement") => "StatusPlacement",

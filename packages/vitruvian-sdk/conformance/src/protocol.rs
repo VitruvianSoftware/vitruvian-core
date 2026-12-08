@@ -34,7 +34,9 @@ pub const EXIT_SECONDS: u64 = 2;
 
 pub const MAX_TREE_BYTES: usize = 262_144;
 pub const MAX_BLOCKS: usize = 200;
-pub const NEEDS_ID: &[&str] = &["button", "toggle", "field", "list", "choice", "chips"];
+pub const NEEDS_ID: &[&str] = &[
+    "button", "toggle", "field", "list", "choice", "chips", "actions",
+];
 pub const VERSIONS: &[&str] = &["1", "2"];
 
 /// What this app says it has beyond the first release of the protocol version,
@@ -50,11 +52,16 @@ pub const FEATURES: &[&str] = &[
     "notify.notice",
     "ui.slot",
     "preferences.folder",
+    "ui.actions",
+    "ui.messages",
+    "ui.richRows",
+    "ui.composer",
 ];
 
 pub const STATES: &[&str] = &["none", "ok", "busy", "attention", "failure"];
 pub const MAX_CHOICE_OPTIONS: usize = 64;
 pub const MAX_CHOICE_VALUE: usize = 128;
+pub const MAX_ACTIONS: usize = 8;
 
 /// The longest a name may be: a block's id, a list row's id. The app's rule is
 /// `ManifestRules.isWellFormedName`, with `ManifestLimits.maxNameLength`.
@@ -260,6 +267,45 @@ pub fn is_chips(value: &Value) -> bool {
     value.get("title").map_or(true, is_ui_text) && value.get("enabled").map_or(true, is_flag)
 }
 
+/// An actions bar's own fields: 1 to 8 items, each with a unique id and title.
+pub fn is_actions(value: &Value) -> bool {
+    let items = match value.get("items").and_then(|v| v.as_arr()) {
+        Some(items) if (1..=MAX_ACTIONS).contains(&items.len()) => items,
+        _ => return false,
+    };
+    let mut seen = HashSet::with_capacity(items.len());
+    for item in items {
+        if !item.is_dict() || !item.get("title").is_some_and(is_ui_text) {
+            return false;
+        }
+        let id = match item.get("id").and_then(|v| v.as_str()) {
+            Some(s) => s,
+            None => return false,
+        };
+        if !item.get("icon").map_or(true, is_text)
+            || !item.get("style").map_or(true, |s| {
+                s.as_str()
+                    .is_some_and(|v| matches!(v, "plain" | "prominent" | "destructive"))
+            })
+            || !item.get("enabled").map_or(true, is_flag)
+        {
+            return false;
+        }
+        seen.insert(id);
+    }
+    seen.len() == items.len()
+}
+
+/// A message bubble's own fields: required text, optional sender, timestamp, outgoing, avatar, caption.
+pub fn is_message(value: &Value) -> bool {
+    value.get("text").is_some_and(is_ui_text)
+        && value.get("sender").map_or(true, is_ui_text)
+        && value.get("timestamp").map_or(true, is_ui_text)
+        && value.get("outgoing").map_or(true, is_flag)
+        && value.get("avatar").map_or(true, is_text)
+        && value.get("caption").map_or(true, is_ui_text)
+}
+
 /// A block: a kind, and an id where its kind needs one, which is text on any
 /// block that has one.
 pub fn is_block(value: &Value) -> bool {
@@ -276,6 +322,8 @@ pub fn is_block(value: &Value) -> bool {
             .map_or(true, |id| matches!(id, Value::Null) || is_text(id))
         && (kind != "choice" || is_choice(value))
         && (kind != "chips" || is_chips(value))
+        && (kind != "actions" || is_actions(value))
+        && (kind != "message" || is_message(value))
         && (kind != "heading" || value.get("section").map_or(true, is_flag))
         && (!HAS_HELP.contains(&kind) || value.get("help").map_or(true, is_ui_text))
 }
@@ -357,8 +405,40 @@ pub fn misnamed(tree: &Value, panel: &str) -> Option<String> {
                 ));
             }
         }
+        let is_actions_block = block.get("type").and_then(|v| v.as_str()) == Some("actions");
+        let actions_items = if is_actions_block {
+            block.get("items").and_then(|v| v.as_arr()).unwrap_or(&[])
+        } else {
+            &[]
+        };
+        for item in actions_items {
+            if !item.is_dict() {
+                continue;
+            }
+            let item_id = match item.get("id") {
+                Some(v) if is_text(v) => v,
+                _ => continue,
+            };
+            let item_id_str = item_id.as_str().unwrap_or("");
+            if let Some(rule) = name_rule_broken(item_id_str) {
+                return Some(format!(
+                    "the page of {} has action id {} in actions {}, which is not a valid name ({}): {}",
+                    panel,
+                    item_id.py_repr(),
+                    named_repr,
+                    rule,
+                    refused
+                ));
+            }
+        }
     }
     None
+}
+
+fn has_rich_row_fields(obj: &Value) -> bool {
+    obj.has("avatar")
+        || obj.has("badge")
+        || obj.get("emphasis").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// What a page of `panel` holds that an app with only these features does not
@@ -366,6 +446,12 @@ pub fn misnamed(tree: &Value, panel: &str) -> Option<String> {
 pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Option<String> {
     let have: &[String] = features.unwrap_or(&[]);
     let has = |feat: &str| have.iter().any(|f| f == feat);
+    if tree.get("scrollToBottom").and_then(|v| v.as_bool()) == Some(true) && !has("ui.composer") {
+        return Some(format!(
+            "the page of {} sets scrollToBottom, which an app without ui.composer ignores: ask supports first",
+            panel
+        ));
+    }
     let blocks = tree.get("blocks").and_then(|v| v.as_arr()).unwrap_or(&[]);
     for block in blocks {
         let kind = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -375,20 +461,63 @@ pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Opt
                 panel
             ));
         }
-        if has("ui.sections") {
-            continue;
-        }
-        if kind == "heading" && block.get("section").and_then(|v| v.as_bool()) == Some(true) {
+        if kind == "actions" && !has("ui.actions") {
             return Some(format!(
-                "the page of {} holds a heading that starts a section, which an app without ui.sections draws as a plain heading: ask supports first",
+                "the page of {} holds actions, which an app without ui.actions draws as fallback text: ask supports first, and send button blocks",
                 panel
             ));
         }
-        if HAS_HELP.contains(&kind) && block.has("help") {
+        if kind == "message" && !has("ui.messages") {
             return Some(format!(
-                "the page of {} holds help on a {}, which an app without ui.sections leaves out: ask supports first, and send a text after the control",
-                panel, kind
+                "the page of {} holds message, which an app without ui.messages draws as fallback text: ask supports first, and send text blocks",
+                panel
             ));
+        }
+        if !has("ui.richRows") {
+            if kind == "row" && has_rich_row_fields(block) {
+                return Some(format!(
+                    "the page of {} uses avatar, badge or emphasis on a row, which an app without ui.richRows leaves out: ask supports first",
+                    panel
+                ));
+            }
+            if kind == "list"
+                && block
+                    .get("rows")
+                    .and_then(|v| v.as_arr())
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(has_rich_row_fields)
+            {
+                return Some(format!(
+                    "the page of {} uses avatar, badge or emphasis on a list row, which an app without ui.richRows leaves out: ask supports first",
+                    panel
+                ));
+            }
+        }
+        if !has("ui.composer")
+            && kind == "field"
+            && (block.has("submitTitle")
+                || block.has("submitIcon")
+                || block.get("clearOnSubmit").and_then(|v| v.as_bool()) == Some(true))
+        {
+            return Some(format!(
+                "the page of {} uses submitTitle, submitIcon or clearOnSubmit on a field, which an app without ui.composer ignores: ask supports first",
+                panel
+            ));
+        }
+        if !has("ui.sections") {
+            if kind == "heading" && block.get("section").and_then(|v| v.as_bool()) == Some(true) {
+                return Some(format!(
+                    "the page of {} holds a heading that starts a section, which an app without ui.sections draws as a plain heading: ask supports first",
+                    panel
+                ));
+            }
+            if HAS_HELP.contains(&kind) && block.has("help") {
+                return Some(format!(
+                    "the page of {} holds help on a {}, which an app without ui.sections leaves out: ask supports first, and send a text after the control",
+                    panel, kind
+                ));
+            }
         }
     }
     None
@@ -397,6 +526,9 @@ pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Opt
 /// A page: at most 200 blocks, and at most 262,144 bytes as JSON.
 pub fn is_tree(value: &Value) -> bool {
     if !value.is_dict() {
+        return false;
+    }
+    if !value.get("scrollToBottom").map_or(true, is_flag) {
         return false;
     }
     let blocks = match value.get("blocks").and_then(|v| v.as_arr()) {

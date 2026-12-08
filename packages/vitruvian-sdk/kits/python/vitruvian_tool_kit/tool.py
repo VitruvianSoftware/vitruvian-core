@@ -105,6 +105,15 @@ class Feature:
     FOLDER_PICKER = "preferences.folder"
     """`picker: "folder"` on a text preference: a Choose… button that picks
     a folder."""
+    ACTIONS = "ui.actions"
+    """The `actions` horizontal button bar block."""
+    MESSAGES = "ui.messages"
+    """The `message` conversation bubble block."""
+    RICH_ROWS = "ui.richRows"
+    """Optional `avatar`, `badge` and `emphasis` on `row` and `list` rows."""
+    COMPOSER = "ui.composer"
+    """Optional `submitTitle`, `submitIcon` and `clearOnSubmit` on `field`,
+    plus `scrollToBottom` on `UITree`."""
 
 
 class CommandRefused(Exception):
