@@ -1541,4 +1541,123 @@ public class MockHostWalkTest {
       server.stop(0)
     }
   }
+
+  // --- per-kind push switches (API v1.27) ---------------------------------
+
+  @Test
+  public fun `parseNotifyStatus keeps the Mac's kind order and reads an older helper as no kinds`() {
+    // Deliberately not alphabetical, so a parser that sorts or hashes the keys fails here.
+    val healthz =
+        """{"ok":true,"notify":{"configured":true,"enabled":true,"topic":"t",""" +
+            """"kinds":{"questions":true,"waiting":false,"turns":false,"prs":false,""" +
+            """"antigravity":false,"mac":true}}}"""
+    val status = AgentClient.parseNotifyStatus(healthz)
+    assertTrue(status.configured)
+    assertTrue(status.enabled)
+    assertEquals("t", status.topic)
+    assertEquals(
+        listOf("questions", "waiting", "turns", "prs", "antigravity", "mac"),
+        status.kinds.keys.toList(),
+    )
+    assertEquals(listOf(true, false, false, false, false, true), status.kinds.values.toList())
+
+    // An older helper sends notify without kinds: no switches, everything else unchanged.
+    val old =
+        AgentClient.parseNotifyStatus(
+            """{"notify":{"configured":true,"enabled":false,"topic":"t"}}""")
+    assertTrue(old.configured)
+    assertFalse(old.enabled)
+    assertTrue(old.kinds.isEmpty())
+
+    // A v1.1 agent sends no notify at all.
+    assertTrue(AgentClient.parseNotifyStatus("""{"ok":true}""").kinds.isEmpty())
+
+    // A value that is not a boolean is dropped, not guessed at.
+    val odd =
+        AgentClient.parseNotifyStatus(
+            """{"notify":{"configured":true,"kinds":{"turns":"yes","prs":true}}}""")
+    assertEquals(mapOf("prs" to true), odd.kinds)
+  }
+
+  @Test
+  public fun `notifyKindLabel gives every kind the Mac sends a plain label and falls back to the raw name`() {
+    assertEquals(
+        listOf("questions", "waiting", "turns", "prs", "antigravity", "mac"),
+        AgentClient.NOTIFY_KIND_LABELS.keys.toList(),
+    )
+    assertEquals("Claude questions and screen pairing", AgentClient.notifyKindLabel("questions"))
+    assertEquals("A session may be stuck waiting", AgentClient.notifyKindLabel("waiting"))
+    assertEquals("A session finished a turn", AgentClient.notifyKindLabel("turns"))
+    assertEquals("Pull request checks passed or failed", AgentClient.notifyKindLabel("prs"))
+    assertEquals(
+        "Antigravity runs from the phone finished", AgentClient.notifyKindLabel("antigravity"))
+    assertEquals("Mac events (helper online, file received)", AgentClient.notifyKindLabel("mac"))
+    assertEquals("calendar", AgentClient.notifyKindLabel("calendar"))
+  }
+
+  @Test
+  public fun `notifySettingsBody writes enabled, partial kinds, or both, and escapes kind names`() {
+    assertEquals("""{"enabled":false}""", AgentClient.notifySettingsBody(enabled = false))
+    assertEquals(
+        """{"kinds":{"turns":true}}""",
+        AgentClient.notifySettingsBody(kinds = mapOf("turns" to true)))
+    assertEquals(
+        """{"enabled":true,"kinds":{"prs":false,"mac":true}}""",
+        AgentClient.notifySettingsBody(
+            enabled = true, kinds = linkedMapOf("prs" to false, "mac" to true)),
+    )
+    // A hostile name still produces valid JSON that reads back as the same name.
+    val odd = "a\"b\\c\n"
+    val parsed =
+        JsonReader(AgentClient.notifySettingsBody(kinds = mapOf(odd to true))).readValue()
+            as Map<*, *>
+    assertEquals(mapOf(odd to true), parsed["kinds"])
+  }
+
+  @Test
+  public fun `AgentClient setNotifyKind posts only the one kind and setNotifications only enabled`() {
+    val recorded = mutableListOf<String>()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+
+    fun parseObj(raw: String): Map<*, *> = JsonReader(raw).readValue() as Map<*, *>
+
+    server.createContext("/v1/notify/settings") { ex ->
+      assertEquals("POST", ex.requestMethod)
+      assertEquals("Bearer tok", ex.requestHeaders.getFirst("Authorization"))
+      val raw = ex.requestBody.readBytes().decodeToString()
+      recorded += raw
+      val req = parseObj(raw)
+      val turns = (req["kinds"] as? Map<*, *>)?.get("turns") as? Boolean ?: false
+      val enabled = req["enabled"] as? Boolean ?: true
+      val reply =
+          """{"configured":true,"enabled":$enabled,"topic":"t",""" +
+              """"kinds":{"questions":true,"waiting":false,"turns":$turns,"prs":false,""" +
+              """"antigravity":false,"mac":false}}"""
+      val bytes = reply.toByteArray()
+      ex.sendResponseHeaders(200, bytes.size.toLong())
+      ex.responseBody.use { it.write(bytes) }
+    }
+    server.start()
+    try {
+      val client = AgentClient("http://127.0.0.1:${server.address.port}", token = "tok")
+      runBlocking {
+        val after = client.setNotifyKind("turns", true)
+        assertEquals(mapOf("kinds" to mapOf("turns" to true)), parseObj(recorded[0]))
+        assertEquals(true, after.kinds["turns"])
+        assertTrue(after.enabled)
+        assertEquals(
+            listOf("questions", "waiting", "turns", "prs", "antigravity", "mac"),
+            after.kinds.keys.toList(),
+        )
+
+        val muted = client.setNotifications(false)
+        assertEquals(mapOf("enabled" to false), parseObj(recorded[1]))
+        assertFalse(muted.enabled)
+        // The kinds in the mute reply are parsed too, so the screen keeps them.
+        assertEquals(6, muted.kinds.size)
+      }
+    } finally {
+      server.stop(0)
+    }
+  }
 }

@@ -10010,6 +10010,32 @@ public class RemoteState(
     }
   }
 
+  /**
+   * The Mac's per-kind push switches, in its settings order. Empty from an older helper, and while
+   * `/healthz` has not answered.
+   */
+  public val notifyKinds: Map<String, Boolean>
+    get() = agentNotify?.kinds.orEmpty()
+
+  /**
+   * Turns one kind of push on or off. Same rule as [setNotifications]: what is stored is the state
+   * the Mac replies with, never an optimistic flip.
+   */
+  public fun setNotifyKind(kind: String, on: Boolean) {
+    val client = actClient("notify · $kind") ?: return
+    scope.launch {
+      runCatching { client.setNotifyKind(kind, on) }
+          .onSuccess {
+            agentNotify = it
+            val now = it.kinds[kind]
+            log(
+                if (now == true) "ok" else "info",
+                "notify · $kind ${if (now == true) "on" else "off"}")
+          }
+          .onFailure { actFailed("notify · $kind", it) }
+    }
+  }
+
   /** Asks the Mac to publish one test notification. Proves the whole path, not just the flags. */
   public fun testPush() {
     val client = actClient("notify · test") ?: return

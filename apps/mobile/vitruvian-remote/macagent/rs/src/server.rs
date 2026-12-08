@@ -837,6 +837,7 @@ impl Server {
         notify_obj.push("configured", JsonValue::Bool(n.configured()));
         notify_obj.push("enabled", JsonValue::Bool(n.enabled()));
         notify_obj.push("topic", JsonValue::Str(n.topic().to_string()));
+        notify_obj.push("kinds", notify_kinds_json(n));
 
         let mut obj = JsonObject::new();
         obj.push("ok", JsonValue::Bool(status == 200));
@@ -944,21 +945,52 @@ impl Server {
             Ok(v) => v,
             Err(e) => return HttpResponse::error(400, &e),
         };
-        let Some(enabled) = val.get("enabled").and_then(|v| v.as_bool()) else {
-            return HttpResponse::error(400, r#""enabled" is required (true or false)"#);
+        let enabled = match val.get("enabled") {
+            None | Some(JsonValue::Null) => None,
+            Some(v) => match v.as_bool() {
+                Some(b) => Some(b),
+                None => return HttpResponse::error(400, r#""enabled" must be true or false"#),
+            },
         };
-        if let Err(e) = self.store.set_notify_enabled(enabled) {
-            return HttpResponse::error(500, &e);
+        let kinds = match parse_notify_kinds(val.get("kinds")) {
+            Ok(k) => k,
+            Err(e) => return HttpResponse::error(400, &e),
+        };
+        if enabled.is_none() && kinds.is_empty() {
+            return HttpResponse::error(
+                400,
+                r#"send "enabled" (true or false), "kinds" (an object of kind to true or false), or both"#,
+            );
         }
         let n = self.sampler.notifier();
-        n.set_enabled(enabled);
-        let state = if enabled { "on" } else { "off" };
-        log_act("notify", &format!("switched {}", state));
+        if !kinds.is_empty() {
+            let mut all: HashMap<String, bool> = n.kinds().into_iter().collect();
+            all.extend(kinds.clone());
+            if let Err(e) = self.store.set_notify_kinds(&all) {
+                return HttpResponse::error(500, &e);
+            }
+            n.set_kinds(&kinds);
+            let mut changed: Vec<String> = kinds
+                .iter()
+                .map(|(k, on)| format!("{k} {}", if *on { "on" } else { "off" }))
+                .collect();
+            changed.sort();
+            log_act("notify", &format!("kinds: {}", changed.join(", ")));
+        }
+        if let Some(enabled) = enabled {
+            if let Err(e) = self.store.set_notify_enabled(enabled) {
+                return HttpResponse::error(500, &e);
+            }
+            n.set_enabled(enabled);
+            let state = if enabled { "on" } else { "off" };
+            log_act("notify", &format!("switched {}", state));
+        }
         let mut obj = JsonObject::new();
         obj.push("ok", JsonValue::Bool(true));
         obj.push("enabled", JsonValue::Bool(n.enabled()));
         obj.push("configured", JsonValue::Bool(n.configured()));
         obj.push("topic", JsonValue::Str(n.topic().to_string()));
+        obj.push("kinds", notify_kinds_json(n));
         HttpResponse::json(200, &obj.into_value())
     }
 
@@ -977,6 +1009,7 @@ impl Server {
             .as_nanos();
         let key = format!("notify:test:{}", nanos);
         if let Err(e) = n.send(&Notification {
+            kind: String::new(), // the test push is never switched off
             key,
             title: "Test from Vitruvian Remote".to_string(),
             body: "If this arrived, notifications work.".to_string(),
@@ -1286,6 +1319,40 @@ fn write_jpeg(b: Vec<u8>) -> HttpResponse {
         .with_header("Content-Type", "image/jpeg")
         .with_header("Cache-Control", "no-store")
         .with_header("Content-Length", &len)
+}
+
+/// The switch for each kind of push, as an object in settings order (API v1.27).
+fn notify_kinds_json(n: &crate::notify::Notifier) -> JsonValue {
+    let mut kinds = JsonObject::new();
+    for (k, on) in n.kinds() {
+        kinds.push(k, JsonValue::Bool(on));
+    }
+    kinds.into_value()
+}
+
+/// Reads `kinds` from a settings body: an object of known kind to true or false. Absent is empty.
+fn parse_notify_kinds(val: Option<&JsonValue>) -> Result<HashMap<String, bool>, String> {
+    let mut out = HashMap::new();
+    let Some(val) = val else {
+        return Ok(out);
+    };
+    if val.is_null() {
+        return Ok(out);
+    }
+    let Some(map) = val.as_object() else {
+        return Err(r#""kinds" must be an object of kind to true or false"#.to_string());
+    };
+    for (k, v) in map.iter() {
+        if !crate::notify::is_kind(k) {
+            let known: Vec<&str> = crate::notify::KINDS.iter().map(|(k, _)| *k).collect();
+            return Err(format!("unknown kind {k:?} (known: {})", known.join(", ")));
+        }
+        let Some(on) = v.as_bool() else {
+            return Err(format!("kind {k:?} must be true or false"));
+        };
+        out.insert(k.clone(), on);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2159,6 +2226,81 @@ mod tests {
     }
 
     #[test]
+    fn test_notify_settings_switch_kinds() {
+        let notifier = Arc::new(Notifier::new("https://ntfy.example", "t", ""));
+        let sampler = Sampler::new(
+            Duration::from_secs(1),
+            "",
+            "",
+            Vec::new(),
+            Some(Arc::clone(&notifier)),
+        );
+        let dir =
+            std::env::temp_dir().join(format!("macagent-notify-kinds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Arc::new(Store::new(dir.clone()));
+        store.ensure_token().unwrap();
+        let tok = paired_token(&store);
+        let srv = Server::new(sampler, Arc::clone(&store), "", "");
+        let post = |body: &str| {
+            srv.handle(
+                &HttpRequest::new_test("POST", "/v1/notify/settings", body)
+                    .with_header("Authorization", &format!("Bearer {}", tok)),
+            )
+        };
+
+        // healthz lists every kind with its default.
+        let health = JsonValue::parse(
+            &srv.handle(&HttpRequest::new_test("GET", "/healthz", ""))
+                .body_string(),
+        )
+        .unwrap();
+        let kinds = health.get("notify").unwrap().get("kinds").unwrap();
+        assert_eq!(kinds.get_bool("questions"), true);
+        assert_eq!(kinds.get_bool("turns"), false);
+
+        // Kinds alone: the master switch is left as it was, the rest keep theirs, and it is saved.
+        let resp = post(r#"{"kinds":{"turns":true}}"#);
+        assert_eq!(resp.status, 200, "{}", resp.body_string());
+        let got = JsonValue::parse(&resp.body_string()).unwrap();
+        assert_eq!(got.get_bool("enabled"), true);
+        assert_eq!(got.get("kinds").unwrap().get_bool("turns"), true);
+        assert_eq!(got.get("kinds").unwrap().get_bool("questions"), true);
+        assert!(notifier.kind_enabled("turns"));
+        assert_eq!(store.notify_kinds().get("turns"), Some(&true));
+        assert_eq!(store.notify_kinds().get("questions"), Some(&true));
+
+        // The old body still works and leaves the kinds alone.
+        let resp = post(r#"{"enabled":false}"#);
+        assert_eq!(resp.status, 200);
+        assert!(!notifier.enabled());
+        assert!(notifier.kind_enabled("turns"));
+
+        // Both at once.
+        let resp = post(r#"{"enabled":true,"kinds":{"turns":false,"prs":true}}"#);
+        assert_eq!(resp.status, 200);
+        assert!(notifier.enabled());
+        assert!(!notifier.kind_enabled("turns"));
+        assert!(notifier.kind_enabled("prs"));
+
+        // Refused: nothing to change, an unknown kind, a non-boolean, kinds not an object.
+        for bad in [
+            "{}",
+            r#"{"kinds":{}}"#,
+            r#"{"kinds":{"bogus":true}}"#,
+            r#"{"kinds":{"turns":"yes"}}"#,
+            r#"{"kinds":["turns"]}"#,
+            r#"{"enabled":"yes"}"#,
+        ] {
+            assert_eq!(post(bad).status, 400, "{bad}");
+        }
+        // A refused body changed nothing.
+        assert!(notifier.kind_enabled("prs"));
+        assert!(!notifier.kind_enabled("turns"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn test_healthz_reports_notify_configuration() {
         let (_, _, srv, dir) = new_test_agent("healthz-notify");
         let resp = srv.handle(&HttpRequest::new_test("GET", "/healthz", ""));
@@ -2204,6 +2346,33 @@ mod tests {
         });
 
         let notifier = Arc::new(Notifier::new(up.url(), "topic", ""));
+        // Session pushes are off until someone switches them on (API v1.27).
+        let quiet = Sampler::new(
+            Duration::from_secs(1),
+            "",
+            "",
+            Vec::new(),
+            Some(Arc::new(Notifier::new(up.url(), "topic", ""))),
+        );
+        quiet.notify_session_transitions(&ClaudeSessions {
+            running: 0,
+            sessions: vec![ClaudeSession {
+                session_id: "quiet".to_string(),
+                project: "/Users/alice/core".to_string(),
+                state: STATE_WAITING_FOR_PERMISSION.to_string(),
+                last_tool: "Bash".to_string(),
+                ..Default::default()
+            }],
+        });
+        assert_eq!(
+            received.lock().unwrap().len(),
+            0,
+            "waiting pushes are off by default"
+        );
+        notifier.set_kinds(&std::collections::HashMap::from([
+            (crate::notify::KIND_WAITING.to_string(), true),
+            (crate::notify::KIND_TURNS.to_string(), true),
+        ]));
         let s = Sampler::new(Duration::from_secs(1), "", "", Vec::new(), Some(notifier));
 
         let waiting = ClaudeSessions {
@@ -2271,6 +2440,10 @@ mod tests {
         });
 
         let notifier = Arc::new(Notifier::new(up.url(), "topic", ""));
+        notifier.set_kinds(&std::collections::HashMap::from([(
+            crate::notify::KIND_PRS.to_string(),
+            true,
+        )]));
         let s = Sampler::new(Duration::from_secs(1), "", "", Vec::new(), Some(notifier));
 
         let pending = PRs {

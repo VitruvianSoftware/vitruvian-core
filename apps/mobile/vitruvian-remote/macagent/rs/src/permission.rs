@@ -552,6 +552,7 @@ pub fn park_permission(
                 req_clone.summary.clone()
             };
             n_clone.notify(
+                crate::notify::KIND_QUESTIONS,
                 &format!("claude-permission-{}", req_clone.id),
                 &format!("Claude wants to: {}", req_clone.tool),
                 &body,

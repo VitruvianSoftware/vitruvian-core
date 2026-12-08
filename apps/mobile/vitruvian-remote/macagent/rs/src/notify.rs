@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::http_util::http_do;
@@ -34,8 +34,47 @@ pub const ERR_NOTIFY_NOT_CONFIGURED: &str =
 pub const ERR_NOTIFY_DISABLED: &str =
     "notifications are muted on the Mac (flip the switch in Settings to turn them back on)";
 
+/// A Claude question, a plan, an MCP form or link, or a screen asking to pair: something that
+/// waits for an answer.
+pub const KIND_QUESTIONS: &str = "questions";
+/// A Claude Code session ran a tool and has had no result for 90 seconds.
+pub const KIND_WAITING: &str = "waiting";
+/// A Claude Code session finished a turn.
+pub const KIND_TURNS: &str = "turns";
+/// A pull request's checks went green or failed.
+pub const KIND_PRS: &str = "prs";
+/// An Antigravity run started from the phone ended.
+pub const KIND_ANTIGRAVITY: &str = "antigravity";
+/// News from the Mac itself: the helper came online, a file from the phone arrived.
+pub const KIND_MAC: &str = "mac";
+
+/// Every kind of push, in the order settings show them, and whether it is on when nobody chose.
+/// Only what waits for an answer is on by default: the rest report progress, and with several
+/// agents running they add up to a push a minute.
+pub const KINDS: [(&str, bool); 6] = [
+    (KIND_QUESTIONS, true),
+    (KIND_WAITING, false),
+    (KIND_TURNS, false),
+    (KIND_PRS, false),
+    (KIND_ANTIGRAVITY, false),
+    (KIND_MAC, false),
+];
+
+/// The default switch for each kind.
+pub fn default_kinds() -> HashMap<String, bool> {
+    KINDS.iter().map(|(k, on)| (k.to_string(), *on)).collect()
+}
+
+/// Whether `kind` is one of [`KINDS`].
+pub fn is_kind(kind: &str) -> bool {
+    KINDS.iter().any(|(k, _)| *k == kind)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Notification {
+    /// One of [`KINDS`]; empty for a push no switch governs: the test push, and a KDE Connect
+    /// ping, which a person sends on purpose.
+    pub kind: String,
     pub key: String,
     pub title: String,
     pub body: String,
@@ -50,6 +89,7 @@ pub struct Notifier {
     topic: String,
     token: String,
     enabled: std::sync::Arc<AtomicBool>,
+    kinds: std::sync::Arc<RwLock<HashMap<String, bool>>>,
     sent: std::sync::Arc<Mutex<HashMap<String, Instant>>>,
 }
 
@@ -60,6 +100,7 @@ impl Notifier {
             topic: topic.trim().trim_matches('/').to_string(),
             token: token.trim().to_string(),
             enabled: std::sync::Arc::new(AtomicBool::new(true)),
+            kinds: std::sync::Arc::new(RwLock::new(default_kinds())),
             sent: std::sync::Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -80,8 +121,40 @@ impl Notifier {
         &self.topic
     }
 
+    /// Whether pushes of `kind` go out. Unknown kinds and the empty kind always do.
+    pub fn kind_enabled(&self, kind: &str) -> bool {
+        if kind.is_empty() || !is_kind(kind) {
+            return true;
+        }
+        self.kinds
+            .read()
+            .map(|m| m.get(kind).copied().unwrap_or(true))
+            .unwrap_or(true)
+    }
+
+    /// The switch for every kind, in [`KINDS`] order.
+    pub fn kinds(&self) -> Vec<(String, bool)> {
+        KINDS
+            .iter()
+            .map(|(k, _)| (k.to_string(), self.kind_enabled(k)))
+            .collect()
+    }
+
+    /// Sets the switches named in `kinds`; kinds not named keep theirs, unknown names are ignored.
+    pub fn set_kinds(&self, kinds: &HashMap<String, bool>) {
+        if let Ok(mut m) = self.kinds.write() {
+            for (k, on) in kinds {
+                if is_kind(k) {
+                    m.insert(k.clone(), *on);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn notify(
         &self,
+        kind: &str,
         key: &str,
         title: &str,
         body: &str,
@@ -90,6 +163,7 @@ impl Notifier {
         click: &str,
     ) {
         let _ = self.send(&Notification {
+            kind: kind.to_string(),
             key: key.to_string(),
             title: title.to_string(),
             body: body.to_string(),
@@ -100,7 +174,7 @@ impl Notifier {
     }
 
     pub fn send(&self, n: &Notification) -> Result<(), String> {
-        if !self.configured() || !self.enabled() {
+        if !self.configured() || !self.enabled() || !self.kind_enabled(&n.kind) {
             return Ok(());
         }
         if !n.key.is_empty() {
@@ -243,6 +317,7 @@ pub mod tests {
         let srv = f.start_server();
         let n = Notifier::new(&srv.url, "my-topic", "tk_secret");
         n.send(&Notification {
+            kind: KIND_QUESTIONS.to_string(),
             key: "k1".to_string(),
             title: "Claude Code may be waiting".to_string(),
             body: "vitruvian-core · Bash".to_string(),
@@ -302,6 +377,52 @@ pub mod tests {
         })
         .unwrap();
         assert_eq!(f.count(), 3);
+    }
+
+    #[test]
+    fn test_kinds_switched_off_are_not_sent() {
+        let f = FakeNtfy::new();
+        let srv = f.start_server();
+        let n = Notifier::new(&srv.url, "t", "");
+        let push = |kind: &str, key: &str| {
+            n.send(&Notification {
+                kind: kind.to_string(),
+                key: key.to_string(),
+                title: key.to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        };
+
+        // Defaults: only what waits for an answer goes out.
+        push(KIND_TURNS, "turn");
+        push(KIND_PRS, "pr");
+        push(KIND_WAITING, "wait");
+        push(KIND_ANTIGRAVITY, "agy");
+        push(KIND_MAC, "mac");
+        assert_eq!(f.count(), 0, "progress pushes are off by default");
+        push(KIND_QUESTIONS, "question");
+        assert_eq!(f.count(), 1);
+        assert_eq!(f.last().header("Title"), "question");
+        // No kind (the test push, a KDE Connect ping) is never switched off.
+        push("", "test");
+        assert_eq!(f.count(), 2);
+
+        // Switching a kind on lets it through; kinds not named keep their switch.
+        n.set_kinds(&HashMap::from([(KIND_TURNS.to_string(), true)]));
+        push(KIND_TURNS, "turn-2");
+        push(KIND_PRS, "pr-2");
+        assert_eq!(f.count(), 3);
+        assert_eq!(f.last().header("Title"), "turn-2");
+
+        // And off again, including questions.
+        n.set_kinds(&HashMap::from([(KIND_QUESTIONS.to_string(), false)]));
+        push(KIND_QUESTIONS, "question-2");
+        assert_eq!(f.count(), 3);
+
+        // Unknown names are ignored rather than stored.
+        n.set_kinds(&HashMap::from([("bogus".to_string(), false)]));
+        assert_eq!(n.kinds().len(), KINDS.len());
     }
 
     #[test]

@@ -525,6 +525,12 @@ public data class AgentNotifyStatus(
      * not read on screen as an agent with missing flags.
      */
     val enabled: Boolean = true,
+    /**
+     * The per-kind switches (API v1.27), kind name to on/off, in the order the Mac sent them --
+     * which is the order its settings list them in, so the phone shows them the same way. Empty
+     * from an older helper, which has no per-kind switches to show.
+     */
+    val kinds: Map<String, Boolean> = emptyMap(),
 )
 
 /**
@@ -1325,13 +1331,21 @@ public class AgentClient(
    */
   public suspend fun setNotifications(enabled: Boolean): AgentNotifyStatus =
       withContext(Dispatchers.IO) {
-        val body = JSONObject().put("enabled", enabled).toString()
-        val json = JSONObject(post("/v1/notify/settings", body))
-        AgentNotifyStatus(
-            json.optBoolean("configured", false),
-            json.optString("topic"),
-            json.optBoolean("enabled", enabled),
-        )
+        val body = notifySettingsBody(enabled = enabled)
+        parseNotifySettings(post("/v1/notify/settings", body), enabledFallback = enabled)
+      }
+
+  /**
+   * Turns one kind of push on or off (API v1.27), and returns the state the Mac ended in.
+   *
+   * Sends only the one kind: the agent treats `kinds` as a partial update, so the others keep
+   * whatever the Mac has, even if this phone's copy is stale. An unknown kind is a 400 from the
+   * agent, which surfaces as the usual act failure.
+   */
+  public suspend fun setNotifyKind(kind: String, on: Boolean): AgentNotifyStatus =
+      withContext(Dispatchers.IO) {
+        parseNotifySettings(
+            post("/v1/notify/settings", notifySettingsBody(kinds = mapOf(kind to on))))
       }
 
   /**
@@ -2297,15 +2311,92 @@ public class AgentClient(
      * what an agent with no ntfy flags is.
      */
     public fun parseNotifyStatus(json: String): AgentNotifyStatus {
-      val n = JSONObject(json).optJSONObject("notify") ?: return AgentNotifyStatus(false, "")
+      val root = JsonReader(json).readValue() as? Map<*, *> ?: error("healthz is not an object")
+      val n = root["notify"] as? Map<*, *> ?: return AgentNotifyStatus(false, "")
       // enabled defaults TRUE: an agent built before the switch existed omits the field and was
       // publishing, so reading its silence as "muted" would invent a state it is not in.
+      return notifyFields(n, enabledFallback = true)
+    }
+
+    /**
+     * The reply to `POST /v1/notify/settings`: the same fields as `/healthz`'s `notify`, at the top
+     * level. [enabledFallback] is what to assume if a reply leaves `enabled` out.
+     */
+    public fun parseNotifySettings(
+        json: String,
+        enabledFallback: Boolean = true
+    ): AgentNotifyStatus {
+      val o = JsonReader(json).readValue() as? Map<*, *> ?: error("notify reply is not an object")
+      return notifyFields(o, enabledFallback)
+    }
+
+    /**
+     * The notify fields, read with [JsonReader] rather than `org.json`, for two reasons: `kinds` is
+     * ordered (it is the Mac's settings order) and `org.json` only keeps key order on some
+     * implementations; and this way the parse runs in a plain JVM test. A `kinds` value that is not
+     * a boolean is dropped rather than guessed at; no `kinds` (an older helper) is an empty map,
+     * which hides the per-kind switches.
+     */
+    private fun notifyFields(o: Map<*, *>, enabledFallback: Boolean): AgentNotifyStatus {
+      val kinds = LinkedHashMap<String, Boolean>()
+      (o["kinds"] as? Map<*, *>)?.forEach { (k, v) ->
+        if (k is String && v is Boolean) kinds[k] = v
+      }
       return AgentNotifyStatus(
-          n.optBoolean("configured", false),
-          n.optString("topic"),
-          n.optBoolean("enabled", true),
+          configured = o["configured"] as? Boolean ?: false,
+          topic = o["topic"] as? String ?: "",
+          enabled = o["enabled"] as? Boolean ?: enabledFallback,
+          kinds = kinds,
       )
     }
+
+    /**
+     * The body of `POST /v1/notify/settings`: `enabled` and/or a partial `kinds` object. Built by
+     * hand, not with `org.json`, so it is testable on a plain JVM.
+     */
+    public fun notifySettingsBody(
+        enabled: Boolean? = null,
+        kinds: Map<String, Boolean> = emptyMap(),
+    ): String {
+      val fields = mutableListOf<String>()
+      if (enabled != null) fields += "\"enabled\":$enabled"
+      if (kinds.isNotEmpty()) {
+        fields +=
+            kinds.entries.joinToString(",", prefix = "\"kinds\":{", postfix = "}") { (k, v) ->
+              "${quoteJson(k)}:$v"
+            }
+      }
+      return fields.joinToString(",", prefix = "{", postfix = "}")
+    }
+
+    private fun quoteJson(value: String): String = buildString {
+      append('"')
+      for (c in value) {
+        when {
+          c == '"' -> append("\\\"")
+          c == '\\' -> append("\\\\")
+          c < ' ' -> append(String.format(Locale.ROOT, "\\u%04x", c.code))
+          else -> append(c)
+        }
+      }
+      append('"')
+    }
+
+    /**
+     * The plain label for each kind of push, as the Hosts screen shows it. A kind not listed here
+     * (a newer helper) is shown by its raw name.
+     */
+    public val NOTIFY_KIND_LABELS: Map<String, String> =
+        linkedMapOf(
+            "questions" to "Claude questions and screen pairing",
+            "waiting" to "A session may be stuck waiting",
+            "turns" to "A session finished a turn",
+            "prs" to "Pull request checks passed or failed",
+            "antigravity" to "Antigravity runs from the phone finished",
+            "mac" to "Mac events (helper online, file received)",
+        )
+
+    public fun notifyKindLabel(kind: String): String = NOTIFY_KIND_LABELS[kind] ?: kind
 
     /**
      * `GET /v1/phone`: the link as the AGENT sees it.

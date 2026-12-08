@@ -1043,6 +1043,7 @@ impl Sampler {
             match sess.state.as_str() {
                 STATE_WAITING_FOR_PERMISSION => {
                     let _ = self.notifier.send(&Notification {
+                        kind: crate::notify::KIND_WAITING.to_string(),
                         key: format!("claude:{}:permission", sess.session_id),
                         title: "Claude Code may be waiting".to_string(),
                         body: format!("{} · {} · no result for 90 s", project, sess.last_tool),
@@ -1056,6 +1057,7 @@ impl Sampler {
                         continue;
                     }
                     let _ = self.notifier.send(&Notification {
+                        kind: crate::notify::KIND_TURNS.to_string(),
                         key: format!("claude:{}:idle", sess.session_id),
                         title: "Claude Code finished a turn".to_string(),
                         body: format!("{} · {}", project, trim_runes(&sess.last_text, 120)),
@@ -1107,6 +1109,7 @@ impl Sampler {
                 )
             };
             let _ = self.notifier.send(&Notification {
+                kind: crate::notify::KIND_PRS.to_string(),
                 key: format!("pr:{}:{}", id, verdict),
                 title,
                 body: pr.title.clone(),
@@ -1144,6 +1147,7 @@ impl Sampler {
         let hostname = self.host().hostname;
         thread::spawn(move || {
             let _ = notifier.send(&Notification {
+                kind: crate::notify::KIND_MAC.to_string(),
                 key: "agent:start".to_string(),
                 title: "Agent online".to_string(),
                 body: hostname,

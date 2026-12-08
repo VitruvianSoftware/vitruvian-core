@@ -117,6 +117,31 @@ final class SettingsSectionsTests: XCTestCase {
         XCTAssertEqual(toggleHelp(tabPage, RemotePages.Block.notifyEnabledToggle), .some(nil))
     }
 
+    func testThePushSectionHasASwitchPerKind() {
+        func kindToggles(_ state: RemotePages.State) -> [(String, ToggleBlock)] {
+            RemotePages.settingsPage(state).blocks.compactMap { block in
+                guard let id = block.id, id.hasPrefix(RemotePages.Block.notifyKindTogglePrefix),
+                      case .toggle(let toggle) = block.content else { return nil }
+                return (String(id.dropFirst(RemotePages.Block.notifyKindTogglePrefix.count)), toggle)
+            }
+        }
+        var on = state(sections: true, section: .notifications)
+        on.settings.ntfyURL = "https://ntfy.example"
+        on.settings.ntfyTopic = "t"
+        on.notifyKinds["turns"] = true
+        let drawn = kindToggles(on)
+        XCTAssertEqual(drawn.map(\.0), NotifyKind.all.map(\.id), "one switch per kind, in order")
+        XCTAssertEqual(drawn.first { $0.0 == "turns" }?.1.value, true)
+        XCTAssertEqual(drawn.first { $0.0 == "prs" }?.1.value, false)
+        XCTAssertEqual(drawn.first { $0.0 == "questions" }?.1.value, true)
+        XCTAssertTrue(drawn.allSatisfy { $0.1.enabled != false })
+
+        // With push muted, the kinds stay visible but can't be flipped.
+        var muted = on
+        muted.notifyEnabled = false
+        XCTAssertTrue(kindToggles(muted).allSatisfy { $0.1.enabled == false })
+    }
+
     func testWithSectionsNoBlockIDRepeats() {
         let tree = RemotePages.settingsPage(largestState(sections: true))
         let ids = tree.blocks.compactMap(\.id)

@@ -1313,3 +1313,40 @@ Disabled by default; enabled only with `VITRUVIAN_REMOTE_KDECONNECT_LAN=1` or `-
 
 - `GET /v1/kdeconnect/peers` (act) — Returns `{"enabled":false,"reason":"opt-in with VITRUVIAN_REMOTE_KDECONNECT_LAN=1","peers":[]}` when disabled, or `{"enabled":true,"local_device_id":string,"local_device_name":string,"tcp_port":int,"peers":[{"device_id":string,"name":string,"type":string,"address":string,"tcp_port":int,"state":"unpaired"|"requested_by_us"|"requested_by_peer"|"paired","verification_key":string,"trusted":bool,"battery_percent"?:int,"battery_charging"?:bool}]}` when enabled.
 - `POST /v1/kdeconnect/pair` (act) — Body: `{"device_id":string,"action":"request"|"accept"|"reject"|"unpair"}`. Advances the explicit-confirmation `PairingSession` with 8-chunk SHA-256 verification key (`A1:B2:...`) and persistent ECDSA P-256 certificate pinning (`503` when disabled).
+
+---
+
+# v1.27: a switch for each kind of push
+
+One switch muted every push or none, so a person who wanted Claude's questions on the phone also got
+a push every time any session finished a turn and every time any pull request's checks changed:
+with several agents running, about one a minute. Each kind now has its own switch.
+
+| Kind | What it sends | On unless chosen |
+| --- | --- | --- |
+| `questions` | Claude questions (permission, choice, plan, MCP form or link, v1.13+) and a screen asking to pair (v1.20) | yes |
+| `waiting` | "Claude Code may be waiting": a tool call with no result for 90 s | no |
+| `turns` | "Claude Code finished a turn" | no |
+| `prs` | "PR #N checks green" / "checks failed" | no |
+| `antigravity` | "Antigravity finished": a run started from the phone ended | no |
+| `mac` | "Agent online" when the helper starts, "File received from phone" | no |
+
+The test push and a KDE Connect ping are never switched off: a person sends those on purpose.
+
+Only what waits for an answer is on by default. That is a change on upgrade: a helper that sent
+turn and PR pushes before v1.27 stops sending them until someone switches them back on. The master
+switch (`enabled`, v1.3) is unchanged and still mutes everything.
+
+`GET /healthz` → `notify` gains `kinds`, an object of kind to true or false in the order above:
+`"notify":{"configured":true,"enabled":true,"topic":"t","kinds":{"questions":true,"waiting":false,"turns":false,"prs":false,"antigravity":false,"mac":false}}`.
+An older helper sends no `kinds`; a client then shows the master switch alone.
+
+`POST /v1/notify/settings` (act) takes `{"enabled": bool}`, `{"kinds": {"turns": true}}`, or both.
+`kinds` is partial: only the kinds it names change. The reply gains the same `kinds` object. `400`
+for a body with neither, an unknown kind (the error lists the known ones), a value that is not
+true or false, or `kinds` that is not an object; a refused body changes nothing.
+
+The switches are saved to `notify-kinds` in the config dir (a JSON object naming every kind,
+`0600`) and read when the helper starts. The Mac app writes that file and restarts the helper, as
+it does for `notify-enabled`. A missing or unreadable file, or a kind it does not name, takes the
+default above.

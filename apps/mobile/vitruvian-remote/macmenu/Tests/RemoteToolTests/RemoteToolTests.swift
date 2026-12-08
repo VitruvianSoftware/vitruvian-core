@@ -166,7 +166,25 @@ final class RemoteToolTests: XCTestCase {
             PanelEvent(block: RemotePages.Block.ghExtraRepos, kind: .submit, value: .string("VitruvianSoftware/vitruvian-core"))
         )
 
+        // Per-kind push switches (API v1.27): only questions are on until someone chooses.
         let store = RemoteSettingsStore(profile: controller.profile)
+        XCTAssertEqual(store.notifyKindsOnDisk["questions"], true)
+        XCTAssertEqual(store.notifyKindsOnDisk["turns"], false)
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.notifyKindTogglePrefix + "turns", kind: .toggle, value: .bool(true))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.notifyKindTogglePrefix + "questions", kind: .toggle, value: .bool(false))
+        )
+        XCTAssertEqual(store.notifyKindsOnDisk["turns"], true)
+        XCTAssertEqual(store.notifyKindsOnDisk["questions"], false)
+        XCTAssertEqual(store.notifyKindsOnDisk["prs"], false, "a kind nobody touched keeps its default")
+        // An unknown kind changes nothing.
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.notifyKindTogglePrefix + "bogus", kind: .toggle, value: .bool(true))
+        )
+        XCTAssertNil(store.notifyKindsOnDisk["bogus"])
+
         let saved = store.load()
         XCTAssertEqual(saved.intervalSeconds, 5)
         XCTAssertEqual(saved.ntfyURL, "https://ntfy.example.com")

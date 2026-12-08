@@ -353,6 +353,7 @@ fn main() {
         &read_token_file(&ntfy_tok),
     ));
     notifier.set_enabled(store.notify_enabled());
+    notifier.set_kinds(&store.notify_kinds());
     if !ntfy_url.is_empty() && !notifier.configured() {
         log_line("--ntfy-url without --ntfy-topic: there is nowhere to publish to");
         std::process::exit(1);

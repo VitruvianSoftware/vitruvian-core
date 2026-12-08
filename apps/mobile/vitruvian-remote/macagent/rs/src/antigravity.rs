@@ -500,6 +500,7 @@ pub fn handle_agy_resume(
     if let Some(n) = notifier {
         let prompt_preview = first_n_chars(&prompt, 80);
         n.notify(
+            crate::notify::KIND_ANTIGRAVITY,
             &format!("exec:{id}"),
             &format!("Antigravity finished · exit {code}"),
             &prompt_preview,
@@ -568,6 +569,7 @@ pub fn handle_agy_resume_sse(
         if let Some(n) = notifier {
             let prompt_preview = first_n_chars(&prompt, 80);
             n.notify(
+                crate::notify::KIND_ANTIGRAVITY,
                 &format!("exec:{id}"),
                 &format!("Antigravity finished · exit {code}"),
                 &prompt_preview,
