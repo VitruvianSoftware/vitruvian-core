@@ -302,24 +302,73 @@ pub fn resolve_remote_agent_url() -> String {
         .unwrap_or_else(|| DEFAULT_REMOTE_AGENT_URL.to_string())
 }
 
-pub fn remote_token_candidates(env_override: Option<&str>, home: Option<&Path>) -> Vec<PathBuf> {
+fn push_unique_path(out: &mut Vec<PathBuf>, path: PathBuf) {
+    if !out.contains(&path) {
+        out.push(path);
+    }
+}
+
+fn remote_door_extension_token_path(home: &Path) -> Option<PathBuf> {
+    let door_path = home.join(".config/vitruvian-remote-agent/remote_door.json");
+    let raw = fs::read_to_string(door_path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    if val.get("chosen").and_then(Value::as_str).map(str::trim) != Some("extension") {
+        return None;
+    }
+    let data_folder = val
+        .get("extension")
+        .and_then(|ext| ext.get("data_folder"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some(PathBuf::from(data_folder).join("config/token"))
+}
+
+/// Candidate token files for Vitruvian Remote, ordered from most specific to fallback.
+pub fn remote_token_candidates(
+    env_override: Option<&str>,
+    home: Option<&Path>,
+    data_folder: Option<&Path>,
+) -> Vec<PathBuf> {
     if let Some(p) = env_override.map(str::trim).filter(|s| !s.is_empty()) {
         return vec![PathBuf::from(p)];
     }
     let mut out = Vec::new();
+    if let Some(parent) = data_folder
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        push_unique_path(&mut out, parent.join("dev.vitruvian.remote/config/token"));
+    }
     if let Some(h) = home {
-        out.push(h.join(
-            "Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.remote/config/token",
-        ));
-        out.push(h.join(".config/vitruvian-remote-agent/token"));
+        if let Some(door_token) = remote_door_extension_token_path(h) {
+            push_unique_path(&mut out, door_token);
+        }
+        push_unique_path(
+            &mut out,
+            h.join("Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.remote/config/token"),
+        );
+        push_unique_path(
+            &mut out,
+            h.join("Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.remote/config/token"),
+        );
+        push_unique_path(
+            &mut out,
+            h.join(
+                "Library/Application Support/Vitruvian/ToolData/dev.vitruvian.remote/config/token",
+            ),
+        );
+        push_unique_path(&mut out, h.join(".config/vitruvian-remote-agent/token"));
     }
     out
 }
 
-pub fn discover_remote_token() -> Option<String> {
-    let env_override = std::env::var("VITRUVIAN_REMOTE_TOKEN_FILE").ok();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    for path in remote_token_candidates(env_override.as_deref(), home.as_deref()) {
+pub fn discover_remote_token_in(
+    env_override: Option<&str>,
+    home: Option<&Path>,
+    data_folder: Option<&Path>,
+) -> Option<String> {
+    for path in remote_token_candidates(env_override, home, data_folder) {
         if let Ok(raw) = fs::read_to_string(&path) {
             let trimmed = raw.trim().to_string();
             if !trimmed.is_empty() {
@@ -328,6 +377,12 @@ pub fn discover_remote_token() -> Option<String> {
         }
     }
     None
+}
+
+pub fn discover_remote_token(data_folder: Option<&Path>) -> Option<String> {
+    let env_override = std::env::var("VITRUVIAN_REMOTE_TOKEN_FILE").ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    discover_remote_token_in(env_override.as_deref(), home.as_deref(), data_folder)
 }
 
 pub fn sanitize_lan_access(raw: &str) -> &'static str {
@@ -807,8 +862,8 @@ pub fn refresh_remote_phones_from(
     }
 }
 
-fn refresh_remote_phones(shared: &Arc<Mutex<HubSnapshot>>) {
-    let tok = discover_remote_token();
+fn refresh_remote_phones(shared: &Arc<Mutex<HubSnapshot>>, data_folder: Option<&Path>) {
+    let tok = discover_remote_token(data_folder);
     let base_url = resolve_remote_agent_url();
     refresh_remote_phones_from(&base_url, tok.as_deref(), shared);
 }
@@ -978,7 +1033,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 }
                 refresh_cast_status(&srv, shared);
                 refresh_profiles(&srv, shared);
-                refresh_remote_phones(shared);
+                refresh_remote_phones(shared, Some(&data_folder));
                 let needs_initial_discover = shared
                     .lock()
                     .map(|g| g.casts.is_empty() && g.discovered.is_empty())
@@ -1051,7 +1106,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
             if last_poll.elapsed() >= CAST_POLL_EVERY {
                 refresh_cast_status(srv, &shared);
                 refresh_profiles(srv, &shared);
-                refresh_remote_phones(&shared);
+                refresh_remote_phones(&shared, Some(&data_folder));
                 last_poll = Instant::now();
             }
         }
@@ -1118,7 +1173,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 } else {
                     name
                 };
-                let outcome = match discover_remote_token() {
+                let outcome = match discover_remote_token(Some(&data_folder)) {
                     Some(tok) => {
                         let base_url = resolve_remote_agent_url();
                         cast_phone_request(&base_url, &tok, &device_id, "open", Some(&show))
@@ -1131,7 +1186,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                             p.hub_active = true;
                         }
                     }
-                    refresh_remote_phones(&shared);
+                    refresh_remote_phones(&shared, Some(&data_folder));
                 }
                 if let Ok(mut g) = shared.lock() {
                     g.last_notice = Some(match outcome {
@@ -1146,7 +1201,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                 } else {
                     name
                 };
-                let outcome = match discover_remote_token() {
+                let outcome = match discover_remote_token(Some(&data_folder)) {
                     Some(tok) => {
                         let base_url = resolve_remote_agent_url();
                         cast_phone_request(&base_url, &tok, &device_id, "close", None)
@@ -1159,7 +1214,7 @@ fn run_worker(data_folder: PathBuf, shared: Arc<Mutex<HubSnapshot>>, rx: Receive
                             p.hub_active = false;
                         }
                     }
-                    refresh_remote_phones(&shared);
+                    refresh_remote_phones(&shared, Some(&data_folder));
                 }
                 if let Ok(mut g) = shared.lock() {
                     g.last_notice = Some(match outcome {
@@ -1343,18 +1398,136 @@ mod tests {
 
     #[test]
     fn remote_token_candidates_respect_override_and_fallbacks() {
-        let override_cands =
-            remote_token_candidates(Some("/tmp/custom-token"), Some(Path::new("/Users/test")));
+        let override_cands = remote_token_candidates(
+            Some("/tmp/custom-token"),
+            Some(Path::new("/Users/test")),
+            None,
+        );
         assert_eq!(override_cands, vec![PathBuf::from("/tmp/custom-token")]);
 
-        let default_cands = remote_token_candidates(None, Some(Path::new("/Users/test")));
+        let default_cands = remote_token_candidates(None, Some(Path::new("/Users/test")), None);
         assert_eq!(
             default_cands,
             vec![
+                PathBuf::from("/Users/test/Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.remote/config/token"),
                 PathBuf::from("/Users/test/Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.remote/config/token"),
+                PathBuf::from("/Users/test/Library/Application Support/Vitruvian/ToolData/dev.vitruvian.remote/config/token"),
                 PathBuf::from("/Users/test/.config/vitruvian-remote-agent/token"),
             ]
         );
+    }
+
+    #[test]
+    fn remote_token_candidates_include_sibling_and_remote_door_extension() {
+        let tmp = std::env::temp_dir().join(format!("vhub-remote-door-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let door_dir = tmp.join(".config/vitruvian-remote-agent");
+        fs::create_dir_all(&door_dir).unwrap();
+        let ext_data = tmp.join("CustomAtrium/ToolData/dev.vitruvian.remote");
+        fs::write(
+            door_dir.join("remote_door.json"),
+            json!({
+                "version": 1,
+                "chosen": "extension",
+                "extension": {
+                    "program": "/Applications/Vitruvian.app/Contents/Resources/Tools/dev.vitruvian.remote/bin/tool",
+                    "data_folder": ext_data.to_string_lossy(),
+                    "version": "1.0.0"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let hub_data =
+            tmp.join("Library/Application Support/custom.bundle.id/ToolData/dev.vitruvian.hub");
+        let cands = remote_token_candidates(None, Some(&tmp), Some(&hub_data));
+        assert_eq!(
+            cands,
+            vec![
+                tmp.join("Library/Application Support/custom.bundle.id/ToolData/dev.vitruvian.remote/config/token"),
+                ext_data.join("config/token"),
+                tmp.join("Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.remote/config/token"),
+                tmp.join("Library/Application Support/Vitruvian Atrium/ToolData/dev.vitruvian.remote/config/token"),
+                tmp.join("Library/Application Support/Vitruvian/ToolData/dev.vitruvian.remote/config/token"),
+                tmp.join(".config/vitruvian-remote-agent/token"),
+            ]
+        );
+
+        // When chosen is "app", remote_door extension path should not be included.
+        fs::write(
+            door_dir.join("remote_door.json"),
+            json!({
+                "version": 1,
+                "chosen": "app",
+                "extension": {
+                    "data_folder": ext_data.to_string_lossy()
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let app_cands = remote_token_candidates(None, Some(&tmp), None);
+        assert!(!app_cands.contains(&ext_data.join("config/token")));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn discover_remote_token_prefers_bundle_id_and_sibling_over_stale_standalone() {
+        let tmp = std::env::temp_dir().join(format!("vhub-remote-tok-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let standalone_cfg = tmp.join(".config/vitruvian-remote-agent");
+        fs::create_dir_all(&standalone_cfg).unwrap();
+        fs::write(standalone_cfg.join("token"), "stale-standalone-token\n").unwrap();
+
+        let bundle_tok_dir = tmp.join(
+            "Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.remote/config",
+        );
+        fs::create_dir_all(&bundle_tok_dir).unwrap();
+        fs::write(bundle_tok_dir.join("token"), "bundle-id-token\n").unwrap();
+
+        assert_eq!(
+            discover_remote_token_in(None, Some(&tmp), None).as_deref(),
+            Some("bundle-id-token")
+        );
+
+        let door_dir = tmp.join(".config/vitruvian-remote-agent");
+        let ext_data = tmp.join("DoorAtrium/ToolData/dev.vitruvian.remote");
+        fs::create_dir_all(ext_data.join("config")).unwrap();
+        fs::write(ext_data.join("config/token"), "door-extension-token\n").unwrap();
+        fs::write(
+            door_dir.join("remote_door.json"),
+            json!({
+                "chosen": "extension",
+                "extension": {
+                    "data_folder": ext_data.to_string_lossy()
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            discover_remote_token_in(None, Some(&tmp), None).as_deref(),
+            Some("door-extension-token")
+        );
+
+        let sibling_hub_data =
+            tmp.join("Library/Application Support/org.example.atrium/ToolData/dev.vitruvian.hub");
+        let sibling_tok_dir = tmp.join(
+            "Library/Application Support/org.example.atrium/ToolData/dev.vitruvian.remote/config",
+        );
+        fs::create_dir_all(&sibling_tok_dir).unwrap();
+        fs::write(sibling_tok_dir.join("token"), "sibling-token\n").unwrap();
+
+        assert_eq!(
+            discover_remote_token_in(None, Some(&tmp), Some(&sibling_hub_data)).as_deref(),
+            Some("sibling-token")
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
