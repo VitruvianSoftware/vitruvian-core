@@ -30,7 +30,15 @@ package final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
     private var expansionStartPoint: CGPoint?
 
     @Published package var selectedID: UUID?
-    @Published package var editingTextID: UUID?
+    @Published package var editingTextID: UUID? {
+        didSet {
+            guard editingTextID != oldValue else { return }
+            editingText = editingTextID.flatMap { id in
+                annotations.first { $0.id == id }?.text
+            } ?? ""
+        }
+    }
+    @Published package var editingText = ""
     @Published package var tool: ScreenshotSupport.Tool {
         didSet {
             UserDefaults.standard[Preferences.screenshotLastTool] = tool.rawValue
@@ -1281,10 +1289,21 @@ package final class ScreenshotEditorModel: ObservableObject, BackdropEditing {
         annotations = ScreenshotSupport.renumberingCounters(reordered)
     }
 
-    package func commitText(_ id: UUID, text: String) {
-        guard let index = annotations.firstIndex(where: { $0.id == id }) else { return }
+    private var trimmedEditingText: String {
+        editingText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    package var hasPendingTextChanges: Bool {
+        guard let editingTextID,
+              let annotation = annotations.first(where: { $0.id == editingTextID }) else { return false }
+        return trimmedEditingText != annotation.text
+    }
+
+    package func commitText(_ id: UUID) {
+        guard editingTextID == id,
+              let index = annotations.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = trimmedEditingText
         editingTextID = nil
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isNew = newTextID == id
         if isNew, trimmed.isEmpty {
             annotations.remove(at: index)
@@ -1893,7 +1912,7 @@ package final class ScreenshotEditorController: NSObject, NSWindowDelegate {
     // MARK: NSWindowDelegate
 
     package func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard model.isDirty else { return true }
+        guard model.isDirty || model.hasPendingTextChanges else { return true }
         let alert = NSAlert()
         alert.messageText = strings.discardTitle
         alert.informativeText = strings.discardMessage
