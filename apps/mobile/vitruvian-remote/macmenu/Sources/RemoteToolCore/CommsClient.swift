@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import AppKit
 import Foundation
+import ImageIO
 import RemoteMenuCore
 
 public struct PhoneNotificationItem: Decodable, Equatable, Sendable {
@@ -130,21 +132,140 @@ public struct MmsPartItem: Decodable, Equatable, Sendable {
     }
 }
 
+public enum SmsImagePreview {
+    public static let maxPreviewPixelSize = 320
+    public static let maxPreviewBase64Bytes = 32 * 1024
+    public static let maxPageInlineImageBytes = 140 * 1024
+
+    /// Builds an Atrium-compatible (`image/png` or `image/jpeg`) thumbnail data URL bounded by `maxBase64Bytes`.
+    public static func makePreviewDataURL(
+        mime: String,
+        base64: String,
+        maxBase64Bytes: Int = maxPreviewBase64Bytes
+    ) -> String? {
+        let normalized = mime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let rawData = Data(base64Encoded: base64), !rawData.isEmpty else {
+            return nil
+        }
+        if (normalized == "image/png" || normalized == "image/jpeg"),
+           base64.utf8.count <= maxBase64Bytes
+        {
+            return "data:\(normalized);base64,\(base64)"
+        }
+
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        let cgSource = CGImageSourceCreateWithData(rawData as CFData, sourceOptions)
+
+        for pixelSize in [maxPreviewPixelSize, 200, 128, 64] {
+            guard let cgImage = thumbnailCGImage(
+                rawData: rawData,
+                cgSource: cgSource,
+                maxPixelSize: pixelSize
+            ) else {
+                continue
+            }
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            for quality in [0.72, 0.5, 0.3] {
+                if let jpegData = rep.representation(
+                    using: .jpeg,
+                    properties: [.compressionFactor: quality]
+                ), !jpegData.isEmpty {
+                    let b64 = jpegData.base64EncodedString()
+                    if b64.utf8.count <= maxBase64Bytes {
+                        return "data:image/jpeg;base64,\(b64)"
+                    }
+                }
+            }
+            if let pngData = rep.representation(using: .png, properties: [:]), !pngData.isEmpty {
+                let b64 = pngData.base64EncodedString()
+                if b64.utf8.count <= maxBase64Bytes {
+                    return "data:image/png;base64,\(b64)"
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func thumbnailCGImage(
+        rawData: Data,
+        cgSource: CGImageSource?,
+        maxPixelSize: Int
+    ) -> CGImage? {
+        var decoded: CGImage?
+        if let cgSource {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            ]
+            decoded = CGImageSourceCreateThumbnailAtIndex(cgSource, 0, options as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(cgSource, 0, nil)
+        }
+        if decoded == nil, let nsImage = NSImage(data: rawData) {
+            decoded = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        guard let sourceImage = decoded, sourceImage.width > 0, sourceImage.height > 0 else {
+            return nil
+        }
+
+        let maxDim = max(sourceImage.width, sourceImage.height)
+        let scale = maxDim > maxPixelSize ? Double(maxPixelSize) / Double(maxDim) : 1.0
+        let targetW = max(1, Int((Double(sourceImage.width) * scale).rounded()))
+        let targetH = max(1, Int((Double(sourceImage.height) * scale).rounded()))
+
+        guard let context = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            return sourceImage
+        }
+        let rect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(rect)
+        context.interpolationQuality = .high
+        context.draw(sourceImage, in: rect)
+        return context.makeImage() ?? sourceImage
+    }
+}
+
 public struct SmsAttachmentItem: Decodable, Equatable, Sendable {
     public var partId: String
     public var mime: String
     public var bytes: Int
     public var base64: String
+    public var previewDataURL: String?
 
-    public init(partId: String, mime: String, bytes: Int, base64: String) {
+    public init(
+        partId: String,
+        mime: String,
+        bytes: Int,
+        base64: String,
+        previewDataURL: String? = nil
+    ) {
         self.partId = partId
         self.mime = mime
         self.bytes = bytes
         self.base64 = base64
+        self.previewDataURL = previewDataURL ?? SmsImagePreview.makePreviewDataURL(mime: mime, base64: base64)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let partId = try container.decode(String.self, forKey: .partId)
+        let mime = try container.decode(String.self, forKey: .mime)
+        let bytes = try container.decode(Int.self, forKey: .bytes)
+        let base64 = try container.decode(String.self, forKey: .base64)
+        self.init(partId: partId, mime: mime, bytes: bytes, base64: base64)
     }
 
     public var dataURL: String {
-        "data:\(mime);base64,\(base64)"
+        previewDataURL ?? "data:\(mime);base64,\(base64)"
     }
 
     enum CodingKeys: String, CodingKey {

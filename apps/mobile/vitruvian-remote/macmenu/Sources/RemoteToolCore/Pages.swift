@@ -72,12 +72,20 @@ public enum RemotePages {
         public var mime: String
         public var base64: String
         public var bytes: Int
+        public var previewDataURL: String?
 
-        public init(filename: String, mime: String, base64: String, bytes: Int) {
+        public init(
+            filename: String,
+            mime: String,
+            base64: String,
+            bytes: Int,
+            previewDataURL: String? = nil
+        ) {
             self.filename = filename
             self.mime = mime
             self.base64 = base64
             self.bytes = bytes
+            self.previewDataURL = previewDataURL ?? SmsImagePreview.makePreviewDataURL(mime: mime, base64: base64)
         }
     }
 
@@ -1824,6 +1832,10 @@ public enum RemotePages {
         }
 
         blocks.append(heading(.plain("Recipient & Contacts")))
+        let composerPreview = state.smsAttachmentDraft?.previewDataURL
+        let reservedComposerBytes = min(composerPreview?.utf8.count ?? 0, SmsImagePreview.maxPreviewBase64Bytes + 64)
+        var remainingMessageImageBytes = max(0, SmsImagePreview.maxPageInlineImageBytes - reservedComposerBytes)
+        var imageBlockFallbacks: [(index: Int, label: String)] = []
         blocks.append(
             field(
                 Block.smsContactQuery,
@@ -1930,13 +1942,26 @@ public enum RemotePages {
                             if let partId = part.partId,
                                let attachment = state.smsAttachmentsByPartId[partId]
                             {
-                                blocks.append(
-                                    image(
-                                        attachment.dataURL,
-                                        alt: .plain("MMS image from \(senderLabel)"),
-                                        height: 140
+                                if let preview = attachment.previewDataURL,
+                                   preview.utf8.count <= remainingMessageImageBytes
+                                {
+                                    let idx = blocks.count
+                                    blocks.append(
+                                        image(
+                                            preview,
+                                            alt: .plain("MMS image from \(senderLabel)"),
+                                            height: 140
+                                        )
                                     )
-                                )
+                                    imageBlockFallbacks.append(
+                                        (idx, "Image attachment (\(part.mime)) (preview omitted for panel size)")
+                                    )
+                                    remainingMessageImageBytes -= preview.utf8.count
+                                } else {
+                                    blocks.append(
+                                        text(.plain("Image attachment (\(part.mime)) (preview omitted for panel size)"), style: .caption)
+                                    )
+                                }
                             } else {
                                 blocks.append(
                                     text(.plain("Image attachment (\(part.mime))"), style: .caption)
@@ -1965,13 +1990,23 @@ public enum RemotePages {
         )
         blocks.append(button(Block.smsAttachImage, .plain("Attach Image…")))
         if let attachment = state.smsAttachmentDraft {
-            blocks.append(
-                image(
-                    "data:\(attachment.mime);base64,\(attachment.base64)",
-                    alt: .plain("Attached image \(attachment.filename)"),
-                    height: 100
+            if let preview = attachment.previewDataURL,
+               preview.utf8.count <= SmsImagePreview.maxPreviewBase64Bytes + 64
+            {
+                let idx = blocks.count
+                blocks.append(
+                    image(
+                        preview,
+                        alt: .plain("Attached image \(attachment.filename)"),
+                        height: 100
+                    )
                 )
-            )
+                imageBlockFallbacks.append((idx, "Attached image preview omitted (\(attachment.mime))"))
+            } else {
+                blocks.append(
+                    text(.plain("Attached image preview unavailable (\(attachment.mime))"), style: .caption)
+                )
+            }
             blocks.append(
                 text(
                     .plain("Attached: \(attachment.filename) (\(attachment.bytes) bytes · \(attachment.mime))"),
@@ -2001,7 +2036,24 @@ public enum RemotePages {
             blocks.append(button(Block.smsReviewSend, .plain("Review & Send…"), style: .prominent))
         }
 
-        return UITree(blocks: blocks)
+        let tree = UITree(blocks: blocks)
+        let treeEncoder = JSONEncoder()
+        treeEncoder.outputFormatting = [.withoutEscapingSlashes]
+        if !imageBlockFallbacks.isEmpty,
+           let encoded = try? treeEncoder.encode(tree),
+           encoded.count > UILimits.maxTreeBytes
+        {
+            var trimmed = blocks
+            for fallback in imageBlockFallbacks {
+                trimmed[fallback.index] = text(.plain(fallback.label), style: .caption)
+                let candidate = UITree(blocks: trimmed)
+                if let data = try? treeEncoder.encode(candidate), data.count <= UILimits.maxTreeBytes {
+                    return candidate
+                }
+            }
+            return UITree(blocks: trimmed)
+        }
+        return tree
     }
 
     // MARK: - Phone Files (SAF) Window Panel
