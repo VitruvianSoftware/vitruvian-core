@@ -1350,3 +1350,29 @@ The switches are saved to `notify-kinds` in the config dir (a JSON object naming
 `0600`) and read when the helper starts. The Mac app writes that file and restarts the helper, as
 it does for `notify-enabled`. A missing or unreadable file, or a kind it does not name, takes the
 default above.
+
+---
+
+# v1.28: Native macOS Media, Album Artwork, Low-Battery Alerts, and Per-App Auto-Rules
+
+## Zero-Dependency macOS Now Playing & Album Artwork (`mpriscontrol`, `mprisremote`)
+
+- `GET /v1/media` (read) — Queries native macOS adapters without requiring `nowplaying-cli` to be installed:
+  - Dynamic `MediaRemote.framework` lookup (`dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote")`, guarded cleanly so restricted macOS 15+/27+ systems fall back without crashing),
+  - Multi-app AppleScript/JXA adapters for **Spotify**, **Apple Music**, **QuickTime Player**, **VLC**, **IINA**, and browser media tabs (**Chrome**, **Safari**, **Arc**, **Brave**), plus `nowplaying-cli` when installed.
+  - Each entry in `players[]` may include optional bounded `artwork_base64` (`<= 128 KiB`, downscaled to `<= 192 px`) and `artwork_mime` (`"image/png"` or `"image/jpeg"`).
+- `POST /v1/media/control` (act) — `player` now accepts `"spotify"`, `"music"`, `"chrome"`, `"safari"`, `"arc"`, `"brave"`, `"iina"`, `"quicktime"`, `"vlc"`, `"mediaremote"`, or `"nowplaying"`.
+- `GET /v1/phone/media` (act) — Phone sessions in `sessions[]` may include optional bounded `artwork_base64` (`<= 128 KiB`, downscaled to `<= 192 px`, raw JPEG `<= 96 KiB`) and `artwork_mime` (`"image/png"` or `"image/jpeg"`) extracted from `MediaMetadata`.
+
+## Low-Phone-Battery Mac Alerts
+
+- `GET /v1/alerts/battery` (read) — Returns `{"enabled":bool,"threshold_percent":int,"triggered":bool,"last_alerted_percent":int|null,"last_alerted_at":string|null}`. Defaults to `{"enabled":true,"threshold_percent":15}`, persisted in `~/.config/vitruvian-remote-agent/battery-alert.json` (`0600`).
+- `POST /v1/alerts/battery` (act) — Body: `{"enabled"?:bool,"threshold_percent"?:int}` (`threshold_percent` clamped to `5..50`).
+- When a connected phone's battery drops `<= threshold_percent` while `charging == false` (via `/v1/phone/events` `battery.changed` or `/v1/phone/telemetry`), `macagent` emits one `battery.low` SSE event on `/v1/events/mac` and triggers one macOS notification per discharge cycle (`>= 5%` hysteresis or reset on `charging == true`).
+
+## Per-App Auto-Rules & Call Mute
+
+- `GET /v1/rules` (read) — Returns `{"call_mute_mac":bool,"muted_by_call":bool,"muted_by_rule":bool,"active_holds":int,"rules":[{"package":string,"mirror":bool,"pause_mac_media":bool,"mute_mac":bool}]}` persisted in `~/.config/vitruvian-remote-agent/rules.json` (`0600`).
+- `POST /v1/rules` (act) — Body accepts any of `call_mute_mac` (`bool`), `rules` (array replacing all rules, max `64`, package `<= 128` chars), `rule` (single rule object to upsert), or `delete_package` (`string`).
+- On `notification.posted`, matching rules suppress mirroring when `mirror == false` and optionally pause Mac media (`pause_mac_media`) or mute Mac audio (`mute_mac`), restoring state cleanly on `notification.removed` when no active hold or call remains. On `telephony.state`, `call_mute_mac` mutes Mac audio on `ringing`/`offhook` and restores unmuted state on `idle` only if muted by the call.
+

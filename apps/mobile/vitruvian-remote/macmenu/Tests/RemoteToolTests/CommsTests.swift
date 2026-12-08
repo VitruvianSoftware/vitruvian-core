@@ -239,4 +239,116 @@ final class CommsTests: XCTestCase {
             ($0.body["enabled"] as? Bool) == true
         })
     }
+
+    func testBatteryAlertsAndPerAppAutoRulesSettingsFlow() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-rules-alerts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        let recorded = RecordedCommsRequests()
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { method, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(method: method, path: url.path, query: url.query ?? "", body: obj)
+            switch url.path {
+            case "/v1/alerts/battery":
+                if method == "POST" {
+                    let enabled = (obj["enabled"] as? Bool) ?? true
+                    let threshold = (obj["threshold_percent"] as? Int) ?? 15
+                    let payload = #"{"enabled":\#(enabled),"threshold_percent":\#(threshold),"triggered":false}"#
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+                }
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"enabled":true,"threshold_percent":15,"triggered":false}"#.utf8)))
+            case "/v1/rules":
+                if method == "POST" {
+                    if let del = obj["delete_package"] as? String {
+                        let _ = del
+                        return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"call_mute_mac":true,"rules":[]}"#.utf8)))
+                    }
+                    if let rule = obj["rule"] as? [String: Any],
+                       let pkg = rule["package"] as? String
+                    {
+                        let mirror = (rule["mirror"] as? Bool) ?? true
+                        let pause = (rule["pause_mac_media"] as? Bool) ?? false
+                        let mute = (rule["mute_mac"] as? Bool) ?? false
+                        let payload = #"{"call_mute_mac":true,"rules":[{"package":"\#(pkg)","mirror":\#(mirror),"pause_mac_media":\#(pause),"mute_mac":\#(mute)}]}"#
+                        return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+                    }
+                    let callMute = (obj["call_mute_mac"] as? Bool) ?? false
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"call_mute_mac":\#(callMute),"rules":[]}"#.utf8)))
+                }
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"call_mute_mac":false,"rules":[]}"#.utf8)))
+            default:
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+            }
+        }
+
+        let snapshot = StatusSnapshot(
+            state: .running(version: "0.1.74"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.74", paired: true),
+            phone: PhoneLink(connected: true, device: .init(model: "Pixel 9", android: "16")),
+            tailnetReachable: true
+        )
+
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            pollSnapshot: { snapshot },
+            resolveTailscaleAddress: { "100.64.0.12" },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+        controller.offersSections = true
+
+        let initialSettings = String(data: try JSONEncoder().encode(controller.settingsPage()), encoding: .utf8) ?? ""
+        XCTAssertTrue(initialSettings.contains("Low battery threshold"))
+        XCTAssertTrue(initialSettings.contains("Per-App Auto-Rules"))
+
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.batteryAlertToggle, kind: .toggle, value: .bool(false))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.batteryAlertThresholdField, kind: .change, value: .string("22"))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.saveBatteryAlertThreshold, kind: .tap)
+        )
+        XCTAssertEqual(controller.batteryAlert.thresholdPercent, 22)
+
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.callMuteMacToggle, kind: .toggle, value: .bool(true))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.rulePackageField, kind: .change, value: .string("com.slack"))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.ruleMirrorToggle, kind: .toggle, value: .bool(true))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.rulePauseMediaToggle, kind: .toggle, value: .bool(true))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.ruleMuteMacToggle, kind: .toggle, value: .bool(true))
+        )
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.saveAppRule, kind: .tap)
+        )
+        XCTAssertEqual(controller.appRules.rules.first?.package, "com.slack")
+        XCTAssertEqual(controller.appRules.rules.first?.pauseMacMedia, true)
+        XCTAssertEqual(controller.appRules.rules.first?.muteMac, true)
+
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: "\(RemotePages.Block.deleteRulePrefix)com.slack", kind: .tap)
+        )
+        XCTAssertTrue(controller.appRules.rules.isEmpty)
+    }
 }

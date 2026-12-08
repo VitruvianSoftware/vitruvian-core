@@ -69,6 +69,7 @@ use crate::questions::{
     handle_question_busy, handle_question_list, handle_question_settled, AskDeps, QuestionBroker,
     A2UI_CAPABILITY,
 };
+use crate::rules_alerts::{AppRulesState, BatteryAlertState};
 use crate::sampler::{
     argo_sync_argv, parse_screen_region, pr_action_argv, resume_argv, run_tool_within,
     screenshot_jpeg, Sampler, ScreenRegion, DEFAULT_SCREEN_WIDTH, ERR_SCREEN_RECORDING_DENIED,
@@ -123,6 +124,8 @@ pub struct Server {
     pub presenter: Arc<PresenterAndInhibitState>,
     pub input_commands: Arc<InputAndCommandsState>,
     pub kdeconnect_lan: Arc<KdeConnectLanService>,
+    pub battery_alerts: Arc<BatteryAlertState>,
+    pub app_rules: Arc<AppRulesState>,
     pub perms: Arc<PermissionBroker>,
     pub questions: Arc<QuestionBroker>,
     /// Vitruvian Hub's screen pairing requests (v1.20, `hubpair`).
@@ -172,6 +175,8 @@ impl Server {
         let continuity = Arc::new(ContinuityState::new(Some(Arc::clone(sampler.notifier()))));
         let input_commands = Arc::new(InputAndCommandsState::new(store.dir()));
         let kdeconnect_lan = Arc::new(KdeConnectLanService::new(store.dir(), false));
+        let battery_alerts = Arc::new(BatteryAlertState::new(store.dir()));
+        let app_rules = Arc::new(AppRulesState::new(store.dir()));
         Arc::new(Self {
             sampler,
             store,
@@ -187,6 +192,8 @@ impl Server {
             presenter: Arc::new(PresenterAndInhibitState::new()),
             input_commands,
             kdeconnect_lan,
+            battery_alerts,
+            app_rules,
             perms: Arc::new(PermissionBroker::new()),
             questions: Arc::new(QuestionBroker::new()),
             hub_pairs: Arc::new(PairRegistry::new()),
@@ -252,6 +259,23 @@ impl Server {
     pub fn with_kdeconnect_lan(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
         if let Some(s) = Arc::get_mut(&mut self) {
             s.kdeconnect_lan = Arc::new(KdeConnectLanService::new(s.store.dir(), enabled));
+        }
+        self
+    }
+
+    pub fn with_battery_alerts(
+        mut self: Arc<Self>,
+        battery_alerts: Arc<BatteryAlertState>,
+    ) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.battery_alerts = battery_alerts;
+        }
+        self
+    }
+
+    pub fn with_app_rules(mut self: Arc<Self>, app_rules: Arc<AppRulesState>) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.app_rules = app_rules;
         }
         self
     }
@@ -622,14 +646,22 @@ impl Server {
                     self.continuity.handle_phone_clipboard(&self.phone, r2)
                 })
             }),
-            "/v1/phone/telemetry" => {
-                self.post_only(req, |r| self.act(r, |r2| self.phone.handle_telemetry(r2)))
-            }
+            "/v1/phone/telemetry" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.phone.handle_telemetry_with_alerts(
+                        r2,
+                        Some(&self.battery_alerts),
+                        Some(&self.continuity),
+                    )
+                })
+            }),
             "/v1/phone/events" => self.post_only(req, |r| {
                 self.act(r, |r2| {
-                    self.continuity.handle_phone_events_with_comms(
+                    self.continuity.handle_phone_events_full(
                         &self.phone,
                         Some(&self.comms),
+                        Some(&self.battery_alerts),
+                        Some(&self.app_rules),
                         r2,
                     )
                 })
@@ -655,8 +687,17 @@ impl Server {
             }),
             "/v1/phone/call-action" => self.post_only(req, |r| {
                 self.act(r, |r2| {
-                    self.comms
-                        .handle_call_action(&self.phone, &self.continuity, r2)
+                    let resp = self
+                        .comms
+                        .handle_call_action(&self.phone, &self.continuity, r2);
+                    if resp.status == 200
+                        && r2.json().ok().is_some_and(|v| {
+                            v.get_str("action").trim().eq_ignore_ascii_case("dismiss")
+                        })
+                    {
+                        self.app_rules.on_call_state("idle");
+                    }
+                    resp
                 })
             }),
             "/v1/phone/sms/threads" => self.get_only(req, |r| {
@@ -754,6 +795,18 @@ impl Server {
             "/v1/kdeconnect/pair" => self.post_only(req, |r| {
                 self.act(r, |r2| self.kdeconnect_lan.handle_pair_post(r2))
             }),
+
+            // --- Wave 1: Low-Phone-Battery Alerts & Per-App Auto-Rules ---
+            "/v1/alerts/battery" => match req.method.as_str() {
+                "GET" | "HEAD" => self.battery_alerts.handle_get(),
+                "POST" => self.act(req, |r| self.battery_alerts.handle_post(r)),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
+            "/v1/rules" => match req.method.as_str() {
+                "GET" | "HEAD" => self.app_rules.handle_get(),
+                "POST" => self.act(req, |r| self.app_rules.handle_post(r)),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
 
             _ if is_hub_proxy_path(path) => self.hub.handle_proxy(req, &self.store),
 

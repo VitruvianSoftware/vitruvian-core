@@ -1511,6 +1511,8 @@ public data class AgentMediaPlayer(
     val durationMs: Long,
     val positionMs: Long,
     val canSeek: Boolean,
+    val artworkBase64: String? = null,
+    val artworkMime: String? = null,
 )
 
 /** `GET /v1/media` and `POST /v1/media/control` response. */
@@ -1660,6 +1662,12 @@ public object Slice3Wire {
     val players =
         (o["players"] as? List<*>).orEmpty().mapNotNull { item ->
           val p = item as? Map<*, *> ?: return@mapNotNull null
+          val rawArt = (p["artwork_base64"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+          val rawMime = (p["artwork_mime"] as? String)?.trim()?.lowercase()
+          val validArt =
+              rawArt != null &&
+                  rawArt.length <= 128 * 1024 &&
+                  (rawMime == "image/png" || rawMime == "image/jpeg")
           AgentMediaPlayer(
               id = (p["id"] as? String).orEmpty(),
               name = (p["name"] as? String).orEmpty(),
@@ -1670,6 +1678,8 @@ public object Slice3Wire {
               durationMs = (p["duration_ms"] as? Number)?.toLong() ?: 0L,
               positionMs = (p["position_ms"] as? Number)?.toLong() ?: 0L,
               canSeek = (p["can_seek"] as? Boolean) ?: false,
+              artworkBase64 = if (validArt) rawArt else null,
+              artworkMime = if (validArt) rawMime else null,
           )
         }
     return AgentMediaState(

@@ -2169,12 +2169,19 @@ public class RemoteState(
           else -> "Now playing · n/a"
         }
 
+  public val mediaArtworkBase64: String?
+    get() = if (isDemoMode) null else activeMediaPlayer?.artworkBase64
+
+  public val mediaArtworkMime: String?
+    get() = if (isDemoMode) null else activeMediaPlayer?.artworkMime
+
   public val mediaSub: String
     get() {
       if (isDemoMode) return "2:41 / 4:03"
       val p = activeMediaPlayer
       if (p == null) {
-        return if (agentMedia != null) "Start Spotify, Music, VLC, or QuickTime on your Mac"
+        return if (agentMedia != null)
+            "Start Spotify, Music, a browser, IINA, VLC, or QuickTime on your Mac"
         else "no public API without extra tools"
       }
       val who = listOf(p.artist, p.album).filter { it.isNotBlank() }.joinToString(" · ")

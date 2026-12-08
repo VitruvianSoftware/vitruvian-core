@@ -715,6 +715,28 @@ impl PhoneBridge {
         self.inner.lock().ok().and_then(|g| g.primary_id.clone())
     }
 
+    pub fn device_display_name(&self, device_id: Option<&str>) -> String {
+        let Ok(g) = self.inner.lock() else {
+            return "Phone".to_string();
+        };
+        let target = device_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| g.primary_id.clone());
+        if let Some(id) = target {
+            if let Some(link) = g.links.get(&id) {
+                if !link.device.name.is_empty() {
+                    return link.device.name.clone();
+                }
+                if !link.device.model.is_empty() {
+                    return link.device.model.clone();
+                }
+            }
+        }
+        "Phone".to_string()
+    }
+
     pub fn has_tool(&self, device_id: Option<&str>, tool: &str) -> bool {
         let Ok(g) = self.inner.lock() else {
             return false;
@@ -746,6 +768,15 @@ impl PhoneBridge {
     }
 
     pub fn handle_telemetry(&self, req: &HttpRequest) -> HttpResponse {
+        self.handle_telemetry_with_alerts(req, None, None)
+    }
+
+    pub fn handle_telemetry_with_alerts(
+        &self,
+        req: &HttpRequest,
+        battery_alerts: Option<&crate::rules_alerts::BatteryAlertState>,
+        continuity: Option<&crate::continuity::ContinuityState>,
+    ) -> HttpResponse {
         let Ok(val) = req.json() else {
             return HttpResponse::json_error(400, "invalid JSON");
         };
@@ -764,7 +795,16 @@ impl PhoneBridge {
                 let hdr = req.header("X-Device-Id").trim();
                 (!hdr.is_empty()).then(|| hdr.to_string())
             });
-        self.update_device_telemetry(dev_id.as_deref(), bat, conn);
+        self.update_device_telemetry(dev_id.as_deref(), bat.clone(), conn);
+        if let (Some(b), Some(alerts), Some(cont)) = (bat, battery_alerts, continuity) {
+            let dev_key = dev_id
+                .as_deref()
+                .map(str::to_string)
+                .or_else(|| self.primary_device_id())
+                .unwrap_or_default();
+            let dev_name = self.device_display_name(dev_id.as_deref());
+            alerts.evaluate_battery(&dev_key, &dev_name, &b, cont);
+        }
         HttpResponse::json(200, &self.status().to_json_value())
     }
 

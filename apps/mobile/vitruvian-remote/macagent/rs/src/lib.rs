@@ -41,6 +41,7 @@ pub mod phone;
 pub mod phone_files;
 pub mod presenter;
 pub mod questions;
+pub mod rules_alerts;
 pub mod sampler;
 pub mod server;
 pub mod speaker;

@@ -32,6 +32,8 @@ public struct PhoneMediaSessionItem: Decodable, Equatable, Sendable {
     public var durationMs: Int64
     public var positionMs: Int64
     public var canSeek: Bool
+    public var artworkBase64: String?
+    public var artworkMime: String?
 
     public init(
         sessionId: String = "",
@@ -43,7 +45,9 @@ public struct PhoneMediaSessionItem: Decodable, Equatable, Sendable {
         album: String = "",
         durationMs: Int64 = 0,
         positionMs: Int64 = 0,
-        canSeek: Bool = false
+        canSeek: Bool = false,
+        artworkBase64: String? = nil,
+        artworkMime: String? = nil
     ) {
         self.sessionId = sessionId
         self.package = package
@@ -55,6 +59,8 @@ public struct PhoneMediaSessionItem: Decodable, Equatable, Sendable {
         self.durationMs = durationMs
         self.positionMs = positionMs
         self.canSeek = canSeek
+        self.artworkBase64 = artworkBase64
+        self.artworkMime = artworkMime
     }
 
     enum CodingKeys: String, CodingKey {
@@ -63,6 +69,8 @@ public struct PhoneMediaSessionItem: Decodable, Equatable, Sendable {
         case durationMs = "duration_ms"
         case positionMs = "position_ms"
         case canSeek = "can_seek"
+        case artworkBase64 = "artwork_base64"
+        case artworkMime = "artwork_mime"
     }
 }
 

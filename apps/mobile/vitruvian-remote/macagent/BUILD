@@ -119,6 +119,7 @@ rust_library(
         "rs/src/phone_files.rs",
         "rs/src/presenter.rs",
         "rs/src/questions.rs",
+        "rs/src/rules_alerts.rs",
         "rs/src/sampler.rs",
         "rs/src/server.rs",
         "rs/src/speaker.rs",

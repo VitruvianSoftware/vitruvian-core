@@ -115,7 +115,7 @@ service and the link.
 | `phone.share.receive` | act | — | saves Mac-staged file to Downloads (with SHA-256 check, 256 MiB cap) or opens HTTP(S) URL |
 | `phone.clipboard.push` | act | foreground focus | reads phone clipboard when foregrounded (honest notice if blocked by Android 10+) |
 | `phone.clipboard.set` | read | opt-in switch | updates phone clipboard when "Auto-sync when open" is enabled, with SHA-256 echo suppression |
-| `phone.media.state` | read | notification access | active phone media sessions (`session_id`, `app`, `playing`, `title`, `artist`, `album`, `duration_ms`, `position_ms`, `can_seek`) |
+| `phone.media.state` | read | notification access | active phone media sessions (`session_id`, `app`, `playing`, `title`, `artist`, `album`, `duration_ms`, `position_ms`, `can_seek`, optional bounded `artwork_base64` + `artwork_mime`) |
 | `phone.media.control` | act | notification access | `play`, `pause`, `play_pause`, `next`, `prev`, `stop`, or `seek` (`position_ms`) on a phone media session |
 | `phone.volume.get` | read | — | phone audio stream percentages and mute state (`music`, `ring`, `notification`, `alarm`, `voice_call`) |
 | `phone.volume.set` | act | — | sets phone volume percentage or mute state on a stream (`music`, `ring`, `notification`, `alarm`, `voice_call`) |
@@ -139,7 +139,9 @@ allowlist/blocklist and skipping ongoing/sensitive alerts), call-state + Contact
 (`ringing` / `offhook` / `idle`), active phone media metadata changes (`media.changed` when notification
 access is granted), and incoming SMS alerts directly to the paired Mac helper's
 `/v1/phone/events` endpoint; sensitive message and notification contents are redacted from local
-logs.
+logs. On the Mac helper, opt-in per-app rules (`/v1/rules`, `rules.json`) can suppress mirroring,
+pause Mac media, or mute Mac audio per package, and low-battery alerts (`/v1/alerts/battery`,
+`battery-alert.json`) fire once per discharge cycle with hysteresis.
 
 Not in v1.3, and why: **email** (no local API; Gmail is better reached from the Mac), **answering
 calls** (needs the default-dialer role), **background clipboard read** (Android 10+ allows reading
