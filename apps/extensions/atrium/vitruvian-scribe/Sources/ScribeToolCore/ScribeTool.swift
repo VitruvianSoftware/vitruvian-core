@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import ColabGPU
 import Foundation
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -33,6 +34,9 @@ public struct ScribePreferences: Equatable, Sendable {
     public var removeFillerWords: Bool = true
     public var saveHistory: Bool = true
     public var showIslandStatus: Bool = true
+    public var colabGpuTier: String = "L4"
+    public var colabModel: String = "large-v3-turbo"
+    public var colabDiarize: Bool = false
 
     public init() {}
 }
@@ -69,6 +73,7 @@ public enum ScribeState: Equatable, Sendable {
     case downloadingModel(modelID: String, modelName: String, progress: Double, detail: String)
     case recording(startedAt: Date, preview: String, deviceName: String)
     case transcribing(preview: String)
+    case offloadingToColab(fileName: String, stage: String, progress: Double?)
     case error(String)
 }
 
@@ -114,6 +119,7 @@ public final class ScribeTool: @unchecked Sendable {
     public let engine: TranscriptionEngine
     public let downloader: ModelDownloading
     public let history: TranscriptStoring
+    public let colabTranscriber: any ColabBatchTranscribing
     public let clock: @Sendable () -> Date
     public let idleUnloadSeconds: TimeInterval
 
@@ -123,11 +129,14 @@ public final class ScribeTool: @unchecked Sendable {
     public internal(set) var recentHistory: [TranscriptEntry] = []
     public internal(set) var accessibilityNeedsPermission = false
     public internal(set) var activeBackendName: String?
+    public internal(set) var colabFilePath: String = ""
+    public internal(set) var colabAvailability: ColabCLIAvailability?
 
     private var lastRenderAt: [String: Date] = [:]
     private var pendingPanels: Set<String> = []
     private var streamingActive = false
     private var activeSessionToken: UUID?
+    private var activeColabTask: Task<Void, Never>?
     private var workerActive = false
     private var lastWorkerActivityAt: Date?
     private let streamQueue = DispatchQueue(label: "dev.vitruvian.scribe.stream", qos: .userInitiated)
@@ -144,7 +153,8 @@ public final class ScribeTool: @unchecked Sendable {
         downloader: ModelDownloading,
         history: TranscriptStoring,
         clock: @escaping @Sendable () -> Date = { Date() },
-        idleUnloadSeconds: TimeInterval = ScribeTool.defaultIdleUnloadSeconds
+        idleUnloadSeconds: TimeInterval = ScribeTool.defaultIdleUnloadSeconds,
+        colabTranscriber: any ColabBatchTranscribing = ColabBatchTranscriber()
     ) {
         self.host = host
         self.catalog = catalog
@@ -155,6 +165,7 @@ public final class ScribeTool: @unchecked Sendable {
         self.history = history
         self.clock = clock
         self.idleUnloadSeconds = max(1, idleUnloadSeconds)
+        self.colabTranscriber = colabTranscriber
     }
 
     // MARK: - Lifecycle
@@ -163,6 +174,7 @@ public final class ScribeTool: @unchecked Sendable {
         reloadPreferences()
         reloadHistory()
         publishStatusAndCommands()
+        refreshColabAvailability(renderSettings: false)
     }
 
     public func preferencesChanged(_ keys: [String]) {
@@ -191,6 +203,9 @@ public final class ScribeTool: @unchecked Sendable {
         if case .bool(let v) = host.value("removeFillerWords") { prefs.removeFillerWords = v }
         if case .bool(let v) = host.value("saveHistory") { prefs.saveHistory = v }
         if case .bool(let v) = host.value("showIslandStatus") { prefs.showIslandStatus = v }
+        if case .string(let v) = host.value("colabGpuTier"), !v.isEmpty { prefs.colabGpuTier = v }
+        if case .string(let v) = host.value("colabModel"), !v.isEmpty { prefs.colabModel = v }
+        if case .bool(let v) = host.value("colabDiarize") { prefs.colabDiarize = v }
     }
 
     public func reloadHistory() {
@@ -225,6 +240,8 @@ public final class ScribeTool: @unchecked Sendable {
             throw CommandRefused("Still transcribing previous dictation")
         case .provisioningRuntime, .downloadingModel:
             throw CommandRefused("Download in progress — wait for it to finish or cancel")
+        case .offloadingToColab:
+            throw CommandRefused("Colab transcription in progress — wait for it to finish or cancel")
         }
     }
 
@@ -261,6 +278,13 @@ public final class ScribeTool: @unchecked Sendable {
             state = .idle
             publishStatusAndCommands()
             renderBothPanels(force: true)
+        case .offloadingToColab:
+            activeColabTask?.cancel()
+            activeColabTask = nil
+            state = .idle
+            host.showMessage("Colab transcription cancelled", icon: "xmark.circle")
+            publishStatusAndCommands()
+            renderBothPanels(force: true)
         case .idle, .error:
             state = .idle
             publishStatusAndCommands()
@@ -280,6 +304,126 @@ public final class ScribeTool: @unchecked Sendable {
             throw CommandRefused("No transcript yet")
         }
         deliverTranscript(text, modeOverride: "copy")
+    }
+
+    // MARK: - Colab GPU Batch Offload
+
+    public func refreshColabAvailability(renderSettings: Bool = false) {
+        let transcriber = colabTranscriber
+        let hostRef = host
+        Task { [weak self] in
+            let availability = await transcriber.checkAvailability()
+            guard let tool = self else { return }
+            hostRef.scheduleOnToolThread {
+                tool.colabAvailability = availability
+                if renderSettings {
+                    tool.renderThrottled(panel: Self.settingsPanel)
+                }
+            }
+        }
+    }
+
+    public func transcribeFileOnColab(fileURL: URL? = nil) throws {
+        switch state {
+        case .idle, .error:
+            break
+        case .recording, .transcribing:
+            throw CommandRefused("Dictation is already in progress")
+        case .provisioningRuntime, .downloadingModel:
+            throw CommandRefused("Download in progress — wait for it to finish or cancel")
+        case .offloadingToColab:
+            throw CommandRefused("Colab transcription is already in progress")
+        }
+
+        let resolvedURL: URL
+        if let fileURL {
+            resolvedURL = fileURL
+            colabFilePath = fileURL.path
+        } else {
+            let trimmed = colabFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw CommandRefused("Enter an audio or video file path in the Scribe panel first")
+            }
+            resolvedURL = URL(fileURLWithPath: trimmed)
+        }
+
+        let fileName = resolvedURL.lastPathComponent.isEmpty ? resolvedURL.path : resolvedURL.lastPathComponent
+        let accelerator = ColabAccelerator(cliString: prefs.colabGpuTier) ?? .l4
+        let model = ColabBatchOptions.supportedModels.contains(prefs.colabModel) ? prefs.colabModel : "large-v3-turbo"
+        let options = ColabBatchOptions(
+            audioPath: resolvedURL,
+            accelerator: accelerator,
+            model: model,
+            diarize: prefs.colabDiarize,
+            language: prefs.language == "auto" ? nil : prefs.language
+        )
+
+        let token = UUID()
+        activeSessionToken = token
+        state = .offloadingToColab(
+            fileName: fileName,
+            stage: "Starting Colab \(accelerator.shortLabel) job…",
+            progress: 0.0
+        )
+        publishStatusAndCommands()
+        renderBothPanels(force: true)
+
+        let transcriber = colabTranscriber
+        let hostRef = host
+        activeColabTask?.cancel()
+        activeColabTask = Task { [weak self] in
+            guard let tool = self else { return }
+            do {
+                let result = try await transcriber.transcribe(options: options) { stage, progress in
+                    hostRef.scheduleOnToolThread {
+                        guard tool.activeSessionToken == token,
+                              case .offloadingToColab(let activeFile, _, _) = tool.state else { return }
+                        tool.state = .offloadingToColab(fileName: activeFile, stage: stage, progress: progress)
+                        tool.publishStatusAndCommands()
+                        tool.renderThrottled(panel: Self.islandPanel)
+                        tool.renderThrottled(panel: Self.settingsPanel)
+                    }
+                }
+                hostRef.scheduleOnToolThread {
+                    guard tool.activeSessionToken == token else { return }
+                    tool.activeColabTask = nil
+                    tool.finishTranscription(
+                        text: result.formattedText,
+                        modelID: result.modelID,
+                        durationMs: result.durationMs
+                    )
+                }
+            } catch is CancellationError {
+                hostRef.scheduleOnToolThread {
+                    guard tool.activeSessionToken == token else { return }
+                    tool.activeSessionToken = nil
+                    tool.activeColabTask = nil
+                    tool.state = .idle
+                    tool.publishStatusAndCommands()
+                    tool.renderBothPanels(force: true)
+                }
+            } catch ColabError.cancelled {
+                hostRef.scheduleOnToolThread {
+                    guard tool.activeSessionToken == token else { return }
+                    tool.activeSessionToken = nil
+                    tool.activeColabTask = nil
+                    tool.state = .idle
+                    tool.publishStatusAndCommands()
+                    tool.renderBothPanels(force: true)
+                }
+            } catch {
+                hostRef.scheduleOnToolThread {
+                    guard tool.activeSessionToken == token else { return }
+                    tool.activeSessionToken = nil
+                    tool.activeColabTask = nil
+                    tool.state = .error(error.localizedDescription)
+                    tool.host.log("Colab transcription error: \(error.localizedDescription)")
+                    tool.host.showMessage("Colab transcription failed", icon: "exclamationmark.triangle")
+                    tool.publishStatusAndCommands()
+                    tool.renderBothPanels(force: true)
+                }
+            }
+        }
     }
 
     // MARK: - Dictation flow
@@ -585,7 +729,7 @@ public final class ScribeTool: @unchecked Sendable {
         switch state {
         case .idle, .error:
             break
-        case .recording, .transcribing, .provisioningRuntime, .downloadingModel:
+        case .recording, .transcribing, .provisioningRuntime, .downloadingModel, .offloadingToColab:
             return
         }
         guard clock().timeIntervalSince(last) >= idleUnloadSeconds else { return }
@@ -716,6 +860,21 @@ public final class ScribeTool: @unchecked Sendable {
                 activity: Self.en("\(pct)%"),
                 since: nil
             )
+        case .offloadingToColab(let fileName, _, let progress):
+            let activityText: String
+            if let progress {
+                let pct = Int((max(0.0, min(1.0, progress)) * 100.0).rounded())
+                activityText = "\(pct)%"
+            } else {
+                activityText = "Colab"
+            }
+            return ScribeIslandStatus(
+                state: .busy,
+                text: Self.en("Colab: \(fileName)"),
+                icon: "cloud.bolt",
+                activity: Self.en(activityText),
+                since: nil
+            )
         case .error(let msg):
             return ScribeIslandStatus(
                 state: .attention,
@@ -754,10 +913,11 @@ public final class ScribeTool: @unchecked Sendable {
         switch state {
         case .idle, .error:
             cmds.append("toggleDictation")
+            cmds.append("transcribeFileOnColab")
         case .recording:
             cmds.append("toggleDictation")
             cmds.append("cancelDictation")
-        case .transcribing, .downloadingModel, .provisioningRuntime:
+        case .transcribing, .downloadingModel, .provisioningRuntime, .offloadingToColab:
             cmds.append("cancelDictation")
         }
         if let last = lastTranscript ?? recentHistory.first?.text, !last.isEmpty {

@@ -65,6 +65,17 @@
           "commandBar",
           "shortcut"
         ]
+      },
+      {
+        "id": "transcribeFileOnColab",
+        "title": {
+          "en": "Transcribe File on Colab GPU"
+        },
+        "icon": "cloud.bolt",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
       }
     ],
     "panels": [
@@ -293,6 +304,76 @@
       },
       "type": "boolean",
       "default": true
+    },
+    {
+      "id": "colabGpuTier",
+      "title": {
+        "en": "Colab GPU tier"
+      },
+      "type": "string",
+      "default": "L4",
+      "options": [
+        {
+          "value": "T4",
+          "title": {
+            "en": "NVIDIA T4"
+          }
+        },
+        {
+          "value": "L4",
+          "title": {
+            "en": "NVIDIA L4"
+          }
+        },
+        {
+          "value": "A100",
+          "title": {
+            "en": "NVIDIA A100"
+          }
+        },
+        {
+          "value": "H100",
+          "title": {
+            "en": "NVIDIA H100"
+          }
+        }
+      ]
+    },
+    {
+      "id": "colabModel",
+      "title": {
+        "en": "Colab Whisper model"
+      },
+      "type": "string",
+      "default": "large-v3-turbo",
+      "options": [
+        {
+          "value": "large-v3-turbo",
+          "title": {
+            "en": "Whisper Large v3 Turbo"
+          }
+        },
+        {
+          "value": "large-v3",
+          "title": {
+            "en": "Whisper Large v3"
+          }
+        },
+        {
+          "value": "medium",
+          "title": {
+            "en": "Whisper Medium"
+          }
+        }
+      ]
+    },
+    {
+      "id": "colabDiarize",
+      "title": {
+        "en": "Speaker diarization on Colab"
+      },
+      "type": "boolean",
+      "default": false
     }
   ],
   "activation": [

@@ -22,7 +22,9 @@
 //   bin/tool                                       -> Atrium Protocol 2 extension loop
 //   bin/tool --transcribe-worker                   -> Process-isolated libtranscribe.dylib worker
 //   bin/tool --transcribe-wav <path> [--model ...] -> Offline Metal/CPU WAV transcription smoke CLI
+//   bin/tool --transcribe-colab <path> [...]       -> Batch transcription/diarization via Google Colab GPU
 
+import ColabGPU
 import Foundation
 import ScribeToolCore
 import VitruvianToolKit
@@ -188,6 +190,134 @@ private final class InMemoryHistoryStore: TranscriptStoring, @unchecked Sendable
     }
 }
 
+private struct DryRunColabTranscriber: ColabBatchTranscribing, Sendable {
+    func checkAvailability() async -> ColabCLIAvailability {
+        .available(
+            executablePath: "/usr/local/bin/colab",
+            version: "0.8.1",
+            balance: 100.0,
+            isAuthenticated: true
+        )
+    }
+
+    func transcribe(
+        options: ColabBatchOptions,
+        onProgress: (@Sendable (String, Double?) -> Void)?
+    ) async throws -> ColabBatchTranscriptResult {
+        onProgress?("Dry run Colab transcription complete", 1.0)
+        if options.diarize {
+            let seg1 = ColabBatchSegment(speaker: "Speaker 1", start: 0.0, end: 2.5, text: "Dry run speaker one.")
+            let seg2 = ColabBatchSegment(speaker: "Speaker 2", start: 2.5, end: 5.0, text: "Dry run speaker two.")
+            let formatted = ColabBatchTranscriber.formatTranscript(
+                segments: [seg1, seg2],
+                rawText: "Dry run speaker one. Dry run speaker two.",
+                diarized: true
+            )
+            return ColabBatchTranscriptResult(
+                segments: [seg1, seg2],
+                formattedText: formatted,
+                rawText: "Dry run speaker one. Dry run speaker two.",
+                durationMs: 5000,
+                detectedLanguage: options.language ?? "en",
+                modelID: options.historyModelID,
+                diarized: true
+            )
+        }
+        return ColabBatchTranscriptResult(
+            segments: [ColabBatchSegment(speaker: nil, start: 0.0, end: 2.5, text: "Dry run Colab transcript.")],
+            formattedText: "Dry run Colab transcript.",
+            rawText: "Dry run Colab transcript.",
+            durationMs: 2500,
+            detectedLanguage: options.language ?? "en",
+            modelID: options.historyModelID,
+            diarized: false
+        )
+    }
+}
+
+// MARK: - Colab Batch CLI (--transcribe-colab)
+
+private final class ColabSyncResultBox: @unchecked Sendable {
+    let lock = NSLock()
+    var outcome: Result<ColabBatchTranscriptResult, Error>?
+}
+
+private func runTranscribeColabCLI(args: [String]) -> Int32 {
+    let cliOptions: ColabTranscribeCLIOptions
+    do {
+        cliOptions = try ColabTranscribeCLIOptions.parse(args)
+    } catch {
+        fputs("error: \(error.localizedDescription)\n", stderr)
+        return 2
+    }
+
+    let dryRun = ProcessInfo.processInfo.environment["VITRUVIAN_SCRIBE_DRY_RUN"] == "1"
+    let transcriber: any ColabBatchTranscribing = dryRun
+        ? DryRunColabTranscriber()
+        : ColabBatchTranscriber()
+
+    let box = ColabSyncResultBox()
+    let semaphore = DispatchSemaphore(value: 0)
+    let batchOptions = cliOptions.toBatchOptions()
+    let jsonOutput = cliOptions.jsonOutput
+
+    Task {
+        do {
+            let result = try await transcriber.transcribe(options: batchOptions) { stage, progress in
+                if !jsonOutput {
+                    if let progress {
+                        let pct = Int((max(0.0, min(1.0, progress)) * 100.0).rounded())
+                        fputs("\r[colab \(pct)%] \(stage)\u{1B}[K", stderr)
+                    } else {
+                        fputs("\r[colab] \(stage)\u{1B}[K", stderr)
+                    }
+                }
+            }
+            box.lock.withLock { box.outcome = .success(result) }
+        } catch {
+            box.lock.withLock { box.outcome = .failure(error) }
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    if !jsonOutput {
+        fputs("\n", stderr)
+    }
+
+    do {
+        guard let outcome = box.lock.withLock({ box.outcome }) else {
+            fputs("error: Colab batch job terminated without a result\n", stderr)
+            return 1
+        }
+        let result = try outcome.get()
+
+        if cliOptions.saveHistory {
+            let dbURL = ColabTranscribeCLIOptions.historyDatabaseURL()
+            let store = try SQLiteHistoryStore(databaseURL: dbURL)
+            _ = try ColabBatchTranscriber.appendToHistory(result, into: store)
+        }
+
+        if jsonOutput {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(result)
+            if let encoded = String(data: data, encoding: .utf8) {
+                print(encoded)
+            }
+        } else {
+            let lang = result.detectedLanguage ?? "auto"
+            fputs("model:   \(result.modelID) on Colab \(batchOptions.accelerator.shortLabel)\n", stderr)
+            fputs("audio:   \(result.durationMs) ms, language=\(lang), diarized=\(result.diarized)\n", stderr)
+            print(result.formattedText)
+        }
+        return 0
+    } catch {
+        fputs("error: \(error.localizedDescription)\n", stderr)
+        return 1
+    }
+}
+
 // MARK: - Offline WAV Smoke CLI (--transcribe-wav)
 
 private func runTranscribeWAVCLI(args: [String]) -> Int32 {
@@ -338,6 +468,9 @@ if args.first == "--transcribe-worker" {
 if args.contains("--transcribe-wav") {
     exit(runTranscribeWAVCLI(args: args))
 }
+if args.contains("--transcribe-colab") {
+    exit(runTranscribeColabCLI(args: args))
+}
 
 // Protocol 2 Atrium Extension mode
 let tool = Tool(version: ToolVersion.current)
@@ -352,12 +485,14 @@ let audioCapture: AudioCapturing
 let engine: TranscriptionEngine
 let downloader: ModelDownloading
 let historyStore: TranscriptStoring
+let colabTranscriber: any ColabBatchTranscribing
 
 if dryRun {
     audioCapture = DryRunAudioCapture()
     engine = DryRunEngine()
     downloader = DryRunDownloader()
     historyStore = InMemoryHistoryStore()
+    colabTranscriber = DryRunColabTranscriber()
 } else {
     audioCapture = AVAudioEngineAudioCapture()
     let provisioner = RuntimeProvisioner(dataFolder: initialDataFolder)
@@ -365,6 +500,7 @@ if dryRun {
     downloader = ModelDownloader(resolver: resolver)
     historyStore = (try? SQLiteHistoryStore(databaseURL: initialDataFolder.appendingPathComponent("history.sqlite")))
         ?? InMemoryHistoryStore()
+    colabTranscriber = ColabBatchTranscriber()
 }
 
 let scribe = ScribeTool(
@@ -374,7 +510,8 @@ let scribe = ScribeTool(
     audio: audioCapture,
     engine: engine,
     downloader: downloader,
-    history: historyStore
+    history: historyStore,
+    colabTranscriber: colabTranscriber
 )
 
 host.panels[ScribeTool.islandPanel] = tool.panel(ScribeTool.islandPanel, onOpen: { app, _ in
@@ -411,6 +548,11 @@ tool.command("pasteLastTranscript") { app in
 tool.command("copyLastTranscript") { app in
     host.app = app
     try scribe.copyLastTranscript()
+}
+
+tool.command("transcribeFileOnColab") { app in
+    host.app = app
+    try scribe.transcribeFileOnColab()
 }
 
 tool.onStart = { app in
