@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-08T07:08:47Z",
+  "generated": "2026-12-08T08:51:07Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -454,14 +454,14 @@
       "summary": {
         "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
       },
-      "version": "0.1.5",
+      "version": "0.1.6",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.5/VitruvianHub-0.1.5-tool.zip",
-        "sha256": "1a0031192d267c720a67414abdfb518e5c1172e06c772782ac787f74a30f120b",
-        "size": 5215572
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.6/VitruvianHub-0.1.6-tool.zip",
+        "sha256": "6c739a9c6bff86ca2c7bcba0451ef6513dfab587c8ca46ba06f67087b2bd4816",
+        "size": 5217103
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
