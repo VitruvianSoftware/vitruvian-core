@@ -9,7 +9,7 @@
   "claude_questions.token_refused": "The Remote helper refused its pairing token. Pair again in Vitruvian Remote.",
   "claude_questions.helper_too_old": "The Remote helper on this Mac is too old for Claude questions. Update it.",
   "claude_questions.hook_off": "Claude Code questions are off in the Remote helper. Turn them on in Vitruvian Remote.",
-  "claude_questions.not_allowed": "Only this Mac or a screen added by name can answer Claude.",
+  "claude_questions.not_allowed": "Only this Mac or a Cast display added in Hub can answer Claude. If this is one, cast it again from Hub.",
   "claude_questions.nothing_waiting": "Claude isn't asking anything",
   "claude_questions.nothing_waiting_hint": "Questions from Claude Code show up here.",
   "claude_questions.unavailable": "Claude questions aren't available",

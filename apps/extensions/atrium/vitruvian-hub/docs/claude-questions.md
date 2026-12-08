@@ -135,27 +135,54 @@ displays get control, and every other device gets the "others" setting (none by 
 owner can set it to view or control for the whole network).
 
 Approving a Claude tool call is not a dashboard tap, so the answer route is stricter: **only this
-Mac, a registered Cast display, or a client the owner set to "control" by name**. The blanket
-"others" setting never counts, even at control. A view-only screen sees how many questions wait,
-not what they say.
+Mac, or a registered Cast display that also sends its display key.** An address alone never counts:
+not the blanket "others" setting, not a client set to "control", and not a display's address
+without its key. A view-only screen sees how many questions wait, not what they say.
 
-Checked live against the test DashHub:
+**The display key** (`upstream/server/dashhub/screen_key.py`, patch 007). Without it, any device
+that ends up with a display's address could approve tool calls: a DHCP lease handed on to a guest's
+phone, or someone on the network faking the address.
+
+```mermaid
+flowchart LR
+  T[Hub admin token<br/>fresh each Atrium start] --> K["key = HMAC(token, display address)"]
+  K -- "in the cast address: ?k=…" --> D[Nest Hub page]
+  D -- "answer + X-Vitruvian-Screen-Key" --> P{plugin}
+  P -- "registered display + right key" --> H[Remote helper]
+  P -- "anything else" --> X[403, with a reason on screen]
+```
+
+- Hub adds the key to the address it casts (`?k=…`). The widget sends it back with each answer and
+  each "still answering" ping.
+- The key is an HMAC of the display's address under the Hub's admin token, with its own label. Only
+  Hub can make one, a key works for one address only, and it reveals nothing about the token.
+- The admin token is made fresh each time Atrium starts Hub, so keys change then too. A display
+  showing a page without the right key is reported as "not showing the right page", so Hub recasts
+  it with its key by itself. That also covers displays cast before this change: no manual step.
+- Removing a display takes its answering away, even if something kept the key.
+- Plain DashHub (no admin token) has no keys, and then only this Mac may answer.
+
+Checked live against the test DashHub, with the test helper:
 
 | Request from | DashHub setting | Result |
 |---|---|---|
 | This Mac (127.0.0.1) | any | reaches the helper |
 | Another address (192.168.86.23) | "others" = control | dashboard loads (200); answer refused (403) |
-| Same address, registered as a Cast display | "others" = none | reaches the helper |
+| Same address, registered as a Cast display, no key | "others" = control | refused (403), with the reason as JSON |
+| Same, with a wrong key | | refused (403) |
+| Same, with its key | | reaches the helper; Claude Code got `deny` |
 
-`scripts/claude_questions_test.py` holds the same rules as unit tests; making the blanket setting
-count fails two of them (checked).
+The Hub's cast status showed that display's address as `http://192.168.86.23:8799/?k=<32 hex>`.
+`scripts/claude_questions_test.py` holds the same rules as unit tests. Breaking them on purpose
+(accepting a display with no key, never marking an unkeyed page, leaving the key out of the cast
+address, a key that ignores the address) fails at least one test each (checked).
 
-**What this does not stop:** someone on the home network who spoofs a Cast display's address.
-That weakness is DashHub's whole access model (the same spoof already controls music, lights and
-everything else on the dashboard), but approving tool calls raises the stakes. A per-display
-token would close it. It is not in the spike because the token would have to travel in the Cast
-URL, which DashCast (the public receiver app that loads Hub's page) can read, and adding it means
-patching DashHub's `cast.py`. **Recommended before this ships to anyone but us.**
+**What the key does not stop:** the page talks to Hub over plain http, so someone who can read the
+home network's traffic can copy a key. And DashCast, the public receiver app that loads Hub's page
+on the display, can see the address, key included. Both need someone already able to watch the
+network or to change DashCast; a key that worked for one address only is no use outside it.
+Clients set to "control" (a tablet in a browser) can't answer for now: they get no key. Giving them
+one (a link or QR code from this Mac) is a follow-up.
 
 ### 2. Touch and typing
 
@@ -226,7 +253,7 @@ DashHub's display page, and the reply Claude Code would get was read back:
   `--home-only` and the widget's status shows its error.
 - **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
-- **The per-display token** (see question 1).
+- **Answering from a tablet or other browser screen** (no key for clients yet; see question 1).
 - **A narrower helper token.** The Hub server holds the helper's full pairing token, which can
   also run commands and take screenshots through other endpoints. A token limited to Claude
   questions would be better, and needs a helper change.

@@ -32,20 +32,24 @@ Two boundaries:
 
 * Hub -> helper: loopback only, with the helper's pairing token read from its
   config dir on this Mac. The token stays in this process; no screen sees it.
-* Screen -> Hub: answering is allowed only from this Mac or from a device the
-  owner named one by one (a cast display, or a client set to "control"). The
-  blanket "every other device on the network" setting never counts here, even
-  when it grants control: approving a Claude tool call is not a dashboard tap.
+* Screen -> Hub: answering is allowed only from this Mac, or from a Cast display
+  the owner added that also sends its display key (dashhub/screen_key.py, given
+  to it in the address Hub casts). An address alone is never enough: not the
+  blanket "every other device" setting, not a client set to "control", and not a
+  display's address without its key. Approving a Claude tool call is not a
+  dashboard tap.
 """
 
 import asyncio
 import ipaddress
+import json
 import os
 import pathlib
 from urllib.parse import urlsplit
 
 from aiohttp import ClientTimeout, web
 
+from dashhub import screen_key
 from dashhub.api import Plugin, field
 
 DEFAULT_HELPER = "http://127.0.0.1:7411"
@@ -87,18 +91,18 @@ def loopback_url(url):
     return f"http://{parts.netloc}"
 
 
-def may_answer(settings, ip):
-    """Whether the device at `ip` may answer a Claude question.
+def may_answer(settings, ip, key=None):
+    """Whether the device at `ip`, sending display key `key`, may answer a Claude question.
 
-    This Mac, a cast display, or a client the owner set to "control" by name.
-    Unlike DashHub's own access check, the blanket `others` grant is not enough.
+    This Mac, or a Cast display the owner added that sends its key. The key is
+    checked only for an address that is still a registered display, so removing
+    a display takes its answering away too.
     """
     if ip in LOOPBACK:
         return True
-    if ip and any(isinstance(c, dict) and c.get("ip") == ip for c in settings.get("casts", [])):
-        return True
-    return any(isinstance(c, dict) and c.get("ip") == ip and c.get("can") == "control"
-               for c in settings.get("clients", []))
+    if not ip or not any(isinstance(c, dict) and c.get("ip") == ip for c in settings.get("casts", [])):
+        return False
+    return screen_key.valid(ip, key)
 
 
 def screen_entry(q):
@@ -282,8 +286,9 @@ class ClaudeQuestions(Plugin):
 
     async def _body(self, req):
         """The JSON object a screen sent, after the access and size checks."""
-        if not may_answer(req.app["settings"], req.remote):
-            raise web.HTTPForbidden(text=self.t("claude_questions.not_allowed"))
+        if not may_answer(req.app["settings"], req.remote, req.headers.get(screen_key.HEADER)):
+            raise web.HTTPForbidden(text=json.dumps({"error": self.t("claude_questions.not_allowed")}),
+                                    content_type="application/json")
         if req.content_length is not None and req.content_length > MAX_BODY:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=req.content_length)
         try:

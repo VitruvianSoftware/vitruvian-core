@@ -28,19 +28,27 @@ address is accepted, what a screen is sent, and what the answer route forwards.
 import asyncio
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 
-_PLUGIN = (
-    Path(__file__).resolve().parent.parent
-    / "upstream"
-    / "plugins"
-    / "claude_questions"
-    / "plugin.py"
-)
+_UPSTREAM = Path(__file__).resolve().parent.parent / "upstream"
+_PLUGIN = _UPSTREAM / "plugins" / "claude_questions" / "plugin.py"
+_SCREEN_KEY = _UPSTREAM / "server" / "dashhub" / "screen_key.py"
+_CAST = _UPSTREAM / "server" / "dashhub" / "cast.py"
+# Keys are made from the Hub's admin token; the tests run with one set.
+os.environ["VITRUVIAN_HUB_ADMIN_TOKEN"] = "test-admin-token"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class _HTTPError(Exception):
@@ -107,9 +115,17 @@ def _load_plugin():
     api.Plugin = Plugin
     api.field = lambda key, label, **extra: {"key": key, "label": label, **extra}
     dashhub.api = api
+    # The real key module: what the plugin checks is what Hub casts.
+    dashhub.screen_key = _load("dashhub.screen_key", _SCREEN_KEY)
 
     sys.modules.update(
-        {"aiohttp": aiohttp, "aiohttp.web": web, "dashhub": dashhub, "dashhub.api": api}
+        {
+            "aiohttp": aiohttp,
+            "aiohttp.web": web,
+            "dashhub": dashhub,
+            "dashhub.api": api,
+            "dashhub.screen_key": dashhub.screen_key,
+        }
     )
     spec = importlib.util.spec_from_file_location("claude_questions_plugin", _PLUGIN)
     module = importlib.util.module_from_spec(spec)
@@ -159,8 +175,9 @@ class _FakeHttp:
 
 
 class _FakeRequest:
-    def __init__(self, remote, body, settings=None, length=None):
+    def __init__(self, remote, body, settings=None, length=None, key=None):
         self.remote = remote
+        self.headers = {"X-Vitruvian-Screen-Key": key} if key else {}
         self._body = body
         self.content_length = length
         self.app = {
@@ -207,13 +224,32 @@ class MayAnswerTest(unittest.TestCase):
         self.assertTrue(cq.may_answer({}, "127.0.0.1"))
         self.assertTrue(cq.may_answer({}, "::1"))
 
-    def test_a_cast_display_may_answer(self):
+    def test_a_cast_display_with_its_key_may_answer(self):
         settings = {"casts": [{"ip": "192.168.1.20", "show": ""}], "clients": []}
-        self.assertTrue(cq.may_answer(settings, "192.168.1.20"))
+        self.assertTrue(
+            cq.may_answer(settings, "192.168.1.20", cq.screen_key.key("192.168.1.20"))
+        )
 
-    def test_a_client_set_to_control_by_name_may_answer(self):
+    def test_a_cast_displays_address_alone_is_not_enough(self):
+        # A device that gets the display's address (a DHCP lease handed on, or
+        # a faked address) has no key.
+        settings = {"casts": [{"ip": "192.168.1.20", "show": ""}], "clients": []}
+        self.assertFalse(cq.may_answer(settings, "192.168.1.20"))
+        self.assertFalse(cq.may_answer(settings, "192.168.1.20", "0" * 32))
+        self.assertFalse(
+            cq.may_answer(settings, "192.168.1.20", cq.screen_key.key("192.168.1.21"))
+        )
+
+    def test_a_removed_display_loses_answering_even_with_its_key(self):
+        settings = {"casts": [], "clients": []}
+        self.assertFalse(
+            cq.may_answer(settings, "192.168.1.20", cq.screen_key.key("192.168.1.20"))
+        )
+
+    def test_a_client_set_to_control_by_name_may_not(self):
+        # Clients are trusted by address only; they get no key.
         settings = {"casts": [], "clients": [{"ip": "192.168.1.30", "can": "control"}]}
-        self.assertTrue(cq.may_answer(settings, "192.168.1.30"))
+        self.assertFalse(cq.may_answer(settings, "192.168.1.30"))
 
     def test_a_view_only_client_may_not(self):
         settings = {"casts": [], "clients": [{"ip": "192.168.1.30", "can": "view"}]}
@@ -358,6 +394,28 @@ class AnswerTest(unittest.TestCase):
             _run(plugin.answer(_FakeRequest("192.168.1.99", self.BODY, settings)))
         self.assertEqual(caught.exception.status, 403)
         self.assertEqual(http.calls, [])
+        # A reason the screen can show, as JSON like the helper's own errors.
+        self.assertEqual(
+            json.loads(caught.exception.text), {"error": "claude_questions.not_allowed"}
+        )
+
+    def test_a_display_answers_with_the_key_from_its_address(self):
+        http = _FakeHttp(200, {"ok": True})
+        plugin = _plugin(http)
+        settings = {
+            "casts": [{"ip": "192.168.1.20", "show": ""}],
+            "clients": [],
+            "others": "none",
+        }
+        key = cq.screen_key.key("192.168.1.20")
+        reply = _run(
+            plugin.answer(_FakeRequest("192.168.1.20", self.BODY, settings, key=key))
+        )
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(len(http.calls), 1)
+        with self.assertRaises(_HTTPError):
+            _run(plugin.answer(_FakeRequest("192.168.1.20", self.BODY, settings)))
+        self.assertEqual(len(http.calls), 1)
 
     def test_the_helpers_verdict_is_passed_on(self):
         for status in (400, 404):
@@ -634,6 +692,94 @@ class SpeakerToolTest(unittest.TestCase):
         self.assertIsNone(plugin._speaker_tool())  # not executable yet
         tool.chmod(0o755)
         self.assertEqual(plugin._speaker_tool(), tool)
+
+
+class ScreenKeyTest(unittest.TestCase):
+    sk = cq.screen_key
+
+    def test_one_key_per_display_and_only_with_an_admin_token(self):
+        a, b = self.sk.key("192.168.1.20"), self.sk.key("192.168.1.21")
+        self.assertEqual(len(a), 32)
+        self.assertNotEqual(a, b)
+        self.assertEqual(a, self.sk.key("192.168.1.20"))
+        self.assertNotIn("test-admin-token", a)
+        with unittest.mock.patch.dict(
+            os.environ, {"VITRUVIAN_HUB_ADMIN_TOKEN": "other"}
+        ):
+            self.assertNotEqual(
+                self.sk.key("192.168.1.20"), a
+            )  # a new Atrium start, new keys
+        with unittest.mock.patch.dict(os.environ, {"VITRUVIAN_HUB_ADMIN_TOKEN": ""}):
+            self.assertEqual(self.sk.key("192.168.1.20"), "")
+            self.assertFalse(self.sk.valid("192.168.1.20", ""))
+
+    def test_valid(self):
+        ip = "192.168.1.20"
+        self.assertTrue(self.sk.valid(ip, self.sk.key(ip)))
+        for bad in (
+            None,
+            "",
+            "x",
+            self.sk.key("192.168.1.21"),
+            self.sk.key(ip).upper(),
+            7,
+        ):
+            self.assertFalse(self.sk.valid(ip, bad), bad)
+
+    def test_a_page_without_its_key_is_marked_so_hub_recasts_it(self):
+        ip = "192.168.1.20"
+        self.assertEqual(
+            self.sk.mark(ip, {"k": self.sk.key(ip)}, "profile:p1"), "profile:p1"
+        )
+        self.assertEqual(self.sk.mark(ip, {}, "profile:p1"), "profile:p1#unkeyed")
+        self.assertEqual(self.sk.mark(ip, {"k": "old"}, ""), "#unkeyed")
+        with unittest.mock.patch.dict(os.environ, {"VITRUVIAN_HUB_ADMIN_TOKEN": ""}):
+            self.assertEqual(
+                self.sk.mark(ip, {}, "profile:p1"), "profile:p1"
+            )  # plain DashHub
+
+
+class CastUrlTest(unittest.TestCase):
+    """DashHub's cast_url (patch 007): the key rides along, and nothing else changes."""
+
+    @classmethod
+    def setUpClass(cls):
+        chromecast = types.ModuleType("pychromecast")
+        config = types.ModuleType("pychromecast.config")
+        config.APP_BACKDROP = "backdrop"
+        dashcast = types.ModuleType("pychromecast.controllers.dashcast")
+        dashcast.DashCastController = object
+        discovery = types.ModuleType("pychromecast.discovery")
+        discovery.discover_chromecasts = lambda **_: ([], None)
+        chromecast.config = config
+        sys.modules.update(
+            {
+                "pychromecast": chromecast,
+                "pychromecast.config": config,
+                "pychromecast.controllers": types.ModuleType(
+                    "pychromecast.controllers"
+                ),
+                "pychromecast.controllers.dashcast": dashcast,
+                "pychromecast.discovery": discovery,
+            }
+        )
+        cls.cast = _load("dashhub_cast_under_test", _CAST)
+
+    def test_without_a_key_it_is_dashhubs_url(self):
+        hub = "http://192.168.86.23:8799/"
+        self.assertEqual(self.cast.cast_url(hub, ""), hub)
+        self.assertEqual(self.cast.cast_url(hub, "profile:p1"), hub + "?profile=p1")
+        self.assertEqual(self.cast.cast_url(hub, "pages:a,b"), hub + "?pages=a,b")
+
+    def test_the_key_is_added(self):
+        hub = "http://192.168.86.23:8799/"
+        self.assertEqual(self.cast.cast_url(hub, "", "abc"), hub + "?k=abc")
+        self.assertEqual(
+            self.cast.cast_url(hub, "pages:a,b", "abc"), hub + "?pages=a,b&k=abc"
+        )
+
+    def test_what_a_page_shows_ignores_the_key(self):
+        self.assertEqual(self.cast.shown({"profile": "p1", "k": "abc"}), "profile:p1")
 
 
 class TokenFilesTest(unittest.TestCase):

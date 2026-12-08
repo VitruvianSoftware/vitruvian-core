@@ -148,10 +148,17 @@ function Node({ node }) {
   }
 }
 
+// A Cast display's key, from the address Hub cast to it (dashhub/screen_key.py).
+// Answering from a display needs it; this Mac needs none.
+const headers = () => {
+  const key = new URLSearchParams(location.search).get("k");
+  return key ? { "Content-Type": "application/json", "X-Vitruvian-Screen-Key": key } : { "Content-Type": "application/json" };
+};
+
 async function send(action) {
   const r = await fetch("/p/claude_questions/answer", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: headers(),
     body: JSON.stringify({ id: action.surfaceId, action: { name: action.name, context: action.context ?? {} } }),
   });
   if (r.ok) return { done: true, note: null };
@@ -163,7 +170,7 @@ async function send(action) {
 // Tells the helper someone is answering this question here, so it waits.
 const busy = (id) => fetch("/p/claude_questions/busy", {
   method: "POST",
-  headers: { "Content-Type": "application/json" },
+  headers: headers(),
   body: JSON.stringify({ id }),
 }).catch(() => {});
 
