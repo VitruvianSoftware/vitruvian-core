@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.8...vitruvian-hub-v0.1.9) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-hub:** add AG-UI SSE stream and custom A2UI trust catalog rendering ([#6124](https://github.com/VitruvianSoftware/vitruvian-core/issues/6124)) ([ed563f2](https://github.com/VitruvianSoftware/vitruvian-core/commit/ed563f20787bf9b4c2852ee50e4a6f64cc397893))
+
 ## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.7...vitruvian-hub-v0.1.8) (2026-12-08)
 
 
