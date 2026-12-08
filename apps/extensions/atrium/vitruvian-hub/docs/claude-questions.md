@@ -173,6 +173,9 @@ Checked live against the test DashHub, with the test helper:
 | Same, with its key | | reaches the helper; Claude Code got `deny` |
 
 The Hub's cast status showed that display's address as `http://192.168.86.23:8799/?k=<32 hex>`.
+On the real Nest Hub (Lake Office display, 2026-12-07): Hub cast it with its key, the display's
+page came back with the key (cast status "confirmed"), and a permission approved there with two
+taps reached Claude Code as `allow`.
 `scripts/claude_questions_test.py` holds the same rules as unit tests. Breaking them on purpose
 (accepting a display with no key, never marking an unkeyed page, leaving the key out of the cast
 address, a key that ignores the address) fails at least one test each (checked).
