@@ -32,7 +32,7 @@
 # gazelle:exclude .storybook
 # gazelle:exclude tools
 
-load("@aspect_rules_js//js:defs.bzl", "js_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_test")
 load("@aspect_rules_js//npm:defs.bzl", "npm_package")
 load("@aspect_rules_swc//swc:defs.bzl", "swc")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
@@ -55,6 +55,7 @@ npm_link_all_packages(name = "node_modules")
 exports_files([
     "src/Icons.tsx",
     "src/Illustrations.tsx",
+    "src/a2ui/catalog.json",
     "src/tokens.json",
 ])
 
@@ -79,7 +80,7 @@ ts_project(
             "src/**/*.tsx",
         ],
         exclude = ["src/**/*.stories.tsx"],
-    ),
+    ) + ["src/a2ui/catalog.json"],
     declaration = True,
     declaration_map = True,
     out_dir = "dist",
@@ -119,6 +120,7 @@ npm_package(
     name = "pkg",
     srcs = [
         "package.json",
+        "src/a2ui/catalog.json",
         "src/tokens.css",
         "src/tokens.json",
         "src/vitruvian.css",
@@ -234,11 +236,24 @@ doctor(
     ],
 )
 
+js_test(
+    name = "a2ui_catalog_test",
+    size = "small",
+    data = [
+        "src/a2ui/catalog.json",
+        ":lib",
+        ":node_modules/react",
+        ":node_modules/react-dom",
+    ],
+    entry_point = "src/a2ui/a2ui.test.mjs",
+)
+
 pipeline_unit(
     name = "design-system",
     persona = "frontend",
     runner = "ubuntu-26.04",
     test_targets = [
+        ":a2ui_catalog_test",
         ":lib",
         ":stories_typecheck",
         ":tokens_sync_test",
