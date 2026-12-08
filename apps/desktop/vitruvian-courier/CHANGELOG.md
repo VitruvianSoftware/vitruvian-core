@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.48](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.47...vitruvian-courier-v0.3.48) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-courier:** add interactive chat & message MCP App (ui://courier/chat) ([#6125](https://github.com/VitruvianSoftware/vitruvian-core/issues/6125)) ([d9040fa](https://github.com/VitruvianSoftware/vitruvian-core/commit/d9040faea34f233088c20d02f6eb8ef812dc9fff))
+
 ## [0.3.47](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.46...vitruvian-courier-v0.3.47) (2026-12-08)
 
 
