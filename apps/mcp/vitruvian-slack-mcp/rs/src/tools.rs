@@ -21,20 +21,34 @@
 use crate::config::{ServerConfig, TransportMode};
 use crate::json::JsonValue;
 
+pub const THREAD_APP_URI: &str = "ui://slack/thread";
+pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
+pub const THREAD_APP_HTML: &str = include_str!("../../assets/thread-app.html");
+pub const THREAD_APP_TOOLS: &[&str] = &[
+    "slack_get_channel_history",
+    "slack_get_thread_replies",
+    "slack_search_messages",
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDefinition {
     pub name: &'static str,
     pub description: &'static str,
     pub input_schema: JsonValue,
+    pub meta: Option<JsonValue>,
 }
 
 impl ToolDefinition {
     pub fn to_json(&self) -> JsonValue {
-        JsonValue::object(vec![
+        let mut entries = vec![
             ("name", self.name.into()),
             ("description", self.description.into()),
             ("inputSchema", self.input_schema.clone()),
-        ])
+        ];
+        if let Some(ref meta) = self.meta {
+            entries.push(("_meta", meta.clone()));
+        }
+        JsonValue::object(entries)
     }
 }
 
@@ -139,6 +153,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_get_channel_info",
@@ -147,6 +162,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("channel_id", str_prop("The ID of the channel"))],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_get_channel_history",
@@ -163,6 +179,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_get_thread_replies",
@@ -178,6 +195,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "thread_ts"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_set_channel_topic",
@@ -189,6 +207,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "topic"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_get_message",
@@ -202,6 +221,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_get_permalink",
@@ -213,6 +233,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp"],
             ),
+            meta: None,
         },
         // Channel membership
         ToolDefinition {
@@ -230,6 +251,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_leave_channel",
@@ -246,6 +268,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_list_channel_members",
@@ -258,6 +281,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_invite_to_channel",
@@ -269,6 +293,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "user_ids"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_list_unread",
@@ -280,6 +305,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 )],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_mark_read",
@@ -291,6 +317,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp"],
             ),
+            meta: None,
         },
         // Custom emoji
         ToolDefinition {
@@ -303,6 +330,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &[],
             ),
+            meta: None,
         },
         // Users
         ToolDefinition {
@@ -315,6 +343,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_get_user_profile",
@@ -323,11 +352,13 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("user_id", str_prop("The ID of the user"))],
                 &["user_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_whoami",
             description: "Identify the Slack bot and (when configured) user accounts backing this server via auth.test",
             input_schema: schema(vec![], &[]),
+            meta: None,
         },
         // Search
         ToolDefinition {
@@ -351,6 +382,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["query"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_search_files",
@@ -373,6 +405,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["query"],
             ),
+            meta: None,
         },
         // Messaging
         ToolDefinition {
@@ -388,6 +421,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "text"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_reply_to_thread",
@@ -402,6 +436,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "thread_ts", "text"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_update_message",
@@ -414,6 +449,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp", "text"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_add_reaction",
@@ -426,6 +462,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp", "reaction"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_remove_reaction",
@@ -438,6 +475,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp", "emoji"],
             ),
+            meta: None,
         },
         // Pins
         ToolDefinition {
@@ -447,6 +485,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("channel_id", str_prop("The ID of the channel"))],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_pin_message",
@@ -458,6 +497,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_unpin_message",
@@ -469,6 +509,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "timestamp"],
             ),
+            meta: None,
         },
         // Bookmarks
         ToolDefinition {
@@ -478,6 +519,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("channel_id", str_prop("The ID of the channel"))],
                 &["channel_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_add_bookmark",
@@ -491,6 +533,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "title", "link"],
             ),
+            meta: None,
         },
         // Canvases
         ToolDefinition {
@@ -504,6 +547,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_edit_canvas",
@@ -529,6 +573,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["canvas_id", "operation"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_lookup_canvas_sections",
@@ -541,6 +586,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["canvas_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_delete_canvas",
@@ -549,6 +595,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("canvas_id", str_prop("The ID of the canvas to delete"))],
                 &["canvas_id"],
             ),
+            meta: None,
         },
         // Files
         ToolDefinition {
@@ -558,6 +605,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("file", str_prop("The file ID (e.g. F1234ABCD) or a Slack file URL (https://<workspace>.slack.com/files/<user>/<file>/<name>)"))],
                 &["file"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_read_file",
@@ -569,6 +617,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["file"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_upload_file",
@@ -585,6 +634,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "filename"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_download_file",
@@ -596,6 +646,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["file", "output_path"],
             ),
+            meta: None,
         },
         // User groups
         ToolDefinition {
@@ -605,6 +656,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("include_disabled", bool_prop("Include disabled groups (default false)", Some(false)))],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_list_user_group_members",
@@ -613,6 +665,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 vec![("usergroup_id", str_prop("The ID of the user group (e.g. S1234ABCD)"))],
                 &["usergroup_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_create_user_group",
@@ -626,6 +679,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["name", "handle"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_update_user_group",
@@ -639,6 +693,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["usergroup_id"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_set_user_group_members",
@@ -650,6 +705,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["usergroup_id", "user_ids"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_set_user_group_enabled",
@@ -661,6 +717,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["usergroup_id", "enabled"],
             ),
+            meta: None,
         },
 
         // Direct messages & scheduled messages
@@ -674,6 +731,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 )],
                 &["users"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_schedule_message",
@@ -688,6 +746,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "text", "post_at"],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_list_scheduled_messages",
@@ -700,6 +759,7 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &[],
             ),
+            meta: None,
         },
         ToolDefinition {
             name: "slack_delete_scheduled_message",
@@ -711,8 +771,13 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                 ],
                 &["channel_id", "scheduled_message_id"],
             ),
+            meta: None,
         },
     ];
+    let ui_meta = JsonValue::object(vec![(
+        "ui",
+        JsonValue::object(vec![("resourceUri", THREAD_APP_URI.into())]),
+    )]);
     for tool in &mut tools {
         if let Some(entries) = tool.input_schema.as_object_mut() {
             if let Some((_, props)) = entries.iter_mut().find(|(k, _)| k == "properties") {
@@ -724,6 +789,9 @@ pub fn all_tools_with_compact_default(compact_default: bool) -> Vec<ToolDefiniti
                     ),
                 );
             }
+        }
+        if THREAD_APP_TOOLS.contains(&tool.name) {
+            tool.meta = Some(ui_meta.clone());
         }
     }
     tools
@@ -1295,5 +1363,54 @@ mod tests {
             .and_then(|v| v.as_str())
             .unwrap();
         assert!(err_text.contains("is not available on this transport"));
+    }
+
+    #[test]
+    fn thread_app_tools_declare_mcp_app_meta_and_others_do_not() {
+        let tools = all_tools();
+        for expected in THREAD_APP_TOOLS {
+            let def = tools
+                .iter()
+                .find(|t| t.name == *expected)
+                .unwrap_or_else(|| panic!("missing tool {expected}"));
+            let json = def.to_json();
+            let uri = json
+                .get("_meta")
+                .and_then(|m| m.get("ui"))
+                .and_then(|u| u.get("resourceUri"))
+                .and_then(|v| v.as_str());
+            assert_eq!(uri, Some(THREAD_APP_URI), "{expected}");
+        }
+        for plain in [
+            "slack_list_channels",
+            "slack_post_message",
+            "slack_add_reaction",
+        ] {
+            let def = tools.iter().find(|t| t.name == plain).unwrap();
+            assert!(!def.to_json().contains_key("_meta"), "{plain}");
+        }
+    }
+
+    #[test]
+    fn embedded_thread_app_html_meets_csp_and_mcp_app_bridge_contract() {
+        assert!(!THREAD_APP_HTML.is_empty());
+        assert!(THREAD_APP_HTML.len() < 10 * 1024 * 1024);
+        assert!(THREAD_APP_HTML.contains("Copyright (c) 2026 VitruvianSoftware"));
+        assert!(!THREAD_APP_HTML.contains("http://"));
+        assert!(!THREAD_APP_HTML.contains("https://"));
+        assert!(!THREAD_APP_HTML.contains("innerHTML"));
+        assert!(THREAD_APP_HTML.contains("textContent"));
+        assert!(THREAD_APP_HTML.contains(r#"data-theme="dark""#));
+        assert!(THREAD_APP_HTML.contains("prefers-color-scheme: dark"));
+        assert!(THREAD_APP_HTML.contains("window.parent.postMessage"));
+        assert!(THREAD_APP_HTML.contains("ui/initialize"));
+        assert!(THREAD_APP_HTML.contains("2026-01-26"));
+        assert!(THREAD_APP_HTML.contains("ui/notifications/initialized"));
+        assert!(THREAD_APP_HTML.contains("ui/notifications/tool-result"));
+        assert!(THREAD_APP_HTML.contains("ui/notifications/host-context-changed"));
+        assert!(THREAD_APP_HTML.contains("slack_reply_to_thread"));
+        assert!(THREAD_APP_HTML.contains("slack_post_message"));
+        assert!(THREAD_APP_HTML.contains("slack_add_reaction"));
+        assert!(THREAD_APP_HTML.contains("4000"));
     }
 }
