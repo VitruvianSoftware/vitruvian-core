@@ -1,0 +1,1142 @@
+<!doctype html>
+<!--
+ Copyright (c) 2026 VitruvianSoftware
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+-->
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slack Thread &amp; Messages</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --panel-alt: #f0f2f5;
+    --line: #dfe3e8;
+    --text: #14171c;
+    --muted: #5b6472;
+    --accent: #2563eb;
+    --accent-text: #ffffff;
+    --ok: #15803d;
+    --warn: #b45309;
+    --bad: #b91c1c;
+    --parent-bg: #eff6ff;
+    --parent-border: #bfdbfe;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1116;
+    --panel: #171b22;
+    --panel-alt: #1f252e;
+    --line: #2a313c;
+    --text: #eaedf2;
+    --muted: #98a2b3;
+    --accent: #5b8def;
+    --accent-text: #0b0e12;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --parent-bg: #162235;
+    --parent-border: #263f66;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] {
+      --bg: #0e1116;
+      --panel: #171b22;
+      --panel-alt: #1f252e;
+      --line: #2a313c;
+      --text: #eaedf2;
+      --muted: #98a2b3;
+      --accent: #5b8def;
+      --accent-text: #0b0e12;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --parent-bg: #162235;
+      --parent-border: #263f66;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 0.875rem;
+    background: var(--bg);
+    color: var(--text);
+    font: 0.9375rem/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .shell {
+    max-width: 50rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    padding: 0.875rem 1rem;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .title-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    margin: 0;
+  }
+  .sub {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    word-break: break-word;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    background: var(--panel-alt);
+  }
+  .pill.dot::before {
+    content: "";
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pill[data-tone="ok"] { color: var(--ok); }
+  .pill[data-tone="warn"] { color: var(--warn); }
+  .pill[data-tone="bad"] { color: var(--bad); }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  button {
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.375rem 0.6875rem;
+    cursor: pointer;
+    transition: opacity 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+  }
+  button:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  button.primary {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  button.armed {
+    background: var(--warn);
+    color: #ffffff;
+    border-color: var(--warn);
+  }
+  button.chip {
+    padding: 0.1875rem 0.5rem;
+    font-size: 0.75rem;
+    border-radius: 999px;
+  }
+  .banner {
+    margin: 0;
+    padding: 0.5625rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .banner[data-tone="ok"] { color: var(--ok); border-color: currentColor; }
+  .banner[data-tone="warn"] { color: var(--warn); border-color: currentColor; }
+  .banner[data-tone="bad"] { color: var(--bad); border-color: currentColor; }
+  .messages {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .empty-state {
+    text-align: center;
+    color: var(--muted);
+    padding: 1.5rem 1rem;
+    font-size: 0.875rem;
+  }
+  .msg {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.6875rem;
+    padding: 0.75rem 0.875rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4375rem;
+  }
+  .msg.parent {
+    background: var(--parent-bg);
+    border-color: var(--parent-border);
+  }
+  .msg.reply {
+    margin-left: 1rem;
+  }
+  .msg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .msg-author-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.4375rem;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .msg-author {
+    font-weight: 600;
+    font-size: 0.875rem;
+  }
+  .msg-time {
+    font-size: 0.75rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .msg-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  .msg-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+  }
+  .reactions-row {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+  }
+  .msg-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--line);
+  }
+  .quick-reacts {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+  }
+  .msg-nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+  }
+  .composer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+  }
+  .composer-targets {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .target-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    color: var(--muted);
+  }
+  .target-field input {
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 0.4375rem;
+    padding: 0.25rem 0.5rem;
+    width: 9.5rem;
+  }
+  textarea {
+    width: 100%;
+    min-height: 4.5rem;
+    resize: vertical;
+    font: inherit;
+    font-size: 0.875rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.5625rem 0.75rem;
+  }
+  .composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .composer-hint {
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="card">
+    <div class="title-block">
+      <div class="title-row">
+        <h1 id="view-title">Slack Messages</h1>
+        <span id="state-pill" class="pill dot" data-tone="warn">connecting</span>
+        <span id="mode-pill" class="pill" hidden></span>
+      </div>
+      <div class="sub" id="view-meta">Waiting for Slack tool result</div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="btn-refresh" hidden>Refresh</button>
+    </div>
+  </header>
+
+  <p id="standalone-hint" class="banner" data-tone="warn" hidden></p>
+  <p id="status-banner" class="banner" role="status" hidden></p>
+
+  <section id="messages-list" class="messages" aria-label="Slack messages">
+    <div class="card empty-state" id="empty-state">No Slack messages loaded yet.</div>
+  </section>
+
+  <section class="card composer" aria-label="Quick reply composer">
+    <div class="composer-targets">
+      <label class="target-field" for="composer-channel">
+        <span>Channel</span>
+        <input type="text" id="composer-channel" placeholder="C1234ABCD or #name" autocomplete="off">
+      </label>
+      <span id="composer-thread-pill" class="pill">Channel message</span>
+      <button type="button" id="btn-clear-thread" class="chip" hidden>Clear thread</button>
+    </div>
+    <textarea id="composer-text" placeholder="Write a Slack message or thread reply..." rows="3"></textarea>
+    <div class="composer-footer">
+      <div class="composer-targets">
+        <label class="checkbox-label" id="composer-broadcast-wrap" hidden>
+          <input type="checkbox" id="composer-broadcast">
+          <span>Also post to channel</span>
+        </label>
+        <span class="composer-hint" id="composer-hint">Two-tap confirmation (4s) to send</span>
+      </div>
+      <button type="button" id="btn-send" class="primary">Post Message</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+  const CONFIRM_WINDOW_MS = 4000;
+  const QUICK_REACTIONS = [
+    { name: "thumbsup", label: "👍" },
+    { name: "eyes", label: "👀" },
+    { name: "rocket", label: "🚀" },
+    { name: "white_check_mark", label: "✅" }
+  ];
+
+  let connected = false;
+  let busy = false;
+  let lastToolName = "";
+  let lastToolArgs = {};
+  let currentMode = ""; // "thread" | "history" | "search"
+  let currentChannelId = "";
+  let currentThreadTs = "";
+  let currentMessages = [];
+  let currentQuery = "";
+  let sendArmedTimer = null;
+
+  function applyTheme(theme) {
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      root.dataset.theme = theme;
+    }
+  }
+
+  function setStatePill(tone, text) {
+    const pill = $("state-pill");
+    pill.dataset.tone = tone || "warn";
+    pill.textContent = text;
+  }
+
+  function showBanner(id, tone, text) {
+    const el = $(id);
+    if (!text) {
+      el.hidden = true;
+      el.textContent = "";
+      delete el.dataset.tone;
+      return;
+    }
+    el.hidden = false;
+    el.dataset.tone = tone || "";
+    el.textContent = text;
+  }
+
+  function disarmSendButton() {
+    if (sendArmedTimer !== null) {
+      clearTimeout(sendArmedTimer);
+      sendArmedTimer = null;
+    }
+    const btn = $("btn-send");
+    delete btn.dataset.armed;
+    btn.classList.remove("armed");
+    btn.textContent = currentThreadTs ? "Send Reply" : "Post Message";
+  }
+
+  function updateComposerTargetUI() {
+    const threadPill = $("composer-thread-pill");
+    const clearBtn = $("btn-clear-thread");
+    const broadcastWrap = $("composer-broadcast-wrap");
+    if (currentThreadTs) {
+      threadPill.textContent = "Thread: " + currentThreadTs;
+      clearBtn.hidden = false;
+      broadcastWrap.hidden = false;
+    } else {
+      threadPill.textContent = "Channel message";
+      clearBtn.hidden = true;
+      broadcastWrap.hidden = true;
+      $("composer-broadcast").checked = false;
+    }
+    if ($("btn-send").dataset.armed !== "true") {
+      $("btn-send").textContent = currentThreadTs ? "Send Reply" : "Post Message";
+    }
+  }
+
+  function setControlsDisabled(disabled) {
+    for (const el of document.querySelectorAll("button, input, textarea")) {
+      el.disabled = disabled;
+    }
+  }
+
+  function formatSlackTs(ts) {
+    if (!ts || typeof ts !== "string") return "";
+    const secs = Number.parseFloat(ts);
+    if (!Number.isFinite(secs) || secs <= 0) return ts;
+    try {
+      return new Date(secs * 1000).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    } catch {
+      return ts;
+    }
+  }
+
+  function decodeSlackEntities(text) {
+    return text
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">");
+  }
+
+  function formatSlackText(raw) {
+    if (typeof raw !== "string" || !raw) return "";
+    const replaced = raw.replace(/<([^<>]+)>/g, (_, inner) => {
+      if (inner.startsWith("#C") || inner.startsWith("#")) {
+        const parts = inner.split("|");
+        return "#" + (parts[1] || parts[0].slice(1));
+      }
+      if (inner.startsWith("@U") || inner.startsWith("@W") || inner.startsWith("@")) {
+        const parts = inner.split("|");
+        return "@" + (parts[1] || parts[0].slice(1));
+      }
+      if (inner.startsWith("!subteam^")) {
+        const parts = inner.split("|");
+        return parts[1] || "@group";
+      }
+      if (inner.startsWith("!")) {
+        const parts = inner.split("|");
+        return parts[1] || ("@" + inner.slice(1));
+      }
+      const pipe = inner.indexOf("|");
+      if (pipe !== -1) {
+        const url = inner.slice(0, pipe);
+        const label = inner.slice(pipe + 1);
+        return label === url ? url : label + " (" + url + ")";
+      }
+      return inner;
+    });
+    return decodeSlackEntities(replaced);
+  }
+
+  function extractMessageText(msg) {
+    if (typeof msg.text === "string" && msg.text.trim()) {
+      return formatSlackText(msg.text);
+    }
+    if (Array.isArray(msg.attachments)) {
+      const parts = msg.attachments
+        .map((a) => (a && (a.text || a.fallback || a.pretext)) || "")
+        .filter(Boolean);
+      if (parts.length) return formatSlackText(parts.join("\n"));
+    }
+    if (Array.isArray(msg.files) && msg.files.length) {
+      const names = msg.files.map((f) => (f && (f.title || f.name)) || "file").join(", ");
+      return "[Attachment: " + names + "]";
+    }
+    return "(no text)";
+  }
+
+  function resolveAuthor(msg) {
+    if (!msg || typeof msg !== "object") return "unknown";
+    const up = msg.user_profile;
+    if (up && typeof up === "object") {
+      if (up.display_name) return up.display_name;
+      if (up.real_name) return up.real_name;
+      if (up.name) return up.name;
+    }
+    if (msg.bot_profile && msg.bot_profile.name) return msg.bot_profile.name;
+    return msg.username || msg.user || msg.bot_id || "unknown";
+  }
+
+  function extractThreadTsFromPermalink(permalink) {
+    if (typeof permalink !== "string") return "";
+    const q = permalink.indexOf("?");
+    if (q === -1) return "";
+    try {
+      return new URLSearchParams(permalink.slice(q + 1)).get("thread_ts") || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function resolveMessageChannelId(msg) {
+    if (msg && msg.channel) {
+      if (typeof msg.channel === "string") return msg.channel;
+      if (typeof msg.channel === "object" && msg.channel.id) return msg.channel.id;
+    }
+    return currentChannelId || ($("composer-channel").value || "").trim();
+  }
+
+  function resolveMessageThreadTs(msg) {
+    if (!msg) return "";
+    if (msg.thread_ts) return msg.thread_ts;
+    const fromLink = extractThreadTsFromPermalink(msg.permalink);
+    if (fromLink) return fromLink;
+    return msg.ts || "";
+  }
+
+  function renderMessages() {
+    const list = $("messages-list");
+    list.replaceChildren();
+
+    const modePill = $("mode-pill");
+    if (currentMode) {
+      modePill.hidden = false;
+      modePill.textContent = currentMode === "thread"
+        ? "Thread"
+        : (currentMode === "search" ? "Search" : "History");
+    } else {
+      modePill.hidden = true;
+    }
+
+    if (currentMode === "thread") {
+      $("view-title").textContent = "Slack Thread";
+      const meta = [];
+      if (currentChannelId) meta.push("Channel " + currentChannelId);
+      if (currentThreadTs) meta.push("Thread " + currentThreadTs);
+      meta.push(currentMessages.length + (currentMessages.length === 1 ? " message" : " messages"));
+      $("view-meta").textContent = meta.join(" · ");
+    } else if (currentMode === "search") {
+      $("view-title").textContent = "Slack Search";
+      const meta = [];
+      if (currentQuery) meta.push('Query: "' + currentQuery + '"');
+      meta.push(currentMessages.length + (currentMessages.length === 1 ? " hit" : " hits"));
+      $("view-meta").textContent = meta.join(" · ");
+    } else if (currentMode === "history") {
+      $("view-title").textContent = "Channel History";
+      const meta = [];
+      if (currentChannelId) meta.push("Channel " + currentChannelId);
+      meta.push(currentMessages.length + (currentMessages.length === 1 ? " message" : " messages"));
+      $("view-meta").textContent = meta.join(" · ");
+    }
+
+    $("btn-refresh").hidden = !lastToolName;
+
+    if (!currentMessages.length) {
+      const empty = document.createElement("div");
+      empty.className = "card empty-state";
+      empty.textContent = currentMode
+        ? "No messages found in this view."
+        : "No Slack messages loaded yet.";
+      list.appendChild(empty);
+      return;
+    }
+
+    for (let idx = 0; idx < currentMessages.length; idx++) {
+      const msg = currentMessages[idx];
+      const msgChannelId = resolveMessageChannelId(msg);
+      const isParent = currentMode === "thread" && idx === 0;
+      const isReply = currentMode === "thread" && idx > 0;
+
+      const card = document.createElement("article");
+      card.className = "msg" + (isParent ? " parent" : (isReply ? " reply" : ""));
+
+      const head = document.createElement("div");
+      head.className = "msg-head";
+
+      const authorWrap = document.createElement("div");
+      authorWrap.className = "msg-author-wrap";
+
+      const authorEl = document.createElement("span");
+      authorEl.className = "msg-author";
+      authorEl.textContent = resolveAuthor(msg);
+      authorWrap.appendChild(authorEl);
+
+      if (msg.channel && typeof msg.channel === "object" && (msg.channel.name || msg.channel.id)) {
+        const chPill = document.createElement("span");
+        chPill.className = "pill";
+        chPill.textContent = "#" + (msg.channel.name || msg.channel.id);
+        authorWrap.appendChild(chPill);
+      }
+
+      if (isParent) {
+        const badge = document.createElement("span");
+        badge.className = "pill";
+        badge.dataset.tone = "ok";
+        badge.textContent = "Parent";
+        authorWrap.appendChild(badge);
+      } else if (msg.reply_count && Number(msg.reply_count) > 0) {
+        const badge = document.createElement("span");
+        badge.className = "pill";
+        badge.textContent = String(msg.reply_count) + (Number(msg.reply_count) === 1 ? " reply" : " replies");
+        authorWrap.appendChild(badge);
+      }
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "msg-time";
+      timeEl.textContent = formatSlackTs(msg.ts);
+      if (msg.ts) timeEl.title = "ts: " + msg.ts;
+
+      head.appendChild(authorWrap);
+      head.appendChild(timeEl);
+      card.appendChild(head);
+
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "msg-body";
+      bodyEl.textContent = extractMessageText(msg);
+      card.appendChild(bodyEl);
+
+      if (Array.isArray(msg.reactions) && msg.reactions.length) {
+        const rxRow = document.createElement("div");
+        rxRow.className = "reactions-row";
+        for (const r of msg.reactions) {
+          if (!r || !r.name) continue;
+          const rxBtn = document.createElement("button");
+          rxBtn.type = "button";
+          rxBtn.className = "chip";
+          rxBtn.disabled = !connected || busy || !msgChannelId || !msg.ts;
+          rxBtn.textContent = ":" + r.name + ": " + String(r.count ?? 1);
+          rxBtn.addEventListener("click", () => {
+            addReaction(msg, r.name);
+          });
+          rxRow.appendChild(rxBtn);
+        }
+        card.appendChild(rxRow);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "msg-actions";
+
+      const quickReacts = document.createElement("div");
+      quickReacts.className = "quick-reacts";
+      for (const qr of QUICK_REACTIONS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip";
+        btn.textContent = qr.label;
+        btn.title = "Add :" + qr.name + ": reaction";
+        btn.setAttribute("aria-label", "React with " + qr.name);
+        btn.disabled = !connected || busy || !msgChannelId || !msg.ts;
+        btn.addEventListener("click", () => {
+          addReaction(msg, qr.name);
+        });
+        quickReacts.appendChild(btn);
+      }
+
+      const navActions = document.createElement("div");
+      navActions.className = "msg-nav-actions";
+
+      const targetThreadTs = resolveMessageThreadTs(msg);
+      if (currentMode !== "thread" && msgChannelId && targetThreadTs && (msg.reply_count > 0 || msg.thread_ts)) {
+        const openThreadBtn = document.createElement("button");
+        openThreadBtn.type = "button";
+        openThreadBtn.className = "chip";
+        openThreadBtn.textContent = "View thread";
+        openThreadBtn.disabled = !connected || busy;
+        openThreadBtn.addEventListener("click", () => {
+          openThread(msgChannelId, targetThreadTs);
+        });
+        navActions.appendChild(openThreadBtn);
+      }
+
+      if (msg.ts) {
+        const replyBtn = document.createElement("button");
+        replyBtn.type = "button";
+        replyBtn.className = "chip";
+        replyBtn.textContent = "Reply";
+        replyBtn.disabled = !connected || busy;
+        replyBtn.addEventListener("click", () => {
+          disarmSendButton();
+          if (msgChannelId) {
+            currentChannelId = msgChannelId;
+            $("composer-channel").value = msgChannelId;
+          }
+          currentThreadTs = targetThreadTs || msg.ts;
+          updateComposerTargetUI();
+          $("composer-text").focus();
+        });
+        navActions.appendChild(replyBtn);
+      }
+
+      actions.appendChild(quickReacts);
+      actions.appendChild(navActions);
+      card.appendChild(actions);
+      list.appendChild(card);
+    }
+  }
+
+  function parseToolPayload(result) {
+    if (!result || typeof result !== "object") return null;
+    if (result.structuredContent && typeof result.structuredContent === "object") {
+      return result.structuredContent;
+    }
+    const first = Array.isArray(result.content) ? result.content[0] : null;
+    if (first && typeof first.text === "string") {
+      try {
+        return JSON.parse(first.text);
+      } catch {
+        return { message: first.text };
+      }
+    }
+    return null;
+  }
+
+  function extractErrorText(result, payload) {
+    if (payload && typeof payload.error === "string" && payload.error) {
+      return payload.error;
+    }
+    if (payload && typeof payload.message === "string" && (result.isError || payload.ok === false)) {
+      return payload.message;
+    }
+    if (result && result.isError) {
+      const first = Array.isArray(result.content) ? result.content[0] : null;
+      if (first && typeof first.text === "string") return first.text;
+      return "Tool call failed.";
+    }
+    return "";
+  }
+
+  function handleToolInput(params) {
+    if (!params || typeof params !== "object") return;
+    const args = (params.arguments && typeof params.arguments === "object") ? params.arguments : params;
+    if (args.channel_id && typeof args.channel_id === "string") {
+      currentChannelId = args.channel_id;
+      $("composer-channel").value = args.channel_id;
+    }
+    if (args.thread_ts && typeof args.thread_ts === "string") {
+      currentThreadTs = args.thread_ts;
+      lastToolName = "slack_get_thread_replies";
+      lastToolArgs = { ...args };
+    } else if (args.query && typeof args.query === "string") {
+      currentQuery = args.query;
+      lastToolName = "slack_search_messages";
+      lastToolArgs = { ...args };
+    } else if (args.channel_id) {
+      lastToolName = "slack_get_channel_history";
+      lastToolArgs = { ...args };
+    }
+    updateComposerTargetUI();
+  }
+
+  function handleToolResult(result) {
+    if (!result || typeof result !== "object") return;
+    const payload = parseToolPayload(result);
+    const errText = extractErrorText(result, payload);
+    if (errText) {
+      showBanner("status-banner", "bad", errText);
+      return;
+    }
+    if (!payload || typeof payload !== "object") return;
+
+    if (payload.messages && Array.isArray(payload.messages.matches)) {
+      currentMode = "search";
+      currentQuery = payload.query || lastToolArgs.query || "";
+      currentMessages = payload.messages.matches;
+      if (!lastToolName) {
+        lastToolName = "slack_search_messages";
+        if (currentQuery) lastToolArgs = { query: currentQuery };
+      }
+      if (currentMessages.length && currentMessages[0].channel && currentMessages[0].channel.id && !currentChannelId) {
+        currentChannelId = currentMessages[0].channel.id;
+        $("composer-channel").value = currentChannelId;
+      }
+      updateComposerTargetUI();
+      renderMessages();
+      return;
+    }
+
+    if (Array.isArray(payload.messages)) {
+      const msgs = payload.messages;
+      const looksLikeThread = lastToolName === "slack_get_thread_replies"
+        || Boolean(lastToolArgs.thread_ts)
+        || (msgs.length > 1 && msgs[0] && msgs[0].ts && msgs[0].thread_ts === msgs[0].ts
+          && msgs.slice(1).every((m) => m && m.thread_ts === msgs[0].ts));
+
+      currentMode = looksLikeThread ? "thread" : "history";
+      currentMessages = msgs;
+      if (looksLikeThread) {
+        const detectedThreadTs = (lastToolArgs.thread_ts)
+          || (msgs[0] && (msgs[0].thread_ts || msgs[0].ts))
+          || "";
+        if (detectedThreadTs) {
+          currentThreadTs = detectedThreadTs;
+        }
+        if (!lastToolName) lastToolName = "slack_get_thread_replies";
+      } else {
+        if (!lastToolName) lastToolName = "slack_get_channel_history";
+      }
+      updateComposerTargetUI();
+      renderMessages();
+      return;
+    }
+
+    if (payload.ok && payload.message && typeof payload.message === "object") {
+      currentMode = "history";
+      currentMessages = [payload.message];
+      updateComposerTargetUI();
+      renderMessages();
+    }
+  }
+
+  // ---- MCP Apps postMessage JSON-RPC bridge ---------------------------------
+  const pending = new Map();
+  let nextId = 1;
+
+  function postRPC(msg) {
+    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  }
+
+  function requestRPC(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      postRPC({ id, method, params });
+    });
+  }
+
+  function callTool(name, args) {
+    return requestRPC("tools/call", { name, arguments: args || {} });
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+
+    if (msg.id != null && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(msg.error.message || "Host RPC error"));
+      } else {
+        resolve(msg.result);
+      }
+      return;
+    }
+
+    if (msg.method === "ui/notifications/tool-input") {
+      handleToolInput(msg.params);
+    } else if (msg.method === "ui/notifications/tool-result") {
+      handleToolResult(msg.params);
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      const p = msg.params || {};
+      applyTheme(p.theme || (p.hostContext && p.hostContext.theme));
+    }
+  });
+
+  async function runAction(label, fn) {
+    if (!connected || busy) return;
+    busy = true;
+    setControlsDisabled(true);
+    renderMessages();
+    showBanner("status-banner", "warn", label + "…");
+    try {
+      await fn();
+    } catch (err) {
+      showBanner("status-banner", "bad", err && err.message ? err.message : "Action failed.");
+    } finally {
+      busy = false;
+      setControlsDisabled(false);
+      renderMessages();
+    }
+  }
+
+  async function refreshActiveView() {
+    if (!lastToolName) return;
+    const args = { ...lastToolArgs };
+    if (lastToolName === "slack_get_thread_replies") {
+      if (!args.channel_id && currentChannelId) args.channel_id = currentChannelId;
+      if (!args.thread_ts && currentThreadTs) args.thread_ts = currentThreadTs;
+    } else if (lastToolName === "slack_get_channel_history") {
+      if (!args.channel_id && currentChannelId) args.channel_id = currentChannelId;
+    }
+    const res = await callTool(lastToolName, args);
+    handleToolResult(res);
+    return res;
+  }
+
+  async function openThread(channelId, threadTs) {
+    await runAction("Loading thread", async () => {
+      currentChannelId = channelId;
+      currentThreadTs = threadTs;
+      $("composer-channel").value = channelId;
+      lastToolName = "slack_get_thread_replies";
+      lastToolArgs = { channel_id: channelId, thread_ts: threadTs };
+      const res = await callTool("slack_get_thread_replies", lastToolArgs);
+      handleToolResult(res);
+      const err = extractErrorText(res, parseToolPayload(res));
+      if (!err) showBanner("status-banner", "ok", "Thread loaded.");
+    });
+  }
+
+  async function addReaction(msg, reaction) {
+    const channelId = resolveMessageChannelId(msg);
+    if (!channelId || !msg.ts) {
+      showBanner("status-banner", "warn", "Channel ID and message timestamp are required to react.");
+      return;
+    }
+    await runAction("Adding :" + reaction + ":", async () => {
+      const res = await callTool("slack_add_reaction", {
+        channel_id: channelId,
+        timestamp: msg.ts,
+        reaction
+      });
+      const payload = parseToolPayload(res);
+      const err = extractErrorText(res, payload);
+      if (err) {
+        showBanner("status-banner", "bad", err);
+        return;
+      }
+      if (!Array.isArray(msg.reactions)) msg.reactions = [];
+      const existing = msg.reactions.find((r) => r && r.name === reaction);
+      if (existing) {
+        existing.count = Number(existing.count || 0) + 1;
+      } else {
+        msg.reactions.push({ name: reaction, count: 1 });
+      }
+      showBanner("status-banner", "ok", "Added :" + reaction + ": reaction.");
+    });
+  }
+
+  async function sendComposerMessage() {
+    const channelId = ($("composer-channel").value || "").trim();
+    const text = ($("composer-text").value || "").trim();
+    const threadTs = currentThreadTs.trim();
+    const replyBroadcast = $("composer-broadcast").checked;
+
+    if (!channelId) {
+      showBanner("status-banner", "warn", "Enter a Channel ID before sending.");
+      return;
+    }
+    if (!text) {
+      showBanner("status-banner", "warn", "Enter a message before sending.");
+      return;
+    }
+
+    currentChannelId = channelId;
+    const isReply = Boolean(threadTs);
+    const toolName = isReply ? "slack_reply_to_thread" : "slack_post_message";
+    const args = isReply
+      ? { channel_id: channelId, thread_ts: threadTs, text }
+      : { channel_id: channelId, text };
+    if (isReply && replyBroadcast) {
+      args.reply_broadcast = true;
+    }
+
+    await runAction(isReply ? "Sending reply" : "Posting message", async () => {
+      const res = await callTool(toolName, args);
+      const payload = parseToolPayload(res);
+      const err = extractErrorText(res, payload);
+      if (err) {
+        showBanner("status-banner", "bad", err);
+        return;
+      }
+      $("composer-text").value = "";
+      $("composer-broadcast").checked = false;
+      showBanner("status-banner", "ok", isReply ? "Reply sent." : "Message posted.");
+      if (lastToolName === "slack_get_thread_replies" || lastToolName === "slack_get_channel_history") {
+        await refreshActiveView();
+      }
+    });
+  }
+
+  $("btn-send").addEventListener("click", () => {
+    const channelId = ($("composer-channel").value || "").trim();
+    const text = ($("composer-text").value || "").trim();
+    if (!channelId) {
+      disarmSendButton();
+      showBanner("status-banner", "warn", "Enter a Channel ID before sending.");
+      return;
+    }
+    if (!text) {
+      disarmSendButton();
+      showBanner("status-banner", "warn", "Enter a message before sending.");
+      return;
+    }
+
+    const btn = $("btn-send");
+    if (btn.dataset.armed !== "true") {
+      btn.dataset.armed = "true";
+      btn.classList.add("armed");
+      btn.textContent = "Tap again to confirm";
+      sendArmedTimer = setTimeout(disarmSendButton, CONFIRM_WINDOW_MS);
+      return;
+    }
+    disarmSendButton();
+    sendComposerMessage();
+  });
+
+  $("composer-text").addEventListener("input", disarmSendButton);
+  $("composer-channel").addEventListener("input", () => {
+    disarmSendButton();
+    currentChannelId = ($("composer-channel").value || "").trim();
+  });
+
+  $("btn-clear-thread").addEventListener("click", () => {
+    currentThreadTs = "";
+    disarmSendButton();
+    updateComposerTargetUI();
+  });
+
+  $("btn-refresh").addEventListener("click", () => {
+    runAction("Refreshing", async () => {
+      const res = await refreshActiveView();
+      const err = res ? extractErrorText(res, parseToolPayload(res)) : "";
+      if (!err) showBanner("status-banner", "ok", "Messages refreshed.");
+    });
+  });
+
+  async function init() {
+    if (window.parent === window) {
+      setStatePill("warn", "standalone");
+      setControlsDisabled(true);
+      showBanner(
+        "standalone-hint",
+        "warn",
+        "Opened outside an MCP host. Embed this view via ui://slack/thread from an MCP Apps-capable client."
+      );
+      return;
+    }
+
+    try {
+      const initResult = await requestRPC("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "vitruvian-slack-mcp", version: "2.0.0" },
+        appCapabilities: {}
+      });
+      if (initResult && initResult.hostContext && initResult.hostContext.theme) {
+        applyTheme(initResult.hostContext.theme);
+      }
+      postRPC({ method: "ui/notifications/initialized", params: {} });
+      connected = true;
+      setControlsDisabled(false);
+      setStatePill("ok", "ready");
+      renderMessages();
+    } catch (err) {
+      setStatePill("bad", "disconnected");
+      setControlsDisabled(true);
+      showBanner(
+        "status-banner",
+        "bad",
+        err && err.message ? err.message : "Failed to initialize MCP App host bridge."
+      );
+    }
+  }
+
+  setControlsDisabled(true);
+  updateComposerTargetUI();
+  init();
+})();
+</script>
+</body>
+</html>

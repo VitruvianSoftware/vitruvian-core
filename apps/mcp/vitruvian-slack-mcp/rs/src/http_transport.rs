@@ -40,7 +40,9 @@ use crate::config::HttpConfig;
 use crate::dispatch::dispatch;
 use crate::json::JsonValue;
 use crate::slack_client::SlackClient;
-use crate::tools::{strip_slack_noise, ToolDefinition};
+use crate::tools::{
+    strip_slack_noise, ToolDefinition, MCP_APP_MIME_TYPE, THREAD_APP_HTML, THREAD_APP_URI,
+};
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Uri};
 use http_body_util::combinators::UnsyncBoxBody;
@@ -728,8 +730,8 @@ fn tools_call_issues(params: Option<&JsonValue>) -> Vec<Issue> {
     issues
 }
 
-/// `ListToolsRequestSchema.params` (`cursor`).
-fn tools_list_issues(params: Option<&JsonValue>) -> Vec<Issue> {
+/// `ListToolsRequestSchema.params` / `ListResourcesRequestSchema.params` (`cursor`).
+fn optional_cursor_issues(params: Option<&JsonValue>) -> Vec<Issue> {
     let mut issues = Vec::new();
     if let Some(p) = params {
         check(
@@ -740,6 +742,23 @@ fn tools_list_issues(params: Option<&JsonValue>) -> Vec<Issue> {
             vec!["params", "cursor"],
         );
     }
+    issues
+}
+
+/// `ReadResourceRequestSchema.params` (`uri`).
+fn resources_read_issues(params: Option<&JsonValue>) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    if !check(&mut issues, params, Kind::Object, true, vec!["params"]) {
+        return issues;
+    }
+    let p = params.unwrap();
+    check(
+        &mut issues,
+        p.get("uri"),
+        Kind::String,
+        true,
+        vec!["params", "uri"],
+    );
     issues
 }
 
@@ -900,7 +919,10 @@ impl McpServer {
                         ("protocolVersion", JsonValue::str(negotiated)),
                         (
                             "capabilities",
-                            JsonValue::object(vec![("tools", JsonValue::object(vec![]))]),
+                            JsonValue::object(vec![
+                                ("tools", JsonValue::object(vec![])),
+                                ("resources", JsonValue::object(vec![])),
+                            ]),
                         ),
                         (
                             "serverInfo",
@@ -913,8 +935,57 @@ impl McpServer {
                 )
             }
             "ping" => result_message(id, JsonValue::object(vec![])),
+            "resources/list" => {
+                let issues = optional_cursor_issues(params);
+                if !issues.is_empty() {
+                    return error_message(id, -32603, &zod_message(&issues));
+                }
+                result_message(
+                    id,
+                    JsonValue::object(vec![(
+                        "resources",
+                        JsonValue::Array(vec![JsonValue::object(vec![
+                            ("uri", JsonValue::str(THREAD_APP_URI)),
+                            ("name", JsonValue::str("slack_thread_app")),
+                            ("title", JsonValue::str("Slack Thread & Messages")),
+                            (
+                                "description",
+                                JsonValue::str(
+                                    "Interactive Slack thread, channel history, and message search viewer with quick replies and reactions.",
+                                ),
+                            ),
+                            ("mimeType", JsonValue::str(MCP_APP_MIME_TYPE)),
+                        ])]),
+                    )]),
+                )
+            }
+            "resources/read" => {
+                let issues = resources_read_issues(params);
+                if !issues.is_empty() {
+                    return error_message(id, -32603, &zod_message(&issues));
+                }
+                let uri = params
+                    .expect("validated above")
+                    .get("uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if uri != THREAD_APP_URI {
+                    return error_message(id, -32002, &format!("Resource not found: {uri}"));
+                }
+                result_message(
+                    id,
+                    JsonValue::object(vec![(
+                        "contents",
+                        JsonValue::Array(vec![JsonValue::object(vec![
+                            ("uri", JsonValue::str(THREAD_APP_URI)),
+                            ("mimeType", JsonValue::str(MCP_APP_MIME_TYPE)),
+                            ("text", JsonValue::str(THREAD_APP_HTML)),
+                        ])]),
+                    )]),
+                )
+            }
             "tools/list" => {
-                let issues = tools_list_issues(params);
+                let issues = optional_cursor_issues(params);
                 if !issues.is_empty() {
                     return error_message(id, -32603, &zod_message(&issues));
                 }
@@ -2307,7 +2378,7 @@ mod tests {
                 assert_eq!(res.status, 200);
                 assert_eq!(
                     res.body,
-                    "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"vitruvian-slack-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+                    "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{},\"resources\":{}},\"serverInfo\":{\"name\":\"vitruvian-slack-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
                 );
             }
         });
@@ -3320,5 +3391,171 @@ mod tests {
             );
         }
         assert!(guard.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn initialize_advertises_tools_and_resources_capabilities() {
+        let server = McpServer::new(SERVER_NAME, SERVER_VERSION);
+        let params = JsonValue::parse(
+            r#"{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"c","version":"1"}}"#,
+        )
+        .unwrap();
+        let resp = server.handle_request(&JsonValue::Number(1.0), "initialize", Some(&params));
+        let caps = resp
+            .get("result")
+            .and_then(|r| r.get("capabilities"))
+            .unwrap();
+        assert!(caps.get("tools").and_then(|v| v.as_object()).is_some());
+        assert!(caps.get("resources").and_then(|v| v.as_object()).is_some());
+    }
+
+    #[test]
+    fn resources_list_and_read_serve_slack_thread_app_and_reject_unknown_uri() {
+        let server = McpServer::new(SERVER_NAME, SERVER_VERSION);
+        let list_resp = server.handle_request(&JsonValue::Number(1.0), "resources/list", None);
+        let resources = list_resp
+            .get("result")
+            .and_then(|r| r.get("resources"))
+            .and_then(|v| v.as_array())
+            .unwrap();
+        assert_eq!(resources.len(), 1);
+        assert_eq!(
+            resources[0].get("uri").and_then(|v| v.as_str()),
+            Some(THREAD_APP_URI)
+        );
+        assert_eq!(
+            resources[0].get("mimeType").and_then(|v| v.as_str()),
+            Some(MCP_APP_MIME_TYPE)
+        );
+
+        let read_params = JsonValue::parse(&format!(r#"{{"uri":"{THREAD_APP_URI}"}}"#)).unwrap();
+        let read_resp = server.handle_request(
+            &JsonValue::Number(2.0),
+            "resources/read",
+            Some(&read_params),
+        );
+        let contents = read_resp
+            .get("result")
+            .and_then(|r| r.get("contents"))
+            .and_then(|v| v.as_array())
+            .unwrap();
+        assert_eq!(contents.len(), 1);
+        assert_eq!(
+            contents[0].get("uri").and_then(|v| v.as_str()),
+            Some(THREAD_APP_URI)
+        );
+        assert_eq!(
+            contents[0].get("mimeType").and_then(|v| v.as_str()),
+            Some(MCP_APP_MIME_TYPE)
+        );
+        assert_eq!(
+            contents[0].get("text").and_then(|v| v.as_str()),
+            Some(THREAD_APP_HTML)
+        );
+
+        let missing_params = JsonValue::parse(r#"{"uri":"ui://slack/unknown"}"#).unwrap();
+        let err_resp = server.handle_request(
+            &JsonValue::Number(3.0),
+            "resources/read",
+            Some(&missing_params),
+        );
+        assert_eq!(
+            err_resp
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(|c| c.as_i64()),
+            Some(-32002)
+        );
+
+        let bad_params = server.handle_request(&JsonValue::Number(4.0), "resources/read", None);
+        assert_eq!(
+            bad_params
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(|c| c.as_i64()),
+            Some(-32603)
+        );
+
+        // Also verify HTTP transport POST /mcp serves resources/list and resources/read over SSE.
+        with_server(ok_verifier(), |addr| {
+            let http_list = post_mcp(
+                addr,
+                r#"{"jsonrpc":"2.0","id":10,"method":"resources/list"}"#,
+            );
+            assert_eq!(http_list.status, 200);
+            let events = sse_events(&http_list.body);
+            assert_eq!(events.len(), 1);
+            assert_eq!(
+                events[0]
+                    .get("result")
+                    .and_then(|r| r.get("resources"))
+                    .and_then(|a| a.as_array())
+                    .unwrap()[0]
+                    .get("uri")
+                    .and_then(|v| v.as_str()),
+                Some(THREAD_APP_URI)
+            );
+
+            let http_read = post_mcp(
+                addr,
+                &format!(
+                    r#"{{"jsonrpc":"2.0","id":11,"method":"resources/read","params":{{"uri":"{THREAD_APP_URI}"}}}}"#
+                ),
+            );
+            assert_eq!(http_read.status, 200);
+            let read_events = sse_events(&http_read.body);
+            assert_eq!(read_events.len(), 1);
+            assert_eq!(
+                read_events[0]
+                    .get("result")
+                    .and_then(|r| r.get("contents"))
+                    .and_then(|a| a.as_array())
+                    .unwrap()[0]
+                    .get("mimeType")
+                    .and_then(|v| v.as_str()),
+                Some(MCP_APP_MIME_TYPE)
+            );
+        });
+    }
+
+    #[test]
+    fn tools_list_attaches_mcp_app_resource_uri_to_thread_history_and_search_tools() {
+        let mut env = HashMap::new();
+        env.insert("SLACK_BOT_TOKEN".to_string(), "xoxb-test".to_string());
+        env.insert("SLACK_USER_TOKEN".to_string(), "xoxp-test".to_string());
+        env.insert("SLACK_TEAM_ID".to_string(), "T123".to_string());
+        let cfg = crate::config::resolve_config(&env).unwrap();
+        let client = Arc::new(SlackClient::new(
+            cfg.slack.clone(),
+            cfg.channel_guard.clone(),
+            cfg.write_token,
+        ));
+        let server = McpServer::with_slack(
+            SERVER_NAME,
+            SERVER_VERSION,
+            client,
+            crate::tools::tools_for(&cfg),
+        );
+        let resp = server.handle_request(&JsonValue::Number(1.0), "tools/list", None);
+        let tools = resp
+            .get("result")
+            .and_then(|r| r.get("tools"))
+            .and_then(|t| t.as_array())
+            .unwrap();
+        for expected in crate::tools::THREAD_APP_TOOLS {
+            let entry = tools
+                .iter()
+                .find(|t| t.get("name").and_then(|v| v.as_str()) == Some(*expected))
+                .unwrap_or_else(|| panic!("missing tool {expected}"));
+            assert_eq!(
+                entry
+                    .get("_meta")
+                    .and_then(|m| m.get("ui"))
+                    .and_then(|u| u.get("resourceUri"))
+                    .and_then(|v| v.as_str()),
+                Some(THREAD_APP_URI),
+                "{expected}"
+            );
+        }
     }
 }

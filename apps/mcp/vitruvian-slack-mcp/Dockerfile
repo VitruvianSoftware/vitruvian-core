@@ -94,6 +94,7 @@ RUN set -eu; \
     cargo build --release --locked --target "$RUST_TARGET" --bin vitruvian-slack-mcp
 
 COPY --from=mcpauth /src /src/packages/mcp-auth/src
+COPY assets ../assets
 COPY rs/src ./src
 RUN set -eu; \
     . /tmp/cross.env; \

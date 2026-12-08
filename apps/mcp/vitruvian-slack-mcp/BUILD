@@ -44,6 +44,7 @@ rust_library(
         "rs/src/slack_client.rs",
         "rs/src/tools.rs",
     ],
+    compile_data = ["assets/thread-app.html"],
     crate_name = "vitruvian_slack_mcp_rs_lib",
     crate_root = "rs/src/lib.rs",
     edition = "2021",
@@ -69,6 +70,7 @@ rust_binary(
 rust_test(
     name = "vitruvian_slack_mcp_test",
     size = "small",
+    compile_data = ["assets/thread-app.html"],
     crate = ":vitruvian_slack_mcp_lib",
     data = [
         "README.md",
