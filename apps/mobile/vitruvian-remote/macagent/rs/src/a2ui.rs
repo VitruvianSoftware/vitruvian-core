@@ -42,6 +42,32 @@ pub const A2UI_VERSION: &str = "v0.9";
 /// The v0.9 basic catalog. An identifier, not a URL anyone fetches.
 pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json";
 
+/// Builds the `vitruvian.a2ui.surface` custom-event payload for one pending
+/// question entry (`GET /v1/claude/questions` shape).
+pub fn surface_payload(entry: &JsonValue) -> JsonValue {
+    let id = entry.get_str("id");
+    let kind = entry.get_str("kind");
+    let messages = entry
+        .get("a2ui")
+        .and_then(|v| v.as_array())
+        .map(|a| a.to_vec())
+        .unwrap_or_default();
+    let catalog_id = messages
+        .first()
+        .and_then(|m| m.get("createSurface"))
+        .and_then(|c| c.get_opt_str("catalogId"))
+        .unwrap_or_else(|| BASIC_CATALOG.to_string());
+    let mut m = JsonMap::new();
+    m.insert("version", JsonValue::String(A2UI_VERSION.to_string()));
+    m.insert("surfaceId", JsonValue::String(id.to_string()));
+    m.insert("catalogId", JsonValue::String(catalog_id));
+    if !kind.is_empty() {
+        m.insert("kind", JsonValue::String(kind.to_string()));
+    }
+    m.insert("messages", JsonValue::Array(messages));
+    JsonValue::Object(m)
+}
+
 pub const ACTION_APPROVE: &str = "approve";
 pub const ACTION_DENY: &str = "deny";
 pub const ACTION_ANSWER: &str = "answer";

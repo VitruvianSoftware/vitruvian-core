@@ -864,6 +864,14 @@ pub mod tests {
                     settings,
                     hook_command,
                 ),
+                "/v1/claude/ag-ui/stream" => crate::questions::handle_question_ag_ui_stream(
+                    req,
+                    perms,
+                    questions,
+                    wait,
+                    settings,
+                    hook_command,
+                ),
                 "/v1/claude/questions/answer" => {
                     crate::questions::handle_question_answer(req, perms, questions)
                 }

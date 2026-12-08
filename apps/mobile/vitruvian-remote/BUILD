@@ -101,6 +101,7 @@ kt_android_library(
         ":wake_on_lan",
         ":wire",
         "//packages/android-crash-privacy",
+        "//packages/design-system/android:a2ui_catalog",
         "//packages/design-system/android:lib",
         "@maven//:androidx_a2ui_a2ui_engine",
         "@maven//:androidx_a2ui_a2ui_model",
@@ -270,6 +271,7 @@ kt_jvm_test(
         ":wake_on_lan",
         ":wire",
         "//packages/android-crash-privacy",
+        "//packages/design-system/android:a2ui_catalog",
         "//packages/design-system/android:lib",
         "@maven//:androidx_compose_runtime_runtime",
         "@maven//:junit_junit",
@@ -497,10 +499,15 @@ kt_jvm_test(
     runtime_deps = [":android_sdk_stub_jar"],
     deps = [
         ":claude_questions",
+        ":lib",
         ":wire",
+        "//packages/design-system/android:a2ui_catalog",
+        "//packages/design-system/android:a2ui_spec",
         "@maven//:androidx_a2ui_a2ui_model",
         "@maven//:androidx_a2ui_compose_compose_runtime",
+        "@maven//:androidx_a2ui_compose_compose_ui",
         "@maven//:junit_junit",
+        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_android",
     ],
 )
 

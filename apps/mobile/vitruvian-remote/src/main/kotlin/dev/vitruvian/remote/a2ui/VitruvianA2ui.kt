@@ -60,9 +60,15 @@ import dev.vitruvian.design.bottomHairline
  * helper uses Text, Column, Row, Card, Divider, Button, TextField, CheckBox and ChoicePicker
  * (macagent/rs/src/a2ui.rs). The rest of the catalog says, honestly, that the Mac shows it.
  */
-internal object VitruvianA2ui {
+public object VitruvianA2ui {
   /** The catalog to give the processor. [context] only opens links, which no screen uses yet. */
-  fun catalog(context: Context): A2uiCatalog =
+  public fun catalog(context: Context): A2uiCatalog = catalog(A2uiBasicCatalogV1.Functions(context))
+
+  /**
+   * The catalog built with explicit [functions], allowing pure-JVM tests to register it alongside
+   * [dev.vitruvian.design.a2ui.VitruvianA2uiCatalog] without an Android [Context].
+   */
+  public fun catalog(functions: A2uiBasicCatalogV1.Functions): A2uiCatalog =
       A2uiBasicCatalogV1(
               text = TextImpl,
               image = ImageImpl,
@@ -82,7 +88,7 @@ internal object VitruvianA2ui {
               choicePicker = ChoicePickerImpl,
               slider = SliderImpl,
               dateTimeInput = DateTimeInputImpl,
-              functions = A2uiBasicCatalogV1.Functions(context),
+              functions = functions,
           )
           .toA2uiCatalog()
 

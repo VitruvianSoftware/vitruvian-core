@@ -52,6 +52,7 @@ import dev.vitruvian.design.TagTone
 import dev.vitruvian.design.VText
 import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianType
+import dev.vitruvian.design.a2ui.VitruvianA2uiCatalog
 import dev.vitruvian.design.bottomHairline
 import dev.vitruvian.remote.state.ClaudeQuestion
 import dev.vitruvian.remote.state.ClaudeQuestionsWire
@@ -185,7 +186,13 @@ internal object ClaudeSurfaces {
         val cached = byId[question.id]
         if (cached != null && cached.screen == question.a2ui) return cached
         cached?.loop?.cancel()
-        val p = A2uiMessageProcessor(listOf(VitruvianA2ui.catalog(context.applicationContext)))
+        val p =
+            A2uiMessageProcessor(
+                catalogs =
+                    listOf(
+                        VitruvianA2ui.catalog(context.applicationContext),
+                        VitruvianA2uiCatalog.catalog(),
+                    ))
         // processInput turns what the library rejects into an error event; anything else it
         // threw would crash the composition that asked for the card.
         val problem =
