@@ -102,6 +102,7 @@ rust_library(
         "rs/src/exec.rs",
         "rs/src/hook.rs",
         "rs/src/http_util.rs",
+        "rs/src/hub.rs",
         "rs/src/hubpair.rs",
         "rs/src/lib.rs",
         "rs/src/mcp.rs",

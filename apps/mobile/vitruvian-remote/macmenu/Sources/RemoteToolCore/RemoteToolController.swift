@@ -56,6 +56,7 @@ public final class RemoteToolController: @unchecked Sendable {
     public let supervisor: AgentSupervisor
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
+    private let resolveLanAddress: @Sendable () -> String?
     private let checkStandaloneInstalled: @Sendable () -> Bool
     private let checkStandaloneAppBundleExists: @Sendable () -> Bool
     private let terminateStandaloneApp: @Sendable () -> Void
@@ -82,6 +83,7 @@ public final class RemoteToolController: @unchecked Sendable {
         supervisor: AgentSupervisor? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
         resolveTailscaleAddress: @escaping @Sendable () -> String? = QRPairing.tailscaleAddress,
+        resolveLanAddress: @escaping @Sendable () -> String? = QRPairing.lanAddress,
         checkStandaloneInstalled: (@Sendable () -> Bool)? = nil,
         checkStandaloneAppBundleExists: (@Sendable () -> Bool)? = nil,
         terminateStandaloneApp: @escaping @Sendable () -> Void = RemoteToolController.defaultTerminateStandaloneApp,
@@ -96,6 +98,7 @@ public final class RemoteToolController: @unchecked Sendable {
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
         self.resolveTailscaleAddress = resolveTailscaleAddress
+        self.resolveLanAddress = resolveLanAddress
         self.checkStandaloneInstalled = checkStandaloneInstalled ?? {
             RemoteCoexistence.isStandaloneInstalled(home: home)
         }
@@ -224,6 +227,13 @@ public final class RemoteToolController: @unchecked Sendable {
             tsFn = QRPairing.tailscaleAddress
         }
 
+        let lanFn: @Sendable () -> String?
+        if let fakeLAN = env["REMOTETOOL_LAN_ADDRESS"] {
+            lanFn = { fakeLAN.isEmpty ? nil : fakeLAN }
+        } else {
+            lanFn = QRPairing.lanAddress
+        }
+
         let standaloneFn: (@Sendable () -> Bool)?
         if let fakeStandalone = env["REMOTETOOL_STANDALONE_INSTALLED"] {
             standaloneFn = { fakeStandalone == "1" || fakeStandalone.lowercased() == "true" }
@@ -238,6 +248,7 @@ public final class RemoteToolController: @unchecked Sendable {
             supervisor: sup,
             pollSnapshot: pollFn,
             resolveTailscaleAddress: tsFn,
+            resolveLanAddress: lanFn,
             checkStandaloneInstalled: standaloneFn
         )
     }
@@ -365,6 +376,7 @@ public final class RemoteToolController: @unchecked Sendable {
             settings: settings,
             snapshot: lastSnapshot,
             tailscaleAddress: resolveTailscaleAddress(),
+            lanAddress: resolveLanAddress(),
             isPairedOnDisk: settingsStore.isPairedOnDisk,
             notifyEnabled: settingsStore.notifyEnabledOnDisk,
             hasNtfyToken: settingsStore.hasNtfyToken,
@@ -496,6 +508,16 @@ public final class RemoteToolController: @unchecked Sendable {
                 _ = supervisor.restartAgent(settings: updated)
                 lastSnapshot = pollSnapshot()
                 notice = on ? "Tailscale listener enabled." : "Tailscale listener disabled (loopback only)."
+            }
+
+        case RemotePages.Block.allowLan:
+            if let on = event.isOn {
+                let updated = (try? settingsStore.update { $0.allowLan = on }) ?? settingsStore.load()
+                _ = supervisor.restartAgent(settings: updated)
+                lastSnapshot = pollSnapshot()
+                notice = on
+                    ? "LAN mode enabled (paired bearer token required on LAN)."
+                    : "LAN mode disabled."
             }
 
         case RemotePages.Block.intervalSeconds:
@@ -796,12 +818,23 @@ public final class RemoteToolController: @unchecked Sendable {
     }
 
     private func startQRPairing() {
-        guard let address = resolveTailscaleAddress() else {
-            notice = "Tailscale is not connected on this Mac. Connect Tailscale or pair with the 6-digit code shown on the phone."
+        let settings = settingsStore.load()
+        let tsAddress = resolveTailscaleAddress()
+        let lanAddr = settings.allowLan ? resolveLanAddress() : nil
+        guard let address = tsAddress ?? lanAddr else {
+            notice = settings.allowLan
+                ? "Neither Tailscale nor local Wi-Fi is connected on this Mac. Connect one or pair with the 6-digit code shown on the phone."
+                : "Tailscale is not connected on this Mac. Connect Tailscale, enable LAN mode, or pair with the 6-digit code shown on the phone."
             return
         }
         let code = QRPairing.newCode()
-        guard let url = QRPairing.pageURL(address: address, code: code),
+        let extraLan = (tsAddress != nil) ? lanAddr : nil
+        guard let url = QRPairing.pageURL(
+            address: address,
+            code: code,
+            lanAddress: extraLan,
+            allowLan: settings.allowLan
+        ),
               let pngDataURL = QRPairing.pngDataURL(for: url.absoluteString)
         else {
             notice = "Could not build pairing QR code."

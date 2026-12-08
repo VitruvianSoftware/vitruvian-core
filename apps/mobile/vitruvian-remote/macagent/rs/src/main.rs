@@ -207,6 +207,10 @@ fn main() {
 
     let mut listen = vitruvian_remote_macagent::server::default_listen();
     let mut tailscale = true;
+    let mut lan = matches!(
+        std::env::var("VITRUVIAN_REMOTE_LAN").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE")
+    );
     let mut interval = Duration::from_secs(2);
     let mut config_dir = String::new();
     let mut kube_cfg = String::new();
@@ -247,6 +251,13 @@ fn main() {
                     tailscale = v == "true" || v == "1";
                 } else {
                     tailscale = true;
+                }
+            }
+            "lan" => {
+                if let Some(ref v) = val_opt {
+                    lan = v == "true" || v == "1";
+                } else {
+                    lan = true;
                 }
             }
             "interval" => {
@@ -336,30 +347,44 @@ fn main() {
     let cancel_bg = cancel.clone();
     thread::spawn(move || sampler_bg.run(cancel_bg));
 
-    let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok));
+    let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok)).with_lan(lan);
     match repair_claude_hooks(&srv.claude_settings, &srv.hook_command) {
         Ok(Some(msg)) => log_line(&format!("claude hooks: {msg}")),
         Ok(None) => {}
         Err(e) => log_line(&format!("claude hooks: {e}")),
     }
 
-    let ln = match TcpListener::bind(&listen) {
+    let port = listen
+        .rsplit_once(':')
+        .map(|(_, p)| p.to_string())
+        .unwrap_or_else(|| DEFAULT_PORT.to_string());
+    let effective_listen =
+        if lan && (listen.starts_with("127.0.0.1:") || listen.starts_with("localhost:")) {
+            format!("0.0.0.0:{}", port)
+        } else {
+            listen.clone()
+        };
+
+    let ln = match TcpListener::bind(&effective_listen) {
         Ok(l) => l,
         Err(e) => {
-            log_line(&format!("listen {}: {}", listen, e));
+            log_line(&format!("listen {}: {}", effective_listen, e));
             std::process::exit(1);
         }
     };
     log_line(&format!(
-        "serving on http://{} (v{}); act endpoints need a paired token",
-        listen, VERSION
+        "serving on http://{} (v{}); {}{}",
+        effective_listen,
+        VERSION,
+        if lan {
+            "LAN mode enabled (bearer token required on all LAN endpoints); "
+        } else {
+            ""
+        },
+        "act endpoints need a paired token"
     ));
 
-    if tailscale {
-        let port = listen
-            .rsplit_once(':')
-            .map(|(_, p)| p.to_string())
-            .unwrap_or_else(|| DEFAULT_PORT.to_string());
+    if tailscale && !effective_listen.starts_with("0.0.0.0:") {
         let srv_ts = Arc::clone(&srv);
         let watcher = TailnetWatcher::new(
             port,

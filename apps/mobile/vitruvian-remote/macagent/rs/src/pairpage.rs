@@ -53,14 +53,29 @@ pub fn is_valid_pair_host(host: &str) -> bool {
 /// `pair_app_link` is the `vitruvian-remote://pair` link the phone app parses.
 /// Keys are sorted alphabetically (`code`, `name`, `url`) to match Go's `url.Values.Encode`.
 pub fn pair_app_link(host: &str, code: &str, name: &str) -> String {
-    let mut parts = Vec::with_capacity(3);
+    pair_app_link_with_lan(host, code, name, None)
+}
+
+/// Same as `pair_app_link`, optionally carrying a `lan` fallback URL.
+pub fn pair_app_link_with_lan(host: &str, code: &str, name: &str, lan_url: Option<&str>) -> String {
+    let mut parts = Vec::with_capacity(4);
     parts.push(format!("code={}", url_encode(code)));
+    if let Some(lan) = lan_url.filter(|s| is_valid_lan_url(s)) {
+        parts.push(format!("lan={}", url_encode(lan)));
+    }
     if !name.is_empty() {
         parts.push(format!("name={}", url_encode(name)));
     }
     let full_url = format!("http://{host}");
     parts.push(format!("url={}", url_encode(&full_url)));
     format!("vitruvian-remote://pair?{}", parts.join("&"))
+}
+
+fn is_valid_lan_url(s: &str) -> bool {
+    let Some(host_port) = s.strip_prefix("http://") else {
+        return false;
+    };
+    !host_port.contains('/') && is_valid_pair_host(host_port)
 }
 
 /// `pair_intent_link` turns the custom-scheme link into a Chrome `intent://` link.
@@ -108,7 +123,8 @@ pub fn handle_pair_page_with_hostname(req: &HttpRequest, hostname: &str) -> Http
         return HttpResponse::error(400, "unusable Host header");
     }
     let name = pair_name(hostname);
-    let app = pair_app_link(host, &code, &name);
+    let lan_param = req.query_param("lan");
+    let app = pair_app_link_with_lan(host, &code, &name, lan_param.as_deref());
     let label = if name.is_empty() {
         "this Mac".to_string()
     } else {
@@ -186,6 +202,27 @@ mod tests {
         let want =
             "vitruvian-remote://pair?code=482917&name=atlas&url=http%3A%2F%2F100.64.0.12%3A7411";
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn test_pair_app_link_with_lan_includes_valid_lan_url() {
+        let got = pair_app_link_with_lan(
+            "100.64.0.12:7411",
+            "482917",
+            "atlas",
+            Some("http://192.168.1.5:7411"),
+        );
+        assert_eq!(
+            got,
+            "vitruvian-remote://pair?code=482917&lan=http%3A%2F%2F192.168.1.5%3A7411&name=atlas&url=http%3A%2F%2F100.64.0.12%3A7411"
+        );
+        let ignored = pair_app_link_with_lan(
+            "100.64.0.12:7411",
+            "482917",
+            "atlas",
+            Some("javascript:alert(1)"),
+        );
+        assert!(!ignored.contains("lan="));
     }
 
     #[test]
