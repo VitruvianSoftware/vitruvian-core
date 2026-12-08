@@ -6,6 +6,8 @@
     <string name="tile_display_sleep">Sleep Mac display</string>
     <string name="tile_lock_mac">Lock Mac</string>
     <string name="tile_speaker">Speaker</string>
+    <string name="tile_clipboard_push">Push clipboard</string>
+    <string name="share_to_mac">Send to Mac</string>
     <!--
       The two phone-bridge services, as Settings lists them. Both say what the
       access is FOR, because in those two lists this app sits beside a screen

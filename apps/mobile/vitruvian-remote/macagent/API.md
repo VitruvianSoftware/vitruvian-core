@@ -904,7 +904,7 @@ when the hook hangs up, and `{"decision":"ask"}` on timeout. For `permission`, `
 the Mac dialog stays open while the phone has the question; whichever answers first wins (v1.14
 clears the phone's copy when the Mac wins). **A `form` is different:** Claude Code shows the Mac
 form only after the hook replies (measured on Claude Code 2.1.336), so a form waits for the phone
-at most `--form-wait` (90 seconds by default), or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18, 45 before v1.22). Its entry's `expires_at`
+at most `--form-wait` (90 seconds by default), or `--permission-wait` if that is shorter (v1.15; 20 seconds before v1.18, 45 before v1.23). Its entry's `expires_at`
 says so. The ntfy title says what kind of question it
 is: `Claude has a question`, `Claude's plan is ready`, `<server> needs details`.
 
@@ -1099,8 +1099,6 @@ A `pair` question never reaches Claude Code: no hook waits on it, `settled` neve
 `busy` does not lengthen it. An older agent answers `404` for these paths; Hub then confirms on the
 Mac only.
 
----
-
 # v1.21: Opt-in Safe LAN Mode, Multi-Phone Bridge, and Vitruvian Hub Proxy
 
 ## Opt-in Safe LAN Mode (`--lan` / `VITRUVIAN_REMOTE_LAN=1`)
@@ -1160,7 +1158,44 @@ and passes it through into `vitruvian-remote://pair?...&lan=...` when LAN mode i
 - SSE streams (`/api/events`, `/api/audio`, or `Content-Type: text/event-stream`) stream chunks
   directly without buffering and close the upstream connection cleanly on client disconnect.
 
-# v1.22: a longer, settable form window
+---
+
+# v1.22: KDE Connect Slice 1 core continuity
+
+Mutating and phone-control Slice 1 endpoints (`act` tier) require `Authorization: Bearer <token>`.
+Read-only status polling (`GET /v1/find-mac`, `GET /v1/find`, `GET /v1/clipboard/sync`) matches
+`GET /v1/phone` without auth on Tailscale/loopback (and requires Bearer auth on LAN); `GET /v1/events/mac` accepts Bearer auth or loopback (`act_or_loopback`).
+
+## Share (Phone ↔ Mac)
+
+- `POST /v1/share/file` (act) — Accepts `application/octet-stream` body (either `Content-Length` or `Transfer-Encoding: chunked`) up to **256 MiB** (`413 Payload Too Large` above), using the `X-File-Name` header (sanitized and placed atomically into canonicalized `~/Downloads` with mode `0644`, never auto-executed). Emits `share.file` on `/v1/events/mac` and replies `201 {"ok":true,"path":"…","filename":"…","bytes":…,"sha256":"…"}`.
+- `POST /v1/share/url` (act) — Accepts `{"url":"https://…","title":"…","open":true}`. Rejects non-HTTP(S) schemes with `400`; opens validated URLs on macOS, emits `share.url` on `/v1/events/mac`, and replies `200 {"ok":true,"url":"…"}`.
+- `POST /v1/phone/share` (act) — Initiates a Mac → Phone share (`kind`: `"file"`, `"url"`, or `"text"`). For `"file"` (`path`), stages the file for up to 10 minutes (`256 MiB` cap), emits `share` on `/v1/events`, and invokes `phone.share.receive` (`kind: "file"`, `id`, `filename`, `bytes`, `sha256`, `download_path: "/v1/share/staged/{id}"`) on the linked phone. For `"url"`, validates `http`/`https`, emits `share` on `/v1/events`, and invokes `apps.open` (`target: url`). For `"text"`, invokes `phone.share.receive` (`kind: "text"`, `text`).
+- `GET /v1/share/staged/{id}` (act; alias `GET /v1/share/pending/{id}`) — Streams staged file bytes to the linked phone with `X-Share-Sha256` verification header and `404` once expired or missing.
+
+## Ping & Find Device
+
+- `POST /v1/ping` (act) — Optional `{"message":"…"}`. Displays a macOS notification, plays a chime, emits `ping` on `/v1/events/mac`, and replies `200 {"ok":true}`.
+- `POST /v1/phone/ping` (act) — Emits `ping` on `/v1/events` and invokes `phone.ping` on the linked phone to notify and vibrate it (`200 {"ok":true}` on success, `503` if unlinked).
+- `GET /v1/find-mac` (read; alias `GET /v1/find`) — Returns current Find This Mac status: `200 {"ringing":bool,"message":"…"}`.
+- `POST /v1/find-mac` (act; alias `POST /v1/find`) — Accepts `{"action":"start"|"stop","message":"…"}`, starts or stops a bounded 30-second Find This Mac alert chime, emits `find` on `/v1/events/mac`, and replies `200 {"ok":true,"ringing":bool}`.
+- `POST /v1/phone/ring` (act) — Emits `ring` on `/v1/events` and invokes `phone.ring` (`{"action":"start"|"stop"}`) on the linked phone, returning `200 {"ok":true,"ringing":bool}`.
+
+## Clipboard Sync & Events
+
+- `GET /v1/clipboard/sync` (read) — Returns `200 {"enabled":bool}` (default `false`).
+- `POST /v1/clipboard/sync` (act) — Accepts `{"enabled":bool}` and replies `200 {"ok":true,"enabled":bool}`.
+- `POST /v1/phone/clipboard` (act) — Accepts `{"text":"…"}`, computes SHA-256 server-side, suppresses echo loops when the hash matches the most recent phone-originated push (`200 {"ok":true,"suppressed":true,"sha256":"…"}`), emits `clipboard` on `/v1/events`, and invokes `phone.clipboard.set` (`200 {"ok":true,"suppressed":false,"sha256":"…"}`).
+- `GET /v1/events` (act) — Mac → Phone Server-Sent Events stream delivering `ping`, `ring`, `share`, and `clipboard` events.
+- `GET /v1/events/mac` (loopback or Bearer) — Phone → Mac Server-Sent Events stream for Atrium delivering `ping`, `find`, `share.file`, `share.url`, `battery.changed`, and `connectivity.changed` events.
+- `POST /v1/phone/events` (act) — Accepts batches of phone continuity events (`{"events":[{"type":"…","payload":{…}}]}`) supporting `battery.changed`, `connectivity.changed`, and `clipboard.changed`.
+
+## Live Phone Telemetry
+
+- `POST /v1/phone/telemetry` (act) — Accepts `{"battery":{"percent":0..100,"charging":bool},"connectivity":{"type":"wifi|cellular|ethernet|vpn|offline|other","name":"…","signal_level":0..4,"metered":bool}}` and fans updates out on `/v1/events/mac`.
+- `GET /v1/phone` (read) — Now includes optional `battery` and `connectivity` objects when the linked phone has reported telemetry (cleared on unlink).
+
+# v1.23: a longer, settable form window
 
 A form or link waited 45 seconds on a screen before it moved to the Mac (v1.18), and a `/busy` call
 (v1.19) pushed it back by the same 45 seconds. On a real Nest Hub the first 45 seconds ran out

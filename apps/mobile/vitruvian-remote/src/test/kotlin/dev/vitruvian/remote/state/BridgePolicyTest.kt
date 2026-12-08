@@ -25,16 +25,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Suite
 
 /**
- * The approval rule, the link encoding and the audit summary.
+ * The approval rule, the link encoding, continuity policy rules, and the audit summary.
  *
  * Every one of these fails silently on a phone: a tier decided too generously runs the tool and
  * returns a perfectly good answer, a descriptor with an unescaped quote makes the Mac agent
  * announce NO tools rather than one broken one, and a summariser that keeps the whole message body
  * writes a copy of the inbox into SharedPreferences without anything looking wrong.
  */
-public class BridgePolicyTest {
+@RunWith(Suite::class)
+@Suite.SuiteClasses(BridgePolicyCases::class, ContinuityPolicyTest::class)
+public class BridgePolicyTest
+
+public class BridgePolicyCases {
 
   private val now = 1_700_000_000_000L
   private val openWindow = now + 60_000L

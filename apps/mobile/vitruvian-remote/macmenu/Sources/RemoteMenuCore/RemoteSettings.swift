@@ -48,6 +48,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public var ghExtraRepos: String
     public var execDir: String
     public var autoStartAgent: Bool
+    public var clipboardSyncEnabled: Bool
 
     public init(
         tailscale: Bool = true,
@@ -62,7 +63,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         ntfyTopic: String = "",
         ghExtraRepos: String = "",
         execDir: String = "",
-        autoStartAgent: Bool = true
+        autoStartAgent: Bool = true,
+        clipboardSyncEnabled: Bool = false
     ) {
         self.tailscale = tailscale
         self.allowLan = allowLan
@@ -77,6 +79,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         self.ghExtraRepos = ghExtraRepos.trimmingCharacters(in: .whitespacesAndNewlines)
         self.execDir = execDir.trimmingCharacters(in: .whitespacesAndNewlines)
         self.autoStartAgent = autoStartAgent
+        self.clipboardSyncEnabled = clipboardSyncEnabled
     }
 
     public static func clampInterval(_ seconds: Int) -> Int {
@@ -121,6 +124,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         case ghExtraRepos = "gh_extra_repos"
         case execDir = "exec_dir"
         case autoStartAgent = "auto_start_agent"
+        case clipboardSyncEnabled = "clipboard_sync_enabled"
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,6 +142,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let ghExtraRepos = try c.decodeIfPresent(String.self, forKey: .ghExtraRepos) ?? ""
         let execDir = try c.decodeIfPresent(String.self, forKey: .execDir) ?? ""
         let autoStartAgent = try c.decodeIfPresent(Bool.self, forKey: .autoStartAgent) ?? true
+        let clipboardSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardSyncEnabled) ?? false
         self.init(
             tailscale: tailscale,
             allowLan: allowLan,
@@ -151,7 +156,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
             ntfyTopic: ntfyTopic,
             ghExtraRepos: ghExtraRepos,
             execDir: execDir,
-            autoStartAgent: autoStartAgent
+            autoStartAgent: autoStartAgent,
+            clipboardSyncEnabled: clipboardSyncEnabled
         )
     }
 

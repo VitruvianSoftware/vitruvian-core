@@ -31,6 +31,7 @@ use vitruvian_remote_macagent_metrics::{parse_volume_settings, Timestamp};
 use crate::antigravity::{
     default_agy_summaries, handle_agy_resume_sse, handle_agy_sessions, real_agy_stream, AgyStreamFn,
 };
+use crate::continuity::ContinuityState;
 use crate::exec::{
     is_valid_power_action, pbcopy, pbpaste, power_action, run_act, run_argv, run_cmd_simple,
     set_volume, ExecRequest, CLAUDE_RESUME_TIMEOUT_SEC, MAX_OUTPUT,
@@ -66,7 +67,7 @@ use crate::speaker::VitruvianSpeaker;
 use crate::stream::handle_exec_stream;
 use crate::tv::{handle_tv_get, handle_tv_post, TVController};
 
-pub const VERSION: &str = "0.1.68"; // x-release-please-version
+pub const VERSION: &str = "0.1.69"; // x-release-please-version
 pub const DEFAULT_PORT: &str = "7411";
 
 /// Where the agent listens unless `--listen` says otherwise. The permission
@@ -105,6 +106,7 @@ pub struct Server {
     pub speaker: Arc<VitruvianSpeaker>,
     pub tv: Arc<TVController>,
     pub phone: Arc<PhoneBridge>,
+    pub continuity: Arc<ContinuityState>,
     pub perms: Arc<PermissionBroker>,
     pub questions: Arc<QuestionBroker>,
     /// Vitruvian Hub's screen pairing requests (v1.20, `hubpair`).
@@ -151,6 +153,7 @@ impl Server {
         let prom_token = prom_token.into();
         let hook_command =
             hook_command_line_for_dir(&store.dir().to_string_lossy()).unwrap_or_default();
+        let continuity = Arc::new(ContinuityState::new(Some(Arc::clone(sampler.notifier()))));
         Arc::new(Self {
             sampler,
             store,
@@ -160,6 +163,7 @@ impl Server {
             speaker: Arc::new(VitruvianSpeaker::new()),
             tv: Arc::new(TVController::default_controller()),
             phone: Arc::new(PhoneBridge::new()),
+            continuity,
             perms: Arc::new(PermissionBroker::new()),
             questions: Arc::new(QuestionBroker::new()),
             hub_pairs: Arc::new(PairRegistry::new()),
@@ -177,6 +181,13 @@ impl Server {
     pub fn with_capture(mut self: Arc<Self>, capture: ScreenCaptureFn) -> Arc<Self> {
         if let Some(s) = Arc::get_mut(&mut self) {
             s.capture = capture;
+        }
+        self
+    }
+
+    pub fn with_continuity(mut self: Arc<Self>, continuity: Arc<ContinuityState>) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.continuity = continuity;
         }
         self
     }
@@ -226,7 +237,6 @@ impl Server {
             ),
         )
     }
-
     pub fn handle(&self, req: &HttpRequest) -> HttpResponse {
         let path = req.path.as_str();
         if !matches!(path, "/healthz" | "/pair" | "/v1/pair")
@@ -481,6 +491,57 @@ impl Server {
             // --- Sony Google TV over wireless ADB ---
             "/v1/tv" => self.get_only(req, |_| handle_tv_get(&self.tv)),
             "/v1/tv/act" => self.post_only(req, |r| self.act(r, |r2| handle_tv_post(r2, &self.tv))),
+
+            // --- KDE Connect Slice 1: Core Daily Continuity ---
+            "/v1/share/file" => self.post_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_share_file(r2))
+            }),
+            "/v1/share/url" => self.post_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_share_url(r2))
+            }),
+            p if p.starts_with("/v1/share/staged/") || p.starts_with("/v1/share/pending/") => self
+                .get_only(req, |r| {
+                    self.act(r, |r2| self.continuity.handle_share_staged(r2))
+                }),
+            "/v1/phone/share" => self.post_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_phone_share(&self.phone, r2))
+            }),
+            "/v1/ping" => {
+                self.post_only(req, |r| self.act(r, |r2| self.continuity.handle_ping(r2)))
+            }
+            "/v1/phone/ping" => self.post_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_phone_ping(&self.phone, r2))
+            }),
+            "/v1/find" | "/v1/find-mac" => match req.method.as_str() {
+                "GET" | "HEAD" => self.continuity.handle_find_get(),
+                "POST" => self.act(req, |r| self.continuity.handle_find_post(r)),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
+            "/v1/phone/ring" => self.post_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_phone_ring(&self.phone, r2))
+            }),
+            "/v1/clipboard/sync" => match req.method.as_str() {
+                "GET" | "HEAD" => self.continuity.handle_clipboard_sync_get(),
+                "POST" => self.act(req, |r| self.continuity.handle_clipboard_sync_post(r)),
+                _ => HttpResponse::method_not_allowed("GET, HEAD, POST"),
+            },
+            "/v1/phone/clipboard" => self.post_only(req, |r| {
+                self.act(r, |r2| {
+                    self.continuity.handle_phone_clipboard(&self.phone, r2)
+                })
+            }),
+            "/v1/phone/telemetry" => {
+                self.post_only(req, |r| self.act(r, |r2| self.phone.handle_telemetry(r2)))
+            }
+            "/v1/phone/events" => self.post_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_phone_events(&self.phone, r2))
+            }),
+            "/v1/events" => self.get_only(req, |r| {
+                self.act(r, |r2| self.continuity.handle_events_sse(r2))
+            }),
+            "/v1/events/mac" => self.get_only(req, |r| {
+                self.act_or_loopback(r, |r2| self.continuity.handle_mac_events_sse(r2))
+            }),
 
             _ if is_hub_proxy_path(path) => self.hub.handle_proxy(req, &self.store),
 
@@ -843,6 +904,7 @@ impl Server {
         };
         let text = val.get_str("text").to_string();
         log_act("clipboard", &format!("write {}", text));
+        self.continuity.record_phone_clipboard(&text);
         match pbcopy(&text, &req.cancel) {
             Ok(()) => {
                 let mut obj = JsonObject::new();

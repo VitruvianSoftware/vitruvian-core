@@ -35,6 +35,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.vitruvian.remote.MainActivity
 import dev.vitruvian.remote.R
+import dev.vitruvian.remote.continuity.ContinuityBridgeTools
+import dev.vitruvian.remote.continuity.RingManager
+import dev.vitruvian.remote.continuity.TelemetryCollector
 import dev.vitruvian.remote.state.AgentClient
 import dev.vitruvian.remote.state.AgentHostEntry
 import dev.vitruvian.remote.state.BridgeDecision
@@ -81,6 +84,8 @@ public class PhoneBridgeService : Service() {
   private var stopped: Boolean = false
   private var inForeground: Boolean = false
   private val handle = ExecStreamHandle()
+  @Volatile private var activeHost: AgentHostEntry? = null
+  private var telemetryCollector: TelemetryCollector? = null
 
   /**
    * "Dial now": cuts the backoff short. Conflated, because three taps on Reconnect while the loop
@@ -105,6 +110,7 @@ public class PhoneBridgeService : Service() {
     registry.registerAll(PhoneTools.standard(applicationContext))
     registry.registerAll(NotificationTools.all(applicationContext))
     registry.registerAll(ScreenTools.all(applicationContext))
+    registry.registerAll(ContinuityBridgeTools.all(applicationContext) { activeHost })
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -134,6 +140,7 @@ public class PhoneBridgeService : Service() {
     if (link == null) {
       val created = CoroutineScope(SupervisorJob() + Dispatchers.IO)
       scope = created
+      telemetryCollector = TelemetryCollector(applicationContext, created)
       link = created.launch { linkLoop() }
       created.launch { notificationTicker() }
     }
@@ -156,12 +163,16 @@ public class PhoneBridgeService : Service() {
   override fun onDestroy() {
     BridgeHub.removeListener(hubListener)
     stop()
+    RingManager.stop(applicationContext)
     PhoneTools.shutdownMlKitTts()
     super.onDestroy()
   }
 
   private fun stop(status: String = BridgeRestartPolicy.STATUS_OFF) {
     running = false
+    telemetryCollector?.stop()
+    telemetryCollector = null
+    activeHost = null
     handle.cancel()
     link = null
     scope?.cancel()
@@ -225,10 +236,16 @@ public class PhoneBridgeService : Service() {
         )
     BridgeHub.setLink(false, "connecting to ${host.alias.ifBlank { "the Mac" }}…")
     updateNotification()
-    runCatching { client.phoneLink(body, handle) { event -> onEvent(client, event) } }
-        .onFailure { failure ->
-          BridgeHub.setLink(false, failure.message?.lineSequence()?.first() ?: "no answer")
-        }
+    activeHost = host
+    try {
+      runCatching { client.phoneLink(body, handle) { event -> onEvent(client, event) } }
+          .onFailure { failure ->
+            BridgeHub.setLink(false, failure.message?.lineSequence()?.first() ?: "no answer")
+          }
+    } finally {
+      telemetryCollector?.stop()
+      activeHost = null
+    }
     if (!handle.cancelled && BridgeHub.linked) {
       BridgeHub.setLink(false, "the Mac closed the link")
     }
@@ -246,6 +263,7 @@ public class PhoneBridgeService : Service() {
     when (event.name) {
       "hello" -> {
         BridgeHub.setLink(true, "linked")
+        telemetryCollector?.start(client)
         updateNotification()
       }
       "ping" -> Unit

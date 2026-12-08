@@ -176,12 +176,19 @@ public enum RemotePages {
         // Status rows
         public static let statusAgent = "statusAgent"
         public static let statusPhone = "statusPhone"
+        public static let statusPhoneTelemetry = "statusPhoneTelemetry"
         public static let statusTailnet = "statusTailnet"
         public static let statusPhoneUpdate = "statusPhoneUpdate"
         public static let statusNotifications = "statusNotifications"
         public static let statusClaudeHook = "statusClaudeHook"
 
         // Island actions
+        public static let islandFindMacBanner = "islandFindMacBanner"
+        public static let islandDismissFindMac = "islandDismissFindMac"
+        public static let islandPingPhone = "islandPingPhone"
+        public static let islandRingPhone = "islandRingPhone"
+        public static let islandShareFile = "islandShareFile"
+        public static let islandToggleClipboardSync = "islandToggleClipboardSync"
         public static let islandToggleNotifications = "islandToggleNotifications"
         public static let islandTogglePermissionHook = "islandTogglePermissionHook"
         public static let islandRestartAgent = "islandRestartAgent"
@@ -238,6 +245,7 @@ public enum RemotePages {
         public static let prometheusTokenStatus = "prometheusTokenStatus"
         public static let prometheusTokenField = "prometheusTokenField"
         public static let clearPrometheusToken = "clearPrometheusToken"
+        public static let clipboardSyncToggle = "clipboardSyncToggle"
         public static let settingsFilePath = "settingsFilePath"
         public static let configDirPath = "configDirPath"
         public static let logFilePath = "logFilePath"
@@ -295,10 +303,25 @@ public enum RemotePages {
                     icon: "iphone.slash"
                 )
             }
+            if state.snapshot.findMac?.ringing == true {
+                let msg = state.snapshot.findMac?.message.flatMap { $0.isEmpty ? nil : $0 } ?? "Find This Mac active"
+                return StatusMark(
+                    state: .attention,
+                    text: msg,
+                    icon: "bell.and.waves.left.and.right"
+                )
+            }
             if state.snapshot.phone?.connected == true {
+                let base = state.snapshot.phoneLine(now: now) ?? "Phone connected"
+                let text: String
+                if let telemetry = state.snapshot.phone?.telemetrySummary {
+                    text = "\(base) · \(telemetry)"
+                } else {
+                    text = base
+                }
                 return StatusMark(
                     state: .ok,
-                    text: state.snapshot.phoneLine(now: now) ?? "Phone connected",
+                    text: text,
                     icon: "iphone.radiowaves.left.and.right"
                 )
             }
@@ -330,8 +353,58 @@ public enum RemotePages {
             break
         }
 
+        if state.snapshot.findMac?.ringing == true {
+            let msg = state.snapshot.findMac?.message.flatMap { $0.isEmpty ? nil : $0 }
+                ?? "Your paired phone is ringing this Mac."
+            blocks.append(
+                row(
+                    Block.islandFindMacBanner,
+                    .plain("Find This Mac"),
+                    subtitle: .plain(msg),
+                    icon: "bell.and.waves.left.and.right"
+                )
+            )
+            blocks.append(
+                button(
+                    Block.islandDismissFindMac,
+                    .plain("Dismiss Find This Mac"),
+                    style: .destructive
+                )
+            )
+            blocks.append(divider())
+        }
+
         blocks += liveStatusBlocks(state, now: now)
         blocks.append(divider())
+
+        if state.snapshot.phone?.connected == true {
+            blocks.append(
+                button(
+                    Block.islandPingPhone,
+                    .plain("Ping Phone")
+                )
+            )
+            blocks.append(
+                button(
+                    Block.islandRingPhone,
+                    .plain("Ring Phone")
+                )
+            )
+            blocks.append(
+                button(
+                    Block.islandShareFile,
+                    .plain("Send File to Phone…")
+                )
+            )
+            blocks.append(
+                toggle(
+                    Block.islandToggleClipboardSync,
+                    .plain("Sync Mac clipboard to phone"),
+                    isOn: state.settings.clipboardSyncEnabled
+                )
+            )
+            blocks.append(divider())
+        }
 
         if state.settings.notificationsConfigured {
             blocks.append(
@@ -576,6 +649,19 @@ public enum RemotePages {
                 icon: phoneIcon
             )
         )
+
+        if state.snapshot.phone?.connected == true,
+           let telemetry = state.snapshot.phone?.telemetrySummary
+        {
+            blocks.append(
+                row(
+                    Block.statusPhoneTelemetry,
+                    .plain("Phone battery & network"),
+                    subtitle: .plain(telemetry),
+                    icon: state.snapshot.phone?.battery?.charging == true ? "battery.100percent.bolt" : "battery.100percent"
+                )
+            )
+        }
 
         if let update = state.snapshot.phoneUpdateLine {
             blocks.append(
@@ -1008,6 +1094,15 @@ public enum RemotePages {
                 )
             )
         }
+        blocks.append(divider())
+        blocks.append(heading(.plain("Continuity")))
+        blocks.append(
+            toggle(
+                Block.clipboardSyncToggle,
+                .plain("Auto-sync Mac clipboard to paired phone"),
+                isOn: state.settings.clipboardSyncEnabled
+            )
+        )
         blocks.append(divider())
         blocks.append(heading(.plain("Files")))
         blocks.append(
