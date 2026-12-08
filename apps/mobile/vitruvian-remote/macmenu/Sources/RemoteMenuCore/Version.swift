@@ -21,5 +21,5 @@
 /// The version of Vitruvian Remote (kept in lockstep with `.release-please-manifest.json`,
 /// `macmenu/Resources/Info.plist`, and `macmenu/atrium-extension/vitruvian-tool.json`).
 public enum RemoteVersion {
-    public static let current = "0.1.69" // x-release-please-version
+    public static let current = "0.1.70" // x-release-please-version
 }

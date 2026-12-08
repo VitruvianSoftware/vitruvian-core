@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.70](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.69...vitruvian-remote-v0.1.70) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** a settable form window, 90 s by default ([#6059](https://github.com/VitruvianSoftware/vitruvian-core/issues/6059)) ([72ed253](https://github.com/VitruvianSoftware/vitruvian-core/commit/72ed253210502722c2241ed7bcc29cb47d5da417))
+* **vitruvian-remote:** add KDE Connect Slice 1 core continuity (share, clipboard, ping, ring, telemetry) ([#6032](https://github.com/VitruvianSoftware/vitruvian-core/issues/6032)) ([401d5d3](https://github.com/VitruvianSoftware/vitruvian-core/commit/401d5d3725a1beacde40dd77847544fa282aa671))
+
 ## [0.1.69](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.68...vitruvian-remote-v0.1.69) (2026-12-08)
 
 
