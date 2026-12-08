@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.47](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.46...vitruvian-courier-v0.3.47) (2026-12-08)
+
+
+### Bug Fixes
+
+* **vitruvian-courier:** use protocol-valid IDs for Atrium chat rows and filter buttons ([#6108](https://github.com/VitruvianSoftware/vitruvian-core/issues/6108)) ([e2e1d58](https://github.com/VitruvianSoftware/vitruvian-core/commit/e2e1d58abf58d848a792303a3ad1e5f65f8bbd36))
+
 ## [0.3.46](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.45...vitruvian-courier-v0.3.46) (2026-12-08)
 
 
