@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.46](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.45...vitruvian-courier-v0.3.46) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-courier:** publish universal Atrium extension zip on release ([#6058](https://github.com/VitruvianSoftware/vitruvian-core/issues/6058)) ([e5b74c0](https://github.com/VitruvianSoftware/vitruvian-core/commit/e5b74c0e3d8b04b4e19e387e11bc4ef88047cd69))
+
 ## [0.3.45](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.44...vitruvian-courier-v0.3.45) (2026-12-08)
 
 
