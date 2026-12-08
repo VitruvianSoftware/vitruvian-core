@@ -2,17 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.70",
-  "versionCode": 170,
+  "version": "0.1.71",
+  "versionCode": 171,
   "minSdk": 26,
   "published": "2026-12-08",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.70/VitruvianRemote-0.1.70.apk",
-    "size": 16865599,
-    "sha256": "aa23789b93fa3500c89a7f3a1278210f185c6063955eedbc9238281439666ed7"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.71/VitruvianRemote-0.1.71.apk",
+    "size": 16894271,
+    "sha256": "72c51c2194cded0174f6ee178effaabb0045cc75b0899262425fd9b24eabefa9"
   },
-  "notes": [
-    "a settable form window, 90 s by default",
-    "add KDE Connect Slice 1 core continuity (share, clipboard, ping, ring, telemetry)"
-  ]
+  "notes": ["KDE Connect Slice 2 Comms parity"]
 }
