@@ -202,7 +202,7 @@ public object WatchA2uiSurfaceParser {
     }
     val rootObj =
         try {
-          val parsed = MiniJsonParser(jsonText, MAX_JSON_DEPTH).parseValue()
+          val parsed = JsonCursor(jsonText, MAX_JSON_DEPTH).readRoot()
           parsed as? Map<*, *>
               ?: return WatchA2uiParseResult.Failure("A2UI surface root must be a JSON object")
         } catch (e: IllegalStateException) {
@@ -287,160 +287,165 @@ public object WatchA2uiSurfaceParser {
     return out
   }
 
-  private class MiniJsonParser(
-      private val src: String,
+  private class JsonCursor(
+      private val input: String,
       private val maxDepth: Int,
   ) {
-    private var pos = 0
+    private var idx = 0
 
-    fun parseValue(depth: Int = 0): Any? {
+    fun readRoot(): Any? {
+      val value = readAny(0)
+      skipSpaces()
+      check(idx == input.length) { "Trailing JSON content at $idx" }
+      return value
+    }
+
+    private fun readAny(depth: Int): Any? {
       check(depth <= maxDepth) { "JSON nesting exceeds limit ($maxDepth)" }
-      skipWs()
-      check(pos < src.length) { "Unexpected EOF at $pos" }
-      val value =
-          when (val ch = src[pos]) {
-            '{' -> parseObject(depth)
-            '[' -> parseArray(depth)
-            '"' -> parseString()
-            't' -> expectLiteral("true", true)
-            'f' -> expectLiteral("false", false)
-            'n' -> expectLiteral("null", null)
-            '-',
-            in '0'..'9' -> parseNumber()
-            else -> error("Unexpected char '$ch' at $pos")
-          }
-      if (depth == 0) {
-        skipWs()
-        check(pos == src.length) { "Trailing content at $pos" }
+      skipSpaces()
+      check(idx < input.length) { "Unexpected EOF at $idx" }
+      return when (val ch = input[idx]) {
+        '{' -> readObject(depth)
+        '[' -> readArray(depth)
+        '"' -> readStringLiteral()
+        't' -> consumeKeyword("true", true)
+        'f' -> consumeKeyword("false", false)
+        'n' -> consumeKeyword("null", null)
+        '-',
+        in '0'..'9' -> readNumberLiteral()
+        else -> error("Unexpected token '$ch' at $idx")
       }
-      return value
     }
 
-    private fun parseObject(depth: Int): Map<String, Any?> {
-      expect('{')
-      val map = linkedMapOf<String, Any?>()
-      skipWs()
-      if (peek() == '}') {
-        pos++
-        return map
+    private fun readObject(depth: Int): Map<String, Any?> {
+      val result = linkedMapOf<String, Any?>()
+      readDelimited('{', '}') {
+        val fieldName = readStringLiteral()
+        skipSpaces()
+        consumeChar(':')
+        result[fieldName] = readAny(depth + 1)
+      }
+      return result
+    }
+
+    private fun readArray(depth: Int): List<Any?> {
+      val items = mutableListOf<Any?>()
+      readDelimited('[', ']') { items += readAny(depth + 1) }
+      return items
+    }
+
+    private inline fun readDelimited(open: Char, close: Char, readElement: () -> Unit) {
+      consumeChar(open)
+      skipSpaces()
+      if (currentChar() == close) {
+        idx++
+        return
       }
       while (true) {
-        skipWs()
-        val key = parseString()
-        skipWs()
-        expect(':')
-        map[key] = parseValue(depth + 1)
-        skipWs()
-        when (peek()) {
-          ',' -> pos++
-          '}' -> {
-            pos++
-            return map
+        skipSpaces()
+        readElement()
+        skipSpaces()
+        when (currentChar()) {
+          ',' -> idx++
+          close -> {
+            idx++
+            return
           }
-          else -> error("Expected ',' or '}' at $pos")
+          else -> error("Expected ',' or '$close' at $idx")
         }
       }
     }
 
-    private fun parseArray(depth: Int): List<Any?> {
-      expect('[')
-      val list = mutableListOf<Any?>()
-      skipWs()
-      if (peek() == ']') {
-        pos++
-        return list
-      }
-      while (true) {
-        list += parseValue(depth + 1)
-        skipWs()
-        when (peek()) {
-          ',' -> pos++
-          ']' -> {
-            pos++
-            return list
+    private fun readStringLiteral(): String {
+      consumeChar('"')
+      val out = StringBuilder()
+      while (idx < input.length) {
+        val ch = input[idx++]
+        if (ch == '"') return out.toString()
+        if (ch != '\\') {
+          out.append(ch)
+          continue
+        }
+        check(idx < input.length) { "Unterminated escape at $idx" }
+        val esc = input[idx++]
+        val mapped = ESCAPE_CHARS[esc]
+        when {
+          mapped != null -> out.append(mapped)
+          esc == 'u' -> {
+            check(idx + 4 <= input.length) { "Invalid unicode escape at $idx" }
+            val codePoint =
+                input.substring(idx, idx + 4).toIntOrNull(16)
+                    ?: error("Invalid unicode escape at $idx")
+            idx += 4
+            out.append(codePoint.toChar())
           }
-          else -> error("Expected ',' or ']' at $pos")
+          else -> error("Invalid escape '\\$esc' at $idx")
         }
       }
+      error("Unterminated string literal")
     }
 
-    private fun parseString(): String {
-      expect('"')
-      val sb = StringBuilder()
-      while (pos < src.length) {
-        val ch = src[pos++]
-        when (ch) {
-          '"' -> return sb.toString()
-          '\\' -> {
-            check(pos < src.length) { "Unterminated escape at $pos" }
-            val esc = src[pos++]
-            when (esc) {
-              '"' -> sb.append('"')
-              '\\' -> sb.append('\\')
-              '/' -> sb.append('/')
-              'b' -> sb.append('\b')
-              'f' -> sb.append('\u000C')
-              'n' -> sb.append('\n')
-              'r' -> sb.append('\r')
-              't' -> sb.append('\t')
-              'u' -> {
-                check(pos + 4 <= src.length) { "Invalid unicode escape at $pos" }
-                val hex = src.substring(pos, pos + 4)
-                val code = hex.toIntOrNull(16) ?: error("Invalid hex escape \"$hex\"")
-                pos += 4
-                sb.append(code.toChar())
-              }
-              else -> error("Invalid escape '\\$esc' at $pos")
-            }
-          }
-          else -> sb.append(ch)
-        }
+    private fun readNumberLiteral(): Number {
+      val start = idx
+      if (currentChar() == '-') idx++
+      val intDigits = consumeDigits()
+      check(intDigits > 0) { "Invalid number at $start" }
+      var decimal = false
+      if (currentChar() == '.') {
+        decimal = true
+        idx++
+        check(consumeDigits() > 0) { "Invalid fraction at $idx" }
       }
-      error("Unterminated string")
-    }
-
-    private fun parseNumber(): Number {
-      val start = pos
-      if (src[pos] == '-') pos++
-      check(pos < src.length && src[pos].isDigit()) { "Invalid number at $start" }
-      while (pos < src.length && src[pos].isDigit()) pos++
-      var isFloat = false
-      if (pos < src.length && src[pos] == '.') {
-        isFloat = true
-        pos++
-        check(pos < src.length && src[pos].isDigit()) { "Invalid fraction at $pos" }
-        while (pos < src.length && src[pos].isDigit()) pos++
+      val exp = currentChar()
+      if (exp == 'e' || exp == 'E') {
+        decimal = true
+        idx++
+        if (currentChar() == '+' || currentChar() == '-') idx++
+        check(consumeDigits() > 0) { "Invalid exponent at $idx" }
       }
-      if (pos < src.length && (src[pos] == 'e' || src[pos] == 'E')) {
-        isFloat = true
-        pos++
-        if (pos < src.length && (src[pos] == '+' || src[pos] == '-')) pos++
-        check(pos < src.length && src[pos].isDigit()) { "Invalid exponent at $pos" }
-        while (pos < src.length && src[pos].isDigit()) pos++
-      }
-      val raw = src.substring(start, pos)
-      return if (isFloat) {
-        raw.toDoubleOrNull() ?: error("Invalid float \"$raw\"")
+      val token = input.substring(start, idx)
+      return if (decimal) {
+        token.toDoubleOrNull() ?: error("Invalid float \"$token\"")
       } else {
-        raw.toLongOrNull() ?: error("Invalid integer \"$raw\"")
+        token.toLongOrNull() ?: error("Invalid integer \"$token\"")
       }
     }
 
-    private fun <T> expectLiteral(lit: String, value: T): T {
-      check(src.startsWith(lit, pos)) { "Expected '$lit' at $pos" }
-      pos += lit.length
+    private fun consumeDigits(): Int {
+      val begin = idx
+      while (idx < input.length && input[idx].isDigit()) idx++
+      return idx - begin
+    }
+
+    private fun <T> consumeKeyword(word: String, value: T): T {
+      check(input.startsWith(word, idx)) { "Expected '$word' at $idx" }
+      idx += word.length
       return value
     }
 
-    private fun expect(ch: Char) {
-      check(pos < src.length && src[pos] == ch) { "Expected '$ch' at $pos" }
-      pos++
+    private fun consumeChar(expected: Char) {
+      check(currentChar() == expected) { "Expected '$expected' at $idx" }
+      idx++
     }
 
-    private fun peek(): Char? = if (pos < src.length) src[pos] else null
+    private fun currentChar(): Char? = if (idx < input.length) input[idx] else null
 
-    private fun skipWs() {
-      while (pos < src.length && src[pos].isWhitespace()) pos++
+    private fun skipSpaces() {
+      while (idx < input.length && input[idx].isWhitespace()) idx++
+    }
+
+    private companion object {
+      val ESCAPE_CHARS: Map<Char, Char> =
+          mapOf(
+              '"' to '"',
+              '\\' to '\\',
+              '/' to '/',
+              'b' to '\b',
+              'f' to '\u000C',
+              'n' to '\n',
+              'r' to '\r',
+              't' to '\t',
+          )
     }
   }
 }
