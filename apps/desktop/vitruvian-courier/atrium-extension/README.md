@@ -9,8 +9,11 @@ Protocol 2 native-block extension (`dev.vitruvian.courier`) connecting Vitruvian
 - **Closed-Island Status & Badge:** Shows unread count and connection state on the closed island and Explore badge.
 - **One-Click Pairing & Settings (`settings`):** Pair directly via `POST /v0/pair` or enter a token/base URL manually.
 
-## Build & Install in Atrium
+## Install in Vitruvian Atrium
+Install **Vitruvian Courier** from **Vitruvian Atrium → Settings → Extensions** (signed extension catalog).
+
+## Local Development
 ```sh
 bazel build --config=macos-app --repo_env=XCODE_VERSION=27.2 //apps/desktop/vitruvian-courier/atrium-extension:tool-folder
 ```
-Then open **Vitruvian Atrium → Settings → Extensions → Add from Folder…** and select `bazel-bin/apps/desktop/vitruvian-courier/atrium-extension/built/vitruvian-courier`.
+To test an unreleased local build, open **Vitruvian Atrium → Settings → Extensions → Add from Folder…** and select `bazel-bin/apps/desktop/vitruvian-courier/atrium-extension/built/vitruvian-courier`.
