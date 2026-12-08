@@ -25,6 +25,7 @@ import SwiftUI
 
 @main
 struct VitruvianRemoteApp: App {
+    @NSApplicationDelegateAdaptor(RemoteAppDelegate.self) private var appDelegate
     @StateObject private var model = RemoteModel()
 
     var body: some Scene {
@@ -35,6 +36,53 @@ struct VitruvianRemoteApp: App {
                 .accessibilityLabel("Vitruvian Remote: \(model.snapshot.agentLine)")
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// Answers the Finder right-click "Send File via Vitruvian Remote" service
+/// (`NSServices` in Info.plist). `NSApplication.servicesProvider` does not retain
+/// its provider, so the app delegate owns it.
+final class FinderServiceProvider: NSObject {
+    private let supervisor: AgentSupervisor
+
+    init(supervisor: AgentSupervisor) {
+        self.supervisor = supervisor
+    }
+
+    @objc func sendViaVitruvianRemote(
+        _ pboard: NSPasteboard,
+        userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        let paths = FinderService.extractFilePaths(from: pboard)
+        guard !paths.isEmpty else {
+            error.pointee = "No files found to send." as NSString
+            return
+        }
+        let supervisor = self.supervisor
+        // Never block Finder on the transfer.
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = supervisor.sendFiles(paths, notify: true)
+        }
+    }
+}
+
+final class RemoteAppDelegate: NSObject, NSApplicationDelegate {
+    private var servicesProvider: FinderServiceProvider?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let supervisor = AgentSupervisor(profile: RemoteProfile.app())
+        let provider = FinderServiceProvider(supervisor: supervisor)
+        servicesProvider = provider
+        NSApplication.shared.servicesProvider = provider
+        NSUpdateDynamicServices()
+
+        // The extension's Automator workflow would show a second identical Finder item.
+        DispatchQueue.global(qos: .utility).async {
+            if FinderService.isInstalled() {
+                _ = supervisor.installFinderService(remove: true)
+            }
+        }
     }
 }
 

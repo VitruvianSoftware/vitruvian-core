@@ -84,6 +84,25 @@ for commandID in RemoteToolController.Command.all {
     }
 }
 
+/// Best effort and off the serve loop: installs the Finder workflow when this extension is
+/// the only door. A failing (or stand-in) agent binary never affects startup.
+func reconcileFinderService() {
+    let profile = controller.profile
+    let home = controller.home
+    let supervisor = controller.supervisor
+    DispatchQueue.global(qos: .utility).async {
+        guard FinderService.shouldAutoInstallWorkflow(
+            door: profile.door,
+            standaloneAppInstalled: RemoteCoexistence.isStandaloneInstalled(home: home),
+            optedOut: FinderService.isOptedOut(configDir: profile.configDirURL)
+        ) else { return }
+        let servicesDir = FinderService.defaultServicesDirectory(home: home)
+        if !FinderService.isInstalled(servicesDir: servicesDir) {
+            _ = supervisor.installFinderService(servicesDir: servicesDir)
+        }
+    }
+}
+
 tool.onStart = { app in
     // The app's hello has been read: whether it draws sections is known.
     controller.offersSections = app.supports(.sections)
@@ -91,6 +110,7 @@ tool.onStart = { app in
     controller.offersComposer = app.supports(.composer)
     controller.start()
     controller.syncClosedIslandStatus(to: app)
+    reconcileFinderService()
 }
 
 tool.every(seconds: 5) { app in

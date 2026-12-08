@@ -262,6 +262,37 @@ public final class AgentSupervisor: @unchecked Sendable {
         return runCommand(profile.agentBinaryURL, args)
     }
 
+    /// Installs (or with `remove`, removes) the Finder "Send File via Vitruvian Remote" workflow.
+    @discardableResult
+    public func installFinderService(
+        remove: Bool = false,
+        servicesDir: URL? = nil,
+        agentBin: URL? = nil,
+        refresh: Bool = true
+    ) -> CommandResult {
+        var args = ["install-finder-service"]
+        if remove { args.append("--remove") }
+        if let servicesDir { args += ["--services-dir", servicesDir.path] }
+        if let agentBin { args += ["--agent-bin", agentBin.path] }
+        if !refresh { args.append("--no-refresh") }
+        args += configDirSubcommandArgs
+        return runCommand(profile.agentBinaryURL, args)
+    }
+
+    /// Sends files to the paired phone through `vitruvian-remote-agent send-file`.
+    @discardableResult
+    public func sendFiles(_ paths: [String], notify: Bool = true, port: UInt16? = nil) -> CommandResult {
+        if paths.isEmpty {
+            return CommandResult(exitStatus: 2, output: "No file paths provided")
+        }
+        var args = ["send-file"]
+        args += configDirSubcommandArgs
+        if let port { args += ["--port", String(port)] }
+        if notify { args.append("--notify") }
+        args += paths
+        return runCommand(profile.agentBinaryURL, args)
+    }
+
     // MARK: - Standalone LaunchAgent Management & Port Handoff
 
     /// Writes `~/Library/LaunchAgents/com.vitruvian.remote-agent.plist` with `settings`'s
