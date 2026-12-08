@@ -10,6 +10,8 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from . import vitruvian_usage
+
 
 class Stale(Exception):
     """The token is expired or refused. Wait for the agent to renew it."""
@@ -51,22 +53,30 @@ def _window(w):
 
 
 def claude(version=""):
-    folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    oauth = json.loads((folder / ".credentials.json").read_text("utf-8")).get("claudeAiOauth") or {}
-    token = oauth.get("accessToken")
-    if not token or (oauth.get("expiresAt") or 0) / 1000 < time.time():
-        raise Stale()
-    found = _call("https://api.anthropic.com/api/oauth/usage", {
-        "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
-        "User-Agent": f"claude-cli/{version or '2.1.0'}",
-    })
-    usage = {key: w for key in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet") if (w := _window(found.get(key)))}
-    extra = found.get("extra_usage") or {}
-    if extra.get("is_enabled") and isinstance(extra.get("utilization"), (int, float)):
-        now = datetime.now()
-        month = datetime(now.year + now.month // 12, now.month % 12 + 1, 1)
-        usage["spend_limit"] = {"pct": round(extra["utilization"]), "resets_at": int(month.timestamp())}
-    return usage
+    try:
+        folder = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        oauth = json.loads((folder / ".credentials.json").read_text("utf-8")).get("claudeAiOauth") or {}
+        token = oauth.get("accessToken")
+        if not token or (oauth.get("expiresAt") or 0) / 1000 < time.time():
+            raise Stale()
+        found = _call("https://api.anthropic.com/api/oauth/usage", {
+            "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": f"claude-cli/{version or '2.1.0'}",
+        })
+        usage = {key: w for key in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet") if (w := _window(found.get(key)))}
+        extra = found.get("extra_usage") or {}
+        if extra.get("is_enabled") and isinstance(extra.get("utilization"), (int, float)):
+            now = datetime.now()
+            month = datetime(now.year + now.month // 12, now.month % 12 + 1, 1)
+            usage["spend_limit"] = {"pct": round(extra["utilization"]), "resets_at": int(month.timestamp())}
+        return usage
+    except Later:
+        raise
+    except (FileNotFoundError, Stale):
+        try:
+            return vitruvian_usage.claude_cli(version)
+        except vitruvian_usage.UsageStale as error:
+            raise Stale() from error
 
 
 def _jwt_expiry(token):
@@ -122,3 +132,10 @@ def gemini(_version=""):
             usage[str(bucket["modelId"])[:60]] = {"pct": round((1 - bucket["remainingFraction"]) * 100),
                                                   "resets_at": _epoch(bucket.get("resetTime"))}
     return usage
+
+
+def antigravity(_version=""):
+    try:
+        return vitruvian_usage.antigravity_cli()
+    except vitruvian_usage.UsageStale as error:
+        raise Stale() from error

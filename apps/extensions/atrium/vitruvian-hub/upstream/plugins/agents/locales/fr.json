@@ -135,7 +135,7 @@
   "agents.read_account_usage_with_sign_in": "Lire les quotas depuis tes comptes d'agents",
   "agents.offer_a_free_answer": "Proposer une réponse libre aux questions",
   "agents.free_answer_hint": "Ajoute un champ pour écrire ta propre réponse, avec un clavier à l'écran sur le Nest Hub. Désactive-le pour ne garder que les réponses proposées.",
-  "agents.account_usage_hint": "Affiche les quotas Claude, Codex et Gemini même sans session ouverte. DashHub utilise la connexion que chaque agent a enregistrée sur ce PC et appelle des adresses que ces services ne documentent pas, donc ça peut cesser de marcher à tout moment.",
+  "agents.account_usage_hint": "Affiche les quotas Claude, Antigravity, Codex et Gemini même sans session ouverte. DashHub utilise la connexion que chaque agent a enregistrée sur ce PC et appelle des adresses que ces services ne documentent pas, donc ça peut cesser de marcher à tout moment.",
   "agents.question": "Question",
   "agents.plan_ready": "Plan prêt",
   "agents.dont_answer": "Ne pas répondre",
@@ -172,5 +172,11 @@
   "agents.another_session_works_in_this_repository": "Une autre session travaille dans ce dépôt, donc DashHub ne peut pas savoir quels changements viennent de celle-ci.",
   "agents.changed_outside_the_agent": "Modifié hors de l'agent",
   "agents.showing_the_last_of_n_changes": "Dernière de {n} modifs. Les totaux les comptent toutes.",
-  "agents.usage_not_up_to_date": "L'usage de {who} n'est pas à jour. Il se met à jour quand {who} renouvelle sa connexion."
+  "agents.usage_not_up_to_date": "L'usage de {who} n'est pas à jour. Il se met à jour quand {who} renouvelle sa connexion.",
+  "agents.agy_claude_gpt_5_h": "AGY Claude/GPT, 5 h",
+  "agents.agy_claude_gpt_7_d": "AGY Claude/GPT, 7 j",
+  "agents.gemini_5_hours": "Gemini, 5 heures",
+  "agents.gemini_7_days": "Gemini, 7 jours",
+  "agents.claude_gpt_5_hours": "Claude/GPT, 5 heures",
+  "agents.claude_gpt_7_days": "Claude/GPT, 7 jours"
 }

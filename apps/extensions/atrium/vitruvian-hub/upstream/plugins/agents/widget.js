@@ -401,6 +401,7 @@ function SessionRow({ s, w }) {
 }
 
 function when(resetsAt, now) {
+  if (!resetsAt) return "";
   const minutes = Math.max(0, Math.round((resetsAt * 1000 - now) / 60000));
   if (minutes < 60) return t("agents.resets_in_n_min", { n: minutes });
   if (minutes < 48 * 60) return t("agents.resets_in_n_h", { n: Math.round(minutes / 60) });
@@ -420,6 +421,15 @@ function Usage() {
       const w = a[agent]?.[key];
       if (w) rows.push({ label: `${NAMES[agent]}, ${label}`, pct: w.pct, note: when(w.resets_at, now) });
     }
+  }
+  for (const [key, label] of [
+    ["gemini_five_hour", `${NAMES.antigravity}, ${t("agents.5_h")}`],
+    ["gemini_seven_day", `${NAMES.antigravity}, ${t("agents.7_d")}`],
+    ["claude_gpt_five_hour", t("agents.agy_claude_gpt_5_h")],
+    ["claude_gpt_seven_day", t("agents.agy_claude_gpt_7_d")],
+  ]) {
+    const w = a.antigravity?.[key];
+    if (w) rows.push({ label, pct: w.pct, note: when(w.resets_at, now) });
   }
   const gemini = windowsOf(a.gemini).sort(([, x], [, y]) => y.pct - x.pct)[0];
   if (gemini) rows.push({ label: `Gemini, ${gemini[0]}`, pct: gemini[1].pct, note: when(gemini[1].resets_at, now) });
@@ -450,7 +460,17 @@ function Usage() {
     </div>`;
 }
 
-const WINDOW_NAMES = { five_hour: "agents.5_hours", seven_day: "agents.7_days", seven_day_opus: "agents.7_days_opus", seven_day_sonnet: "agents.7_days_sonnet", spend_limit: "agents.extra_usage" };
+const WINDOW_NAMES = {
+  five_hour: "agents.5_hours",
+  seven_day: "agents.7_days",
+  seven_day_opus: "agents.7_days_opus",
+  seven_day_sonnet: "agents.7_days_sonnet",
+  spend_limit: "agents.extra_usage",
+  gemini_five_hour: "agents.gemini_5_hours",
+  gemini_seven_day: "agents.gemini_7_days",
+  claude_gpt_five_hour: "agents.claude_gpt_5_hours",
+  claude_gpt_seven_day: "agents.claude_gpt_7_days",
+};
 const windowsOf = (usage) => Object.entries(usage ?? {})
   .filter(([, w]) => w && typeof w.pct === "number")
   .sort(([a], [b]) => (Object.keys(WINDOW_NAMES).indexOf(a) + 1 || 99) - (Object.keys(WINDOW_NAMES).indexOf(b) + 1 || 99));
@@ -536,7 +556,7 @@ function UsageCard({ agent, usage, now, reading, failed }) {
             <span class="us-label">${t(WINDOW_NAMES[key] ?? key.replace(/_/g, " "))}</span>
             <span class="us-pct">${w.pct}<small> %</small></span>
             <span class="us-track"><span class="us-fill" style=${{ width: `${Math.min(100, w.pct)}%` }} /></span>
-            <span class="us-reset">${when(w.resets_at, now)}<span class="us-at">${t("agents.at_time", { time: at(w.resets_at) })}</span></span>
+            ${w.resets_at > 0 && html`<span class="us-reset">${when(w.resets_at, now)}<span class="us-at">${t("agents.at_time", { time: at(w.resets_at) })}</span></span>`}
           </div>`)}
       </div>
       ${credits && html`<p class="us-credits"><span>${t("agents.credits")}</span><b>${credits.unlimited ? t("agents.unlimited") : credits.balance}</b></p>`}
@@ -554,7 +574,7 @@ function UsageSheet() {
     fetch("/p/agents/codex-limits").then((r) => setFailed(!r.ok), () => setFailed(true)).finally(() => setReading(false));
     return () => clearInterval(id);
   }, []);
-  const agents = ["claude", "codex", "gemini"].filter((agent) => windowsOf(a[agent]).length || (agent === "codex" && a.codex?.resets));
+  const agents = ["claude", "antigravity", "codex", "gemini"].filter((agent) => windowsOf(a[agent]).length || (agent === "codex" && a.codex?.resets));
   return html`
     <div class="sheet-body us">
       <h2 class="sheet-title">${t("agents.agent_usage")}</h2>

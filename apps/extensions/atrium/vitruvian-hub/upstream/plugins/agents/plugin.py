@@ -16,7 +16,7 @@ from dashhub.paths import read_json, write_json
 from collections import OrderedDict
 
 from dashhub.xdg import clean_env
-from . import accounts, approvals, codex_app, conversation, edits, sources, tools
+from . import accounts, approvals, codex_app, conversation, edits, sources, tools, vitruvian_usage
 from .approval_hook import APPROVERS
 from .install import AGENTS, change_hooks, hook_status, refresh
 
@@ -31,7 +31,7 @@ PUBLIC_FIELDS = ("id", "kind", "tool", "app", "project", "expires", "since")
 PRIVATE_SESSION = ("log", "subagents", "files", "cwd")
 ASK_TIMEOUT = 600
 SILENT = 600
-ACCOUNTS = {"claude": 1800, "codex": 1800, "gemini": 300}
+ACCOUNTS = {"claude": 300, "codex": 1800, "gemini": 300, "antigravity": 300}
 MAX_DIFFS = 200
 CODEX_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
 CLAUDE_EVENTS = {
@@ -112,11 +112,17 @@ class Agents(Plugin):
         self.codex_titles = (0, {})
         self.codex_firsts = {}
         self.gemini_chats = {}
-        self.store = self.data_dir / "agents.json"
-        self.claude_usage = read_json(self.store, {})
+        self.store = self.data_dir / "agents_usage.json"
+        saved = read_json(self.store, None)
+        if saved is None:
+            legacy = read_json(self.data_dir / "agents.json", {})
+            saved = {k: v for k, v in legacy.items() if isinstance(v, dict) and "pct" in v}
+        self.claude_usage = saved if isinstance(saved, dict) else {}
         self.claude_version = ""
         self.gemini_usage = {}
+        self.antigravity_usage = {}
         self.account_next, self.account_task = {}, None
+        self.cli_usage_next, self.cli_usage_task = {}, None
         self.hooked = set()
         asyncio.get_running_loop().run_in_executor(None, self._refresh_hooks)
 
@@ -470,7 +476,7 @@ class Agents(Plugin):
             "attention": sum(s["status"] in ("approval", "waiting") for s in sessions),
             "working": sum(s["status"] == "working" for s in sessions),
         }
-        for name, usage in (("claude", self.claude_usage), ("codex", self.codex_usage[1]), ("gemini", self.gemini_usage)):
+        for name, usage in (("claude", self.claude_usage), ("codex", self.codex_usage[1]), ("gemini", self.gemini_usage), ("antigravity", self.antigravity_usage)):
             windows = {k: v for k, v in (usage or {}).items() if isinstance(v, dict) and v.get("resets_at", 0) > now}
             if windows:
                 state[name] = {**windows, **{k: usage[k] for k in ("plan", "credits", "stale") if usage.get(k)}}
@@ -1097,17 +1103,59 @@ class Agents(Plugin):
             except accounts.Stale:
                 if name == "claude" and self.claude_usage:
                     self.claude_usage["stale"] = True
+                elif name == "codex" and self.config.get("codex", True) and codex_app.executable():
+                    await self._codex_refresh()
                 continue
-            except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError):
+                if name == "codex" and self.config.get("codex", True) and codex_app.executable():
+                    await self._codex_refresh()
                 continue
             if name == "claude" and found:
-                self.claude_usage = {**self.claude_usage, **found, "stale": False}
+                self.claude_usage = {**found, "stale": False}
                 write_json(self.store, self.claude_usage)
             elif name == "codex":
                 self._codex_limits(found, time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
             elif name == "gemini":
                 self.gemini_usage = found
+            elif name == "antigravity" and found:
+                self.antigravity_usage = found
         self._emit()
+
+    async def _cli_usage(self):
+        """Read local Claude Code and Antigravity CLI quotas when account_usage is off."""
+        now = time.time()
+        changed = False
+        checks = (
+            ("claude", vitruvian_usage.find_claude, vitruvian_usage.claude_cli),
+            ("antigravity", vitruvian_usage.find_agy, vitruvian_usage.antigravity_cli),
+        )
+        for name, finder, reader in checks:
+            if now < self.cli_usage_next.get(name, 0):
+                continue
+            if not finder():
+                self.cli_usage_next[name] = now + 600
+                continue
+            try:
+                found = await asyncio.to_thread(reader)
+            except vitruvian_usage.UsageStale:
+                self.cli_usage_next[name] = now + 600
+                if name == "claude" and self.claude_usage:
+                    self.claude_usage["stale"] = True
+                    changed = True
+                continue
+            except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError):
+                self.cli_usage_next[name] = now + 600
+                continue
+            self.cli_usage_next[name] = now + 300
+            if name == "claude" and found:
+                self.claude_usage = {**found, "stale": False}
+                write_json(self.store, self.claude_usage)
+                changed = True
+            elif name == "antigravity" and found:
+                self.antigravity_usage = found
+                changed = True
+        if changed:
+            self._emit()
 
     async def poll(self):
         accounts_on = self.config.get("account_usage", False)
@@ -1125,6 +1173,8 @@ class Agents(Plugin):
                 await asyncio.to_thread(self._gemini, key, s)
         if accounts_on and not (self.account_task and not self.account_task.done()):
             self.account_task = asyncio.create_task(self._accounts())
+        elif not accounts_on and not (self.cli_usage_task and not self.cli_usage_task.done()):
+            self.cli_usage_task = asyncio.create_task(self._cli_usage())
         self._emit()
 
 

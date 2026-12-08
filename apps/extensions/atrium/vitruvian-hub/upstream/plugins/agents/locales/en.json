@@ -135,7 +135,7 @@
   "agents.read_account_usage_with_sign_in": "Read quotas from your agent accounts",
   "agents.offer_a_free_answer": "Offer a free answer to questions",
   "agents.free_answer_hint": "Adds a field to type your own answer, with an on-screen keyboard on the Nest Hub. Turn it off to keep only the suggested answers.",
-  "agents.account_usage_hint": "Shows Claude, Codex and Gemini quotas even when no session is open. DashHub uses the sign-in each agent saved on this PC and calls addresses these services don't document, so it may stop working at any time.",
+  "agents.account_usage_hint": "Shows Claude, Antigravity, Codex and Gemini quotas even when no session is open. DashHub uses the sign-in each agent saved on this PC and calls addresses these services don't document, so it may stop working at any time.",
   "agents.question": "Question",
   "agents.plan_ready": "Plan ready",
   "agents.dont_answer": "Don't answer",
@@ -172,5 +172,11 @@
   "agents.another_session_works_in_this_repository": "Another session works in this repository, so DashHub can't tell which changes come from this one.",
   "agents.changed_outside_the_agent": "Changed outside the agent",
   "agents.showing_the_last_of_n_changes": "Last of {n} changes. The totals include all of them.",
-  "agents.usage_not_up_to_date": "{who} usage is out of date. It updates once {who} renews its sign-in."
+  "agents.usage_not_up_to_date": "{who} usage is out of date. It updates once {who} renews its sign-in.",
+  "agents.agy_claude_gpt_5_h": "AGY Claude/GPT, 5 h",
+  "agents.agy_claude_gpt_7_d": "AGY Claude/GPT, 7 d",
+  "agents.gemini_5_hours": "Gemini, 5 hours",
+  "agents.gemini_7_days": "Gemini, 7 days",
+  "agents.claude_gpt_5_hours": "Claude/GPT, 5 hours",
+  "agents.claude_gpt_7_days": "Claude/GPT, 7 days"
 }

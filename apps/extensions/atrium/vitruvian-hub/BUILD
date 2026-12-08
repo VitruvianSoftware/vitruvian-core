@@ -180,6 +180,14 @@ py_test(
     main = "scripts/security_test.py",
 )
 
+py_test(
+    name = "agents_usage_test",
+    size = "small",
+    srcs = ["scripts/agents_usage_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/agents_usage_test.py",
+)
+
 upstream_tracking(
     required_paths = [
         "plugins/agents/plugin.py",
