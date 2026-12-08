@@ -128,9 +128,11 @@ pub fn parse_tools(text: &str) -> Result<BTreeMap<String, Tool>, String> {
             Some("brew") => Method::Brew,
             Some("brew-cask") => Method::BrewCask,
             Some("uv-tool") => Method::UvTool,
-            other => return Err(format!(
+            other => {
+                return Err(format!(
                 "tools.json: {name}: method must be npm, brew, brew-cask or uv-tool, got {other:?}"
-            )),
+            ))
+            }
         };
         let package = field("package")
             .filter(|p| safe_word(p))
