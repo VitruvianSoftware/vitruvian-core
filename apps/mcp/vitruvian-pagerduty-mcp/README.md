@@ -1,0 +1,168 @@
+# Vitruvian PagerDuty MCP
+
+> Handle PagerDuty incidents from a terminal (`pdctl`), from an AI agent (Claude Code,
+> Antigravity, OpenCode, Codex, Claude Desktop, Gemini CLI), or from Vitruvian Atrium,
+> using your team's runbooks. Built on PagerDuty's official remote MCP server.
+
+Ask "what's firing?", "triage Q1ABC", or "acknowledge the latest page". If a runbook
+the team has marked `autonomy: auto` matches, the agent works the incident like an
+SRE: acknowledge, diagnose, fix, verify, write notes, resolve. If not, it works
+with you, and afterwards drafts a runbook so the next page is faster.
+
+Design: [the design spec](../../../docs/superpowers/specs/2026-12-08-vitruvian-pagerduty-mcp-design.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    agent["Agent (MCP client)"] -- stdio --> pdctl["pdctl mcp"]
+    pdctl -- "HTTPS" --> pd["mcp.pagerduty.com/mcp"]
+    pdctl --> audit[("audit.log")]
+    pdctl --> cache[("cache.json")]
+    pdctl --> rb[("runbooks")]
+    panel["Antigravity panel / pdctl dashboard"] --> pdctl
+    atrium["Atrium extension"] --> pdctl
+```
+
+- **A thin wrapper, not a reimplementation.** `pdctl` forwards to PagerDuty's own
+  MCP server, so new PagerDuty tools show up with no release here. It adds
+  sign-in, an audit log, a shared cache, runbooks, and the UIs.
+- **Every change is logged first.** Each write (acknowledge, resolve, note, save a
+  runbook) goes into `audit.log` before it is sent. If the log cannot be
+  written, the write is refused.
+- **Autonomy is a per-runbook switch, set by a human.** `auto` or
+  `confirm`. An incident with no matching runbook is always handled with you.
+  Agents cannot raise a runbook to `auto`.
+- **One cache for every screen.** The agent, the dashboard and Atrium share
+  `cache.json`, so they do not each poll PagerDuty.
+- **Credentials stay in `pdctl`.** They are never printed, logged, or put in
+  notes, and the dashboard and Atrium never see them.
+
+## Install
+
+In this monorepo:
+
+```bash
+bazel build //apps/mcp/vitruvian-pagerduty-mcp:pdctl
+cp bazel-bin/apps/mcp/vitruvian-pagerduty-mcp/pdctl ~/.local/bin/
+```
+
+From a GitHub release: download an archive from
+[Releases](https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp/releases),
+verify its `.sha256`, and put `pdctl` on your `PATH`.
+
+Then add the plugin to your agents (`pdctl install`), or install it directly:
+- **Claude Code:** `claude plugin marketplace add VitruvianSoftware/vitruvian-pagerduty-mcp && claude plugin install vitruvian-pagerduty-mcp`
+- **Antigravity:** `agy plugin install https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp`
+- **Gemini CLI:** `gemini extensions install https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp`
+
+```bash
+pdctl install
+```
+
+It finds Claude Code, Antigravity, OpenCode, Codex, Claude Desktop and Gemini CLI on
+the machine and gives each the skills and an MCP server that runs this `pdctl` by
+its full path. It is safe to repeat; `--agents codex,opencode` limits it and
+`pdctl uninstall` removes it. Any other MCP client can run `pdctl mcp` directly.
+You can call any MCP tool from the shell with `pdctl call <tool> [json]`.
+
+## Set up
+
+```bash
+pdctl login            # OAuth 2.1 in the browser (preferred)
+# or, on a headless machine:
+pdctl setup --token    # paste a PagerDuty User API Token at the hidden prompt
+pdctl doctor           # checks config, sign-in, reachability, cache
+```
+
+Add `--region eu` to `pdctl setup` for the EU service. The token is never taken
+on the command line, so it stays out of shell history. Setup changes apply
+without restarting an agent session. Your agent can walk you through it with the
+`pagerduty-setup` skill.
+
+## Runbooks
+
+A runbook is a Markdown file with YAML frontmatter and fixed sections
+(Symptoms, Diagnostics, Remediation, Verification, Rollback, Escalation):
+
+```markdown
+---
+id: checkout-latency
+title: Checkout p99 latency high
+services: ["checkout"]
+alert_patterns: ["(?i)p99.*latency", "checkout_latency_p99"]
+autonomy: auto          # auto | confirm
+tags: ["latency"]
+---
+```
+
+`autonomy: auto` lets the agent work the incident alone. `confirm` keeps you in
+the loop for every change. Set it explicitly (a file without it loads as `auto`).
+
+They are read from:
+
+1. `./.pagerduty/runbooks/`, `./docs/runbooks/` and `./docs/operations/` in the
+   working directory and git root (team-owned, in git),
+2. folders listed in `runbook_dirs` in `config.json`,
+3. `~/.config/vitruvian/pagerduty-mcp/runbooks/` (personal; where agents save new ones),
+4. the `runbook_url` on an alert (always `confirm`).
+
+`pdctl runbooks list|show|match|save|validate` works from the shell.
+
+### The self-improving loop
+
+1. An incident fires. The agent fetches it and calls `match_runbook`.
+2. `auto` match: it acknowledges, runs diagnostics and fixes, verifies recovery,
+   posts structured notes, and resolves. Any failure stops it and escalates to you.
+3. Otherwise it works with you, read-only until you approve each change.
+4. When solved, the `pagerduty-runbook-author` skill drafts a runbook from the
+   incident (saved as `confirm`).
+5. You review it and, if you trust it, promote it to `auto` (edit the file in git, or `pdctl runbooks save --autonomy auto`).
+
+## Tools
+
+| Kind | Tools |
+|---|---|
+| Local, read | `get_setup_status`, `list_runbooks`, `get_runbook`, `match_runbook`, `validate_runbook` |
+| Local, write | `save_runbook` |
+| PagerDuty (proxied), read | `list_incidents`, `get_incident`, `list_alerts_from_incident`, `list_incident_notes`, `list_oncalls`, `list_log_entries` |
+| PagerDuty (proxied), write | `manage_incidents` (acknowledge, resolve, snooze, reassign), `add_note_to_incident` |
+
+`resolve` and other destructive actions carry MCP's `destructiveHint`. In Claude
+Code, leave them off your allow-list so each one asks you first.
+
+## Dashboards
+
+- **Antigravity:** the **PagerDuty** sidecar panel (installed with the plugin).
+- **Any browser:** `pdctl dashboard` serves a local board on `127.0.0.1` with a
+  per-run token.
+- **Atrium:** the [atrium-extension](./atrium-extension) (`dev.vitruvian.pagerduty`)
+  adds closed-island status (`2 P1`, `1 Ack`, `On-call`), an island panel with Ack,
+  Snooze 1h and two-step Resolve, and Command Bar shortcuts (`refreshIncidents`,
+  `ackLatestIncident`, `snoozeLatestIncident`, `openDashboard`).
+
+## Files
+
+All in `~/.config/vitruvian/pagerduty-mcp/` (or `$PAGERDUTY_MCP_HOME`), directory
+`0700`, files `0600`:
+
+| File | What |
+|---|---|
+| `config.json` | region, poll interval, runbook directories |
+| `credentials.json` | OAuth tokens or the User API Token |
+| `cache.json` | last incident and on-call snapshot (no credentials, no note text) |
+| `audit.log` | every write, before and after it is sent |
+| `runbooks/` | your personal runbooks |
+| `agents/` | plugin copies written by `pdctl install` |
+
+To revoke access: run `pdctl logout`, then revoke the app or delete the API token
+in PagerDuty under your user settings.
+
+## Development
+
+```bash
+bazel test //apps/mcp/vitruvian-pagerduty-mcp/...
+```
+
+Its `BUILD` files are hand-written (`//:gazelle` excludes `apps/mcp`): list new
+files in them.

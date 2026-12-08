@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 VitruvianSoftware
+
+  SPDX-License-Identifier: MIT
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PagerDuty</title>
+  <link rel="stylesheet" href="/styles.css">
+  <!-- Antigravity only: applies the host theme and defines window.sidecar.
+       `pdctl dashboard` answers 404 here, which app.js tolerates. -->
+  <script src="/preload.js"></script>
+</head>
+<body>
+  <main class="panel">
+    <header class="panel-header">
+      <div>
+        <h1>PagerDuty <span id="version" class="muted small"></span></h1>
+        <p id="summary" class="muted small">Loading…</p>
+      </div>
+      <div class="header-actions">
+        <span id="watcher-controls" class="header-actions" hidden>
+          <button id="bind" type="button" class="secondary" title="Wake this conversation for new incidents">Bind conversation</button>
+          <label class="toggle small" for="autowake">
+            <input id="autowake" type="checkbox"> Auto-Wake
+          </label>
+          <button id="wake-now" type="button" class="secondary" title="Send the open incidents to the bound agent now">Wake Agent Now</button>
+        </span>
+        <button id="refresh" type="button" class="secondary">Refresh</button>
+      </div>
+    </header>
+
+    <p id="banner" class="banner" role="alert" hidden></p>
+
+    <nav class="tabs" role="tablist" aria-label="PagerDuty sections">
+      <button type="button" role="tab" class="tab" data-tab="incidents" aria-selected="true">Incidents <span id="count-incidents" class="pill">0</span></button>
+      <button type="button" role="tab" class="tab" data-tab="services" aria-selected="false">Services</button>
+      <button type="button" role="tab" class="tab" data-tab="oncall" aria-selected="false">On-Call</button>
+      <button type="button" role="tab" class="tab" data-tab="settings" aria-selected="false">Runbooks &amp; Settings</button>
+    </nav>
+
+    <section id="tab-incidents" class="tabpanel" role="tabpanel">
+      <div class="filters">
+        <div class="filter-group" id="filter-status" role="group" aria-label="Status filter"></div>
+        <div class="filter-group" id="filter-scope" role="group" aria-label="Scope filter"></div>
+      </div>
+      <div id="incidents"></div>
+    </section>
+
+    <section id="tab-services" class="tabpanel" role="tabpanel" hidden>
+      <div id="services"></div>
+    </section>
+
+    <section id="tab-oncall" class="tabpanel" role="tabpanel" hidden>
+      <div id="oncall"></div>
+    </section>
+
+    <section id="tab-settings" class="tabpanel" role="tabpanel" hidden>
+      <div id="settings"></div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "vitruvian-pagerduty-mcp",
+  "description": "PagerDuty integration: pdctl, an MCP server, runbook-driven SRE skills and agent plugins",
+  "owner": {
+    "name": "VitruvianSoftware",
+    "url": "https://github.com/VitruvianSoftware"
+  },
+  "plugins": [
+    {
+      "name": "vitruvian-pagerduty-mcp",
+      "source": "./plugin",
+      "description": "Triage and resolve PagerDuty incidents with an AI agent: runbook matching, autonomous SRE remediation for trusted runbooks, human-in-the-loop for the rest, through PagerDuty's official remote MCP server.",
+      "version": "0.1.0",
+      "author": {
+        "name": "VitruvianSoftware",
+        "url": "https://github.com/VitruvianSoftware"
+      },
+      "homepage": "https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp",
+      "repository": "https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp",
+      "license": "MIT",
+      "keywords": [
+        "pagerduty",
+        "incident-response",
+        "sre",
+        "oncall",
+        "runbooks",
+        "mcp"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "id": "dev.vitruvian.pagerduty",
+  "name": { "en": "Vitruvian PagerDuty" },
+  "description": {
+    "en": "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
+  },
+  "version": "0.1.0",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "MIT",
+  "icon": "bell.badge.fill",
+  "uses": ["notify"],
+  "contributes": {
+    "commands": [
+      {
+        "id": "refreshIncidents",
+        "title": { "en": "Refresh PagerDuty incidents" },
+        "icon": "arrow.clockwise",
+        "surfaces": ["commandBar", "shortcut"]
+      },
+      {
+        "id": "ackLatestIncident",
+        "title": { "en": "Acknowledge latest PagerDuty incident" },
+        "icon": "checkmark.circle",
+        "surfaces": ["commandBar", "shortcut"]
+      },
+      {
+        "id": "snoozeLatestIncident",
+        "title": { "en": "Snooze latest PagerDuty incident for 1 hour" },
+        "icon": "moon.zzz",
+        "surfaces": ["commandBar", "shortcut"]
+      },
+      {
+        "id": "openDashboard",
+        "title": { "en": "Open PagerDuty dashboard" },
+        "icon": "rectangle.on.rectangle",
+        "surfaces": ["commandBar", "shortcut"]
+      }
+    ],
+    "panels": [
+      {
+        "id": "pagerduty",
+        "title": { "en": "PagerDuty" },
+        "placement": "island",
+        "icon": "bell.badge.fill"
+      },
+      {
+        "id": "settings",
+        "title": { "en": "PagerDuty" },
+        "placement": "settings"
+      }
+    ],
+    "status": { "placement": "island", "activity": true }
+  },
+  "activation": ["onLaunch"],
+  "runtime": { "kind": "external", "exec": "bin/tool" }
+}

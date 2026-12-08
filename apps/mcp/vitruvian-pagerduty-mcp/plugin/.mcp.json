@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "vitruvian-pagerduty-mcp": {
+      "command": "pdctl",
+      "args": ["mcp"]
+    }
+  }
+}
