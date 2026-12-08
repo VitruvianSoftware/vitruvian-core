@@ -7859,7 +7859,7 @@ public class RemoteState(
     val secondaryLan = if (trimmed.isBlank()) null else trimmedLan
     val entry =
         AgentHostEntry(
-            id = "host-${System.currentTimeMillis()}",
+            id = "host-${java.util.UUID.randomUUID()}",
             alias = HostCodec.aliasFor(primary),
             url = primary,
             token = "",
