@@ -19,14 +19,27 @@
 // SOFTWARE.
 package dev.vitruvian.remote.state
 
+import androidx.a2ui.compose.runtime.A2uiMessageProcessor
+import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
 import androidx.a2ui.model.processor.A2uiJsonMessageParser
 import androidx.a2ui.model.processor.A2uiJsonReader
 import androidx.a2ui.model.processor.A2uiJsonToken
+import androidx.a2ui.model.processor.processInput
 import androidx.a2ui.model.protocol.A2uiCreateSurfaceMessage
 import androidx.a2ui.model.protocol.A2uiException
+import androidx.a2ui.model.protocol.A2uiExecutionContext
 import androidx.a2ui.model.protocol.A2uiUpdateComponentsMessage
 import androidx.a2ui.model.protocol.A2uiUpdateDataModelMessage
+import dev.vitruvian.design.a2ui.VitruvianA2uiCatalog
+import dev.vitruvian.design.a2ui.VitruvianCatalogSpec
+import dev.vitruvian.remote.a2ui.VitruvianA2ui
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -182,6 +195,93 @@ public class ClaudeQuestionsTest {
     assertEquals(
         """{"id":"q-6","action":{"name":"allow","context":{}}}""",
         ClaudeQuestionsWire.answerBody(pair.id, "allow", emptyMap()))
+  }
+
+  @Test
+  public fun bothBasicAndTrustCatalogsRegisterCleanlyAndValidateAgainstSpec() {
+    val basicCatalog =
+        VitruvianA2ui.catalog(
+            object : A2uiBasicCatalogV1.Functions {
+              override fun openUrl(url: String, executionContext: A2uiExecutionContext) = Unit
+            })
+    val trustCatalog = VitruvianA2uiCatalog.catalog()
+
+    assertEquals(
+        "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json",
+        basicCatalog.id,
+    )
+    assertEquals(VitruvianCatalogSpec.CATALOG_ID, trustCatalog.id)
+
+    val trustComponents =
+        listOf(
+            "VStatus" to mapOf("signal" to "ok", "text" to "Operational"),
+            "VMetric" to mapOf("label" to "Latency", "value" to "12 ms"),
+            "VMeter" to mapOf("value" to 75),
+            "VSegBar" to mapOf("total" to 4, "filled" to 3),
+            "VTag" to mapOf("text" to "L1"),
+            "VBanner" to mapOf("label" to "Gate", "body" to "Ready"),
+            "VKeyValue" to mapOf("items" to listOf(mapOf("key" to "Branch", "value" to "main"))),
+            "VCode" to mapOf("code" to "bazel test //..."),
+            "VTerminal" to mapOf("lines" to listOf(mapOf("kind" to "ok", "text" to "PASS"))),
+            "VActionRow" to
+                mapOf(
+                    "actions" to listOf(mapOf("action" to "approve", "label" to "Approve")),
+                ),
+        )
+    for ((name, props) in trustComponents) {
+      assertTrue(
+          "Expected $name in VitruvianA2uiCatalog.components",
+          trustCatalog.components[name] != null,
+      )
+      assertTrue(
+          "Expected $name to pass VitruvianCatalogSpec allowlist",
+          VitruvianCatalogSpec.validateCatalogComponent(name),
+      )
+      val validation = VitruvianCatalogSpec.validateCatalogComponent(name, props)
+      assertTrue("Expected $name props to validate: ${validation.errors}", validation.valid)
+    }
+    assertFalse(VitruvianCatalogSpec.validateCatalogComponent("UnknownTrustWidget"))
+
+    val processor = A2uiMessageProcessor(catalogs = listOf(basicCatalog, trustCatalog))
+    val parser = parser()
+    val basicQuestion = ClaudeQuestionsWire.parse(listBody()).pending.first()
+    val trustSurfaceMessages =
+        listOf(
+            """{"version":"v0.9","createSurface":{"surfaceId":"trust-1","catalogId":"${VitruvianCatalogSpec.CATALOG_ID}"}}""",
+            """{"version":"v0.9","updateDataModel":{"surfaceId":"trust-1","path":"/","value":{"status":"ready"}}}""",
+            """{"version":"v0.9","updateComponents":{"surfaceId":"trust-1","components":[{"id":"root","component":"VColumn","children":["st","mt","mr","sb","tg","bn","kv","cd","tm","ar"]},{"id":"st","component":"VStatus","signal":"ok","text":"Ready"},{"id":"mt","component":"VMetric","label":"Checks","value":"14/14"},{"id":"mr","component":"VMeter","value":80},{"id":"sb","component":"VSegBar","total":4,"filled":4},{"id":"tg","component":"VTag","text":"v0.9"},{"id":"bn","component":"VBanner","label":"Notice","body":"Catalog wired"},{"id":"kv","component":"VKeyValue","items":[{"key":"Host","value":"studio"}]},{"id":"cd","component":"VCode","code":"echo ok"},{"id":"tm","component":"VTerminal","lines":[{"kind":"ok","text":"ok"}]},{"id":"ar","component":"VActionRow","actions":[{"action":"approve","label":"Approve"}]}]}}""",
+        )
+
+    val surfaceIds = runBlocking {
+      val errors = mutableListOf<String>()
+      val errLoop =
+          launch(start = CoroutineStart.UNDISPATCHED) {
+            processor.outboundEvents.collect { errors += it.toString() }
+          }
+      val loop = launch(start = CoroutineStart.UNDISPATCHED) { processor.collectMessages() }
+      try {
+        basicQuestion.a2ui.forEach { processor.processInput(parser, it) }
+        trustSurfaceMessages.forEach { processor.processInput(parser, it) }
+        val surfaces =
+            try {
+              withTimeout(2_000) {
+                processor.activeSurfaces.first { list ->
+                  list.any { it.id == "p-1" } && list.any { it.id == "trust-1" }
+                }
+              }
+            } catch (e: Exception) {
+              val cur = processor.activeSurfaces.value.map { it.id }
+              throw AssertionError("Timed out: surfaces=$cur errors=$errors", e)
+            }
+        assertTrue("Unexpected outbound errors: $errors", errors.isEmpty())
+        surfaces.map { it.id }.toSet()
+      } finally {
+        loop.cancel()
+        errLoop.cancel()
+      }
+    }
+    assertTrue("Expected basic surface in $surfaceIds", "p-1" in surfaceIds)
+    assertTrue("Expected trust surface in $surfaceIds", "trust-1" in surfaceIds)
   }
 
   /** An [A2uiJsonReader] over an already-parsed value: a flat list of tokens, walked in order. */

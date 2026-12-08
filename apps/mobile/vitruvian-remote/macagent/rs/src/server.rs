@@ -65,8 +65,9 @@ use crate::phone_files::{
 };
 use crate::presenter::PresenterAndInhibitState;
 use crate::questions::{
-    get_form_wait, handle_question_answer, handle_question_ask, handle_question_busy,
-    handle_question_list, handle_question_settled, AskDeps, QuestionBroker, A2UI_CAPABILITY,
+    get_form_wait, handle_question_ag_ui_stream, handle_question_answer, handle_question_ask,
+    handle_question_busy, handle_question_list, handle_question_settled, AskDeps, QuestionBroker,
+    A2UI_CAPABILITY,
 };
 use crate::sampler::{
     argo_sync_argv, parse_screen_region, pr_action_argv, resume_argv, run_tool_within,
@@ -512,6 +513,19 @@ impl Server {
                     // Only a phone that draws A2UI asks for this list.
                     self.phone.note_capability(A2UI_CAPABILITY);
                     handle_question_list(
+                        r2,
+                        &self.perms,
+                        &self.questions,
+                        self.permission_wait,
+                        &self.claude_settings,
+                        &self.hook_command,
+                    )
+                })
+            }),
+            "/v1/claude/ag-ui/stream" => self.get_only(req, |r| {
+                self.act(r, |r2| {
+                    self.phone.note_capability(A2UI_CAPABILITY);
+                    handle_question_ag_ui_stream(
                         r2,
                         &self.perms,
                         &self.questions,
@@ -1685,12 +1699,21 @@ mod tests {
         // The phone-facing endpoints are act tier.
         for (method, path) in [
             ("GET", "/v1/claude/questions"),
+            ("GET", "/v1/claude/ag-ui/stream"),
             ("POST", "/v1/claude/questions/answer"),
             ("POST", "/v1/claude/questions/busy"),
         ] {
             let resp = srv.handle(&HttpRequest::new_test(method, path, "{}"));
             assert_eq!(resp.status, 401, "{path}");
         }
+        assert_eq!(
+            srv.handle(
+                &HttpRequest::new_test("POST", "/v1/claude/ag-ui/stream", "{}")
+                    .with_header("Authorization", &format!("Bearer {tok}")),
+            )
+            .status,
+            405
+        );
         assert!(!srv.phone.supports(A2UI_CAPABILITY));
 
         // A phone link that says a2ui opens the gate; one that does not shuts it.

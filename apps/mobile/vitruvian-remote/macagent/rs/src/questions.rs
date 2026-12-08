@@ -33,10 +33,10 @@
 //! copy (the `questions` Claude gets back are ours, not the phone's).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vitruvian_remote_macagent_metrics::json::{JsonMap, JsonValue};
 use vitruvian_remote_macagent_metrics::time_util::Timestamp;
@@ -46,7 +46,7 @@ use crate::a2ui::{
     ACTION_ON_MAC, ACTION_OPEN, ACTION_SUBMIT, PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
 };
 use crate::hook::{claude_forms_hook_installed, claude_hook_installed};
-use crate::http_util::{log_act, HttpRequest, HttpResponse};
+use crate::http_util::{log_act, CancelToken, HttpRequest, HttpResponse, SseSink};
 use crate::mcp::loopback_gate;
 use crate::notify::Notifier;
 use crate::pair::Store;
@@ -1327,6 +1327,46 @@ pub fn handle_question_settled(
     )
 }
 
+fn pending_question_entries(
+    perms: &PermissionBroker,
+    questions: &QuestionBroker,
+    now: Instant,
+) -> Vec<JsonValue> {
+    let mut entries: Vec<(Timestamp, JsonValue)> = perms
+        .list(now)
+        .iter()
+        .map(|p| (p.created_at.clone(), permission_entry(p)))
+        .collect();
+    entries.extend(
+        questions
+            .list(now)
+            .iter()
+            .map(|q| (q.created_at.clone(), q.to_json_value())),
+    );
+    entries.sort_by_key(|(t, _)| t.unix_nanos());
+    entries.into_iter().map(|(_, v)| v).collect()
+}
+
+fn question_snapshot(
+    perms: &PermissionBroker,
+    questions: &QuestionBroker,
+    wait: Duration,
+    claude_settings: &Path,
+    hook_command: &str,
+    now: Instant,
+) -> (Vec<JsonValue>, JsonValue) {
+    let entries = pending_question_entries(perms, questions, now);
+    let on = claude_hook_installed(claude_settings, hook_command).unwrap_or(false);
+    let forms = claude_forms_hook_installed(claude_settings, hook_command).unwrap_or(false);
+    let snapshot = obj(vec![
+        ("enabled", JsonValue::Bool(on)),
+        ("forms", JsonValue::Bool(forms)),
+        ("wait_seconds", JsonValue::from_i64(wait.as_secs() as i64)),
+        ("pending", JsonValue::Array(entries.clone())),
+    ]);
+    (entries, snapshot)
+}
+
 /// `GET /v1/claude/questions` (act tier): every pending question, permission
 /// ones included, each with its A2UI screen.
 pub fn handle_question_list(
@@ -1340,33 +1380,192 @@ pub fn handle_question_list(
     if req.method != "GET" {
         return HttpResponse::method_not_allowed("GET");
     }
-    let now = Instant::now();
-    let mut entries: Vec<(Timestamp, JsonValue)> = perms
-        .list(now)
-        .iter()
-        .map(|p| (p.created_at.clone(), permission_entry(p)))
-        .collect();
-    entries.extend(
-        questions
-            .list(now)
-            .iter()
-            .map(|q| (q.created_at.clone(), q.to_json_value())),
+    let (_, snapshot) = question_snapshot(
+        perms,
+        questions,
+        wait,
+        claude_settings,
+        hook_command,
+        Instant::now(),
     );
-    entries.sort_by_key(|(t, _)| t.unix_nanos());
-    let on = claude_hook_installed(claude_settings, hook_command).unwrap_or(false);
-    let forms = claude_forms_hook_installed(claude_settings, hook_command).unwrap_or(false);
-    HttpResponse::json(
-        200,
-        &obj(vec![
-            ("enabled", JsonValue::Bool(on)),
-            ("forms", JsonValue::Bool(forms)),
-            ("wait_seconds", JsonValue::from_i64(wait.as_secs() as i64)),
-            (
-                "pending",
-                JsonValue::Array(entries.into_iter().map(|(_, v)| v).collect()),
-            ),
-        ]),
-    )
+    HttpResponse::json(200, &snapshot)
+}
+
+pub const AGUI_PROTOCOL_VERSION: &str = "0.1";
+const AGUI_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const AGUI_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+
+fn ag_ui_timestamp_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn ag_ui_run_started(thread_id: &str, run_id: &str, ts: i64) -> JsonValue {
+    obj(vec![
+        ("type", s("RUN_STARTED")),
+        ("protocolVersion", s(AGUI_PROTOCOL_VERSION)),
+        ("threadId", s(thread_id)),
+        ("runId", s(run_id)),
+        ("timestamp", JsonValue::from_i64(ts)),
+    ])
+}
+
+fn ag_ui_state_snapshot(snapshot: JsonValue, ts: i64) -> JsonValue {
+    obj(vec![
+        ("type", s("STATE_SNAPSHOT")),
+        ("snapshot", snapshot),
+        ("timestamp", JsonValue::from_i64(ts)),
+    ])
+}
+
+fn ag_ui_custom(name: &str, value: JsonValue, ts: i64) -> JsonValue {
+    obj(vec![
+        ("type", s("CUSTOM")),
+        ("name", s(name)),
+        ("value", value),
+        ("timestamp", JsonValue::from_i64(ts)),
+    ])
+}
+
+fn settled_payload(entry: &JsonValue) -> JsonValue {
+    obj(vec![
+        ("id", s(entry.get_str("id"))),
+        ("kind", s(entry.get_str("kind"))),
+        ("session_id", s(entry.get_str("session_id"))),
+        ("project", s(entry.get_str("project"))),
+    ])
+}
+
+/// `GET /v1/claude/ag-ui/stream` (act tier): AG-UI SSE stream for pending
+/// Claude questions and live question added/settled events. Pass `?once=1` to
+/// emit only the initial snapshot and close cleanly.
+pub fn handle_question_ag_ui_stream(
+    req: &HttpRequest,
+    perms: &PermissionBroker,
+    questions: &QuestionBroker,
+    wait: Duration,
+    claude_settings: &Path,
+    hook_command: &str,
+) -> HttpResponse {
+    if req.method != "GET" {
+        return HttpResponse::method_not_allowed("GET");
+    }
+    let once = req
+        .query_param("once")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let thread_id = req
+        .query_param("threadId")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "claude-questions".to_string());
+    let run_id = req
+        .query_param("runId")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("run-claude-{}", ag_ui_timestamp_ms()));
+    let perms = perms.clone();
+    let questions = questions.clone();
+    let claude_settings = PathBuf::from(claude_settings);
+    let hook_command = hook_command.to_string();
+
+    HttpResponse::sse(move |sink: &mut dyn SseSink, cancel: CancelToken| {
+        let ts = ag_ui_timestamp_ms();
+        let (mut known, snapshot) = question_snapshot(
+            &perms,
+            &questions,
+            wait,
+            &claude_settings,
+            &hook_command,
+            Instant::now(),
+        );
+        if sink
+            .write_event(
+                "message",
+                &ag_ui_run_started(&thread_id, &run_id, ts).to_json_string(),
+            )
+            .is_err()
+        {
+            return;
+        }
+        if sink
+            .write_event(
+                "message",
+                &ag_ui_state_snapshot(snapshot, ts).to_json_string(),
+            )
+            .is_err()
+        {
+            return;
+        }
+        for entry in &known {
+            let ev = ag_ui_custom("vitruvian.a2ui.surface", a2ui::surface_payload(entry), ts);
+            if sink.write_event("message", &ev.to_json_string()).is_err() {
+                return;
+            }
+        }
+        if once {
+            return;
+        }
+
+        let mut last_ka = Instant::now();
+        loop {
+            if cancel.wait_timeout(AGUI_POLL_INTERVAL) {
+                return;
+            }
+            let current = pending_question_entries(&perms, &questions, Instant::now());
+            let mut wrote = false;
+            let now_ms = ag_ui_timestamp_ms();
+
+            for entry in &current {
+                let id = entry.get_str("id");
+                if !known.iter().any(|k| k.get_str("id") == id) {
+                    let added = ag_ui_custom("vitruvian.question.added", entry.clone(), now_ms);
+                    if sink
+                        .write_event("message", &added.to_json_string())
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let surface = ag_ui_custom(
+                        "vitruvian.a2ui.surface",
+                        a2ui::surface_payload(entry),
+                        now_ms,
+                    );
+                    if sink
+                        .write_event("message", &surface.to_json_string())
+                        .is_err()
+                    {
+                        return;
+                    }
+                    wrote = true;
+                }
+            }
+
+            for prev in &known {
+                let id = prev.get_str("id");
+                if !current.iter().any(|c| c.get_str("id") == id) {
+                    let settled =
+                        ag_ui_custom("vitruvian.question.settled", settled_payload(prev), now_ms);
+                    if sink
+                        .write_event("message", &settled.to_json_string())
+                        .is_err()
+                    {
+                        return;
+                    }
+                    wrote = true;
+                }
+            }
+
+            known = current;
+            if wrote {
+                last_ka = Instant::now();
+            } else if last_ka.elapsed() >= AGUI_KEEPALIVE_INTERVAL {
+                last_ka = Instant::now();
+                if sink.write_event("ping", "{}").is_err() {
+                    return;
+                }
+            }
+        }
+    })
 }
 
 /// `POST /v1/claude/questions/answer` (act tier):
@@ -2822,5 +3021,202 @@ mod tests {
         let (_, reply) = reply.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(reply.get_str("decision"), "ask");
         assert!(reply.get("output").is_none());
+    }
+
+    fn parse_sse_json_events(raw: &str) -> Vec<(String, JsonValue)> {
+        let mut out = Vec::new();
+        let mut event_name = String::new();
+        let mut data_lines: Vec<String> = Vec::new();
+        let flush =
+            |ev: &mut String, data: &mut Vec<String>, out: &mut Vec<(String, JsonValue)>| {
+                if data.is_empty() && ev.is_empty() {
+                    return;
+                }
+                let payload = data.join("\n");
+                let parsed = JsonValue::parse(&payload).unwrap_or(JsonValue::Null);
+                out.push((ev.clone(), parsed));
+                ev.clear();
+                data.clear();
+            };
+        for raw_line in raw.lines() {
+            let line = raw_line.trim_end_matches('\r');
+            if line.is_empty() {
+                flush(&mut event_name, &mut data_lines, &mut out);
+            } else if line.starts_with(':') {
+                continue;
+            } else if let Some(ev) = line.strip_prefix("event:") {
+                event_name = ev.trim_start_matches(' ').to_string();
+            } else if let Some(d) = line.strip_prefix("data:") {
+                data_lines.push(d.trim_start_matches(' ').to_string());
+            }
+        }
+        flush(&mut event_name, &mut data_lines, &mut out);
+        out
+    }
+
+    fn read_next_sse_json(
+        reader: &mut std::io::BufReader<std::net::TcpStream>,
+    ) -> Option<(String, JsonValue)> {
+        use std::io::BufRead;
+        let mut event_name = String::new();
+        let mut data_lines: Vec<String> = Vec::new();
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).ok()?;
+            if n == 0 {
+                if data_lines.is_empty() && event_name.is_empty() {
+                    return None;
+                }
+                let parsed = JsonValue::parse(&data_lines.join("\n")).unwrap_or(JsonValue::Null);
+                return Some((event_name, parsed));
+            }
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            if trimmed.is_empty() {
+                if !data_lines.is_empty() || !event_name.is_empty() {
+                    let parsed =
+                        JsonValue::parse(&data_lines.join("\n")).unwrap_or(JsonValue::Null);
+                    return Some((event_name, parsed));
+                }
+            } else if trimmed.starts_with(':') {
+                continue;
+            } else if let Some(ev) = trimmed.strip_prefix("event:") {
+                event_name = ev.trim_start_matches(' ').to_string();
+            } else if let Some(d) = trimmed.strip_prefix("data:") {
+                data_lines.push(d.trim_start_matches(' ').to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn test_ag_ui_stream_once_emits_snapshot_and_surfaces() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let _perm = a.ask_at(ASK, PERMISSION_IN);
+        let _choice = a.ask_at(ASK, CHOICE_IN);
+        let _ = wait_questions(&a, 2);
+
+        let auth = format!("Bearer {}", a.act_tok);
+        let resp = crate::http_util::http_do(
+            "GET",
+            &format!(
+                "{}/v1/claude/ag-ui/stream?once=1&threadId=th-1&runId=run-1",
+                a.server.url()
+            ),
+            &[("Authorization", &auth)],
+            &[],
+            Some(Duration::from_secs(5)),
+        )
+        .unwrap();
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.header("Content-Type"), "text/event-stream");
+
+        let events = parse_sse_json_events(&resp.body_string());
+        assert_eq!(events.len(), 4, "events: {events:?}");
+        assert_eq!(events[0].0, "message");
+        assert_eq!(events[0].1.get_str("type"), "RUN_STARTED");
+        assert_eq!(
+            events[0].1.get_str("protocolVersion"),
+            AGUI_PROTOCOL_VERSION
+        );
+        assert_eq!(events[0].1.get_str("threadId"), "th-1");
+        assert_eq!(events[0].1.get_str("runId"), "run-1");
+
+        assert_eq!(events[1].1.get_str("type"), "STATE_SNAPSHOT");
+        let snap = events[1].1.get("snapshot").unwrap();
+        assert_eq!(snap.get_i64("wait_seconds"), 30);
+        let pending = snap.get("pending").unwrap().as_array().unwrap();
+        assert_eq!(pending.len(), 2);
+
+        for (idx, ev) in events[2..].iter().enumerate() {
+            assert_eq!(ev.1.get_str("type"), "CUSTOM");
+            assert_eq!(ev.1.get_str("name"), "vitruvian.a2ui.surface");
+            let val = ev.1.get("value").unwrap();
+            assert_eq!(val.get_str("version"), crate::a2ui::A2UI_VERSION);
+            assert_eq!(val.get_str("catalogId"), crate::a2ui::BASIC_CATALOG);
+            assert_eq!(val.get_str("surfaceId"), pending[idx].get_str("id"));
+            assert_eq!(val.get("messages").unwrap().as_array().unwrap().len(), 3);
+        }
+    }
+
+    #[test]
+    fn test_ag_ui_stream_live_emits_added_and_settled() {
+        let a = PermAgent::new(Duration::from_secs(30));
+        a.a2ui.store(true, Ordering::SeqCst);
+
+        let auth = format!("Bearer {}", a.act_tok);
+        let (status, headers, mut reader, ctrl) = crate::http_util::http_open_stream(
+            "GET",
+            &format!("{}/v1/claude/ag-ui/stream", a.server.url()),
+            &[("Authorization", &auth)],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(status, 200);
+        let ct = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("");
+        assert_eq!(ct, "text/event-stream");
+
+        let (_, ev0) = read_next_sse_json(&mut reader).expect("RUN_STARTED");
+        assert_eq!(ev0.get_str("type"), "RUN_STARTED");
+        let (_, ev1) = read_next_sse_json(&mut reader).expect("STATE_SNAPSHOT");
+        assert_eq!(ev1.get_str("type"), "STATE_SNAPSHOT");
+        assert!(ev1
+            .get("snapshot")
+            .unwrap()
+            .get("pending")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let hook_reply = a.ask_at(ASK, CHOICE_IN);
+
+        let mut saw_added = false;
+        let mut saw_surface = false;
+        while !(saw_added && saw_surface) {
+            let (_, ev) = read_next_sse_json(&mut reader).expect("live added event");
+            if ev.get_str("type") != "CUSTOM" {
+                continue;
+            }
+            match ev.get_str("name") {
+                "vitruvian.question.added" => {
+                    let v = ev.get("value").unwrap();
+                    assert_eq!(v.get_str("id"), "q-1");
+                    assert_eq!(v.get_str("kind"), "choice");
+                    saw_added = true;
+                }
+                "vitruvian.a2ui.surface" => {
+                    let v = ev.get("value").unwrap();
+                    assert_eq!(v.get_str("surfaceId"), "q-1");
+                    assert_eq!(v.get("messages").unwrap().as_array().unwrap().len(), 3);
+                    saw_surface = true;
+                }
+                _ => {}
+            }
+        }
+
+        let (ans_status, _) = a.do_act(
+            "POST",
+            "/v1/claude/questions/answer",
+            r#"{"id":"q-1","action":{"name":"answer","context":{"q0_picked":["Tea"],"q1_picked":["Red"]}}}"#,
+        );
+        assert_eq!(ans_status, 200);
+        let _ = hook_reply.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        loop {
+            let (_, ev) = read_next_sse_json(&mut reader).expect("live settled event");
+            if ev.get_str("type") == "CUSTOM" && ev.get_str("name") == "vitruvian.question.settled"
+            {
+                let v = ev.get("value").unwrap();
+                assert_eq!(v.get_str("id"), "q-1");
+                assert_eq!(v.get_str("kind"), "choice");
+                break;
+            }
+        }
+
+        let _ = ctrl.shutdown(std::net::Shutdown::Both);
     }
 }
