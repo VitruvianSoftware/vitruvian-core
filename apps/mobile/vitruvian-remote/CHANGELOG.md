@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.72](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.71...vitruvian-remote-v0.1.72) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** KDE Connect Slice 3 media, presenter, volume, inhibit, lock ([#6082](https://github.com/VitruvianSoftware/vitruvian-core/issues/6082)) ([3966a64](https://github.com/VitruvianSoftware/vitruvian-core/commit/3966a647cf82820b505983e05413cc329219c1f3))
+
 ## [0.1.71](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.70...vitruvian-remote-v0.1.71) (2026-12-08)
 
 
