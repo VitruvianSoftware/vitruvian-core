@@ -103,6 +103,8 @@ describe("entityApp MCP App HTML and route handler", () => {
   it("wires GET /api/mcp-apps/entity into backend index.ts", () => {
     const indexPath = resolve(__dirname, "../index.ts");
     const indexSource = readFileSync(indexPath, "utf8");
-    expect(indexSource).toContain('app.get("/api/mcp-apps/entity", sendEntityMcpAppHtml)');
+    expect(indexSource).toContain(
+      'app.get("/api/mcp-apps/entity", sendEntityMcpAppHtml)',
+    );
   });
 });

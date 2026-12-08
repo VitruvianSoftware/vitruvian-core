@@ -28,12 +28,7 @@ export const VITRUVIAN_A2UI_VERSION = "0.9" as const;
 
 export type A2uiSignal = "ok" | "warn" | "crit" | "run" | "idle";
 export type A2uiTagTone =
-  | "accent"
-  | "sanguine"
-  | "neutral"
-  | "outline"
-  | "ok"
-  | "warn";
+  "accent" | "sanguine" | "neutral" | "outline" | "ok" | "warn";
 export type A2uiMeterTone = "default" | "warn" | "crit";
 export type A2uiBannerTone = "info" | "warn" | "err";
 
@@ -179,7 +174,8 @@ export function buildEntityA2uiSurface(
       : "";
   const tags = Array.isArray(entity.metadata?.tags)
     ? entity.metadata.tags.filter(
-        (tag): tag is string => typeof tag === "string" && tag.trim().length > 0,
+        (tag): tag is string =>
+          typeof tag === "string" && tag.trim().length > 0,
       )
     : [];
   const links = Array.isArray(entity.metadata?.links)
@@ -197,9 +193,7 @@ export function buildEntityA2uiSurface(
   const statusSignal: A2uiSignal = scorecard
     ? tierToSignal(scorecard.overallTier)
     : lifecycleToSignal(lifecycle);
-  const statusText = scorecard
-    ? `${scorecard.overallTier} Tier`
-    : lifecycle;
+  const statusText = scorecard ? `${scorecard.overallTier} Tier` : lifecycle;
 
   const statusRowChildren: string[] = [
     "entity-status",
