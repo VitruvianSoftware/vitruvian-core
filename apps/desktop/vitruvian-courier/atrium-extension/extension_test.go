@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/VitruvianSoftware/vitruvian-sdk/go/toolkit"
 )
@@ -42,7 +43,7 @@ func newMockCourier() *mockCourierServer {
 		eventsCh:   make(chan ChangeEvent, 8),
 		chats: []Chat{
 			{
-				ID:           "chat-1",
+				ID:           "!AbCdEf123:beeper.local",
 				AccountID:    "acct-slack",
 				Network:      "slack",
 				Title:        "#engineering",
@@ -51,20 +52,28 @@ func newMockCourier() *mockCourierServer {
 				LastActivity: "2026-12-07T18:55:00Z",
 			},
 			{
-				ID:           "chat-2",
+				ID:           "iMessage;-;+15551234567",
 				AccountID:    "acct-imessage",
 				Network:      "imessage",
 				Title:        "Alice",
 				UnreadCount:  0,
 				LastActivity: "2026-12-07T18:30:00Z",
 			},
+			{
+				ID:           "very-long-" + strings.Repeat("a", 140) + ":matrix.org",
+				AccountID:    "acct-signal",
+				Network:      "signal",
+				Title:        "Security Alerts",
+				UnreadCount:  0,
+				LastActivity: "2026-12-07T18:00:00Z",
+			},
 		},
 		messages: map[string][]Message{
-			"chat-1": {
+			"!AbCdEf123:beeper.local": {
 				// Newest first, as returned by Courier list_messages.
 				{
 					ID:         "msg-2",
-					ChatID:     "chat-1",
+					ChatID:     "!AbCdEf123:beeper.local",
 					SenderName: "You",
 					IsSender:   true,
 					Timestamp:  "2026-12-07T18:55:00Z",
@@ -72,7 +81,7 @@ func newMockCourier() *mockCourierServer {
 				},
 				{
 					ID:         "msg-1",
-					ChatID:     "chat-1",
+					ChatID:     "!AbCdEf123:beeper.local",
 					SenderName: "Bob",
 					IsSender:   false,
 					Timestamp:  "2026-12-07T18:50:00Z",
@@ -491,6 +500,7 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 
 	// 1. Open inbox unpaired -> shows Pair button.
 	res := h.call("ui/open", map[string]any{"panel": "inbox"})
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
 	rawTree, _ := json.Marshal(res["result"])
 	if !strings.Contains(string(rawTree), `"pair"`) {
 		t.Fatalf("expected pair button in unpaired inbox tree: %s", rawTree)
@@ -498,15 +508,18 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 
 	// 2. Tap pair -> pairs, saves token, loads chats with rich rows.
 	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "pair", "event": "tap"})
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
 	rawTree, _ = json.Marshal(res["result"])
 	if !strings.Contains(string(rawTree), "#engineering") || !strings.Contains(string(rawTree), `"emphasis":true`) {
 		t.Fatalf("expected rich chat list after pairing: %s", rawTree)
 	}
 
-	// 3. Tap chat-1 -> chronological message order (Bob before You), message bubbles & scrollToBottom.
+	// 3. Tap chat row -> chronological message order (Bob before You), message bubbles & scrollToBottom.
+	const targetChatID = "!AbCdEf123:beeper.local"
 	res = h.call("ui/event", map[string]any{
-		"panel": "inbox", "block": "chats", "event": "tap", "value": "chat:chat-1",
+		"panel": "inbox", "block": "chats", "event": "tap", "value": chatRowID(targetChatID),
 	})
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
 	rawTree, _ = json.Marshal(res["result"])
 	treeStr := string(rawTree)
 	if !strings.Contains(treeStr, `"type":"message"`) || !strings.Contains(treeStr, `"scrollToBottom":true`) {
@@ -522,11 +535,16 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 	res = h.call("ui/event", map[string]any{
 		"panel": "inbox", "block": "reply", "event": "submit", "value": "All green!",
 	})
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
 	mock.mu.Lock()
 	sentCount := len(mock.sent)
+	var firstSent string
+	if sentCount > 0 {
+		firstSent = mock.sent[0]
+	}
 	mock.mu.Unlock()
-	if sentCount != 1 {
-		t.Fatalf("expected 1 sent message, got %d", sentCount)
+	if sentCount != 1 || firstSent != targetChatID+":All green!" {
+		t.Fatalf("expected sent message for %s, got count=%d first=%q", targetChatID, sentCount, firstSent)
 	}
 
 	// 5. Token without canSend surfaces Courier's error instead of failing silently.
@@ -536,6 +554,7 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 	res = h.call("ui/event", map[string]any{
 		"panel": "inbox", "block": "reply", "event": "submit", "value": "Blocked",
 	})
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
 	rawTree, _ = json.Marshal(res["result"])
 	if !strings.Contains(string(rawTree), "sending is disabled on this token") {
 		t.Fatalf("expected canSend error banner in thread tree: %s", rawTree)
@@ -552,13 +571,14 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 	if res["error"] != nil {
 		t.Fatalf("ui/open thread failed: %v", res["error"])
 	}
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "archive"})
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "snooze_1h"})
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "clear_reminder"})
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "open_courier"})
 
 	mock.mu.Lock()
-	if len(mock.archived) != 1 || !mock.archived[0] || len(mock.reminders) != 1 || len(mock.cleared) != 1 || len(mock.focused) != 1 {
+	if len(mock.archived) != 1 || !mock.archived[0] || len(mock.reminders) != 1 || len(mock.cleared) != 1 || mock.cleared[0] != targetChatID || len(mock.focused) != 1 || mock.focused[0] != targetChatID {
 		mock.mu.Unlock()
 		t.Fatalf("missing triage RPC calls: archived=%v reminders=%v cleared=%v focused=%v", mock.archived, mock.reminders, mock.cleared, mock.focused)
 	}
@@ -579,6 +599,7 @@ func TestOldHostFeaturesEmptyEmitsNoGatedBlocks(t *testing.T) {
 
 	for _, panel := range []string{"inbox", "thread", "settings"} {
 		res := h.call("ui/open", map[string]any{"panel": panel})
+		assertValidUITree(t, res["result"].(map[string]any)["tree"])
 		raw, _ := json.Marshal(res["result"])
 		s := string(raw)
 		for _, forbidden := range []string{
@@ -588,6 +609,158 @@ func TestOldHostFeaturesEmptyEmitsNoGatedBlocks(t *testing.T) {
 		} {
 			if strings.Contains(s, forbidden) {
 				t.Fatalf("panel %s emitted gated field %s on old host: %s", panel, forbidden, s)
+			}
+		}
+	}
+
+	// Tap fallback filter button "filter_unread" -> filters out read chats and stays protocol-valid.
+	res := h.call("ui/event", map[string]any{"panel": "inbox", "block": "filter_unread", "event": "tap"})
+	tree := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, tree)
+	raw, _ := json.Marshal(tree)
+	if !strings.Contains(string(raw), "#engineering") || strings.Contains(string(raw), "Alice") {
+		t.Fatalf("expected filter_unread to keep #engineering and exclude Alice: %s", raw)
+	}
+}
+
+func TestProtocolValidatorRejectsMalformedIDs(t *testing.T) {
+	malformed := []string{
+		"",
+		"chat:chat-1",
+		"filter:all",
+		"chat:!AbC:beeper.local",
+		".leading",
+		"trailing.",
+		"a..b",
+		strings.Repeat("a", 129),
+	}
+	for _, id := range malformed {
+		if isWellFormedProtocolName(id) {
+			t.Errorf("expected malformed id %q to be rejected", id)
+		}
+	}
+	valid := []string{
+		chatRowID("!AbCdEf123:beeper.local"),
+		chatRowID("iMessage;-;+15551234567"),
+		chatRowID(strings.Repeat("x", 200)),
+		"filter_all",
+		"filter_unread",
+	}
+	for _, id := range valid {
+		if !isWellFormedProtocolName(id) {
+			t.Errorf("expected id %q to satisfy protocol name rules", id)
+		}
+	}
+}
+
+func isWellFormedProtocolName(s string) bool {
+	if s == "" || len(s) > 128 || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isValid := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+		if !isValid {
+			return false
+		}
+	}
+	return true
+}
+
+func assertValidUITree(t *testing.T, treeObj any) {
+	t.Helper()
+	raw, err := json.Marshal(treeObj)
+	if err != nil {
+		t.Fatalf("marshal tree: %v", err)
+	}
+	if len(raw) > 262144 {
+		t.Fatalf("tree exceeds 262144 bytes: %d", len(raw))
+	}
+	tree, ok := treeObj.(map[string]any)
+	if !ok {
+		t.Fatalf("expected tree object, got %T", treeObj)
+	}
+	blocks, ok := tree["blocks"].([]any)
+	if !ok {
+		t.Fatalf("expected blocks array, got %T", tree["blocks"])
+	}
+	if len(blocks) > 200 {
+		t.Fatalf("too many blocks: %d", len(blocks))
+	}
+	needsID := map[string]bool{
+		"button": true, "toggle": true, "field": true, "list": true, "choice": true, "chips": true, "actions": true,
+	}
+	for bi, rawBlock := range blocks {
+		block, ok := rawBlock.(map[string]any)
+		if !ok {
+			t.Fatalf("blocks[%d] not object: %T", bi, rawBlock)
+		}
+		typ, _ := block["type"].(string)
+		idVal, hasID := block["id"].(string)
+		if needsID[typ] && (!hasID || idVal == "") {
+			t.Fatalf("blocks[%d] (%s) missing required id", bi, typ)
+		}
+		if hasID && !isWellFormedProtocolName(idVal) {
+			t.Fatalf("blocks[%d].id is not well formed: %q", bi, idVal)
+		}
+		switch typ {
+		case "list":
+			rows, ok := block["rows"].([]any)
+			if !ok || len(rows) > 200 {
+				t.Fatalf("blocks[%d].rows invalid: ok=%v len=%d", bi, ok, len(rows))
+			}
+			seenRows := make(map[string]bool, len(rows))
+			for ri, rawRow := range rows {
+				row, ok := rawRow.(map[string]any)
+				if !ok {
+					t.Fatalf("blocks[%d].rows[%d] not object", bi, ri)
+				}
+				rid, _ := row["id"].(string)
+				if !isWellFormedProtocolName(rid) {
+					t.Fatalf("blocks[%d].rows[%d].id is not well formed: %q", bi, ri, rid)
+				}
+				if seenRows[rid] {
+					t.Fatalf("blocks[%d].rows[%d].id duplicate: %q", bi, ri, rid)
+				}
+				seenRows[rid] = true
+			}
+		case "actions":
+			items, ok := block["items"].([]any)
+			if !ok || len(items) < 1 || len(items) > 8 {
+				t.Fatalf("blocks[%d].items invalid count", bi)
+			}
+			seenItems := make(map[string]bool, len(items))
+			for ii, rawItem := range items {
+				item, ok := rawItem.(map[string]any)
+				if !ok {
+					t.Fatalf("blocks[%d].items[%d] not object", bi, ii)
+				}
+				iid, _ := item["id"].(string)
+				if !isWellFormedProtocolName(iid) {
+					t.Fatalf("blocks[%d].items[%d].id is not well formed: %q", bi, ii, iid)
+				}
+				if seenItems[iid] {
+					t.Fatalf("blocks[%d].items[%d].id duplicate: %q", bi, ii, iid)
+				}
+				seenItems[iid] = true
+			}
+		case "chips", "choice":
+			opts, ok := block["options"].([]any)
+			if !ok || len(opts) < 1 || len(opts) > 64 {
+				t.Fatalf("blocks[%d].options invalid count", bi)
+			}
+			seenVals := make(map[string]bool, len(opts))
+			for oi, rawOpt := range opts {
+				opt, _ := rawOpt.(map[string]any)
+				val, _ := opt["value"].(string)
+				if utf8.RuneCountInString(val) > 128 || seenVals[val] {
+					t.Fatalf("blocks[%d].options[%d].value invalid: %q", bi, oi, val)
+				}
+				seenVals[val] = true
+			}
+		case "text":
+			if linesVal, ok := block["lines"].(float64); ok && (linesVal < 1 || linesVal > 10) {
+				t.Fatalf("blocks[%d].lines out of range: %v", bi, linesVal)
 			}
 		}
 	}
@@ -612,7 +785,7 @@ func TestLiveSSEPushUpdatesOpenPanelAndFallsBackOn404(t *testing.T) {
 	mock.mu.Lock()
 	mock.chats[0].UnreadCount = 9
 	mock.mu.Unlock()
-	mock.eventsCh <- ChangeEvent{Kind: "message_upsert", ChatID: "chat-1", Seq: 1}
+	mock.eventsCh <- ChangeEvent{Kind: "message_upsert", ChatID: "!AbCdEf123:beeper.local", Seq: 1}
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

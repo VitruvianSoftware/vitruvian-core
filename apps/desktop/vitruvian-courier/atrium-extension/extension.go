@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -76,6 +78,7 @@ type extensionState struct {
 	scrollBottom   bool
 	notice         string
 	errMsg         string
+	chatIDByRow    map[string]string
 
 	// Watcher lifecycle
 	watchMu     sync.RWMutex
@@ -114,6 +117,7 @@ func NewToolWithIO(deps Deps, in io.Reader, out io.Writer) *toolkit.Tool {
 		showIslandStatus: true,
 		filter:           "all",
 		liveMode:         LiveModeOffline,
+		chatIDByRow:      make(map[string]string),
 		client:           NewClient(initialURL, "", deps.Offline, deps.PollInterval),
 		tool:             tool,
 	}
@@ -470,6 +474,11 @@ func (st *extensionState) applySyncResult(res syncResult) {
 	st.connected = true
 	st.errMsg = ""
 	st.chats = res.chats
+	for _, c := range st.chats {
+		if c.ID != "" {
+			st.rememberChatRow(c.ID)
+		}
+	}
 	st.unreadTotal = res.unreadTotal
 	if res.accounts != nil {
 		st.accounts = res.accounts
@@ -581,8 +590,8 @@ func (st *extensionState) handlePanelEvent(app *toolkit.App, panelID string, eve
 			}
 			return st.pageAnswerFor(app, panelID), nil
 		}
-	case strings.HasPrefix(actionID, "filter:"):
-		nextFilter := strings.TrimPrefix(actionID, "filter:")
+	case strings.HasPrefix(actionID, "filter_"):
+		nextFilter := strings.TrimPrefix(actionID, "filter_")
 		st.filter = nextFilter
 		st.syncWatchSnapshot()
 		st.refreshWithTimeout()
@@ -597,19 +606,20 @@ func (st *extensionState) handlePanelEvent(app *toolkit.App, panelID string, eve
 		}
 
 	case event.Block == "chats" || event.Block == "window_chats":
-		if row, ok := event.Row(); ok && strings.HasPrefix(row, "chat:") {
-			chatID := strings.TrimPrefix(row, "chat:")
-			st.selectedChatID = chatID
-			st.notice = ""
-			st.errMsg = ""
-			st.syncWatchSnapshot()
-			if !st.deps.Offline && st.token != "" {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				st.refreshThread(ctx, chatID, true)
-				cancel()
+		if row, ok := event.Row(); ok {
+			if chatID, found := st.chatIDByRow[row]; found && chatID != "" {
+				st.selectedChatID = chatID
+				st.notice = ""
+				st.errMsg = ""
+				st.syncWatchSnapshot()
+				if !st.deps.Offline && st.token != "" {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					st.refreshThread(ctx, chatID, true)
+					cancel()
+				}
+				st.renderOtherOpenPanel(app, panelID)
+				return st.pageAnswerFor(app, panelID), nil
 			}
-			st.renderOtherOpenPanel(app, panelID)
-			return st.pageAnswerFor(app, panelID), nil
 		}
 
 	case event.Block == "base_url":
@@ -938,10 +948,10 @@ func (st *extensionState) inboxPage(app *toolkit.App) toolkit.UITree {
 		}))
 	} else {
 		blocks = append(blocks,
-			ui.Button("filter:all", filterLabel("All", st.filter == "all")),
-			ui.Button("filter:unread", filterLabel("Unread", st.filter == "unread")),
-			ui.Button("filter:primary", filterLabel("Primary", st.filter == "primary")),
-			ui.Button("filter:archived", filterLabel("Archived", st.filter == "archived")),
+			ui.Button("filter_all", filterLabel("All", st.filter == "all")),
+			ui.Button("filter_unread", filterLabel("Unread", st.filter == "unread")),
+			ui.Button("filter_primary", filterLabel("Primary", st.filter == "primary")),
+			ui.Button("filter_archived", filterLabel("Archived", st.filter == "archived")),
 		)
 	}
 
@@ -955,11 +965,17 @@ func (st *extensionState) inboxPage(app *toolkit.App) toolkit.UITree {
 		blocks = append(blocks, ui.Text("No matching chats.", ui.TextOptions{Style: ui.Secondary}))
 	} else {
 		rows := make([]toolkit.UIListRow, 0, len(st.chats))
+		seen := make(map[string]struct{}, len(st.chats))
 		for _, c := range st.chats {
 			if c.ID == "" {
 				continue
 			}
-			rows = append(rows, st.chatRow(app, c))
+			row := st.chatRow(app, c)
+			if _, dup := seen[row.ID]; dup {
+				continue
+			}
+			seen[row.ID] = struct{}{}
+			rows = append(rows, row)
 			if len(rows) >= 40 {
 				break
 			}
@@ -1034,11 +1050,17 @@ func (st *extensionState) threadWindowPage(app *toolkit.App) toolkit.UITree {
 		blocks = st.appendBannerBlocks(blocks)
 		if len(st.chats) > 0 {
 			rows := make([]toolkit.UIListRow, 0, 10)
+			seen := make(map[string]struct{}, 10)
 			for _, c := range st.chats {
 				if c.ID == "" {
 					continue
 				}
-				rows = append(rows, st.chatRow(app, c))
+				row := st.chatRow(app, c)
+				if _, dup := seen[row.ID]; dup {
+					continue
+				}
+				seen[row.ID] = struct{}{}
+				rows = append(rows, row)
 				if len(rows) >= 10 {
 					break
 				}
@@ -1077,9 +1099,13 @@ func (st *extensionState) threadWindowPage(app *toolkit.App) toolkit.UITree {
 	}
 
 	const windowLimit = 30
+	const maxWindowMessages = 180
 	visible := st.messages
 	if len(visible) > windowLimit && !st.hasMore {
 		visible = visible[len(visible)-windowLimit:]
+	}
+	if len(visible) > maxWindowMessages {
+		visible = visible[len(visible)-maxWindowMessages:]
 	}
 	if len(visible) == 0 {
 		blocks = append(blocks, ui.Text("No messages in this conversation yet.", ui.TextOptions{Style: ui.Secondary}))
@@ -1203,6 +1229,32 @@ func (st *extensionState) composerField(app *toolkit.App, id, placeholder, value
 	return ui.Field(id, opts)
 }
 
+func chatRowID(chatID string) string {
+	sum := sha256.Sum256([]byte(chatID))
+	return "chat_" + hex.EncodeToString(sum[:16])
+}
+
+func (st *extensionState) rememberChatRow(chatID string) string {
+	if st.chatIDByRow == nil {
+		st.chatIDByRow = make(map[string]string)
+	}
+	if len(st.chatIDByRow) > 2000 {
+		pruned := make(map[string]string, len(st.chats)+2)
+		for _, c := range st.chats {
+			if c.ID != "" {
+				pruned[chatRowID(c.ID)] = c.ID
+			}
+		}
+		if st.selectedChatID != "" {
+			pruned[chatRowID(st.selectedChatID)] = st.selectedChatID
+		}
+		st.chatIDByRow = pruned
+	}
+	rowID := chatRowID(chatID)
+	st.chatIDByRow[rowID] = chatID
+	return rowID
+}
+
 func (st *extensionState) chatRow(app *toolkit.App, c Chat) toolkit.UIListRow {
 	title := strings.TrimSpace(c.Title)
 	if title == "" {
@@ -1220,7 +1272,7 @@ func (st *extensionState) chatRow(app *toolkit.App, c Chat) toolkit.UIListRow {
 	}
 	icon := networkIcon(c.Network)
 	row := toolkit.UIListRow{
-		ID:       "chat:" + c.ID,
+		ID:       st.rememberChatRow(c.ID),
 		Title:    title,
 		Subtitle: strings.Join(subtitleParts, " · "),
 		Icon:     &icon,
