@@ -2,6 +2,13 @@
 
 All notable changes to the vitruvian-orchestrator Antigravity plugin are recorded here.
 
+## [0.2.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-orchestrator-antigravity-v0.2.2...vitruvian-orchestrator-antigravity-v0.2.3) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-orchestrator:** add AG-UI SSE stream, state delta patches, and steering endpoint ([#6066](https://github.com/VitruvianSoftware/vitruvian-core/issues/6066)) ([27d03b3](https://github.com/VitruvianSoftware/vitruvian-core/commit/27d03b3494f07e76b222c73f2d153c3a359f1712))
+
 ## [0.2.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-orchestrator-antigravity-v0.2.1...vitruvian-orchestrator-antigravity-v0.2.2) (2026-11-21)
 
 
