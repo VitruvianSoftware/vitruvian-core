@@ -157,8 +157,89 @@ private struct ContactsEnvelope: Decodable {
     var contacts: [PhoneContactItem]
 }
 
+public struct BatteryAlertSettings: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var thresholdPercent: Int
+    public var triggered: Bool?
+    public var lastAlertedPercent: Int?
+    public var lastAlertedAt: String?
+
+    public init(
+        enabled: Bool = true,
+        thresholdPercent: Int = 15,
+        triggered: Bool? = nil,
+        lastAlertedPercent: Int? = nil,
+        lastAlertedAt: String? = nil
+    ) {
+        self.enabled = enabled
+        self.thresholdPercent = min(50, max(5, thresholdPercent))
+        self.triggered = triggered
+        self.lastAlertedPercent = lastAlertedPercent
+        self.lastAlertedAt = lastAlertedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, triggered
+        case thresholdPercent = "threshold_percent"
+        case lastAlertedPercent = "last_alerted_percent"
+        case lastAlertedAt = "last_alerted_at"
+    }
+}
+
+public struct AppRuleItem: Codable, Equatable, Sendable {
+    public var package: String
+    public var mirror: Bool
+    public var pauseMacMedia: Bool
+    public var muteMac: Bool
+
+    public init(
+        package: String,
+        mirror: Bool = true,
+        pauseMacMedia: Bool = false,
+        muteMac: Bool = false
+    ) {
+        self.package = package
+        self.mirror = mirror
+        self.pauseMacMedia = pauseMacMedia
+        self.muteMac = muteMac
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case package, mirror
+        case pauseMacMedia = "pause_mac_media"
+        case muteMac = "mute_mac"
+    }
+}
+
+public struct AppRulesState: Codable, Equatable, Sendable {
+    public var callMuteMac: Bool
+    public var mutedByCall: Bool?
+    public var mutedByRule: Bool?
+    public var rules: [AppRuleItem]
+
+    public init(
+        callMuteMac: Bool = false,
+        mutedByCall: Bool? = nil,
+        mutedByRule: Bool? = nil,
+        rules: [AppRuleItem] = []
+    ) {
+        self.callMuteMac = callMuteMac
+        self.mutedByCall = mutedByCall
+        self.mutedByRule = mutedByRule
+        self.rules = rules
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case rules
+        case callMuteMac = "call_mute_mac"
+        case mutedByCall = "muted_by_call"
+        case mutedByRule = "muted_by_rule"
+    }
+}
+
 /// Authenticated HTTP client for `macagent` Slice 2 Comms endpoints (`notifications`,
-/// `telephony`, `sms`, `contacts`, `pausemusic`).
+/// `telephony`, `sms`, `contacts`, `pausemusic`), low-battery alerts (`/v1/alerts/battery`),
+/// and per-app auto-rules (`/v1/rules`).
 public struct CommsClient: Sendable {
     private let http: ContinuityClient
 
@@ -258,13 +339,52 @@ public struct CommsClient: Sendable {
         ).map { _ in () }
     }
 
+    public func fetchBatteryAlert() -> Result<BatteryAlertSettings, ContinuityClient.ContinuityError> {
+        decode(BatteryAlertSettings.self, method: "GET", path: "/v1/alerts/battery")
+    }
+
+    public func setBatteryAlert(
+        enabled: Bool? = nil,
+        thresholdPercent: Int? = nil
+    ) -> Result<BatteryAlertSettings, ContinuityClient.ContinuityError> {
+        var obj: [String: Any] = [:]
+        if let enabled { obj["enabled"] = enabled }
+        if let thresholdPercent { obj["threshold_percent"] = min(50, max(5, thresholdPercent)) }
+        return decode(BatteryAlertSettings.self, method: "POST", path: "/v1/alerts/battery", object: obj)
+    }
+
+    public func fetchRules() -> Result<AppRulesState, ContinuityClient.ContinuityError> {
+        decode(AppRulesState.self, method: "GET", path: "/v1/rules")
+    }
+
+    public func setCallMuteMac(enabled: Bool) -> Result<AppRulesState, ContinuityClient.ContinuityError> {
+        decode(AppRulesState.self, method: "POST", path: "/v1/rules", object: ["call_mute_mac": enabled])
+    }
+
+    public func upsertRule(_ rule: AppRuleItem) -> Result<AppRulesState, ContinuityClient.ContinuityError> {
+        let obj: [String: Any] = [
+            "rule": [
+                "package": rule.package,
+                "mirror": rule.mirror,
+                "pause_mac_media": rule.pauseMacMedia,
+                "mute_mac": rule.muteMac,
+            ]
+        ]
+        return decode(AppRulesState.self, method: "POST", path: "/v1/rules", object: obj)
+    }
+
+    public func deleteRule(package: String) -> Result<AppRulesState, ContinuityClient.ContinuityError> {
+        decode(AppRulesState.self, method: "POST", path: "/v1/rules", object: ["delete_package": package])
+    }
+
     private func decode<T: Decodable>(
         _ type: T.Type,
         method: String,
         path: String,
-        queryItems: [URLQueryItem] = []
+        queryItems: [URLQueryItem] = [],
+        object: [String: Any]? = nil
     ) -> Result<T, ContinuityClient.ContinuityError> {
-        http.requestData(method: method, path: path, queryItems: queryItems).flatMap { data in
+        http.requestData(method: method, path: path, queryItems: queryItems, object: object).flatMap { data in
             do {
                 return .success(try JSONDecoder().decode(T.self, from: data))
             } catch {

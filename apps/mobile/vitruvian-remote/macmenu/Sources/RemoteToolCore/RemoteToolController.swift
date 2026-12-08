@@ -120,6 +120,13 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var phoneSafEntries: [PhoneSafEntry] = []
     public private(set) var confirmingSafDeletePath: String?
     public private(set) var kdePeers: KdeConnectPeersState = KdeConnectPeersState()
+    public private(set) var batteryAlert: BatteryAlertSettings = BatteryAlertSettings()
+    public private(set) var batteryThresholdDraft: String = "15"
+    public private(set) var appRules: AppRulesState = AppRulesState()
+    public private(set) var rulePackageDraft: String = ""
+    public private(set) var ruleMirrorDraft: Bool = true
+    public private(set) var rulePauseMediaDraft: Bool = false
+    public private(set) var ruleMuteMacDraft: Bool = false
     private var lastStatusSent: RemotePages.StatusMark?
 
     public init(
@@ -428,11 +435,19 @@ public final class RemoteToolController: @unchecked Sendable {
         reconcileClipboardWatcher()
         if supervisor.allowChildSpawn {
             macEventsSubscriber.start { [weak self] eventName, data in
-                guard eventName == "presenter", let self else { return }
-                Task { @MainActor in
-                    let overlay = self.presenterOverlay ?? PresenterOverlayWindow()
-                    self.presenterOverlay = overlay
-                    overlay.handleEventJSON(data)
+                guard let self else { return }
+                if eventName == "presenter" {
+                    Task { @MainActor in
+                        let overlay = self.presenterOverlay ?? PresenterOverlayWindow()
+                        self.presenterOverlay = overlay
+                        overlay.handleEventJSON(data)
+                    }
+                } else if eventName == "battery.low" {
+                    if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                        let name = (obj["device_name"] as? String) ?? "Phone"
+                        let pct = (obj["percent"] as? Int) ?? 0
+                        self.notice = "\(name) battery low (\(pct)%)."
+                    }
                 }
             }
         }
@@ -528,7 +543,14 @@ public final class RemoteToolController: @unchecked Sendable {
             currentSafPath: currentSafPath,
             phoneSafEntries: phoneSafEntries,
             confirmingSafDeletePath: confirmingSafDeletePath,
-            kdePeers: kdePeers
+            kdePeers: kdePeers,
+            batteryAlert: batteryAlert,
+            batteryThresholdDraft: batteryThresholdDraft,
+            appRules: appRules,
+            rulePackageDraft: rulePackageDraft,
+            ruleMirrorDraft: ruleMirrorDraft,
+            rulePauseMediaDraft: rulePauseMediaDraft,
+            ruleMuteMacDraft: ruleMuteMacDraft
         )
     }
 
@@ -577,6 +599,16 @@ public final class RemoteToolController: @unchecked Sendable {
 
     public func settingsPage() -> UITree {
         let state = reconcileProcessAndPoll()
+        if state.snapshot.state.isHealthy {
+            if case .success(let alert) = commsClient.fetchBatteryAlert() {
+                batteryAlert = alert
+                batteryThresholdDraft = "\(alert.thresholdPercent)"
+            }
+            if case .success(let rules) = commsClient.fetchRules() {
+                appRules = rules
+            }
+            return RemotePages.settingsPage(currentState())
+        }
         return RemotePages.settingsPage(state)
     }
 
@@ -956,6 +988,80 @@ public final class RemoteToolController: @unchecked Sendable {
         case RemotePages.Block.pauseOnCallToggle:
             if let on = event.isOn {
                 setPauseOnCallEnabled(on)
+            }
+
+        case RemotePages.Block.batteryAlertToggle:
+            if let on = event.isOn {
+                switch commsClient.setBatteryAlert(enabled: on) {
+                case .success(let updated):
+                    batteryAlert = updated
+                    batteryThresholdDraft = "\(updated.thresholdPercent)"
+                    notice = updated.enabled
+                        ? "Low phone battery Mac alerts enabled (<= \(updated.thresholdPercent)%)."
+                        : "Low phone battery Mac alerts disabled."
+                case .failure(let err):
+                    notice = err.userMessage
+                }
+            }
+
+        case RemotePages.Block.batteryAlertThresholdField:
+            if let text = event.text {
+                batteryThresholdDraft = text
+                if event.kind == .submit {
+                    saveBatteryAlertThreshold()
+                }
+            }
+
+        case RemotePages.Block.saveBatteryAlertThreshold:
+            saveBatteryAlertThreshold()
+
+        case RemotePages.Block.callMuteMacToggle:
+            if let on = event.isOn {
+                switch commsClient.setCallMuteMac(enabled: on) {
+                case .success(let updated):
+                    appRules = updated
+                    notice = updated.callMuteMac
+                        ? "Will mute Mac audio on incoming phone calls."
+                        : "Auto-mute Mac audio on phone calls turned off."
+                case .failure(let err):
+                    notice = err.userMessage
+                }
+            }
+
+        case RemotePages.Block.rulePackageField:
+            if let text = event.text {
+                rulePackageDraft = text
+                if event.kind == .submit {
+                    saveAppRuleDraft()
+                }
+            }
+
+        case RemotePages.Block.ruleMirrorToggle:
+            if let on = event.isOn {
+                ruleMirrorDraft = on
+            }
+
+        case RemotePages.Block.rulePauseMediaToggle:
+            if let on = event.isOn {
+                rulePauseMediaDraft = on
+            }
+
+        case RemotePages.Block.ruleMuteMacToggle:
+            if let on = event.isOn {
+                ruleMuteMacDraft = on
+            }
+
+        case RemotePages.Block.saveAppRule:
+            saveAppRuleDraft()
+
+        case let b where b.hasPrefix(RemotePages.Block.deleteRulePrefix):
+            let pkg = String(b.dropFirst(RemotePages.Block.deleteRulePrefix.count))
+            switch commsClient.deleteRule(package: pkg) {
+            case .success(let updated):
+                appRules = updated
+                notice = "Removed auto-rule for \(pkg)."
+            case .failure(let err):
+                notice = err.userMessage
             }
 
         case RemotePages.Block.kdeconnectLanToggle:
@@ -1644,6 +1750,47 @@ public final class RemoteToolController: @unchecked Sendable {
         notice = enabled
             ? "Will auto-pause Mac media on incoming phone calls."
             : "Auto-pause media on phone calls turned off."
+    }
+
+    private func saveBatteryAlertThreshold() {
+        let trimmed = batteryThresholdDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let rawVal = Int(trimmed), (5...50).contains(rawVal) else {
+            notice = "Low battery threshold must be a whole number between 5 and 50%."
+            return
+        }
+        switch commsClient.setBatteryAlert(thresholdPercent: rawVal) {
+        case .success(let updated):
+            batteryAlert = updated
+            batteryThresholdDraft = "\(updated.thresholdPercent)"
+            notice = "Low battery alert threshold set to \(updated.thresholdPercent)%."
+        case .failure(let err):
+            notice = err.userMessage
+        }
+    }
+
+    private func saveAppRuleDraft() {
+        let pkg = rulePackageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pkg.isEmpty else {
+            notice = "Enter an Android package name (for example, com.slack)."
+            return
+        }
+        let rule = AppRuleItem(
+            package: pkg,
+            mirror: ruleMirrorDraft,
+            pauseMacMedia: rulePauseMediaDraft,
+            muteMac: ruleMuteMacDraft
+        )
+        switch commsClient.upsertRule(rule) {
+        case .success(let updated):
+            appRules = updated
+            rulePackageDraft = ""
+            ruleMirrorDraft = true
+            rulePauseMediaDraft = false
+            ruleMuteMacDraft = false
+            notice = "Saved auto-rule for \(pkg)."
+        case .failure(let err):
+            notice = err.userMessage
+        }
     }
 
     public func setKdeconnectLanEnabled(_ enabled: Bool) {

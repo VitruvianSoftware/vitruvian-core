@@ -390,12 +390,12 @@ fn hex_encode(bytes: &[u8]) -> String {
     s
 }
 
-fn create_dir_0700(dir: &Path) -> Result<(), String> {
+pub(crate) fn create_dir_0700(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
 }
 
-fn write_file_0600(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_file_0600(path: &Path, data: &[u8]) -> Result<(), String> {
     let mut f = OpenOptions::new()
         .write(true)
         .create(true)

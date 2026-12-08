@@ -33,6 +33,38 @@ public object Slice3Policy {
   public const val GYRO_DEADZONE_RAD_PER_SEC: Float = 0.03f
   public const val MAX_GYRO_DELTA_PER_SAMPLE: Float = 0.25f
 
+  public const val MAX_MEDIA_ARTWORK_DIM_PX: Int = 192
+  public const val MAX_MEDIA_ARTWORK_RAW_BYTES: Int = 96 * 1024
+  public const val MAX_MEDIA_ARTWORK_BASE64_LEN: Int = 128 * 1024
+
+  public val VALID_ARTWORK_MIMES: Set<String> = setOf("image/png", "image/jpeg")
+
+  /** Computes aspect-preserving target dimensions bounded by [maxDim] on the longest side. */
+  public fun computeArtworkScaledDimensions(
+      width: Int,
+      height: Int,
+      maxDim: Int = MAX_MEDIA_ARTWORK_DIM_PX,
+  ): Pair<Int, Int> {
+    if (width <= 0 || height <= 0 || maxDim <= 0) return 0 to 0
+    val longest = maxOf(width, height)
+    if (longest <= maxDim) return width to height
+    val scale = maxDim.toDouble() / longest.toDouble()
+    val w = (width * scale).roundToInt().coerceAtLeast(1)
+    val h = (height * scale).roundToInt().coerceAtLeast(1)
+    return w to h
+  }
+
+  public fun isValidArtworkMime(mime: String?): Boolean =
+      mime?.trim()?.lowercase() in VALID_ARTWORK_MIMES
+
+  public fun sanitizeArtwork(base64: String?, mime: String?): Pair<String?, String?> {
+    val cleanB64 = base64?.trim()?.takeIf { it.isNotEmpty() } ?: return null to null
+    if (cleanB64.length > MAX_MEDIA_ARTWORK_BASE64_LEN) return null to null
+    val cleanMime =
+        mime?.trim()?.lowercase()?.takeIf { isValidArtworkMime(it) } ?: return null to null
+    return cleanB64 to cleanMime
+  }
+
   public val VALID_VOLUME_STREAMS: Set<String> =
       setOf("music", "ring", "notification", "alarm", "voice_call")
 

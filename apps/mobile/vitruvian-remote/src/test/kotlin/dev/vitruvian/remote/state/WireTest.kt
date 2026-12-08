@@ -1182,4 +1182,26 @@ public class WireTest {
     assertEquals(84, peers.peers[0].batteryPercent)
     assertEquals(true, peers.peers[0].batteryCharging)
   }
+
+  @Test
+  fun `Slice3Wire parseMedia preserves bounded artwork and drops oversized or invalid mime`() {
+    val oversized = "A".repeat(128 * 1024 + 4)
+    val media =
+        Slice3Wire.parseMedia(
+            """{
+              "available": true,
+              "reason": "",
+              "active_player": "spotify",
+              "players": [
+                {"id":"spotify","name":"Spotify","playing":true,"title":"Track","artist":"Artist","album":"Album","duration_ms":1000,"position_ms":500,"can_seek":true,"artwork_base64":"AAAA","artwork_mime":"image/jpeg"},
+                {"id":"chrome","name":"Chrome","playing":false,"title":"Video","artist":"youtube.com","album":"","duration_ms":0,"position_ms":0,"can_seek":false,"artwork_base64":"$oversized","artwork_mime":"image/png"},
+                {"id":"safari","name":"Safari","playing":false,"title":"Audio","artist":"soundcloud.com","album":"","duration_ms":0,"position_ms":0,"can_seek":false,"artwork_base64":"BBBB","artwork_mime":"image/gif"}
+              ]
+            }""")
+    assertEquals(3, media.players.size)
+    assertEquals("AAAA", media.players[0].artworkBase64)
+    assertEquals("image/jpeg", media.players[0].artworkMime)
+    assertNull(media.players[1].artworkBase64)
+    assertNull(media.players[2].artworkBase64)
+  }
 }

@@ -77,4 +77,20 @@ public class Slice3PolicyTest {
     assertEquals(0f, badX, 0.0001f)
     assertEquals(0f, badY, 0.0001f)
   }
+
+  @Test
+  public fun artworkScalingAndBoundsEnforceMaxDimAndSize() {
+    assertEquals(192 to 108, Slice3Policy.computeArtworkScaledDimensions(1920, 1080))
+    assertEquals(96 to 192, Slice3Policy.computeArtworkScaledDimensions(500, 1000))
+    assertEquals(128 to 128, Slice3Policy.computeArtworkScaledDimensions(128, 128))
+    assertEquals(0 to 0, Slice3Policy.computeArtworkScaledDimensions(0, 100))
+
+    assertEquals("AAAA" to "image/png", Slice3Policy.sanitizeArtwork("AAAA", "image/png"))
+    assertEquals("BBBB" to "image/jpeg", Slice3Policy.sanitizeArtwork(" BBBB ", "IMAGE/JPEG"))
+    assertEquals(null to null, Slice3Policy.sanitizeArtwork("AAAA", "image/webp"))
+    assertEquals(
+        null to null,
+        Slice3Policy.sanitizeArtwork(
+            "A".repeat(Slice3Policy.MAX_MEDIA_ARTWORK_BASE64_LEN + 1), "image/png"))
+  }
 }

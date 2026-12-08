@@ -24,6 +24,7 @@ import android.accessibilityservice.AccessibilityService
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -32,6 +33,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import dev.vitruvian.remote.bridge.BridgeAccessibilityService
 import dev.vitruvian.remote.bridge.BridgeNotificationListener
 import dev.vitruvian.remote.bridge.BridgePermissions
@@ -41,6 +43,7 @@ import dev.vitruvian.remote.bridge.tool
 import dev.vitruvian.remote.comms.CommsEventBus
 import dev.vitruvian.remote.state.Slice3Policy
 import dev.vitruvian.remote.state.ToolTier
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import org.json.JSONArray
 import org.json.JSONObject
@@ -311,7 +314,7 @@ public object PhoneMediaAndVolumeTools {
       val actions = pb?.actions ?: 0L
       val canSeek = (actions and PlaybackState.ACTION_SEEK_TO) != 0L
       val appName = appLabel(context, ctrl.packageName)
-      sessions.put(
+      val sessionObj =
           JSONObject()
               .put("session_id", sid)
               .put("package", ctrl.packageName)
@@ -322,7 +325,12 @@ public object PhoneMediaAndVolumeTools {
               .put("album", album)
               .put("duration_ms", duration)
               .put("position_ms", if (duration > 0L) position.coerceAtMost(duration) else position)
-              .put("can_seek", canSeek))
+              .put("can_seek", canSeek)
+      extractBoundedArtwork(meta)?.let { (b64, mime) ->
+        sessionObj.put("artwork_base64", b64)
+        sessionObj.put("artwork_mime", mime)
+      }
+      sessions.put(sessionObj)
     }
     if (activeId.isEmpty() && controllers.isNotEmpty()) {
       activeId = sessionIdFor(controllers.first())
@@ -360,6 +368,48 @@ public object PhoneMediaAndVolumeTools {
       }
     }
     return JSONObject().put("streams", streams)
+  }
+
+  private fun extractBoundedArtwork(meta: MediaMetadata?): Pair<String, String>? {
+    if (meta == null) return null
+    val rawBitmap =
+        meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            ?: return null
+    val (targetW, targetH) =
+        Slice3Policy.computeArtworkScaledDimensions(rawBitmap.width, rawBitmap.height)
+    if (targetW <= 0 || targetH <= 0) return null
+    val scaled =
+        if (targetW != rawBitmap.width || targetH != rawBitmap.height) {
+          Bitmap.createScaledBitmap(rawBitmap, targetW, targetH, true)
+        } else {
+          rawBitmap
+        }
+    return try {
+      encodeScaledArtwork(scaled)
+    } finally {
+      if (scaled !== rawBitmap) {
+        scaled.recycle()
+      }
+    }
+  }
+
+  private fun encodeScaledArtwork(bitmap: Bitmap): Pair<String, String>? {
+    for (quality in intArrayOf(82, 65, 45)) {
+      val out = ByteArrayOutputStream()
+      if (bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+        val bytes = out.toByteArray()
+        if (bytes.isNotEmpty() && bytes.size <= Slice3Policy.MAX_MEDIA_ARTWORK_RAW_BYTES) {
+          val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+          val (safeB64, safeMime) = Slice3Policy.sanitizeArtwork(b64, "image/jpeg")
+          if (safeB64 != null && safeMime != null) {
+            return safeB64 to safeMime
+          }
+        }
+      }
+    }
+    return null
   }
 
   private fun sessionIdFor(ctrl: MediaController): String =

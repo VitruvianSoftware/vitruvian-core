@@ -26,6 +26,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.foundation.Image
@@ -50,6 +51,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
@@ -1269,20 +1272,46 @@ private val GRID_KEY_PADDING = PaddingValues(horizontal = Space.s2)
 @Composable
 private fun MediaTrackSummary(state: RemoteState) {
   val colors = Vitruvian
-  Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
-    VText(
-        text = state.mediaTitle,
-        style = VitruvianType.barTitle,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-    VText(
-        text = state.mediaSub,
-        style = VitruvianType.listSub,
-        color = colors.textDim,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-    )
+  val artworkBitmap =
+      remember(state.mediaArtworkBase64) {
+        val b64 = state.mediaArtworkBase64 ?: return@remember null
+        runCatching {
+              val bytes = Base64.decode(b64, Base64.DEFAULT)
+              BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }
+            .getOrNull()
+      }
+  Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(Space.s3),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    if (artworkBitmap != null) {
+      Image(
+          bitmap = artworkBitmap,
+          contentDescription = "Album artwork for ${state.mediaTitle}",
+          contentScale = ContentScale.Crop,
+          modifier = Modifier.width(Space.s7).height(Space.s7).clip(RoundedCornerShape(Space.s2)),
+      )
+    }
+    Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(Space.s2),
+    ) {
+      VText(
+          text = state.mediaTitle,
+          style = VitruvianType.barTitle,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+      )
+      VText(
+          text = state.mediaSub,
+          style = VitruvianType.listSub,
+          color = colors.textDim,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 

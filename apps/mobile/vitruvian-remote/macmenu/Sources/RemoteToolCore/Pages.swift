@@ -133,6 +133,13 @@ public enum RemotePages {
         public var phoneSafEntries: [PhoneSafEntry]
         public var confirmingSafDeletePath: String?
         public var kdePeers: KdeConnectPeersState
+        public var batteryAlert: BatteryAlertSettings
+        public var batteryThresholdDraft: String
+        public var appRules: AppRulesState
+        public var rulePackageDraft: String
+        public var ruleMirrorDraft: Bool
+        public var rulePauseMediaDraft: Bool
+        public var ruleMuteMacDraft: Bool
 
         public init(
             profile: RemoteProfile,
@@ -178,7 +185,14 @@ public enum RemotePages {
             currentSafPath: String = "",
             phoneSafEntries: [PhoneSafEntry] = [],
             confirmingSafDeletePath: String? = nil,
-            kdePeers: KdeConnectPeersState = KdeConnectPeersState()
+            kdePeers: KdeConnectPeersState = KdeConnectPeersState(),
+            batteryAlert: BatteryAlertSettings = BatteryAlertSettings(),
+            batteryThresholdDraft: String = "15",
+            appRules: AppRulesState = AppRulesState(),
+            rulePackageDraft: String = "",
+            ruleMirrorDraft: Bool = true,
+            rulePauseMediaDraft: Bool = false,
+            ruleMuteMacDraft: Bool = false
         ) {
             self.profile = profile
             self.role = role
@@ -224,6 +238,13 @@ public enum RemotePages {
             self.phoneSafEntries = phoneSafEntries
             self.confirmingSafDeletePath = confirmingSafDeletePath
             self.kdePeers = kdePeers
+            self.batteryAlert = batteryAlert
+            self.batteryThresholdDraft = batteryThresholdDraft
+            self.appRules = appRules
+            self.rulePackageDraft = rulePackageDraft
+            self.ruleMirrorDraft = ruleMirrorDraft
+            self.rulePauseMediaDraft = rulePauseMediaDraft
+            self.ruleMuteMacDraft = ruleMuteMacDraft
         }
     }
 
@@ -355,6 +376,9 @@ public enum RemotePages {
         public static let ntfyTokenStatus = "ntfyTokenStatus"
         public static let ntfyTokenField = "ntfyTokenField"
         public static let clearNtfyToken = "clearNtfyToken"
+        public static let batteryAlertToggle = "batteryAlertToggle"
+        public static let batteryAlertThresholdField = "batteryAlertThresholdField"
+        public static let saveBatteryAlertThreshold = "saveBatteryAlertThreshold"
 
         // Settings > Integrations
         public static let execDir = "execDir"
@@ -367,6 +391,13 @@ public enum RemotePages {
         public static let clearPrometheusToken = "clearPrometheusToken"
         public static let clipboardSyncToggle = "clipboardSyncToggle"
         public static let pauseOnCallToggle = "pauseOnCallToggle"
+        public static let callMuteMacToggle = "callMuteMacToggle"
+        public static let rulePackageField = "rulePackageField"
+        public static let ruleMirrorToggle = "ruleMirrorToggle"
+        public static let rulePauseMediaToggle = "rulePauseMediaToggle"
+        public static let ruleMuteMacToggle = "ruleMuteMacToggle"
+        public static let saveAppRule = "saveAppRule"
+        public static let deleteRulePrefix = "deleteRule_"
         public static let kdeconnectLanToggle = "kdeconnectLanToggle"
         public static let commandsConfigPath = "commandsConfigPath"
         public static let settingsFilePath = "settingsFilePath"
@@ -599,6 +630,21 @@ public enum RemotePages {
                 let sub = [session.artist, session.playing ? "Playing" : "Paused"]
                     .filter { !$0.isEmpty }
                     .joined(separator: " · ")
+                if let artB64 = session.artworkBase64?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !artB64.isEmpty,
+                   artB64.count <= 128 * 1024
+                {
+                    let rawMime = session.artworkMime?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "image/jpeg"
+                    let mime = (rawMime == "image/png" || rawMime == "image/jpeg") ? rawMime : "image/jpeg"
+                    let dataURL = artB64.hasPrefix("data:") ? artB64 : "data:\(mime);base64,\(artB64)"
+                    blocks.append(
+                        image(
+                            dataURL,
+                            alt: .plain("Album artwork for \(title)"),
+                            height: 72
+                        )
+                    )
+                }
                 blocks.append(
                     row(
                         "islandPhoneMediaRow",
@@ -1491,6 +1537,29 @@ public enum RemotePages {
                 )
             )
         }
+        blocks.append(divider())
+        blocks.append(heading(.plain("Phone Battery Alerts")))
+        blocks.append(
+            toggle(
+                Block.batteryAlertToggle,
+                .plain("Alert on Mac when paired phone battery is low"),
+                isOn: state.batteryAlert.enabled
+            )
+        )
+        blocks.append(
+            field(
+                Block.batteryAlertThresholdField,
+                title: .plain("Low battery threshold (5–50%)"),
+                value: state.batteryThresholdDraft,
+                placeholder: .plain("15")
+            )
+        )
+        blocks.append(
+            button(
+                Block.saveBatteryAlertThreshold,
+                .plain("Save Battery Threshold")
+            )
+        )
         return blocks
     }
 
@@ -1573,9 +1642,87 @@ public enum RemotePages {
         )
         blocks.append(
             toggle(
+                Block.callMuteMacToggle,
+                .plain("Mute Mac audio on incoming phone call"),
+                isOn: state.appRules.callMuteMac
+            )
+        )
+        blocks.append(
+            toggle(
                 Block.kdeconnectLanToggle,
                 .plain("KDE Connect LAN interop (opt-in, --kdeconnect-lan)"),
                 isOn: state.settings.kdeconnectLanEnabled
+            )
+        )
+        blocks.append(divider())
+        blocks.append(heading(.plain("Per-App Auto-Rules")))
+        if state.appRules.rules.isEmpty {
+            blocks.append(
+                text(
+                    .plain("No per-app rules configured yet. Add an Android package name below to suppress mirroring, auto-pause Mac media, or mute Mac audio."),
+                    style: .caption
+                )
+            )
+        } else {
+            for rule in state.appRules.rules {
+                let flags = [
+                    rule.mirror ? "Mirror" : "Suppressed",
+                    rule.pauseMacMedia ? "Pause media" : nil,
+                    rule.muteMac ? "Mute Mac" : nil,
+                ]
+                .compactMap { $0 }
+                .joined(separator: " · ")
+                blocks.append(
+                    row(
+                        "ruleRow_\(rule.package)",
+                        .plain(rule.package),
+                        subtitle: .plain(flags),
+                        icon: rule.mirror ? "app.badge" : "bell.slash"
+                    )
+                )
+                blocks.append(
+                    button(
+                        "\(Block.deleteRulePrefix)\(rule.package)",
+                        .plain("Remove \(rule.package)"),
+                        style: .destructive
+                    )
+                )
+            }
+        }
+        blocks.append(
+            field(
+                Block.rulePackageField,
+                title: .plain("Android package name"),
+                value: state.rulePackageDraft,
+                placeholder: .plain("com.slack")
+            )
+        )
+        blocks.append(
+            toggle(
+                Block.ruleMirrorToggle,
+                .plain("Mirror notifications to Mac"),
+                isOn: state.ruleMirrorDraft
+            )
+        )
+        blocks.append(
+            toggle(
+                Block.rulePauseMediaToggle,
+                .plain("Pause Mac media when notification arrives"),
+                isOn: state.rulePauseMediaDraft
+            )
+        )
+        blocks.append(
+            toggle(
+                Block.ruleMuteMacToggle,
+                .plain("Mute Mac audio when notification arrives"),
+                isOn: state.ruleMuteMacDraft
+            )
+        )
+        blocks.append(
+            button(
+                Block.saveAppRule,
+                .plain("Save App Rule"),
+                style: .prominent
             )
         )
         blocks.append(divider())

@@ -334,11 +334,28 @@ pub fn write_received_file(
 pub trait MacOps: Send + Sync {
     fn open_url(&self, url: &str) -> Result<(), String>;
     fn notify_ping(&self, title: &str, message: &str);
+    fn notify_alert(&self, title: &str, message: &str) {
+        self.notify_ping(title, message);
+    }
     fn play_chime_once(&self);
     fn clipboard_set(&self, text: &str) -> Result<(), String>;
 }
 
 pub struct RealMacOps;
+
+impl RealMacOps {
+    fn display_notification(title: &str, message: &str) {
+        let safe_title = title.replace(['\\', '"', '\n', '\r'], " ");
+        let safe_msg = message.replace(['\\', '"', '\n', '\r'], " ");
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            safe_msg, safe_title
+        );
+        let _ = Command::new("/usr/bin/osascript")
+            .args(["-e", &script])
+            .spawn();
+    }
+}
 
 impl MacOps for RealMacOps {
     fn open_url(&self, url: &str) -> Result<(), String> {
@@ -351,16 +368,12 @@ impl MacOps for RealMacOps {
     }
 
     fn notify_ping(&self, title: &str, message: &str) {
-        let safe_title = title.replace(['\\', '"', '\n', '\r'], " ");
-        let safe_msg = message.replace(['\\', '"', '\n', '\r'], " ");
-        let script = format!(
-            "display notification \"{}\" with title \"{}\"",
-            safe_msg, safe_title
-        );
-        let _ = Command::new("/usr/bin/osascript")
-            .args(["-e", &script])
-            .spawn();
+        Self::display_notification(title, message);
         self.play_chime_once();
+    }
+
+    fn notify_alert(&self, title: &str, message: &str) {
+        Self::display_notification(title, message);
     }
 
     fn play_chime_once(&self) {
@@ -463,6 +476,10 @@ impl ContinuityState {
 
     pub(crate) fn notifier(&self) -> Option<&Arc<Notifier>> {
         self.notifier.as_ref()
+    }
+
+    pub(crate) fn notify_mac_alert(&self, title: &str, message: &str) {
+        self.mac_ops.notify_alert(title, message);
     }
 
     pub fn record_phone_clipboard(&self, text: &str) -> String {
@@ -1199,6 +1216,18 @@ impl ContinuityState {
         comms: Option<&crate::comms::CommsState>,
         req: &HttpRequest,
     ) -> HttpResponse {
+        self.handle_phone_events_full(phone, comms, None, None, req)
+    }
+
+    /// `POST /v1/phone/events` (act tier) with Comms, battery alerts, and per-app rules.
+    pub fn handle_phone_events_full(
+        &self,
+        phone: &PhoneBridge,
+        comms: Option<&crate::comms::CommsState>,
+        battery_alerts: Option<&crate::rules_alerts::BatteryAlertState>,
+        app_rules: Option<&crate::rules_alerts::AppRulesState>,
+        req: &HttpRequest,
+    ) -> HttpResponse {
         if req.body.len() > MAX_EVENT_BATCH_BYTES {
             return HttpResponse::json_error(413, "event batch exceeds 256 KiB");
         }
@@ -1233,8 +1262,12 @@ impl ContinuityState {
                     if let Some(b) = PhoneBattery::from_json(&payload) {
                         let dev_ref =
                             (!batch_device_id.is_empty()).then_some(batch_device_id.as_str());
-                        phone.update_device_telemetry(dev_ref, Some(b), None);
+                        phone.update_device_telemetry(dev_ref, Some(b.clone()), None);
                         self.emit_mac_event("battery.changed", &payload.to_json_string());
+                        if let Some(alerts) = battery_alerts {
+                            let dev_name = phone.device_display_name(dev_ref);
+                            alerts.evaluate_battery(&batch_device_id, &dev_name, &b, self);
+                        }
                         processed += 1;
                     }
                 }
@@ -1261,17 +1294,30 @@ impl ContinuityState {
                 "notification.posted" => {
                     if let Some(c) = comms {
                         if let Some(notif) =
-                            c.ingest_notification_posted(&batch_device_id, &payload)
+                            crate::comms::PhoneNotification::from_json(&payload, &batch_device_id)
                         {
-                            // Redact notification title/text from logs.
-                            log_line(&format!(
-                                "phone-events: notification.posted pkg={:?}",
-                                notif.package
-                            ));
-                            self.emit_mac_event(
-                                "notification.posted",
-                                &notif.to_json_value().to_json_string(),
-                            );
+                            let allow_mirror = if let Some(rules) = app_rules {
+                                rules.evaluate_notification_posted(&notif).allow_mirror
+                            } else {
+                                true
+                            };
+                            if allow_mirror {
+                                c.insert_notification(notif.clone());
+                                // Redact notification title/text from logs.
+                                log_line(&format!(
+                                    "phone-events: notification.posted pkg={:?}",
+                                    notif.package
+                                ));
+                                self.emit_mac_event(
+                                    "notification.posted",
+                                    &notif.to_json_value().to_json_string(),
+                                );
+                            } else {
+                                log_line(&format!(
+                                    "phone-events: notification.posted suppressed pkg={:?}",
+                                    notif.package
+                                ));
+                            }
                             processed += 1;
                         }
                     }
@@ -1280,6 +1326,9 @@ impl ContinuityState {
                     if let Some(c) = comms {
                         if let Some(key) = c.ingest_notification_removed(&batch_device_id, &payload)
                         {
+                            if let Some(rules) = app_rules {
+                                rules.evaluate_notification_removed(&batch_device_id, &key);
+                            }
                             log_line("phone-events: notification.removed");
                             let mut ev_obj = JsonObject::new();
                             ev_obj.push("key", JsonValue::Str(key));
@@ -1299,6 +1348,9 @@ impl ContinuityState {
                         if let Some(cs) =
                             c.ingest_telephony_state(phone, &batch_device_id, &payload)
                         {
+                            if let Some(rules) = app_rules {
+                                rules.on_call_state(&cs.state);
+                            }
                             // Redact caller number/name from logs.
                             log_line(&format!("phone-events: telephony.state state={}", cs.state));
                             self.emit_mac_event(

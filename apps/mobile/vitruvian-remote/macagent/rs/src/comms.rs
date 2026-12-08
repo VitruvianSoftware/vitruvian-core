@@ -397,18 +397,22 @@ impl CommsState {
         }
     }
 
+    pub fn insert_notification(&self, notif: PhoneNotification) {
+        let mut g = self.notifications.lock().unwrap();
+        g.retain(|existing| !(existing.key == notif.key && existing.device_id == notif.device_id));
+        if g.len() >= MAX_NOTIFICATIONS {
+            g.pop_back();
+        }
+        g.push_front(notif);
+    }
+
     pub fn ingest_notification_posted(
         &self,
         device_id: &str,
         payload: &JsonValue,
     ) -> Option<PhoneNotification> {
         let notif = PhoneNotification::from_json(payload, device_id)?;
-        let mut g = self.notifications.lock().unwrap();
-        g.retain(|existing| !(existing.key == notif.key && existing.device_id == notif.device_id));
-        if g.len() >= MAX_NOTIFICATIONS {
-            g.pop_back();
-        }
-        g.push_front(notif.clone());
+        self.insert_notification(notif.clone());
         Some(notif)
     }
 

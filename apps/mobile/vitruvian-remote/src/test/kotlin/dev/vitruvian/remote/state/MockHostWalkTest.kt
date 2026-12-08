@@ -1340,7 +1340,7 @@ public class MockHostWalkTest {
     val recordedBodies = linkedMapOf<String, String>()
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val mediaJson =
-        """{"available":true,"reason":"","active_player":"spotify","players":[{"id":"spotify","name":"Spotify","playing":true,"title":"Everything In Its Right Place","artist":"Radiohead","album":"Kid A","duration_ms":251000,"position_ms":42000,"can_seek":true}]}"""
+        """{"available":true,"reason":"","active_player":"spotify","players":[{"id":"spotify","name":"Spotify","playing":true,"title":"Everything In Its Right Place","artist":"Radiohead","album":"Kid A","duration_ms":251000,"position_ms":42000,"can_seek":true,"artwork_base64":"AAAA","artwork_mime":"image/jpeg"}]}"""
     val audioJson =
         """{"volume_percent":64,"muted":false,"devices":[{"id":"68","name":"Studio Display Speakers","uid":"AudioDevice-1","is_default":true,"volume_percent":64,"muted":false,"supports_volume":true},{"id":"72","name":"External HDMI","uid":"HDMI-1","is_default":false,"volume_percent":null,"muted":null,"supports_volume":false}]}"""
     val inhibitJson =
@@ -1406,6 +1406,8 @@ public class MockHostWalkTest {
         assertEquals(1, m.players.size)
         assertTrue(m.players[0].canSeek)
         assertEquals(251_000L, m.players[0].durationMs)
+        assertEquals("AAAA", m.players[0].artworkBase64)
+        assertEquals("image/jpeg", m.players[0].artworkMime)
 
         client.mediaControl(action = "seek", player = "spotify", positionMs = 90_000L)
         val mcReq = parseObj(recordedBodies.getValue("POST /v1/media/control"))

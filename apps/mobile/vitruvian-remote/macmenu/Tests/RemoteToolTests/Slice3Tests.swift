@@ -123,7 +123,7 @@ final class Slice3Tests: XCTestCase {
                   "reason": "",
                   "active_session_id": "s1",
                   "sessions": [
-                    {"session_id":"s1","package":"com.spotify.music","app":"Spotify","playing":true,"title":"Strobe","artist":"deadmau5","album":"For Lack of a Better Name","duration_ms":637000,"position_ms":12000,"can_seek":true}
+                    {"session_id":"s1","package":"com.spotify.music","app":"Spotify","playing":true,"title":"Strobe","artist":"deadmau5","album":"For Lack of a Better Name","duration_ms":637000,"position_ms":12000,"can_seek":true,"artwork_base64":"AAAA","artwork_mime":"image/jpeg"}
                   ]
                 }
                 """
@@ -180,6 +180,7 @@ final class Slice3Tests: XCTestCase {
         let islandJSON = String(data: try encoder.encode(controller.islandPage()), encoding: .utf8) ?? ""
         XCTAssertTrue(islandJSON.contains("Strobe"))
         XCTAssertTrue(islandJSON.contains("deadmau5"))
+        XCTAssertTrue(islandJSON.contains("data:image/jpeg;base64,AAAA"))
         XCTAssertTrue(islandJSON.contains("Lock Phone"))
         XCTAssertTrue(islandJSON.contains("Keep Mac awake"))
 
