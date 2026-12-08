@@ -578,7 +578,7 @@
           }
         }
       ],
-      "panels": ["island", "settings", "window"]
+      "panels": ["island", "window", "settings"]
     }
   ]
 }
