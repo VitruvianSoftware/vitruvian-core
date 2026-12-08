@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.3...vitruvian-hub-v0.1.4) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-hub:** add scoped phone-client auth and phone cast targets ([#6019](https://github.com/VitruvianSoftware/vitruvian-core/issues/6019)) ([fe6ee7b](https://github.com/VitruvianSoftware/vitruvian-core/commit/fe6ee7b2e29dc0ce9dba2ea67d7432b1a237b56d))
+
 ## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.2...vitruvian-hub-v0.1.3) (2026-12-07)
 
 
