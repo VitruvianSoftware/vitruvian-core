@@ -14,6 +14,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/localapi"
 )
 
 // referenceTools is protocol/mcp-tools.json: in the test's runfiles under Bazel, by its place in the source tree
@@ -151,4 +153,67 @@ func TestNoDescriptionMentionsReferenceApp(t *testing.T) {
 		require.NoError(t, json.Unmarshal(b, &schema))
 		check(tool.Name, schema)
 	}
+}
+
+func TestChatMCPAppResourceAndMetadata(t *testing.T) {
+	w := storeOnly(t)
+	sess := w.session(t, false)
+	ctx := context.Background()
+
+	resList, err := sess.ListResources(ctx, nil)
+	require.NoError(t, err)
+	var found *mcp.Resource
+	for _, r := range resList.Resources {
+		if r.URI == localapi.ChatAppURI {
+			found = r
+			break
+		}
+	}
+	require.NotNil(t, found, "resource %q not listed", localapi.ChatAppURI)
+	require.Equal(t, localapi.MCPAppMIMEType, found.MIMEType)
+
+	readRes, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: localapi.ChatAppURI})
+	require.NoError(t, err)
+	require.Len(t, readRes.Contents, 1)
+	content := readRes.Contents[0]
+	require.Equal(t, localapi.ChatAppURI, content.URI)
+	require.Equal(t, localapi.MCPAppMIMEType, content.MIMEType)
+	require.NotEmpty(t, content.Text)
+
+	for _, want := range []string{
+		"ui/initialize",
+		"2026-01-26",
+		"ui/notifications/initialized",
+		"ui/notifications/tool-result",
+		"ui/notifications/host-context-changed",
+		"send_message",
+		"focus_app",
+		`data-theme="dark"`,
+		"prefers-color-scheme: dark",
+	} {
+		require.Contains(t, content.Text, want)
+	}
+	for _, forbidden := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "http://", "https://"} {
+		require.NotContains(t, content.Text, forbidden)
+	}
+
+	appTools := map[string]bool{
+		"get_chat":        true,
+		"list_messages":   true,
+		"search_messages": true,
+	}
+	toolsRes, err := sess.ListTools(ctx, nil)
+	require.NoError(t, err)
+	seenAppTools := map[string]bool{}
+	for _, tool := range toolsRes.Tools {
+		uiMeta, hasUI := tool.Meta["ui"].(map[string]any)
+		if appTools[tool.Name] {
+			require.True(t, hasUI, "%s should have _meta.ui", tool.Name)
+			require.Equal(t, localapi.ChatAppURI, uiMeta["resourceUri"], "%s _meta.ui.resourceUri", tool.Name)
+			seenAppTools[tool.Name] = true
+		} else {
+			require.False(t, hasUI, "%s should not have _meta.ui", tool.Name)
+		}
+	}
+	require.Equal(t, appTools, seenAppTools)
 }

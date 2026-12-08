@@ -114,7 +114,12 @@ func (s *Server) addTools() {
 		if !ok {
 			panic("localapi: no implementation for tool " + def.name)
 		}
-		s.mcp.AddTool(&mcp.Tool{Name: def.name, Description: def.description, InputSchema: json.RawMessage(def.schema)}, s.wrap(def.name, f))
+		s.mcp.AddTool(&mcp.Tool{
+			Name:        def.name,
+			Description: def.description,
+			InputSchema: json.RawMessage(def.schema),
+			Meta:        def.meta,
+		}, s.wrap(def.name, f))
 	}
 }
 

@@ -90,6 +90,18 @@ func TestMCPStdioForwardsToolsList(t *testing.T) {
 		"archive_chat", "set_chat_reminder", "clear_chat_reminder", "focus_app", "search_docs",
 	}, names, "the local API's tools, forwarded")
 
+	rList, err := sess.ListResources(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, rList.Resources, 1)
+	require.Equal(t, localapi.ChatAppURI, rList.Resources[0].URI)
+	require.Equal(t, localapi.MCPAppMIMEType, rList.Resources[0].MIMEType)
+
+	rRead, err := sess.ReadResource(ctx, &mcp.ReadResourceParams{URI: localapi.ChatAppURI})
+	require.NoError(t, err)
+	require.Len(t, rRead.Contents, 1)
+	require.Equal(t, localapi.MCPAppMIMEType, rRead.Contents[0].MIMEType)
+	require.Contains(t, rRead.Contents[0].Text, "ui/initialize")
+
 	got, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "search_docs", Arguments: map[string]any{"query": "x", "language": "go"}})
 	require.NoError(t, err)
 	require.False(t, got.IsError)

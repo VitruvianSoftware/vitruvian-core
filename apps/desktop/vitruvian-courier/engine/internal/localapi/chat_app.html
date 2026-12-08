@@ -1,0 +1,1181 @@
+<!doctype html>
+<!--
+ Copyright 2026 VitruvianSoftware
+ SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vitruvian Courier</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --fallback-bg: #f5f6f8;
+    --fallback-panel: #ffffff;
+    --fallback-panel-alt: #f0f2f5;
+    --fallback-line: #dfe3e8;
+    --fallback-text: #14171c;
+    --fallback-muted: #5b6472;
+    --fallback-ok: #15803d;
+    --fallback-warn: #b45309;
+    --fallback-bad: #b91c1c;
+    --mine-bg: #eff6ff;
+    --mine-border: #bfdbfe;
+    --accent: #2563eb;
+    --accent-text: #ffffff;
+    --bg: var(--color-background-primary, var(--fallback-bg));
+    --panel: var(--color-background-secondary, var(--fallback-panel));
+    --panel-alt: var(--color-background-tertiary, var(--fallback-panel-alt));
+    --line: var(--color-border-primary, var(--fallback-line));
+    --text: var(--color-text-primary, var(--fallback-text));
+    --muted: var(--color-text-secondary, var(--fallback-muted));
+    --ok: var(--color-text-success, var(--fallback-ok));
+    --warn: var(--color-text-warning, var(--fallback-warn));
+    --bad: var(--color-text-danger, var(--fallback-bad));
+  }
+  :root[data-theme="dark"] {
+    --fallback-bg: #0e1116;
+    --fallback-panel: #171b22;
+    --fallback-panel-alt: #1f252e;
+    --fallback-line: #2a313c;
+    --fallback-text: #eaedf2;
+    --fallback-muted: #98a2b3;
+    --fallback-ok: #4ade80;
+    --fallback-warn: #fbbf24;
+    --fallback-bad: #f87171;
+    --mine-bg: #162235;
+    --mine-border: #263f66;
+    --accent: #5b8def;
+    --accent-text: #0b0e12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root[data-theme="system"] {
+      --fallback-bg: #0e1116;
+      --fallback-panel: #171b22;
+      --fallback-panel-alt: #1f252e;
+      --fallback-line: #2a313c;
+      --fallback-text: #eaedf2;
+      --fallback-muted: #98a2b3;
+      --fallback-ok: #4ade80;
+      --fallback-warn: #fbbf24;
+      --fallback-bad: #f87171;
+      --mine-bg: #162235;
+      --mine-border: #263f66;
+      --accent: #5b8def;
+      --accent-text: #0b0e12;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    padding: 0.875rem;
+    background: var(--bg);
+    color: var(--text);
+    font: 0.9375rem/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+  .shell {
+    max-width: 52rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    padding: 0.875rem 1rem;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .title-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+    flex: 1 1 14rem;
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  h2 {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+    margin: 0;
+  }
+  .sub {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    word-break: break-word;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .pill::before {
+    content: "";
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pill[data-tone="ok"] { color: var(--ok); }
+  .pill[data-tone="warn"] { color: var(--warn); }
+  .pill[data-tone="bad"] { color: var(--bad); }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  button {
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.4375rem 0.75rem;
+    cursor: pointer;
+    transition: opacity 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+  }
+  button:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  button.small {
+    font-size: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.375rem;
+  }
+  button.primary {
+    background: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  button.armed {
+    background: var(--warn);
+    color: #ffffff;
+    border-color: var(--warn);
+  }
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .banner {
+    margin: 0;
+    padding: 0.5625rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+  .banner[data-tone="ok"] { color: var(--ok); border-color: currentColor; }
+  .banner[data-tone="warn"] { color: var(--warn); border-color: currentColor; }
+  .banner[data-tone="bad"] { color: var(--bad); border-color: currentColor; }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.625rem;
+  }
+  .badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-top: 0.5rem;
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.75rem;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .tag.accent {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .tag.warn {
+    color: var(--warn);
+    border-color: var(--warn);
+  }
+  .participants-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-top: 0.625rem;
+  }
+  .participant-chip {
+    font-size: 0.75rem;
+    padding: 0.1875rem 0.5rem;
+    border-radius: 0.375rem;
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    color: var(--text);
+  }
+  .messages-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .msg-row {
+    border: 1px solid var(--line);
+    background: var(--panel-alt);
+    border-radius: 0.625rem;
+    padding: 0.625rem 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3125rem;
+  }
+  .msg-row.mine {
+    background: var(--mine-bg);
+    border-color: var(--mine-border);
+  }
+  .msg-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .msg-sender-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .msg-sender {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .msg-time {
+    font-size: 0.75rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .msg-reply-ref {
+    font-size: 0.75rem;
+    color: var(--muted);
+    border-left: 2px solid var(--accent);
+    padding-left: 0.5rem;
+  }
+  .msg-body {
+    font-size: 0.875rem;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+  .msg-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+    margin-top: 0.125rem;
+  }
+  .pager-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.625rem;
+    flex-wrap: wrap;
+  }
+  .empty-state {
+    color: var(--muted);
+    font-size: 0.875rem;
+    padding: 0.75rem 0;
+    text-align: center;
+  }
+  .composer-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  .field-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .field-row label {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  input[type="text"],
+  textarea {
+    font: inherit;
+    font-size: 0.875rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.4375rem 0.625rem;
+  }
+  input[type="text"] {
+    flex: 1 1 12rem;
+    min-width: 0;
+  }
+  textarea {
+    width: 100%;
+    min-height: 4.5rem;
+    resize: vertical;
+  }
+  .reply-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.375rem 0.625rem;
+    border-radius: 0.5rem;
+    background: var(--panel-alt);
+    border: 1px solid var(--line);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .hint {
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="card">
+    <div class="title-block">
+      <div class="title-row">
+        <h1 id="view-title">Vitruvian Courier</h1>
+        <span class="pill" id="conn-pill" data-tone="warn">connecting</span>
+      </div>
+      <div class="sub" id="view-subtitle">Chat, messages, and search results</div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="btn-refresh" disabled>Refresh</button>
+      <button type="button" id="btn-focus" disabled>Focus Courier</button>
+    </div>
+  </header>
+
+  <p class="banner" id="standalone-hint" data-tone="warn" hidden></p>
+  <p class="banner" id="status-banner" hidden></p>
+
+  <section class="card" id="chat-card" hidden>
+    <div class="section-head">
+      <h2 id="chat-card-heading">Chat details</h2>
+      <button type="button" class="small" id="btn-load-messages">Load messages</button>
+    </div>
+    <div class="sub" id="chat-card-meta"></div>
+    <div class="badge-row" id="chat-badges"></div>
+    <div class="participants-list" id="chat-participants"></div>
+  </section>
+
+  <section class="card" id="messages-card">
+    <div class="section-head">
+      <h2 id="messages-heading">Messages</h2>
+      <span class="sub" id="messages-count"></span>
+    </div>
+    <div class="messages-list" id="messages-list">
+      <div class="empty-state">Waiting for a chat, message timeline, or search result...</div>
+    </div>
+    <div class="pager-row" id="pager-row" hidden>
+      <button type="button" class="small" id="btn-older" hidden>Load older</button>
+      <button type="button" class="small" id="btn-newer" hidden>Load newer</button>
+    </div>
+  </section>
+
+  <section class="card" id="composer-card">
+    <div class="section-head">
+      <h2>Quick Reply</h2>
+      <span class="sub" id="composer-target-label">No chat selected</span>
+    </div>
+    <div class="composer-grid">
+      <div class="field-row">
+        <label for="composer-chat-id">Chat ID</label>
+        <input type="text" id="composer-chat-id" placeholder="Select a chat or paste a chatID">
+      </div>
+      <div class="reply-chip" id="reply-chip" hidden>
+        <span id="reply-chip-text"></span>
+        <button type="button" class="small" id="btn-clear-reply">Clear</button>
+      </div>
+      <textarea id="composer-text" placeholder="Write a reply (Markdown supported)..."></textarea>
+      <div class="composer-footer">
+        <span class="hint">Two-tap confirmation (4s window) before sending via send_message.</span>
+        <button type="button" class="primary" id="btn-send" disabled>Send message</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const CONFIRM_WINDOW_MS = 4000;
+  const $ = (id) => document.getElementById(id);
+
+  let connected = false;
+  let busy = false;
+  let lastToolName = "";
+  let lastToolArgs = {};
+  let currentMode = ""; // "chat" | "messages" | "search"
+  let currentChatID = "";
+  let currentChatTitle = "";
+  let currentChat = null;
+  let currentMessages = [];
+  let currentChatsMap = {};
+  let currentHasMore = false;
+  let currentOldestCursor = "";
+  let currentNewestCursor = "";
+  let selectedMessageID = "";
+  let replyToMessageID = "";
+  let replyToLabel = "";
+  let sendArmedTimer = null;
+
+  function applyTheme(theme) {
+    if (theme === "dark" || theme === "light" || theme === "system") {
+      document.documentElement.dataset.theme = theme;
+    }
+  }
+
+  function applyHostVariables(styles) {
+    if (!styles || !styles.variables || typeof styles.variables !== "object") return;
+    for (const [key, value] of Object.entries(styles.variables)) {
+      if (typeof key === "string" && key.startsWith("--") && typeof value === "string") {
+        document.documentElement.style.setProperty(key, value);
+      }
+    }
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme) applyTheme(ctx.theme);
+    if (ctx.styles) applyHostVariables(ctx.styles);
+  }
+
+  function setStatePill(tone, label) {
+    const pill = $("conn-pill");
+    pill.dataset.tone = tone;
+    pill.textContent = label;
+  }
+
+  function showBanner(id, tone, text) {
+    const el = $(id);
+    if (!text) {
+      el.hidden = true;
+      el.textContent = "";
+      delete el.dataset.tone;
+      return;
+    }
+    el.hidden = false;
+    el.dataset.tone = tone || "";
+    el.textContent = text;
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
+  function disarmSendButton() {
+    if (sendArmedTimer) {
+      clearTimeout(sendArmedTimer);
+      sendArmedTimer = null;
+    }
+    const btn = $("btn-send");
+    delete btn.dataset.armed;
+    btn.classList.remove("armed");
+    btn.textContent = "Send message";
+  }
+
+  function setControlsDisabled(disabled) {
+    $("btn-focus").disabled = disabled;
+    $("btn-refresh").disabled = disabled || !lastToolName;
+    $("btn-send").disabled = disabled;
+    $("btn-load-messages").disabled = disabled || !currentChatID;
+    $("btn-older").disabled = disabled;
+    $("btn-newer").disabled = disabled;
+    $("composer-chat-id").disabled = disabled;
+    $("composer-text").disabled = disabled;
+  }
+
+  function setActiveChat(chatID, title) {
+    if (chatID) {
+      currentChatID = chatID;
+      $("composer-chat-id").value = chatID;
+    }
+    if (title) {
+      currentChatTitle = title;
+    }
+    updateComposerTargetUI();
+  }
+
+  function updateComposerTargetUI() {
+    const chatID = ($("composer-chat-id").value || currentChatID || "").trim();
+    if (currentChatTitle && chatID) {
+      $("composer-target-label").textContent = currentChatTitle + " (" + chatID + ")";
+    } else if (chatID) {
+      $("composer-target-label").textContent = chatID;
+    } else {
+      $("composer-target-label").textContent = "No chat selected";
+    }
+    if (replyToMessageID) {
+      $("reply-chip").hidden = false;
+      $("reply-chip-text").textContent = "Replying to " + (replyToLabel || replyToMessageID);
+    } else {
+      $("reply-chip").hidden = true;
+      $("reply-chip-text").textContent = "";
+    }
+  }
+
+  function makeTag(text, className) {
+    const span = document.createElement("span");
+    span.className = className ? "tag " + className : "tag";
+    span.textContent = text;
+    return span;
+  }
+
+  function renderChatCard(chat) {
+    const card = $("chat-card");
+    if (!chat) {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    $("chat-card-heading").textContent = chat.title || chat.id || "Chat";
+    const metaParts = [];
+    if (chat.network) metaParts.push(chat.network);
+    if (chat.type) metaParts.push(chat.type === "group" ? "Group chat" : "Direct chat");
+    if (chat.lastActivity) metaParts.push("Last activity " + formatTime(chat.lastActivity));
+    $("chat-card-meta").textContent = metaParts.join(" · ");
+
+    const badges = $("chat-badges");
+    badges.replaceChildren();
+    if (chat.unreadCount > 0) {
+      badges.appendChild(makeTag(chat.unreadCount + " unread", "accent"));
+    }
+    if (chat.isPinned) badges.appendChild(makeTag("Pinned"));
+    if (chat.isMuted) badges.appendChild(makeTag("Muted", "warn"));
+    if (chat.isArchived) badges.appendChild(makeTag("Archived"));
+    if (chat.isLowPriority) badges.appendChild(makeTag("Low priority"));
+
+    const parts = $("chat-participants");
+    parts.replaceChildren();
+    if (Array.isArray(chat.participants) && chat.participants.length > 0) {
+      for (const p of chat.participants) {
+        const chip = document.createElement("span");
+        chip.className = "participant-chip";
+        const suffix = [];
+        if (p.isSelf) suffix.push("you");
+        if (p.isAdmin) suffix.push("admin");
+        chip.textContent = (p.name || p.id || "Member") + (suffix.length ? " (" + suffix.join(", ") + ")" : "");
+        parts.appendChild(chip);
+      }
+    }
+    $("btn-load-messages").disabled = !connected || busy || !chat.id;
+  }
+
+  function renderMessagesList() {
+    const list = $("messages-list");
+    list.replaceChildren();
+
+    if (currentMode === "chat" && currentMessages.length === 0) {
+      $("messages-heading").textContent = "Messages";
+      $("messages-count").textContent = "";
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = "Chat summary loaded. Click \"Load messages\" above to view the timeline.";
+      list.appendChild(empty);
+      $("pager-row").hidden = true;
+      return;
+    }
+
+    if (currentMessages.length === 0) {
+      $("messages-heading").textContent = currentMode === "search" ? "Search Results" : "Messages";
+      $("messages-count").textContent = "0 messages";
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = currentMode === "search"
+        ? "No matching messages found."
+        : "Waiting for a chat, message timeline, or search result...";
+      list.appendChild(empty);
+      $("pager-row").hidden = true;
+      return;
+    }
+
+    const isSearch = currentMode === "search";
+    $("messages-heading").textContent = isSearch ? "Search Results" : "Messages";
+    $("messages-count").textContent = currentMessages.length + (currentMessages.length === 1 ? " message" : " messages");
+
+    // Show list_messages chronologically (oldest top, newest bottom); keep search hits newest-first.
+    const ordered = isSearch ? currentMessages : [...currentMessages].reverse();
+
+    for (const msg of ordered) {
+      if (!msg || typeof msg !== "object") continue;
+      const row = document.createElement("article");
+      row.className = msg.isSender ? "msg-row mine" : "msg-row";
+
+      const head = document.createElement("div");
+      head.className = "msg-head";
+
+      const senderWrap = document.createElement("div");
+      senderWrap.className = "msg-sender-wrap";
+
+      const sender = document.createElement("span");
+      sender.className = "msg-sender";
+      sender.textContent = msg.isSender ? "You" : (msg.senderName || msg.senderID || "Unknown");
+      senderWrap.appendChild(sender);
+
+      if (isSearch && msg.chatID && currentChatsMap[msg.chatID]) {
+        const c = currentChatsMap[msg.chatID];
+        const chatLabel = (c.title || msg.chatID) + (c.network ? " · " + c.network : "");
+        senderWrap.appendChild(makeTag(chatLabel));
+      }
+      if (msg.isEdited) {
+        senderWrap.appendChild(makeTag("edited"));
+      }
+
+      const time = document.createElement("span");
+      time.className = "msg-time";
+      time.textContent = formatTime(msg.timestamp);
+
+      head.appendChild(senderWrap);
+      head.appendChild(time);
+      row.appendChild(head);
+
+      if (msg.replyToMessageID) {
+        const rep = document.createElement("div");
+        rep.className = "msg-reply-ref";
+        rep.textContent = "Reply to " + msg.replyToMessageID;
+        row.appendChild(rep);
+      }
+
+      const body = document.createElement("div");
+      body.className = "msg-body";
+      body.textContent = msg.text || (Array.isArray(msg.attachments) && msg.attachments.length ? "[Attachment]" : "");
+      row.appendChild(body);
+
+      if (Array.isArray(msg.attachments) && msg.attachments.length > 0) {
+        const atts = document.createElement("div");
+        atts.className = "msg-attachments";
+        for (const a of msg.attachments) {
+          if (!a) continue;
+          const label = [a.type || "file", a.fileName || a.mimeType].filter(Boolean).join(": ");
+          atts.appendChild(makeTag(label));
+        }
+        row.appendChild(atts);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "msg-actions";
+
+      if (isSearch && msg.chatID) {
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "small";
+        openBtn.disabled = !connected || busy;
+        openBtn.textContent = "Open chat";
+        openBtn.addEventListener("click", () => loadChatMessages(msg.chatID));
+        actions.appendChild(openBtn);
+      }
+
+      const replyBtn = document.createElement("button");
+      replyBtn.type = "button";
+      replyBtn.className = "small";
+      replyBtn.disabled = !connected || busy;
+      replyBtn.textContent = "Reply";
+      replyBtn.addEventListener("click", () => {
+        if (msg.chatID) {
+          const c = currentChatsMap[msg.chatID];
+          setActiveChat(msg.chatID, (c && c.title) || currentChatTitle);
+        }
+        replyToMessageID = msg.id || "";
+        replyToLabel = (msg.isSender ? "You" : (msg.senderName || msg.senderID || "message"))
+          + (msg.text ? ": " + msg.text.slice(0, 48) : "");
+        selectedMessageID = msg.id || "";
+        disarmSendButton();
+        updateComposerTargetUI();
+        $("composer-text").focus();
+      });
+      actions.appendChild(replyBtn);
+
+      const focusBtn = document.createElement("button");
+      focusBtn.type = "button";
+      focusBtn.className = "small";
+      focusBtn.disabled = !connected || busy;
+      focusBtn.textContent = "Focus";
+      focusBtn.addEventListener("click", () => focusInCourier(msg.chatID || currentChatID, msg.id || ""));
+      actions.appendChild(focusBtn);
+
+      row.appendChild(actions);
+      list.appendChild(row);
+    }
+
+    const showOlder = Boolean(currentOldestCursor && (currentHasMore || lastToolArgs.direction === "after"));
+    const showNewer = Boolean(currentNewestCursor && (currentMode === "messages" || currentMode === "search"));
+    $("btn-older").hidden = !showOlder;
+    $("btn-newer").hidden = !showNewer;
+    $("pager-row").hidden = !showOlder && !showNewer;
+  }
+
+  function renderAll() {
+    if (currentMode === "chat" && currentChat) {
+      $("view-title").textContent = currentChat.title || currentChat.id || "Chat";
+      const sub = [];
+      if (currentChat.network) sub.push(currentChat.network);
+      if (currentChat.id) sub.push(currentChat.id);
+      $("view-subtitle").textContent = sub.join(" · ") || "Chat details";
+    } else if (currentMode === "search") {
+      const q = lastToolArgs && lastToolArgs.query ? " \"" + lastToolArgs.query + "\"" : "";
+      $("view-title").textContent = "Search Results" + q;
+      $("view-subtitle").textContent = Object.keys(currentChatsMap).length + " chat(s) matched";
+    } else if (currentMode === "messages") {
+      $("view-title").textContent = currentChatTitle || currentChatID || "Messages";
+      $("view-subtitle").textContent = currentChatID ? "Chat ID: " + currentChatID : "Message timeline";
+    } else {
+      $("view-title").textContent = "Vitruvian Courier";
+      $("view-subtitle").textContent = "Chat, messages, and search results";
+    }
+
+    renderChatCard(currentChat);
+    renderMessagesList();
+    updateComposerTargetUI();
+    $("btn-refresh").disabled = !connected || busy || !lastToolName;
+  }
+
+  function parseToolPayload(result) {
+    if (!result || typeof result !== "object") return null;
+    if (result.structuredContent && typeof result.structuredContent === "object") {
+      return result.structuredContent;
+    }
+    const first = Array.isArray(result.content) ? result.content[0] : null;
+    if (first && typeof first.text === "string") {
+      try {
+        return JSON.parse(first.text);
+      } catch {
+        return { message: first.text };
+      }
+    }
+    return null;
+  }
+
+  function extractErrorText(result, payload) {
+    if (result && result.isError) {
+      return (payload && payload.message)
+        || (Array.isArray(result.content) && result.content[0] && result.content[0].text)
+        || "Tool call failed.";
+    }
+    return "";
+  }
+
+  function handleToolInput(params) {
+    if (!params || typeof params !== "object") return;
+    const args = (params.arguments && typeof params.arguments === "object") ? params.arguments : params;
+    if (typeof params.toolName === "string" && params.toolName) {
+      lastToolName = params.toolName;
+    }
+    lastToolArgs = { ...args };
+    if (typeof args.chatID === "string" && args.chatID) {
+      setActiveChat(args.chatID, "");
+    }
+  }
+
+  function handleToolResult(result) {
+    if (!result || typeof result !== "object") return;
+    const payload = parseToolPayload(result);
+    const errText = extractErrorText(result, payload);
+    if (errText) {
+      showBanner("status-banner", "bad", errText);
+      return;
+    }
+    if (!payload || typeof payload !== "object") return;
+
+    // 1. search_messages: { messages: [...], chats: {...}, hasMore, oldestCursor, newestCursor }
+    if (Array.isArray(payload.messages) && payload.chats && typeof payload.chats === "object") {
+      currentMode = "search";
+      lastToolName = "search_messages";
+      currentChat = null;
+      currentMessages = payload.messages;
+      currentChatsMap = payload.chats;
+      currentHasMore = Boolean(payload.hasMore);
+      currentOldestCursor = payload.oldestCursor || "";
+      currentNewestCursor = payload.newestCursor || "";
+      if (payload.messages.length > 0 && payload.messages[0].chatID) {
+        const cid = payload.messages[0].chatID;
+        const c = payload.chats[cid];
+        setActiveChat(cid, c ? c.title : "");
+      }
+      renderAll();
+      return;
+    }
+
+    // 2. list_messages: { messages: [...], hasMore, oldestCursor, newestCursor }
+    if (Array.isArray(payload.messages)) {
+      currentMode = "messages";
+      lastToolName = "list_messages";
+      currentMessages = payload.messages;
+      currentHasMore = Boolean(payload.hasMore);
+      currentOldestCursor = payload.oldestCursor || "";
+      currentNewestCursor = payload.newestCursor || "";
+      if (payload.messages.length > 0 && payload.messages[0].chatID) {
+        const cid = payload.messages[0].chatID;
+        if (!currentChat || currentChat.id !== cid) {
+          currentChat = null;
+          currentChatTitle = "";
+        }
+        setActiveChat(cid, currentChatTitle);
+        if (!lastToolArgs.chatID) lastToolArgs = { chatID: cid };
+      } else if (lastToolArgs && lastToolArgs.chatID) {
+        setActiveChat(lastToolArgs.chatID, currentChatTitle);
+      }
+      renderAll();
+      return;
+    }
+
+    // 3. get_chat: { id, title, network, participants, ... }
+    if (typeof payload.id === "string" && "network" in payload && "title" in payload) {
+      currentMode = "chat";
+      lastToolName = "get_chat";
+      currentChat = payload;
+      currentMessages = [];
+      currentChatsMap = { [payload.id]: payload };
+      currentHasMore = false;
+      currentOldestCursor = "";
+      currentNewestCursor = "";
+      setActiveChat(payload.id, payload.title || payload.id);
+      if (!lastToolArgs.chatID) lastToolArgs = { chatID: payload.id };
+      renderAll();
+      return;
+    }
+
+    // 4. focus_app result
+    if ("focused" in payload) {
+      showBanner("status-banner", "ok", payload.chatID ? "Focused chat in Vitruvian Courier." : "Brought Vitruvian Courier to front.");
+      return;
+    }
+
+    // 5. send_message result
+    if ("messageID" in payload && "chatID" in payload) {
+      showBanner("status-banner", "ok", "Message sent.");
+      return;
+    }
+
+    if (typeof payload.message === "string") {
+      showBanner("status-banner", "ok", payload.message);
+    }
+  }
+
+  // ---- MCP Apps postMessage JSON-RPC bridge ---------------------------------
+  const pending = new Map();
+  let nextId = 1;
+
+  function postRPC(msg) {
+    window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  }
+
+  function requestRPC(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      postRPC({ id, method, params });
+    });
+  }
+
+  function callTool(name, args) {
+    return requestRPC("tools/call", { name, arguments: args || {} });
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+
+    if (msg.id != null && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) {
+        reject(new Error(msg.error.message || "Host RPC error"));
+      } else {
+        resolve(msg.result);
+      }
+      return;
+    }
+
+    if (msg.method === "ui/notifications/tool-input") {
+      handleToolInput(msg.params);
+    } else if (msg.method === "ui/notifications/tool-result") {
+      handleToolResult(msg.params);
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      const p = msg.params || {};
+      applyHostContext(p.hostContext || p);
+    }
+  });
+
+  async function runAction(label, fn) {
+    if (!connected || busy) return;
+    busy = true;
+    setControlsDisabled(true);
+    renderMessagesList();
+    showBanner("status-banner", "warn", label + "…");
+    try {
+      await fn();
+    } catch (err) {
+      showBanner("status-banner", "bad", err && err.message ? err.message : "Action failed.");
+    } finally {
+      busy = false;
+      setControlsDisabled(false);
+      renderMessagesList();
+    }
+  }
+
+  async function loadChatMessages(chatID, cursor, direction) {
+    if (!chatID) return;
+    await runAction("Loading messages", async () => {
+      const args = { chatID };
+      if (cursor) args.cursor = cursor;
+      if (direction) args.direction = direction;
+      lastToolName = "list_messages";
+      lastToolArgs = args;
+      const res = await callTool("list_messages", args);
+      handleToolResult(res);
+      const err = extractErrorText(res, parseToolPayload(res));
+      if (!err) showBanner("status-banner", "ok", "Messages loaded.");
+    });
+  }
+
+  async function focusInCourier(chatID, messageID) {
+    await runAction("Focusing Vitruvian Courier", async () => {
+      const args = {};
+      if (chatID) args.chatID = chatID;
+      if (messageID) args.messageID = messageID;
+      const res = await callTool("focus_app", args);
+      handleToolResult(res);
+    });
+  }
+
+  async function sendComposerMessage() {
+    const chatID = ($("composer-chat-id").value || "").trim();
+    const text = ($("composer-text").value || "").trim();
+    if (!chatID) {
+      showBanner("status-banner", "warn", "Enter a Chat ID before sending.");
+      return;
+    }
+    if (!text) {
+      showBanner("status-banner", "warn", "Enter a message before sending.");
+      return;
+    }
+
+    const args = { chatID, text };
+    if (replyToMessageID) {
+      args.replyToMessageID = replyToMessageID;
+    }
+
+    await runAction("Sending message", async () => {
+      const res = await callTool("send_message", args);
+      const payload = parseToolPayload(res);
+      const err = extractErrorText(res, payload);
+      if (err) {
+        showBanner("status-banner", "bad", err);
+        return;
+      }
+      $("composer-text").value = "";
+      replyToMessageID = "";
+      replyToLabel = "";
+      setActiveChat(chatID, currentChatTitle);
+      showBanner("status-banner", "ok", "Message sent.");
+      if (currentMode === "messages" || currentMode === "chat") {
+        lastToolName = "list_messages";
+        lastToolArgs = { chatID };
+        const refreshRes = await callTool("list_messages", { chatID });
+        handleToolResult(refreshRes);
+      }
+    });
+  }
+
+  $("btn-send").addEventListener("click", () => {
+    const chatID = ($("composer-chat-id").value || "").trim();
+    const text = ($("composer-text").value || "").trim();
+    if (!chatID) {
+      disarmSendButton();
+      showBanner("status-banner", "warn", "Enter a Chat ID before sending.");
+      return;
+    }
+    if (!text) {
+      disarmSendButton();
+      showBanner("status-banner", "warn", "Enter a message before sending.");
+      return;
+    }
+
+    const btn = $("btn-send");
+    if (btn.dataset.armed !== "true") {
+      btn.dataset.armed = "true";
+      btn.classList.add("armed");
+      btn.textContent = "Tap again to confirm";
+      sendArmedTimer = setTimeout(disarmSendButton, CONFIRM_WINDOW_MS);
+      return;
+    }
+    disarmSendButton();
+    sendComposerMessage();
+  });
+
+  $("composer-text").addEventListener("input", disarmSendButton);
+  $("composer-chat-id").addEventListener("input", () => {
+    disarmSendButton();
+    currentChatID = ($("composer-chat-id").value || "").trim();
+    updateComposerTargetUI();
+  });
+
+  $("btn-clear-reply").addEventListener("click", () => {
+    replyToMessageID = "";
+    replyToLabel = "";
+    disarmSendButton();
+    updateComposerTargetUI();
+  });
+
+  $("btn-load-messages").addEventListener("click", () => {
+    loadChatMessages(currentChatID);
+  });
+
+  $("btn-focus").addEventListener("click", () => {
+    const chatID = ($("composer-chat-id").value || currentChatID || "").trim();
+    focusInCourier(chatID, selectedMessageID);
+  });
+
+  $("btn-refresh").addEventListener("click", () => {
+    if (!lastToolName) return;
+    runAction("Refreshing", async () => {
+      const res = await callTool(lastToolName, lastToolArgs);
+      handleToolResult(res);
+      const err = extractErrorText(res, parseToolPayload(res));
+      if (!err) showBanner("status-banner", "ok", "Refreshed.");
+    });
+  });
+
+  $("btn-older").addEventListener("click", () => {
+    if (!currentOldestCursor) return;
+    if (currentMode === "search" && lastToolName === "search_messages") {
+      runAction("Loading older results", async () => {
+        const args = { ...lastToolArgs, cursor: currentOldestCursor, direction: "before" };
+        lastToolArgs = args;
+        const res = await callTool("search_messages", args);
+        handleToolResult(res);
+      });
+    } else if (currentChatID) {
+      loadChatMessages(currentChatID, currentOldestCursor, "before");
+    }
+  });
+
+  $("btn-newer").addEventListener("click", () => {
+    if (!currentNewestCursor) return;
+    if (currentMode === "search" && lastToolName === "search_messages") {
+      runAction("Loading newer results", async () => {
+        const args = { ...lastToolArgs, cursor: currentNewestCursor, direction: "after" };
+        lastToolArgs = args;
+        const res = await callTool("search_messages", args);
+        handleToolResult(res);
+      });
+    } else if (currentChatID) {
+      loadChatMessages(currentChatID, currentNewestCursor, "after");
+    }
+  });
+
+  async function init() {
+    if (window.parent === window) {
+      setStatePill("warn", "standalone");
+      setControlsDisabled(true);
+      showBanner(
+        "standalone-hint",
+        "warn",
+        "Opened outside an MCP host. Embed this view via ui://courier/chat by calling get_chat, list_messages, or search_messages."
+      );
+      return;
+    }
+
+    try {
+      const initResult = await requestRPC("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "vitruvian-courier", version: "0.5" },
+        appCapabilities: {},
+      });
+      if (initResult && initResult.hostContext) {
+        applyHostContext(initResult.hostContext);
+      }
+      postRPC({ method: "ui/notifications/initialized", params: {} });
+      connected = true;
+      setControlsDisabled(false);
+      setStatePill("ok", "ready");
+      renderAll();
+    } catch (err) {
+      setStatePill("bad", "disconnected");
+      setControlsDisabled(true);
+      showBanner("status-banner", "bad", err && err.message ? err.message : "Failed to initialize MCP App host bridge.");
+    }
+  }
+
+  setControlsDisabled(true);
+  updateComposerTargetUI();
+  init();
+})();
+</script>
+</body>
+</html>

@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "localapi",
     srcs = [
+        "app.go",
         "events.go",
         "markdown.go",
         "pair.go",
@@ -11,6 +12,7 @@ go_library(
         "server.go",
         "tools.go",
     ],
+    embedsrcs = ["chat_app.html"],
     importpath = "github.com/VitruvianSoftware/vitruvian-courier/engine/internal/localapi",
     visibility = ["//apps/desktop/vitruvian-courier/engine:__subpackages__"],
     deps = [
