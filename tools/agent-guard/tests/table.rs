@@ -182,6 +182,10 @@ fn messages_name_the_replacement() {
         ("git push", "bazel run //tools/git:push"),
         ("git rebase origin/main", "bazel run //tools/git:sync"),
         (
+            "git clone https://github.com/google/artemis.git /tmp/artemis",
+            "bazel run //tools/git:clone -- <url> <dest>",
+        ),
+        (
             "git worktree add ../x -b y",
             "bazel run //tools/worktree -- <branch>",
         ),

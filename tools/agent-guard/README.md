@@ -455,7 +455,8 @@ another branch; until one lands, the refusal says so and points to James.
 | `git-branch` | `git checkout -b`/`<branch>`, `git switch`, `git branch <new>`/`-m`, `gh pr checkout` | `bazel run //tools/worktree -- <branch> [base]` |
 | | `git branch -d/-D` | `bazel run //tools/worktree -- --remove <branch> --delete-branch` or `--prune` |
 | `git-worktree` | `git worktree add/remove/prune/lock/unlock`, `rm -r` of a worktree | `bazel run //tools/worktree` with `--detach <ref>`, `--remove`, `--prune`, `--lock`/`--unlock` |
-| `git-other` | any other git verb that writes: `config` writes, `remote add`, `clean` (except `-n`), `gc`, `clone`, ...; a `git fetch`/`pull` that names where it writes (`src:dst` refspec, `--refmap`, `-c remote.*`/`url.*`) | no target: tell James |
+| `git-other` | any other git verb that writes: `config` writes, `remote add`, `clean` (except `-n`), `gc`, ...; a `git fetch`/`pull` that names where it writes (`src:dst` refspec, `--refmap`, `-c remote.*`/`url.*`) | no target: tell James |
+| | `git clone` | `bazel run //tools/git:clone -- <url> <dest>` |
 | `gh-pr` | `gh pr create` | `bazel run //tools/agent-app -- pr-create` (PR #3427) |
 | | `gh pr merge` (with or without `--auto`), the auto-merge MCP tool | `bazel run //tools/agent-app -- pr-enqueue <pr>` |
 | | `gh pr edit/comment/ready/close/review` | `pr-edit`, `pr-comment`, `pr-ready` are planned in agent-app: tell James |
