@@ -461,6 +461,10 @@ impl ContinuityState {
         self.clipboard_sync_enabled.store(enabled, Ordering::SeqCst);
     }
 
+    pub(crate) fn notifier(&self) -> Option<&Arc<Notifier>> {
+        self.notifier.as_ref()
+    }
+
     pub fn record_phone_clipboard(&self, text: &str) -> String {
         let hash = sha256_hex(text.as_bytes());
         if let Ok(mut g) = self.echo.lock() {

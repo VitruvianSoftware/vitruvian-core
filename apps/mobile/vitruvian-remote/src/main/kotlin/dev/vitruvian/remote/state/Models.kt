@@ -679,6 +679,19 @@ public interface BridgeControl {
 }
 
 /**
+ * Port for persisted Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) folder grants used by
+ * [SafFileTools]. Kept separate from [BridgeControl] so existing bridge test doubles do not need
+ * SAF plumbing.
+ */
+public interface SafControl {
+  public fun roots(): List<SafRootSummary>
+
+  public fun requestAddFolder()
+
+  public fun revokeFolder(rootId: String): Boolean
+}
+
+/**
  * The phone's on-device announcement voices (Google's ML Kit voices), as a port for the same reason
  * as [BridgeControl]: listing, downloading and playing them needs a `Context`. Null in previews and
  * tests, and the picker is then not drawn.
@@ -750,7 +763,9 @@ public object RemoteSection {
   public const val WINDOW: String = "window"
   public const val OUTPUT: String = "output"
   public const val AGENT: String = "agent"
+  public const val COMMANDS: String = "commands"
   public const val MACROS: String = "macros"
+  public const val KDE_LAN: String = "kde_lan"
   public const val CLIPBOARD: String = "clipboard"
   public const val POWER: String = "power"
 }

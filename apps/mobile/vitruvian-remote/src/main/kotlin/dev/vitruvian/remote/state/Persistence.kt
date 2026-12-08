@@ -62,6 +62,7 @@ private const val KEY_DEVICE_NAME = "deviceName"
 private const val KEY_HUB_KEEP_SCREEN_ON = "hubKeepScreenOn"
 private const val KEY_HUB_DIM_ON_SLEEP = "hubDimOnSleep"
 private const val KEY_HUB_SELECTED_SHOW = "hubSelectedShow"
+private const val KEY_INPUT_TRANSPORT_MODE = "inputTransportMode"
 private const val KEY_NOTIFICATION_MIRROR = "notificationMirrorEnabled"
 private const val KEY_NOTIFICATION_FILTER_MODE = "notificationFilterMode"
 private const val KEY_NOTIFICATION_FILTER_PACKAGES = "notificationFilterPackages"
@@ -470,6 +471,13 @@ public class Persistence public constructor(private val prefs: PrefsStore) {
   public var hubSelectedShow: String
     get() = prefs.getString(KEY_HUB_SELECTED_SHOW, "").orEmpty()
     set(value) = prefs.edit().putString(KEY_HUB_SELECTED_SHOW, value.trim()).apply()
+
+  /** Preferred trackpad/keyboard transport (`auto`, `hid`, `agent`). Default `auto`. */
+  public var inputTransportMode: InputTransportMode
+    get() =
+        InputTransportMode.fromWire(
+            prefs.getString(KEY_INPUT_TRANSPORT_MODE, InputTransportMode.Auto.wire))
+    set(value) = prefs.edit().putString(KEY_INPUT_TRANSPORT_MODE, value.wire).apply()
 
   /** Opt-in live notification mirroring to the paired Mac. Default off. */
   public var notificationMirrorEnabled: Boolean

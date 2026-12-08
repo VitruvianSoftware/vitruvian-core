@@ -139,9 +139,6 @@ public struct ContinuityClient: Sendable {
         queryItems: [URLQueryItem] = [],
         object: [String: Any]? = nil
     ) -> Result<Data, ContinuityError> {
-        guard let token = readToken() else {
-            return .failure(.missingToken)
-        }
         let body: Data?
         if let object {
             guard let encoded = try? JSONSerialization.data(withJSONObject: object) else {
@@ -151,6 +148,18 @@ public struct ContinuityClient: Sendable {
         } else {
             body = nil
         }
+        return requestRawData(method: method, path: path, queryItems: queryItems, rawBody: body)
+    }
+
+    public func requestRawData(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        rawBody: Data? = nil
+    ) -> Result<Data, ContinuityError> {
+        guard let token = readToken() else {
+            return .failure(.missingToken)
+        }
         let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var components = URLComponents(url: baseURL.appendingPathComponent(clean), resolvingAgainstBaseURL: false)
         if !queryItems.isEmpty {
@@ -159,7 +168,7 @@ public struct ContinuityClient: Sendable {
         guard let url = components?.url else {
             return .failure(.requestFailed("Invalid request URL."))
         }
-        switch transport(method, url, token, body) {
+        switch transport(method, url, token, rawBody) {
         case .failure(let err):
             return .failure(err)
         case .success(let resp):

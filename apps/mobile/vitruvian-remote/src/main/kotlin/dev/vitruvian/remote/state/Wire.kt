@@ -1547,6 +1547,57 @@ public data class AgentPauseMusicState(
     val lastCallState: String,
 )
 
+/** One allow-listed Mac command from `GET /v1/commands` (`runcommand`). */
+public data class AgentCommandItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    val kind: String,
+)
+
+/** `GET /v1/commands` response. */
+public data class AgentCommandsState(
+    val allowlistOnly: Boolean,
+    val configPath: String,
+    val commands: List<AgentCommandItem>,
+)
+
+/** `POST /v1/commands/run` response. */
+public data class AgentCommandRunResult(
+    val id: String,
+    val name: String,
+    val exitCode: Int,
+    val stdout: String,
+    val stderr: String,
+    val timedOut: Boolean,
+    val durationMs: Int,
+)
+
+/** One discovered or paired KDE Connect LAN peer (`GET /v1/kdeconnect/peers`). */
+public data class AgentKdePeer(
+    val deviceId: String,
+    val name: String,
+    val type: String,
+    val address: String,
+    val tcpPort: Int,
+    val state: String,
+    val verificationKey: String,
+    val trusted: Boolean,
+    val batteryPercent: Int?,
+    val batteryCharging: Boolean?,
+    val lastSeenEpochSecs: Long,
+)
+
+/** `GET /v1/kdeconnect/peers` response. */
+public data class AgentKdePeersState(
+    val enabled: Boolean,
+    val reason: String,
+    val localDeviceId: String,
+    val localDeviceName: String,
+    val tcpPort: Int,
+    val peers: List<AgentKdePeer>,
+)
+
 /** Pure-JVM wire codecs for Slice 3 endpoints and `/v1/pausemusic`. */
 public object Slice3Wire {
   private fun readObject(json: String): Map<*, *> =
@@ -1763,5 +1814,185 @@ public object Slice3Wire {
       append(':').append(resumeAfterCall)
     }
     append('}')
+  }
+}
+
+/**
+ * Pure-JVM wire codecs for Slice 4 endpoints (`/v1/input/…`, `/v1/commands…`, `/v1/kdeconnect/…`).
+ */
+public object Slice4Wire {
+  private fun readObject(json: String): Map<*, *> =
+      runCatching { JsonReader(json).readValue() as? Map<*, *> }.getOrNull() ?: emptyMap<Any, Any>()
+
+  private fun appendFieldSep(sb: StringBuilder, first: Boolean): Boolean {
+    if (!first) sb.append(',')
+    return false
+  }
+
+  public fun encodeInputPointerBody(
+      dx: Float? = null,
+      dy: Float? = null,
+      scrollDx: Float? = null,
+      scrollDy: Float? = null,
+      button: String? = null,
+      action: String? = null,
+  ): String = buildString {
+    append('{')
+    var first = true
+    if (dx != null && dx.isFinite()) {
+      first = appendFieldSep(this, first)
+      jsonQuote("dx")
+      append(':').append(dx.toDouble())
+    }
+    if (dy != null && dy.isFinite()) {
+      first = appendFieldSep(this, first)
+      jsonQuote("dy")
+      append(':').append(dy.toDouble())
+    }
+    if (scrollDx != null && scrollDx.isFinite()) {
+      first = appendFieldSep(this, first)
+      jsonQuote("scroll_dx")
+      append(':').append(scrollDx.toDouble())
+    }
+    if (scrollDy != null && scrollDy.isFinite()) {
+      first = appendFieldSep(this, first)
+      jsonQuote("scroll_dy")
+      append(':').append(scrollDy.toDouble())
+    }
+    if (!button.isNullOrBlank()) {
+      first = appendFieldSep(this, first)
+      jsonQuote("button")
+      append(':')
+      jsonQuote(button.trim())
+    }
+    if (!action.isNullOrBlank()) {
+      appendFieldSep(this, first)
+      jsonQuote("action")
+      append(':')
+      jsonQuote(action.trim())
+    }
+    append('}')
+  }
+
+  public fun encodeInputTextBody(text: String): String = buildString {
+    append('{')
+    jsonQuote("text")
+    append(':')
+    jsonQuote(text)
+    append('}')
+  }
+
+  public fun encodeInputKeyBody(key: String, modifiers: List<String> = emptyList()): String =
+      buildString {
+        append('{')
+        jsonQuote("key")
+        append(':')
+        jsonQuote(key)
+        if (modifiers.isNotEmpty()) {
+          append(',')
+          jsonQuote("modifiers")
+          append(":[")
+          modifiers.forEachIndexed { idx, m ->
+            if (idx > 0) append(',')
+            jsonQuote(m)
+          }
+          append(']')
+        }
+        append('}')
+      }
+
+  public fun parseCommands(json: String): AgentCommandsState {
+    val o = readObject(json)
+    val commands =
+        (o["commands"] as? List<*>).orEmpty().mapNotNull { item ->
+          val m = item as? Map<*, *> ?: return@mapNotNull null
+          val id = (m["id"] as? String)?.trim().orEmpty()
+          if (id.isEmpty()) return@mapNotNull null
+          AgentCommandItem(
+              id = id,
+              name = (m["name"] as? String).orEmpty().ifBlank { id },
+              description = (m["description"] as? String).orEmpty(),
+              kind = (m["kind"] as? String).orEmpty().ifBlank { "shell" },
+          )
+        }
+    return AgentCommandsState(
+        allowlistOnly = (o["allowlist_only"] as? Boolean) ?: false,
+        configPath = (o["config_path"] as? String).orEmpty(),
+        commands = commands,
+    )
+  }
+
+  public fun encodeCommandRunBody(id: String): String = buildString {
+    append('{')
+    jsonQuote("id")
+    append(':')
+    jsonQuote(id)
+    append('}')
+  }
+
+  public fun parseCommandRunResult(json: String): AgentCommandRunResult {
+    val o = readObject(json)
+    return AgentCommandRunResult(
+        id = (o["id"] as? String).orEmpty(),
+        name = (o["name"] as? String).orEmpty(),
+        exitCode = (o["exit_code"] as? Number)?.toInt() ?: 0,
+        stdout = (o["stdout"] as? String).orEmpty(),
+        stderr = (o["stderr"] as? String).orEmpty(),
+        timedOut = (o["timed_out"] as? Boolean) ?: false,
+        durationMs = (o["duration_ms"] as? Number)?.toInt() ?: 0,
+    )
+  }
+
+  private fun parseKdePeerMap(m: Map<*, *>): AgentKdePeer? {
+    val id = (m["device_id"] as? String)?.trim().orEmpty()
+    if (id.isEmpty()) return null
+    return AgentKdePeer(
+        deviceId = id,
+        name = (m["name"] as? String).orEmpty().ifBlank { id },
+        type = (m["type"] as? String).orEmpty().ifBlank { "unknown" },
+        address = (m["address"] as? String).orEmpty(),
+        tcpPort = (m["tcp_port"] as? Number)?.toInt() ?: 1716,
+        state = (m["state"] as? String).orEmpty().ifBlank { "unpaired" },
+        verificationKey = (m["verification_key"] as? String).orEmpty(),
+        trusted = (m["trusted"] as? Boolean) ?: false,
+        batteryPercent = (m["battery_percent"] as? Number)?.toInt(),
+        batteryCharging = m["battery_charging"] as? Boolean,
+        lastSeenEpochSecs = (m["last_seen_epoch_secs"] as? Number)?.toLong() ?: 0L,
+    )
+  }
+
+  public fun parseKdePeers(json: String): AgentKdePeersState {
+    val o = readObject(json)
+    val peers =
+        (o["peers"] as? List<*>).orEmpty().mapNotNull { item ->
+          val m = item as? Map<*, *> ?: return@mapNotNull null
+          parseKdePeerMap(m)
+        }
+    return AgentKdePeersState(
+        enabled = (o["enabled"] as? Boolean) ?: false,
+        reason = (o["reason"] as? String).orEmpty(),
+        localDeviceId = (o["local_device_id"] as? String).orEmpty(),
+        localDeviceName = (o["local_device_name"] as? String).orEmpty(),
+        tcpPort = (o["tcp_port"] as? Number)?.toInt() ?: 1716,
+        peers = peers,
+    )
+  }
+
+  public fun encodeKdePairBody(deviceId: String, action: String): String = buildString {
+    append('{')
+    jsonQuote("device_id")
+    append(':')
+    jsonQuote(deviceId)
+    append(',')
+    jsonQuote("action")
+    append(':')
+    jsonQuote(action)
+    append('}')
+  }
+
+  public fun parseKdePairResult(json: String): AgentKdePeer? {
+    val o = readObject(json)
+    val peerMap = o["peer"] as? Map<*, *> ?: return null
+    return parseKdePeerMap(peerMap)
   }
 }

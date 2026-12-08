@@ -74,6 +74,7 @@ kt_android_library(
             "src/main/kotlin/dev/vitruvian/remote/state/Markdown.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/ScreenPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Slice3Policy.kt",
+            "src/main/kotlin/dev/vitruvian/remote/state/Slice4Policy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/WakeOnLan.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Wire.kt",
             "src/main/kotlin/dev/vitruvian/remote/trackpad/Tuning.kt",
@@ -525,6 +526,7 @@ kt_jvm_library(
         # or a width that is not clamped, returns something an agent reads
         # happily and then taps the wrong thing with.
         "src/main/kotlin/dev/vitruvian/remote/state/ScreenPolicy.kt",
+        "src/main/kotlin/dev/vitruvian/remote/state/Slice4Policy.kt",
     ],
     deps = [":wire"],
 )
@@ -536,6 +538,7 @@ kt_jvm_test(
         "src/test/kotlin/dev/vitruvian/remote/state/CommsPolicyTest.kt",
         "src/test/kotlin/dev/vitruvian/remote/state/ContinuityPolicyTest.kt",
         "src/test/kotlin/dev/vitruvian/remote/state/Slice3PolicyTest.kt",
+        "src/test/kotlin/dev/vitruvian/remote/state/Slice4PolicyTest.kt",
     ],
     test_class = "dev.vitruvian.remote.state.BridgePolicyTest",
     deps = [

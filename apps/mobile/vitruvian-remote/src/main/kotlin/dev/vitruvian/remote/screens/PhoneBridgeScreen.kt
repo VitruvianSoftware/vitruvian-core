@@ -580,4 +580,60 @@ private fun CommsMirrorSection(state: RemoteState) {
       style = VitruvianType.listSub,
       color = colors.textDim,
   )
+
+  Rule()
+
+  // --- Shared Phone Folders (SAF) ----------------------------------------
+  LaunchedEffect(state) { state.refreshSafRoots() }
+  Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(Space.s1),
+    ) {
+      Label("Shared Phone Folders (SAF)")
+      VText(
+          text =
+              "Grant individual folders to browse from your Mac. Deletions always require approval unless the trust window is open.",
+          style = VitruvianType.listSub,
+          color = colors.textDim,
+      )
+    }
+    VButton(
+        label = "Add folder",
+        onClick = state::addSafFolder,
+        variant = ButtonVariant.Primary,
+    )
+  }
+
+  if (state.safRoots.isEmpty()) {
+    Plate {
+      VText(
+          text = "No folders shared yet. Tap Add folder to grant one via the Android file picker.",
+          style = VitruvianType.listSub,
+          color = colors.textDim,
+      )
+    }
+  } else {
+    Plate {
+      Column {
+        state.safRoots.forEachIndexed { idx, root ->
+          if (idx > 0) Rule()
+          ListItem(
+              title = root.displayName,
+              subtitle =
+                  if (root.writable) "Read & write · ${root.rootId}"
+                  else "Read only · ${root.rootId}",
+              status = StatusTone.Ok,
+              contentPadding = PaddingValues(vertical = Space.s2),
+          ) {
+            VButton("Revoke", { state.revokeSafFolder(root.rootId) })
+          }
+        }
+      }
+    }
+  }
 }

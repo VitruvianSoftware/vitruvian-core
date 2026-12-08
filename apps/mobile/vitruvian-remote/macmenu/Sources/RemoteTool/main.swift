@@ -66,6 +66,18 @@ let smsPanel = tool.panel(
     }
 )
 
+let phoneFilesPanel = tool.panel(
+    RemoteToolController.phoneFilesPanelID,
+    onOpen: { app, _ in
+        let tree = controller.phoneFilesPage()
+        controller.syncClosedIslandStatus(to: app)
+        return tree
+    },
+    onEvent: { app, _, event in
+        controller.handlePhoneFilesEvent(event, app: app)
+    }
+)
+
 for commandID in RemoteToolController.Command.all {
     tool.command(commandID) { app in
         try controller.runCommand(commandID, app: app)
@@ -92,6 +104,9 @@ tool.every(seconds: 5) { app in
     }
     if smsPanel.isOpen {
         _ = smsPanel.render(RemotePages.smsPage(state))
+    }
+    if phoneFilesPanel.isOpen {
+        _ = phoneFilesPanel.render(RemotePages.phoneFilesPage(state))
     }
 }
 

@@ -35,12 +35,14 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.vitruvian.remote.MainActivity
 import dev.vitruvian.remote.R
+import dev.vitruvian.remote.commands.PhoneCommandTools
 import dev.vitruvian.remote.comms.CommsEventBus
 import dev.vitruvian.remote.comms.CommsTools
 import dev.vitruvian.remote.comms.TelephonyAndSmsMonitor
 import dev.vitruvian.remote.continuity.ContinuityBridgeTools
 import dev.vitruvian.remote.continuity.RingManager
 import dev.vitruvian.remote.continuity.TelemetryCollector
+import dev.vitruvian.remote.files.SafFileTools
 import dev.vitruvian.remote.media.PhoneMediaAndVolumeTools
 import dev.vitruvian.remote.media.PhoneMediaMonitor
 import dev.vitruvian.remote.state.AgentClient
@@ -120,6 +122,8 @@ public class PhoneBridgeService : Service() {
     registry.registerAll(ContinuityBridgeTools.all(applicationContext) { activeHost })
     registry.registerAll(CommsTools.all(applicationContext))
     registry.registerAll(PhoneMediaAndVolumeTools.all(applicationContext))
+    registry.registerAll(SafFileTools.all(applicationContext))
+    registry.registerAll(PhoneCommandTools.all(applicationContext))
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

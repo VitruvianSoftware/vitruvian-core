@@ -216,6 +216,10 @@ fn main() {
         std::env::var("VITRUVIAN_REMOTE_PAUSE_ON_CALL").as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE")
     );
+    let mut kdeconnect_lan = matches!(
+        std::env::var("VITRUVIAN_REMOTE_KDECONNECT_LAN").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE")
+    );
     let mut interval = Duration::from_secs(2);
     let mut config_dir = String::new();
     let mut kube_cfg = String::new();
@@ -271,6 +275,13 @@ fn main() {
                     pause_on_call = v == "true" || v == "1";
                 } else {
                     pause_on_call = true;
+                }
+            }
+            "kdeconnect-lan" => {
+                if let Some(ref v) = val_opt {
+                    kdeconnect_lan = v == "true" || v == "1";
+                } else {
+                    kdeconnect_lan = true;
                 }
             }
             "interval" => {
@@ -373,9 +384,14 @@ fn main() {
     let cancel_bg = cancel.clone();
     thread::spawn(move || sampler_bg.run(cancel_bg));
 
-    let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok)).with_lan(lan);
+    let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok))
+        .with_lan(lan)
+        .with_kdeconnect_lan(kdeconnect_lan);
     if pause_on_call {
         srv.comms.pause_music.set_config(Some(true), None);
+    }
+    if kdeconnect_lan {
+        srv.kdeconnect_lan.start(cancel.clone(), srv.kde_lan_deps());
     }
     match repair_claude_hooks(&srv.claude_settings, &srv.hook_command) {
         Ok(Some(msg)) => log_line(&format!("claude hooks: {msg}")),

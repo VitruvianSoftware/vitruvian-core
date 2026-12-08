@@ -1137,4 +1137,49 @@ public class WireTest {
     assertFalse(HubWire.isSameOrigin("https://github.com/vitruvian", "http://192.168.1.42:8765"))
     assertFalse(HubWire.isSameOrigin("http://192.168.1.42:9999/other", "http://192.168.1.42:8765"))
   }
+
+  @Test
+  fun `Slice4Wire encodes input bodies and decodes commands and kdeconnect peers`() {
+    val ptrBody =
+        Slice4Wire.encodeInputPointerBody(dx = 12.5f, dy = -4.0f, button = "left", action = "click")
+    val ptrObj = JsonReader(ptrBody).readValue() as Map<*, *>
+    assertEquals(12.5, (ptrObj["dx"] as Number).toDouble(), 0.001)
+    assertEquals(-4.0, (ptrObj["dy"] as Number).toDouble(), 0.001)
+    assertEquals("left", ptrObj["button"])
+    assertEquals("click", ptrObj["action"])
+
+    val txtBody = Slice4Wire.encodeInputTextBody("Hello 👋\nWorld")
+    val txtObj = JsonReader(txtBody).readValue() as Map<*, *>
+    assertEquals("Hello 👋\nWorld", txtObj["text"])
+
+    val keyBody = Slice4Wire.encodeInputKeyBody("space", listOf("cmd"))
+    val keyObj = JsonReader(keyBody).readValue() as Map<*, *>
+    assertEquals("space", keyObj["key"])
+    assertEquals(listOf("cmd"), keyObj["modifiers"])
+
+    val cmds =
+        Slice4Wire.parseCommands(
+            """{"allowlist_only":true,"config_path":"/Users/test/.config/vitruvian-remote-agent/commands.json","commands":[{"id":"lock","name":"Lock Screen","description":"Locks the Mac","kind":"shell"}]}""")
+    assertTrue(cmds.allowlistOnly)
+    assertEquals(1, cmds.commands.size)
+    assertEquals("lock", cmds.commands[0].id)
+    assertEquals("Lock Screen", cmds.commands[0].name)
+
+    val runRes =
+        Slice4Wire.parseCommandRunResult(
+            """{"id":"lock","name":"Lock Screen","exit_code":0,"stdout":"done","stderr":"","timed_out":false,"duration_ms":18}""")
+    assertEquals(0, runRes.exitCode)
+    assertEquals("done", runRes.stdout)
+    assertEquals(18, runRes.durationMs)
+
+    val peers =
+        Slice4Wire.parseKdePeers(
+            """{"enabled":true,"reason":"","local_device_id":"abc","local_device_name":"MacStudio","tcp_port":1716,"peers":[{"device_id":"pixel9","name":"Pixel 9","type":"phone","address":"192.168.1.44","tcp_port":1716,"state":"requested_by_peer","verification_key":"0011 2233 4455 6677 8899 aabb ccdd eeff","trusted":false,"battery_percent":84,"battery_charging":true,"last_seen_epoch_secs":1765161000}]}""")
+    assertTrue(peers.enabled)
+    assertEquals(1716, peers.tcpPort)
+    assertEquals(1, peers.peers.size)
+    assertEquals("requested_by_peer", peers.peers[0].state)
+    assertEquals(84, peers.peers[0].batteryPercent)
+    assertEquals(true, peers.peers[0].batteryCharging)
+  }
 }

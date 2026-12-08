@@ -907,6 +907,61 @@ public class AgentClient(
         parsePauseMusic(post("/v1/pausemusic", body))
       }
 
+  public suspend fun inputPointer(
+      dx: Float? = null,
+      dy: Float? = null,
+      scrollDx: Float? = null,
+      scrollDy: Float? = null,
+      button: String? = null,
+      action: String? = null,
+  ) {
+    withContext(Dispatchers.IO) {
+      val body =
+          Slice4Wire.encodeInputPointerBody(
+              dx = dx,
+              dy = dy,
+              scrollDx = scrollDx,
+              scrollDy = scrollDy,
+              button = button,
+              action = action,
+          )
+      post("/v1/input/pointer", body)
+    }
+  }
+
+  public suspend fun inputText(text: String) {
+    withContext(Dispatchers.IO) {
+      val body = Slice4Wire.encodeInputTextBody(text)
+      post("/v1/input/text", body)
+    }
+  }
+
+  public suspend fun inputKey(key: String, modifiers: List<String> = emptyList()) {
+    withContext(Dispatchers.IO) {
+      val body = Slice4Wire.encodeInputKeyBody(key = key, modifiers = modifiers)
+      post("/v1/input/key", body)
+    }
+  }
+
+  public suspend fun commands(): AgentCommandsState =
+      withContext(Dispatchers.IO) { parseCommands(get("/v1/commands")) }
+
+  public suspend fun runConfiguredCommand(id: String): AgentCommandRunResult =
+      withContext(Dispatchers.IO) {
+        val body = Slice4Wire.encodeCommandRunBody(id)
+        parseCommandRunResult(
+            post("/v1/commands/run", body, readTimeoutMs = LONG_ACTION_TIMEOUT_MS))
+      }
+
+  public suspend fun kdePeers(): AgentKdePeersState =
+      withContext(Dispatchers.IO) { parseKdePeers(get("/v1/kdeconnect/peers")) }
+
+  public suspend fun kdePair(deviceId: String, action: String): AgentKdePeer? =
+      withContext(Dispatchers.IO) {
+        val body = Slice4Wire.encodeKdePairBody(deviceId = deviceId, action = action)
+        parseKdePairResult(post("/v1/kdeconnect/pair", body))
+      }
+
   public suspend fun power(action: String) {
     withContext(Dispatchers.IO) { post("/v1/power", JSONObject().put("action", action).toString()) }
   }
@@ -2043,6 +2098,15 @@ public class AgentClient(
 
     public fun parsePauseMusic(json: String): AgentPauseMusicState =
         Slice3Wire.parsePauseMusic(json)
+
+    public fun parseCommands(json: String): AgentCommandsState = Slice4Wire.parseCommands(json)
+
+    public fun parseCommandRunResult(json: String): AgentCommandRunResult =
+        Slice4Wire.parseCommandRunResult(json)
+
+    public fun parseKdePeers(json: String): AgentKdePeersState = Slice4Wire.parseKdePeers(json)
+
+    public fun parseKdePairResult(json: String): AgentKdePeer? = Slice4Wire.parseKdePairResult(json)
 
     public fun parseSessions(json: String): AgentSessions {
       val o = JSONObject(json)

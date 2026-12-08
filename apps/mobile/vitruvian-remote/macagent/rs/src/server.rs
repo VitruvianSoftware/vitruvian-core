@@ -46,6 +46,8 @@ use crate::hub::{
     extract_cookie, is_hub_proxy_path, HubProxy, HUB_COOKIE_NAME, HUB_SESSION_QUERY_KEY,
 };
 use crate::hubpair::{handle_pair_ask, handle_pair_cancel, handle_pair_status, PairRegistry};
+use crate::input_commands::InputAndCommandsState;
+use crate::kdeconnect_lan::{KdeConnectLanService, KdeLanBridgeDeps};
 use crate::mcp::{handle_mcp_phone, is_loopback_host};
 use crate::media::MediaAndAudioState;
 use crate::notify::{Notification, ERR_NOTIFY_DISABLED, ERR_NOTIFY_NOT_CONFIGURED};
@@ -56,6 +58,11 @@ use crate::permission::{
     handle_permission_enabled, handle_permission_list, PermissionBroker,
 };
 use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
+use crate::phone_files::{
+    handle_phone_commands_get, handle_phone_commands_run, handle_phone_files_delete,
+    handle_phone_files_download, handle_phone_files_list, handle_phone_files_roots,
+    handle_phone_files_upload,
+};
 use crate::presenter::PresenterAndInhibitState;
 use crate::questions::{
     get_form_wait, handle_question_answer, handle_question_ask, handle_question_busy,
@@ -113,6 +120,8 @@ pub struct Server {
     pub comms: Arc<CommsState>,
     pub media_audio: Arc<MediaAndAudioState>,
     pub presenter: Arc<PresenterAndInhibitState>,
+    pub input_commands: Arc<InputAndCommandsState>,
+    pub kdeconnect_lan: Arc<KdeConnectLanService>,
     pub perms: Arc<PermissionBroker>,
     pub questions: Arc<QuestionBroker>,
     /// Vitruvian Hub's screen pairing requests (v1.20, `hubpair`).
@@ -160,6 +169,8 @@ impl Server {
         let hook_command =
             hook_command_line_for_dir(&store.dir().to_string_lossy()).unwrap_or_default();
         let continuity = Arc::new(ContinuityState::new(Some(Arc::clone(sampler.notifier()))));
+        let input_commands = Arc::new(InputAndCommandsState::new(store.dir()));
+        let kdeconnect_lan = Arc::new(KdeConnectLanService::new(store.dir(), false));
         Arc::new(Self {
             sampler,
             store,
@@ -173,6 +184,8 @@ impl Server {
             comms: Arc::new(CommsState::new()),
             media_audio: Arc::new(MediaAndAudioState::new()),
             presenter: Arc::new(PresenterAndInhibitState::new()),
+            input_commands,
+            kdeconnect_lan,
             perms: Arc::new(PermissionBroker::new()),
             questions: Arc::new(QuestionBroker::new()),
             hub_pairs: Arc::new(PairRegistry::new()),
@@ -233,6 +246,24 @@ impl Server {
             s.lan_enabled = enabled;
         }
         self
+    }
+
+    pub fn with_kdeconnect_lan(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.kdeconnect_lan = Arc::new(KdeConnectLanService::new(s.store.dir(), enabled));
+        }
+        self
+    }
+
+    pub fn kde_lan_deps(&self) -> KdeLanBridgeDeps {
+        KdeLanBridgeDeps {
+            continuity: Arc::clone(&self.continuity),
+            comms: Arc::clone(&self.comms),
+            media_audio: Arc::clone(&self.media_audio),
+            presenter: Arc::clone(&self.presenter),
+            input_commands: Arc::clone(&self.input_commands),
+            downloads_dir: None,
+        }
     }
 
     pub fn with_hub(mut self: Arc<Self>, hub: Arc<HubProxy>) -> Arc<Self> {
@@ -667,6 +698,49 @@ impl Server {
                 self.act(r, |r2| self.presenter.handle_phone_lock(&self.phone, r2))
             }),
 
+            // --- KDE Connect Slice 4: Input Fallback, Commands, SAF Files, KDE Connect LAN ---
+            "/v1/input/pointer" => self.post_only(req, |r| {
+                self.act(r, |r2| self.input_commands.handle_input_pointer(r2))
+            }),
+            "/v1/input/text" => self.post_only(req, |r| {
+                self.act(r, |r2| self.input_commands.handle_input_text(r2))
+            }),
+            "/v1/input/key" => self.post_only(req, |r| {
+                self.act(r, |r2| self.input_commands.handle_input_key(r2))
+            }),
+            "/v1/commands" => self.get_only(req, |_| self.input_commands.handle_commands_get()),
+            "/v1/commands/run" => self.post_only(req, |r| {
+                self.act(r, |r2| self.input_commands.handle_commands_run(r2))
+            }),
+            "/v1/phone/commands" => self.get_only(req, |r| {
+                self.act(r, |r2| handle_phone_commands_get(&self.phone, r2))
+            }),
+            "/v1/phone/commands/run" => self.post_only(req, |r| {
+                self.act(r, |r2| handle_phone_commands_run(&self.phone, r2))
+            }),
+            "/v1/phone/files/roots" => self.get_only(req, |r| {
+                self.act(r, |r2| handle_phone_files_roots(&self.phone, r2))
+            }),
+            "/v1/phone/files/list" => self.get_only(req, |r| {
+                self.act(r, |r2| handle_phone_files_list(&self.phone, r2))
+            }),
+            "/v1/phone/files/download" => self.get_only(req, |r| {
+                self.act(r, |r2| handle_phone_files_download(&self.phone, r2))
+            }),
+            "/v1/phone/files/upload" => self.post_only(req, |r| {
+                self.act(r, |r2| handle_phone_files_upload(&self.phone, r2))
+            }),
+            "/v1/phone/files" => match req.method.as_str() {
+                "DELETE" => self.act(req, |r| handle_phone_files_delete(&self.phone, r)),
+                _ => HttpResponse::method_not_allowed("DELETE"),
+            },
+            "/v1/kdeconnect/peers" => self.get_only(req, |r| {
+                self.act(r, |_| self.kdeconnect_lan.handle_peers_get())
+            }),
+            "/v1/kdeconnect/pair" => self.post_only(req, |r| {
+                self.act(r, |r2| self.kdeconnect_lan.handle_pair_post(r2))
+            }),
+
             _ if is_hub_proxy_path(path) => self.hub.handle_proxy(req, &self.store),
 
             _ => HttpResponse::error(404, "not found"),
@@ -1001,6 +1075,12 @@ impl Server {
         };
         if exec_req.command.trim().is_empty() {
             return HttpResponse::error(400, "command is required");
+        }
+        if let Err(e) = self
+            .input_commands
+            .check_exec_allowed(&exec_req.kind, &exec_req.command)
+        {
+            return HttpResponse::error(403, &e);
         }
         log_act(&exec_req.kind, &exec_req.command);
         match run_act(&exec_req, &req.cancel) {

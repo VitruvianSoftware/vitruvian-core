@@ -123,6 +123,14 @@ public enum RemotePages {
         public var smsConfirmingSend: Bool
         public var phoneMedia: PhoneMediaState
         public var phoneVolume: PhoneVolumeState
+        public var macCommands: MacCommandsState
+        public var phoneCommands: PhoneCommandsState
+        public var phoneSafRoots: [PhoneSafRoot]
+        public var selectedSafRootId: String?
+        public var currentSafPath: String
+        public var phoneSafEntries: [PhoneSafEntry]
+        public var confirmingSafDeletePath: String?
+        public var kdePeers: KdeConnectPeersState
 
         public init(
             profile: RemoteProfile,
@@ -159,7 +167,15 @@ public enum RemotePages {
             smsBodyDraft: String = "",
             smsConfirmingSend: Bool = false,
             phoneMedia: PhoneMediaState = PhoneMediaState(),
-            phoneVolume: PhoneVolumeState = PhoneVolumeState()
+            phoneVolume: PhoneVolumeState = PhoneVolumeState(),
+            macCommands: MacCommandsState = MacCommandsState(),
+            phoneCommands: PhoneCommandsState = PhoneCommandsState(),
+            phoneSafRoots: [PhoneSafRoot] = [],
+            selectedSafRootId: String? = nil,
+            currentSafPath: String = "",
+            phoneSafEntries: [PhoneSafEntry] = [],
+            confirmingSafDeletePath: String? = nil,
+            kdePeers: KdeConnectPeersState = KdeConnectPeersState()
         ) {
             self.profile = profile
             self.role = role
@@ -196,6 +212,14 @@ public enum RemotePages {
             self.smsConfirmingSend = smsConfirmingSend
             self.phoneMedia = phoneMedia
             self.phoneVolume = phoneVolume
+            self.macCommands = macCommands
+            self.phoneCommands = phoneCommands
+            self.phoneSafRoots = phoneSafRoots
+            self.selectedSafRootId = selectedSafRootId
+            self.currentSafPath = currentSafPath
+            self.phoneSafEntries = phoneSafEntries
+            self.confirmingSafDeletePath = confirmingSafDeletePath
+            self.kdePeers = kdePeers
         }
     }
 
@@ -248,6 +272,26 @@ public enum RemotePages {
         public static let islandPhoneVolDownPrefix = "islandPhoneVolDown_"
         public static let islandPhoneVolUpPrefix = "islandPhoneVolUp_"
         public static let islandPhoneVolMutePrefix = "islandPhoneVolMute_"
+        public static let islandOpenPhoneFiles = "islandOpenPhoneFiles"
+        public static let islandRefreshCommands = "islandRefreshCommands"
+        public static let islandRunMacCommandPrefix = "islandRunMacCmd_"
+        public static let islandRunPhoneCommandPrefix = "islandRunPhoneCmd_"
+        public static let islandRefreshKdePeers = "islandRefreshKdePeers"
+        public static let islandKdePairRequestPrefix = "islandKdePairReq_"
+        public static let islandKdePairAcceptPrefix = "islandKdePairAccept_"
+        public static let islandKdePairRejectPrefix = "islandKdePairReject_"
+        public static let islandKdeUnpairPrefix = "islandKdeUnpair_"
+
+        // Phone Files (SAF) window panel
+        public static let filesRefreshRoots = "filesRefreshRoots"
+        public static let filesSelectRootPrefix = "filesSelectRoot_"
+        public static let filesGoUp = "filesGoUp"
+        public static let filesOpenDirPrefix = "filesOpenDir_"
+        public static let filesDownloadPrefix = "filesDownload_"
+        public static let filesAskDeletePrefix = "filesAskDelete_"
+        public static let filesConfirmDeletePrefix = "filesConfirmDelete_"
+        public static let filesCancelDelete = "filesCancelDelete"
+        public static let filesUploadFile = "filesUploadFile"
 
         // SMS window panel
         public static let smsContactQuery = "smsContactQuery"
@@ -317,6 +361,8 @@ public enum RemotePages {
         public static let clearPrometheusToken = "clearPrometheusToken"
         public static let clipboardSyncToggle = "clipboardSyncToggle"
         public static let pauseOnCallToggle = "pauseOnCallToggle"
+        public static let kdeconnectLanToggle = "kdeconnectLanToggle"
+        public static let commandsConfigPath = "commandsConfigPath"
         public static let settingsFilePath = "settingsFilePath"
         public static let configDirPath = "configDirPath"
         public static let logFilePath = "logFilePath"
@@ -516,6 +562,12 @@ public enum RemotePages {
                 )
             )
             blocks.append(
+                button(
+                    Block.islandOpenPhoneFiles,
+                    .plain("Phone Files (SAF)…")
+                )
+            )
+            blocks.append(
                 toggle(
                     Block.islandToggleClipboardSync,
                     .plain("Sync Mac clipboard to phone"),
@@ -636,6 +688,81 @@ public enum RemotePages {
                                 clearOnSubmit: state.offersComposer
                             )
                         )
+                    }
+                }
+            }
+            blocks.append(divider())
+            blocks.append(heading(.plain("Commands")))
+            blocks.append(
+                button(
+                    Block.islandRefreshCommands,
+                    .plain("Refresh Commands")
+                )
+            )
+            for cmd in state.macCommands.commands.prefix(3) {
+                blocks.append(
+                    button(
+                        "\(Block.islandRunMacCommandPrefix)\(cmd.id)",
+                        .plain("Mac: \(cmd.name)")
+                    )
+                )
+            }
+            for cmd in state.phoneCommands.commands.prefix(3) {
+                blocks.append(
+                    button(
+                        "\(Block.islandRunPhoneCommandPrefix)\(cmd.id)",
+                        .plain("Phone: \(cmd.name)")
+                    )
+                )
+            }
+            if state.settings.kdeconnectLanEnabled || state.kdePeers.enabled {
+                blocks.append(divider())
+                blocks.append(heading(.plain("KDE Connect LAN")))
+                blocks.append(
+                    button(
+                        Block.islandRefreshKdePeers,
+                        .plain("Refresh LAN Peers")
+                    )
+                )
+                if state.kdePeers.peers.isEmpty {
+                    blocks.append(
+                        text(.plain("No KDE Connect LAN peers discovered yet."), style: .caption)
+                    )
+                } else {
+                    for peer in state.kdePeers.peers.prefix(3) {
+                        var sub = "\(peer.address):\(peer.tcpPort) · \(peer.state)"
+                        if !peer.verificationKey.isEmpty {
+                            sub += " · Key \(peer.verificationKey)"
+                        }
+                        blocks.append(
+                            row(
+                                "islandKdePeer_\(peer.deviceId)",
+                                .plain(peer.name),
+                                subtitle: .plain(sub),
+                                icon: peer.trusted ? "checkmark.shield" : "desktopcomputer"
+                            )
+                        )
+                        switch peer.state {
+                        case "paired":
+                            blocks.append(
+                                button("\(Block.islandKdeUnpairPrefix)\(peer.deviceId)", .plain("Unpair \(peer.name)"))
+                            )
+                        case "requested_by_peer":
+                            blocks.append(
+                                button(
+                                    "\(Block.islandKdePairAcceptPrefix)\(peer.deviceId)",
+                                    .plain("Accept \(peer.name)"),
+                                    style: .prominent
+                                )
+                            )
+                            blocks.append(
+                                button("\(Block.islandKdePairRejectPrefix)\(peer.deviceId)", .plain("Reject \(peer.name)"))
+                            )
+                        default:
+                            blocks.append(
+                                button("\(Block.islandKdePairRequestPrefix)\(peer.deviceId)", .plain("Pair \(peer.name)"))
+                            )
+                        }
                     }
                 }
             }
@@ -1096,6 +1223,81 @@ public enum RemotePages {
                 )
             )
             blocks.append(divider())
+            blocks.append(heading(.plain("Commands")))
+            blocks.append(
+                button(
+                    Block.islandRefreshCommands,
+                    .plain("Refresh Commands")
+                )
+            )
+            for cmd in state.macCommands.commands.prefix(3) {
+                blocks.append(
+                    button(
+                        "\(Block.islandRunMacCommandPrefix)\(cmd.id)",
+                        .plain("Mac: \(cmd.name)")
+                    )
+                )
+            }
+            for cmd in state.phoneCommands.commands.prefix(3) {
+                blocks.append(
+                    button(
+                        "\(Block.islandRunPhoneCommandPrefix)\(cmd.id)",
+                        .plain("Phone: \(cmd.name)")
+                    )
+                )
+            }
+            if state.settings.kdeconnectLanEnabled || state.kdePeers.enabled {
+                blocks.append(divider())
+                blocks.append(heading(.plain("KDE Connect LAN")))
+                blocks.append(
+                    button(
+                        Block.islandRefreshKdePeers,
+                        .plain("Refresh LAN Peers")
+                    )
+                )
+                if state.kdePeers.peers.isEmpty {
+                    blocks.append(
+                        text(.plain("No KDE Connect LAN peers discovered yet."), style: .caption)
+                    )
+                } else {
+                    for peer in state.kdePeers.peers.prefix(3) {
+                        var sub = "\(peer.address):\(peer.tcpPort) · \(peer.state)"
+                        if !peer.verificationKey.isEmpty {
+                            sub += " · Key \(peer.verificationKey)"
+                        }
+                        blocks.append(
+                            row(
+                                "islandKdePeer_\(peer.deviceId)",
+                                .plain(peer.name),
+                                subtitle: .plain(sub),
+                                icon: peer.trusted ? "checkmark.shield" : "desktopcomputer"
+                            )
+                        )
+                        switch peer.state {
+                        case "paired":
+                            blocks.append(
+                                button("\(Block.islandKdeUnpairPrefix)\(peer.deviceId)", .plain("Unpair \(peer.name)"))
+                            )
+                        case "requested_by_peer":
+                            blocks.append(
+                                button(
+                                    "\(Block.islandKdePairAcceptPrefix)\(peer.deviceId)",
+                                    .plain("Accept \(peer.name)"),
+                                    style: .prominent
+                                )
+                            )
+                            blocks.append(
+                                button("\(Block.islandKdePairRejectPrefix)\(peer.deviceId)", .plain("Reject \(peer.name)"))
+                            )
+                        default:
+                            blocks.append(
+                                button("\(Block.islandKdePairRequestPrefix)\(peer.deviceId)", .plain("Pair \(peer.name)"))
+                            )
+                        }
+                    }
+                }
+            }
+            blocks.append(divider())
         }
 
         blocks.append(heading(.plain("Mac Helper & Network")))
@@ -1353,8 +1555,26 @@ public enum RemotePages {
                 isOn: state.settings.pauseOnCall
             )
         )
+        blocks.append(
+            toggle(
+                Block.kdeconnectLanToggle,
+                .plain("KDE Connect LAN interop (opt-in, --kdeconnect-lan)"),
+                isOn: state.settings.kdeconnectLanEnabled
+            )
+        )
         blocks.append(divider())
         blocks.append(heading(.plain("Files")))
+        blocks.append(
+            row(
+                Block.commandsConfigPath,
+                .plain("Allow-listed commands config"),
+                trailing: .plain(
+                    state.profile.configDirURL
+                        .appendingPathComponent("commands.json")
+                        .path
+                )
+            )
+        )
         blocks.append(
             row(
                 Block.settingsFilePath,
@@ -1506,6 +1726,120 @@ public enum RemotePages {
             blocks.append(button(Block.smsCancelSend, .plain("Cancel")))
         } else {
             blocks.append(button(Block.smsReviewSend, .plain("Review & Send SMS…"), style: .prominent))
+        }
+
+        return UITree(blocks: blocks)
+    }
+
+    // MARK: - Phone Files (SAF) Window Panel
+
+    public static func phoneFilesPage(_ state: State) -> UITree {
+        var blocks: [UIBlock] = []
+        if let notice = state.notice, !notice.isEmpty {
+            blocks.append(text(.plain(notice), style: .caption))
+            blocks.append(divider())
+        }
+        guard state.snapshot.phone?.connected == true else {
+            blocks.append(heading(.plain("Phone Files (SAF)")))
+            blocks.append(
+                text(
+                    .plain("Connect your paired phone over Phone Bridge to browse shared SAF folders."),
+                    style: .caption
+                )
+            )
+            blocks.append(button(Block.filesRefreshRoots, .plain("Refresh")))
+            return UITree(blocks: blocks)
+        }
+
+        blocks.append(heading(.plain("Shared Folders (SAF)")))
+        blocks.append(button(Block.filesRefreshRoots, .plain("Refresh Shared Folders")))
+        if state.phoneSafRoots.isEmpty {
+            blocks.append(
+                text(
+                    .plain("No phone folders shared yet. Open Settings -> Phone Bridge on your phone to grant a folder via SAF."),
+                    style: .caption
+                )
+            )
+            return UITree(blocks: blocks)
+        }
+
+        for root in state.phoneSafRoots.prefix(6) {
+            let selected = state.selectedSafRootId == root.rootId
+            blocks.append(
+                row(
+                    "\(Block.filesSelectRootPrefix)\(root.rootId)",
+                    .plain(selected ? "● \(root.displayName)" : root.displayName),
+                    subtitle: .plain(root.writable ? "Read & write · \(root.rootId)" : "Read only · \(root.rootId)"),
+                    icon: "folder"
+                )
+            )
+        }
+
+        if let activeRootId = state.selectedSafRootId,
+           let activeRoot = state.phoneSafRoots.first(where: { $0.rootId == activeRootId })
+        {
+            blocks.append(divider())
+            let locationLabel = state.currentSafPath.isEmpty
+                ? activeRoot.displayName
+                : "\(activeRoot.displayName)/\(state.currentSafPath)"
+            blocks.append(heading(.plain(locationLabel)))
+            if !state.currentSafPath.isEmpty {
+                blocks.append(button(Block.filesGoUp, .plain("Up One Folder")))
+            }
+            if activeRoot.writable {
+                blocks.append(button(Block.filesUploadFile, .plain("Upload File to Folder…"), style: .prominent))
+            }
+            if state.phoneSafEntries.isEmpty {
+                blocks.append(text(.plain("This folder is empty."), style: .caption))
+            } else {
+                for entry in state.phoneSafEntries.prefix(12) {
+                    let relPath = state.currentSafPath.isEmpty
+                        ? entry.name
+                        : "\(state.currentSafPath)/\(entry.name)"
+                    if entry.isDir {
+                        blocks.append(
+                            row(
+                                "\(Block.filesOpenDirPrefix)\(entry.name)",
+                                .plain(entry.name),
+                                subtitle: .plain("Folder"),
+                                icon: "folder.fill"
+                            )
+                        )
+                    } else {
+                        blocks.append(
+                            row(
+                                nil,
+                                .plain(entry.name),
+                                subtitle: .plain("\(entry.size) bytes · \(entry.mime)"),
+                                icon: "doc"
+                            )
+                        )
+                        blocks.append(
+                            button("\(Block.filesDownloadPrefix)\(entry.name)", .plain("Save Copy to Downloads"))
+                        )
+                        if activeRoot.writable {
+                            if state.confirmingSafDeletePath == relPath {
+                                blocks.append(
+                                    button(
+                                        "\(Block.filesConfirmDeletePrefix)\(entry.name)",
+                                        .plain("Confirm Delete \(entry.name)"),
+                                        style: .destructive
+                                    )
+                                )
+                                blocks.append(button(Block.filesCancelDelete, .plain("Cancel")))
+                            } else {
+                                blocks.append(
+                                    button(
+                                        "\(Block.filesAskDeletePrefix)\(entry.name)",
+                                        .plain("Delete \(entry.name)"),
+                                        style: .destructive
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         return UITree(blocks: blocks)
