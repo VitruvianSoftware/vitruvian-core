@@ -377,6 +377,13 @@ pub fn end_to_end_active(
         Some(Value::Str("90".into())),
         false,
     )?;
+    app.act(
+        "settings",
+        "formWaitSeconds",
+        "submit",
+        Some(Value::Str("60".into())),
+        false,
+    )?;
 
     if !sections {
         app.act("settings", "tabNotifications", "tap", None, false)?;
@@ -466,6 +473,12 @@ pub fn end_to_end_active(
         Some(Value::Int(s)) if s == "90"
     ) {
         return Err("settings.json permission_wait_seconds != 90".into());
+    }
+    if !matches!(
+        written.get("form_wait_seconds"),
+        Some(Value::Int(s)) if s == "60"
+    ) {
+        return Err("settings.json form_wait_seconds != 60".into());
     }
     for (k, expected) in [
         ("ntfy_url", "https://ntfy.example.com"),

@@ -178,6 +178,7 @@ final class RemoteMenuCoreTests: XCTestCase {
                 "--gh-extra-repos", "org/one,org/two",
                 "--exec-dir", tmp.path,
                 "--permission-wait", "90s",
+                "--form-wait", "60s",
             ],
         ]
         let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
@@ -194,6 +195,7 @@ final class RemoteMenuCoreTests: XCTestCase {
         XCTAssertEqual(imported.ghExtraRepos, "org/one,org/two")
         XCTAssertEqual(imported.execDir, tmp.path)
         XCTAssertEqual(imported.permissionWaitSeconds, 90)
+        XCTAssertEqual(imported.formWaitSeconds, 60)
 
         let extProfile = RemoteProfile.extension(
             dataFolder: tmp.appendingPathComponent("data", isDirectory: true),
@@ -209,6 +211,14 @@ final class RemoteMenuCoreTests: XCTestCase {
         XCTAssertTrue(argsWithoutTokens.contains("--ntfy-topic"))
         XCTAssertFalse(argsWithoutTokens.contains("--ntfy-token-file"))
         XCTAssertFalse(argsWithoutTokens.contains("--prometheus-token-file"))
+        // A form wait that differs from the default is passed on; the default is not.
+        let formWaitAt = try XCTUnwrap(argsWithoutTokens.firstIndex(of: "--form-wait"))
+        XCTAssertEqual(argsWithoutTokens[formWaitAt + 1], "60s")
+        var defaultWait = imported
+        defaultWait.formWaitSeconds = RemoteSettings.defaultFormWaitSeconds
+        XCTAssertFalse(defaultWait.agentArguments(for: extProfile, home: tmp).contains("--form-wait"))
+        XCTAssertEqual(RemoteSettings(formWaitSeconds: 3).formWaitSeconds, 10)
+        XCTAssertEqual(RemoteSettings(formWaitSeconds: 999).formWaitSeconds, 140)
 
         // When only ntfyURL is set without ntfyTopic, neither flag is passed so the agent does not exit(2).
         var halfNtfy = imported

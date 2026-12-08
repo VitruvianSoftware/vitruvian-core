@@ -1123,17 +1123,37 @@ fn project_of(cwd: &str) -> String {
         .to_string()
 }
 
-/// How long an MCP form waits for the phone. Claude Code shows the Mac form
-/// only after the hook replies (measured on 2.1.336), so unlike the other
-/// kinds the Mac waits too; a shorter window keeps forms answerable from the
-/// phone without a two-minute stall at the Mac. 45 s leaves a person time to
-/// notice the notification and fill the form (a script alone took 6–13 s).
-pub const FORM_PHONE_WAIT: Duration = Duration::from_secs(45);
+/// How long an MCP form or link waits for a screen before the Mac, by default
+/// (`--form-wait`). Claude Code shows the Mac form only after the hook replies
+/// (measured on 2.1.336), so unlike the other kinds the Mac waits too. 90 s
+/// leaves time to notice the question and walk over to a display (on a Nest
+/// Hub 45 s ran out before anyone reached it); someone answering keeps it
+/// open longer (`/busy`), up to `--permission-wait`.
+pub const FORM_WAIT_DEFAULT: Duration = Duration::from_secs(90);
+pub const FORM_WAIT_MIN: Duration = Duration::from_secs(10);
 
-/// The phone's window for a question: `--permission-wait`, or for a form at
-/// most `FORM_PHONE_WAIT`.
+static FORM_WAIT: Mutex<Duration> = Mutex::new(FORM_WAIT_DEFAULT);
+
+/// `--form-wait` kept to 10 s .. 140 s (the hook's own limit; the permission
+/// wait caps it again per question).
+pub fn clamp_form_wait(d: Duration) -> Duration {
+    d.clamp(FORM_WAIT_MIN, crate::permission::PERMISSION_WAIT_MAX)
+}
+
+pub fn set_form_wait(d: Duration) {
+    if let Ok(mut g) = FORM_WAIT.lock() {
+        *g = d;
+    }
+}
+
+pub fn get_form_wait() -> Duration {
+    FORM_WAIT.lock().map(|g| *g).unwrap_or(FORM_WAIT_DEFAULT)
+}
+
+/// The phone's window for a question: `--permission-wait`, or for a form or
+/// link at most [`FORM_WAIT_DEFAULT`].
 pub fn phone_window(spec: &Spec, wait: Duration) -> Duration {
-    phone_window_with(spec, wait, FORM_PHONE_WAIT)
+    phone_window_with(spec, wait, FORM_WAIT_DEFAULT)
 }
 
 /// [`phone_window`] with the form window given (tests shorten it).
@@ -1150,7 +1170,7 @@ pub struct AskDeps<'a> {
     pub perms: &'a PermissionBroker,
     pub questions: &'a QuestionBroker,
     pub wait: Duration,
-    /// The first window for a form or link ([`FORM_PHONE_WAIT`]); a screen
+    /// The first window for a form or link (`--form-wait`); a screen
     /// that says someone is still answering extends it up to `wait`.
     pub form_wait: Duration,
     pub notifier: Option<&'a Notifier>,
@@ -2210,7 +2230,7 @@ mod tests {
             perms: &a.perms,
             questions: &a.questions,
             wait: Duration::from_secs(5),
-            form_wait: FORM_PHONE_WAIT,
+            form_wait: FORM_WAIT_DEFAULT,
             notifier: None,
             a2ui_phone: &gate,
         };
@@ -2601,7 +2621,24 @@ mod tests {
     }
 
     #[test]
-    fn test_a_form_waits_for_the_phone_at_most_forty_five_seconds() {
+    fn test_form_wait_is_clamped_to_ten_seconds_and_the_hook_limit() {
+        assert_eq!(
+            clamp_form_wait(Duration::from_secs(1)),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            clamp_form_wait(Duration::from_secs(60)),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            clamp_form_wait(Duration::from_secs(600)),
+            Duration::from_secs(140)
+        );
+        assert_eq!(FORM_WAIT_DEFAULT, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn test_a_form_waits_for_a_screen_at_most_ninety_seconds_by_default() {
         // The Mac form shows only once the hook replies, so a form's window is
         // short; the others keep the full wait (the Mac dialog is up anyway).
         let a = PermAgent::new(Duration::from_secs(120));
@@ -2615,7 +2652,7 @@ mod tests {
             let e = Timestamp::parse_rfc3339(q.get_str("expires_at")).unwrap();
             e.unix_secs() - c.unix_secs()
         };
-        assert_eq!(window("form"), 45);
+        assert_eq!(window("form"), 90);
         assert_eq!(window("choice"), 120);
         // A shorter --permission-wait still wins.
         let form = match classify(&JsonValue::parse(FORM_IN).unwrap()) {
@@ -2738,7 +2775,7 @@ mod tests {
         // A form-length window: the Mac shows its dialog only once the hook replies.
         assert_eq!(
             phone_window(&spec, Duration::from_secs(120)),
-            FORM_PHONE_WAIT
+            FORM_WAIT_DEFAULT
         );
     }
 

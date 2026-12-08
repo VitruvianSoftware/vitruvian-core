@@ -55,8 +55,8 @@ use crate::permission::{
 };
 use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
 use crate::questions::{
-    handle_question_answer, handle_question_ask, handle_question_busy, handle_question_list,
-    handle_question_settled, AskDeps, QuestionBroker, A2UI_CAPABILITY, FORM_PHONE_WAIT,
+    get_form_wait, handle_question_answer, handle_question_ask, handle_question_busy,
+    handle_question_list, handle_question_settled, AskDeps, QuestionBroker, A2UI_CAPABILITY,
 };
 use crate::sampler::{
     argo_sync_argv, parse_screen_region, pr_action_argv, resume_argv, run_tool_within,
@@ -419,7 +419,7 @@ impl Server {
                         perms: &self.perms,
                         questions: &self.questions,
                         wait: self.permission_wait,
-                        form_wait: FORM_PHONE_WAIT,
+                        form_wait: get_form_wait(),
                         notifier: Some(self.sampler.notifier()),
                         a2ui_phone: &gate,
                     },
@@ -451,7 +451,7 @@ impl Server {
             // v1.19: someone is still answering on a screen; hold the Mac off.
             "/v1/claude/questions/busy" => self.post_only(req, |r| {
                 self.act(r, |r2| {
-                    handle_question_busy(r2, &self.perms, &self.questions, FORM_PHONE_WAIT)
+                    handle_question_busy(r2, &self.perms, &self.questions, get_form_wait())
                 })
             }),
 
