@@ -476,6 +476,7 @@ jobs:
               - 'apps/desktop/vitruvian-speaker/**'
               - 'apps/mobile/vitruvian-remote/macmenu/**'
               - 'packages/agent-telemetry/**'
+              - 'packages/colab-gpu/**'
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
               - 'packages/sentry-lite/**'
