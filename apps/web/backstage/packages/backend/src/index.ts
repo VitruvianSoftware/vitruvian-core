@@ -36,6 +36,7 @@ import { cloudRunPlugin } from "./cloudRun/plugin";
 import { scorecardsPlugin } from "./scorecards/plugin";
 import { scaffolderModuleAppRender } from "./scaffolder/module";
 import { catalogModuleMcpActions } from "./catalog/actionsModule";
+import { sendEntityMcpAppHtml } from "./catalog/entityApp";
 
 const backend = createBackend();
 
@@ -74,6 +75,7 @@ backend.add(
           ],
         });
       });
+      app.get("/api/mcp-apps/entity", sendEntityMcpAppHtml);
       app.use(routes);
       Sentry.setupExpressErrorHandler(app);
       app.use(middleware.error());

@@ -21,7 +21,7 @@
 import { registerCatalogMcpActions } from "./actionsModule";
 
 describe("registerCatalogMcpActions", () => {
-  it("registers all 16 catalog, techdocs, search, scaffolder, and scorecards MCP actions", async () => {
+  it("registers all 17 catalog, techdocs, search, scaffolder, scorecards, and A2UI MCP actions", async () => {
     const registeredActions: Map<string, any> = new Map();
 
     const mockActionsRegistry: any = {
@@ -76,8 +76,8 @@ describe("registerCatalogMcpActions", () => {
       config: mockConfig,
     });
 
-    // Should register 16 actions total
-    expect(mockActionsRegistry.register).toHaveBeenCalledTimes(16);
+    // Should register 17 actions total
+    expect(mockActionsRegistry.register).toHaveBeenCalledTimes(17);
 
     // 1. get_entities — list/filter entities
     const getEntitiesAction = registeredActions.get("get_entities");
@@ -189,6 +189,35 @@ describe("registerCatalogMcpActions", () => {
     expect(getTaskAction.title).toBe("Get Scaffolder Task");
     expect(getTaskAction.attributes?.readOnly).toBe(true);
     expect(getTaskAction.attributes?.idempotent).toBe(true);
+
+    // 17. render_entity_a2ui_surface — A2UI v0.9 trust-catalog surface + MCP App metadata
+    const renderSurfaceAction = registeredActions.get(
+      "render_entity_a2ui_surface",
+    );
+    expect(renderSurfaceAction).toBeDefined();
+    expect(renderSurfaceAction.title).toBe("Render Entity A2UI Surface");
+    expect(renderSurfaceAction.attributes?.readOnly).toBe(true);
+    expect(renderSurfaceAction.attributes?.idempotent).toBe(true);
+
+    // Verify render_entity_a2ui_surface schemas avoid Gemini-disallowed constructs (z.any, z.union)
+    const calledZodMethods: string[] = [];
+    const chainNode: any = new Proxy(
+      {},
+      {
+        get(_target, prop) {
+          if (typeof prop === "string") {
+            calledZodMethods.push(prop);
+            return () => chainNode;
+          }
+          return undefined;
+        },
+      },
+    );
+    renderSurfaceAction.schema.input(chainNode);
+    renderSurfaceAction.schema.output(chainNode);
+    expect(calledZodMethods).not.toContain("any");
+    expect(calledZodMethods).not.toContain("union");
+    expect(calledZodMethods).not.toContain("discriminatedUnion");
 
     // Verify all action names are Gemini-compatible (snake_case, no hyphens/dots)
     for (const [name] of registeredActions) {
@@ -530,6 +559,94 @@ describe("registerCatalogMcpActions", () => {
       } finally {
         global.fetch = originalFetch;
       }
+    });
+
+    it("executes render_entity_a2ui_surface with and without scorecard", async () => {
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      }) as any;
+
+      try {
+        const renderAction = registeredActions.get(
+          "render_entity_a2ui_surface",
+        );
+        const withScorecard = await renderAction.action({
+          input: {
+            entity_ref: "component:default/vitruvian-slack-mcp",
+            include_scorecard: true,
+          },
+          credentials: {
+            $$type: "@backstage/BackstageCredentials",
+            principal: { type: "user", userEntityRef: "user:default/ipv1337" },
+          },
+        });
+
+        expect(withScorecard.output.entity_ref).toBe(
+          "component:default/vitruvian-slack-mcp",
+        );
+        expect(withScorecard.output.mcp_app_uri).toBe("ui://backstage/entity");
+        expect(withScorecard.output.mcp_app_mime_type).toBe(
+          "text/html;profile=mcp-app",
+        );
+        expect(withScorecard.output.surface.catalogId).toBe(
+          "https://vitruviansoftware.dev/a2ui/catalog/v1",
+        );
+        expect(withScorecard.output.surface.a2uiVersion).toBe("0.9");
+        expect(withScorecard.output.surface.dataModel.scorecard).not.toBeNull();
+
+        const componentTypes = new Set(
+          withScorecard.output.surface.components.map(
+            (c: Record<string, unknown>) => c.component,
+          ),
+        );
+        for (const requiredType of [
+          "VCard",
+          "VStatus",
+          "VMetric",
+          "VMeter",
+          "VTag",
+          "VKeyValue",
+          "VBanner",
+        ]) {
+          expect(componentTypes.has(requiredType)).toBe(true);
+        }
+
+        const withoutScorecard = await renderAction.action({
+          input: {
+            entity_ref: "component:default/vitruvian-slack-mcp",
+            include_scorecard: false,
+          },
+          credentials: {
+            $$type: "@backstage/BackstageCredentials",
+            principal: { type: "user", userEntityRef: "user:default/ipv1337" },
+          },
+        });
+
+        expect(withoutScorecard.output.surface.dataModel.scorecard).toBeNull();
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it("throws when render_entity_a2ui_surface cannot find the entity", async () => {
+      mockCatalogClient.getEntityByRef.mockResolvedValueOnce(undefined);
+      const renderAction = registeredActions.get("render_entity_a2ui_surface");
+
+      await expect(
+        renderAction.action({
+          input: {
+            entity_ref: "component:default/does-not-exist",
+            include_scorecard: false,
+          },
+          credentials: {
+            $$type: "@backstage/BackstageCredentials",
+            principal: { type: "user", userEntityRef: "user:default/ipv1337" },
+          },
+        }),
+      ).rejects.toThrow("not found in catalog");
     });
   });
 });
