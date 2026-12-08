@@ -80,7 +80,7 @@
   <rect x="594" y="150" width="216" height="90" rx="5" class="card-bg" />
   <text x="608" y="174" class="box-head">Glama.ai</text>
   <text x="608" y="196" class="code">Slack v0.1.0 (B / License A)</text>
-  <text x="608" y="214" class="code">Tesla v0.1.0 (A / Deploy)</text>
+  <text x="608" y="214" class="code">Tesla v0.1.0 (B / License A)</text>
   <text x="608" y="229" class="box-body">Claimed &amp; container-tested</text>
 
   <rect x="822" y="150" width="216" height="90" rx="5" class="card-bg" />
@@ -92,9 +92,9 @@
   <!-- Row 2 Cards -->
   <rect x="366" y="254" width="216" height="90" rx="5" class="card-bg" />
   <text x="380" y="278" class="box-head">TensorBlock Awesome MCP</text>
-  <text x="380" y="300" class="code">Slack (#8373 merged)</text>
-  <text x="380" y="318" class="code">Roborock (#8376 merged)</text>
-  <text x="380" y="333" class="box-body">GitHub curated index</text>
+  <text x="380" y="300" class="code">3 of 3 merged &amp; live</text>
+  <text x="380" y="318" class="box-body">Slack · Roborock · Tesla</text>
+  <text x="380" y="333" class="box-body">PRs #8373, #8376, #8459</text>
 
   <rect x="594" y="254" width="216" height="90" rx="5" class="card-bg" />
   <text x="608" y="278" class="box-head">Gemini CLI Extensions</text>
@@ -123,9 +123,9 @@
   <text x="724" y="484" class="box-body">gh-watch · orchestrator · roborock · tesla</text>
 
   <rect x="366" y="508" width="328" height="76" rx="5" class="card-bg" />
-  <text x="380" y="532" class="box-head">Queued Submissions &amp; TDQS</text>
-  <text x="380" y="552" class="code">Glama: Roborock review · Tesla TDQS</text>
-  <text x="380" y="570" class="box-body">Tesla queued: mcpservers &amp; TensorBlock #8458</text>
+  <text x="380" y="532" class="box-head">Queued Directory Reviews</text>
+  <text x="380" y="552" class="code">Glama: Roborock pending review</text>
+  <text x="380" y="570" class="box-body">mcpservers.org: Tesla queued</text>
 
   <rect x="710" y="508" width="328" height="76" rx="5" class="card-bg" />
   <text x="724" y="532" class="box-head">Upstream Catalog Crawlers</text>

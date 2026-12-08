@@ -371,24 +371,33 @@ public fun ColumnScope.RemoteScreen(state: RemoteState) {
   }
 
   FoldingSection(state, RemoteSection.CLIPBOARD, "Clipboard") {
-    Row(
-        modifier = Modifier.padding(horizontal = Space.s4),
-        horizontalArrangement = Arrangement.spacedBy(Space.s3),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Terminal(
-          lines =
-              listOf(
-                  TerminalLine(
-                      " ",
-                      state.clipboard.ifBlank { "No clipboard fetched yet" },
-                      TerminalTone.Dim,
-                  )),
-          modifier = Modifier.weight(1f),
-          fontSize = 12.sp,
-      )
-      VButton("Push", state::pushClipboard)
-      VButton("Pull", state::pullClipboard)
+    Column(verticalArrangement = Arrangement.spacedBy(Space.s3)) {
+      Row(
+          modifier = Modifier.padding(horizontal = Space.s4),
+          horizontalArrangement = Arrangement.spacedBy(Space.s3),
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Terminal(
+            lines =
+                listOf(
+                    TerminalLine(
+                        " ",
+                        state.clipboard.ifBlank { "No clipboard fetched yet" },
+                        TerminalTone.Dim,
+                    )),
+            modifier = Modifier.weight(1f),
+            fontSize = 12.sp,
+        )
+        VButton("Push", state::pushClipboard)
+        VButton("Pull", state::pullClipboard)
+      }
+      Box(modifier = Modifier.padding(horizontal = Space.s4)) {
+        VSwitch(
+            checked = state.clipboardSyncEnabled,
+            onCheckedChange = state::updateClipboardSyncEnabled,
+            label = "Auto-sync when open",
+        )
+      }
     }
   }
 
@@ -399,13 +408,31 @@ public fun ColumnScope.RemoteScreen(state: RemoteState) {
           Derive.adaptiveButtonColumns(
               availableWidthDp = maxWidth.value,
               fontScale = fontScale,
-              labels = listOf("Lock", "Sleep", "Restart"),
+              labels = listOf("Ping Mac", "Ring Mac", "Lock", "Sleep", "Restart"),
               maxColumns = 3,
               gapDp = Space.s3.value,
               horizontalPaddingDp = Space.s3.value,
               maxLines = 2,
           )
       AutoGrid(minItemWidth = 1.dp, gap = Space.s3, maxColumns = cols) {
+        item {
+          VButton(
+              label = "Ping Mac",
+              onClick = state::pingMac,
+              modifier = Modifier.fillMaxWidth(),
+              contentPadding = PaddingValues(horizontal = Space.s3),
+              maxLines = 2,
+          )
+        }
+        item {
+          VButton(
+              label = "Ring Mac",
+              onClick = state::findMac,
+              modifier = Modifier.fillMaxWidth(),
+              contentPadding = PaddingValues(horizontal = Space.s3),
+              maxLines = 2,
+          )
+        }
         item {
           VButton(
               label = "Lock",

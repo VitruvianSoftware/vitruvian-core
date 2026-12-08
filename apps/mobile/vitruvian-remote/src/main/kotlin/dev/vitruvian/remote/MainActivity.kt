@@ -92,6 +92,7 @@ public class MainActivity : ComponentActivity() {
   private lateinit var hid: BluetoothHidTransport
   private lateinit var state: RemoteState
   private var handledIntentKey: String? = null
+  private var pendingTileClipboardPush: Boolean = false
 
   /** Backed by [Persistence] so "not asked yet" vs permanent denial stay distinguishable. */
   private var askedForBluetooth = false
@@ -515,6 +516,13 @@ public class MainActivity : ComponentActivity() {
     when (intent.getStringExtra(EXTRA_ACTION)) {
       ACTION_DISPLAY_SLEEP -> state.runTileAction(HidAction.DisplaySleepChord)
       ACTION_LOCK_MAC -> state.runTileAction(HidAction.LockScreen)
+      ACTION_PUSH_CLIPBOARD -> {
+        if (hasWindowFocus()) {
+          state.pushClipboard()
+        } else {
+          pendingTileClipboardPush = true
+        }
+      }
       else -> Unit
     }
   }
@@ -578,6 +586,12 @@ public class MainActivity : ComponentActivity() {
     if (hasFocus) {
       if (hid.isBluetoothEnabled()) hid.start()
       state.refreshBluetoothStatus()
+      if (pendingTileClipboardPush) {
+        pendingTileClipboardPush = false
+        state.pushClipboard()
+      } else {
+        state.syncClipboardOnForeground()
+      }
     }
   }
 
@@ -694,6 +708,7 @@ public class MainActivity : ComponentActivity() {
     public const val EXTRA_CREATED_AT: String = "created_at"
     public const val ACTION_DISPLAY_SLEEP: String = Derive.ACTION_DISPLAY_SLEEP
     public const val ACTION_LOCK_MAC: String = Derive.ACTION_LOCK_MAC
+    public const val ACTION_PUSH_CLIPBOARD: String = Derive.ACTION_PUSH_CLIPBOARD
     internal const val KEY_SAVED_SCREEN: String = "saved_screen"
     internal const val KEY_HANDLED_INTENT: String = "handled_intent_key"
 

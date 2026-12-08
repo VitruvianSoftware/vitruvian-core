@@ -53,9 +53,12 @@ public struct AgentClient: Sendable {
         let state = StatusSnapshot.classify(installed: installed, status: status, health: health)
         var phone: PhoneLink?
         var tailnet: Bool?
+        var findMac: FindMacStatus?
         if status != nil {
             let (_, p): (Int?, PhoneLink?) = await fetch("/v1/phone")
             phone = p
+            let (_, fm): (Int?, FindMacStatus?) = await fetch("/v1/find-mac")
+            findMac = fm
             if let address = QRPairing.tailscaleAddress() {
                 tailnet = await answers(on: address)
             }
@@ -63,7 +66,13 @@ public struct AgentClient: Sendable {
         // Only worth knowing while a phone is linked; never waits on the network.
         let latest = phone?.connected == true ? await feed.latest() : nil
         return StatusSnapshot(
-            state: state, health: health, phone: phone, tailnetReachable: tailnet, latestPhoneApp: latest)
+            state: state,
+            health: health,
+            phone: phone,
+            tailnetReachable: tailnet,
+            latestPhoneApp: latest,
+            findMac: findMac
+        )
     }
 
     /// Synchronous snapshot for the single-threaded Vitruvian tool loop.

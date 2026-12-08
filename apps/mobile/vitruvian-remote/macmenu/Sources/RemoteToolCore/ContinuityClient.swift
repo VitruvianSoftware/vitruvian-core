@@ -1,0 +1,176 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import RemoteMenuCore
+
+/// Authenticated HTTP client for `macagent` Slice 1 Continuity act endpoints.
+public struct ContinuityClient: Sendable {
+    public struct HTTPResponse: Sendable {
+        public var status: Int
+        public var body: Data
+
+        public init(status: Int, body: Data) {
+            self.status = status
+            self.body = body
+        }
+    }
+
+    public typealias Transport = @Sendable (
+        _ method: String,
+        _ url: URL,
+        _ token: String,
+        _ body: Data?
+    ) -> Result<HTTPResponse, ContinuityError>
+
+    public enum ContinuityError: Error, Equatable, Sendable {
+        case missingToken
+        case requestFailed(String)
+        case serverError(status: Int, message: String)
+
+        public var userMessage: String {
+            switch self {
+            case .missingToken:
+                return "Mac helper token missing — pair or restart the Mac helper first."
+            case .requestFailed(let msg):
+                return msg
+            case .serverError(_, let msg):
+                return msg
+            }
+        }
+    }
+
+    public let baseURL: URL
+    public let tokenURL: URL
+    private let transport: Transport
+
+    public init(
+        baseURL: URL = AgentPaths.baseURL,
+        tokenURL: URL,
+        transport: Transport? = nil
+    ) {
+        self.baseURL = baseURL
+        self.tokenURL = tokenURL
+        self.transport = transport ?? Self.defaultTransport
+    }
+
+    public func pingPhone(message: String? = nil) -> Result<Void, ContinuityError> {
+        var payload: [String: Any] = [:]
+        if let message, !message.isEmpty {
+            payload["message"] = message
+        }
+        return postJSON("/v1/phone/ping", object: payload).map { _ in () }
+    }
+
+    public func ringPhone(action: String = "start") -> Result<Bool, ContinuityError> {
+        postJSON("/v1/phone/ring", object: ["action": action]).map { json in
+            (json["ringing"] as? Bool) ?? (action == "start")
+        }
+    }
+
+    public func shareFileToPhone(path: String) -> Result<String, ContinuityError> {
+        postJSON("/v1/phone/share", object: ["kind": "file", "path": path]).map { json in
+            (json["name"] as? String) ?? URL(fileURLWithPath: path).lastPathComponent
+        }
+    }
+
+    public func shareURLToPhone(url: String) -> Result<Void, ContinuityError> {
+        postJSON("/v1/phone/share", object: ["kind": "url", "url": url]).map { _ in () }
+    }
+
+    @discardableResult
+    public func pushClipboardToPhone(text: String, sha256: String) -> Result<Bool, ContinuityError> {
+        postJSON("/v1/phone/clipboard", object: ["text": text, "sha256": sha256]).map { json in
+            (json["suppressed"] as? Bool) ?? false
+        }
+    }
+
+    @discardableResult
+    public func setMacClipboardSync(enabled: Bool) -> Result<Void, ContinuityError> {
+        postJSON("/v1/clipboard/sync", object: ["enabled": enabled]).map { _ in () }
+    }
+
+    public func dismissFindMac() -> Result<Void, ContinuityError> {
+        postJSON("/v1/find-mac", object: ["action": "stop"]).map { _ in () }
+    }
+
+    private func readToken() -> String? {
+        guard let data = try? Data(contentsOf: tokenURL) else { return nil }
+        let tok = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return tok.isEmpty ? nil : tok
+    }
+
+    private func postJSON(_ path: String, object: [String: Any]) -> Result<[String: Any], ContinuityError> {
+        guard let token = readToken() else {
+            return .failure(.missingToken)
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: object) else {
+            return .failure(.requestFailed("Could not encode request."))
+        }
+        let clean = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let url = baseURL.appendingPathComponent(clean)
+        switch transport("POST", url, token, body) {
+        case .failure(let err):
+            return .failure(err)
+        case .success(let resp):
+            let parsed = (try? JSONSerialization.jsonObject(with: resp.body)) as? [String: Any]
+            if (200..<300).contains(resp.status) {
+                return .success(parsed ?? [:])
+            }
+            let msg = (parsed?["error"] as? String)
+                ?? "Mac helper returned HTTP \(resp.status)."
+            return .failure(.serverError(status: resp.status, message: msg))
+        }
+    }
+
+    public static let defaultTransport: Transport = { method, url, token, body in
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 10
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        let box = SendableResultBox()
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            if let error {
+                box.result = .failure(.requestFailed(error.localizedDescription))
+            } else if let http = response as? HTTPURLResponse {
+                box.result = .success(HTTPResponse(status: http.statusCode, body: data ?? Data()))
+            } else {
+                box.result = .failure(.requestFailed("No HTTP response from Mac helper."))
+            }
+            sem.signal()
+        }.resume()
+        if sem.wait(timeout: .now() + 12) == .timedOut {
+            return .failure(.requestFailed("Timed out waiting for Mac helper."))
+        }
+        return box.result
+    }
+}
+
+private final class SendableResultBox: @unchecked Sendable {
+    var result: Result<ContinuityClient.HTTPResponse, ContinuityClient.ContinuityError> =
+        .failure(.requestFailed("No response"))
+}

@@ -35,12 +35,12 @@ Four Vitruvian MCP servers are active in the Official MCP Registry today, publis
 Two servers are live on Glama, claimed, and backed by GitHub Container / Dockerfile builds:
 
 - **[Vitruvian Slack MCP](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-slack-mcp)** — Release `0.1.0` live (`Quality B · 3.4/5.0` across 47 tools, `License A`, `Maintenance B`, with one-click Deploy and Try in Browser enabled).
-- **[Vitruvian Tesla MCP](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-tesla-mcp)** — Release `0.1.0` live (`License A`, `Maintenance B`, Go `1.26.10` build test verified with `tools/list`, Deploy and Try in Browser enabled; background TDQS scoring in progress).
+- **[Vitruvian Tesla MCP](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-tesla-mcp)** — Release `0.1.0` live (`Quality B · 3.4/5.0` across 23 tools, `License A`, `Maintenance B`, Go `1.26.10` build test verified with `tools/list`, with one-click Deploy and Try in Browser enabled).
 
 ### 3. Curated MCP Directories (`mcpservers.org`, `wong2`, and `TensorBlock`)
 
 - **`mcpservers.org` (which also covers `wong2/awesome-mcp-servers`):** Both **[Vitruvian Slack MCP](https://mcpservers.org/servers/vitruviansoftware/vitruvian-slack-mcp)** and **[Vitruvian Roborock MCP](https://mcpservers.org/servers/vitruviansoftware/vitruvian-roborock-mcp)** are approved and live. (`wong2/awesome-mcp-servers` directs all new server submissions to `mcpservers.org/submit`.)
-- **`TensorBlock/awesome-mcp-servers`:** Both `vitruvian-slack-mcp` ([PR #8373](https://github.com/TensorBlock/awesome-mcp-servers/pull/8373)) and `vitruvian-roborock-mcp` ([PR #8376](https://github.com/TensorBlock/awesome-mcp-servers/pull/8376)) are merged into the catalog.
+- **`TensorBlock/awesome-mcp-servers`:** All three submitted servers are merged into the catalog: `vitruvian-slack-mcp` ([PR #8373](https://github.com/TensorBlock/awesome-mcp-servers/pull/8373)), `vitruvian-roborock-mcp` ([PR #8376](https://github.com/TensorBlock/awesome-mcp-servers/pull/8376)), and `vitruvian-tesla-mcp` ([PR #8459](https://github.com/TensorBlock/awesome-mcp-servers/pull/8459)).
 
 ### 4. Google Gemini CLI Extensions (`geminicli.com`)
 
@@ -83,8 +83,8 @@ Several directories require human moderation, publisher verification, or periodi
 | :--- | :--- | :--- |
 | **Anthropic Claude Official Directory** | Verified Org (`Vitruvian Software, LLC`), then `vitruvian-roborock-mcp` & `vitruvian-tesla-mcp` | Domain `vitruviansoftware.dev` proven; Verified Organization case (`CASE-DBCE4502`) open and awaiting Anthropic review. |
 | **Antigravity Official Marketplace** | `gh-watch`, `vitruvian-orchestrator-antigravity`, `vitruvian-roborock-mcp`, `vitruvian-tesla-mcp` | All 4 submitted through the Antigravity Partner Intake Form (installable today via GitHub URL). |
-| **Glama (`glama.ai`)** | `vitruvian-roborock-mcp` listing & `vitruvian-tesla-mcp` TDQS score | Roborock submitted and awaiting Glama moderation; Tesla released (`0.1.0`) and awaiting background TDQS capability scoring. |
-| **`mcpservers.org` & `TensorBlock`** | `vitruvian-tesla-mcp` | Submitted to `mcpservers.org` (2-week review window) and opened on TensorBlock ([issue #8458](https://github.com/TensorBlock/awesome-mcp-servers/issues/8458)). |
+| **Glama (`glama.ai`)** | `vitruvian-roborock-mcp` | Submitted and awaiting Glama moderation review. |
+| **`mcpservers.org`** | `vitruvian-tesla-mcp` | Submitted to `mcpservers.org` (2-week review window). |
 | **PulseMCP & GitHub MCP Registry** | All 4 MCP servers | Awaiting upstream catalog crawlers to index entries published on `registry.modelcontextprotocol.io`. |
 
 > **Why `vitruvian-orchestrator` and `gh-watch` aren't in the Claude Official Directory:**
@@ -98,7 +98,7 @@ Several directories require human moderation, publisher verification, or periodi
 | :--- | :--- | :--- |
 | **[`vitruvian-slack-mcp`](https://github.com/VitruvianSoftware/vitruvian-slack-mcp)** | Official MCP Registry, [Glama](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-slack-mcp), [mcpservers.org](https://mcpservers.org/servers/vitruviansoftware/vitruvian-slack-mcp), TensorBlock, [vitruviansoftware.dev/ai/](/ai/) | PulseMCP, GitHub MCP Registry |
 | **[`vitruvian-roborock-mcp`](https://github.com/VitruvianSoftware/vitruvian-roborock-mcp)** | Official MCP Registry, [mcpservers.org](https://mcpservers.org/servers/vitruviansoftware/vitruvian-roborock-mcp), TensorBlock, Gemini CLI Extensions, GitHub Releases (`.mcpb`), Claude / `agy` | Glama review, Anthropic Claude Directory (`CASE-DBCE4502`), Antigravity Marketplace, PulseMCP, GitHub MCP Registry |
-| **[`vitruvian-tesla-mcp`](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp)** | Official MCP Registry, [Glama](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-tesla-mcp), Gemini CLI Extensions, GitHub Releases (`.mcpb`), `go install`, Claude / `agy` | `mcpservers.org`, TensorBlock ([#8458](https://github.com/TensorBlock/awesome-mcp-servers/issues/8458)), Glama TDQS, Anthropic Claude Directory, Antigravity Marketplace, PulseMCP, GitHub MCP Registry |
+| **[`vitruvian-tesla-mcp`](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp)** | Official MCP Registry, [Glama](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-tesla-mcp), TensorBlock, Gemini CLI Extensions, GitHub Releases (`.mcpb`), `go install`, Claude / `agy` | `mcpservers.org`, Anthropic Claude Directory, Antigravity Marketplace, PulseMCP, GitHub MCP Registry |
 | **`vitruvian-desktop-relay-mcp`** | Official MCP Registry, [vitruviansoftware.dev/ai/](/ai/) | PulseMCP, GitHub MCP Registry |
 | **`vitruvian-orchestrator`** | npm (OpenCode), `agy plugin install`, Claude Code self-hosted marketplace ([`vitruvian-orchestrator-claude`](https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude)) | Antigravity Marketplace |
 | **[`gh-watch`](https://github.com/VitruvianSoftware/gh-watch)** | `agy plugin install`, [vitruviansoftware.dev/ai/](/ai/) | Antigravity Marketplace |

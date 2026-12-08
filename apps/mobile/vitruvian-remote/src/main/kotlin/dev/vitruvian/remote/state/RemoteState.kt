@@ -172,6 +172,9 @@ public class RemoteState(
   public var sendCrashReports: Boolean by mutableStateOf(persistence.sendCrashReports)
     private set
 
+  public var clipboardSyncEnabled: Boolean by mutableStateOf(persistence.clipboardSyncEnabled)
+    private set
+
   private var navBackStack: List<String> by mutableStateOf(emptyList())
 
   public var fallbackUrl: String? by mutableStateOf(null)
@@ -7635,6 +7638,11 @@ public class RemoteState(
     onCrashReportsChanged?.invoke(enabled)
   }
 
+  public fun updateClipboardSyncEnabled(enabled: Boolean) {
+    clipboardSyncEnabled = enabled
+    persistence.clipboardSyncEnabled = enabled
+  }
+
   public fun restoreScreen(savedName: String?) {
     val restored = navTracker.restoreScreen(savedName) ?: return
     screen = restored
@@ -9392,11 +9400,24 @@ public class RemoteState(
     scope.launch {
       runCatching { client.setClipboard(text) }
           .onSuccess {
+            SharedClipboardEchoSuppressor.instance.recordPushedToMac(text)
             clipboard = text
             log("ok", "clipboard · pushed ${text.length} characters")
           }
           .onFailure { actFailed("clipboard · push", it) }
     }
+  }
+
+  /**
+   * Opt-in foreground clipboard push when Vitruvian Remote gains window focus, suppressed by
+   * SHA-256 hash when the text just arrived from the Mac or was already pushed.
+   */
+  public fun syncClipboardOnForeground() {
+    if (!clipboardSyncEnabled || agentUrl.isBlank() || !paired) return
+    val text = phoneClipboard?.read().orEmpty()
+    if (!SharedClipboardEchoSuppressor.instance.shouldPushForeground(text)) return
+    val client = AgentClient(agentUrl, agentToken, selectedHost?.lanBaseUrl)
+    scope.launch { runCatching { client.setClipboard(text) }.onSuccess { clipboard = text } }
   }
 
   /** Mac clipboard to phone clipboard, and onto the plate that shows it. */
@@ -9405,6 +9426,7 @@ public class RemoteState(
     scope.launch {
       runCatching { client.clipboard() }
           .onSuccess { text ->
+            SharedClipboardEchoSuppressor.instance.recordReceivedFromMac(text)
             clipboard = text
             phoneClipboard?.write(text)
             log(
@@ -9415,6 +9437,36 @@ public class RemoteState(
             )
           }
           .onFailure { actFailed("clipboard · pull", it) }
+    }
+  }
+
+  /** Send a lightweight ping notification/chime to the paired Mac. */
+  public fun pingMac() {
+    val client = actClient("continuity · ping") ?: return
+    scope.launch {
+      runCatching { client.pingMac() }
+          .onSuccess { log("ok", "continuity · pinged Mac") }
+          .onFailure { actFailed("continuity · ping", it) }
+    }
+  }
+
+  /** Ring the paired Mac (Find My Mac) so it plays a loud chime and raises an Atrium banner. */
+  public fun findMac() {
+    val client = actClient("continuity · ring Mac") ?: return
+    scope.launch {
+      runCatching { client.findMac("start") }
+          .onSuccess { log("ok", "continuity · ringing Mac") }
+          .onFailure { actFailed("continuity · ring Mac", it) }
+    }
+  }
+
+  /** Silence an active Find My Mac ring on the paired Mac. */
+  public fun stopFindMac() {
+    val client = actClient("continuity · stop ring") ?: return
+    scope.launch {
+      runCatching { client.findMac("stop") }
+          .onSuccess { log("ok", "continuity · stopped Mac chime") }
+          .onFailure { actFailed("continuity · stop ring", it) }
     }
   }
 
