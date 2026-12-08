@@ -34,7 +34,9 @@ pub const EXIT_SECONDS: u64 = 2;
 
 pub const MAX_TREE_BYTES: usize = 262_144;
 pub const MAX_BLOCKS: usize = 200;
-pub const NEEDS_ID: &[&str] = &["button", "toggle", "field", "list", "choice", "chips", "actions"];
+pub const NEEDS_ID: &[&str] = &[
+    "button", "toggle", "field", "list", "choice", "chips", "actions",
+];
 pub const VERSIONS: &[&str] = &["1", "2"];
 
 /// What this app says it has beyond the first release of the protocol version,
@@ -281,9 +283,10 @@ pub fn is_actions(value: &Value) -> bool {
             None => return false,
         };
         if !item.get("icon").map_or(true, is_text)
-            || !item
-                .get("style")
-                .map_or(true, |s| s.as_str().is_some_and(|v| matches!(v, "plain" | "prominent" | "destructive")))
+            || !item.get("style").map_or(true, |s| {
+                s.as_str()
+                    .is_some_and(|v| matches!(v, "plain" | "prominent" | "destructive"))
+            })
             || !item.get("enabled").map_or(true, is_flag)
         {
             return false;

@@ -32,8 +32,8 @@ use crate::error::{codes, ToolError};
 use crate::generated::{
     methods, ActionsBlock, ButtonBlock, ChipsBlock, ChoiceBlock, DividerBlock, Error, FieldBlock,
     HeadingBlock, ImageBlock, LinkBlock, ListBlock, LocalizedText, MessageBlock, ProgressBlock,
-    RowBlock, SpacerBlock, TextBlock, ToggleBlock, UiAction, UiBlock, UiBlockContent,
-    UiChipOption, UiChoiceOption, UiEventResult, UiListRow, UiRenderParams, UiText, UiTree,
+    RowBlock, SpacerBlock, TextBlock, ToggleBlock, UiAction, UiBlock, UiBlockContent, UiChipOption,
+    UiChoiceOption, UiEventResult, UiListRow, UiRenderParams, UiText, UiTree,
 };
 
 /// What the person did in one of the tool's panels, as a handler sees it.
@@ -990,9 +990,7 @@ fn joined_plainly(titles: &[&UiText]) -> UiText {
 
 /// A horizontal bar of compact action buttons.
 pub fn actions(id: impl Into<String>, items: Vec<UiAction>) -> Actions {
-    Actions(
-        UiBlock::of(UiBlockContent::Actions(ActionsBlock { items })).id(id),
-    )
+    Actions(UiBlock::of(UiBlockContent::Actions(ActionsBlock { items })).id(id))
 }
 
 /// A conversation message bubble being written, from [`message`].
@@ -1044,10 +1042,15 @@ impl Message {
                 Some(sender) => {
                     let mut map = languages_of(&[sender, &block.text]);
                     if map.is_empty() {
-                        UiText::Plain(format!("{}: {}", words(sender, "en"), words(&block.text, "en")))
+                        UiText::Plain(format!(
+                            "{}: {}",
+                            words(sender, "en"),
+                            words(&block.text, "en")
+                        ))
                     } else {
                         for (lang, line) in map.iter_mut() {
-                            *line = format!("{}: {}", words(sender, lang), words(&block.text, lang));
+                            *line =
+                                format!("{}: {}", words(sender, lang), words(&block.text, lang));
                         }
                         UiText::Languages(map)
                     }

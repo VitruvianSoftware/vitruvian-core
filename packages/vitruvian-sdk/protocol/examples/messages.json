@@ -2087,7 +2087,13 @@
                 "id": "toolbar",
                 "items": [
                   { "id": "back", "title": "Back", "icon": "chevron.left" },
-                  { "id": "archive", "title": "Archive", "icon": "archivebox", "style": "destructive", "enabled": true }
+                  {
+                    "id": "archive",
+                    "title": "Archive",
+                    "icon": "archivebox",
+                    "style": "destructive",
+                    "enabled": true
+                  }
                 ],
                 "fallback": "Back · Archive"
               },

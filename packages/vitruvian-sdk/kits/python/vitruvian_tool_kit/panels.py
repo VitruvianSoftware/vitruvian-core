@@ -416,9 +416,7 @@ def message(
             avatar=avatar,
             caption=caption,
         ),
-        fallback=_message_plainly(sender, text_value)
-        if fallback is None
-        else fallback,
+        fallback=_message_plainly(sender, text_value) if fallback is None else fallback,
     )
 
 

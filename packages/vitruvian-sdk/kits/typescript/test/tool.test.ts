@@ -1313,7 +1313,10 @@ test("rich native blocks round-trip", () => {
       actions("bar", [{ id: "back", title: "Back", icon: "chevron.left" }]),
       row("Alice", { id: "c1", avatar: "a.png", badge: "3", emphasis: true }),
       message("Hi", { sender: "Alice", timestamp: "3:20 PM" }),
-      field("reply", { submitIcon: "arrow.up.circle.fill", clearOnSubmit: true }),
+      field("reply", {
+        submitIcon: "arrow.up.circle.fill",
+        clearOnSubmit: true,
+      }),
     ],
     { scrollToBottom: true },
   );

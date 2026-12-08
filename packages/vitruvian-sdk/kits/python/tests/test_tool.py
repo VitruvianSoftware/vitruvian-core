@@ -1437,4 +1437,6 @@ class PanelTests(unittest.TestCase):
             scroll_to_bottom=True,
         )
         self.assertTrue(page.scroll_to_bottom)
-        self.assertEqual([b.type for b in page.blocks], ["actions", "row", "message", "field"])
+        self.assertEqual(
+            [b.type for b in page.blocks], ["actions", "row", "message", "field"]
+        )

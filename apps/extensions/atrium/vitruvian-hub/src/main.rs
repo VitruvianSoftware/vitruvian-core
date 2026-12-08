@@ -400,7 +400,10 @@ impl HubState {
             blocks.push(button("stopCasting", "Stop All Casting").into());
         }
 
-        UiTree { blocks }
+        UiTree {
+            blocks,
+            scroll_to_bottom: None,
+        }
     }
 
     fn settings_page(&mut self, app: &App<'_>) -> UiTree {

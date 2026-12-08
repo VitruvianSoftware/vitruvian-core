@@ -723,7 +723,11 @@ pub struct UiTree {
     pub blocks: Vec<UiBlock>,
     /// True: scroll the panel to its bottom when this page loads or updates,
     /// useful for conversation threads. Ignored by apps without ui.composer.
-    #[serde(rename = "scrollToBottom", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "scrollToBottom",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub scroll_to_bottom: Option<bool>,
 }
 
@@ -931,15 +935,27 @@ pub struct FieldBlock {
     pub help: Option<UiText>,
     /// Title for a compact trailing submit button beside the field. Ignored by
     /// apps without ui.composer.
-    #[serde(rename = "submitTitle", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "submitTitle",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub submit_title: Option<UiText>,
     /// SF Symbol name for a compact trailing submit button beside the field.
     /// Ignored by apps without ui.composer.
-    #[serde(rename = "submitIcon", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "submitIcon",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub submit_icon: Option<String>,
     /// True clears the local draft text immediately on submit. Ignored by apps
     /// without ui.composer.
-    #[serde(rename = "clearOnSubmit", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "clearOnSubmit",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub clear_on_submit: Option<bool>,
 }
 

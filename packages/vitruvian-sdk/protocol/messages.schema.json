@@ -841,7 +841,15 @@
           "if": {
             "properties": {
               "type": {
-                "enum": ["button", "toggle", "field", "list", "choice", "chips", "actions"]
+                "enum": [
+                  "button",
+                  "toggle",
+                  "field",
+                  "list",
+                  "choice",
+                  "chips",
+                  "actions"
+                ]
               }
             }
           },
