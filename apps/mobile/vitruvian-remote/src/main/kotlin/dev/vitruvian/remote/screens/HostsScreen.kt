@@ -138,7 +138,7 @@ public fun ColumnScope.HostsScreen(state: RemoteState) {
         value = state.newHostDraft,
         onValueChange = state::updateNewHostDraft,
         modifier = Modifier.weight(1f),
-        placeholder = "Add a Mac · your Mac's address",
+        placeholder = "Add a Mac · address or LAN IP",
         imeAction = ImeAction.Go,
         onImeAction = state::addTypedHost,
     )
@@ -149,6 +149,42 @@ public fun ColumnScope.HostsScreen(state: RemoteState) {
     AutoGrid(minItemWidth = TWO_UP_MIN, gap = Space.s4) {
       item { AgentPlate(state) }
       item { PairPlate(state) }
+    }
+  }
+
+  Box(modifier = Modifier.padding(horizontal = Space.s4, vertical = Space.s2)) {
+    Plate(modifier = Modifier.fillMaxWidth()) {
+      Column(
+          modifier = Modifier.padding(Space.s4),
+          verticalArrangement = Arrangement.spacedBy(Space.s3),
+      ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Label("This phone")
+          Tag(text = "id ${state.deviceId.take(8)}", tone = TagTone.Outline)
+        }
+        VText(
+            text = "Shown to your Mac when linked so you can cast to a specific phone.",
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Space.s3),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          VInput(
+              value = state.deviceNameDraft,
+              onValueChange = state::updateDeviceNameDraft,
+              modifier = Modifier.weight(1f),
+              placeholder = "Phone name",
+          )
+          VButton("Save", state::saveDeviceName)
+        }
+      }
     }
   }
 
@@ -408,7 +444,7 @@ private fun AgentPlate(state: RemoteState) {
       Label("Mac helper · ${state.selectedHost?.alias?.ifBlank { null } ?: "none selected"}")
       VText(
           text =
-              "Run the Mac helper on your Mac and enter your Mac's address. Edits the Mac above.",
+              "Run the Mac helper on your Mac and enter its address or local LAN IP. Edits the Mac above.",
           style = VitruvianType.body.copy(fontSize = VitruvianType.mono.fontSize),
           color = colors.textDim,
       )
@@ -416,7 +452,13 @@ private fun AgentPlate(state: RemoteState) {
           value = state.agentUrlDraft,
           onValueChange = state::updateAgentUrlDraft,
           modifier = Modifier.fillMaxWidth(),
-          placeholder = "your Mac's address",
+          placeholder = "Primary address (or leave blank for LAN only)",
+      )
+      VInput(
+          value = state.agentLanUrlDraft,
+          onValueChange = state::updateAgentLanUrlDraft,
+          modifier = Modifier.fillMaxWidth(),
+          placeholder = "LAN fallback IP (optional, e.g. 192.168.1.42:8765)",
       )
       // The Mac calls itself James-MacBook-Pro, which is what the top bar,
       // the rail and three screen headers would otherwise shout. A short

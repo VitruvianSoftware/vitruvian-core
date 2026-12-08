@@ -70,6 +70,7 @@ import dev.vitruvian.remote.state.PhoneClipboard
 import dev.vitruvian.remote.state.PhoneVoiceOption
 import dev.vitruvian.remote.state.PhoneVoices
 import dev.vitruvian.remote.state.RemoteState
+import dev.vitruvian.remote.state.Screen
 import dev.vitruvian.remote.state.TrustDuration
 import dev.vitruvian.remote.update.AppUpdater
 import io.sentry.android.core.SentryAndroid
@@ -122,6 +123,23 @@ public class MainActivity : ComponentActivity() {
     // receiver; Compose state may only be touched from the main one.
     runOnUiThread { pushBridgeStatus() }
   }
+
+  private val hubCommandListener: BridgeHub.HubCommandListener =
+      object : BridgeHub.HubCommandListener {
+        override fun onHubOpen(show: String?, title: String?) {
+          runOnUiThread {
+            BridgeHub.cancelHubCastNotification(this@MainActivity)
+            state.openHub(show)
+          }
+        }
+
+        override fun onHubClose() {
+          runOnUiThread {
+            BridgeHub.cancelHubCastNotification(this@MainActivity)
+            state.closeHub()
+          }
+        }
+      }
 
   private val requestNotifications =
       registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -286,6 +304,7 @@ public class MainActivity : ComponentActivity() {
             phoneVoices = DevicePhoneVoices(),
         )
     BridgeHub.addListener(bridgeListener)
+    BridgeHub.addHubListener(hubCommandListener)
     pushBridgeStatus()
     // The system kills a foreground service under memory pressure and does not
     // always bring it back. Starting it here means opening the app repairs a
@@ -481,7 +500,14 @@ public class MainActivity : ComponentActivity() {
   private fun handleIntent(intent: Intent?) {
     if (intent == null) return
     val link = intent.data?.toString()
-    DeepLink.screen(link)?.let { key -> Derive.restoredScreen(key)?.let { state.go(it) } }
+    DeepLink.screen(link)?.let { key ->
+      if (key == "hub") {
+        BridgeHub.cancelHubCastNotification(this)
+        state.openHub(DeepLink.hubShow(link))
+      } else {
+        Derive.restoredScreen(key)?.let { state.go(it) }
+      }
+    }
     // `apps/claude` is what the agent's permission-prompt notification opens: the
     // Claude dashboard itself, where the prompt can be answered.
     DeepLink.appsModule(link)?.let(state::openLinkedModule)
@@ -508,6 +534,7 @@ public class MainActivity : ComponentActivity() {
     // Settings (re-read by onForeground), and everything the bridge did while
     // nobody was looking.
     state.onForeground(true)
+    BridgeHub.isHubForeground = state.effectiveScreen == Screen.Hub
     val needsRestart =
         BridgeRestartPolicy.shouldStartOnForeground(
             bridgeEnabled = BridgeHub.enabled(),
@@ -531,6 +558,7 @@ public class MainActivity : ComponentActivity() {
   override fun onPause() {
     // From here on a finished command is worth a notification: nobody is
     // looking at the output.
+    BridgeHub.isHubForeground = false
     state.onForeground(false)
     super.onPause()
   }
@@ -660,6 +688,8 @@ public class MainActivity : ComponentActivity() {
     // The hub outlives this activity -- the service keeps running -- so the
     // listener has to come off or it holds a dead window forever.
     BridgeHub.removeListener(bridgeListener)
+    BridgeHub.removeHubListener(hubCommandListener)
+    BridgeHub.isHubForeground = false
     super.onDestroy()
   }
 
@@ -906,7 +936,7 @@ public class VitruvianSpeakerNotificationReceiver : BroadcastReceiver() {
         val selectedId = store.selectedHostId
         val host = hosts.firstOrNull { it.id == selectedId } ?: hosts.firstOrNull()
         if (host != null && host.url.isNotBlank() && host.token.isNotBlank()) {
-          val client = AgentClient(host.url, host.token)
+          val client = AgentClient.forHost(host)
           runCatching {
             withTimeout(ACTION_TIMEOUT_MS) {
               when (action) {

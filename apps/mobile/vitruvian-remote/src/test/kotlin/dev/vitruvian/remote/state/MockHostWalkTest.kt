@@ -24,6 +24,7 @@ import com.sun.net.httpserver.HttpServer
 import dev.vitruvian.design.TerminalLine
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1207,5 +1208,95 @@ public class MockHostWalkTest {
     } finally {
       server.stop(0)
     }
+  }
+
+  @Test
+  public fun `Persistence generates stable deviceId UUID and stores hub preferences`() {
+    val store = InMemoryKeyValueStore()
+    val first = Persistence(store)
+    val id1 = first.deviceId
+    assertTrue(id1.length >= 32)
+    val second = Persistence(store)
+    assertEquals(id1, second.deviceId)
+
+    assertTrue(first.hubKeepScreenOn)
+    assertTrue(first.hubDimOnSleep)
+    first.hubKeepScreenOn = false
+    first.hubDimOnSleep = false
+    first.hubSelectedShow = "profile:desk"
+    first.deviceName = "Pixel Desk"
+    assertFalse(second.hubKeepScreenOn)
+    assertFalse(second.hubDimOnSleep)
+    assertEquals("profile:desk", second.hubSelectedShow)
+    assertEquals("Pixel Desk", second.deviceName)
+  }
+
+  @Test
+  public fun `AgentClient sends bearer token on reads and writes and falls back to LAN URL`() {
+    val authHeaders = mutableListOf<String>()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/v1/hub/status") { exchange ->
+      authHeaders += exchange.requestHeaders.getFirst("Authorization").orEmpty()
+      val body =
+          """{"available":true,"reason":"","profiles":[{"id":"desk","label":"Desk"}],"pages":[]}"""
+              .toByteArray()
+      exchange.sendResponseHeaders(200, body.size.toLong())
+      exchange.responseBody.use { it.write(body) }
+    }
+    server.createContext("/v1/hub/session") { exchange ->
+      authHeaders += exchange.requestHeaders.getFirst("Authorization").orEmpty()
+      val body =
+          """{"session_token":"t-123","bootstrap_url":"/hub?_vhub_session=t-123"}""".toByteArray()
+      exchange.sendResponseHeaders(200, body.size.toLong())
+      exchange.responseBody.use { it.write(body) }
+    }
+    server.start()
+    val closedPort = ServerSocket(0).use { it.localPort }
+    try {
+      val primaryUrl = "http://127.0.0.1:$closedPort"
+      val lanUrl = "http://127.0.0.1:${server.address.port}"
+      val client = AgentClient(primaryUrl, token = "secret-tok", lanBaseUrl = lanUrl)
+      assertEquals(primaryUrl, client.activeBaseUrl())
+
+      val status = runBlocking { client.hubStatus() }
+      assertTrue(status.available)
+      assertEquals(lanUrl, client.activeBaseUrl())
+
+      val session = runBlocking { client.hubSession() }
+      assertEquals("t-123", session.sessionToken)
+      assertEquals(listOf("Bearer secret-tok", "Bearer secret-tok"), authHeaders)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  public fun `RemoteState persists LAN URL from QR and promotes manual LAN IP without Tailscale`() {
+    val state =
+        RemoteState(
+            persistence = Persistence(InMemoryKeyValueStore()),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+    state.updateAgentLanUrlDraft("192.168.1.42:8765")
+    state.applyAgentUrl()
+    assertEquals("192.168.1.42:8765", state.selectedHost?.url)
+    assertNull(state.selectedHost?.lanBaseUrl)
+
+    state.pairFromQr(
+        PairLink(
+            code = "654321",
+            name = "Studio",
+            url = "https://studio.ts.net:8765",
+            lanBaseUrl = "http://192.168.1.50:8765",
+        ),
+    )
+    assertEquals("https://studio.ts.net:8765", state.selectedHost?.url)
+    assertEquals("http://192.168.1.50:8765", state.selectedHost?.lanBaseUrl)
+
+    state.openHub("profile:desk")
+    assertEquals(Screen.Hub, state.effectiveScreen)
+    assertEquals("profile:desk", state.hubShow)
+    state.closeHub()
+    assertEquals(Screen.Hosts, state.effectiveScreen)
   }
 }

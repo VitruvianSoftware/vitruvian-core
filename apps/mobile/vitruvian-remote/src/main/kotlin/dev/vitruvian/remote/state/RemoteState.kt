@@ -476,9 +476,41 @@ public class RemoteState(
 
   // --- the Mac agent ------------------------------------------------------
 
+  /** Stable UUID identifying this phone across multi-phone Mac links. */
+  public val deviceId: String
+    get() = persistence.deviceId
+
+  private val defaultDeviceName: String
+    get() = deviceModel.ifBlank { "Android" }
+
+  /** User-editable phone name sent during Mac linking. */
+  public var deviceNameDraft: String by
+      mutableStateOf(persistence.deviceName.ifBlank { deviceModel.ifBlank { "Android" } })
+    private set
+
+  public val deviceName: String
+    get() = persistence.deviceName.ifBlank { defaultDeviceName }
+
+  public fun updateDeviceNameDraft(value: String) {
+    deviceNameDraft = value
+  }
+
+  public fun saveDeviceName() {
+    val next = deviceNameDraft.trim().ifBlank { defaultDeviceName }
+    deviceNameDraft = next
+    if (next == deviceName) return
+    persistence.deviceName = next
+    log("info", "phone · named \"$next\"")
+    if (bridgeEnabled) bridge?.reconnect()
+  }
+
   /** Where the selected agent is; blank means none and the dashboards stay simulated. */
   public val agentUrl: String
     get() = selectedHost?.url.orEmpty()
+
+  /** Optional local-network fallback address for the selected host. */
+  public val agentLanUrl: String
+    get() = selectedHost?.lanBaseUrl.orEmpty()
 
   /** What the user is typing on the Hosts screen; applied by [applyAgentUrl], not per keystroke. */
   // Shown as what will be dialled, not as typed: a stray space the keyboard
@@ -486,6 +518,14 @@ public class RemoteState(
   public var agentUrlDraft: String by
       mutableStateOf(
           persistence.hosts.firstOrNull()?.url.orEmpty().let {
+            if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://")
+          })
+    private set
+
+  /** Optional LAN fallback URL draft typed on the Hosts screen. */
+  public var agentLanUrlDraft: String by
+      mutableStateOf(
+          persistence.hosts.firstOrNull()?.lanBaseUrl.orEmpty().let {
             if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://")
           })
     private set
@@ -719,6 +759,40 @@ public class RemoteState(
 
   /** Sony Google TV state from `GET /v1/tv`; null until the first answer. */
   public var agentTv: AgentTv? by mutableStateOf(null)
+    private set
+
+  /** Vitruvian Hub availability and profiles from `GET /v1/hub/status`; null until asked. */
+  public var agentHubStatus: HubStatus? by mutableStateOf(null)
+    private set
+
+  /** Selected Hub profile or page query (`profile:<id>`, `pages:<ids>`, or blank for default). */
+  public var hubShow: String by mutableStateOf(persistence.hubSelectedShow)
+    private set
+
+  /** Active Hub WebView bootstrap URL minted via `POST /v1/hub/session`. */
+  public var hubSessionUrl: String? by mutableStateOf(null)
+    private set
+
+  /** Active macagent origin (`scheme://host:port`) used to constrain Hub navigation. */
+  public var hubActiveOrigin: String? by mutableStateOf(null)
+    private set
+
+  public var hubLoading: Boolean by mutableStateOf(false)
+    private set
+
+  public var hubError: String? by mutableStateOf(null)
+    private set
+
+  public var hubSessionAuthError: Boolean by mutableStateOf(false)
+    private set
+
+  public var hubKeepScreenOn: Boolean by mutableStateOf(persistence.hubKeepScreenOn)
+    private set
+
+  public var hubDimOnSleep: Boolean by mutableStateOf(persistence.hubDimOnSleep)
+    private set
+
+  public var hubReloadNonce: Int by mutableStateOf(0)
     private set
 
   /** URL draft for casting to SmartTube on the Sony TV dashboard. */
@@ -1125,7 +1199,8 @@ public class RemoteState(
    * output that the output has arrived is noise), and what the poll asks the Mac for: off screen,
    * only whether it still answers. Snapshot state so the poll wakes when it flips.
    */
-  private var foreground: Boolean by mutableStateOf(true)
+  public var foreground: Boolean by mutableStateOf(true)
+    private set
 
   /**
    * GPU and Neural Engine power, in watts, from `tools/ops/macos-power-agent` via Prometheus.
@@ -1281,6 +1356,11 @@ public class RemoteState(
     val current = entry.id == selectedHost?.id
     val live = agentHost.takeIf { current }
     val address = AgentClient.normalize(entry.url).substringAfter("://")
+    val lanAddress =
+        entry.lanBaseUrl
+            ?.takeIf { it.isNotBlank() }
+            ?.let { AgentClient.normalize(it).substringAfter("://") }
+    val addrSummary = if (lanAddress != null) "$address · LAN $lanAddress" else address
     val displayName =
         Derive.displayHostName(entry.alias, entry.url, live?.hostname).ifBlank { address }
     return Host(
@@ -1288,8 +1368,8 @@ public class RemoteState(
         name = if (live != null) "$displayName · ${live.chip}" else displayName,
         subtitle =
             if (live != null)
-                "$address · macOS ${live.osVersion} · ${Format.memoryBytes(live.memoryBytes)}"
-            else address,
+                "$addrSummary · macOS ${live.osVersion} · ${Format.memoryBytes(live.memoryBytes)}"
+            else addrSummary,
         // Live but unpaired is amber, not green: the numbers are real, the
         // switches are not. Asking is neutral; offline/unreachable is red.
         tone =
@@ -2377,6 +2457,22 @@ public class RemoteState(
                     else TagTone.Outline,
             )
       }
+      agentHubStatus?.let { hs ->
+        rows +=
+            RunningItem(
+                moduleId = "hub",
+                title = "Vitruvian Hub",
+                subtitle =
+                    if (hs.available) {
+                      "${hs.profiles.size} profile${plural(hs.profiles.size)} · ${hs.pages.size} page${plural(hs.pages.size)}"
+                    } else {
+                      hs.reason.ifBlank { "not running" }
+                    },
+                tone = if (hs.available) StatusTone.Ok else StatusTone.Neutral,
+                tag = if (hs.available) "ready" else "offline",
+                tagTone = if (hs.available) TagTone.Ok else TagTone.Outline,
+            )
+      }
       return Derive.visibleRunningNow(
           rows,
           galleryIds = MockHost.gallery.map { it.id }.toSet(),
@@ -2399,6 +2495,7 @@ public class RemoteState(
       return when (id) {
         "prs" -> simulatedPrsDashboard()
         "tv" -> simulatedTvDashboard()
+        "hub" -> simulatedHubDashboard()
         else ->
             MockHost.dashboards(agentTranscript.toList(), !agentPaused)[id] ?: unwiredDashboard(id)
       }
@@ -2436,6 +2533,7 @@ public class RemoteState(
         "ollama" -> ollamaDashboard()
         "speaker" -> vitruvianSpeakerDashboard()
         "tv" -> tvDashboard()
+        "hub" -> hubDashboard()
         "antigravity" -> antigravityDashboard()
         "grafana" -> grafanaDashboard()
         else -> null
@@ -2908,6 +3006,11 @@ public class RemoteState(
    * guessing.
    */
   public fun moduleUnavailableReason(id: String): String? {
+    if (id == "hub") {
+      if (agentUrl.isBlank()) return null
+      val hs = agentHubStatus ?: return null
+      return if (hs.available) null else hs.reason.ifBlank { "Vitruvian Hub is not running" }
+    }
     val entry = MockHost.gallery.firstOrNull { it.id == id } ?: return null
     val needs = entry.requires ?: return null
     val tools = agentTools ?: return null
@@ -6438,6 +6541,147 @@ public class RemoteState(
     )
   }
 
+  /** Vitruvian Hub module dashboard card for Apps -> Dashboards. */
+  private fun hubDashboard(): ModuleDashboard {
+    val status = agentHubStatus
+    if (status == null) {
+      return simulatedHubDashboard()
+          .copy(
+              status = if (isLive) "asking…" else "$hostShortName isn't answering",
+              statusTone = if (isLive) StatusTone.Neutral else StatusTone.Warn,
+          )
+    }
+    val profileCount = status.profiles.size
+    val pageCount = status.pages.size
+    val rows = buildList {
+      status.profiles.forEach { profile ->
+        val selected = hubShow == "profile:${profile.id}"
+        add(
+            ModuleRow(
+                title = profile.name.ifBlank { profile.id },
+                subtitle = "profile:${profile.id}",
+                trailing = "",
+                tone = if (selected) StatusTone.Ok else StatusTone.Neutral,
+                tag = if (selected) "selected" else "profile",
+                tagTone = if (selected) TagTone.Ok else TagTone.Outline,
+                selected = selected,
+                onSelect = { selectHubShow("profile:${profile.id}") },
+            ),
+        )
+      }
+      status.pages.forEach { page ->
+        val selected = hubShow == "pages:${page.id}"
+        add(
+            ModuleRow(
+                title = page.name.ifBlank { page.id },
+                subtitle = "pages:${page.id}",
+                trailing = "",
+                tone = if (selected) StatusTone.Ok else StatusTone.Neutral,
+                tag = if (selected) "selected" else "page",
+                tagTone = if (selected) TagTone.Ok else TagTone.Outline,
+                selected = selected,
+                onSelect = { selectHubShow("pages:${page.id}") },
+            ),
+        )
+      }
+      if (isEmpty()) {
+        add(
+            ModuleRow(
+                title = if (status.available) "Default layout" else "Hub unavailable",
+                subtitle = status.reason.ifBlank { "no saved profiles reported" },
+                trailing = "",
+                tone = if (status.available) StatusTone.Ok else StatusTone.Neutral,
+                tag = if (status.available) "ready" else "offline",
+                tagTone = if (status.available) TagTone.Ok else TagTone.Outline,
+            ),
+        )
+      }
+    }
+    return ModuleDashboard(
+        id = "hub",
+        name = "Vitruvian Hub",
+        meta = "DashHub touch dashboard",
+        status =
+            if (status.available) "ready · ${Derive.hubShowLabel(hubShow, status)}"
+            else status.reason.ifBlank { "not running" },
+        statusTone = if (status.available) StatusTone.Ok else StatusTone.Warn,
+        metrics =
+            listOf(
+                ModuleMetric(
+                    "Status",
+                    if (status.available) "ready" else "offline",
+                    if (status.available) "via $hostShortName"
+                    else status.reason.ifBlank { "stopped" },
+                ),
+                ModuleMetric("Profiles", "$profileCount", "DashHub views"),
+                ModuleMetric("Pages", "$pageCount", "available pages"),
+            ),
+        streamLabel = "Hub · /hub",
+        lines =
+            listOf(
+                TerminalLine("$", "GET /v1/hub/status", TerminalTone.Text),
+                TerminalLine(
+                    " ",
+                    if (status.available) {
+                      "$profileCount profile${plural(profileCount)} · $pageCount page${plural(pageCount)}"
+                    } else {
+                      status.reason.ifBlank { "DashHub server is not running on $hostShortName" }
+                    },
+                    if (status.available) TerminalTone.Ok else TerminalTone.Warn,
+                ),
+            ),
+        cursor = false,
+        prompts = false,
+        listLabel = "Profiles & Pages",
+        rows = rows,
+    )
+  }
+
+  private fun simulatedHubDashboard(): ModuleDashboard {
+    val offline = isMacOffline
+    val hasMac = !isUnpaired && hosts.isNotEmpty()
+    return ModuleDashboard(
+        id = "hub",
+        name = "Vitruvian Hub",
+        meta = "DashHub touch dashboard",
+        status =
+            when {
+              offline -> "$hostShortName isn't answering"
+              hasMac -> "asking…"
+              else -> "simulated · no Mac"
+            },
+        statusTone = if (offline) StatusTone.Warn else StatusTone.Neutral,
+        metrics =
+            listOf(
+                ModuleMetric("Status", "n/a", "needs a paired Mac"),
+                ModuleMetric("Profiles", "0", "pair a Mac first"),
+                ModuleMetric("Pages", "0", "pair a Mac first"),
+            ),
+        streamLabel = "Hub · /hub",
+        lines =
+            listOf(
+                TerminalLine("$", "GET /v1/hub/status", TerminalTone.Text),
+                TerminalLine(
+                    " ",
+                    noMacStreamLine(nothingRan = false),
+                    if (isMacOffline) TerminalTone.Warn else TerminalTone.Dim,
+                ),
+            ),
+        cursor = false,
+        prompts = false,
+        listLabel = "Profiles & Pages",
+        rows =
+            listOf(
+                ModuleRow(
+                    "Pair a Mac to open Vitruvian Hub",
+                    "casts your DashHub dashboard fullscreen on this phone",
+                    "n/a",
+                    StatusTone.Neutral,
+                ),
+            ),
+    )
+  }
+
   public fun updateTvCastDraft(value: String) {
     tvCastDraft = value
   }
@@ -6704,7 +6948,7 @@ public class RemoteState(
   /** One read of the conversations, off the poll's schedule. */
   private fun refreshAntigravitySessions() {
     if (agentUrl.isBlank()) return
-    val client = AgentClient(agentUrl, agentToken)
+    val client = hostClient()
     scope.launch { pollAntigravitySessions(client) }
   }
 
@@ -6979,10 +7223,14 @@ public class RemoteState(
           isDemoMode -> MockHost.demoInstalled
           persistence.hasSavedInstalled -> installed.toSet()
           else ->
-              Derive.discoveredModuleIds(
-                  MockHost.discoveryRules(),
-                  agentTools?.tools?.filterValues { it.available }?.keys.orEmpty(),
-              )
+              buildSet {
+                addAll(
+                    Derive.discoveredModuleIds(
+                        MockHost.discoveryRules(),
+                        agentTools?.tools?.filterValues { it.available }?.keys.orEmpty(),
+                    ))
+                if (agentHubStatus?.available == true) add("hub")
+              }
         }
 
   /** Only installed modules that actually ship a dashboard get a chip. */
@@ -7151,12 +7399,13 @@ public class RemoteState(
                   Screen.Remote -> Derive.PollPage.Remote
                   Screen.Mac -> Derive.PollPage.Mac
                   Screen.Apps -> Derive.PollPage.Apps
+                  Screen.Hub -> Derive.PollPage.Apps
                   Screen.Console -> Derive.PollPage.Console
                   Screen.Hosts -> Derive.PollPage.Hosts
                   Screen.PhoneBridge -> Derive.PollPage.Hosts
                   Screen.About -> Derive.PollPage.Hosts
                 },
-            module = currentModuleId,
+            module = if (effectiveScreen == Screen.Hub) "hub" else currentModuleId,
             appsDashboards = appsView == AppsView.Dashboards,
             foreground = foreground,
             antigravitySessionsSupported = antigravitySessionsSupported != false,
@@ -7190,7 +7439,7 @@ public class RemoteState(
     // Already paired only stops the tick when no QR pairing is in flight: a
     // scan replaces the token, but only once the new one is in hand.
     if (!ask || agentUrl.isBlank() || (paired && !qrPairPending) || pairMillisLeft <= 0) return
-    val token = runCatching { AgentClient(agentUrl).pair(pairCode) }.getOrNull() ?: return
+    val token = runCatching { hostClient("").pair(pairCode) }.getOrNull() ?: return
     qrPairPending = false
     updateSelected { it.copy(token = token) }
     pairRejected = false
@@ -7405,6 +7654,113 @@ public class RemoteState(
     go(Screen.Apps)
   }
 
+  public val hubOptions: List<Pair<String, String>>
+    get() = Derive.hubTargetOptions(agentHubStatus)
+
+  public val hubSelectedLabel: String
+    get() = Derive.hubShowLabel(hubShow, agentHubStatus)
+
+  public fun openHub(show: String? = null) {
+    if (!show.isNullOrBlank()) {
+      hubShow = show
+      persistence.hubSelectedShow = show
+    }
+    hubError = null
+    hubSessionAuthError = false
+    go(Screen.Hub)
+    if (agentUrl.isNotBlank() && paired) {
+      loadHubSession()
+    }
+  }
+
+  public fun closeHub() {
+    if (effectiveScreen == Screen.Hub) {
+      if (!navigateBack()) go(Screen.Apps)
+    }
+  }
+
+  public fun selectHubShow(show: String) {
+    hubShow = show
+    persistence.hubSelectedShow = show
+    if (effectiveScreen == Screen.Hub && agentUrl.isNotBlank() && paired) {
+      loadHubSession()
+    }
+  }
+
+  public fun updateHubKeepScreenOn(enabled: Boolean) {
+    hubKeepScreenOn = enabled
+    persistence.hubKeepScreenOn = enabled
+  }
+
+  public fun updateHubDimOnSleep(enabled: Boolean) {
+    hubDimOnSleep = enabled
+    persistence.hubDimOnSleep = enabled
+  }
+
+  public fun reloadHub() {
+    if (hubSessionUrl == null) {
+      loadHubSession()
+    } else {
+      hubReloadNonce += 1
+    }
+  }
+
+  public fun loadHubSession() {
+    if (isUnpaired || agentUrl.isBlank()) {
+      hubSessionUrl = null
+      hubActiveOrigin = null
+      hubLoading = false
+      hubError = null
+      hubSessionAuthError = false
+      return
+    }
+    if (!paired) {
+      hubSessionUrl = null
+      hubActiveOrigin = null
+      hubLoading = false
+      hubError = Derive.notPairedText(hostShortName)
+      hubSessionAuthError = false
+      return
+    }
+    val client = hostClient()
+    hubLoading = true
+    hubError = null
+    hubSessionAuthError = false
+    scope.launch {
+      val status = runCatching { client.hubStatus() }.getOrNull()
+      if (status != null) {
+        agentHubStatus = status
+        if (!status.available) {
+          hubSessionUrl = null
+          hubActiveOrigin = null
+          hubError = status.reason.ifBlank { "Vitruvian Hub is not running on $hostShortName" }
+          hubLoading = false
+          return@launch
+        }
+      }
+      runCatching { client.hubSession() }
+          .onSuccess { session ->
+            val origin = client.activeBaseUrl()
+            hubActiveOrigin = origin
+            val bootstrapPath =
+                session.bootstrapUrl.ifBlank { "/hub?_vhub_session=${session.sessionToken}" }
+            hubSessionUrl = HubWire.bootstrapUrl(origin, bootstrapPath, hubShow)
+            hubError = null
+            hubSessionAuthError = false
+          }
+          .onFailure { error ->
+            if (error is AgentAuthException) {
+              hubSessionAuthError = true
+              actFailed("hub", error)
+            }
+            hubSessionUrl = null
+            hubActiveOrigin = null
+            hubError = failureText(error)
+          }
+      hubLoading = false
+    }
+  }
+
   /**
    * Opens a module's dashboard/settings page from the gallery (installing it first if needed and
    * expanding Vitruvian Speaker's settings when configuring Vitruvian Speaker).
@@ -7491,30 +7847,41 @@ public class RemoteState(
     persistence.selectedHostId = id
     // A QR code belongs to the Mac it was scanned for, not whichever is next.
     qrPairPending = false
-    agentUrlDraft = entry.url
+    agentUrlDraft =
+        entry.url.let { if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://") }
+    agentLanUrlDraft =
+        entry.lanBaseUrl.orEmpty().let {
+          if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://")
+        }
     hostAliasDraft = entry.alias
     resetHostSnapshots()
     log("info", "host · switched to ${entry.alias.ifBlank { entry.url }}")
   }
 
   /** Adds a Mac and switches to it. Pairing is per host, so the new one starts unpaired. */
-  public fun addHost(url: String) {
+  public fun addHost(url: String, lanBaseUrl: String? = null) {
     val trimmed = url.trim()
-    if (trimmed.isBlank()) return
+    val trimmedLan = lanBaseUrl?.trim()?.takeIf { it.isNotBlank() }
+    val primary = trimmed.ifBlank { trimmedLan.orEmpty() }
+    if (primary.isBlank()) return
+    val secondaryLan = if (trimmed.isBlank()) null else trimmedLan
     val entry =
         AgentHostEntry(
-            id = "host-${System.currentTimeMillis()}",
-            alias = HostCodec.aliasFor(trimmed),
-            url = trimmed,
+            id = "host-${java.util.UUID.randomUUID()}",
+            alias = HostCodec.aliasFor(primary),
+            url = primary,
             token = "",
             mac = "",
+            lanBaseUrl = secondaryLan,
         )
     hosts = hosts + entry
     persistence.hosts = hosts
     newHostDraft = ""
     selectedHostId = entry.id
     persistence.selectedHostId = entry.id
-    agentUrlDraft = entry.url
+    agentUrlDraft = AgentClient.normalize(entry.url).substringAfter("://")
+    agentLanUrlDraft =
+        entry.lanBaseUrl?.let { AgentClient.normalize(it).substringAfter("://") }.orEmpty()
     hostAliasDraft = entry.alias
     demoMode = false
     connection = Connection.Connected
@@ -7577,7 +7944,14 @@ public class RemoteState(
       val next = hosts.firstOrNull()
       selectedHostId = next?.id.orEmpty()
       persistence.selectedHostId = selectedHostId
-      agentUrlDraft = next?.url.orEmpty()
+      agentUrlDraft =
+          next?.url.orEmpty().let {
+            if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://")
+          }
+      agentLanUrlDraft =
+          next?.lanBaseUrl.orEmpty().let {
+            if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://")
+          }
       hostAliasDraft = next?.alias.orEmpty()
       // Before the log line, not after: the reset clears the event stream,
       // which belonged to the Mac that was just forgotten.
@@ -7656,14 +8030,23 @@ public class RemoteState(
     if (existing != null) {
       selectHost(existing.id)
     } else {
-      addHost(link.url)
+      addHost(link.url, lanBaseUrl = link.lanBaseUrl)
     }
     val name = link.name
+    val lan = link.lanBaseUrl?.takeIf { it.isNotBlank() }
     // The old token stays until the new one arrives: a QR scanned while the
     // Mac is unreachable must not cost a pairing that was working.
-    if (name.isNotBlank()) updateSelected { it.copy(alias = name) }
+    if (name.isNotBlank() || lan != null) {
+      updateSelected {
+        it.copy(
+            alias = if (name.isNotBlank()) name else it.alias,
+            lanBaseUrl = lan ?: it.lanBaseUrl,
+        )
+      }
+    }
     qrPairPending = true
     if (name.isNotBlank()) hostAliasDraft = name
+    if (lan != null) agentLanUrlDraft = AgentClient.normalize(lan).substringAfter("://")
     pairCode = formatPairCode(link.code.toInt())
     pairMillisLeft = PAIR_TTL_MS
     go(Screen.Hosts)
@@ -8138,6 +8521,10 @@ public class RemoteState(
     agentUrlDraft = value
   }
 
+  public fun updateAgentLanUrlDraft(value: String) {
+    agentLanUrlDraft = value
+  }
+
   /**
    * Names the selected Mac, or clears the name.
    *
@@ -8158,18 +8545,29 @@ public class RemoteState(
    * unreachable hosts in a row, and each would have logged a warning.
    */
   public fun applyAgentUrl() {
-    val next = agentUrlDraft.trim()
+    val rawPrimary = agentUrlDraft.trim()
+    val rawLan = agentLanUrlDraft.trim()
+    val next = rawPrimary.ifBlank { rawLan }
+    val nextLan = if (rawPrimary.isBlank()) "" else rawLan
     // Nothing saved yet: Connect on an empty list is how the first Mac is
     // added, so it means the same thing as the Add row.
     if (selectedHost == null) {
-      if (next.isNotBlank()) addHost(next)
+      if (next.isNotBlank()) addHost(next, lanBaseUrl = nextLan.ifBlank { null })
       return
     }
-    // A new address is a different machine until proven otherwise: the token
+    // A new primary address is a different machine until proven otherwise: the token
     // paired with the old one would only ever come back 403.
     val changed = next != selectedHost?.url
-    updateSelected { it.copy(url = next, token = if (changed) "" else it.token) }
-    if (next.isNotBlank()) agentUrlDraft = AgentClient.normalize(next).substringAfter("://")
+    updateSelected {
+      it.copy(
+          url = next,
+          lanBaseUrl = nextLan.ifBlank { null },
+          token = if (changed) "" else it.token,
+      )
+    }
+    agentUrlDraft = if (next.isNotBlank()) AgentClient.normalize(next).substringAfter("://") else ""
+    agentLanUrlDraft =
+        if (nextLan.isNotBlank()) AgentClient.normalize(nextLan).substringAfter("://") else ""
     if (changed) regeneratePairCode()
     demoMode = false
     hostResponded = false
@@ -8241,6 +8639,12 @@ public class RemoteState(
     vitruvianSpeakerSignInPendingSinceMs = null
     vitruvianSpeakerChatGrantPendingSinceMs = null
     agentTv = null
+    agentHubStatus = null
+    hubSessionUrl = null
+    hubActiveOrigin = null
+    hubLoading = false
+    hubError = null
+    hubSessionAuthError = false
     tvCastDraft = ""
     tvBusyAction = null
     tvLastFeedback = ""
@@ -8291,7 +8695,7 @@ public class RemoteState(
    * pass that finds it unreachable leaves them due, so they come back with it.
    */
   private suspend fun pollAgent(nowMs: Long) {
-    val client = AgentClient(agentUrl, agentToken)
+    val client = hostClient()
     val view = pollView
     val due = Derive.pollDue(view, refreshMillis, nowMs, lastFetched, lastVisible)
     if (Derive.PollSource.Metrics in due) {
@@ -8319,11 +8723,16 @@ public class RemoteState(
     if (metricsSource == MetricsSource.Live) {
       val extras =
           (due - Derive.PollSource.Metrics - Derive.PollSource.Host) +
-              if (agentTools == null && Derive.PollSource.Tools !in lastFetched) {
+              (if (agentTools == null && Derive.PollSource.Tools !in lastFetched) {
                 setOf(Derive.PollSource.Tools)
               } else {
                 emptySet()
-              }
+              }) +
+              (if (agentHubStatus == null && Derive.PollSource.Hub !in lastFetched) {
+                setOf(Derive.PollSource.Hub)
+              } else {
+                emptySet()
+              })
       pollExtras(client, extras, nowMs)
       // Only once they have actually been asked for: a module opened while
       // the Mac is not answering is still "just opened" when it comes back.
@@ -8483,6 +8892,8 @@ public class RemoteState(
         Derive.PollSource.SpeakerVolume ->
             runCatching { client.vitruvianSpeakerVolume() }.onSuccess { agentSpeakerVolume = it }
         Derive.PollSource.Tv -> runCatching { client.tv() }.onSuccess { agentTv = it }
+        Derive.PollSource.Hub ->
+            runCatching { client.hubStatus() }.onSuccess { agentHubStatus = it }
         Derive.PollSource.Tools -> runCatching { client.tools() }.onSuccess { agentTools = it }
         // Flags on the Mac, so this changes only when the agent is restarted.
         Derive.PollSource.Notify ->
@@ -8722,7 +9133,7 @@ public class RemoteState(
 
   /** Asks for the PR list again now, rather than at the next 60 s tick. */
   private fun refreshPrs() {
-    val client = AgentClient(agentUrl, agentToken)
+    val client = hostClient()
     scope.launch {
       runCatching { client.prs() }
           .onSuccess {
@@ -9005,7 +9416,7 @@ public class RemoteState(
     if (!clipboardSyncEnabled || agentUrl.isBlank() || !paired) return
     val text = phoneClipboard?.read().orEmpty()
     if (!SharedClipboardEchoSuppressor.instance.shouldPushForeground(text)) return
-    val client = AgentClient(agentUrl, agentToken)
+    val client = AgentClient(agentUrl, agentToken, selectedHost?.lanBaseUrl)
     scope.launch { runCatching { client.setClipboard(text) }.onSuccess { clipboard = text } }
   }
 
@@ -9173,7 +9584,7 @@ public class RemoteState(
     }
     val query = promql.trim()
     if (query.isEmpty()) return
-    val client = AgentClient(agentUrl, agentToken)
+    val client = hostClient()
     promqlStatus = "querying…"
     scope.launch {
       runCatching { client.promql(query) }
@@ -9229,7 +9640,7 @@ public class RemoteState(
     }
     log("info", "power · magic packet sent to $mac")
     if (agentUrl.isBlank()) return
-    val client = AgentClient(agentUrl)
+    val client = hostClient("")
     val deadline = WAKE_TIMEOUT_MS / WAKE_PROBE_MS
     repeat(deadline.toInt()) {
       delay(WAKE_PROBE_MS)
@@ -9319,7 +9730,7 @@ public class RemoteState(
         if (++claudeUnsupportedSkips < CLAUDE_RECHECK_POLLS) continue
         claudeUnsupportedSkips = 0
       }
-      pollClaudePermissions(AgentClient(agentUrl, agentToken))
+      pollClaudePermissions(hostClient())
     }
   }
 
@@ -9772,6 +10183,9 @@ public class RemoteState(
    * closed to us, and the honest response is to say "not paired" once in the event stream rather
    * than to fire a request that will come back 401 and be swallowed.
    */
+  private fun hostClient(token: String = agentToken): AgentClient =
+      AgentClient(agentUrl, token, selectedHost?.lanBaseUrl)
+
   private fun actClient(what: String): AgentClient? {
     if (agentUrl.isBlank()) {
       log("warn", "$what · no Mac helper configured")
@@ -9781,7 +10195,7 @@ public class RemoteState(
       log("warn", "$what · ${Derive.notPairedText(hostShortName)}")
       return null
     }
-    return AgentClient(agentUrl, agentToken)
+    return hostClient()
   }
 
   private fun emitFailure(what: String, error: Throwable) {

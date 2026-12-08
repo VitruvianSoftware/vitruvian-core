@@ -208,7 +208,7 @@ public object ContinuityBridgeTools {
             }
             val filename = ContinuityPolicy.sanitizeDownloadFilename(args.optString("filename"))
             val expectedSha = args.optString("sha256").trim().lowercase()
-            val client = AgentClient(host.url, host.token)
+            val client = AgentClient(host.url, host.token, host.lanBaseUrl)
 
             val downloaded =
                 runCatching {

@@ -2297,6 +2297,7 @@ public object Derive {
     VitruvianSpeaker,
     SpeakerVolume,
     Tv,
+    Hub,
     Tools,
     Notify,
     Power,
@@ -2366,6 +2367,7 @@ public object Derive {
         "ollama" -> setOf(PollSource.Ollama)
         "speaker" -> setOf(PollSource.VitruvianSpeaker, PollSource.SpeakerVolume)
         "tv" -> setOf(PollSource.Tv)
+        "hub" -> setOf(PollSource.Hub)
         "antigravity" -> setOf(PollSource.Antigravity, PollSource.AntigravitySessions)
         else -> emptySet()
       }
@@ -3575,7 +3577,8 @@ public object Derive {
         !dockOpen ||
         screen == Screen.Console ||
         screen == Screen.About ||
-        screen == Screen.PhoneBridge) {
+        screen == Screen.PhoneBridge ||
+        screen == Screen.Hub) {
       return false
     }
     if (isHalfOpen && screen == Screen.Remote) return true
@@ -4020,7 +4023,8 @@ public object Derive {
             Screen.Remote,
             Screen.Hosts,
             Screen.PhoneBridge,
-            Screen.About -> false
+            Screen.About,
+            Screen.Hub -> false
           }
 
   /** Pure navigation snapshot: current destination, prior screen stack, and active About page. */
@@ -4092,6 +4096,7 @@ public object Derive {
     return when (state.current) {
       "About",
       "PhoneBridge" -> NavState(current = "Hosts", backStack = emptyList(), aboutSubPage = null)
+      "Hub" -> NavState(current = "Apps", backStack = emptyList(), aboutSubPage = null)
       else -> NavState(current = "Home", backStack = emptyList(), aboutSubPage = null)
     }
   }
@@ -4313,9 +4318,37 @@ public object Derive {
 
   public const val MACRO_NAME_HINT: String = "e.g. Lock screen"
   public const val MACRO_COMMAND_HINT: String = "e.g. pmset displaysleepnow"
+
+  /** Selectable `(show, label)` options for Vitruvian Hub profile/page switching. */
+  public fun hubTargetOptions(status: HubStatus?): List<Pair<String, String>> = buildList {
+    add("" to "All pages")
+    status?.profiles?.forEach { profile -> add("profile:${profile.id}" to profile.name) }
+    status?.pages?.forEach { page -> add("pages:${page.id}" to "Page · ${page.name}") }
+  }
+
+  /**
+   * Human-readable label for the selected Hub `show` target (`profile:<id>`, `pages:<ids>`, or
+   * all).
+   */
+  public fun hubShowLabel(show: String?, status: HubStatus?): String {
+    val target = show?.trim().orEmpty()
+    if (target.isEmpty()) return "All pages"
+    if (target.startsWith("profile:")) {
+      val id = target.removePrefix("profile:").trim()
+      return status?.profiles?.firstOrNull { it.id == id }?.name ?: id.ifBlank { "All pages" }
+    }
+    if (target.startsWith("pages:")) {
+      val ids =
+          target.removePrefix("pages:").split(',').map { it.trim() }.filter { it.isNotEmpty() }
+      if (ids.isEmpty()) return "All pages"
+      val names = ids.map { id -> status?.pages?.firstOrNull { it.id == id }?.name ?: id }
+      return names.joinToString(", ")
+    }
+    return target
+  }
 }
 
-/** The six primary destinations plus Settings sub-screens (`PhoneBridge`, `About`). */
+/** The six primary destinations plus Settings sub-screens (`PhoneBridge`, `About`) and `Hub`. */
 public enum class Screen(public val title: String) {
   Home("Home"),
   Remote("Remote"),
@@ -4325,6 +4358,7 @@ public enum class Screen(public val title: String) {
   Hosts("Settings"),
   PhoneBridge("Phone Bridge"),
   About("About"),
+  Hub("Vitruvian Hub"),
 }
 
 /**

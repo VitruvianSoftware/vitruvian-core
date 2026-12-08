@@ -45,6 +45,7 @@ import dev.vitruvian.remote.state.BridgePolicy
 import dev.vitruvian.remote.state.BridgeRestartPolicy
 import dev.vitruvian.remote.state.DeepLink
 import dev.vitruvian.remote.state.ExecStreamHandle
+import dev.vitruvian.remote.state.HostCodec
 import dev.vitruvian.remote.state.Persistence
 import dev.vitruvian.remote.state.SseEvent
 import dev.vitruvian.remote.state.ToolTier
@@ -209,7 +210,7 @@ public class PhoneBridgeService : Service() {
             BridgeHub.setLink(
                 false,
                 "not paired with ${host.alias.ifBlank { "the Mac" }} — pair on the Settings screen")
-        else -> connect(host)
+        else -> connect(store, host)
       }
       if (handle.cancelled) return
       // Asleep until the backoff runs out or someone asks for a retry.
@@ -221,13 +222,17 @@ public class PhoneBridgeService : Service() {
     }
   }
 
-  private suspend fun connect(host: AgentHostEntry) {
-    val client = AgentClient(host.url, host.token)
+  private suspend fun connect(store: Persistence, host: AgentHostEntry) {
+    val client = AgentClient.forHost(host)
+    val deviceName = store.deviceName.ifBlank { Build.MODEL.orEmpty() }
+    BridgeHub.activeHostName = host.alias.ifBlank { HostCodec.aliasFor(host.url) }
     val body =
         BridgePolicy.encodeLinkBody(
             model = Build.MODEL.orEmpty(),
             android = Build.VERSION.RELEASE.orEmpty(),
             tools = registry.descriptors(),
+            deviceId = store.deviceId,
+            deviceName = deviceName,
         )
     BridgeHub.setLink(false, "connecting to ${host.alias.ifBlank { "the Mac" }}…")
     updateNotification()

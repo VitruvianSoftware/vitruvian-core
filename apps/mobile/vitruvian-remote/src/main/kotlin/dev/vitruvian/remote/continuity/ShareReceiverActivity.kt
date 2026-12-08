@@ -177,7 +177,7 @@ public class ShareReceiverActivity : ComponentActivity() {
       payload: SharePayload,
       onProgress: (Float) -> Unit,
   ): String {
-    val client = AgentClient(host.url, host.token)
+    val client = AgentClient(host.url, host.token, host.lanBaseUrl)
     return when (payload) {
       is SharePayload.Link -> {
         client.shareUrl(payload.url, payload.title)

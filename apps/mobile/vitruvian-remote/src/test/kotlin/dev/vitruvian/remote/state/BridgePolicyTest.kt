@@ -245,7 +245,24 @@ public class BridgePolicyCases {
     // reach this phone.
     val body = BridgePolicy.encodeLinkBody("Pixel Fold", "16", emptyList())
     val o = JsonReader(body).readValue() as Map<*, *>
-    assertEquals(listOf("a2ui"), o["capabilities"])
+    assertEquals(listOf("a2ui", "hub"), o["capabilities"])
+  }
+
+  @Test
+  public fun linkBodyCarriesStableDeviceIdAndCustomName() {
+    val body =
+        BridgePolicy.encodeLinkBody(
+            "Pixel Fold",
+            "16",
+            emptyList(),
+            appVersion = "0.2.0",
+            deviceId = "phone-uuid-42",
+            deviceName = "Desk Stand",
+        )
+    val device = (JsonReader(body).readValue() as Map<*, *>)["device"] as Map<*, *>
+    assertEquals("phone-uuid-42", device["id"])
+    assertEquals("Desk Stand", device["name"])
+    assertEquals("Pixel Fold", device["model"])
   }
 
   @Test

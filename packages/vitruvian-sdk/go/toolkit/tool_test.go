@@ -21,6 +21,7 @@
 package toolkit_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -35,6 +36,7 @@ import (
 	"time"
 
 	"github.com/VitruvianSoftware/vitruvian-sdk/go/toolkit"
+	"github.com/VitruvianSoftware/vitruvian-sdk/go/toolkit/ui"
 )
 
 // bench is a tool's link made of two buffers: what the app will have sent,
@@ -463,5 +465,100 @@ func TestAClosedLinkIsAnEndNotACrash(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		_ = run.Process.Kill()
 		t.Fatal("the tool did not end")
+	}
+}
+
+func TestPostRunsOnServeGoroutineAndStopsAfterShutdown(t *testing.T) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	tool := toolkit.NewLink("1.0.0", inR, outW)
+
+	var panel *toolkit.PanelHandle
+	started := make(chan *toolkit.App, 1)
+	tool.OnStart = func(app *toolkit.App) {
+		started <- app
+	}
+	panel = tool.Panel("live", func(app *toolkit.App, p *toolkit.PanelHandle) (*toolkit.UITree, error) {
+		tree := ui.Tree(ui.Text("initial"))
+		return &tree, nil
+	}, nil)
+
+	exitCode := make(chan int, 1)
+	go func() {
+		defer outW.Close()
+		exitCode <- tool.Serve()
+	}()
+
+	reader := bufio.NewReader(outR)
+	readLine := func() map[string]any {
+		t.Helper()
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("read output line: %v", err)
+		}
+		var msg map[string]any
+		if err := json.Unmarshal(line, &msg); err != nil {
+			t.Fatalf("unmarshal output line %q: %v", line, err)
+		}
+		return msg
+	}
+
+	writeLine := func(s string) {
+		t.Helper()
+		if _, err := io.WriteString(inW, s+"\n"); err != nil {
+			t.Fatalf("write input line: %v", err)
+		}
+	}
+
+	writeLine(`{"jsonrpc":"2.0","id":"hello","method":"initialize","params":{"protocolVersions":["2"],"language":"en","dataFolder":"/tmp/kit-data","features":["ui.status"]}}`)
+	helloResp := readLine()
+	if helloResp["id"] != "hello" {
+		t.Fatalf("unexpected hello response: %v", helloResp)
+	}
+	app := <-started
+
+	writeLine(`{"jsonrpc":"2.0","id":2,"method":"ui/open","params":{"panel":"live"}}`)
+	openResp := readLine()
+	if openResp["id"] != float64(2) {
+		t.Fatalf("unexpected open response: %v", openResp)
+	}
+
+	postedDone := make(chan struct{})
+	ok := tool.Post(func(a *toolkit.App) {
+		defer close(postedDone)
+		if !panel.Render(ui.Tree(ui.Text("updated"))) {
+			t.Error("expected panel.Render to send while panel open")
+		}
+	})
+	if !ok {
+		t.Fatal("expected Tool.Post to accept callback")
+	}
+
+	renderMsg := readLine()
+	if renderMsg["method"] != "ui/render" {
+		t.Fatalf("expected ui/render notification, got %v", renderMsg)
+	}
+	<-postedDone
+
+	writeLine(`{"jsonrpc":"2.0","method":"shutdown"}`)
+	_ = inW.Close()
+
+	select {
+	case code := <-exitCode:
+		if code != 0 {
+			t.Fatalf("Serve returned %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not exit after shutdown")
+	}
+
+	select {
+	case <-app.Done():
+	case <-time.After(time.Second):
+		t.Fatal("expected app.Done() to be closed after Serve exited")
+	}
+
+	if tool.Post(func(*toolkit.App) {}) {
+		t.Fatal("expected Tool.Post to return false after shutdown")
 	}
 }

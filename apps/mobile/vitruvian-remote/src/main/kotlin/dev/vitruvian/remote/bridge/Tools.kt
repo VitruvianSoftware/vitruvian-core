@@ -193,6 +193,8 @@ public object PhoneTools {
           callsDial(context),
           locationCurrent(context),
           appsOpen(context),
+          hubOpen(context),
+          hubClose(context),
       )
 
   private val speakLock = Any()
@@ -675,6 +677,48 @@ public object PhoneTools {
         }
         .getOrElse { ToolResult("could not open $target: ${it.message}", true) }
   }
+
+  // --- hub.open & hub.close ---------------------------------------------
+
+  private fun hubOpen(context: Context): PhoneTool =
+      tool(
+          name = "hub.open",
+          tier = ToolTier.Read,
+          description =
+              "Casts Vitruvian Hub to this phone. Updates the open Hub screen in place or posts " +
+                  "a tap-to-open notification when Hub is not in the foreground.",
+          inputSchema =
+              """
+              {"type":"object","properties":{
+                "show":{"type":"string","description":"Optional target: profile:<id> or pages:<id>,<id>"},
+                "title":{"type":"string","description":"Optional dashboard or display title"}
+              }}
+              """
+                  .trimIndent(),
+      ) { args ->
+        val show = args.optString("show").trim().ifBlank { null }
+        val title = args.optString("title").trim().ifBlank { null }
+        val foreground = BridgeHub.dispatchHubOpen(context, show, title)
+        ToolResult(
+            JSONObject()
+                .put("ok", true)
+                .put("foreground", foreground)
+                .put("notified", !foreground)
+                .apply { if (show != null) put("show", show) }
+                .toString())
+      }
+
+  private fun hubClose(context: Context): PhoneTool =
+      tool(
+          name = "hub.close",
+          tier = ToolTier.Read,
+          description =
+              "Dismisses the Vitruvian Hub cast notification and exits Hub if currently open on " +
+                  "this phone.",
+      ) {
+        BridgeHub.dispatchHubClose(context)
+        ToolResult(JSONObject().put("ok", true).toString())
+      }
 
   // --- phone.speak ------------------------------------------------------
 
