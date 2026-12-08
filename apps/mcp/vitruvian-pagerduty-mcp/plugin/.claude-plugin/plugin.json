@@ -9,5 +9,12 @@
   },
   "repository": "https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp",
   "license": "MIT",
-  "keywords": ["pagerduty", "incident-response", "sre", "oncall", "runbooks", "mcp"]
+  "keywords": [
+    "pagerduty",
+    "incident-response",
+    "sre",
+    "oncall",
+    "runbooks",
+    "mcp"
+  ]
 }
