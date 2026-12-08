@@ -35,13 +35,14 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,15 +59,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.vitruviansoftware.watch.common.ApprovalDecision
 import com.vitruviansoftware.watch.common.PendingApprovalItem
 import com.vitruviansoftware.watch.common.SpecialistAgent
 import com.vitruviansoftware.watch.common.VoiceAgentRouter
+import com.vitruviansoftware.watch.common.VoiceDispatchRequest
+import com.vitruviansoftware.watch.common.WatchA2uiApprovalCards
 import com.vitruviansoftware.watch.common.WatchSentry
 import dev.vitruvian.design.Tag
 import dev.vitruvian.design.TagTone
 import dev.vitruvian.design.VText
+import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianTheme
+import dev.vitruvian.design.VitruvianType
 
 public class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,6 +86,7 @@ public class MainActivity : ComponentActivity() {
 private fun CodeWristScreen() {
   val view = LocalView.current
   val focusRequester = remember { FocusRequester() }
+  val scrollState = rememberScrollState()
 
   val approvalQueue = remember {
     listOf(
@@ -101,9 +108,19 @@ private fun CodeWristScreen() {
   }
 
   var itemIndex by remember { mutableIntStateOf(0) }
-  var dispatchStatus by remember { mutableStateOf("Tap Speak to dispatch agent") }
+  var pendingVoiceRequest by remember { mutableStateOf<VoiceDispatchRequest?>(null) }
+  var dispatchStatus by remember { mutableStateOf("Crown scrolls cards · Tap Speak") }
 
   val currentItem = approvalQueue[itemIndex % approvalQueue.size]
+  val activeSurface =
+      remember(currentItem, pendingVoiceRequest) {
+        val voiceReq = pendingVoiceRequest
+        if (voiceReq != null) {
+          WatchA2uiApprovalCards.forVoiceDispatch(voiceReq)
+        } else {
+          WatchA2uiApprovalCards.forPendingApproval(currentItem)
+        }
+      }
 
   val speechLauncher =
       rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result
@@ -113,9 +130,9 @@ private fun CodeWristScreen() {
           val spoken = matches?.firstOrNull().orEmpty()
           if (spoken.isNotBlank()) {
             val req = VoiceAgentRouter.route(spoken)
-            req.toJsonPayload()
-            dispatchStatus = "@${req.routedAgent.id}: $spoken"
-            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            pendingVoiceRequest = req
+            dispatchStatus = "Tap Dispatch twice to send to @${req.routedAgent.id}"
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
           }
         }
       }
@@ -125,10 +142,11 @@ private fun CodeWristScreen() {
   Box(
       modifier =
           Modifier.fillMaxSize()
-              .background(Color(0xFF0A1217))
+              .background(Vitruvian.bg)
               .onRotaryScrollEvent { event ->
                 if (kotlin.math.abs(event.verticalScrollPixels) > 12f) {
                   val step = if (event.verticalScrollPixels > 0f) 1 else -1
+                  pendingVoiceRequest = null
                   itemIndex = (itemIndex + step + approvalQueue.size) % approvalQueue.size
                   view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
@@ -136,18 +154,24 @@ private fun CodeWristScreen() {
               }
               .focusRequester(focusRequester)
               .focusable()
-              .padding(16.dp),
-      contentAlignment = Alignment.Center,
+              .verticalScroll(scrollState)
+              .padding(horizontal = 14.dp, vertical = 18.dp),
+      contentAlignment = Alignment.TopCenter,
   ) {
     Column(
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Tag(
-          text = "CODE · @${currentItem.agent.id}",
+          text =
+              if (pendingVoiceRequest != null) {
+                "A2UI · VOICE"
+              } else {
+                "A2UI · ${itemIndex + 1}/${approvalQueue.size}"
+              },
           tone = TagTone.Accent,
       )
-      Spacer(modifier = Modifier.height(4.dp))
 
       Box(
           modifier =
@@ -165,54 +189,54 @@ private fun CodeWristScreen() {
                     runCatching { speechLauncher.launch(intent) }
                         .onFailure {
                           val fallback = VoiceAgentRouter.route("Check homelab k3s cluster health")
-                          dispatchStatus = "Queued @${fallback.routedAgent.id} health check"
+                          pendingVoiceRequest = fallback
+                          dispatchStatus = "Arm Dispatch for @${fallback.routedAgent.id}"
                         }
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                   }
-                  .padding(horizontal = 16.dp, vertical = 6.dp),
+                  .padding(horizontal = 14.dp, vertical = 6.dp),
       ) {
-        VText(text = "🎙 Speak to Agent")
+        VText(
+            text = "Speak to Agent",
+            style = VitruvianType.listSub,
+            color = Vitruvian.text,
+        )
       }
 
-      Spacer(modifier = Modifier.height(6.dp))
-      VText(text = "${currentItem.title} · ${currentItem.subtitle}")
-      Spacer(modifier = Modifier.height(4.dp))
+      WearVitruvianA2uiSurface(
+          surface = activeSurface,
+          modifier = Modifier.fillMaxWidth(),
+          onActionArmed = { _, label -> dispatchStatus = "Tap again within 4s: $label" },
+          onAction = { event ->
+            when (event.action) {
+              "dispatch_agent" -> {
+                pendingVoiceRequest?.let { req ->
+                  req.toJsonPayload()
+                  dispatchStatus = "Dispatched @${req.routedAgent.id}"
+                }
+                pendingVoiceRequest = null
+              }
+              "cancel_dispatch" -> {
+                pendingVoiceRequest = null
+                dispatchStatus = "Cancelled voice dispatch"
+              }
+              else -> {
+                val decision =
+                    ApprovalDecision.entries.firstOrNull { it.wireValue == event.action }
+                        ?: ApprovalDecision.ACK_ALERT
+                VoiceAgentRouter.encodeApproval(currentItem, decision)
+                dispatchStatus = "${decision.label}: ${currentItem.title}"
+              }
+            }
+          },
+      )
 
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(
-            modifier =
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF1E3E2E))
-                    .clickable {
-                      VoiceAgentRouter.encodeApproval(
-                          currentItem,
-                          ApprovalDecision.APPROVE_AND_ENQUEUE,
-                      )
-                      dispatchStatus = "Approved ${currentItem.title}"
-                      view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                    }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-        ) {
-          VText(text = "Approve")
-        }
-
-        Box(
-            modifier =
-                Modifier.clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF421C20))
-                    .clickable {
-                      VoiceAgentRouter.encodeApproval(currentItem, ApprovalDecision.HOLD_PR)
-                      dispatchStatus = "Held ${currentItem.title}"
-                      view.performHapticFeedback(HapticFeedbackConstants.REJECT)
-                    }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-        ) {
-          VText(text = "Hold")
-        }
-      }
-
-      Spacer(modifier = Modifier.height(6.dp))
-      VText(text = dispatchStatus)
+      Spacer(modifier = Modifier.height(2.dp))
+      VText(
+          text = dispatchStatus,
+          style = VitruvianType.listSub.copy(fontSize = 10.sp),
+          color = Vitruvian.textDim,
+      )
     }
   }
 }
