@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.69](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.68...vitruvian-remote-v0.1.69) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** add Hub WebView module, cast notification, and LAN fallback ([#6050](https://github.com/VitruvianSoftware/vitruvian-core/issues/6050)) ([31fbe82](https://github.com/VitruvianSoftware/vitruvian-core/commit/31fbe8252cd48e3c08e8bb16cc0dcbff10d0d035))
+
 ## [0.1.68](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.67...vitruvian-remote-v0.1.68) (2026-12-08)
 
 
