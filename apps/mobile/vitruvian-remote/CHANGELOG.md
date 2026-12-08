@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.75](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.74...vitruvian-remote-v0.1.75) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-remote:** a switch for each kind of push, only questions on by default ([#6115](https://github.com/VitruvianSoftware/vitruvian-core/issues/6115)) ([2defecf](https://github.com/VitruvianSoftware/vitruvian-core/commit/2defecf30c1593b64f366743b6fa51d5e2315b7a))
+
 ## [0.1.74](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.73...vitruvian-remote-v0.1.74) (2026-12-08)
 
 
