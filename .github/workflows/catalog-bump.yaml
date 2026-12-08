@@ -118,6 +118,7 @@ on:
       - vitruvian-tv-release
       - vitruvian-hub-release
       - vitruvian-scribe-release
+      - vitruvian-courier-release
     types: [completed]
     branches: [main]
   # A merged bump, or any other change to the catalog: rebuild the bump pull

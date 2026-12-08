@@ -91,6 +91,15 @@
       "uploader": "github-actions[bot]",
       "universal": false,
       "releaseWorkflow": "vitruvian-scribe-release"
+    },
+    {
+      "id": "dev.vitruvian.courier",
+      "repo": "VitruvianSoftware/vitruvian-core",
+      "tagPrefix": "vitruvian-courier-v",
+      "asset": "VitruvianCourier-{version}-tool.zip",
+      "uploader": "github-actions[bot]",
+      "universal": true,
+      "releaseWorkflow": "vitruvian-courier-release"
     }
   ],
   "manual": {

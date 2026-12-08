@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-08T09:28:06Z"
+generated: "2026-12-08T09:59:02Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -117,4 +117,16 @@ tools:
       - "Paste and press menu commands in other apps"
       - "Show messages and play the alert sound"
       - "Open links"
+      - "Save its own settings"
+  - id: "dev.vitruvian.courier"
+    name: "Vitruvian Courier"
+    publisher: "VitruvianSoftware"
+    summary: "Read, triage, snooze, and reply to Vitruvian Courier chats from the Dynamic Island, Command Bar, and pop-out windows."
+    version: "0.3.46"
+    source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-courier"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.46/VitruvianCourier-0.3.46-tool.zip"
+    size: "5.0 MB"
+    sha256: "64dce0e529734c6e2aab88b22368325de16bd54f0e72cdf31cfc194c22079a74"
+    uses:
+      - "Show messages and play the alert sound"
       - "Save its own settings"
