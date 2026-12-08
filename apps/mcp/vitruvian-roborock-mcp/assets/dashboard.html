@@ -107,6 +107,14 @@
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
   .actions button { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.5rem; }
   .actions button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .actions button.wide { grid-column: 1 / -1; }
+  .rooms { display: flex; flex-direction: column; gap: 0.5rem; border-top: 1px solid var(--line); padding-top: 0.75rem; }
+  .rooms-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .rooms h2 { font-size: 0.8125rem; font-weight: 600; color: var(--muted); margin: 0; text-transform: uppercase; letter-spacing: 0.03em; }
+  .room-list { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+  .room-pill { border: 1px solid var(--line); border-radius: 999px; padding: 0.25rem 0.625rem; font-size: 0.8125rem; }
+  .room-pill[aria-pressed="true"] { border-color: var(--accent); }
+  #clean-rooms { border: 1px solid var(--accent); border-radius: 0.5rem; padding: 0.5rem; width: 100%; background: var(--accent); color: var(--accent-text); }
 </style>
 </head>
 <body>
@@ -156,7 +164,20 @@
       <button type="button" data-command="dock">Dock</button>
       <button type="button" data-command="stop">Stop</button>
       <button type="button" data-command="find">Find</button>
+      <button type="button" class="wide" data-command="wash_start">Wash mop</button>
     </div>
+    <section id="rooms-section" class="rooms" aria-label="Rooms" hidden>
+      <div class="rooms-header">
+        <h2>Rooms</h2>
+        <div class="group" role="group" aria-label="Repeat count">
+          <button type="button" data-repeat="1" aria-pressed="true">1&times;</button>
+          <button type="button" data-repeat="2" aria-pressed="false">2&times;</button>
+          <button type="button" data-repeat="3" aria-pressed="false">3&times;</button>
+        </div>
+      </div>
+      <div id="room-list" class="room-list" role="group" aria-label="Select rooms"></div>
+      <button type="button" id="clean-rooms" class="primary" disabled>Clean rooms</button>
+    </section>
   </aside>
 </main>
 <script>
@@ -172,14 +193,33 @@
   };
   const THEME_KEY = "cowork-artifact-theme", SCALE_KEY = "cowork-artifact-fontscale";
   let scale = Math.min(1.4, Math.max(0.8, parseFloat(store.get(SCALE_KEY)) || 1));
+  let themeChoice = "system";
+  let hostTheme = null;
 
+  function resolvedTheme() {
+    if (themeChoice === "system" && (hostTheme === "light" || hostTheme === "dark")) {
+      return hostTheme;
+    }
+    return themeChoice;
+  }
   function applyTheme(choice) {
-    root.dataset.theme = choice;
-    store.set(THEME_KEY, choice);
+    themeChoice = ["system", "light", "dark"].includes(choice) ? choice : "system";
+    root.dataset.theme = resolvedTheme();
+    store.set(THEME_KEY, themeChoice);
     for (const button of document.querySelectorAll("[data-theme-choice]")) {
-      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === choice));
+      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === themeChoice));
     }
     draw();
+  }
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "light" || ctx.theme === "dark") {
+      hostTheme = ctx.theme;
+      if (themeChoice === "system") {
+        root.dataset.theme = hostTheme;
+        draw();
+      }
+    }
   }
   function applyScale(next) {
     scale = Math.round(Math.min(1.4, Math.max(0.8, next)) * 10) / 10;
@@ -290,12 +330,68 @@
 
   // ---- status panel ---------------------------------------------------------
   let mapVersion = -1;
+  const selectedRoomIds = new Set();
+  let selectedRepeat = 1;
+  let lastRoomsKey = "";
+  let lastUsable = false;
   function setLink(tone, text) { const pill = $("link"); pill.dataset.tone = tone; pill.textContent = text; }
   function setNotice(tone, text) { const note = $("notice"); note.dataset.tone = tone; note.textContent = text || ""; }
   const dash = "—";
 
+  function updateCleanRoomsButton() {
+    $("clean-rooms").disabled = !lastUsable || selectedRoomIds.size === 0;
+  }
+
+  function renderRooms(rawRooms) {
+    const rooms = Array.isArray(rawRooms) ? rawRooms.filter((r) => r && r.id != null) : [];
+    const section = $("rooms-section");
+    const list = $("room-list");
+    if (!rooms.length) {
+      section.hidden = true;
+      selectedRoomIds.clear();
+      if (lastRoomsKey !== "") {
+        lastRoomsKey = "";
+        list.replaceChildren();
+      }
+      updateCleanRoomsButton();
+      return;
+    }
+    section.hidden = false;
+    const validIds = new Set(rooms.map((r) => String(r.id)));
+    for (const id of [...selectedRoomIds]) {
+      if (!validIds.has(id)) selectedRoomIds.delete(id);
+    }
+    const key = JSON.stringify(rooms.map((r) => [r.id, r.name || ""]));
+    if (key !== lastRoomsKey) {
+      lastRoomsKey = key;
+      const nodes = rooms.map((room) => {
+        const id = String(room.id);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "room-pill";
+        btn.dataset.roomId = id;
+        btn.textContent = room.name || ("Room " + id);
+        btn.setAttribute("aria-pressed", String(selectedRoomIds.has(id)));
+        btn.addEventListener("click", () => {
+          if (selectedRoomIds.has(id)) selectedRoomIds.delete(id);
+          else selectedRoomIds.add(id);
+          btn.setAttribute("aria-pressed", String(selectedRoomIds.has(id)));
+          updateCleanRoomsButton();
+        });
+        return btn;
+      });
+      list.replaceChildren(...nodes);
+    } else {
+      for (const btn of list.querySelectorAll("[data-room-id]")) {
+        btn.setAttribute("aria-pressed", String(selectedRoomIds.has(btn.dataset.roomId)));
+      }
+    }
+    updateCleanRoomsButton();
+  }
+
   function render(status) {
     const usable = Boolean(status.authenticated && status.connected);
+    lastUsable = usable;
     for (const button of document.querySelectorAll("[data-command]")) button.disabled = !usable;
     if (!status.authenticated) {
       setLink("wait", "not logged in");
@@ -319,6 +415,7 @@
     $("fan").textContent = status.fan_speed || dash;
     $("water").textContent = status.water_mode || dash;
     $("updated").textContent = status.updated_at ? new Date(status.updated_at * 1000).toLocaleTimeString() : dash;
+    renderRooms(status.rooms);
     if (usable && status.map_version !== mapVersion && status.map_version > 0) {
       mapVersion = status.map_version;
       transport.loadMap().catch(() => { mapVersion = -1; });
@@ -386,8 +483,9 @@
     return {
       run,
       async loadMap() { const r = await api("/map.png"); if (r.ok) await showMap(await r.blob()); else throw new Error("no map"); },
-      async command(name) {
-        const r = await api("/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: name }) });
+      async command(name, params) {
+        const payload = params ? { command: name, params } : { command: name };
+        const r = await api("/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         const body = await r.json();
         if (!r.ok) throw new Error(body.message || "The vacuum refused that.");
       },
@@ -418,10 +516,14 @@
       } else if (message.method === "ui/notifications/tool-result") {
         const status = statusFrom(message.params);
         if (status && "authenticated" in status) render(status);
+      } else if (message.method === "ui/notifications/host-context-changed") {
+        const ctx = message.params && message.params.hostContext ? message.params.hostContext : message.params;
+        applyHostContext(ctx);
       }
     });
     async function run() {
-      await request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "vitruvian-roborock-mcp", version: "0.1.0" }, appCapabilities: {} });
+      const initResult = await request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "vitruvian-roborock-mcp", version: "0.1.0" }, appCapabilities: {} });
+      applyHostContext(initResult && initResult.hostContext);
       post({ method: "ui/notifications/initialized", params: {} });
       for (;;) {
         try { const status = statusFrom(await callTool("get_status")); if (status) render(status); }
@@ -437,10 +539,14 @@
         const bytes = Uint8Array.from(atob(picture.data), (c) => c.charCodeAt(0));
         await showMap(new Blob([bytes], { type: picture.mimeType || "image/png" }));
       },
-      async command(name) {
-        const result = statusFrom(name === "start" ? await callTool("start_clean")
+      async command(name, params) {
+        const result = statusFrom(
+          name === "start" ? await callTool("start_clean")
+          : name === "clean_rooms" ? await callTool("start_clean", params || {})
           : name === "dock" ? await callTool("return_to_dock")
-          : await callTool("control", { action: name }));
+          : name === "wash_start" ? await callTool("wash_mop", { action: "start" })
+          : await callTool("control", { action: name })
+        );
         if (result && result.ok === false) throw new Error(result.message || "The vacuum refused that.");
       },
     };
@@ -454,9 +560,35 @@
       button.disabled = true;
       try { await transport.command(button.dataset.command); setNotice("", ""); }
       catch (error) { setNotice("bad", error.message); }
-      finally { button.disabled = false; }
+      finally { button.disabled = !lastUsable; }
     });
   }
+
+  for (const button of document.querySelectorAll("[data-repeat]")) {
+    button.addEventListener("click", () => {
+      selectedRepeat = Number(button.dataset.repeat) || 1;
+      for (const b of document.querySelectorAll("[data-repeat]")) {
+        b.setAttribute("aria-pressed", String(b === button));
+      }
+    });
+  }
+
+  const cleanRoomsBtn = $("clean-rooms");
+  cleanRoomsBtn.addEventListener("click", async () => {
+    if (!lastUsable || selectedRoomIds.size === 0) return;
+    cleanRoomsBtn.disabled = true;
+    try {
+      await transport.command("clean_rooms", {
+        rooms: [...selectedRoomIds],
+        repeat: selectedRepeat,
+      });
+      setNotice("", "");
+    } catch (error) {
+      setNotice("bad", error.message);
+    } finally {
+      updateCleanRoomsButton();
+    }
+  });
 
   const savedTheme = store.get(THEME_KEY);
   applyTheme(["system", "light", "dark"].includes(savedTheme) ? savedTheme : "system");

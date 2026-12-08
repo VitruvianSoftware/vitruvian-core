@@ -2140,6 +2140,174 @@ mod tests {
         assert!(page.text.as_deref().unwrap().contains("<canvas"));
     }
 
+    #[test]
+    fn test_handle_jsonrpc_tools_list_serializes_annotations_and_ui_meta() {
+        let daemon = FakeMcpDaemon::new();
+        let server = make_mcp_server(daemon);
+
+        assert_eq!(
+            server
+                .handle_jsonrpc(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
+            None
+        );
+
+        let resp = server
+            .handle_jsonrpc(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+            .unwrap();
+        let tools = resp["result"]["tools"].as_array().unwrap();
+
+        for name in ["get_status", "get_map", "start_clean"] {
+            let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+            assert_eq!(
+                tool["_meta"]["ui"]["resourceUri"],
+                json!("ui://dashboard"),
+                "{name}"
+            );
+            assert!(tool["annotations"]["readOnlyHint"].is_boolean(), "{name}");
+            assert!(
+                tool["annotations"]["destructiveHint"].is_boolean(),
+                "{name}"
+            );
+            assert!(tool["annotations"]["idempotentHint"].is_boolean(), "{name}");
+            assert!(tool["annotations"]["openWorldHint"].is_boolean(), "{name}");
+        }
+
+        let control = tools.iter().find(|t| t["name"] == "control").unwrap();
+        assert!(control.get("_meta").is_none());
+        assert_eq!(control["annotations"]["readOnlyHint"], json!(false));
+    }
+
+    #[test]
+    fn test_handle_jsonrpc_resources_read_serves_text_blob_and_errors() {
+        let daemon = FakeMcpDaemon::new();
+        let server = make_mcp_server(daemon);
+
+        let dash = server
+            .handle_jsonrpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "resources/read",
+                "params": {"uri": "ui://dashboard"}
+            }))
+            .unwrap();
+        let dash_item = &dash["result"]["contents"][0];
+        assert_eq!(dash_item["uri"], json!("ui://dashboard"));
+        assert_eq!(dash_item["mimeType"], json!("text/html;profile=mcp-app"));
+        assert!(dash_item["text"].as_str().unwrap().contains("<canvas"));
+        assert!(dash_item.get("blob").is_none());
+
+        let map = server
+            .handle_jsonrpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "resources/read",
+                "params": {"uri": "roborock://map.png"}
+            }))
+            .unwrap();
+        let map_item = &map["result"]["contents"][0];
+        assert_eq!(map_item["uri"], json!("roborock://map.png"));
+        assert_eq!(map_item["mimeType"], json!("image/png"));
+        assert!(map_item.get("text").is_none());
+        assert_eq!(
+            config::base64_decode(map_item["blob"].as_str().unwrap()).unwrap(),
+            png_bytes()
+        );
+
+        let unknown = server
+            .handle_jsonrpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "resources/read",
+                "params": {"uri": "roborock://nope"}
+            }))
+            .unwrap();
+        assert_eq!(unknown["error"]["code"], json!(-32602));
+
+        let missing = server
+            .handle_jsonrpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "resources/read",
+                "params": {}
+            }))
+            .unwrap();
+        assert_eq!(missing["error"]["code"], json!(-32602));
+    }
+
+    #[test]
+    fn test_handle_jsonrpc_tools_call_emits_content_and_routes_room_clean() {
+        let daemon = FakeMcpDaemon::new();
+        let server = make_mcp_server(daemon.clone());
+
+        let map_resp = server
+            .handle_jsonrpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {"name": "get_map", "arguments": {}}
+            }))
+            .unwrap();
+        let map_res = &map_resp["result"];
+        assert_eq!(map_res["isError"], json!(false));
+        assert!(map_res.get("structuredContent").is_none());
+        assert_eq!(map_res["content"][0]["type"], json!("image"));
+        assert_eq!(map_res["content"][0]["mimeType"], json!("image/png"));
+        assert_eq!(
+            config::base64_decode(map_res["content"][0]["data"].as_str().unwrap()).unwrap(),
+            png_bytes()
+        );
+
+        let clean_resp = server
+            .handle_jsonrpc(&json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "start_clean",
+                    "arguments": {"rooms": ["16", "17"], "repeat": 3}
+                }
+            }))
+            .unwrap();
+        let clean_res = &clean_resp["result"];
+        assert_eq!(clean_res["isError"], json!(false));
+        assert_eq!(clean_res["content"][0]["type"], json!("text"));
+        assert_eq!(clean_res["structuredContent"]["ok"], json!(true));
+        assert_eq!(
+            daemon.commands.lock().unwrap().as_slice(),
+            &[(
+                "clean_rooms".to_string(),
+                Some(
+                    json!({"rooms": ["16", "17"], "repeat": 3})
+                        .as_object()
+                        .unwrap()
+                        .clone()
+                )
+            )]
+        );
+    }
+
+    #[test]
+    fn test_dashboard_html_exposes_room_picker_wash_mop_and_host_theme() {
+        let html = dashboard_html();
+        for needle in [
+            "id=\"rooms-section\"",
+            "id=\"room-list\"",
+            "id=\"clean-rooms\"",
+            "data-repeat=\"1\"",
+            "data-command=\"wash_start\"",
+            "wash_mop",
+            "clean_rooms",
+            "hostContext",
+            "ui/notifications/host-context-changed",
+        ] {
+            assert!(html.contains(needle), "dashboard.html missing {needle}");
+        }
+        assert!(
+            !html.contains("innerHTML"),
+            "dashboard.html must not use innerHTML"
+        );
+    }
+
     // =========================================================================
     // 7. test_cli.py ports
     // =========================================================================
