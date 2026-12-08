@@ -1,0 +1,7 @@
+{
+  "name": "vitruvian-tesla-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Monitor and control side panel for the vitruvian-tesla-mcp Antigravity plugin."
+}

@@ -57,12 +57,13 @@ One-time setup, in order:
   doctor    Check every step above.
 
 Agents:
-  install   [--agents claude-code,antigravity,opencode] [--command PATH]
+  install   [--agents claude-code,antigravity,opencode,codex,claude-desktop,gemini] [--command PATH]
             Add the plugin (skills and this MCP server) to every agent found.
   uninstall [--agents ...]   Take it out again.
 
 Everyday:
   status    [--vin VIN] [--wake]   Print the car's state.
+  call      <tool> [json]          Run one MCP tool and print its JSON result.
   mcp       Serve the tools to an agent over stdio.
   version   Print the version.
 
@@ -98,6 +99,8 @@ func main() {
 		err = runDoctor(ctx, paths)
 	case "status":
 		err = runStatus(ctx, paths, rest)
+	case "call":
+		err = runCall(ctx, paths, rest, os.Stdout)
 	case "mcp":
 		err = runMCP(ctx, paths)
 	case "install":
@@ -496,6 +499,36 @@ func runStatus(ctx context.Context, paths tesla.Paths, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	return callTool(ctx, paths, "get_vehicle_status", map[string]any{"vin": *vin, "wake": *wake}, os.Stdout)
+}
+
+func runCall(ctx context.Context, paths tesla.Paths, args []string, out io.Writer) error {
+	if len(args) == 0 || len(args) > 2 {
+		return errors.New("usage: teslactl call <tool> [json-object]")
+	}
+	tool := strings.TrimSpace(args[0])
+	if tool == "" {
+		return errors.New("usage: teslactl call <tool> [json-object]")
+	}
+	toolArgs := map[string]any{}
+	if len(args) == 2 {
+		raw := strings.TrimSpace(args[1])
+		if raw != "" {
+			var parsed any
+			if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+				return fmt.Errorf("invalid JSON arguments: %w", err)
+			}
+			obj, ok := parsed.(map[string]any)
+			if !ok || obj == nil {
+				return errors.New("arguments must be a JSON object")
+			}
+			toolArgs = obj
+		}
+	}
+	return callTool(ctx, paths, tool, toolArgs, out)
+}
+
+func callTool(ctx context.Context, paths tesla.Paths, tool string, args map[string]any, out io.Writer) error {
 	srv, err := newServer(paths)
 	if err != nil {
 		return err
@@ -512,7 +545,7 @@ func runStatus(ctx context.Context, paths tesla.Paths, args []string) error {
 		return err
 	}
 	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_vehicle_status", Arguments: map[string]any{"vin": *vin, "wake": *wake}})
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 	if err != nil {
 		return err
 	}
@@ -522,10 +555,23 @@ func runStatus(ctx context.Context, paths tesla.Paths, args []string) error {
 				return errors.New(t.Text)
 			}
 		}
-		return errors.New("status failed")
+		return fmt.Errorf("%s failed", tool)
 	}
-	out, _ := json.MarshalIndent(res.StructuredContent, "", "  ")
-	fmt.Println(string(out))
+	if res.StructuredContent != nil {
+		encoded, err := json.MarshalIndent(res.StructuredContent, "", "  ")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, string(encoded))
+		return err
+	}
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			if _, err := fmt.Fprintln(out, t.Text); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 

@@ -40,8 +40,8 @@ use vitruvian_tool_kit::{
 };
 
 use crate::supervisor::{
-    is_valid_ipv4, sanitize_lan_access, HubPhase, HubPreferences, HubSnapshot, Supervisor,
-    SupervisorCmd,
+    is_valid_ipv4, sanitize_lan_access, HubPhase, HubPreferences, HubSnapshot, RemotePhone,
+    Supervisor, SupervisorCmd,
 };
 
 const VERSION: &str = "0.1.0";
@@ -91,6 +91,36 @@ fn ip_token(ip: &str) -> String {
         .collect()
 }
 
+fn phone_token(id: &str) -> String {
+    let sanitized: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(100)
+        .collect();
+    if sanitized.is_empty() {
+        "phone".to_string()
+    } else {
+        sanitized
+    }
+}
+
+fn format_phone_show(default_phone_profile: &str) -> String {
+    let trimmed = default_phone_profile.trim();
+    if trimmed.is_empty() {
+        String::new()
+    } else if trimmed.starts_with("profile:") || trimmed.starts_with("pages:") {
+        trimmed.to_string()
+    } else {
+        format!("profile:{trimmed}")
+    }
+}
+
 #[cfg(test)]
 fn is_valid_block_id(id: &str) -> bool {
     !id.is_empty()
@@ -135,6 +165,11 @@ impl HubState {
     fn load_preferences(&mut self, app: &mut App<'_>) {
         if let Ok(Some(Value::String(ip))) = refusal_ok(app.storage().get("defaultDisplayIp")) {
             self.prefs.default_display_ip = ip.trim().to_string();
+        }
+        if let Ok(Some(Value::String(profile))) =
+            refusal_ok(app.storage().get("defaultPhoneProfile"))
+        {
+            self.prefs.default_phone_profile = profile.trim().to_string();
         }
         if let Ok(Some(Value::Bool(v))) = refusal_ok(app.storage().get("autoCast")) {
             self.prefs.auto_cast = v;
@@ -400,6 +435,43 @@ impl HubState {
             blocks.push(button("stopCasting", "Stop All Casting").into());
         }
 
+        if !snap.remote_phones.is_empty() {
+            blocks.push(divider().into());
+            if app.supports(features::SECTIONS) {
+                blocks.push(section("Connected Phones").into());
+            } else {
+                blocks.push(heading("Connected Phones").into());
+            }
+            for phone in &snap.remote_phones {
+                let tok = phone_token(&phone.id);
+                let title = phone.display_name();
+                let state_text = if phone.hub_active {
+                    "Showing dashboard"
+                } else {
+                    "Vitruvian Remote"
+                };
+                let subtitle = if !phone.model.is_empty() && phone.model != title {
+                    format!("{} • {}", phone.model, state_text)
+                } else {
+                    state_text.to_string()
+                };
+                let trailing = if phone.hub_active { "Live" } else { "Ready" };
+                blocks.push(
+                    row(title)
+                        .subtitle(subtitle)
+                        .icon("iphone")
+                        .trailing(trailing)
+                        .into(),
+                );
+                let (btn_id, btn_title) = if phone.hub_active {
+                    (format!("stop_phone_{tok}"), format!("Stop {title}"))
+                } else {
+                    (format!("cast_phone_{tok}"), format!("Cast to {title}"))
+                };
+                blocks.push(button(btn_id, btn_title).into());
+            }
+        }
+
         UiTree {
             blocks,
             scroll_to_bottom: None,
@@ -439,6 +511,34 @@ impl HubState {
                 .into()
         };
 
+        let phone_profile_picker: UiBlock = if has_choice {
+            let mut opts = vec![UiChoiceOption {
+                value: String::new(),
+                title: "All pages (default)".into(),
+            }];
+            for profile in &snap.profiles {
+                opts.push(UiChoiceOption {
+                    value: profile.id.clone(),
+                    title: profile.name.as_str().into(),
+                });
+            }
+            let current = self.prefs.default_phone_profile.as_str();
+            if !current.is_empty() && !opts.iter().any(|o| o.value == current) {
+                opts.push(UiChoiceOption {
+                    value: current.to_string(),
+                    title: current.into(),
+                });
+            }
+            choice("defaultPhoneProfile", current, opts)
+                .title("Default Phone Cast Profile")
+                .into()
+        } else {
+            vitruvian_tool_kit::field("defaultPhoneProfile")
+                .title("Default Phone Cast Profile ID")
+                .value(self.prefs.default_phone_profile.as_str())
+                .into()
+        };
+
         let status_summary = match &snap.phase {
             HubPhase::DryRun => "Dry-run mode".to_string(),
             HubPhase::Provisioning(detail) => detail.clone(),
@@ -457,6 +557,7 @@ impl HubState {
                     .icon("rectangle.3.group")
                     .trailing("Status"),
                 lan_picker,
+                phone_profile_picker,
                 button("openEditor", "Open Dashboard Editor"),
                 button("discoverDisplays", "Discover Cast Displays"),
                 button("repairRuntime", "Repair Python Runtime"),
@@ -476,6 +577,7 @@ impl HubState {
             button("discoverDisplays", "Discover Cast Displays"),
             section("Network & Safety"),
             lan_picker,
+            phone_profile_picker,
             text("Marketplace plugins run unsandboxed in-process; agent auto-hooks are disabled by default to avoid racing Vitruvian Remote.")
                 .style("caption"),
             section("Maintenance"),
@@ -534,6 +636,12 @@ fn find_ip_for_token(snap: &HubSnapshot, tok: &str) -> Option<(String, String)> 
         return Some((d.ip.clone(), d.name.clone()));
     }
     None
+}
+
+fn find_phone_for_token<'a>(snap: &'a HubSnapshot, tok: &str) -> Option<&'a RemotePhone> {
+    snap.remote_phones
+        .iter()
+        .find(|p| phone_token(&p.id) == tok)
 }
 
 fn handle_common_action(
@@ -596,6 +704,42 @@ fn handle_common_action(
             return Ok(true);
         }
         other => {
+            if let Some(tok) = other.strip_prefix("cast_phone_") {
+                if let Some(phone) = find_phone_for_token(&snap, tok) {
+                    let show = format_phone_show(&hub.prefs.default_phone_profile);
+                    let display_name = phone.display_name().to_string();
+                    if let Some(sup) = &hub.supervisor {
+                        sup.send(SupervisorCmd::CastPhone {
+                            device_id: phone.id.clone(),
+                            name: display_name.clone(),
+                            show,
+                        });
+                    }
+                    notify_safe(
+                        app,
+                        "iphone",
+                        &format!("Casting dashboard to {display_name}…"),
+                    )?;
+                    return Ok(true);
+                }
+            }
+            if let Some(tok) = other.strip_prefix("stop_phone_") {
+                if let Some(phone) = find_phone_for_token(&snap, tok) {
+                    let display_name = phone.display_name().to_string();
+                    if let Some(sup) = &hub.supervisor {
+                        sup.send(SupervisorCmd::StopPhone {
+                            device_id: phone.id.clone(),
+                            name: display_name.clone(),
+                        });
+                    }
+                    notify_safe(
+                        app,
+                        "stop.circle",
+                        &format!("Stopping dashboard on {display_name}"),
+                    )?;
+                    return Ok(true);
+                }
+            }
             if let Some(tok) = other.strip_prefix("cast_") {
                 if let Some((ip, name)) = find_ip_for_token(&snap, tok) {
                     if let Some(sup) = &hub.supervisor {
@@ -655,6 +799,15 @@ fn settings_event(
         }
         return Ok(PanelAnswer::Page(hub.settings_page(app)));
     }
+    if let (Some("defaultPhoneProfile"), Some(val)) = (event.block.as_deref(), event.text()) {
+        let profile = val.trim().to_string();
+        hub.prefs.default_phone_profile = profile.clone();
+        refusal_ok(app.storage().set("defaultPhoneProfile", profile.as_str()))?;
+        if let Some(sup) = &hub.supervisor {
+            sup.update_prefs_local(hub.prefs.clone());
+        }
+        return Ok(PanelAnswer::Page(hub.settings_page(app)));
+    }
     if let Some(block) = event.block.as_deref() {
         if handle_common_action(app, hub, block)? {
             hub.sync_status(app)?;
@@ -674,6 +827,9 @@ fn on_start(app: &mut App<'_>, hub: &mut HubState) {
 fn on_preferences_changed(app: &mut App<'_>, hub: &mut HubState, values: &Map<String, Value>) {
     if let Some(Value::String(ip)) = values.get("defaultDisplayIp") {
         hub.prefs.default_display_ip = ip.trim().to_string();
+    }
+    if let Some(Value::String(profile)) = values.get("defaultPhoneProfile") {
+        hub.prefs.default_phone_profile = profile.trim().to_string();
     }
     if let Some(Value::Bool(v)) = values.get("autoCast") {
         hub.prefs.auto_cast = *v;
@@ -818,9 +974,12 @@ fn register(tool: &mut Tool, hub: Hub) {
 fn main() {
     let _sentry_guard =
         init_sentry(resolve_sentry_dsn(std::env::var("SENTRY_DSN").ok().as_deref()).as_deref());
-    let mut tool = Tool::new(VERSION);
-    register(&mut tool, Rc::new(RefCell::new(HubState::new())));
-    tool.run();
+    let code = {
+        let mut tool = Tool::new(VERSION);
+        register(&mut tool, Rc::new(RefCell::new(HubState::new())));
+        tool.serve()
+    };
+    std::process::exit(code);
 }
 
 #[cfg(test)]
@@ -848,6 +1007,20 @@ mod tests {
         assert!(!is_valid_block_id("cast:192.168.86.30"));
         assert!(!is_valid_block_id(".bad"));
         assert!(!is_valid_block_id("bad..id"));
+
+        let phone_tok = phone_token("legacy:Pixel 9");
+        assert_eq!(phone_tok, "legacy_Pixel_9");
+        for id in [
+            format!("cast_phone_{phone_tok}"),
+            format!("stop_phone_{phone_tok}"),
+            "defaultPhoneProfile".to_string(),
+        ] {
+            assert!(is_valid_block_id(&id), "invalid phone block id: {id}");
+        }
+        assert_eq!(format_phone_show(""), "");
+        assert_eq!(format_phone_show("work"), "profile:work");
+        assert_eq!(format_phone_show("profile:work"), "profile:work");
+        assert_eq!(format_phone_show("pages:p1,p2"), "pages:p1,p2");
     }
 
     #[test]

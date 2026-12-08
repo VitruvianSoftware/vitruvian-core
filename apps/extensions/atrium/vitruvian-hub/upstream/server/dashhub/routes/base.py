@@ -64,6 +64,13 @@ def guard(settings):
     @web.middleware
     async def middleware(req, handler):
         role = access(settings, req.remote)
+        client_token = os.environ.get("VITRUVIAN_HUB_CLIENT_TOKEN", "")
+        client_hdr = req.headers.get("X-Vitruvian-Hub-Client", "")
+        if client_token and client_hdr:
+            if not hmac.compare_digest(client_hdr, client_token):
+                raise web.HTTPForbidden()
+            role = "control"
+            req["phone_client"] = True
         # Speakers on the network fetch the built-in sounds without being allowed as screens.
         if role == "none" and not (req.method == "GET" and req.path.startswith("/sounds/") and _private(req.remote)):
             _refused(req.app, req.remote)

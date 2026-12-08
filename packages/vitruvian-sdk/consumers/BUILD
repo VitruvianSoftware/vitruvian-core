@@ -59,6 +59,7 @@ package_group(
         "//apps/extensions/atrium/vitruvian-hub",
         "//apps/extensions/atrium/vitruvian-scribe",
         "//apps/extensions/atrium/vitruvian-tv",
+        "//apps/mcp/vitruvian-tesla-mcp/atrium-extension",
         "//apps/mobile/vitruvian-remote/macmenu",
     ],
 )
