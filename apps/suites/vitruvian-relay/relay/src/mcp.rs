@@ -29,9 +29,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Semaphore};
 use vitruvian_mcp_auth::Caller;
-use vitruvian_relay_protocol::{
-    Call, ToolDef, APPROVAL_REPLY_SECS, PARKED_RESULT_SECS, REJOIN_WINDOW_SECS,
-};
+use vitruvian_relay_protocol::{Call, APPROVAL_REPLY_SECS, PARKED_RESULT_SECS, REJOIN_WINDOW_SECS};
 
 use crate::devices::DeviceRecord;
 use crate::parked::{
@@ -61,13 +59,18 @@ pub const SERVER_TITLE: &str = "Vitruvian Desktop Relay";
 /// The relay's own tool, added to every device's list: fetches the result of
 /// a request that was waiting for approval on the computer.
 pub const CHECK_REQUEST: &str = "check_request";
+/// The MCP App resource URI for the interactive approval status card.
+pub const APPROVAL_APP_URI: &str = "ui://relay/approval";
+/// MIME type for MCP App HTML resources.
+pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
+/// Embedded self-contained HTML for the approval status MCP App.
+pub const APPROVAL_APP_HTML: &str = include_str!("approval_app.html");
 
-fn check_request_def() -> ToolDef {
-    ToolDef {
-        name: CHECK_REQUEST.into(),
-        description: "Get the result of a request that was waiting for approval on the computer."
-            .into(),
-        input_schema: json!({
+fn check_request_def() -> Value {
+    json!({
+        "name": CHECK_REQUEST,
+        "description": "Get the result of a request that was waiting for approval on the computer.",
+        "inputSchema": {
             "type": "object",
             "properties": {
                 "request_id": {
@@ -76,8 +79,13 @@ fn check_request_def() -> ToolDef {
                 },
             },
             "required": ["request_id"],
-        }),
-    }
+        },
+        "_meta": {
+            "ui": {
+                "resourceUri": APPROVAL_APP_URI,
+            },
+        },
+    })
 }
 
 /// Where a computer is named in a reply: its name in quotes, or "your
@@ -121,7 +129,7 @@ fn server_info() -> Value {
 /// No `listChanged`: P1 answers in JSON only, so there is no stream to push a
 /// change on. AI apps see a new list on their next `tools/list`.
 fn capabilities() -> Value {
-    json!({"tools": {"listChanged": false}})
+    json!({"tools": {"listChanged": false}, "resources": {}})
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -205,6 +213,7 @@ pub fn method_label(method: Option<&str>) -> &'static str {
         "tools/list",
         "tools/call",
         "resources/list",
+        "resources/read",
         "resources/templates/list",
         "prompts/list",
     ];
@@ -688,6 +697,42 @@ impl Mcp {
                     "cacheScope": "private",
                 }),
             ),
+            "resources/list" => rpc_result(
+                id,
+                json!({
+                    "resources": [
+                        {
+                            "uri": APPROVAL_APP_URI,
+                            "name": "approval-status",
+                            "title": "Approval status",
+                            "description": "Interactive status view for requests waiting for approval on your computer.",
+                            "mimeType": MCP_APP_MIME_TYPE,
+                        }
+                    ],
+                }),
+            ),
+            "resources/read" => {
+                let uri = params
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
+                match uri {
+                    None => rpc_error(id, -32602, "Invalid params: resources/read needs a uri"),
+                    Some(APPROVAL_APP_URI) => rpc_result(
+                        id,
+                        json!({
+                            "contents": [
+                                {
+                                    "uri": APPROVAL_APP_URI,
+                                    "mimeType": MCP_APP_MIME_TYPE,
+                                    "text": APPROVAL_APP_HTML,
+                                }
+                            ],
+                        }),
+                    ),
+                    Some(other) => rpc_error(id, -32002, &format!("Resource not found: {other}")),
+                }
+            }
             "tools/call" => {
                 self.call(id, &params, device_id, caller, session, delivery)
                     .await
@@ -731,7 +776,7 @@ impl Mcp {
     /// The device's tools with the relay's `check_request` after them. A
     /// device tool of the same name is dropped (and the drop logged): the
     /// relay answers that name itself.
-    fn tools(&self, device_id: &str) -> Vec<ToolDef> {
+    fn tools(&self, device_id: &str) -> Vec<Value> {
         let mut tools = self.registry.tools(device_id).unwrap_or_default();
         let before = tools.len();
         tools.retain(|t| t.name != CHECK_REQUEST);
@@ -743,8 +788,12 @@ impl Mcp {
                        "reason": "the relay's own tool has that name"}),
             );
         }
-        tools.push(check_request_def());
-        tools
+        let mut list: Vec<Value> = tools
+            .into_iter()
+            .map(|t| serde_json::to_value(t).expect("ToolDef serializes to JSON"))
+            .collect();
+        list.push(check_request_def());
+        list
     }
 
     /// `notifications/cancelled`: stops that session's call with that id.
@@ -1511,5 +1560,135 @@ mod tests {
             "Still working on this on your computer. Call check_request with \
              request_id \"r_0000000000000001\" again to get the result."
         );
+    }
+
+    #[tokio::test]
+    async fn initialize_and_discover_advertise_resources_capability() {
+        let (m, _) = mcp();
+        let expected = json!({"tools": {"listChanged": false}, "resources": {}});
+        let init = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-11-25"}}),
+        )
+        .await;
+        assert_eq!(init["result"]["capabilities"], expected);
+
+        let discover = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "server/discover"}),
+        )
+        .await;
+        assert_eq!(discover["result"]["capabilities"], expected);
+    }
+
+    #[tokio::test]
+    async fn tools_list_attaches_approval_app_meta_to_check_request() {
+        let (m, reg) = mcp();
+        let (tx, _rx) = mpsc::channel(8);
+        let _conn = reg.connect(
+            "d1",
+            vec![ToolDef {
+                name: "read_file".into(),
+                description: "Read a file".into(),
+                input_schema: json!({"type": "object"}),
+            }],
+            tx,
+        );
+        let r = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+        let tools = r["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0]["name"], "read_file");
+        assert!(tools[0].get("_meta").is_none());
+
+        assert_eq!(tools[1]["name"], CHECK_REQUEST);
+        assert_eq!(tools[1]["_meta"]["ui"]["resourceUri"], APPROVAL_APP_URI);
+    }
+
+    #[tokio::test]
+    async fn resources_list_and_read_serve_approval_app() {
+        let (m, _) = mcp();
+        let list = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+        )
+        .await;
+        let resources = list["result"]["resources"].as_array().unwrap();
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0]["uri"], APPROVAL_APP_URI);
+        assert_eq!(resources[0]["mimeType"], MCP_APP_MIME_TYPE);
+
+        let read = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "resources/read",
+                   "params": {"uri": APPROVAL_APP_URI}}),
+        )
+        .await;
+        let contents = read["result"]["contents"].as_array().unwrap();
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0]["uri"], APPROVAL_APP_URI);
+        assert_eq!(contents[0]["mimeType"], MCP_APP_MIME_TYPE);
+        assert_eq!(contents[0]["text"], APPROVAL_APP_HTML);
+
+        let missing = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {}}),
+        )
+        .await;
+        assert_eq!(missing["error"]["code"], -32602);
+
+        let unknown = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "resources/read",
+                   "params": {"uri": "ui://relay/unknown"}}),
+        )
+        .await;
+        assert_eq!(unknown["error"]["code"], -32002);
+    }
+
+    #[test]
+    fn approval_app_html_is_self_contained_safe_and_implements_mcp_app_bridge() {
+        assert!(APPROVAL_APP_HTML.contains("Copyright (c) 2026 VitruvianSoftware"));
+        for forbidden in [
+            "http://",
+            "https://",
+            "@import",
+            "<script src",
+            "<link rel=\"stylesheet\"",
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+        ] {
+            assert!(
+                !APPROVAL_APP_HTML.contains(forbidden),
+                "approval_app.html must not contain {forbidden}"
+            );
+        }
+        for required in [
+            "textContent",
+            "data-theme=\"dark\"",
+            "prefers-color-scheme: dark",
+            "ui/initialize",
+            "ui/notifications/initialized",
+            "ui/notifications/tool-result",
+            "ui/notifications/host-context-changed",
+            "waiting_for_approval",
+            "approved",
+            "denied",
+            "expired",
+            "completed",
+            "Check status",
+            "check_request",
+        ] {
+            assert!(
+                APPROVAL_APP_HTML.contains(required),
+                "approval_app.html must contain {required}"
+            );
+        }
     }
 }

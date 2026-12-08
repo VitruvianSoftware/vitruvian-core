@@ -1080,7 +1080,7 @@ async fn server_discover_is_answered() {
     assert_eq!(res["serverInfo"]["title"], "Vitruvian Desktop Relay");
     assert_eq!(
         res["capabilities"],
-        json!({"tools": {"listChanged": false}})
+        json!({"tools": {"listChanged": false}, "resources": {}})
     );
     // Discover is the stateless revision's request: it lists only the
     // versions served that way (older ones are reached through initialize),
@@ -5469,4 +5469,92 @@ async fn a_link_cut_without_a_goodbye_is_counted_as_a_read_error() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(h.app.link_ends.get(&device, "replaced"), 0);
+}
+
+#[tokio::test]
+async fn approval_mcp_app_resources_and_tool_meta_over_http() {
+    use crate::mcp::{APPROVAL_APP_HTML, APPROVAL_APP_URI, MCP_APP_MIME_TYPE};
+
+    let h = harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+
+    // Legacy session flow: initialize -> tools/list -> resources/list -> resources/read.
+    let s = h.session(&device, ALICE).await;
+    let tools_reply = h
+        .rpc(
+            &device,
+            ALICE,
+            Some(&s),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+    assert_eq!(tools_reply.status, StatusCode::OK, "{}", tools_reply.body);
+    let check_tool = tools_reply.json()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "check_request")
+        .cloned()
+        .expect("check_request in tools/list");
+    assert_eq!(check_tool["_meta"]["ui"]["resourceUri"], APPROVAL_APP_URI);
+
+    let list_reply = h
+        .rpc(
+            &device,
+            ALICE,
+            Some(&s),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "resources/list"}),
+        )
+        .await;
+    assert_eq!(list_reply.status, StatusCode::OK, "{}", list_reply.body);
+    assert_eq!(
+        list_reply.json()["result"]["resources"][0]["uri"],
+        APPROVAL_APP_URI
+    );
+    assert_eq!(
+        list_reply.json()["result"]["resources"][0]["mimeType"],
+        MCP_APP_MIME_TYPE
+    );
+
+    let read_reply = h
+        .rpc(
+            &device,
+            ALICE,
+            Some(&s),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                   "params": {"uri": APPROVAL_APP_URI}}),
+        )
+        .await;
+    assert_eq!(read_reply.status, StatusCode::OK, "{}", read_reply.body);
+    let read_json = read_reply.json();
+    assert_eq!(read_json["result"]["contents"][0]["uri"], APPROVAL_APP_URI);
+    assert_eq!(
+        read_json["result"]["contents"][0]["mimeType"],
+        MCP_APP_MIME_TYPE
+    );
+    assert_eq!(
+        read_json["result"]["contents"][0]["text"],
+        APPROVAL_APP_HTML
+    );
+
+    // Modern stateless flow also serves resources/list and resources/read.
+    let v = MODERN_VERSIONS[0];
+    let modern_read = h
+        .modern_rpc(
+            &device,
+            ALICE,
+            None,
+            None,
+            modern(
+                json!({"jsonrpc": "2.0", "id": 4, "method": "resources/read",
+                       "params": {"uri": APPROVAL_APP_URI}}),
+                v,
+            ),
+        )
+        .await;
+    assert_eq!(modern_read.status, StatusCode::OK, "{}", modern_read.body);
+    assert_eq!(
+        modern_read.json()["result"]["contents"][0]["text"],
+        APPROVAL_APP_HTML
+    );
 }
