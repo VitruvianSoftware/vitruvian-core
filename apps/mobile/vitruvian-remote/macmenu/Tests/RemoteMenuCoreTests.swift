@@ -310,4 +310,46 @@ final class RemoteMenuCoreTests: XCTestCase {
         XCTAssertNotNil(dataURL)
         XCTAssertTrue(dataURL?.hasPrefix("data:image/png;base64,") == true)
     }
+
+    func testLanSettingsAndQRPairingWithAllowLan() throws {
+        var settings = RemoteSettings()
+        XCTAssertFalse(settings.allowLan)
+        let extProfile = RemoteProfile.extension(
+            dataFolder: URL(fileURLWithPath: "/tmp/ext-data"),
+            toolFolder: URL(fileURLWithPath: "/tmp/ext-tool"),
+            home: URL(fileURLWithPath: "/tmp")
+        )
+        XCTAssertFalse(settings.agentArguments(for: extProfile).contains("--lan"))
+
+        settings.allowLan = true
+        XCTAssertTrue(settings.agentArguments(for: extProfile).contains("--lan"))
+
+        let parsed = RemoteSettings.parseProgramArguments(["vitruvian-remote-agent", "--lan"])
+        XCTAssertTrue(parsed.settings.allowLan)
+
+        XCTAssertTrue(QRPairing.isPrivateLANIPv4("192.168.1.42"))
+        XCTAssertTrue(QRPairing.isPrivateLANIPv4("10.0.0.5"))
+        XCTAssertTrue(QRPairing.isPrivateLANIPv4("172.16.0.1"))
+        XCTAssertFalse(QRPairing.isPrivateLANIPv4("100.64.0.1"))
+        XCTAssertFalse(QRPairing.isPrivateLANIPv4("127.0.0.1"))
+
+        let both = QRPairing.pageURL(
+            address: "100.64.0.12",
+            code: "482917",
+            lanAddress: "192.168.1.42",
+            allowLan: true
+        )
+        XCTAssertEqual(
+            both?.absoluteString,
+            "http://100.64.0.12:7411/pair?code=482917&lan=http%3A%2F%2F192.168.1.42%3A7411"
+        )
+
+        let lanOnly = QRPairing.pageURL(
+            address: "192.168.1.42",
+            code: "482917",
+            lanAddress: nil,
+            allowLan: true
+        )
+        XCTAssertEqual(lanOnly?.absoluteString, "http://192.168.1.42:7411/pair?code=482917")
+    }
 }

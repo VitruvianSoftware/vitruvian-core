@@ -31,6 +31,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public static let defaultPermissionWaitSeconds = 120
 
     public var tailscale: Bool
+    public var allowLan: Bool
     public var intervalSeconds: Int
     public var permissionWaitSeconds: Int
     public var kubeconfig: String
@@ -45,6 +46,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
 
     public init(
         tailscale: Bool = true,
+        allowLan: Bool = false,
         intervalSeconds: Int = Self.defaultIntervalSeconds,
         permissionWaitSeconds: Int = Self.defaultPermissionWaitSeconds,
         kubeconfig: String = "",
@@ -58,6 +60,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         clipboardSyncEnabled: Bool = false
     ) {
         self.tailscale = tailscale
+        self.allowLan = allowLan
         self.intervalSeconds = Self.clampInterval(intervalSeconds)
         self.permissionWaitSeconds = Self.clampPermissionWait(permissionWaitSeconds)
         self.kubeconfig = kubeconfig.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,6 +98,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case tailscale
+        case allowLan = "allow_lan"
         case intervalSeconds = "interval_seconds"
         case permissionWaitSeconds = "permission_wait_seconds"
         case kubeconfig
@@ -111,6 +115,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let tailscale = try c.decodeIfPresent(Bool.self, forKey: .tailscale) ?? true
+        let allowLan = try c.decodeIfPresent(Bool.self, forKey: .allowLan) ?? false
         let interval = try c.decodeIfPresent(Int.self, forKey: .intervalSeconds) ?? Self.defaultIntervalSeconds
         let permWait = try c.decodeIfPresent(Int.self, forKey: .permissionWaitSeconds) ?? Self.defaultPermissionWaitSeconds
         let kubeconfig = try c.decodeIfPresent(String.self, forKey: .kubeconfig) ?? ""
@@ -124,6 +129,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let clipboardSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardSyncEnabled) ?? false
         self.init(
             tailscale: tailscale,
+            allowLan: allowLan,
             intervalSeconds: interval,
             permissionWaitSeconds: permWait,
             kubeconfig: kubeconfig,
@@ -160,6 +166,9 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         }
         if !tailscale {
             args.append("--tailscale=false")
+        }
+        if allowLan {
+            args.append("--lan")
         }
         let interval = clampedIntervalSeconds
         if interval != Self.defaultIntervalSeconds {
@@ -294,6 +303,16 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
                     settings.tailscale = (v != "false" && v != "0")
                 } else {
                     settings.tailscale = true
+                }
+            case "--lan", "-lan":
+                if let inlineValue {
+                    settings.allowLan = (inlineValue.lowercased() != "false" && inlineValue != "0")
+                } else if idx + 1 < flags.count, !flags[idx + 1].hasPrefix("-") {
+                    idx += 1
+                    let v = flags[idx].lowercased()
+                    settings.allowLan = (v != "false" && v != "0")
+                } else {
+                    settings.allowLan = true
                 }
             case "--interval", "-interval":
                 if let v = nextValue(), let secs = parseDurationSeconds(v) {

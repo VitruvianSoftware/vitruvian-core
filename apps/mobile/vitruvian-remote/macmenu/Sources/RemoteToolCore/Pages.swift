@@ -89,6 +89,7 @@ public enum RemotePages {
         public var settings: RemoteSettings
         public var snapshot: StatusSnapshot
         public var tailscaleAddress: String?
+        public var lanAddress: String?
         public var isPairedOnDisk: Bool
         public var notifyEnabled: Bool
         public var hasNtfyToken: Bool
@@ -116,6 +117,7 @@ public enum RemotePages {
             settings: RemoteSettings = RemoteSettings(),
             snapshot: StatusSnapshot = StatusSnapshot(state: .down),
             tailscaleAddress: String? = nil,
+            lanAddress: String? = nil,
             isPairedOnDisk: Bool = false,
             notifyEnabled: Bool = true,
             hasNtfyToken: Bool = false,
@@ -138,6 +140,7 @@ public enum RemotePages {
             self.settings = settings
             self.snapshot = snapshot
             self.tailscaleAddress = tailscaleAddress
+            self.lanAddress = lanAddress
             self.isPairedOnDisk = isPairedOnDisk
             self.notifyEnabled = notifyEnabled
             self.hasNtfyToken = hasNtfyToken
@@ -206,6 +209,7 @@ public enum RemotePages {
         // Settings > General
         public static let autoStartAgent = "autoStartAgent"
         public static let tailscaleEnabled = "tailscaleEnabled"
+        public static let allowLan = "allowLan"
         public static let intervalSeconds = "intervalSeconds"
         public static let restartAgent = "restartAgent"
         public static let openLog = "openLog"
@@ -598,9 +602,14 @@ public enum RemotePages {
     private static func liveStatusBlocks(_ state: State, now: Date) -> [UIBlock] {
         var blocks: [UIBlock] = []
         let agentSubtitle: String
-        if let ts = state.tailscaleAddress {
+        switch (state.tailscaleAddress, state.settings.allowLan ? state.lanAddress : nil) {
+        case (let ts?, let lan?):
+            agentSubtitle = "Tailscale \(ts):7411 · LAN \(lan):7411"
+        case (let ts?, nil):
             agentSubtitle = "Tailscale \(ts):7411"
-        } else {
+        case (nil, let lan?):
+            agentSubtitle = "LAN \(lan):7411 · Tailscale not connected"
+        case (nil, nil):
             agentSubtitle = "Loopback 127.0.0.1:7411 · Tailscale not connected"
         }
         blocks.append(
@@ -721,20 +730,24 @@ public enum RemotePages {
         confirmUnpairID: String,
         cancelUnpairID: String
     ) -> [UIBlock] {
+        let canQRPair = state.tailscaleAddress != nil || (state.settings.allowLan && state.lanAddress != nil)
         var blocks: [UIBlock] = [
             heading(.plain("Pair a Phone")),
             button(
                 qrButtonID,
                 .plain(state.activeQR != nil ? "New QR Code" : "Pair with QR Code"),
                 style: .prominent,
-                enabled: state.tailscaleAddress != nil
+                enabled: canQRPair
             ),
         ]
 
-        if state.tailscaleAddress == nil {
+        if !canQRPair {
+            let msg = state.settings.allowLan
+                ? "Connect Tailscale or Wi-Fi on this Mac to pair with a QR code, or enter the 6-digit code shown on the phone below."
+                : "Connect Tailscale on this Mac (or enable LAN mode in General) to pair with a QR code, or enter the 6-digit code shown on the phone below."
             blocks.append(
                 text(
-                    .plain("Connect Tailscale on this Mac to pair with a QR code, or enter the 6-digit code shown on the phone below."),
+                    .plain(msg),
                     style: .caption
                 )
             )
@@ -855,6 +868,13 @@ public enum RemotePages {
                 Block.tailscaleEnabled,
                 .plain("Listen on Tailscale IPv4 (100.64.0.0/10)"),
                 isOn: state.settings.tailscale
+            )
+        )
+        blocks.append(
+            toggle(
+                Block.allowLan,
+                .plain("Allow local Wi-Fi / LAN connections (--lan)"),
+                isOn: state.settings.allowLan
             )
         )
         blocks.append(

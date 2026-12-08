@@ -38,8 +38,11 @@ use crate::exec::{
 };
 use crate::hook::{default_claude_settings, hook_command_line_for_dir};
 use crate::http_util::{
-    http_request, is_loopback_addr, log_act, log_line, parse_bearer, url_encode, HttpHandler,
-    HttpRequest, HttpResponse,
+    http_request, is_lan_or_external_addr, is_loopback_addr, log_act, log_line, parse_bearer,
+    url_encode, HttpHandler, HttpRequest, HttpResponse,
+};
+use crate::hub::{
+    extract_cookie, is_hub_proxy_path, HubProxy, HUB_COOKIE_NAME, HUB_SESSION_QUERY_KEY,
 };
 use crate::hubpair::{handle_pair_ask, handle_pair_cancel, handle_pair_status, PairRegistry};
 use crate::mcp::{handle_mcp_phone, is_loopback_host};
@@ -50,7 +53,7 @@ use crate::permission::{
     get_permission_wait, handle_permission_ask, handle_permission_decide,
     handle_permission_enabled, handle_permission_list, PermissionBroker,
 };
-use crate::phone::PhoneBridge;
+use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
 use crate::questions::{
     handle_question_answer, handle_question_ask, handle_question_busy, handle_question_list,
     handle_question_settled, AskDeps, QuestionBroker, A2UI_CAPABILITY, FORM_PHONE_WAIT,
@@ -113,6 +116,8 @@ pub struct Server {
     pub hook_command: String,
     pub agy_summaries: PathBuf,
     pub agy_stream: Arc<AgyStreamFn>,
+    pub lan_enabled: bool,
+    pub hub: Arc<HubProxy>,
     screen_cache: Mutex<ScreenCache>,
 }
 
@@ -167,6 +172,8 @@ impl Server {
             hook_command,
             agy_summaries: default_agy_summaries(),
             agy_stream: Arc::new(real_agy_stream),
+            lan_enabled: false,
+            hub: Arc::new(HubProxy::new()),
             screen_cache: Mutex::new(ScreenCache::default()),
         })
     }
@@ -185,8 +192,60 @@ impl Server {
         self
     }
 
+    pub fn with_lan(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.lan_enabled = enabled;
+        }
+        self
+    }
+
+    pub fn with_hub(mut self: Arc<Self>, hub: Arc<HubProxy>) -> Arc<Self> {
+        if let Some(s) = Arc::get_mut(&mut self) {
+            s.hub = hub;
+        }
+        self
+    }
+
+    fn require_lan_auth(&self, req: &HttpRequest, path: &str) -> Option<HttpResponse> {
+        if let Some(presented) = parse_bearer(req) {
+            if self.store.authorized(&presented) {
+                return None;
+            }
+            return Some(HttpResponse::error(403, "token not recognised; pair again"));
+        }
+        if is_hub_proxy_path(path) {
+            if let Some(cookie_tok) = extract_cookie(req, HUB_COOKIE_NAME) {
+                if self.hub.validate_session(&cookie_tok, &self.store) {
+                    return None;
+                }
+                return Some(HttpResponse::error(403, "invalid or expired hub session"));
+            }
+            if (path == "/hub" || path == "/hub/") && (req.method == "GET" || req.method == "HEAD")
+            {
+                if let Some(sess_tok) = req.query_param(HUB_SESSION_QUERY_KEY) {
+                    if self.hub.validate_session(&sess_tok, &self.store) {
+                        return None;
+                    }
+                    return Some(HttpResponse::error(403, "invalid or expired hub session"));
+                }
+            }
+        }
+        Some(
+            HttpResponse::error(401, "pairing required on LAN").with_header(
+                "WWW-Authenticate",
+                r#"Bearer realm="vitruvian-remote-agent""#,
+            ),
+        )
+    }
     pub fn handle(&self, req: &HttpRequest) -> HttpResponse {
         let path = req.path.as_str();
+        if !matches!(path, "/healthz" | "/pair" | "/v1/pair")
+            && is_lan_or_external_addr(&req.remote_addr)
+        {
+            if let Some(resp) = self.require_lan_auth(req, path) {
+                return resp;
+            }
+        }
         match path {
             // --- read ---
             "/v1/metrics" => self.get_only(req, |_| {
@@ -286,6 +345,13 @@ impl Server {
                 self.post_only(req, |r| self.act(r, |r2| self.phone.handle_result(r2)))
             }
             "/v1/phone" => self.get_only(req, |_| self.phone.handle_status()),
+            "/v1/phone/cast" => self.post_only(req, |r| self.act(r, |r2| self.phone_cast(r2))),
+
+            // --- Vitruvian Hub (DashHub) ---
+            "/v1/hub/status" => self.get_only(req, |r| self.hub.handle_status(r)),
+            "/v1/hub/session" => self.post_only(req, |r| {
+                self.act(r, |r2| self.hub.handle_session(r2, &self.store))
+            }),
 
             // --- v1.4: Vitruvian Speaker ---
             "/v1/speaker" => match req.method.as_str() {
@@ -477,6 +543,8 @@ impl Server {
                 self.act_or_loopback(r, |r2| self.continuity.handle_mac_events_sse(r2))
             }),
 
+            _ if is_hub_proxy_path(path) => self.hub.handle_proxy(req, &self.store),
+
             _ => HttpResponse::error(404, "not found"),
         }
     }
@@ -564,6 +632,7 @@ impl Server {
         obj.push("agent_version", JsonValue::Str(VERSION.to_string()));
         obj.push("read_only", JsonValue::Bool(false));
         obj.push("paired", JsonValue::Bool(self.store.paired()));
+        obj.push("lan_enabled", JsonValue::Bool(self.lan_enabled));
         obj.push("sampled_at", JsonValue::Str(snap.sampled_at.to_rfc3339()));
         obj.push("notify", notify_obj.into_value());
         HttpResponse::json(status, &obj.into_value())
@@ -888,6 +957,81 @@ impl Server {
         let mut obj = JsonObject::new();
         obj.push("ok", JsonValue::Bool(true));
         HttpResponse::json(200, &obj.into_value())
+    }
+
+    pub fn phone_cast(&self, req: &HttpRequest) -> HttpResponse {
+        let val = match req.json() {
+            Ok(v) => v,
+            Err(e) => return HttpResponse::error(400, &e),
+        };
+        let device_id = val.get_str("device_id").trim().to_string();
+        if device_id.is_empty() {
+            return HttpResponse::error(400, "device_id is required");
+        }
+        let action = val.get_str("action").trim().to_string();
+        if action != "open" && action != "close" {
+            return HttpResponse::error(400, "action must be open or close");
+        }
+        let mut args = JsonObject::new();
+        let tool = if action == "open" {
+            if let Some(show) = val
+                .get_opt_str("show")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                args.push("show", JsonValue::Str(show));
+            }
+            if let Some(title) = val
+                .get_opt_str("title")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                args.push("title", JsonValue::Str(title));
+            }
+            "hub.open"
+        } else {
+            "hub.close"
+        };
+        log_act("phone-cast", &format!("{} {}", action, device_id));
+        match self.phone.call_device(
+            &device_id,
+            tool,
+            JsonValue::Object(args),
+            PHONE_TOOL_TIMEOUT,
+        ) {
+            Ok(res) => {
+                if res.is_error {
+                    let msg = first_text_content(&res);
+                    return HttpResponse::error(
+                        502,
+                        if msg.is_empty() {
+                            "phone cast failed"
+                        } else {
+                            &msg
+                        },
+                    );
+                }
+                self.phone.set_hub_active(&device_id, action == "open");
+                let text = first_text_content(&res);
+                let result_val = if text.is_empty() {
+                    JsonValue::empty_object()
+                } else {
+                    JsonValue::parse(&text).unwrap_or(JsonValue::Str(text))
+                };
+                let mut out = JsonObject::new();
+                out.push("ok", JsonValue::Bool(true));
+                out.push("device_id", JsonValue::Str(device_id));
+                out.push("result", result_val);
+                HttpResponse::json(200, &out.into_value())
+            }
+            Err(e) => {
+                if e == "phone not connected" {
+                    HttpResponse::error(404, &e)
+                } else {
+                    HttpResponse::error(502, &e)
+                }
+            }
+        }
     }
 
     pub fn promql(&self, req: &HttpRequest) -> HttpResponse {
@@ -2064,5 +2208,256 @@ mod tests {
             VERSION, tool_version,
             "server::VERSION ({VERSION}) drifted from vitruvian-tool.json ({tool_version})"
         );
+    }
+
+    #[test]
+    fn test_lan_mode_requires_bearer_or_hub_cookie_except_healthz_and_pair() {
+        let (sampler, store, _, dir) = new_test_agent("lan-auth");
+        let upstream = TestServer::start(|req: &HttpRequest| {
+            let mut m = JsonObject::new();
+            m.push("path", JsonValue::Str(req.path.clone()));
+            m.push("profiles", JsonValue::empty_array());
+            m.push("pages", JsonValue::empty_array());
+            HttpResponse::json(200, &m.into_value())
+        });
+        let port: u16 = upstream.addr.rsplit(':').next().unwrap().parse().unwrap();
+        let desc = dir.join("hub-client.json");
+        fs::write(
+            &desc,
+            format!(r#"{{"port":{},"client_token":"tok"}}"#, port),
+        )
+        .unwrap();
+        let hub = Arc::new(HubProxy::with_descriptor_path(desc));
+        let srv = Server::new(sampler, Arc::clone(&store), "", "")
+            .with_lan(true)
+            .with_hub(Arc::clone(&hub));
+        let tok = paired_token(&store);
+
+        // /healthz includes lan_enabled and allows unauthenticated LAN callers.
+        let hz = srv.handle(
+            &HttpRequest::new_test("GET", "/healthz", "").with_remote_addr("192.168.1.50:4444"),
+        );
+        assert_eq!(hz.status, 503); // no sample yet, not 401
+        assert_eq!(hz.json_value().unwrap().get_bool("lan_enabled"), true);
+
+        // /pair and /v1/pair allow unauthenticated LAN callers.
+        let pair_page = srv.handle(
+            &HttpRequest::new_test("GET", "/pair?code=123456", "")
+                .with_remote_addr("192.168.1.50:4444"),
+        );
+        assert_eq!(pair_page.status, 200);
+        let pair_api = srv.handle(
+            &HttpRequest::new_test("POST", "/v1/pair", r#"{"code":"000000"}"#)
+                .with_remote_addr("192.168.1.50:4444"),
+        );
+        assert_eq!(pair_api.status, 403); // wrong code, not 401 pairing required
+
+        // Every read/hub endpoint rejects unauthenticated LAN callers with 401 and wrong token with 403.
+        for path in [
+            "/v1/metrics",
+            "/v1/host",
+            "/v1/phone",
+            "/v1/hub/status",
+            "/hub",
+            "/assets/index.js",
+            "/api/manifest",
+        ] {
+            let r401 = srv.handle(
+                &HttpRequest::new_test("GET", path, "").with_remote_addr("192.168.1.50:4444"),
+            );
+            assert_eq!(r401.status, 401, "missing auth on LAN for {path}");
+            assert_eq!(
+                r401.json_value().unwrap().get_str("error"),
+                "pairing required on LAN"
+            );
+
+            let r403 = srv.handle(
+                &HttpRequest::new_test("GET", path, "")
+                    .with_remote_addr("192.168.1.50:4444")
+                    .with_header("Authorization", "Bearer wrong"),
+            );
+            assert_eq!(r403.status, 403, "wrong auth on LAN for {path}");
+        }
+
+        // Valid bearer token unlocks LAN endpoints; Tailscale still requires no auth for read endpoints.
+        let ok_lan = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/hub/status", "")
+                .with_remote_addr("192.168.1.50:4444")
+                .with_header("Authorization", &format!("Bearer {}", tok)),
+        );
+        assert_eq!(ok_lan.status, 200);
+        assert_eq!(ok_lan.json_value().unwrap().get_bool("available"), true);
+
+        let ok_ts = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/hub/status", "").with_remote_addr("100.64.0.9:4444"),
+        );
+        assert_eq!(ok_ts.status, 200);
+
+        // Hub session bootstrap works on LAN via _vhub_session, then cookie works ONLY on Hub proxy routes.
+        let sess_resp = srv.handle(
+            &HttpRequest::new_test("POST", "/v1/hub/session", "{}")
+                .with_remote_addr("192.168.1.50:4444")
+                .with_header("Authorization", &format!("Bearer {}", tok)),
+        );
+        assert_eq!(sess_resp.status, 200);
+        let sess_tok = sess_resp
+            .json_value()
+            .unwrap()
+            .get_str("session_token")
+            .to_string();
+
+        let boot = srv.handle(
+            &HttpRequest::new_test(
+                "GET",
+                &format!("/hub?_vhub_session={}&show=work", sess_tok),
+                "",
+            )
+            .with_remote_addr("192.168.1.50:4444"),
+        );
+        assert_eq!(boot.status, 302);
+        assert_eq!(boot.header("Location"), Some("/hub?show=work"));
+
+        let cookie_hdr = format!("vremote_hub={}", sess_tok);
+        let hub_ok = srv.handle(
+            &HttpRequest::new_test("GET", "/hub?show=work", "")
+                .with_remote_addr("192.168.1.50:4444")
+                .with_header("Cookie", &cookie_hdr),
+        );
+        assert_eq!(hub_ok.status, 200);
+
+        // Hub cookie must NOT authorize /v1/* endpoints on LAN.
+        let v1_with_cookie = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/metrics", "")
+                .with_remote_addr("192.168.1.50:4444")
+                .with_header("Cookie", &cookie_hdr),
+        );
+        assert_eq!(v1_with_cookie.status, 401);
+
+        // Admin paths on Hub proxy return 403 even with valid auth.
+        for admin_path in ["/api/admin/settings", "/edit", "/setup", "/app"] {
+            let r = srv.handle(
+                &HttpRequest::new_test("GET", admin_path, "")
+                    .with_remote_addr("192.168.1.50:4444")
+                    .with_header("Cookie", &cookie_hdr),
+            );
+            assert_eq!(r.status, 403, "admin path {admin_path}");
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_phone_cast_validates_and_dispatches_to_specific_device() {
+        let (_, store, srv, dir) = new_test_agent("phone-cast");
+        let tok = paired_token(&store);
+
+        // Requires auth
+        let unauth = srv.handle(&HttpRequest::new_test(
+            "POST",
+            "/v1/phone/cast",
+            r#"{"device_id":"d1","action":"open"}"#,
+        ));
+        assert_eq!(unauth.status, 401);
+
+        // Validates body
+        for bad in [
+            r#"{"action":"open"}"#,
+            r#"{"device_id":"d1","action":"destroy"}"#,
+        ] {
+            let r = srv.handle(
+                &HttpRequest::new_test("POST", "/v1/phone/cast", bad)
+                    .with_header("Authorization", &format!("Bearer {}", tok)),
+            );
+            assert_eq!(r.status, 400, "bad body {bad}");
+        }
+
+        // Link two phones over real TestServer
+        let srv_url = {
+            let s = Arc::clone(&srv);
+            let ts = TestServer::start(move |req: &HttpRequest| s.handle(req));
+
+            // Use PhoneBridge directly via attach or HTTP? Let's link over HTTP via open stream!
+            let (status1, _h1, _r1, _c1) = crate::http_util::http_open_stream(
+                "POST",
+                &format!("{}/v1/phone/link", ts.url),
+                &[("Authorization", &format!("Bearer {}", tok))],
+                br#"{"device":{"id":"phone-a","name":"Desk","model":"Pixel 8"},"tools":[{"name":"hub.open","description":"open","tier":"read"}]}"#,
+            )
+            .unwrap();
+            assert_eq!(status1, 200);
+
+            let (status2, _h2, mut r2, _c2) = crate::http_util::http_open_stream(
+                "POST",
+                &format!("{}/v1/phone/link", ts.url),
+                &[("Authorization", &format!("Bearer {}", tok))],
+                br#"{"device":{"id":"phone-b","name":"Pocket","model":"Pixel Fold"},"tools":[{"name":"hub.open","description":"open","tier":"read"}]}"#,
+            )
+            .unwrap();
+            assert_eq!(status2, 200);
+
+            // Spawn responder for phone-b
+            let ts_url = ts.url.clone();
+            let tok_c = tok.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                let mut event = String::new();
+                loop {
+                    let mut line = String::new();
+                    if r2.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let trimmed = line.trim_end_matches(['\r', '\n']);
+                    if let Some(ev) = trimmed.strip_prefix("event:") {
+                        event = ev.trim().to_string();
+                    } else if let Some(data) = trimmed.strip_prefix("data:") {
+                        if event == "call" {
+                            let v = JsonValue::parse(data.trim()).unwrap();
+                            let id = v.get_str("id").to_string();
+                            assert_eq!(v.get_str("tool"), "hub.open");
+                            assert_eq!(v.get("arguments").unwrap().get_str("show"), "profile:work");
+                            assert_eq!(v.get("arguments").unwrap().get_str("title"), "Work Hub");
+                            let _ = crate::http_util::http_post_json(
+                                &format!("{}/v1/phone/result", ts_url),
+                                &tok_c,
+                                &format!(
+                                    r#"{{"id":"{}","content":[{{"type":"text","text":"{{\"shown\":true}}"}}],"is_error":false}}"#,
+                                    id
+                                ),
+                            );
+                            break;
+                        }
+                    }
+                }
+            });
+
+            // Wait until both devices are registered
+            for _ in 0..50 {
+                if srv.phone.status().devices.len() == 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+
+            let resp = crate::http_util::http_post_json(
+                &format!("{}/v1/phone/cast", ts.url),
+                &tok,
+                r#"{"device_id":"phone-b","action":"open","show":"profile:work","title":"Work Hub"}"#,
+            )
+            .unwrap();
+            assert_eq!(resp.status, 200, "body: {}", resp.body_string());
+            let j = resp.json().unwrap();
+            assert_eq!(j.get_bool("ok"), true);
+            assert_eq!(j.get_str("device_id"), "phone-b");
+            assert_eq!(j.get("result").unwrap().get_bool("shown"), true);
+
+            let st = srv.phone.status();
+            let pb = st.devices.iter().find(|d| d.id == "phone-b").unwrap();
+            let pa = st.devices.iter().find(|d| d.id == "phone-a").unwrap();
+            assert!(pb.hub_active);
+            assert!(!pa.hub_active);
+            ts.url.clone()
+        };
+        let _ = srv_url;
+        let _ = fs::remove_dir_all(&dir);
     }
 }

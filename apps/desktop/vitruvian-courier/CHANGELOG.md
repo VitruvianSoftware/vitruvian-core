@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.44](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.43...vitruvian-courier-v0.3.44) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-courier:** add authenticated SSE change stream (GET /v1/events) ([#6028](https://github.com/VitruvianSoftware/vitruvian-core/issues/6028)) ([c7890aa](https://github.com/VitruvianSoftware/vitruvian-core/commit/c7890aaaa8349895698969d18e46cff995df7174))
+
 ## [0.3.43](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.42...vitruvian-courier-v0.3.43) (2026-12-01)
 
 

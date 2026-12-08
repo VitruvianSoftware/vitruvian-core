@@ -29,11 +29,28 @@ import Foundation
 /// scheme as plain text (Google issue 321657269) but opens any http link. The
 /// agent's `/pair` page turns that link into the app's own with one tap.
 public enum QRPairing {
-    /// The link to encode. `address` is this Mac's Tailscale IPv4: the one
-    /// address both the phone can reach and the agent listens on.
-    public static func pageURL(address: String, code: String) -> URL? {
-        guard PairCode.normalize(code) == code, isTailscaleIPv4(address) else { return nil }
-        return URL(string: "http://\(address):7411/pair?code=\(code)")
+    /// The link to encode. `address` is this Mac's Tailscale IPv4 (or local LAN
+    /// IPv4 when `allowLan` is enabled). When both Tailscale and LAN addresses are
+    /// available and `allowLan` is true, `lan` is appended so the phone can fall
+    /// back automatically.
+    public static func pageURL(
+        address: String,
+        code: String,
+        lanAddress: String? = nil,
+        allowLan: Bool = false
+    ) -> URL? {
+        guard PairCode.normalize(code) == code else { return nil }
+        let addressOK = isTailscaleIPv4(address) || (allowLan && isPrivateLANIPv4(address))
+        guard addressOK else { return nil }
+        var urlString = "http://\(address):7411/pair?code=\(code)"
+        if allowLan, let lan = lanAddress, isPrivateLANIPv4(lan), lan != address {
+            let lanURL = "http://\(lan):7411"
+            let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+            if let encoded = lanURL.addingPercentEncoding(withAllowedCharacters: unreserved) {
+                urlString += "&lan=\(encoded)"
+            }
+        }
+        return URL(string: urlString)
     }
 
     /// A fresh six-digit code from the system's secure generator.
@@ -50,6 +67,18 @@ public enum QRPairing {
         let octets = parts.compactMap { UInt8($0) }
         guard octets.count == 4 else { return false }
         return octets[0] == 100 && (octets[1] & 0xC0) == 64
+    }
+
+    /// True for RFC 1918 private LAN IPv4 addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`).
+    public static func isPrivateLANIPv4(_ s: String) -> Bool {
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        let octets = parts.compactMap { UInt8($0) }
+        guard octets.count == 4 else { return false }
+        if octets[0] == 10 { return true }
+        if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
+        if octets[0] == 192 && octets[1] == 168 { return true }
+        return false
     }
 
     /// This Mac's Tailscale IPv4, read from the interfaces directly, the same
@@ -69,6 +98,34 @@ public enum QRPairing {
             if isTailscaleIPv4(text) { return text }
         }
         return nil
+    }
+
+    /// This Mac's local Wi-Fi / Ethernet LAN IPv4 on `en0` or `en1` (preferring `en0`).
+    public static func lanAddress() -> String? {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return nil }
+        defer { freeifaddrs(head) }
+        var en0Addr: String?
+        var en1Addr: String?
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let ifa = cursor {
+            defer { cursor = ifa.pointee.ifa_next }
+            guard let namePtr = ifa.pointee.ifa_name else { continue }
+            let ifName = String(cString: namePtr)
+            guard ifName == "en0" || ifName == "en1" else { continue }
+            guard let sa = ifa.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let rc = getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            guard rc == 0 else { continue }
+            let text = String(cString: host)
+            guard isPrivateLANIPv4(text) else { continue }
+            if ifName == "en0" && en0Addr == nil {
+                en0Addr = text
+            } else if ifName == "en1" && en1Addr == nil {
+                en1Addr = text
+            }
+        }
+        return en0Addr ?? en1Addr
     }
 
     /// Renders `text` into a crisp nearest-neighbour scaled QR code PNG.
