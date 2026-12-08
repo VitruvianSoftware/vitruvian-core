@@ -637,6 +637,199 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
     withContext(Dispatchers.IO) { post("/v1/clipboard", JSONObject().put("text", text).toString()) }
   }
 
+  // --- KDE Connect Slice 1: Core Daily Continuity -----------------------
+
+  public data class ShareFileResult(
+      val path: String,
+      val filename: String,
+      val bytes: Long,
+      val sha256: String,
+  )
+
+  public data class DownloadedShare(
+      val bytes: Long,
+      val sha256: String,
+      val expectedSha256: String,
+  )
+
+  public suspend fun pingMac(message: String = ""): Unit =
+      withContext<Unit>(Dispatchers.IO) {
+        val body = JSONObject().apply { if (message.isNotBlank()) put("message", message) }
+        post("/v1/ping", body.toString(), readTimeoutMs = ACTION_TIMEOUT_MS)
+      }
+
+  public suspend fun findMac(action: String = "start", message: String = ""): Boolean =
+      withContext(Dispatchers.IO) {
+        val body =
+            JSONObject().put("action", action).apply {
+              if (message.isNotBlank()) put("message", message)
+            }
+        JSONObject(post("/v1/find-mac", body.toString(), readTimeoutMs = ACTION_TIMEOUT_MS))
+            .optBoolean("ringing", action == "start")
+      }
+
+  public suspend fun shareUrl(url: String, title: String = ""): Unit =
+      withContext<Unit>(Dispatchers.IO) {
+        val body =
+            JSONObject().put("url", url).apply { if (title.isNotBlank()) put("title", title) }
+        post("/v1/share/url", body.toString(), readTimeoutMs = ACTION_TIMEOUT_MS)
+      }
+
+  public suspend fun shareFile(
+      filename: String,
+      contentLength: Long,
+      openStream: () -> java.io.InputStream?,
+      onProgress: (Long, Long) -> Unit = { _, _ -> },
+  ): ShareFileResult =
+      withContext(Dispatchers.IO) {
+        val path = "/v1/share/file"
+        val conn = URL(base + path).openConnection() as HttpURLConnection
+        try {
+          conn.connectTimeout = CONNECT_TIMEOUT_MS
+          conn.readTimeout = SHARE_TRANSFER_TIMEOUT_MS
+          conn.requestMethod = "POST"
+          conn.doOutput = true
+          conn.setRequestProperty("Accept", "application/json")
+          conn.setRequestProperty("Content-Type", "application/octet-stream")
+          conn.setRequestProperty("X-File-Name", filename)
+          if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+          if (contentLength >= 0L) {
+            conn.setFixedLengthStreamingMode(contentLength)
+          } else {
+            conn.setChunkedStreamingMode(SHARE_CHUNK_BYTES)
+          }
+          val input =
+              openStream() ?: throw java.io.IOException("Could not open selected file for reading.")
+          var sent = 0L
+          input.use { src ->
+            conn.outputStream.use { dst ->
+              val buf = ByteArray(SHARE_CHUNK_BYTES)
+              while (true) {
+                val read = src.read(buf)
+                if (read < 0) break
+                sent += read
+                if (sent > ContinuityPolicy.MAX_SHARE_FILE_BYTES) {
+                  throw IllegalArgumentException("File exceeds 256 MiB maximum share size.")
+                }
+                dst.write(buf, 0, read)
+                onProgress(sent, contentLength)
+              }
+              dst.flush()
+            }
+          }
+          raiseFor(conn, path)
+          val text = conn.inputStream.bufferedReader().use { it.readText() }
+          val o = JSONObject(text)
+          ShareFileResult(
+              path = o.optString("path"),
+              filename = o.optString("filename", filename),
+              bytes = o.optLong("bytes", sent),
+              sha256 = o.optString("sha256"),
+          )
+        } finally {
+          conn.disconnect()
+        }
+      }
+
+  public suspend fun downloadStagedShare(
+      downloadPath: String,
+      outStream: java.io.OutputStream,
+      maxBytes: Long = ContinuityPolicy.MAX_SHARE_FILE_BYTES,
+  ): DownloadedShare =
+      withContext(Dispatchers.IO) {
+        val cleanPath = if (downloadPath.startsWith("/")) downloadPath else "/$downloadPath"
+        val conn = URL(base + cleanPath).openConnection() as HttpURLConnection
+        try {
+          conn.connectTimeout = CONNECT_TIMEOUT_MS
+          conn.readTimeout = SHARE_TRANSFER_TIMEOUT_MS
+          conn.requestMethod = "GET"
+          if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+          raiseFor(conn, cleanPath)
+          val declared = conn.contentLengthLong
+          if (declared > maxBytes) {
+            throw IllegalArgumentException("File exceeds 256 MiB maximum size.")
+          }
+          val expectedSha = conn.getHeaderField("X-Share-Sha256").orEmpty()
+          val digest = java.security.MessageDigest.getInstance("SHA-256")
+          var total = 0L
+          conn.inputStream.use { src ->
+            val buf = ByteArray(SHARE_CHUNK_BYTES)
+            while (true) {
+              val read = src.read(buf)
+              if (read < 0) break
+              total += read
+              if (total > maxBytes) {
+                throw IllegalArgumentException("File exceeds 256 MiB maximum size.")
+              }
+              digest.update(buf, 0, read)
+              outStream.write(buf, 0, read)
+            }
+            outStream.flush()
+          }
+          val actualSha =
+              digest.digest().joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+          DownloadedShare(bytes = total, sha256 = actualSha, expectedSha256 = expectedSha)
+        } finally {
+          conn.disconnect()
+        }
+      }
+
+  public suspend fun pushTelemetry(snapshot: ContinuityPolicy.TelemetrySnapshot): Unit =
+      withContext<Unit>(Dispatchers.IO) {
+        val body = JSONObject()
+        snapshot.batteryPercent?.let { pct ->
+          body.put(
+              "battery",
+              JSONObject().put("percent", pct).put("charging", snapshot.charging),
+          )
+        }
+        val connObj =
+            JSONObject().put("type", snapshot.networkType).apply {
+              if (snapshot.networkName.isNotBlank()) put("name", snapshot.networkName)
+              snapshot.signalLevel?.let { put("signal_level", it) }
+              snapshot.metered?.let { put("metered", it) }
+            }
+        body.put("connectivity", connObj)
+        post("/v1/phone/telemetry", body.toString(), readTimeoutMs = ACTION_TIMEOUT_MS)
+      }
+
+  public suspend fun pushPhoneEvents(events: JSONArray): Unit =
+      withContext<Unit>(Dispatchers.IO) {
+        val body = JSONObject().put("events", events).toString()
+        post("/v1/phone/events", body, readTimeoutMs = ACTION_TIMEOUT_MS)
+      }
+
+  public suspend fun subscribeEvents(
+      handle: ExecStreamHandle = ExecStreamHandle(),
+      onEvent: (SseEvent) -> Unit,
+  ): Unit =
+      withContext(Dispatchers.IO) {
+        val conn = URL(base + "/v1/events").openConnection() as HttpURLConnection
+        handle.attach(conn)
+        val parser = SseParser()
+        try {
+          conn.connectTimeout = CONNECT_TIMEOUT_MS
+          conn.readTimeout = 0
+          conn.requestMethod = "GET"
+          conn.setRequestProperty("Accept", "text/event-stream")
+          if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+          raiseFor(conn, "/v1/events")
+          conn.inputStream.reader(Charsets.UTF_8).use { reader ->
+            val buffer = CharArray(STREAM_BUFFER)
+            while (true) {
+              val read = reader.read(buffer)
+              if (read < 0) break
+              parser.feed(String(buffer, 0, read), onEvent)
+            }
+          }
+          parser.close(onEvent)
+        } catch (e: java.io.IOException) {
+          if (!handle.cancelled) throw e
+        } finally {
+          conn.disconnect()
+        }
+      }
+
   public suspend fun setVolume(percent: Int): AgentAudio =
       withContext(Dispatchers.IO) {
         val body = JSONObject().put("volume_percent", percent.coerceIn(0, 100)).toString()
@@ -1287,7 +1480,7 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
    */
   private fun raiseFor(conn: HttpURLConnection, path: String) {
     val code = conn.responseCode
-    if (code == HttpURLConnection.HTTP_OK) return
+    if (code in HTTP_SUCCESS_RANGE) return
     if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
       throw AgentAuthException("not paired (HTTP $code)")
     }
@@ -1321,6 +1514,9 @@ public class AgentClient(baseUrl: String, private val token: String = "") {
   public companion object {
     private const val CONNECT_TIMEOUT_MS = 1500
     private const val READ_TIMEOUT_MS = 1500
+    private const val SHARE_TRANSFER_TIMEOUT_MS = 120_000
+    private const val SHARE_CHUNK_BYTES = 64 * 1024
+    private val HTTP_SUCCESS_RANGE = 200..299
     private const val DEFAULT_EXEC_TIMEOUT_S = 60
     private const val EXEC_TIMEOUT_SLACK_MS = 2000
     public const val DEFAULT_PORT: Int = 7411

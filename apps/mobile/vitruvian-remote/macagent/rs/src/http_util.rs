@@ -445,6 +445,7 @@ where
 fn status_reason(code: u16) -> &'static str {
     match code {
         200 => "OK",
+        201 => "Created",
         202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
@@ -453,6 +454,7 @@ fn status_reason(code: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         410 => "Gone",
+        413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         500 => "Internal Server Error",
         502 => "Bad Gateway",
@@ -511,6 +513,37 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
             }
             headers.push((key, val));
         }
+    }
+
+    let max_body_bytes: usize = if path == "/v1/share/file" {
+        256 * 1024 * 1024
+    } else {
+        16 * 1024 * 1024
+    };
+    if content_length > max_body_bytes {
+        let resp = HttpResponse::json_error(
+            413,
+            &format!("payload exceeds maximum size of {} bytes", max_body_bytes),
+        );
+        let bytes = match resp.body {
+            HttpResponseBody::Bytes(b) => b,
+            HttpResponseBody::Sse(_) => Vec::new(),
+        };
+        let mut header_str = format!(
+            "HTTP/1.1 413 Payload Too Large\r\nContent-Length: {}\r\nConnection: close\r\n",
+            bytes.len()
+        );
+        for (k, v) in &resp.headers {
+            header_str.push_str(&format!("{}: {}\r\n", k, v));
+        }
+        header_str.push_str("\r\n");
+        let _ = stream.write_all(header_str.as_bytes());
+        if !bytes.is_empty() {
+            let _ = stream.write_all(&bytes);
+        }
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
     }
 
     let mut body = vec![0u8; content_length];

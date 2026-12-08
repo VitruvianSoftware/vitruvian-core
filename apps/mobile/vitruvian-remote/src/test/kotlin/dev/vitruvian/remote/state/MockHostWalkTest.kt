@@ -20,10 +20,14 @@
 
 package dev.vitruvian.remote.state
 
+import com.sun.net.httpserver.HttpServer
 import dev.vitruvian.design.TerminalLine
+import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1102,6 +1106,106 @@ public class MockHostWalkTest {
     forbidden.forEach { token ->
       val hit = stateStrings.firstOrNull { it.contains(token, ignoreCase = true) }
       assertNull("Found owner-specific demo token '$token' in '$hit'", hit)
+    }
+  }
+
+  @Test
+  public fun `clipboardSyncEnabled defaults false, persists, and syncClipboardOnForeground gates echoes`() {
+    val store = InMemoryKeyValueStore()
+    val persistence = Persistence(store)
+    persistence.hosts =
+        listOf(
+            AgentHostEntry(
+                id = "mac1",
+                alias = "Studio",
+                url = "http://127.0.0.1:1",
+                token = "tok-1",
+                mac = "",
+            ))
+    persistence.selectedHostId = "mac1"
+
+    var clipValue = ""
+    val clip =
+        object : PhoneClipboard {
+          override fun read(): String = clipValue
+
+          override fun write(text: String) {
+            clipValue = text
+          }
+        }
+    val state =
+        RemoteState(
+            persistence = persistence,
+            phoneClipboard = clip,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+    assertFalse(state.clipboardSyncEnabled)
+
+    // Default OFF: syncClipboardOnForeground returns early before touching echo suppressor.
+    val unpushedClip = "default-off-${System.nanoTime()}"
+    clipValue = unpushedClip
+    state.syncClipboardOnForeground()
+    assertTrue(SharedClipboardEchoSuppressor.instance.shouldPushForeground(unpushedClip))
+
+    // Enable & reload Persistence to prove durability.
+    state.updateClipboardSyncEnabled(true)
+    val reloaded =
+        RemoteState(
+            persistence = Persistence(store),
+            phoneClipboard = clip,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+    assertTrue(reloaded.clipboardSyncEnabled)
+
+    // When enabled, syncClipboardOnForeground consumes the fresh foreground text once so repeats
+    // are suppressed.
+    val uniqueClip = "unique-clipboard-${System.nanoTime()}"
+    clipValue = uniqueClip
+    reloaded.syncClipboardOnForeground()
+    assertFalse(SharedClipboardEchoSuppressor.instance.shouldPushForeground(uniqueClip))
+
+    // Echo received from Mac must never be pushed back on foreground focus.
+    val macClip = "from-mac-${System.nanoTime()}"
+    SharedClipboardEchoSuppressor.instance.recordReceivedFromMac(macClip)
+    clipValue = macClip
+    reloaded.syncClipboardOnForeground()
+    assertFalse(SharedClipboardEchoSuppressor.instance.shouldPushForeground(macClip))
+  }
+
+  @Test
+  public fun `AgentClient downloadStagedShare streams bytes, computes sha256, and enforces size cap`() {
+    val stagedPayload = "hello staged continuity bytes".toByteArray()
+    val stagedSha = ContinuityPolicy.sha256Hex(stagedPayload)
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/v1/share/staged/abc123") { ex ->
+      assertEquals("GET", ex.requestMethod)
+      assertEquals("Bearer tok-test", ex.requestHeaders.getFirst("Authorization"))
+      ex.responseHeaders.add("X-Share-Sha256", stagedSha)
+      ex.sendResponseHeaders(200, stagedPayload.size.toLong())
+      ex.responseBody.use { it.write(stagedPayload) }
+    }
+    server.start()
+    try {
+      val client = AgentClient("http://127.0.0.1:${server.address.port}", "tok-test")
+      runBlocking {
+        val out = ByteArrayOutputStream()
+        val downloaded = client.downloadStagedShare("/v1/share/staged/abc123", out)
+        assertEquals(stagedSha, downloaded.sha256)
+        assertEquals(stagedSha, downloaded.expectedSha256)
+        assertEquals(stagedPayload.toList(), out.toByteArray().toList())
+
+        // Enforce maxBytes cap on incoming stream.
+        var rejected = false
+        try {
+          client.downloadStagedShare(
+              "/v1/share/staged/abc123", ByteArrayOutputStream(), maxBytes = 8L)
+        } catch (_: IllegalArgumentException) {
+          rejected = true
+        }
+        assertTrue(rejected)
+      }
+    } finally {
+      server.stop(0)
     }
   }
 }

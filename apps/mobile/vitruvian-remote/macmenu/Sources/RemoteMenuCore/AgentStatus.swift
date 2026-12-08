@@ -54,6 +54,55 @@ public struct AgentHealth: Decodable, Equatable, Sendable {
     }
 }
 
+/// Live phone battery telemetry reported via `POST /v1/phone/telemetry`.
+public struct PhoneBattery: Decodable, Equatable, Sendable {
+    public var percent: Int?
+    public var charging: Bool?
+    public var temperatureC: Double?
+
+    public init(percent: Int? = nil, charging: Bool? = nil, temperatureC: Double? = nil) {
+        self.percent = percent
+        self.charging = charging
+        self.temperatureC = temperatureC
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case percent, charging
+        case temperatureC = "temperature_c"
+    }
+}
+
+/// Live phone connectivity telemetry reported via `POST /v1/phone/telemetry`.
+public struct PhoneConnectivity: Decodable, Equatable, Sendable {
+    public var type: String?
+    public var name: String?
+    public var signalLevel: Int?
+    public var metered: Bool?
+
+    public init(type: String? = nil, name: String? = nil, signalLevel: Int? = nil, metered: Bool? = nil) {
+        self.type = type
+        self.name = name
+        self.signalLevel = signalLevel
+        self.metered = metered
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type, name, metered
+        case signalLevel = "signal_level"
+    }
+}
+
+/// Active Find This Mac alert state from `GET /v1/find-mac`.
+public struct FindMacStatus: Decodable, Equatable, Sendable {
+    public var ringing: Bool
+    public var message: String?
+
+    public init(ringing: Bool = false, message: String? = nil) {
+        self.ringing = ringing
+        self.message = message
+    }
+}
+
 /// What `GET /v1/phone` returns: whether a phone holds its link open now.
 public struct PhoneLink: Decodable, Equatable, Sendable {
     public struct Device: Decodable, Equatable, Sendable {
@@ -78,17 +127,62 @@ public struct PhoneLink: Decodable, Equatable, Sendable {
     public var device: Device?
     public var since: String?
     public var tools: [String]?
+    public var battery: PhoneBattery?
+    public var connectivity: PhoneConnectivity?
 
     public init(
         connected: Bool,
         device: Device? = nil,
         since: String? = nil,
-        tools: [String]? = nil
+        tools: [String]? = nil,
+        battery: PhoneBattery? = nil,
+        connectivity: PhoneConnectivity? = nil
     ) {
         self.connected = connected
         self.device = device
         self.since = since
         self.tools = tools
+        self.battery = battery
+        self.connectivity = connectivity
+    }
+
+    /// Concise one-line summary of phone battery and network telemetry, or nil when unreported.
+    public var telemetrySummary: String? {
+        var parts: [String] = []
+        if let pct = battery?.percent {
+            if battery?.charging == true {
+                parts.append("\(pct)% charging")
+            } else {
+                parts.append("\(pct)%")
+            }
+        }
+        if let conn = connectivity, let rawType = conn.type, !rawType.isEmpty {
+            let label: String
+            switch rawType.lowercased() {
+            case "wifi":
+                if let name = conn.name, !name.isEmpty {
+                    label = "Wi-Fi (\(name))"
+                } else {
+                    label = "Wi-Fi"
+                }
+            case "cellular":
+                label = "Cellular"
+            case "vpn":
+                label = "VPN"
+            case "ethernet":
+                label = "Ethernet"
+            case "none":
+                label = "Offline"
+            default:
+                label = rawType.capitalized
+            }
+            if let sig = conn.signalLevel, rawType.lowercased() == "wifi" || rawType.lowercased() == "cellular" {
+                parts.append("\(label) \(sig)/4")
+            } else {
+                parts.append(label)
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -118,19 +212,23 @@ public struct StatusSnapshot: Equatable, Sendable {
     /// The newest phone app version from the signed update feed; nil when the
     /// feed is absent or did not verify.
     public var latestPhoneApp: String?
+    /// Active Find This Mac alert state (`GET /v1/find-mac`).
+    public var findMac: FindMacStatus?
 
     public init(
         state: AgentState,
         health: AgentHealth? = nil,
         phone: PhoneLink? = nil,
         tailnetReachable: Bool? = nil,
-        latestPhoneApp: String? = nil
+        latestPhoneApp: String? = nil,
+        findMac: FindMacStatus? = nil
     ) {
         self.state = state
         self.health = health
         self.phone = phone
         self.tailnetReachable = tailnetReachable
         self.latestPhoneApp = latestPhoneApp
+        self.findMac = findMac
     }
 
     /// Said only when the linked phone runs an older Vitruvian Remote than the

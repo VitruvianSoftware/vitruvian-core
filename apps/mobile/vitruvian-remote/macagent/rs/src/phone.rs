@@ -209,6 +209,99 @@ impl PhoneResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneBattery {
+    pub percent: i32,
+    pub charging: bool,
+    pub temperature_c: Option<f64>,
+}
+
+impl PhoneBattery {
+    pub fn from_json(v: &JsonValue) -> Option<Self> {
+        let obj = v.as_object()?;
+        let percent = obj.get("percent")?.as_i32()?;
+        let charging = obj.get_bool("charging");
+        let temperature_c = obj.get("temperature_c").and_then(|x| x.as_f64());
+        Some(Self {
+            percent: percent.clamp(0, 100),
+            charging,
+            temperature_c,
+        })
+    }
+
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("percent", JsonValue::from_i32(self.percent));
+        m.insert("charging", JsonValue::from_bool(self.charging));
+        if let Some(t) = self.temperature_c {
+            m.insert("temperature_c", JsonValue::from_f64(t));
+        }
+        JsonValue::Object(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneConnectivity {
+    pub kind: String,
+    pub name: String,
+    pub signal_level: Option<i32>,
+    pub metered: Option<bool>,
+}
+
+impl PhoneConnectivity {
+    pub fn from_json(v: &JsonValue) -> Option<Self> {
+        let obj = v.as_object()?;
+        let kind = obj
+            .get_str("type")
+            .trim()
+            .chars()
+            .take(32)
+            .collect::<String>();
+        if kind.is_empty() {
+            return None;
+        }
+        let name = obj
+            .get_str("name")
+            .trim()
+            .chars()
+            .take(64)
+            .collect::<String>();
+        let signal_level = obj
+            .get("signal_level")
+            .and_then(|x| x.as_i32())
+            .map(|s| s.clamp(0, 4));
+        let metered = obj.get_opt_bool("metered");
+        Some(Self {
+            kind,
+            name,
+            signal_level,
+            metered,
+        })
+    }
+
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("type", JsonValue::from_str_val(&self.kind));
+        if !self.name.is_empty() {
+            m.insert("name", JsonValue::from_str_val(&self.name));
+        }
+        if let Some(sig) = self.signal_level {
+            m.insert("signal_level", JsonValue::from_i32(sig));
+        }
+        if let Some(metered) = self.metered {
+            m.insert("metered", JsonValue::from_bool(metered));
+        }
+        JsonValue::Object(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PhoneTelemetry {
+    pub battery: Option<PhoneBattery>,
+    pub connectivity: Option<PhoneConnectivity>,
+    pub updated_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PhoneStatus {
     pub connected: bool,
     pub device: Option<PhoneDevice>,
@@ -217,6 +310,8 @@ pub struct PhoneStatus {
     pub tools: Vec<String>,
     /// What the last linked phone said it can do, e.g. `a2ui`.
     pub capabilities: Vec<String>,
+    pub battery: Option<PhoneBattery>,
+    pub connectivity: Option<PhoneConnectivity>,
 }
 
 impl PhoneStatus {
@@ -252,6 +347,12 @@ impl PhoneStatus {
                     .collect(),
             ),
         );
+        if let Some(bat) = &self.battery {
+            m.insert("battery", bat.to_json_value());
+        }
+        if let Some(conn) = &self.connectivity {
+            m.insert("connectivity", conn.to_json_value());
+        }
         JsonValue::Object(m)
     }
 }
@@ -276,6 +377,7 @@ struct BridgeInner {
     /// Kept after the link drops: the phone app is the same one when it
     /// polls again, and a newer link replaces it.
     capabilities: Vec<String>,
+    telemetry: PhoneTelemetry,
 }
 
 pub struct PhoneBridge {
@@ -339,6 +441,37 @@ impl PhoneBridge {
         self.call(tool, args, timeout)
     }
 
+    pub fn update_telemetry(
+        &self,
+        battery: Option<PhoneBattery>,
+        connectivity: Option<PhoneConnectivity>,
+    ) {
+        if let Ok(mut g) = self.inner.lock() {
+            if let Some(b) = battery {
+                g.telemetry.battery = Some(b);
+            }
+            if let Some(c) = connectivity {
+                g.telemetry.connectivity = Some(c);
+            }
+            g.telemetry.updated_at = Some(Timestamp::now());
+        }
+    }
+
+    pub fn handle_telemetry(&self, req: &HttpRequest) -> HttpResponse {
+        let Ok(val) = req.json() else {
+            return HttpResponse::json_error(400, "invalid JSON");
+        };
+        let bat = val.get("battery").and_then(PhoneBattery::from_json);
+        let conn = val
+            .get("connectivity")
+            .and_then(PhoneConnectivity::from_json);
+        if bat.is_none() && conn.is_none() {
+            return HttpResponse::json_error(400, "battery or connectivity is required");
+        }
+        self.update_telemetry(bat, conn);
+        HttpResponse::json(200, &self.status().to_json_value())
+    }
+
     pub fn status(&self) -> PhoneStatus {
         let Ok(g) = self.inner.lock() else {
             return PhoneStatus::default();
@@ -351,6 +484,8 @@ impl PhoneBridge {
                 trust_until: None,
                 tools: Vec::new(),
                 capabilities: g.capabilities.clone(),
+                battery: g.telemetry.battery.clone(),
+                connectivity: g.telemetry.connectivity.clone(),
             };
         };
         let names = g.tools.iter().map(|t| t.name.clone()).collect();
@@ -361,6 +496,8 @@ impl PhoneBridge {
             trust_until: g.trust_until,
             tools: names,
             capabilities: g.capabilities.clone(),
+            battery: g.telemetry.battery.clone(),
+            connectivity: g.telemetry.connectivity.clone(),
         }
     }
 
@@ -478,6 +615,7 @@ impl PhoneBridge {
         });
         g.tools = tools;
         g.trust_until = None;
+        g.telemetry = PhoneTelemetry::default();
         (link_id, rx)
     }
 
@@ -491,6 +629,7 @@ impl PhoneBridge {
         g.link = None;
         g.tools.clear();
         g.trust_until = None;
+        g.telemetry = PhoneTelemetry::default();
         for (_, tx) in g.inflight.drain() {
             let _ = tx.send(tool_error_result("phone not connected"));
         }

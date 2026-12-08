@@ -4647,6 +4647,7 @@ public class DeriveTest {
             hasActionableData = Derive.hasActionableIntentData(null, Derive.ACTION_DISPLAY_SLEEP),
         ),
     )
+    assertTrue(Derive.hasActionableIntentData(null, Derive.ACTION_PUSH_CLIPBOARD))
 
     // 4b. onNewIntent with a link already handled (second notification for the same screen,
     // same pairing QR scanned again): a new intent is always a fresh tap, so it is handled.

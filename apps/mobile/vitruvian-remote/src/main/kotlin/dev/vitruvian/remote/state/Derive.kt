@@ -3681,6 +3681,7 @@ public object Derive {
 
   public const val ACTION_DISPLAY_SLEEP: String = "display_sleep"
   public const val ACTION_LOCK_MAC: String = "lock_mac"
+  public const val ACTION_PUSH_CLIPBOARD: String = "push_clipboard"
 
   /**
    * Outcome of evaluating an incoming `MainActivity` intent against the last handled intent key.
@@ -3721,7 +3722,10 @@ public object Derive {
       actionExtra: String?,
   ): Boolean {
     val hasLink = DeepLink.screen(dataUri) != null || DeepLink.pairing(dataUri) != null
-    val hasTileAction = actionExtra == ACTION_DISPLAY_SLEEP || actionExtra == ACTION_LOCK_MAC
+    val hasTileAction =
+        actionExtra == ACTION_DISPLAY_SLEEP ||
+            actionExtra == ACTION_LOCK_MAC ||
+            actionExtra == ACTION_PUSH_CLIPBOARD
     return hasLink || hasTileAction
   }
 

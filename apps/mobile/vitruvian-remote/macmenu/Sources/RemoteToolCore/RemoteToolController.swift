@@ -38,6 +38,10 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let togglePermissionHook = "togglePermissionHook"
         public static let copyMCPCommand = "copyMCPCommand"
         public static let openLog = "openLog"
+        public static let pingPhone = "pingPhone"
+        public static let ringPhone = "ringPhone"
+        public static let shareFileToPhone = "shareFileToPhone"
+        public static let toggleClipboardSync = "toggleClipboardSync"
 
         public static let all: [String] = [
             pairWithQR,
@@ -46,6 +50,10 @@ public final class RemoteToolController: @unchecked Sendable {
             togglePermissionHook,
             copyMCPCommand,
             openLog,
+            pingPhone,
+            ringPhone,
+            shareFileToPhone,
+            toggleClipboardSync,
         ]
     }
 
@@ -54,6 +62,9 @@ public final class RemoteToolController: @unchecked Sendable {
     public let home: URL
     public let settingsStore: RemoteSettingsStore
     public let supervisor: AgentSupervisor
+    public let continuityClient: ContinuityClient
+    public let clipboardWatcher: ClipboardWatcher
+    private let pickShareFile: @Sendable () -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
     private let checkStandaloneInstalled: @Sendable () -> Bool
@@ -80,6 +91,9 @@ public final class RemoteToolController: @unchecked Sendable {
         appProfile: RemoteProfile? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         supervisor: AgentSupervisor? = nil,
+        continuityClient: ContinuityClient? = nil,
+        clipboardWatcher: ClipboardWatcher? = nil,
+        pickShareFile: (@Sendable () -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
         resolveTailscaleAddress: @escaping @Sendable () -> String? = QRPairing.tailscaleAddress,
         checkStandaloneInstalled: (@Sendable () -> Bool)? = nil,
@@ -93,6 +107,9 @@ public final class RemoteToolController: @unchecked Sendable {
         self.home = home
         self.settingsStore = RemoteSettingsStore(profile: profile)
         self.supervisor = supervisor ?? AgentSupervisor(profile: profile, home: home)
+        self.continuityClient = continuityClient ?? ContinuityClient(tokenURL: profile.tokenURL)
+        self.clipboardWatcher = clipboardWatcher ?? ClipboardWatcher()
+        self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
         self.resolveTailscaleAddress = resolveTailscaleAddress
@@ -231,11 +248,21 @@ public final class RemoteToolController: @unchecked Sendable {
             standaloneFn = nil
         }
 
+        let simulatedContinuity: ContinuityClient?
+        if let cmdOverride = env["REMOTETOOL_AGENT_COMMAND"], cmdOverride.isEmpty {
+            simulatedContinuity = ContinuityClient(tokenURL: extProfile.tokenURL) { _, _, _, _ in
+                .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+            }
+        } else {
+            simulatedContinuity = nil
+        }
+
         return RemoteToolController(
             profile: extProfile,
             appProfile: appProfile,
             home: home,
             supervisor: sup,
+            continuityClient: simulatedContinuity,
             pollSnapshot: pollFn,
             resolveTailscaleAddress: tsFn,
             checkStandaloneInstalled: standaloneFn
@@ -316,9 +343,11 @@ public final class RemoteToolController: @unchecked Sendable {
         let appSummary = RemoteSideSummary.inspect(appProfile)
         choiceDraft.copyFromStandalone = appSummary.hasDataToCopy || appSummary.hasMCPToken
         reconcileProcessAndPoll()
+        reconcileClipboardWatcher()
     }
 
     public func stop() {
+        clipboardWatcher.stop()
         supervisor.stopSupervisedProcess()
         liveLock?.release()
         liveLock = nil
@@ -688,6 +717,49 @@ public final class RemoteToolController: @unchecked Sendable {
             }
             notice = "Cleared Prometheus bearer token."
 
+        // --- Continuity (Slice 1) ---
+        case RemotePages.Block.islandDismissFindMac:
+            switch continuityClient.dismissFindMac() {
+            case .success:
+                lastSnapshot = pollSnapshot()
+                notice = "Dismissed Find This Mac alert."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandPingPhone:
+            switch continuityClient.pingPhone() {
+            case .success:
+                notice = "Sent ping to paired phone."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandRingPhone:
+            switch continuityClient.ringPhone(action: "start") {
+            case .success:
+                notice = "Ringing paired phone."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandShareFile:
+            if let fileURL = pickShareFile() {
+                switch continuityClient.shareFileToPhone(path: fileURL.path) {
+                case .success(let name):
+                    notice = "Sent \(name) to paired phone."
+                case .failure(let err):
+                    notice = err.userMessage
+                }
+            } else {
+                return .keep
+            }
+
+        case RemotePages.Block.islandToggleClipboardSync, RemotePages.Block.clipboardSyncToggle:
+            if let on = event.isOn {
+                setClipboardSyncEnabled(on)
+            }
+
         default:
             return .keep
         }
@@ -746,6 +818,37 @@ public final class RemoteToolController: @unchecked Sendable {
             try? app.showMessage("Copied Claude Code Phone MCP command", icon: "doc.on.doc")
         case Command.openLog:
             openAgentLog(app: app)
+        case Command.pingPhone:
+            switch continuityClient.pingPhone() {
+            case .success:
+                try? app.showMessage("Pinged paired phone", icon: "bell.badge")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.ringPhone:
+            switch continuityClient.ringPhone(action: "start") {
+            case .success:
+                try? app.showMessage("Ringing paired phone", icon: "iphone.radiowaves.left.and.right")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.shareFileToPhone:
+            guard let fileURL = pickShareFile() else {
+                return
+            }
+            switch continuityClient.shareFileToPhone(path: fileURL.path) {
+            case .success(let name):
+                try? app.showMessage("Sent \(name) to paired phone", icon: "paperplane")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.toggleClipboardSync:
+            let next = !settingsStore.load().clipboardSyncEnabled
+            setClipboardSyncEnabled(next)
+            try? app.showMessage(
+                next ? "Clipboard sync to phone turned on" : "Clipboard sync turned off",
+                icon: "doc.on.clipboard"
+            )
         default:
             throw CommandRefused("Unknown command \(commandID)")
         }
@@ -864,6 +967,49 @@ public final class RemoteToolController: @unchecked Sendable {
         notice = "Opened \(logURL.lastPathComponent)."
     }
 
+    public func setClipboardSyncEnabled(_ enabled: Bool) {
+        _ = try? settingsStore.update { $0.clipboardSyncEnabled = enabled }
+        _ = continuityClient.setMacClipboardSync(enabled: enabled)
+        reconcileClipboardWatcher()
+        notice = enabled
+            ? "Auto-syncing Mac clipboard to paired phone."
+            : "Clipboard sync turned off."
+    }
+
+    public func reconcileClipboardWatcher() {
+        let role = currentRole()
+        let settings = settingsStore.load()
+        if role.isActive && settings.clipboardSyncEnabled {
+            let client = continuityClient
+            clipboardWatcher.start { text, sha256 in
+                _ = client.pushClipboardToPhone(text: text, sha256: sha256)
+            }
+        } else {
+            clipboardWatcher.stop()
+        }
+    }
+
+    public static func defaultPickShareFile() -> URL? {
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { runOpenPanel() }
+        }
+        let box = SendableURLBox()
+        DispatchQueue.main.sync {
+            box.url = MainActor.assumeIsolated { runOpenPanel() }
+        }
+        return box.url
+    }
+
+    @MainActor
+    private static func runOpenPanel() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Send to Phone"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     public static func defaultTerminateStandaloneApp() {
         for app in NSRunningApplication.runningApplications(withBundleIdentifier: RemoteProfile.appBundleID) {
             app.terminate()
@@ -876,4 +1022,8 @@ public final class RemoteToolController: @unchecked Sendable {
             NSWorkspace.shared.recycle([url], completionHandler: nil)
         }
     }
+}
+
+private final class SendableURLBox: @unchecked Sendable {
+    var url: URL?
 }

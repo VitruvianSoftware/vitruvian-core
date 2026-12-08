@@ -53,7 +53,7 @@ This phone talks to the Macs you add, to Vitruvian Software's crash server if cr
 
 ## What stays on the phone
 
-Your saved Macs (addresses and pairing tokens), app preferences (theme, refresh interval, safety switches, crash-report setting, trackpad tuning, shown modules, hidden widgets, custom macros), up to 20 recent console commands, and up to 100 Phone Bridge audit entries (with text, message, body, and prompt arguments clipped to 40 characters and full summaries capped at 80 characters) are kept in the app's private storage on your phone.
+Your saved Macs (addresses and pairing tokens), app preferences (theme, refresh interval, safety switches, opt-in clipboard auto-sync switch, crash-report setting, trackpad tuning, shown modules, hidden widgets, custom macros), up to 20 recent console commands, and up to 100 Phone Bridge audit entries (with text, message, body, and prompt arguments clipped to 40 characters and full summaries capped at 80 characters) are kept in the app's private storage on your phone. When Phone Bridge is connected to your paired Mac, live battery level, charging state, and active network type/signal bars are sent directly to that Mac over your private connection and are never sent to Vitruvian Software or third parties. Clipboard sync stays off by default until you turn it on explicitly.
 
 ## Changes to this document
 

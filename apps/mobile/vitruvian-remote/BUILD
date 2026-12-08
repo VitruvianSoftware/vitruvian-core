@@ -67,6 +67,7 @@ kt_android_library(
             "src/main/kotlin/dev/vitruvian/remote/state/BridgePolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/ClaudeQuestions.kt",
+            "src/main/kotlin/dev/vitruvian/remote/state/ContinuityPolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Derive.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Format.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/Markdown.kt",
@@ -88,6 +89,7 @@ kt_android_library(
         ":bridge_policy",
         ":bridge_restart_policy",
         ":claude_questions",
+        ":continuity_policy",
         ":derive",
         ":format",
         ":hid_codes",
@@ -256,6 +258,7 @@ kt_jvm_test(
         ":app_info",
         ":bridge_policy",
         ":bridge_restart_policy",
+        ":continuity_policy",
         ":derive",
         ":format",
         ":hid_codes",
@@ -354,6 +357,7 @@ kt_jvm_test(
     deps = [
         ":app_info",
         ":bridge_restart_policy",
+        ":continuity_policy",
         ":derive",
         ":format",
         ":hid_codes",
@@ -386,6 +390,21 @@ kt_jvm_test(
     test_class = "dev.vitruvian.remote.state.WakeOnLanTest",
     deps = [
         ":wake_on_lan",
+        "@maven//:junit_junit",
+    ],
+)
+
+kt_jvm_library(
+    name = "continuity_policy",
+    srcs = ["src/main/kotlin/dev/vitruvian/remote/state/ContinuityPolicy.kt"],
+)
+
+kt_jvm_test(
+    name = "continuity_policy_test",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/state/ContinuityPolicyTest.kt"],
+    test_class = "dev.vitruvian.remote.state.ContinuityPolicyTest",
+    deps = [
+        ":continuity_policy",
         "@maven//:junit_junit",
     ],
 )
@@ -608,6 +627,7 @@ pipeline_unit(
         ":app_info_test",
         ":bridge_policy_test",
         ":bridge_restart_policy_test",
+        ":continuity_policy_test",
         ":derive_test",
         ":ed25519_test",
         ":format_test",

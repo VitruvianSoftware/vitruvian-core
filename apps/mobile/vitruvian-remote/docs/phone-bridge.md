@@ -102,6 +102,11 @@ service and the link.
 | `screen.screenshot` | read | accessibility service (API 30+) | JPEG as MCP image content, downscaled to `width` |
 | `screen.tree` | read | accessibility service | the UI tree: role, text, bounds, clickable, focused |
 | `screen.tap` / `screen.long_press` / `screen.swipe` / `screen.type` / `screen.key` | act | accessibility service | — |
+| `phone.ping` | read | — | shows a notification + brief vibration |
+| `phone.ring` | read | — | loud looping Find My Phone alarm (overrides silent mode, 60s cap) + Stop UI |
+| `phone.share.receive` | act | — | saves Mac-staged file to Downloads (with SHA-256 check, 256 MiB cap) or opens HTTP(S) URL |
+| `phone.clipboard.push` | act | foreground focus | reads phone clipboard when foregrounded (honest notice if blocked by Android 10+) |
+| `phone.clipboard.set` | read | opt-in switch | updates phone clipboard when "Auto-sync when open" is enabled, with SHA-256 echo suppression |
 
 Screen coordinates are the phone's own screen pixels, in one space: the `bounds` (`"left,top,right,bottom"`) that `screen.tree` prints on every node are what `screen.tap`, `screen.long_press` and `screen.swipe` take, so the centre of a node's bounds is where to tap it. `screen.screenshot` is downscaled and its text item carries both sizes — taps use the phone's size, never the picture's.
 
@@ -110,8 +115,9 @@ access: Settings → Notifications → Device & app notifications → Vitruvian 
 list. **Settings → Phone Bridge** lists every permission with a **Grant** button.
 
 Not in v1.3, and why: **email** (no local API; Gmail is better reached from the Mac), **answering
-calls** (needs the default-dialer role), **clipboard read** (Android 10+ allows it only to the
-foreground app), **camera** and **files** (next slice).
+calls** (needs the default-dialer role), **background clipboard read** (Android 10+ allows reading
+the clipboard only while the app holds foreground focus, so pushing uses foreground sync or the
+**Push clipboard** Quick Settings tile), and **camera** (next slice).
 
 ## Setup on the Mac
 
