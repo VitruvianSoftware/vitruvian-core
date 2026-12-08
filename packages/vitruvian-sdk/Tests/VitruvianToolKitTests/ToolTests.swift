@@ -834,25 +834,29 @@ final class PanelTests: XCTestCase {
     func testAPageIsWrittenAsTheBlocksItHolds() {
         let count = 12
         let rows = ["web", "api"]
-        let page = UITree {
+        let page = UITree(scrollToBottom: true) {
             heading("Counter")
             text("Pressed \(count) times", style: .secondary)
             button("add", "Add one", style: .prominent)
             if count > 9 { text("That is a lot", style: .caption) }
             if count > 99 { divider() } else { spacer(4) }
             for name in rows { row(name, UIText.plain(name)) }
-            list("deploys", [UIListRow(id: "web", title: "web 1.42.0")])
+            list("deploys", [UIListRow(id: "web", title: "web 1.42.0", avatar: "a.png", badge: "1", emphasis: true)])
             toggle("notify", "Tell me", isOn: true)
-            field("name", title: "Name", placeholder: "Type and press Return")
+            field("name", title: "Name", placeholder: "Type and press Return",
+                  submitTitle: "Send", submitIcon: "paperplane.fill", clearOnSubmit: true)
             progress(0.5)
             image("ui/logo.png", alt: "Logo")
             link("Dashboard", url: "https://example.com")
+            actions("bar", items: [UIAction(id: "back", title: "Back", icon: "chevron.left")])
+            message(sender: "Alice", text: "Hello", timestamp: "3:20 PM", outgoing: false)
         }
+        XCTAssertEqual(page.scrollToBottom, true)
         XCTAssertEqual(page.blocks.map { $0.type }, ["heading", "text", "button", "text", "spacer", "row", "row", "list",
-                                                 "toggle", "field", "progress", "image", "link"])
+                                                 "toggle", "field", "progress", "image", "link", "actions", "message"])
         XCTAssertEqual(page.blocks[2].id, "add")
-        XCTAssertEqual(page.blocks.compactMap { $0.id }, ["add", "web", "api", "deploys", "notify", "name"])
-        XCTAssertEqual(UIBlock.kinds.count, 14)
+        XCTAssertEqual(page.blocks.compactMap { $0.id }, ["add", "web", "api", "deploys", "notify", "name", "bar"])
+        XCTAssertEqual(UIBlock.kinds.count, 16)
     }
 }
 

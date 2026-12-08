@@ -19,9 +19,17 @@
 // SOFTWARE.
 
 use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
 
 fn built_dir() -> PathBuf {
     PathBuf::from(
@@ -127,4 +135,449 @@ fn test_sdk_conformance_suite() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+}
+
+fn embedded_lock_sha256() -> String {
+    #[cfg(target_arch = "aarch64")]
+    let lock = include_str!("../../python/requirements-arm64.lock");
+    #[cfg(not(target_arch = "aarch64"))]
+    let lock = include_str!("../../python/requirements-x86_64.lock");
+
+    for (bin, args) in [
+        ("/usr/bin/shasum", &["-a", "256"][..]),
+        ("shasum", &["-a", "256"][..]),
+        ("/usr/bin/sha256sum", &[][..]),
+        ("sha256sum", &[][..]),
+    ] {
+        if let Ok(mut child) = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(lock.as_bytes());
+            }
+            if let Ok(out) = child.wait_with_output() {
+                if out.status.success() {
+                    if let Some(tok) = String::from_utf8_lossy(&out.stdout)
+                        .split_whitespace()
+                        .next()
+                    {
+                        if tok.len() == 64 {
+                            return tok.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    panic!("could not compute sha256 of requirements.lock");
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> (String, String, String) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut header_end = None;
+    let mut content_len = 0usize;
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                raw.extend_from_slice(&chunk[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        header_end = Some(pos + 4);
+                        let head = String::from_utf8_lossy(&raw[..pos]);
+                        for line in head.lines() {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                    content_len = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(end) = header_end {
+                    if raw.len() >= end + content_len {
+                        break;
+                    }
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let end = header_end.unwrap_or(raw.len());
+    let head = String::from_utf8_lossy(&raw[..end]).to_string();
+    let first = head.lines().next().unwrap_or("").to_string();
+    let body = String::from_utf8_lossy(&raw[end..]).to_string();
+    (first, head, body)
+}
+
+fn write_json_response(stream: &mut std::net::TcpStream, status: u16, body: &Value) {
+    let text = body.to_string();
+    let resp = format!(
+        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = stream.write_all(resp.as_bytes());
+    let _ = stream.flush();
+}
+
+fn handle_tool_request(stdin: &mut impl Write, msg: &Value) -> bool {
+    if let (Some(req_id), Some(req_method)) =
+        (msg.get("id"), msg.get("method").and_then(Value::as_str))
+    {
+        let result = match req_method {
+            "storage/get" => json!({ "value": Value::Null }),
+            _ => json!({}),
+        };
+        let reply = json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": result,
+        });
+        writeln!(stdin, "{reply}").expect("write rpc reply");
+        stdin.flush().expect("flush rpc reply");
+        return true;
+    }
+    false
+}
+
+fn send_rpc_and_wait(
+    stdin: &mut impl Write,
+    stdout_rx: &std::sync::mpsc::Receiver<Value>,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> Value {
+    let msg = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    });
+    writeln!(stdin, "{msg}").expect("write rpc");
+    stdin.flush().expect("flush rpc");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let msg = match stdout_rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(msg) => msg,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(e) => panic!("rpc channel closed waiting for {method} (id={id}): {e}"),
+        };
+        if msg.get("id").and_then(Value::as_i64) == Some(id) && msg.get("method").is_none() {
+            return msg;
+        }
+        handle_tool_request(stdin, &msg);
+    }
+    panic!("timed out waiting for response to {method} (id={id})");
+}
+
+#[test]
+fn test_live_phone_discovery_casting_and_hub_client_json() {
+    let (folder, _, _) = setup_folder("live-phones");
+    let data_dir = folder.parent().unwrap().join("ToolData-live");
+    let runtime_dir = data_dir.join("runtime");
+    let venv_bin = runtime_dir.join("venv/bin");
+    fs::create_dir_all(&venv_bin).expect("create fake venv/bin");
+    fs::create_dir_all(data_dir.join("dashhub")).expect("create dashhub dir");
+    fs::write(
+        runtime_dir.join("installed.sha256"),
+        format!("{}\n", embedded_lock_sha256()),
+    )
+    .expect("write installed.sha256");
+
+    // Mock DashHub server (admin cast/discover + /api/client/meta).
+    let dash_listener = TcpListener::bind("127.0.0.1:0").expect("bind mock dashhub");
+    let dash_port = dash_listener.local_addr().unwrap().port();
+    let dash_stop = Arc::new(AtomicBool::new(false));
+    let dash_stop_srv = Arc::clone(&dash_stop);
+    let _ = dash_listener.set_nonblocking(true);
+    let dash_thread = thread::spawn(move || {
+        while !dash_stop_srv.load(Ordering::Relaxed) {
+            match dash_listener.accept() {
+                Ok((mut stream, _)) => {
+                    let (first, _, _) = read_http_request(&mut stream);
+                    let path = first.split_whitespace().nth(1).unwrap_or("");
+                    let body = if path == "/api/admin/cast" {
+                        json!({ "casts": [] })
+                    } else if path == "/api/admin/discover" {
+                        json!({ "devices": [] })
+                    } else if path == "/api/client/meta" {
+                        json!({
+                            "profiles": [{"id": "work", "name": "Work"}],
+                            "pages": [{"id": "main", "name": "Main", "icon": "grid"}],
+                        })
+                    } else {
+                        json!({ "ok": true })
+                    };
+                    write_json_response(&mut stream, 200, &body);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    // Mock macagent server (/v1/phone and /v1/phone/cast).
+    let agent_listener = TcpListener::bind("127.0.0.1:0").expect("bind mock macagent");
+    let agent_port = agent_listener.local_addr().unwrap().port();
+    let agent_stop = Arc::new(AtomicBool::new(false));
+    let agent_stop_srv = Arc::clone(&agent_stop);
+    let hub_active = Arc::new(AtomicBool::new(false));
+    let hub_active_srv = Arc::clone(&hub_active);
+    let cast_calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let cast_calls_srv = Arc::clone(&cast_calls);
+    let _ = agent_listener.set_nonblocking(true);
+    let agent_thread = thread::spawn(move || {
+        while !agent_stop_srv.load(Ordering::Relaxed) {
+            match agent_listener.accept() {
+                Ok((mut stream, _)) => {
+                    let (first, head, body) = read_http_request(&mut stream);
+                    assert!(
+                        head.contains("Authorization: Bearer remote-test-tok"),
+                        "missing macagent bearer auth: {head}"
+                    );
+                    if first.starts_with("GET /v1/phone ") {
+                        let active = hub_active_srv.load(Ordering::Relaxed);
+                        write_json_response(
+                            &mut stream,
+                            200,
+                            &json!({
+                                "devices": [{
+                                    "id": "phone-1",
+                                    "name": "Pixel 9",
+                                    "model": "Pixel 9",
+                                    "connected": true,
+                                    "hub_active": active,
+                                    "capabilities": ["a2ui", "hub"],
+                                    "tools": ["hub.open", "hub.close"]
+                                }]
+                            }),
+                        );
+                    } else if first.starts_with("POST /v1/phone/cast ") {
+                        let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        let action = parsed.get("action").and_then(Value::as_str).unwrap_or("");
+                        hub_active_srv.store(action == "open", Ordering::Relaxed);
+                        cast_calls_srv.lock().unwrap().push(parsed);
+                        write_json_response(
+                            &mut stream,
+                            200,
+                            &json!({ "ok": true, "device_id": "phone-1" }),
+                        );
+                    } else {
+                        write_json_response(&mut stream, 404, &json!({ "error": "not found" }));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    // Write remote pairing token file and fake python executable.
+    let remote_tok_file = data_dir.join("remote-token");
+    fs::write(&remote_tok_file, "remote-test-tok\n").expect("write remote token");
+    let captured_client_tok_file = data_dir.join("captured-client-token");
+    let fake_python = venv_bin.join("python");
+    fs::write(
+        &fake_python,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$VITRUVIAN_HUB_CLIENT_TOKEN\" > \"{}\"\nprintf 'DASHHUB {{\"event\":\"ready\",\"port\":{},\"hub_url\":\"http://127.0.0.1:{}/\"}}\\n'\nwhile IFS= read -r line; do\n  [ \"$line\" = \"quit\" ] && break\ndone\n",
+            captured_client_tok_file.display(),
+            dash_port,
+            dash_port,
+        ),
+    )
+    .expect("write fake python");
+    fs::set_permissions(&fake_python, fs::Permissions::from_mode(0o755))
+        .expect("chmod fake python");
+
+    let mut child = Command::new(folder.join("bin/tool"))
+        .env("VITRUVIAN_HUB_LIVE", "1")
+        .env_remove("VITRUVIAN_HUB_DRY_RUN")
+        .env("VITRUVIAN_REMOTE_TOKEN_FILE", &remote_tok_file)
+        .env(
+            "VITRUVIAN_REMOTE_AGENT_URL",
+            format!("http://127.0.0.1:{agent_port}"),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn bin/tool");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                let _ = tx.send(val);
+            }
+        }
+    });
+
+    let init = send_rpc_and_wait(
+        &mut stdin,
+        &rx,
+        1,
+        "initialize",
+        json!({
+            "protocolVersions": ["2"],
+            "dataFolder": data_dir.display().to_string(),
+            "language": "en",
+            "features": ["ui.status", "ui.sections", "ui.choice"],
+        }),
+    );
+    assert!(init.get("result").is_some(), "initialize failed: {init}");
+
+    // Wait for runtime/hub-client.json to be written atomically with mode 0600,
+    // pumping tool -> host JSON-RPC calls (storage/get, ui/status) from on_start.
+    let hub_client_path = runtime_dir.join("hub-client.json");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && !hub_client_path.is_file() {
+        if let Ok(msg) = rx.recv_timeout(Duration::from_millis(50)) {
+            handle_tool_request(&mut stdin, &msg);
+        }
+    }
+    assert!(hub_client_path.is_file(), "hub-client.json was not written");
+    let mode = fs::metadata(&hub_client_path)
+        .expect("hub-client.json metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "hub-client.json must be mode 0600");
+    let hub_client_json: Value =
+        serde_json::from_str(&fs::read_to_string(&hub_client_path).unwrap()).unwrap();
+    assert_eq!(hub_client_json["port"], dash_port);
+    let client_tok = hub_client_json["client_token"].as_str().unwrap();
+    assert_eq!(client_tok.len(), 64);
+    let captured_tok = fs::read_to_string(&captured_client_tok_file).unwrap();
+    assert_eq!(client_tok, captured_tok);
+
+    // Wait briefly so initial phone poll completes, then set defaultPhoneProfile="work" and open hub panel.
+    let pref_notice = json!({
+        "jsonrpc": "2.0",
+        "method": "preferences/changed",
+        "params": { "values": { "defaultPhoneProfile": "work" } }
+    });
+    writeln!(stdin, "{pref_notice}").unwrap();
+    stdin.flush().unwrap();
+
+    let mut opened = None;
+    let poll_deadline = Instant::now() + Duration::from_secs(10);
+    let mut rpc_id = 2;
+    while Instant::now() < poll_deadline {
+        let resp = send_rpc_and_wait(
+            &mut stdin,
+            &rx,
+            rpc_id,
+            "ui/open",
+            json!({ "panel": "hub" }),
+        );
+        rpc_id += 1;
+        let text = resp.to_string();
+        if text.contains("cast_phone_phone-1") {
+            opened = Some(text);
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let opened_text =
+        opened.expect("island_page should list Connected Phones and cast_phone_phone-1");
+    assert!(opened_text.contains("Connected Phones"));
+    assert!(opened_text.contains("Pixel 9"));
+    assert!(opened_text.contains("Ready"));
+
+    // Tap Cast to Pixel 9.
+    let _ = send_rpc_and_wait(
+        &mut stdin,
+        &rx,
+        rpc_id,
+        "ui/event",
+        json!({ "panel": "hub", "block": "cast_phone_phone-1", "event": "tap" }),
+    );
+    rpc_id += 1;
+
+    let mut cast_live = false;
+    let cast_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < cast_deadline {
+        let resp = send_rpc_and_wait(
+            &mut stdin,
+            &rx,
+            rpc_id,
+            "ui/open",
+            json!({ "panel": "hub" }),
+        );
+        rpc_id += 1;
+        if resp.to_string().contains("stop_phone_phone-1") {
+            cast_live = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(cast_live, "expected stop_phone_phone-1 after casting");
+
+    // Tap Stop Pixel 9.
+    let _ = send_rpc_and_wait(
+        &mut stdin,
+        &rx,
+        rpc_id,
+        "ui/event",
+        json!({ "panel": "hub", "block": "stop_phone_phone-1", "event": "tap" }),
+    );
+    rpc_id += 1;
+
+    let mut cast_stopped = false;
+    let stop_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < stop_deadline {
+        let resp = send_rpc_and_wait(
+            &mut stdin,
+            &rx,
+            rpc_id,
+            "ui/open",
+            json!({ "panel": "hub" }),
+        );
+        rpc_id += 1;
+        if resp.to_string().contains("cast_phone_phone-1") {
+            cast_stopped = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(cast_stopped, "expected cast_phone_phone-1 after stopping");
+
+    // Shutdown cleanly and verify hub-client.json is removed.
+    let shutdown_notice = json!({ "jsonrpc": "2.0", "method": "shutdown" });
+    writeln!(stdin, "{shutdown_notice}").unwrap();
+    stdin.flush().unwrap();
+    drop(stdin);
+
+    let status = child.wait().expect("wait bin/tool");
+    assert!(status.success(), "bin/tool exited with {status}");
+    assert!(
+        !hub_client_path.exists(),
+        "hub-client.json must be removed on shutdown"
+    );
+
+    let calls = cast_calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["device_id"], "phone-1");
+    assert_eq!(calls[0]["action"], "open");
+    assert_eq!(calls[0]["show"], "profile:work");
+    assert_eq!(calls[1]["device_id"], "phone-1");
+    assert_eq!(calls[1]["action"], "close");
+
+    dash_stop.store(true, Ordering::Relaxed);
+    agent_stop.store(true, Ordering::Relaxed);
+    let _ = dash_thread.join();
+    let _ = agent_thread.join();
 }

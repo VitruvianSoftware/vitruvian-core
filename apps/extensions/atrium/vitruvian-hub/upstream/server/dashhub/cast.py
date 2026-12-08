@@ -21,10 +21,14 @@ PAGE_GRACE = 45
 TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
 
 
-def cast_url(hub_url, show):
-    """The page a screen opens: the hub itself, or pinned to one profile or some pages ("profile:<id>", "pages:<id>,<id>")."""
+def cast_url(hub_url, show, key=""):
+    """The page a screen opens: the hub itself, or pinned to one profile or some pages ("profile:<id>", "pages:<id>,<id>").
+    Vitruvian Hub: a display's key (screen_key.py) rides along as k=."""
     kind, _, target = (show or "").partition(":")
-    return f"{hub_url}?{kind}={quote(target, safe=',')}" if kind in ("profile", "pages") and target else hub_url
+    params = [f"{kind}={quote(target, safe=',')}"] if kind in ("profile", "pages") and target else []
+    if key:
+        params.append(f"k={quote(key)}")
+    return f"{hub_url}?{'&'.join(params)}" if params else hub_url
 
 
 def shown(query):

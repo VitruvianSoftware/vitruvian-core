@@ -64,6 +64,15 @@ pub mod features {
     /// `picker: "folder"` on a text preference: a Choose… button that picks
     /// a folder.
     pub const FOLDER_PICKER: &str = "preferences.folder";
+    /// The `actions` horizontal button bar block.
+    pub const ACTIONS: &str = "ui.actions";
+    /// The `message` conversation bubble block.
+    pub const MESSAGES: &str = "ui.messages";
+    /// Optional `avatar`, `badge` and `emphasis` on `row` and `list` rows.
+    pub const RICH_ROWS: &str = "ui.richRows";
+    /// Optional `submitTitle`, `submitIcon` and `clearOnSubmit` on `field`,
+    /// plus `scrollToBottom` on `UiTree`.
+    pub const COMPOSER: &str = "ui.composer";
 }
 
 /// What [`Ui::status_with`] takes beside the state. Every field may be left

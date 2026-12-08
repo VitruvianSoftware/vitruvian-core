@@ -95,8 +95,66 @@ enum ScreenshotCanvasModelTests {
                      "the copy keeps every pixel")
     }
 
+    /// Closing the window asks first when `isDirty || hasPendingTextChanges`
+    /// (ScreenshotEditorController.windowShouldClose); upstream drives the
+    /// controller with a stand-in alert, here the model's two answers are read.
+    private static func closingWithInlineText(_ suite: TestSuite) {
+        let model = makeHost(ScreenshotCanvasSupportTests.image(width: 240, height: 100))
+        model.markExported()
+        model.tool = .text
+        func asksBeforeClosing() -> Bool { model.isDirty || model.hasPendingTextChanges }
+        func tapText() {
+            let point = CGPoint(x: 20, y: 20)
+            model.beginDrag(at: point)
+            model.endDrag(at: point, isTap: true)
+        }
+
+        tapText()
+        guard let emptyID = model.editingTextID else {
+            suite.expect(false, "the text tool opens an inline draft")
+            return
+        }
+        for blank in ["", " \t\n"] {
+            model.editingText = blank
+            suite.expect(!asksBeforeClosing(),
+                         "an empty or whitespace-only first caption closes without a discard prompt")
+        }
+        model.commitText(emptyID)
+        suite.expect(model.annotations.isEmpty && !model.canUndo && !model.isDirty,
+                     "submitting the empty caption leaves the capture and its history clean")
+
+        tapText()
+        guard let id = model.editingTextID else {
+            suite.expect(false, "the text tool can start a new caption after an empty one")
+            return
+        }
+        model.editingText = "First"
+        suite.expect(asksBeforeClosing() && model.editingTextID == id && model.editingText == "First"
+                     && model.annotations.first?.text == "" && !model.canUndo && !model.isDirty,
+                     "an unsubmitted first caption asks before closing and stays open for further typing")
+        model.editingText += " caption "
+        model.commitText(id)
+        suite.expect(model.annotations.map(\.text) == ["First caption"] && model.canUndo,
+                     "submitting keeps the continued caption")
+        model.undo()
+        suite.expect(model.annotations.isEmpty && !model.canUndo && !model.isDirty,
+                     "one undo returns to the original clean capture, so the caption was one edit")
+        model.redo()
+        suite.expect(model.annotations.map(\.text) == ["First caption"] && model.isDirty && asksBeforeClosing(),
+                     "redo restores the completed caption and ordinary unsaved changes still ask")
+
+        model.markExported()
+        tapText()
+        suite.expect(model.editingTextID == id && model.editingText == "First caption" && !asksBeforeClosing(),
+                     "reopening an exported caption loads its text and closes without a discard prompt")
+        model.editingText = ""
+        suite.expect(asksBeforeClosing() && model.annotations.first?.text == "First caption",
+                     "a pending deletion of an exported caption asks before closing")
+    }
+
     static func run(_ suite: TestSuite) {
         drawingHistory(suite)
+        closingWithInlineText(suite)
         cropOwnsItsPixels(suite)
         counterSizeAfterExpansion(suite)
         samplesAfterExpansion(suite)

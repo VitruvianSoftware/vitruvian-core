@@ -242,7 +242,8 @@ While a command runs, the script answers your requests as the app would. A
 service your manifest's `uses` does not list is refused with -32001. Its
 hello names every feature this SDK knows, `ui.status`, `ui.choice`,
 `preferences.options`, `ui.status.activity`, `ui.open.settings`, `ui.chips`,
-`ui.sections`, `notify.notice`, `ui.slot` and `preferences.folder`, so a
+`ui.sections`, `notify.notice`, `ui.slot`, `preferences.folder`, `ui.actions`,
+`ui.messages`, `ui.richRows` and `ui.composer`, so a
 tool that asks first shows its status, its words, its `choice`, its chips,
 its sections and its notices here. A tool whose manifest declares a slot is
 told where it is, with `ui/slot`, after the hello. A `ui/dock` from a tool

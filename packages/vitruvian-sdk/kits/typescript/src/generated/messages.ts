@@ -95,7 +95,7 @@ export function expectOneOf<const T extends readonly string[]>(value: unknown, w
 export const ACTIVATIONS = ["onCommand", "onLaunch"] as const;
 export type Activation = (typeof ACTIVATIONS)[number];
 
-/** plain when left out. prominent is the page's main action; destructive one that deletes. */
+/** plain when left out. prominent is the main action; destructive one that deletes or archives permanently. */
 export const BUTTON_STYLES = ["plain", "prominent", "destructive"] as const;
 export type ButtonStyle = (typeof BUTTON_STYLES)[number];
 
@@ -148,7 +148,7 @@ export type Surface = (typeof SURFACES)[number];
 export const TEXT_STYLES = ["body", "secondary", "caption", "monospaced"] as const;
 export type TextStyle = (typeof TEXT_STYLES)[number];
 
-/** What the person did. tap: a button, a row or a list's row was pressed. toggle: a switch was turned. submit: Return was pressed in a field. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call. */
+/** What the person did. tap: a button, a row, a list's row or an action in an actions bar was pressed. toggle: a switch was turned. submit: Return or a field's submit button was pressed. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call. */
 export const UI_EVENT_KINDS = ["tap", "toggle", "submit", "change", "bridge"] as const;
 export type UIEventKind = (typeof UI_EVENT_KINDS)[number];
 
@@ -210,7 +210,7 @@ export interface InitializeParams {
   language: string;
   /** The folder the tool may keep its own files in. It is also the folder the tool is started in. */
   dataFolder: string;
-  /** What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference. */
+  /** What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree. */
   features?: string[];
 }
 
@@ -588,9 +588,9 @@ export interface UIEventParams {
   panel: string;
   /** The id of the block the person acted on. Left out for bridge. */
   block?: string;
-  /** What the person did. tap: a button, a row or a list's row was pressed. toggle: a switch was turned. submit: Return was pressed in a field. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call. */
+  /** What the person did. tap: a button, a row, a list's row or an action in an actions bar was pressed. toggle: a switch was turned. submit: Return or a field's submit button was pressed. change: a field was left with other text in it, an option of a choice was picked, or a chip was turned on or off. bridge: a web panel's page called window.vitruvian.call. */
   event: UIEventKind;
-  /** For toggle, the switch's new state. For submit and change, the field's text; for the change of a choice, the picked option's value; for the change of chips, an array of the values of every option now on, in the options' order, empty when none is. For a tap on a list's row, the row's id. For bridge, an object: method, the request the page made, and params, what it carries. A tool sends such a request to the app as its own; a method that starts with tool/ is the tool's own. */
+  /** For toggle, the switch's new state. For submit and change, the field's text; for the change of a choice, the picked option's value; for the change of chips, an array of the values of every option now on, in the options' order, empty when none is. For a tap on a list's row, the row's id; for a tap on an actions bar, the pressed action's id. For bridge, an object: method, the request the page made, and params, what it carries. A tool sends such a request to the app as its own; a method that starts with tool/ is the tool's own. */
   value?: JSONValue;
 }
 
@@ -767,6 +767,8 @@ export function readUIStatusParams(value: unknown, where = "uiStatusParams"): UI
 export interface UITree {
   /** The blocks, at most 200. */
   blocks: UIBlock[];
+  /** True: scroll the panel to its bottom when this page loads or updates, useful for conversation threads. Ignored by apps without ui.composer. */
+  scrollToBottom?: boolean;
 }
 
 export function readUITree(value: unknown, where = "uiTree"): UITree {
@@ -774,12 +776,15 @@ export function readUITree(value: unknown, where = "uiTree"): UITree {
   const read: UITree = {
     blocks: expectArray(object["blocks"], `${where}.blocks`).map((item, index) => readUIBlock(item, `${`${where}.blocks`}[${index}]`)),
   };
+  if (object["scrollToBottom"] !== undefined) {
+    read.scrollToBottom = expectBoolean(object["scrollToBottom"], `${where}.scrollToBottom`);
+  }
   return read;
 }
 
 /** The fields every kind of UIBlock has. */
 export interface UIBlockFields {
-  /** The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice and chips; a row with one can be tapped. The same characters as a command id. */
+  /** The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice, chips and actions; a row with one can be tapped. The same characters as a command id. */
   id?: string;
   /** What an app that does not know this kind draws instead, as plain text. */
   fallback?: UIText;
@@ -791,7 +796,7 @@ export interface UIBlockOther extends UIBlockFields {
   [key: string]: unknown;
 }
 
-/** One block. type says which of the fourteen kinds it is, and the kind's own fields go beside it. A kind the app does not know is drawn as its fallback, or left out: that is how a later version adds one. */
+/** One block. type says which of the sixteen kinds it is, and the kind's own fields go beside it. A kind the app does not know is drawn as its fallback, or left out: that is how a later version adds one. */
 export type UIBlock =
   | (UIBlockFields & TextBlock & { type: "text" })
   | (UIBlockFields & HeadingBlock & { type: "heading" })
@@ -807,6 +812,8 @@ export type UIBlock =
   | (UIBlockFields & SpacerBlock & { type: "spacer" })
   | (UIBlockFields & ChoiceBlock & { type: "choice" })
   | (UIBlockFields & ChipsBlock & { type: "chips" })
+  | (UIBlockFields & ActionsBlock & { type: "actions" })
+  | (UIBlockFields & MessageBlock & { type: "message" })
   | UIBlockOther;
 
 export function readUIBlock(value: unknown, where = "uiBlock"): UIBlock {
@@ -848,6 +855,10 @@ export function readUIBlock(value: unknown, where = "uiBlock"): UIBlock {
       return { ...common, ...readChoiceBlock(value, where), type };
     case "chips":
       return { ...common, ...readChipsBlock(value, where), type };
+    case "actions":
+      return { ...common, ...readActionsBlock(value, where), type };
+    case "message":
+      return { ...common, ...readMessageBlock(value, where), type };
     default:
       return { ...object, ...common, type };
   }
@@ -920,6 +931,12 @@ export interface RowBlock {
   icon?: string;
   /** A few words at the row's end, such as a time. */
   trailing?: UIText;
+  /** A circular avatar picture: a file in the tool's folder, or a data: address of a PNG or JPEG. Ignored by apps without ui.richRows. */
+  avatar?: string;
+  /** A short pill shown beside trailing text, such as an unread count. Ignored by apps without ui.richRows. */
+  badge?: UIText;
+  /** True draws an unread dot and accented title emphasis. Ignored by apps without ui.richRows. */
+  emphasis?: boolean;
 }
 
 export function readRowBlock(value: unknown, where = "rowBlock"): RowBlock {
@@ -935,6 +952,15 @@ export function readRowBlock(value: unknown, where = "rowBlock"): RowBlock {
   }
   if (object["trailing"] !== undefined) {
     read.trailing = readUIText(object["trailing"], `${where}.trailing`);
+  }
+  if (object["avatar"] !== undefined) {
+    read.avatar = expectString(object["avatar"], `${where}.avatar`);
+  }
+  if (object["badge"] !== undefined) {
+    read.badge = readUIText(object["badge"], `${where}.badge`);
+  }
+  if (object["emphasis"] !== undefined) {
+    read.emphasis = expectBoolean(object["emphasis"], `${where}.emphasis`);
   }
   return read;
 }
@@ -1002,6 +1028,12 @@ export interface FieldBlock {
   kind?: FieldKind;
   /** A line or two under it that says what it does, which the app's search also reads. An app that does not name ui.sections ignores it: send such an app a text block after the control instead. */
   help?: UIText;
+  /** Title for a compact trailing submit button beside the field. Ignored by apps without ui.composer. */
+  submitTitle?: UIText;
+  /** SF Symbol name for a compact trailing submit button beside the field. Ignored by apps without ui.composer. */
+  submitIcon?: string;
+  /** True clears the local draft text immediately on submit. Ignored by apps without ui.composer. */
+  clearOnSubmit?: boolean;
 }
 
 export function readFieldBlock(value: unknown, where = "fieldBlock"): FieldBlock {
@@ -1022,6 +1054,15 @@ export function readFieldBlock(value: unknown, where = "fieldBlock"): FieldBlock
   if (object["help"] !== undefined) {
     read.help = readUIText(object["help"], `${where}.help`);
   }
+  if (object["submitTitle"] !== undefined) {
+    read.submitTitle = readUIText(object["submitTitle"], `${where}.submitTitle`);
+  }
+  if (object["submitIcon"] !== undefined) {
+    read.submitIcon = expectString(object["submitIcon"], `${where}.submitIcon`);
+  }
+  if (object["clearOnSubmit"] !== undefined) {
+    read.clearOnSubmit = expectBoolean(object["clearOnSubmit"], `${where}.clearOnSubmit`);
+  }
   return read;
 }
 
@@ -1037,6 +1078,12 @@ export interface UIListRow {
   icon?: string;
   /** A few words at the row's end. */
   trailing?: UIText;
+  /** A circular avatar picture: a file in the tool's folder, or a data: address of a PNG or JPEG. Ignored by apps without ui.richRows. */
+  avatar?: string;
+  /** A short pill shown beside trailing text, such as an unread count. Ignored by apps without ui.richRows. */
+  badge?: UIText;
+  /** True draws an unread dot and accented title emphasis. Ignored by apps without ui.richRows. */
+  emphasis?: boolean;
 }
 
 export function readUIListRow(value: unknown, where = "uiListRow"): UIListRow {
@@ -1053,6 +1100,15 @@ export function readUIListRow(value: unknown, where = "uiListRow"): UIListRow {
   }
   if (object["trailing"] !== undefined) {
     read.trailing = readUIText(object["trailing"], `${where}.trailing`);
+  }
+  if (object["avatar"] !== undefined) {
+    read.avatar = expectString(object["avatar"], `${where}.avatar`);
+  }
+  if (object["badge"] !== undefined) {
+    read.badge = readUIText(object["badge"], `${where}.badge`);
+  }
+  if (object["emphasis"] !== undefined) {
+    read.emphasis = expectBoolean(object["emphasis"], `${where}.emphasis`);
   }
   return read;
 }
@@ -1259,6 +1315,91 @@ export function readChipsBlock(value: unknown, where = "chipsBlock"): ChipsBlock
   }
   if (object["help"] !== undefined) {
     read.help = readUIText(object["help"], `${where}.help`);
+  }
+  return read;
+}
+
+/** One button in an actions bar. */
+export interface UIAction {
+  /** The action's name, sent as tap event value when pressed. */
+  id: string;
+  /** What the action says. */
+  title: UIText;
+  /** An SF Symbol name. */
+  icon?: string;
+  /** plain when left out. prominent is the main action; destructive one that deletes or archives permanently. */
+  style?: ButtonStyle;
+  /** False draws it dimmed, and it cannot be pressed. True when left out. */
+  enabled?: boolean;
+}
+
+export function readUIAction(value: unknown, where = "uiAction"): UIAction {
+  const object = expectObject(value, where);
+  const read: UIAction = {
+    id: expectString(object["id"], `${where}.id`),
+    title: readUIText(object["title"], `${where}.title`),
+  };
+  if (object["icon"] !== undefined) {
+    read.icon = expectString(object["icon"], `${where}.icon`);
+  }
+  if (object["style"] !== undefined) {
+    read.style = expectOneOf(object["style"], `${where}.style`, BUTTON_STYLES);
+  }
+  if (object["enabled"] !== undefined) {
+    read.enabled = expectBoolean(object["enabled"], `${where}.enabled`);
+  }
+  return read;
+}
+
+/** A horizontal bar of compact action buttons. Pressing one is the event tap, with the action's id. No two actions share an id: JSON Schema cannot say that, and the app refuses a page that breaks it. An app without ui.actions does not know this kind and draws its fallback: ask supports first, and send button blocks to an app without it. */
+export interface ActionsBlock {
+  /** The actions, from 1 to 8. */
+  items: UIAction[];
+}
+
+export function readActionsBlock(value: unknown, where = "actionsBlock"): ActionsBlock {
+  const object = expectObject(value, where);
+  const read: ActionsBlock = {
+    items: expectArray(object["items"], `${where}.items`).map((item, index) => readUIAction(item, `${`${where}.items`}[${index}]`)),
+  };
+  return read;
+}
+
+/** One conversation message bubble. An app without ui.messages does not know this kind and draws its fallback: ask supports first, and send a text block to an app without it. */
+export interface MessageBlock {
+  /** Who sent it, drawn above incoming bubbles when present. */
+  sender?: UIText;
+  /** The message body. */
+  text: UIText;
+  /** Quiet timestamp shown beside or below the message. */
+  timestamp?: UIText;
+  /** True aligns right with an accent bubble; false or left out aligns left. */
+  outgoing?: boolean;
+  /** A circular sender avatar: a file in the tool's folder, or a data: address of a PNG or JPEG. */
+  avatar?: string;
+  /** A quiet metadata line under the bubble, such as reactions or edited status. */
+  caption?: UIText;
+}
+
+export function readMessageBlock(value: unknown, where = "messageBlock"): MessageBlock {
+  const object = expectObject(value, where);
+  const read: MessageBlock = {
+    text: readUIText(object["text"], `${where}.text`),
+  };
+  if (object["sender"] !== undefined) {
+    read.sender = readUIText(object["sender"], `${where}.sender`);
+  }
+  if (object["timestamp"] !== undefined) {
+    read.timestamp = readUIText(object["timestamp"], `${where}.timestamp`);
+  }
+  if (object["outgoing"] !== undefined) {
+    read.outgoing = expectBoolean(object["outgoing"], `${where}.outgoing`);
+  }
+  if (object["avatar"] !== undefined) {
+    read.avatar = expectString(object["avatar"], `${where}.avatar`);
+  }
+  if (object["caption"] !== undefined) {
+    read.caption = readUIText(object["caption"], `${where}.caption`);
   }
   return read;
 }

@@ -129,6 +129,11 @@ public enum BroadcastCommand {
             category: .speaking
         ),
         OptionSpec(
+            syntax: "--home-only",
+            summary: "Speak only on the Google Home speaker, by Assistant broadcast (keeps a display's screen)",
+            category: .speaking
+        ),
+        OptionSpec(
             syntax: "--on",
             summary: "Turn broadcasting ON",
             category: .command
@@ -190,7 +195,11 @@ public enum BroadcastCommand {
         case setTarget(String)
         case snooze(Int?)
         case resume
-        case speak(message: String, target: String?, force: Bool)
+        /// `homeOnly`: speak once on the Google Home target alone, through Google Assistant's
+        /// broadcast, whatever the This Mac / phone / Home outputs and the Home speaker voice
+        /// say (`--home-only`). Casting a voice would close whatever a Nest display is
+        /// showing (a Vitruvian Hub dashboard); the Assistant broadcast plays over it.
+        case speak(message: String, target: String?, force: Bool, homeOnly: Bool = false)
     }
 
     public enum TargetMatch: Equatable, Sendable {
@@ -251,6 +260,7 @@ public enum BroadcastCommand {
         var mode: ModeFlag?
         var targetOverride: String?
         var force = false
+        var homeOnly = false
         var messageWords: [String] = []
         var sawMessageTokens = false
         var literalOnly = false
@@ -341,6 +351,11 @@ public enum BroadcastCommand {
                     index += 1
                     continue
                 }
+                if arg == "--home-only" {
+                    homeOnly = true
+                    index += 1
+                    continue
+                }
                 if arg == "-s" || arg == "--set-target" {
                     if mode != nil { return .failure(UsageError("conflicting options: \(arg)")) }
                     guard index + 1 < arguments.count else {
@@ -396,7 +411,7 @@ public enum BroadcastCommand {
         }
 
         if let mode {
-            if sawMessageTokens || targetOverride != nil || force {
+            if sawMessageTokens || targetOverride != nil || force || homeOnly {
                 return .failure(UsageError("mode flags (--status, --list, --on, --off, --toggle, --snooze, --resume, --set-target) cannot be combined with a message or --target/--force"))
             }
             switch mode {
@@ -419,10 +434,13 @@ public enum BroadcastCommand {
             if force {
                 return .failure(UsageError("--force requires a message"))
             }
+            if homeOnly {
+                return .failure(UsageError("--home-only requires a message"))
+            }
             return .failure(UsageError("message cannot be empty"))
         }
 
-        return .success(.speak(message: joined, target: targetOverride, force: force))
+        return .success(.speak(message: joined, target: targetOverride, force: force, homeOnly: homeOnly))
     }
 
     // MARK: - Target Resolution
@@ -431,6 +449,17 @@ public enum BroadcastCommand {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: " ", with: "_")
+    }
+
+    /// The in-memory settings for one `--home-only` announcement: the Google Home target
+    /// alone, by Assistant broadcast. Never written to disk.
+    public static func homeOnly(_ config: SpeakerConfig) -> SpeakerConfig {
+        var out = config
+        out.speakHome = true
+        out.speakLocal = false
+        out.speakPhone = false
+        out.homeCastVoice = false
+        return out
     }
 
     /// Resolves `query` against `config.targets`:
@@ -793,7 +822,7 @@ public enum BroadcastCommand {
                 }
             }
 
-        case .speak(let message, let targetOverride, let force):
+        case .speak(let message, let targetOverride, let force, let homeOnly):
             if SubagentDetection.isSuppressed(environment: environment, home: home, fileManager: fileManager) {
                 return .now(CLIOutput(stderr: [SubagentDetection.suppressedMessage], exitCode: 0))
             }
@@ -820,6 +849,9 @@ public enum BroadcastCommand {
                 case .matched(let key, _):
                     effectiveConfig.defaultTarget = key
                 }
+            }
+            if homeOnly {
+                effectiveConfig = Self.homeOnly(effectiveConfig)
             }
 
             let timeoutSeconds = VitruvianSpeakerCommandLine.announceTimeout(

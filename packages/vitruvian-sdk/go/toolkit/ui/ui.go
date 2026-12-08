@@ -79,6 +79,16 @@ func Tree(blocks ...toolkit.UIBlock) toolkit.UITree {
 	return toolkit.UITree{Blocks: kept}
 }
 
+// TreeAtBottom is Tree with scrollToBottom set, for conversation threads
+// that should open scrolled to the newest message. Requires
+// toolkit.FeatureComposer.
+func TreeAtBottom(blocks ...toolkit.UIBlock) toolkit.UITree {
+	t := Tree(blocks...)
+	yes := true
+	t.ScrollToBottom = &yes
+	return t
+}
+
 // If is block when ok, and nothing, which Tree leaves out, when not.
 func If(ok bool, block toolkit.UIBlock) toolkit.UIBlock {
 	if !ok {
@@ -137,6 +147,12 @@ type RowOptions struct {
 	Icon string
 	// Trailing is a few words at the row's end, such as a time.
 	Trailing toolkit.UIText
+	// Avatar is a circular avatar picture path or data: URI. Requires FeatureRichRows.
+	Avatar string
+	// Badge is a short trailing pill such as an unread count. Requires FeatureRichRows.
+	Badge toolkit.UIText
+	// Emphasis draws an unread dot and accented title emphasis. Requires FeatureRichRows.
+	Emphasis bool
 }
 
 // Row is one line that stands alone. With an ID it can be tapped: the
@@ -149,6 +165,12 @@ func Row(title toolkit.UIText, options ...RowOptions) toolkit.UIBlock {
 		block.Subtitle = options[0].Subtitle
 		block.Icon = some(options[0].Icon)
 		block.Trailing = options[0].Trailing
+		block.Avatar = some(options[0].Avatar)
+		block.Badge = options[0].Badge
+		if options[0].Emphasis {
+			yes := true
+			block.Emphasis = &yes
+		}
 	}
 	return toolkit.UIBlock{Type: "row", ID: id, Row: &block}
 }
@@ -205,6 +227,12 @@ type FieldOptions struct {
 	// Help is a line or two under it that says what it is for, as a
 	// Toggle's.
 	Help toolkit.UIText
+	// SubmitTitle is the title for a compact trailing submit button. Requires FeatureComposer.
+	SubmitTitle toolkit.UIText
+	// SubmitIcon is an SF Symbol name for a trailing submit button. Requires FeatureComposer.
+	SubmitIcon string
+	// ClearOnSubmit clears local draft text immediately on submit. Requires FeatureComposer.
+	ClearOnSubmit bool
 }
 
 // Field is a field to type in. Return is the event submit; leaving it with
@@ -217,6 +245,12 @@ func Field(id string, options ...FieldOptions) toolkit.UIBlock {
 		block.Placeholder = options[0].Placeholder
 		block.Kind = some(options[0].Kind)
 		block.Help = options[0].Help
+		block.SubmitTitle = options[0].SubmitTitle
+		block.SubmitIcon = some(options[0].SubmitIcon)
+		if options[0].ClearOnSubmit {
+			yes := true
+			block.ClearOnSubmit = &yes
+		}
 	}
 	return toolkit.UIBlock{Type: "field", ID: &id, Field: &block}
 }
@@ -370,6 +404,115 @@ func Chips(id string, options []toolkit.UIChipOption, more ...ChipsOptions) tool
 		fallback = listedPlainly(block)
 	}
 	return toolkit.UIBlock{Type: "chips", ID: &id, Fallback: fallback, Chips: &block}
+}
+
+// ActionOptions is what an action bar item may carry beyond its id and title.
+type ActionOptions struct {
+	Icon     string
+	Style    string
+	Disabled bool
+}
+
+// Action builds one item for an Actions bar.
+func Action(id string, title toolkit.UIText, options ...ActionOptions) toolkit.UIAction {
+	item := toolkit.UIAction{ID: id, Title: title}
+	if len(options) > 0 {
+		item.Icon = some(options[0].Icon)
+		item.Style = some(options[0].Style)
+		item.Enabled = enabled(options[0].Disabled)
+	}
+	return item
+}
+
+// ActionsOptions is what Actions may carry beyond its items.
+type ActionsOptions struct {
+	Fallback toolkit.UIText
+}
+
+// Actions is a horizontal bar of compact action buttons (1 to 8 items).
+// Pressing one is the event tap with the action's id. Requires FeatureActions.
+func Actions(id string, items []toolkit.UIAction, more ...ActionsOptions) toolkit.UIBlock {
+	if items == nil {
+		items = []toolkit.UIAction{}
+	}
+	block := toolkit.ActionsBlock{Items: items}
+	var fallback toolkit.UIText
+	if len(more) > 0 {
+		fallback = more[0].Fallback
+	}
+	if fallback == nil {
+		fallback = actionsPlainly(block)
+	}
+	return toolkit.UIBlock{Type: "actions", ID: &id, Fallback: fallback, Actions: &block}
+}
+
+// MessageOptions is what Message may carry beyond its text.
+type MessageOptions struct {
+	Sender    toolkit.UIText
+	Timestamp toolkit.UIText
+	Outgoing  bool
+	Avatar    string
+	Caption   toolkit.UIText
+	Fallback  toolkit.UIText
+}
+
+// Message is one conversation bubble. Requires FeatureMessages.
+func Message(body toolkit.UIText, more ...MessageOptions) toolkit.UIBlock {
+	block := toolkit.MessageBlock{Text: body}
+	var fallback toolkit.UIText
+	if len(more) > 0 {
+		block.Sender = more[0].Sender
+		block.Timestamp = more[0].Timestamp
+		if more[0].Outgoing {
+			yes := true
+			block.Outgoing = &yes
+		}
+		block.Avatar = some(more[0].Avatar)
+		block.Caption = more[0].Caption
+		fallback = more[0].Fallback
+	}
+	if fallback == nil {
+		fallback = messagePlainly(block)
+	}
+	return toolkit.UIBlock{Type: "message", Fallback: fallback, Message: &block}
+}
+
+func actionsPlainly(block toolkit.ActionsBlock) toolkit.UIText {
+	texts := make([]toolkit.UIText, len(block.Items))
+	for i, item := range block.Items {
+		texts[i] = item.Title
+	}
+	said := func(language string) string {
+		words := make([]string, len(texts))
+		for i, t := range texts {
+			words[i] = wordsOf(t, language)
+		}
+		return strings.Join(words, " \u00b7 ")
+	}
+	languages := languagesIn(texts)
+	if len(languages) == 0 {
+		return said("en")
+	}
+	all := toolkit.LocalizedText{}
+	for _, language := range languages {
+		all[language] = said(language)
+	}
+	return all
+}
+
+func messagePlainly(block toolkit.MessageBlock) toolkit.UIText {
+	if block.Sender == nil {
+		return block.Text
+	}
+	languages := languagesIn([]toolkit.UIText{block.Sender, block.Text})
+	if len(languages) == 0 {
+		return wordsOf(block.Sender, "en") + ": " + wordsOf(block.Text, "en")
+	}
+	all := toolkit.LocalizedText{}
+	for _, language := range languages {
+		all[language] = wordsOf(block.Sender, language) + ": " + wordsOf(block.Text, language)
+	}
+	return all
 }
 
 // listedPlainly is what chips say, as words: the title, a colon and the

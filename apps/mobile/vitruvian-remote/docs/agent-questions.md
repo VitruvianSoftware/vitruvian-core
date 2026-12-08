@@ -136,6 +136,15 @@ The hook subcommand changes in one way: it posts to `/v1/claude/questions/ask` a
 reply's hook output as-is. The "never make Claude Code worse" rule is unchanged: any error, a
 timeout, or bad JSON prints nothing and exits 0.
 
+### Screen pairing for Vitruvian Hub (API v1.20)
+
+Vitruvian Hub draws these same screens on Cast displays. A screen may answer only once the person
+has allowed it, confirmed like a TV sign-in: the screen shows six digits, Hub calls
+`POST /v1/hub/pair`, and the phone gets a `pair` question ("Let a screen answer Claude?", the code,
+Allow / Deny). Hub polls `GET /v1/hub/pair?id=…` for the decision and calls
+`POST /v1/hub/pair/cancel` if the Mac answered first. The question goes through the same broker
+and answer route, but never to Claude Code. Details in `macagent/API.md` (v1.20).
+
 ### Phone
 
 - Add `androidx.a2ui.compose` (`compose-runtime`, `compose-ui`; `compose-ui-testing` for tests),
@@ -339,6 +348,9 @@ What we learned:
   controls took 6–13 seconds of the 20; a person who also has to notice the notification would
   often miss it. Raised to 45 seconds on 2026-12-07 (helper API v1.18); the Mac form waits that
   long when the phone doesn't answer.
+  On a real Nest Hub even 45 seconds ran out while typing one form by touch, so v1.19 lets a
+  screen say someone is still answering: the deadline moves 45 seconds on with each ping, never
+  past `--permission-wait` (120 seconds by default).
 - **The repo's vulnerability scan does not read `maven_install.json`.** The seven new artifacts
   were checked against OSV directly (no advisories).
 

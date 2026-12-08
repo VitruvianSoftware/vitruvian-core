@@ -44,7 +44,7 @@ public class ClaudeQuestionsTest {
    */
   private fun parser() = A2uiJsonMessageParser { TreeJsonReader(JsonReader(it).readValue()) }
 
-  private val kinds = listOf("permission", "choice", "plan", "form", "link")
+  private val kinds = listOf("permission", "choice", "plan", "form", "link", "pair")
 
   private fun golden(kind: String): String =
       readRunfile("apps/mobile/vitruvian-remote/macagent/testdata/questions/$kind.a2ui.json")
@@ -169,6 +169,19 @@ public class ClaudeQuestionsTest {
       assertEquals(reply, null, ClaudeQuestionsWire.openUrlFrom(reply))
     }
     assertEquals("Link", ClaudeQuestionsWire.kindLabel("link"))
+  }
+
+  @Test
+  public fun aScreenPairingRequestIsLabelledAndAnsweredLikeAnyQuestion() {
+    // Vitruvian Hub asks, through the Mac, to let a screen answer Claude (API v1.20).
+    assertEquals("Pair a screen", ClaudeQuestionsWire.kindLabel("pair"))
+    val pair = ClaudeQuestionsWire.parse(listBody()).pending.single { it.kind == "pair" }
+    val components = (parser().parse(pair.a2ui[2]) as A2uiUpdateComponentsMessage).components
+    assertTrue(components.isNotEmpty())
+    assertTrue(pair.a2ui[2].contains("482 917"))
+    assertEquals(
+        """{"id":"q-6","action":{"name":"allow","context":{}}}""",
+        ClaudeQuestionsWire.answerBody(pair.id, "allow", emptyMap()))
   }
 
   /** An [A2uiJsonReader] over an already-parsed value: a flat list of tokens, walked in order. */

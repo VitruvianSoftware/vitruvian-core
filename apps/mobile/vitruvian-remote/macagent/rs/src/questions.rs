@@ -42,8 +42,8 @@ use vitruvian_remote_macagent_metrics::json::{JsonMap, JsonValue};
 use vitruvian_remote_macagent_metrics::time_util::Timestamp;
 
 use crate::a2ui::{
-    self, ScreenHeader, ACTION_ANSWER, ACTION_APPROVE, ACTION_DECLINE, ACTION_DENY, ACTION_ON_MAC,
-    ACTION_OPEN, ACTION_SUBMIT, PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
+    self, ScreenHeader, ACTION_ALLOW, ACTION_ANSWER, ACTION_APPROVE, ACTION_DECLINE, ACTION_DENY,
+    ACTION_ON_MAC, ACTION_OPEN, ACTION_SUBMIT, PLAN_MODE_AUTO, PLAN_MODE_DEFAULT,
 };
 use crate::hook::{claude_forms_hook_installed, claude_hook_installed};
 use crate::http_util::{log_act, HttpRequest, HttpResponse};
@@ -61,6 +61,9 @@ pub const KIND_CHOICE: &str = "choice";
 pub const KIND_PLAN: &str = "plan";
 pub const KIND_FORM: &str = "form";
 pub const KIND_LINK: &str = "link";
+/// A screen on the network asks to answer Claude's questions (Vitruvian Hub
+/// pairing, `POST /v1/hub/pair`). Never comes from Claude Code.
+pub const KIND_PAIR: &str = "pair";
 
 /// What a phone adds to its link's `capabilities` when it can draw A2UI.
 pub const A2UI_CAPABILITY: &str = "a2ui";
@@ -159,6 +162,11 @@ pub enum Spec {
         url: String,
         host: String,
     },
+    /// A screen (a Nest Hub showing Vitruvian Hub, say) asks to be allowed to
+    /// answer Claude's questions. `code` is the six digits that screen shows, so
+    /// the person can check they allow the right one. Made by `hubpair`, never
+    /// by a hook, so no Claude Code output is built for it.
+    Pair { screen: String, code: String },
 }
 
 impl Spec {
@@ -168,6 +176,7 @@ impl Spec {
             Spec::Plan { .. } => KIND_PLAN,
             Spec::Form { .. } => KIND_FORM,
             Spec::Link { .. } => KIND_LINK,
+            Spec::Pair { .. } => KIND_PAIR,
         }
     }
 
@@ -186,6 +195,7 @@ impl Spec {
             Spec::Form { message, .. } => message.clone(),
             Spec::Link { message, host, .. } if message.trim().is_empty() => host.clone(),
             Spec::Link { message, .. } => message.clone(),
+            Spec::Pair { screen, .. } => format!("{screen} wants to answer Claude"),
         };
         truncate_runes(s.trim(), SUMMARY_MAX_RUNES)
     }
@@ -201,6 +211,7 @@ impl Spec {
                 format!("{server} wants to open a link")
             }
             Spec::Link { .. } => "An MCP server wants to open a link".to_string(),
+            Spec::Pair { screen, .. } => format!("{screen} wants to answer Claude"),
         }
     }
 }
@@ -611,6 +622,11 @@ pub fn check_answer(spec: &Spec, name: &str, context: &JsonValue) -> Result<Json
             ACTION_ON_MAC => Ok(JsonValue::Null),
             other => Err(format!("{other:?} is not an answer to a link")),
         },
+        // The decision itself; `hubpair` reads it back for the Hub.
+        Spec::Pair { .. } => match name {
+            ACTION_ALLOW | ACTION_DENY => Ok(JsonValue::String(name.to_string())),
+            other => Err(format!("{other:?} is not an answer to a pairing request")),
+        },
     }
 }
 
@@ -862,6 +878,10 @@ pub struct Question {
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     pub expires_instant: Instant,
+    /// The furthest a screen can push `expires_instant` by saying someone is
+    /// still answering (v1.19): `--permission-wait` after the question arrived,
+    /// the wait every other kind gets anyway.
+    pub latest_instant: Instant,
 }
 
 impl Question {
@@ -1013,6 +1033,31 @@ impl QuestionBroker {
         Some(p.q)
     }
 
+    /// Someone is still answering this question on a screen: push its deadline
+    /// to `now + by`, never past its `latest_instant` and never earlier than it
+    /// already is. The new expiry, or None when the question is gone or expired.
+    pub fn extend(&self, id: &str, now: Instant, by: Duration) -> Option<Timestamp> {
+        let mut st = self.state.lock().unwrap();
+        let p = st.pending.get_mut(id)?;
+        if now >= p.q.expires_instant {
+            return None;
+        }
+        let target = (now + by).min(p.q.latest_instant);
+        if target > p.q.expires_instant {
+            let gained = target - p.q.expires_instant;
+            p.q.expires_instant = target;
+            p.q.expires_at =
+                Timestamp::from_unix_nanos(p.q.expires_at.unix_nanos() + gained.as_nanos() as i128);
+        }
+        Some(p.q.expires_at.clone())
+    }
+
+    /// The question's current deadline, if it is still parked.
+    pub fn deadline(&self, id: &str) -> Option<Instant> {
+        let st = self.state.lock().unwrap();
+        st.pending.get(id).map(|p| p.q.expires_instant)
+    }
+
     pub fn list(&self, now: Instant) -> Vec<Question> {
         let st = self.state.lock().unwrap();
         st.order
@@ -1088,9 +1133,14 @@ pub const FORM_PHONE_WAIT: Duration = Duration::from_secs(45);
 /// The phone's window for a question: `--permission-wait`, or for a form at
 /// most `FORM_PHONE_WAIT`.
 pub fn phone_window(spec: &Spec, wait: Duration) -> Duration {
+    phone_window_with(spec, wait, FORM_PHONE_WAIT)
+}
+
+/// [`phone_window`] with the form window given (tests shorten it).
+pub fn phone_window_with(spec: &Spec, wait: Duration, form_wait: Duration) -> Duration {
     match spec {
         // The Mac shows its own dialog for these only once the hook replies.
-        Spec::Form { .. } | Spec::Link { .. } => wait.min(FORM_PHONE_WAIT),
+        Spec::Form { .. } | Spec::Link { .. } => wait.min(form_wait),
         _ => wait,
     }
 }
@@ -1100,6 +1150,9 @@ pub struct AskDeps<'a> {
     pub perms: &'a PermissionBroker,
     pub questions: &'a QuestionBroker,
     pub wait: Duration,
+    /// The first window for a form or link ([`FORM_PHONE_WAIT`]); a screen
+    /// that says someone is still answering extends it up to `wait`.
+    pub form_wait: Duration,
     pub notifier: Option<&'a Notifier>,
     pub a2ui_phone: A2uiGate<'a>,
 }
@@ -1140,8 +1193,9 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
 
     let cwd = parsed.get_str("cwd").to_string();
     let now_ts = Timestamp::now();
-    let wait = phone_window(&spec, d.wait);
-    let expires_inst = Instant::now() + wait;
+    let wait = phone_window_with(&spec, d.wait, d.form_wait);
+    let arrived = Instant::now();
+    let expires_inst = arrived + wait;
     let q = Question {
         id: String::new(),
         session_id: parsed.get_str("session_id").to_string(),
@@ -1153,6 +1207,7 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
         created_at: now_ts,
         expires_at: Timestamp::from_unix_nanos(now_ts.unix_nanos() + wait.as_nanos() as i128),
         expires_instant: expires_inst,
+        latest_instant: arrived + d.wait,
     };
     let Some((parked, rx)) = d.questions.add(q) else {
         return ask_reply();
@@ -1185,19 +1240,19 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
             return ask_reply();
         }
         let now = Instant::now();
-        if now >= expires_inst {
+        // Re-read each time: a screen may have pushed it (v1.19).
+        let deadline = d.questions.deadline(&parked.id).unwrap_or(now);
+        if now >= deadline {
             if d.questions.drop_req(&parked.id) {
                 return ask_reply();
             }
-            // Answered in the same instant it expired.
+            // Answered (or dropped) in the same instant it expired.
             return match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(JsonValue::Null) | Err(_) => ask_reply(),
                 Ok(out) => output_reply(out),
-                Err(_) => ask_reply(),
             };
         }
-        let rem = expires_inst
-            .duration_since(now)
-            .min(Duration::from_millis(10));
+        let rem = deadline.duration_since(now).min(Duration::from_millis(10));
         match rx.recv_timeout(rem) {
             // "Show it on the Mac": no output, so Claude Code shows its own dialog.
             Ok(JsonValue::Null) => return ask_reply(),
@@ -1296,6 +1351,49 @@ pub fn handle_question_list(
 
 /// `POST /v1/claude/questions/answer` (act tier):
 /// `{"id", "action": {"name", "context"}}`.
+/// `POST /v1/claude/questions/busy` (act tier, v1.19): someone is answering
+/// this question on a screen right now, so do not hand it to the Mac yet. Body
+/// `{"id":"q-1"}`. Pushes the deadline of a form or link to `by` from now,
+/// never past `--permission-wait` from when it arrived; other kinds already
+/// have that much, so nothing changes for them. `200 {"expires_at":…}`, or
+/// `404` when the question is unknown, answered or expired.
+pub fn handle_question_busy(
+    req: &HttpRequest,
+    perms: &PermissionBroker,
+    questions: &QuestionBroker,
+    by: Duration,
+) -> HttpResponse {
+    if req.method != "POST" {
+        return HttpResponse::method_not_allowed("POST");
+    }
+    let parsed = match req.json() {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(400, &e),
+    };
+    let id = parsed.get_str("id");
+    if id.is_empty() {
+        return HttpResponse::error(400, "id is required");
+    }
+    let now = Instant::now();
+    let expires_at = if id.starts_with("p-") {
+        // A permission question keeps the full wait from the start.
+        perms
+            .list(now)
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| p.expires_at)
+    } else {
+        questions.extend(id, now, by)
+    };
+    match expires_at {
+        Some(t) => HttpResponse::json(200, &obj(vec![("expires_at", s(&t.to_rfc3339_nano()))])),
+        None => HttpResponse::error(
+            404,
+            "no such pending question (unknown, already answered, or expired)",
+        ),
+    }
+}
+
 pub fn handle_question_answer(
     req: &HttpRequest,
     perms: &PermissionBroker,
@@ -1386,6 +1484,7 @@ mod tests {
     const FORM_A2UI: &str = include_str!("../../testdata/questions/form.a2ui.json");
     const LINK_IN: &str = include_str!("../../testdata/questions/link.input.json");
     const LINK_A2UI: &str = include_str!("../../testdata/questions/link.a2ui.json");
+    const PAIR_A2UI: &str = include_str!("../../testdata/questions/pair.a2ui.json");
 
     fn parse(raw: &str) -> JsonValue {
         JsonValue::parse(raw).unwrap()
@@ -1453,6 +1552,33 @@ mod tests {
                 a2ui::question_screen(&header, &spec_of(input)),
             );
         }
+        // A pairing request comes from Vitruvian Hub, not a hook input.
+        let pair = Spec::Pair {
+            screen: "Lake Office display".to_string(),
+            code: "482917".to_string(),
+        };
+        let header = ScreenHeader {
+            surface_id: "q-1",
+            project: "",
+        };
+        assert_golden("pair", PAIR_A2UI, a2ui::question_screen(&header, &pair));
+    }
+
+    #[test]
+    fn test_a_pairing_request_takes_only_allow_or_deny() {
+        let pair = Spec::Pair {
+            screen: "Lake".to_string(),
+            code: "482917".to_string(),
+        };
+        let empty = ctx("{}");
+        assert_eq!(check_answer(&pair, "allow", &empty).unwrap(), s("allow"));
+        assert_eq!(check_answer(&pair, "deny", &empty).unwrap(), s("deny"));
+        for other in ["approve", "submit", "open", "mac", "answer", ""] {
+            assert!(check_answer(&pair, other, &empty).is_err(), "{other}");
+        }
+        assert_eq!(pair.kind(), KIND_PAIR);
+        assert_eq!(pair.summary(), "Lake wants to answer Claude");
+        assert_eq!(pair.notification_title(), "Lake wants to answer Claude");
     }
 
     /// Every component a screen names exists, ids are unique, one is "root",
@@ -1478,6 +1604,13 @@ mod tests {
         for input in [CHOICE_IN, PLAN_IN, FORM_IN] {
             screens.push(a2ui::question_screen(&header, &spec_of(input)));
         }
+        screens.push(a2ui::question_screen(
+            &header,
+            &Spec::Pair {
+                screen: "Lake".to_string(),
+                code: "482917".to_string(),
+            },
+        ));
         for screen in screens {
             // v0.9, as the phone's renderer reads it: the surface, its data
             // (the whole model at "/"), then the components.
@@ -2077,6 +2210,7 @@ mod tests {
             perms: &a.perms,
             questions: &a.questions,
             wait: Duration::from_secs(5),
+            form_wait: FORM_PHONE_WAIT,
             notifier: None,
             a2ui_phone: &gate,
         };
@@ -2324,6 +2458,148 @@ mod tests {
         }
     }
 
+    // --- v1.19: a screen says someone is still answering ---
+
+    const BUSY: &str = "/v1/claude/questions/busy";
+
+    /// How long the hook takes to answer a form while `ping` runs on another
+    /// thread with the question's id.
+    fn form_reply_after(a: &PermAgent, ping: impl Fn(&PermAgent, &str)) -> (Duration, JsonValue) {
+        a.a2ui.store(true, Ordering::SeqCst);
+        let start = Instant::now();
+        let rx = a.ask_at(ASK, FORM_IN);
+        let id = wait_questions(a, 1)[0].get_str("id").to_string();
+        ping(a, &id);
+        let (status, reply) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(status, 200);
+        (start.elapsed(), reply)
+    }
+
+    #[test]
+    fn test_a_busy_screen_holds_a_form_until_it_stops_up_to_the_full_wait() {
+        // Without pings the form goes to the Mac after its short window.
+        let a = PermAgent::with_form_wait(Duration::from_millis(3000), Duration::from_millis(300));
+        let (took, reply) = form_reply_after(&a, |_, _| {});
+        assert_eq!(reply.get_str("decision"), "ask");
+        assert!(took < Duration::from_millis(1100), "no pings: {took:?}");
+
+        // Pinging every 100 ms for 1.4 s keeps it open past the short window;
+        // once the pings stop, it goes to the Mac a window later.
+        let a = PermAgent::with_form_wait(Duration::from_millis(3000), Duration::from_millis(300));
+        let (took, reply) = form_reply_after(&a, |a, id| {
+            let until = Instant::now() + Duration::from_millis(1400);
+            while Instant::now() < until {
+                let (status, body) = a.do_act("POST", BUSY, &format!(r#"{{"id":"{id}"}}"#));
+                assert_eq!(status, 200, "{body:?}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        assert_eq!(reply.get_str("decision"), "ask");
+        assert!(took >= Duration::from_millis(1500), "pinged: {took:?}");
+        assert!(took < Duration::from_millis(2900), "pinged: {took:?}");
+
+        // Pinging forever still ends at the full wait (--permission-wait).
+        let a = PermAgent::with_form_wait(Duration::from_millis(1500), Duration::from_millis(300));
+        let (took, reply) = form_reply_after(&a, |a, id| {
+            let until = Instant::now() + Duration::from_millis(4000);
+            while Instant::now() < until {
+                let (status, _) = a.do_act("POST", BUSY, &format!(r#"{{"id":"{id}"}}"#));
+                if status == 404 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        assert_eq!(reply.get_str("decision"), "ask");
+        assert!(took >= Duration::from_millis(1450), "capped: {took:?}");
+        assert!(took < Duration::from_millis(2900), "capped: {took:?}");
+    }
+
+    #[test]
+    fn test_a_busy_form_can_still_be_answered() {
+        let a = PermAgent::with_form_wait(Duration::from_secs(5), Duration::from_millis(300));
+        a.a2ui.store(true, Ordering::SeqCst);
+        let rx = a.ask_at(ASK, FORM_IN);
+        let id = wait_questions(&a, 1)[0].get_str("id").to_string();
+        let before = wait_questions(&a, 1)[0].get_str("expires_at").to_string();
+        let (status, body) = a.do_act("POST", BUSY, &format!(r#"{{"id":"{id}"}}"#));
+        assert_eq!(status, 200);
+        assert!(
+            body.get_str("expires_at") > before.as_str(),
+            "{body:?} vs {before}"
+        );
+        // The list shows the new deadline.
+        assert_eq!(
+            wait_questions(&a, 1)[0].get_str("expires_at"),
+            body.get_str("expires_at")
+        );
+        let (status, _) = a.do_act(
+            "POST",
+            "/v1/claude/questions/answer",
+            &format!(r#"{{"id":"{id}","action":{{"name":"decline"}}}}"#),
+        );
+        assert_eq!(status, 200);
+        let (_, reply) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            reply
+                .get("output")
+                .unwrap()
+                .get("hookSpecificOutput")
+                .unwrap()
+                .get_str("action"),
+            "decline"
+        );
+    }
+
+    #[test]
+    fn test_busy_request_shape() {
+        let a = PermAgent::new(Duration::from_secs(5));
+        for (body, want) in [
+            ("{}", 400),
+            ("not json", 400),
+            (r#"{"id":"q-9"}"#, 404),
+            (r#"{"id":"p-9"}"#, 404),
+        ] {
+            let (status, _) = a.do_act("POST", BUSY, body);
+            assert_eq!(status, want, "{body}");
+        }
+    }
+
+    #[test]
+    fn test_extend_never_shortens_and_stops_at_the_cap() {
+        let b = QuestionBroker::starting_at(0);
+        let now = Instant::now();
+        let q = Question {
+            id: String::new(),
+            session_id: String::new(),
+            project: String::new(),
+            cwd: String::new(),
+            spec: Spec::Link {
+                server: "s".to_string(),
+                message: "m".to_string(),
+                url: "https://example.com".to_string(),
+                host: "example.com".to_string(),
+            },
+            tool: String::new(),
+            tool_input: JsonValue::Null,
+            created_at: Timestamp::now(),
+            expires_at: Timestamp::now(),
+            expires_instant: now + Duration::from_secs(10),
+            latest_instant: now + Duration::from_secs(20),
+        };
+        let (q, _rx) = b.add(q).unwrap();
+        // A short push does not pull the deadline in.
+        b.extend(&q.id, now, Duration::from_secs(1)).unwrap();
+        assert_eq!(b.deadline(&q.id), Some(now + Duration::from_secs(10)));
+        // A long one stops at the cap.
+        b.extend(&q.id, now, Duration::from_secs(60)).unwrap();
+        assert_eq!(b.deadline(&q.id), Some(now + Duration::from_secs(20)));
+        // Expired: nothing to extend.
+        assert!(b
+            .extend(&q.id, now + Duration::from_secs(30), Duration::from_secs(5))
+            .is_none());
+    }
+
     #[test]
     fn test_a_form_waits_for_the_phone_at_most_forty_five_seconds() {
         // The Mac form shows only once the hook replies, so a form's window is
@@ -2393,6 +2669,7 @@ mod tests {
                 created_at: Timestamp::now(),
                 expires_at: Timestamp::now(),
                 expires_instant: Instant::now() + Duration::from_secs(5),
+                latest_instant: Instant::now() + Duration::from_secs(5),
             })
             .unwrap();
         assert_eq!(q.id, format!("q-{}", base + 1));

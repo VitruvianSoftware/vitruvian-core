@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from .generated.messages import (
+    ActionsBlock,
     ButtonBlock,
     ChipsBlock,
     ChoiceBlock,
@@ -36,11 +37,13 @@ from .generated.messages import (
     ImageBlock,
     LinkBlock,
     ListBlock,
+    MessageBlock,
     ProgressBlock,
     RowBlock,
     SpacerBlock,
     TextBlock,
     ToggleBlock,
+    UIAction,
     UIBlock,
     UIChipOption,
     UIChoiceOption,
@@ -208,11 +211,22 @@ def row(
     subtitle: Optional[UIText] = None,
     icon: Optional[str] = None,
     trailing: Optional[UIText] = None,
+    avatar: Optional[str] = None,
+    badge: Optional[UIText] = None,
+    emphasis: Optional[bool] = None,
 ) -> UIBlock:
     """A row. With an `id` it can be tapped."""
     return UIBlock(
         "row",
-        RowBlock(title=title, subtitle=subtitle, icon=icon, trailing=trailing),
+        RowBlock(
+            title=title,
+            subtitle=subtitle,
+            icon=icon,
+            trailing=trailing,
+            avatar=avatar,
+            badge=badge,
+            emphasis=emphasis,
+        ),
         id=id,
     )
 
@@ -251,6 +265,9 @@ def field(
     placeholder: Optional[UIText] = None,
     kind: Optional[str] = None,
     help: Optional[UIText] = None,
+    submit_title: Optional[UIText] = None,
+    submit_icon: Optional[str] = None,
+    clear_on_submit: Optional[bool] = None,
 ) -> UIBlock:
     """A field to type in. Return is the event submit; leaving it changed is
     the event change. `kind` is text, number or secret. `help` is as a
@@ -258,7 +275,14 @@ def field(
     return UIBlock(
         "field",
         FieldBlock(
-            title=title, value=value, placeholder=placeholder, kind=kind, help=help
+            title=title,
+            value=value,
+            placeholder=placeholder,
+            kind=kind,
+            help=help,
+            submit_title=submit_title,
+            submit_icon=submit_icon,
+            clear_on_submit=clear_on_submit,
         ),
         id=id,
     )
@@ -356,6 +380,68 @@ def chips(
     )
 
 
+def actions(
+    id: str,
+    items: List[UIAction],
+    fallback: Optional[UIText] = None,
+) -> UIBlock:
+    """A horizontal bar of compact action buttons."""
+    return UIBlock(
+        "actions",
+        ActionsBlock(items=items),
+        id=id,
+        fallback=_joined_plainly([item.title for item in items])
+        if fallback is None
+        else fallback,
+    )
+
+
+def message(
+    text_value: UIText,
+    sender: Optional[UIText] = None,
+    timestamp: Optional[UIText] = None,
+    outgoing: Optional[bool] = None,
+    avatar: Optional[str] = None,
+    caption: Optional[UIText] = None,
+    fallback: Optional[UIText] = None,
+) -> UIBlock:
+    """One conversation message bubble."""
+    return UIBlock(
+        "message",
+        MessageBlock(
+            text=text_value,
+            sender=sender,
+            timestamp=timestamp,
+            outgoing=outgoing,
+            avatar=avatar,
+            caption=caption,
+        ),
+        fallback=_message_plainly(sender, text_value) if fallback is None else fallback,
+    )
+
+
+def _joined_plainly(titles: List[UIText]) -> UIText:
+    def said(language: str) -> str:
+        return " \u00b7 ".join(_words(text, language) for text in titles)
+
+    languages = _languages(titles)
+    if not languages:
+        return said("en")
+    return {language: said(language) for language in languages}
+
+
+def _message_plainly(sender: Optional[UIText], body: UIText) -> UIText:
+    if sender is None:
+        return body
+    languages = _languages([sender, body])
+    if not languages:
+        return f"{_words(sender, 'en')}: {_words(body, 'en')}"
+    return {
+        language: f"{_words(sender, language)}: {_words(body, language)}"
+        for language in languages
+    }
+
+
 def _words(text: UIText, language: str) -> str:
     """A text in a language: its own entry, else English; a string whatever
     the language."""
@@ -406,7 +492,7 @@ def _said_plainly(
     }
 
 
-def tree(*blocks: Optional[UIBlock]) -> UITree:
+def tree(*blocks: Optional[UIBlock], scroll_to_bottom: Optional[bool] = None) -> UITree:
     """A page as the blocks it holds, one under the other. A block that is
     None is left out, so a page may be written with
     `text("That is a lot") if count > 9 else None`:
@@ -418,4 +504,7 @@ def tree(*blocks: Optional[UIBlock]) -> UITree:
             text("That is a lot", style="caption") if count > 9 else None,
         )
     """
-    return UITree(blocks=[block for block in blocks if block is not None])
+    return UITree(
+        blocks=[block for block in blocks if block is not None],
+        scroll_to_bottom=scroll_to_bottom,
+    )

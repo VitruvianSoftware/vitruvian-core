@@ -2070,6 +2070,160 @@
           }
         }
       }
+    },
+    {
+      "about": "rich chat page with actions, messages, rich row and composer field",
+      "valid": true,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "scrollToBottom": true,
+            "blocks": [
+              {
+                "type": "actions",
+                "id": "toolbar",
+                "items": [
+                  { "id": "back", "title": "Back", "icon": "chevron.left" },
+                  {
+                    "id": "archive",
+                    "title": "Archive",
+                    "icon": "archivebox",
+                    "style": "destructive",
+                    "enabled": true
+                  }
+                ],
+                "fallback": "Back · Archive"
+              },
+              {
+                "type": "row",
+                "id": "thread.1",
+                "title": "Alice",
+                "subtitle": "See you soon!",
+                "avatar": "avatars/alice.png",
+                "badge": "2",
+                "emphasis": true
+              },
+              {
+                "type": "list",
+                "id": "inbox",
+                "rows": [
+                  {
+                    "id": "thread.2",
+                    "title": "Bob",
+                    "subtitle": "Lunch?",
+                    "avatar": "avatars/bob.png",
+                    "badge": "1",
+                    "emphasis": true
+                  }
+                ]
+              },
+              {
+                "type": "message",
+                "sender": "Alice",
+                "text": "On my way!",
+                "timestamp": "3:20 PM",
+                "outgoing": false,
+                "avatar": "avatars/alice.png",
+                "caption": "Delivered",
+                "fallback": "Alice: On my way!"
+              },
+              {
+                "type": "field",
+                "id": "reply",
+                "placeholder": "Reply...",
+                "submitIcon": "arrow.up.circle.fill",
+                "submitTitle": "Send",
+                "clearOnSubmit": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "about": "actions with no id",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "actions",
+                "items": [{ "id": "ok", "title": "OK" }]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "about": "actions with no items",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "actions",
+                "id": "toolbar",
+                "items": []
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "about": "actions whose two items share an id",
+      "valid": false,
+      "schema": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "actions",
+                "id": "toolbar",
+                "items": [
+                  { "id": "ok", "title": "First" },
+                  { "id": "ok", "title": "Second" }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "about": "message with no text",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "message",
+                "sender": "Alice"
+              }
+            ]
+          }
+        }
+      }
     }
   ]
 }

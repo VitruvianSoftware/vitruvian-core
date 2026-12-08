@@ -72,6 +72,15 @@ public enum ProtocolFeature: String, CaseIterable, Sendable {
     /// `picker: folder` on a text preference: a Choose… button beside the
     /// field that picks a folder.
     case folderPicker = "preferences.folder"
+    /// The `actions` horizontal action bar block.
+    case actions = "ui.actions"
+    /// The `message` conversation bubble block.
+    case messages = "ui.messages"
+    /// Optional `avatar`, `badge`, and `emphasis` on `row` and `list` rows.
+    case richRows = "ui.richRows"
+    /// Optional `submitTitle`, `submitIcon`, and `clearOnSubmit` on `field`,
+    /// plus `scrollToBottom` on `UITree`.
+    case composer = "ui.composer"
 }
 
 /// Every message of the protocol, by its name on the link. From `ui/open`

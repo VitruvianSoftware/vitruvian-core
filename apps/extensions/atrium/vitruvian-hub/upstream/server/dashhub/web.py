@@ -6,7 +6,7 @@ import time
 
 from aiohttp import web
 
-from . import i18n, power
+from . import i18n, power, screen_key
 from .automations import Automations
 from .cast import shown
 from .host import Host
@@ -34,7 +34,7 @@ async def events(req):
     queue.ip = req.remote
     host.clients.add(queue)
     viewers[req.remote] = viewers.get(req.remote, 0) + 1
-    req.app["shown"][req.remote] = shown(req.query)
+    req.app["shown"][req.remote] = screen_key.mark(req.remote, req.query, shown(req.query))
     host.kick()
     try:
         await resp.write(_sse("time", time.time()))
@@ -62,7 +62,7 @@ async def events(req):
                 if held[0] != "state":
                     break
                 data, held = {**data, **held[1]}, None
-            role = access(settings, req.remote)
+            role = "control" if req.get("phone_client") else access(settings, req.remote)
             if event is None or role == "none":
                 break
             await resp.write(_sse(event, host.visible(data, role) if event == "state" else _screen_deck(data, role) if event == "deck" else data))
@@ -93,7 +93,7 @@ async def audio_events(req):
     await resp.prepare(req)
     try:
         async with host.audio.listen() as frames:
-            while access(req.app["settings"], req.remote) != "none":
+            while req.get("phone_client") or access(req.app["settings"], req.remote) != "none":
                 try:
                     async with asyncio.timeout(2):
                         frame = await frames.get()
@@ -158,8 +158,20 @@ async def ping(_):
 
 @routes.get("/api/manifest")
 async def manifest(req):
-    role = access(req.app["settings"], req.remote)
+    role = req.get("role") or access(req.app["settings"], req.remote)
     return web.json_response({**_host(req).manifest(admin=role == "admin"), "access": role})
+
+
+@routes.get("/api/client/meta")
+async def client_meta(req):
+    role = req.get("role") or access(req.app["settings"], req.remote)
+    if role not in ("control", "admin"):
+        raise web.HTTPForbidden()
+    d = _host(req).deck
+    return web.json_response({
+        "profiles": [{"id": p["id"], "name": p["name"]} for p in d.get("profiles", []) if "id" in p and "name" in p],
+        "pages": [{"id": p["id"], "name": p["name"], "icon": p.get("icon", "grid")} for p in d.get("pages", []) if "id" in p and "name" in p],
+    })
 
 
 @routes.post("/api/press/{wid}")

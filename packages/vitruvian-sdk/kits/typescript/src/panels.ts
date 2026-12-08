@@ -27,6 +27,7 @@ import {
   type FieldKind,
   type JSONValue,
   type TextStyle,
+  type UIAction,
   type UIBlock,
   type UIChipOption,
   type UIChoiceOption,
@@ -275,6 +276,9 @@ export function row(
     subtitle?: UIText;
     icon?: string;
     trailing?: UIText;
+    avatar?: string;
+    badge?: UIText;
+    emphasis?: boolean;
   } = {},
 ): UIBlock {
   return without({
@@ -284,6 +288,9 @@ export function row(
     subtitle: options.subtitle,
     icon: options.icon,
     trailing: options.trailing,
+    avatar: options.avatar,
+    badge: options.badge,
+    emphasis: options.emphasis,
   });
 }
 
@@ -336,6 +343,9 @@ export function field(
     placeholder?: UIText;
     kind?: FieldKind;
     help?: UIText;
+    submitTitle?: UIText;
+    submitIcon?: string;
+    clearOnSubmit?: boolean;
   } = {},
 ): UIBlock {
   return without({
@@ -346,6 +356,9 @@ export function field(
     placeholder: options.placeholder,
     kind: options.kind,
     help: options.help,
+    submitTitle: options.submitTitle,
+    submitIcon: options.submitIcon,
+    clearOnSubmit: options.clearOnSubmit,
   });
 }
 
@@ -465,6 +478,65 @@ export function chips(
   });
 }
 
+/** A horizontal bar of compact action buttons. */
+export function actions(
+  id: string,
+  items: UIAction[],
+  more: { fallback?: UIText } = {},
+): UIBlock {
+  return without({
+    type: "actions" as const,
+    id,
+    items,
+    fallback: more.fallback ?? joinedPlainly(items.map((item) => item.title)),
+  });
+}
+
+/** One conversation message bubble. */
+export function message(
+  textValue: UIText,
+  more: {
+    sender?: UIText;
+    timestamp?: UIText;
+    outgoing?: boolean;
+    avatar?: string;
+    caption?: UIText;
+    fallback?: UIText;
+  } = {},
+): UIBlock {
+  return without({
+    type: "message" as const,
+    sender: more.sender,
+    text: textValue,
+    timestamp: more.timestamp,
+    outgoing: more.outgoing,
+    avatar: more.avatar,
+    caption: more.caption,
+    fallback: more.fallback ?? messagePlainly(more.sender, textValue),
+  });
+}
+
+function joinedPlainly(titles: UIText[]): UIText {
+  const said = (language: string): string =>
+    titles.map((t) => words(t, language)).join(" \u00b7 ");
+  const languages = languagesOf(titles);
+  if (languages.length === 0) return said("en");
+  const all: { [language: string]: string } = {};
+  for (const language of languages) all[language] = said(language);
+  return all;
+}
+
+function messagePlainly(sender: UIText | undefined, body: UIText): UIText {
+  if (sender === undefined) return body;
+  const languages = languagesOf([sender, body]);
+  if (languages.length === 0)
+    return `${words(sender, "en")}: ${words(body, "en")}`;
+  const said: { [language: string]: string } = {};
+  for (const language of languages)
+    said[language] = `${words(sender, language)}: ${words(body, language)}`;
+  return said;
+}
+
 /** A text in a language: its own entry, else English; a string whatever the language. */
 function words(text: UIText, language: string): string {
   return typeof text === "string" ? text : (text[language] ?? text["en"] ?? "");
@@ -537,8 +609,12 @@ function saidPlainly(
  *       count > 9 && text("That is a lot", { style: "caption" }),
  *     ])
  */
-export function tree(blocks: (UIBlock | false | null | undefined)[]): UITree {
-  return {
+export function tree(
+  blocks: (UIBlock | false | null | undefined)[],
+  options: { scrollToBottom?: boolean } = {},
+): UITree {
+  return without({
     blocks: blocks.filter((block): block is UIBlock => Boolean(block)),
-  };
+    scrollToBottom: options.scrollToBottom,
+  });
 }

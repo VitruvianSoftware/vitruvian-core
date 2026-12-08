@@ -69,13 +69,17 @@ service and the link.
 
 ## Wire contract (Mac agent, "v1.3 additions" in API.md)
 
-- `POST /v1/phone/link` (act tier, paired token). Body: `{"device":{"model","android"},"tools":[…]}`
+- `POST /v1/phone/link` (act tier, paired token). Body: `{"device":{"id","name","model","android"},"tools":[…]}`
   where each tool is `{"name","description","inputSchema","tier"}` (MCP tool shape plus tier).
   Reply: `text/event-stream` held open. Events: `hello` `{agent_version}`; `call`
-  `{id, tool, arguments}`; `ping` every 20 s. One link at a time: a new link replaces the old.
+  `{id, tool, arguments}`; `ping` every 20 s. Multiple phones can stay linked simultaneously,
+  keyed by `device.id` (`legacy:<model>` when omitted); a new link only replaces a prior link with
+  the same `device.id`.
 - `POST /v1/phone/result` (act tier). Body: `{id, content:[{type:"text",text}], is_error}`.
   Unknown or expired id → 404.
-- `GET /v1/phone` (read tier): `{connected, since, device, tools:[name…], trust_until}`.
+- `GET /v1/phone` (read tier on Tailscale/loopback, bearer on LAN): `{connected, since, device, tools:[name…], trust_until, devices:[…]}`.
+- `POST /v1/phone/cast` (act tier): `{device_id, action:"open"|"close", show?, title?}` — dispatches
+  `hub.open` or `hub.close` to the named device.
 - `POST /mcp/phone`: MCP Streamable HTTP, JSON-RPC 2.0. Loopback only, bearer from
   `~/.config/vitruvian-remote-agent/mcp-token` (generated 0600 on first start, never logged).
   Methods: `initialize` (protocolVersion `2025-06-18`, `tools.listChanged: false`,
@@ -102,6 +106,7 @@ service and the link.
 | `screen.screenshot` | read | accessibility service (API 30+) | JPEG as MCP image content, downscaled to `width` |
 | `screen.tree` | read | accessibility service | the UI tree: role, text, bounds, clickable, focused |
 | `screen.tap` / `screen.long_press` / `screen.swipe` / `screen.type` / `screen.key` | act | accessibility service | — |
+| `hub.open` / `hub.close` | read | — | opens or dismisses the Vitruvian Hub WebView cast on that phone |
 
 Screen coordinates are the phone's own screen pixels, in one space: the `bounds` (`"left,top,right,bottom"`) that `screen.tree` prints on every node are what `screen.tap`, `screen.long_press` and `screen.swipe` take, so the centre of a node's bounds is where to tap it. `screen.screenshot` is downscaled and its text item carries both sizes — taps use the phone's size, never the picture's.
 

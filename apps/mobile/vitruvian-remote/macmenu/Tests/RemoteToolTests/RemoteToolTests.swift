@@ -249,4 +249,50 @@ final class RemoteToolTests: XCTestCase {
         XCTAssertEqual(RemoteChoiceFile.read(at: controller.profile.choiceFileURL).chosen, .app)
         XCTAssertEqual(RemotePages.statusMark(for: controller.currentState()).state, .none)
     }
+
+    func testLanToggleAndQRPairingWithoutTailscale() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("remote-lan-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("Library/Application Support/Vitruvian/ToolData/dev.vitruvian.remote", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("Library/Application Support/Vitruvian/Tools/dev.vitruvian.remote", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let progPath = toolDir.appendingPathComponent("bin/tool").path
+        FileManager.default.createFile(atPath: progPath, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+
+        let controller = RemoteToolController.fromEnvironment(
+            env: [
+                "REMOTETOOL_HOME": tmp.path,
+                "REMOTETOOL_DATA_FOLDER": dataDir.path,
+                "REMOTETOOL_TOOL_FOLDER": toolDir.path,
+                "REMOTETOOL_AGENT_COMMAND": "",
+                "REMOTETOOL_FAKE_STATUS": "unpaired",
+                "REMOTETOOL_TAILSCALE_ADDRESS": "",
+                "REMOTETOOL_LAN_ADDRESS": "192.168.1.55",
+                "REMOTETOOL_STANDALONE_INSTALLED": "0",
+            ],
+            programPath: progPath
+        )
+        defer { controller.stop() }
+        controller.start(programPath: progPath)
+
+        // With allowLan = false and no Tailscale, QR pairing refuses.
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPairWithQR, kind: .tap))
+        XCTAssertNil(controller.activeQR)
+
+        // Enable allowLan in Settings > General.
+        _ = controller.handleSettingsEvent(
+            PanelEvent(block: RemotePages.Block.allowLan, kind: .toggle, value: .bool(true))
+        )
+        XCTAssertTrue(RemoteSettingsStore(profile: controller.profile).load().allowLan)
+
+        // Now QR pairing succeeds using the LAN IPv4 even without Tailscale.
+        let qrTree = try XCTUnwrap(treeFrom(controller.handleIslandEvent(
+            PanelEvent(block: RemotePages.Block.islandPairWithQR, kind: .tap)
+        )))
+        XCTAssertEqual(controller.activeQR?.address, "192.168.1.55")
+        XCTAssertTrue(treeContains(qrTree, "http://192.168.1.55:7411/pair?code="))
+    }
 }

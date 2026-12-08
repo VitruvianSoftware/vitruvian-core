@@ -724,6 +724,8 @@ pub mod tests {
         pub store: Store,
         pub perms: PermissionBroker,
         pub permission_wait: Duration,
+        /// The first window for forms and links (the agent uses `FORM_PHONE_WAIT`).
+        pub form_wait: Duration,
         pub settings: PathBuf,
         pub hook_command: String,
         pub act_tok: String,
@@ -736,6 +738,11 @@ pub mod tests {
 
     impl PermAgent {
         pub fn new(wait: Duration) -> Self {
+            Self::with_form_wait(wait, crate::questions::FORM_PHONE_WAIT)
+        }
+
+        /// A test agent whose forms and links first wait `form_wait`.
+        pub fn with_form_wait(wait: Duration, form_wait: Duration) -> Self {
             let dir = temp_dir();
             let store = Store::new(dir.join("store"));
             let act_tok = store.ensure_token().unwrap();
@@ -772,9 +779,24 @@ pub mod tests {
                             perms: &s_perms,
                             questions: &s_questions,
                             wait,
+                            form_wait,
                             notifier: None,
                             a2ui_phone: &gate,
                         },
+                    );
+                }
+                if req.path == "/v1/claude/questions/busy" {
+                    let Some(tok) = parse_bearer(req) else {
+                        return HttpResponse::error(401, "missing bearer token");
+                    };
+                    if !s_store.authorized(tok) {
+                        return HttpResponse::error(403, "invalid bearer token");
+                    }
+                    return crate::questions::handle_question_busy(
+                        req,
+                        &s_perms,
+                        &s_questions,
+                        form_wait,
                     );
                 }
                 Self::route(
@@ -792,6 +814,7 @@ pub mod tests {
                 store,
                 perms,
                 permission_wait: wait,
+                form_wait,
                 settings,
                 hook_command,
                 act_tok,

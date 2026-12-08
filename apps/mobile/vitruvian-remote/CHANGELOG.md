@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.67](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.66...vitruvian-remote-v0.1.67) (2026-12-07)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** give MCP forms and links 45 seconds on the phone ([#5988](https://github.com/VitruvianSoftware/vitruvian-core/issues/5988)) ([4e25ad5](https://github.com/VitruvianSoftware/vitruvian-core/commit/4e25ad51bd271e2c7a82ae5a4dbf61b0358daa98))
+
 ## [0.1.66](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.65...vitruvian-remote-v0.1.66) (2026-12-07)
 
 

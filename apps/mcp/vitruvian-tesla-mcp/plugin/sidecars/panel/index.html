@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<!--
+  Copyright (c) 2026 VitruvianSoftware
+
+  SPDX-License-Identifier: MIT
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tesla</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/preload.js"></script>
+</head>
+<body>
+  <main class="panel">
+    <header class="panel-header">
+      <div>
+        <h1>
+          <span id="car-name">Tesla</span>
+          <span id="state-badge" class="badge" hidden></span>
+        </h1>
+        <p id="car-subtitle" class="muted small">Loading status…</p>
+      </div>
+      <div class="header-actions">
+        <button id="refresh-btn" type="button" class="secondary">Refresh</button>
+        <button id="wake-btn" type="button">Wake</button>
+      </div>
+    </header>
+
+    <p id="notice" class="notice small" role="status" hidden></p>
+    <p id="error-banner" class="error small" role="alert" hidden></p>
+
+    <section id="setup-card" class="card" hidden>
+      <h2>Setup required</h2>
+      <p class="muted small">Complete the remaining `teslactl` steps in a terminal, then click Refresh.</p>
+      <ul id="setup-steps" class="steps small"></ul>
+    </section>
+
+    <div id="controls" hidden>
+      <section class="card">
+        <div class="card-header">
+          <h2>Battery &amp; Charging</h2>
+          <span id="battery-pct" class="stat"></span>
+        </div>
+        <div class="progress-track" aria-hidden="true">
+          <div id="battery-bar" class="progress-fill"></div>
+        </div>
+        <p id="battery-detail" class="muted small"></p>
+        <div class="controls-grid">
+          <div class="field-group">
+            <label for="charge-limit" class="small muted">Limit (%)</label>
+            <div class="row compact">
+              <input id="charge-limit" type="number" min="50" max="100" step="5" value="80">
+              <button id="set-limit-btn" type="button" class="secondary">Set</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="charge-amps" class="small muted">Amps (1–48)</label>
+            <div class="row compact">
+              <input id="charge-amps" type="number" min="1" max="48" step="1" value="32">
+              <button id="set-amps-btn" type="button" class="secondary">Set</button>
+            </div>
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="charge-start-btn" type="button">Start Charging</button>
+          <button id="charge-stop-btn" type="button" class="secondary">Stop Charging</button>
+          <button id="charge-port-close-btn" type="button" class="secondary">Close Port</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Climate</h2>
+          <span id="climate-state" class="stat"></span>
+        </div>
+        <p id="climate-detail" class="muted small"></p>
+        <div class="row">
+          <label for="cabin-temp" class="small muted">Target (°F)</label>
+          <input id="cabin-temp" type="number" min="59" max="82" step="1" value="70">
+          <button id="set-temp-btn" type="button" class="secondary">Set</button>
+          <button id="climate-start-btn" type="button">Start</button>
+          <button id="climate-stop-btn" type="button" class="secondary">Stop</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Security &amp; Openings</h2>
+          <span id="lock-state" class="stat"></span>
+        </div>
+        <p id="security-detail" class="muted small"></p>
+        <div class="button-row">
+          <button id="lock-btn" type="button">Lock</button>
+          <button id="sentry-on-btn" type="button" class="secondary">Sentry On</button>
+          <button id="flash-btn" type="button" class="secondary">Flash</button>
+          <button id="honk-btn" type="button" class="secondary">Honk</button>
+          <button id="close-trunk-btn" type="button" class="secondary">Close Trunk</button>
+          <button id="close-windows-btn" type="button" class="secondary">Close Windows</button>
+        </div>
+        <div class="sensitive-block">
+          <p class="muted small">Security-sensitive (asks before sending):</p>
+          <div class="button-row">
+            <button data-sensitive="unlock_doors" data-label="Unlock Doors" type="button" class="danger-outline">Unlock</button>
+            <button data-sensitive="open_trunk" data-label="Open Trunk" type="button" class="danger-outline">Open Trunk</button>
+            <button data-sensitive="open_frunk" data-label="Open Frunk (cannot close remotely)" type="button" class="danger-outline">Open Frunk</button>
+            <button data-sensitive="vent_windows" data-label="Vent Windows" type="button" class="danger-outline">Vent Windows</button>
+            <button data-sensitive="open_charge_port" data-label="Open Charge Port" type="button" class="danger-outline">Open Charge Port</button>
+            <button data-sensitive="set_sentry_mode" data-args='{"enabled":false}' data-label="Turn Off Sentry Mode" type="button" class="danger-outline">Sentry Off</button>
+          </div>
+          <div id="confirm-bar" class="confirm-bar" hidden>
+            <span id="confirm-text" class="small"></span>
+            <div class="row compact">
+              <button id="confirm-yes" type="button" class="danger">Confirm</button>
+              <button id="confirm-no" type="button" class="secondary">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Navigation</h2>
+        <form id="nav-form" class="row">
+          <label class="sr-only" for="nav-dest">Destination</label>
+          <input id="nav-dest" type="text" maxlength="200" placeholder="Address, place name, or lat,lng">
+          <button id="nav-submit" type="submit">Send</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

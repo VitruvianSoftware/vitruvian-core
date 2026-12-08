@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.50.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.4...vitruvian-speaker-v1.50.0) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-speaker:** speaker-broadcast --home-only ([#6025](https://github.com/VitruvianSoftware/vitruvian-core/issues/6025)) ([4873ad0](https://github.com/VitruvianSoftware/vitruvian-core/commit/4873ad0c36d4486f51cda5aee9875a6524f8750b))
+
 ## [1.49.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.3...vitruvian-speaker-v1.49.4) (2026-12-07)
 
 

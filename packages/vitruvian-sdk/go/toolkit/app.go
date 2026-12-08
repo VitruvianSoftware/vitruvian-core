@@ -104,6 +104,15 @@ const (
 	// FeatureFolderPicker is picker "folder" on a text preference: a
 	// Choose… button that picks a folder.
 	FeatureFolderPicker = "preferences.folder"
+	// FeatureActions is the actions horizontal button bar block.
+	FeatureActions = "ui.actions"
+	// FeatureMessages is the message conversation bubble block.
+	FeatureMessages = "ui.messages"
+	// FeatureRichRows is avatar, badge and emphasis on row and list rows.
+	FeatureRichRows = "ui.richRows"
+	// FeatureComposer is submitTitle, submitIcon and clearOnSubmit on a
+	// field, plus scrollToBottom on uiTree.
+	FeatureComposer = "ui.composer"
 )
 
 // Supports is whether this app has something a later release added to the
