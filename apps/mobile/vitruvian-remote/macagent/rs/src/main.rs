@@ -30,6 +30,7 @@ use std::thread;
 use std::time::Duration;
 
 use vitruvian_remote_macagent::exec::set_exec_dir;
+use vitruvian_remote_macagent::finder_service;
 use vitruvian_remote_macagent::hook::{
     repair_claude_hooks, run_install_claude_hook, run_permission_hook,
 };
@@ -117,6 +118,11 @@ Commands:
                    prints a decision or nothing, always exits 0
   install-claude-hook [--remove] [--settings PATH]
                    add or remove that hook in ~/.claude/settings.json
+  send-file [--config-dir DIR] [--port PORT] [--notify] <path>...
+                   send files to the linked phone through the running agent
+  install-finder-service [--remove] [--record-opt-out] [--services-dir DIR]
+                         [--agent-bin PATH] [--no-refresh] [--config-dir DIR]
+                   add or remove Finder's "Send File via Vitruvian Remote" Quick Action
 
 Install as a login item with:  bazel run //mobile/android/remote/macagent:install
 Pair a phone with:            bazel run //mobile/android/remote/macagent:pair -- 482917"#
@@ -182,7 +188,8 @@ fn subcommand(name: &str, args: &[String]) -> Result<(), String> {
         }
         "install-claude-hook" => run_install_claude_hook(args),
         other => Err(format!(
-            "unknown command {:?} (want pair, token, permission-hook or install-claude-hook)",
+            "unknown command {:?} (want pair, token, permission-hook, install-claude-hook, \
+             send-file or install-finder-service)",
             other
         )),
     }
@@ -196,6 +203,20 @@ fn main() {
         let mut stdin = io::stdin();
         let mut stdout = io::stdout();
         run_permission_hook(&args[2..], &mut stdin, &mut stdout);
+        return;
+    }
+    if args.len() > 1 && (args[1] == "send-file" || args[1] == "install-finder-service") {
+        // Their own flags, so they skip subcommand()'s shared parser.
+        let rest = &args[2..];
+        let res = if args[1] == "send-file" {
+            finder_service::run_send_file(rest)
+        } else {
+            finder_service::run_install_finder_service(rest)
+        };
+        if let Err(e) = res {
+            log_line(&e);
+            std::process::exit(1);
+        }
         return;
     }
     if args.len() > 1 && !args[1].starts_with('-') {

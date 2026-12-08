@@ -25,6 +25,7 @@ pub mod antigravity;
 pub mod comms;
 pub mod continuity;
 pub mod exec;
+pub mod finder_service;
 pub mod hook;
 pub mod http_util;
 pub mod hub;

@@ -102,6 +102,7 @@ rust_library(
         "rs/src/comms.rs",
         "rs/src/continuity.rs",
         "rs/src/exec.rs",
+        "rs/src/finder_service.rs",
         "rs/src/hook.rs",
         "rs/src/http_util.rs",
         "rs/src/hub.rs",
