@@ -493,6 +493,7 @@ public final class RemoteToolController: @unchecked Sendable {
             lanAddress: resolveLanAddress(),
             isPairedOnDisk: settingsStore.isPairedOnDisk,
             notifyEnabled: settingsStore.notifyEnabledOnDisk,
+            notifyKinds: settingsStore.notifyKindsOnDisk,
             hasNtfyToken: settingsStore.hasNtfyToken,
             hasPrometheusToken: settingsStore.hasPrometheusToken,
             permissionHookInstalled: supervisor.isPermissionHookInstalled(),
@@ -793,6 +794,19 @@ public final class RemoteToolController: @unchecked Sendable {
                 _ = supervisor.restartAgent(settings: settingsStore.load())
                 lastSnapshot = pollSnapshot()
                 notice = on ? "Push notifications enabled." : "Push notifications muted."
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.notifyKindTogglePrefix):
+            let kind = String(b.dropFirst(RemotePages.Block.notifyKindTogglePrefix.count))
+            if let on = event.isOn, let title = NotifyKind.all.first(where: { $0.id == kind })?.title {
+                do {
+                    try settingsStore.setNotifyKindOnDisk(kind, on)
+                    _ = supervisor.restartAgent(settings: settingsStore.load())
+                    lastSnapshot = pollSnapshot()
+                    notice = "\(title): push \(on ? "on" : "off")."
+                } catch {
+                    notice = "Could not save that push setting: \(error.localizedDescription)"
+                }
             }
 
         case RemotePages.Block.ntfyURL:

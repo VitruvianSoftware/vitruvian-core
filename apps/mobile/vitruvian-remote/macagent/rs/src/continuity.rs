@@ -692,6 +692,7 @@ impl ContinuityState {
 
         if let Some(ref n) = self.notifier {
             n.notify(
+                crate::notify::KIND_MAC,
                 &format!("share:file:{}", saved.filename),
                 "File received from phone",
                 &saved.display_path,

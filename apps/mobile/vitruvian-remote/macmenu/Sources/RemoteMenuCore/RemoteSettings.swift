@@ -520,6 +520,34 @@ public final class RemoteSettingsStore: @unchecked Sendable {
         try FileLock.writeAtomically(Data(value.utf8), to: profile.notifyEnabledURL, permissions: 0o600)
     }
 
+    /// The switch for each kind of push, from `notify-kinds` (a JSON object of kind to true or
+    /// false). Matches `Store::notify_kinds()` in `macagent`: kinds the file doesn't name, and a
+    /// missing or unreadable file, take ``NotifyKind/defaultOn``.
+    public var notifyKindsOnDisk: [String: Bool] {
+        var out = Dictionary(uniqueKeysWithValues: NotifyKind.all.map { ($0.id, $0.defaultOn) })
+        guard let data = try? Data(contentsOf: profile.notifyKindsURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return out }
+        for kind in NotifyKind.all {
+            if let on = obj[kind.id] as? Bool, CFGetTypeID(obj[kind.id] as CFTypeRef) == CFBooleanGetTypeID() {
+                out[kind.id] = on
+            }
+        }
+        return out
+    }
+
+    /// Switches one kind of push on or off, writing every kind to `notify-kinds`. The helper reads
+    /// the file when it starts, so restart it afterwards.
+    public func setNotifyKindOnDisk(_ kind: String, _ on: Bool) throws {
+        guard NotifyKind.all.contains(where: { $0.id == kind }) else {
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "unknown push kind \(kind)"])
+        }
+        var kinds = notifyKindsOnDisk
+        kinds[kind] = on
+        let data = try JSONSerialization.data(withJSONObject: kinds, options: [.sortedKeys])
+        try FileLock.writeAtomically(data + Data("\n".utf8), to: profile.notifyKindsURL, permissions: 0o600)
+    }
+
     public func saveNtfyToken(_ token: String) throws {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -549,4 +577,21 @@ public final class RemoteSettingsStore: @unchecked Sendable {
             try FileManager.default.removeItem(at: profile.prometheusTokenURL)
         }
     }
+}
+
+/// One kind of push the Mac helper sends (`notify.rs` `KINDS`, API v1.27).
+public struct NotifyKind: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let defaultOn: Bool
+
+    /// In the order settings show them. Only what waits for an answer is on by default.
+    public static let all: [NotifyKind] = [
+        NotifyKind(id: "questions", title: "Claude questions and screen pairing", defaultOn: true),
+        NotifyKind(id: "waiting", title: "A session may be stuck waiting", defaultOn: false),
+        NotifyKind(id: "turns", title: "A session finished a turn", defaultOn: false),
+        NotifyKind(id: "prs", title: "Pull request checks passed or failed", defaultOn: false),
+        NotifyKind(id: "antigravity", title: "Antigravity runs from the phone finished", defaultOn: false),
+        NotifyKind(id: "mac", title: "Mac events (helper online, file received)", defaultOn: false),
+    ]
 }

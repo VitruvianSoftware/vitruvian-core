@@ -204,6 +204,11 @@ block the sampler.
 `enabled` is whether it currently wants to. A body without `enabled` is a 400 rather than a
 silent mute.
 
+Since v1.27 each kind of push has its own switch as well: the body may carry
+`"kinds": {"turns": true}` (partial), `/healthz` and the reply list `kinds`, and only
+`questions` (Claude questions and screen pairing) is on unless someone chooses. They are saved to
+`notify-kinds`. See `macagent/API.md`, v1.27, for the kinds and what each sends.
+
 The switch is persisted to `notify-enabled` in the config dir, so it survives the restart a
 launchd agent gets at every login. A missing file means on -- an agent that predates the switch
 was publishing, and an upgrade that muted it silently would be indistinguishable from a broken

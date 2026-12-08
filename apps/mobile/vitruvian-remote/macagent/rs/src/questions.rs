@@ -1244,6 +1244,7 @@ pub fn handle_question_ask(req: &HttpRequest, d: &AskDeps) -> HttpResponse {
                 format!("{} · {}", q.project, summary)
             };
             n.notify(
+                crate::notify::KIND_QUESTIONS,
                 &format!("claude-question-{}", q.id),
                 &q.spec.notification_title(),
                 &body,

@@ -20,6 +20,7 @@
 
 //! Pairing store, token management (`token`, `mcp-token`, `hook-token`), and QR code SVG generator.
 
+use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -145,6 +146,38 @@ impl Store {
         create_dir_0700(&self.dir)?;
         let val = if enabled { b"1\n" } else { b"0\n" };
         write_file_0600(&self.dir.join("notify-enabled"), val)
+    }
+
+    /// The switch for each kind of push (`notify-kinds`, a JSON object of kind to true/false).
+    /// Kinds the file doesn't name, or a missing or unreadable file, take their defaults.
+    pub fn notify_kinds(&self) -> HashMap<String, bool> {
+        let mut out = crate::notify::default_kinds();
+        let Ok(text) = fs::read_to_string(self.dir.join("notify-kinds")) else {
+            return out;
+        };
+        let Ok(val) = JsonValue::parse(&text) else {
+            return out;
+        };
+        if let Some(map) = val.as_object() {
+            for (k, v) in map.iter() {
+                if let (true, Some(on)) = (crate::notify::is_kind(k), v.as_bool()) {
+                    out.insert(k.clone(), on);
+                }
+            }
+        }
+        out
+    }
+
+    /// Saves the switch for every kind, as `notify-kinds`.
+    pub fn set_notify_kinds(&self, kinds: &HashMap<String, bool>) -> Result<(), String> {
+        create_dir_0700(&self.dir)?;
+        let mut obj = JsonMap::new();
+        for (k, default) in crate::notify::KINDS {
+            obj.push(k, JsonValue::Bool(kinds.get(k).copied().unwrap_or(default)));
+        }
+        let mut text = obj.into_value().to_json_string();
+        text.push('\n');
+        write_file_0600(&self.dir.join("notify-kinds"), text.as_bytes())
     }
 
     fn ensure_named_token(&self, name: &str) -> Result<String, String> {
@@ -387,6 +420,54 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp_dir");
         dir
+    }
+
+    #[test]
+    fn notify_kinds_default_save_and_ignore_junk() {
+        let dir = temp_dir();
+        let store = Store::new(dir.clone());
+        // Nothing saved: only questions are on.
+        let kinds = store.notify_kinds();
+        assert_eq!(kinds.get("questions"), Some(&true));
+        assert_eq!(kinds.get("turns"), Some(&false));
+        assert_eq!(kinds.len(), crate::notify::KINDS.len());
+
+        // Saved switches come back, and the file names every kind.
+        let mut want = crate::notify::default_kinds();
+        want.insert("turns".to_string(), true);
+        want.insert("questions".to_string(), false);
+        store.set_notify_kinds(&want).unwrap();
+        assert_eq!(store.notify_kinds(), want);
+        let text = fs::read_to_string(dir.join("notify-kinds")).unwrap();
+        for (k, _) in crate::notify::KINDS {
+            assert!(
+                text.contains(&format!("\"{k}\"")),
+                "{k} missing from {text}"
+            );
+        }
+        let mode = fs::metadata(dir.join("notify-kinds"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Unknown kinds and non-booleans are ignored; a missing kind keeps its default.
+        fs::write(
+            dir.join("notify-kinds"),
+            r#"{"turns":true,"bogus":true,"prs":"yes"}"#,
+        )
+        .unwrap();
+        let kinds = store.notify_kinds();
+        assert_eq!(kinds.get("turns"), Some(&true));
+        assert_eq!(kinds.get("prs"), Some(&false));
+        assert_eq!(kinds.get("questions"), Some(&true));
+        assert!(!kinds.contains_key("bogus"));
+
+        // A file that isn't JSON is the defaults, not an error.
+        fs::write(dir.join("notify-kinds"), "not json").unwrap();
+        assert_eq!(store.notify_kinds(), crate::notify::default_kinds());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

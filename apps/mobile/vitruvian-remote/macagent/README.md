@@ -113,6 +113,7 @@ Act (`Authorization: Bearer <token>`):
 | POST   | `/v1/argocd/sync`    | sync one Application (v1.2)                           |
 | GET    | `/v1/screen`         | a JPEG of the main display (v1.2)                     |
 | POST   | `/v1/notify/test`    | send a test push (v1.2)                               |
+| POST   | `/v1/notify/settings`| mute all pushes, or switch one kind (v1.3, v1.27)     |
 | GET    | `/v1/clipboard`      | `pbpaste`                                             |
 | POST   | `/v1/clipboard`      | `pbcopy`                                              |
 | POST   | `/v1/audio`          | set output volume, 0–100                              |
@@ -293,6 +294,11 @@ Five events, each sent once per **transition** and debounced 30 s per key:
 | `exec:<id>`                    | a streamed command exits                      | Command finished · exit N    |
 | `pr:<repo>#<n>:green` / `:red` | a PR's checks settle, either way              | PR #n checks green / failed  |
 | `agent:start`                  | the agent starts                              | Agent online                 |
+
+Each kind of push has its own switch (v1.27): `questions` (Claude questions
+and screen pairing) is on unless someone chooses; `waiting`, `turns` (the
+`idle` row), `prs`, `antigravity` (the `exec` row) and `mac` (`agent:start`, a
+file received) are off. See `API.md`, v1.27.
 
 On the transition, not per tick: a session still waiting four seconds later is
 not news, and a PR that has been green all day is not either. A state seen for

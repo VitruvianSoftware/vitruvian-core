@@ -362,4 +362,35 @@ final class RemoteMenuCoreTests: XCTestCase {
         )
         XCTAssertEqual(lanOnly?.absoluteString, "http://192.168.1.42:7411/pair?code=482917")
     }
+
+    func testNotifyKindsDefaultSaveAndIgnoreJunk() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("notify-kinds-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let profile = RemoteProfile.app(home: tmp)
+        try FileManager.default.createDirectory(at: profile.configDirURL, withIntermediateDirectories: true)
+        let store = RemoteSettingsStore(profile: profile)
+
+        // Nothing saved: only questions are on, matching the helper's defaults.
+        XCTAssertEqual(store.notifyKindsOnDisk, ["questions": true, "waiting": false, "turns": false,
+                                                 "prs": false, "antigravity": false, "mac": false])
+
+        // A switch round-trips, the file names every kind, and it is 0600.
+        try store.setNotifyKindOnDisk("prs", true)
+        XCTAssertEqual(store.notifyKindsOnDisk["prs"], true)
+        let text = try String(contentsOf: profile.notifyKindsURL, encoding: .utf8)
+        for kind in NotifyKind.all { XCTAssertTrue(text.contains("\"\(kind.id)\""), text) }
+        let mode = try FileManager.default.attributesOfItem(atPath: profile.notifyKindsURL.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+
+        // Numbers, strings and unknown kinds in the file are ignored; JSON garbage is the defaults.
+        try Data(#"{"turns":1,"prs":"yes","waiting":true,"bogus":true}"#.utf8).write(to: profile.notifyKindsURL)
+        XCTAssertEqual(store.notifyKindsOnDisk["turns"], false)
+        XCTAssertEqual(store.notifyKindsOnDisk["prs"], false)
+        XCTAssertEqual(store.notifyKindsOnDisk["waiting"], true)
+        XCTAssertNil(store.notifyKindsOnDisk["bogus"])
+        try Data("not json".utf8).write(to: profile.notifyKindsURL)
+        XCTAssertEqual(store.notifyKindsOnDisk["questions"], true)
+
+        XCTAssertThrowsError(try store.setNotifyKindOnDisk("bogus", true))
+    }
 }

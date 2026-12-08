@@ -92,6 +92,8 @@ public enum RemotePages {
         public var lanAddress: String?
         public var isPairedOnDisk: Bool
         public var notifyEnabled: Bool
+        /// The switch for each kind of push, by ``NotifyKind/id``.
+        public var notifyKinds: [String: Bool]
         public var hasNtfyToken: Bool
         public var hasPrometheusToken: Bool
         public var permissionHookInstalled: Bool
@@ -141,6 +143,7 @@ public enum RemotePages {
             lanAddress: String? = nil,
             isPairedOnDisk: Bool = false,
             notifyEnabled: Bool = true,
+            notifyKinds: [String: Bool] = Dictionary(uniqueKeysWithValues: NotifyKind.all.map { ($0.id, $0.defaultOn) }),
             hasNtfyToken: Bool = false,
             hasPrometheusToken: Bool = false,
             permissionHookInstalled: Bool = false,
@@ -185,6 +188,7 @@ public enum RemotePages {
             self.lanAddress = lanAddress
             self.isPairedOnDisk = isPairedOnDisk
             self.notifyEnabled = notifyEnabled
+            self.notifyKinds = notifyKinds
             self.hasNtfyToken = hasNtfyToken
             self.hasPrometheusToken = hasPrometheusToken
             self.permissionHookInstalled = permissionHookInstalled
@@ -344,6 +348,8 @@ public enum RemotePages {
 
         // Settings > Notifications
         public static let notifyEnabledToggle = "notifyEnabledToggle"
+        /// Followed by a ``NotifyKind/id``: the switch for that kind of push.
+        public static let notifyKindTogglePrefix = "notifyKindToggle_"
         public static let ntfyURL = "ntfyURL"
         public static let ntfyTopic = "ntfyTopic"
         public static let ntfyTokenStatus = "ntfyTokenStatus"
@@ -1437,6 +1443,16 @@ public enum RemotePages {
                 enabled: state.settings.notificationsConfigured,
                 help: state.offersSections ? explained : nil
             ),
+        ]
+        blocks += NotifyKind.all.map { kind in
+            toggle(
+                Block.notifyKindTogglePrefix + kind.id,
+                .plain(kind.title),
+                isOn: state.notifyKinds[kind.id] ?? kind.defaultOn,
+                enabled: state.settings.notificationsConfigured && state.notifyEnabled
+            )
+        }
+        blocks += [
             field(
                 Block.ntfyURL,
                 title: .plain("ntfy server URL (--ntfy-url)"),

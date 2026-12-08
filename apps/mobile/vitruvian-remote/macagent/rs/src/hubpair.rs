@@ -257,6 +257,7 @@ pub fn handle_pair_ask(
         );
         std::thread::spawn(move || {
             n.notify(
+                crate::notify::KIND_QUESTIONS,
                 &format!("hub-pair-{id}"),
                 &title,
                 &format!("Allow it only if it shows {code}"),

@@ -177,6 +177,7 @@ public struct RemoteProfile: Sendable, Equatable {
     public var mcpTokenURL: URL { configDirURL.appendingPathComponent("mcp-token") }
     public var hookTokenURL: URL { configDirURL.appendingPathComponent("hook-token") }
     public var notifyEnabledURL: URL { configDirURL.appendingPathComponent("notify-enabled") }
+    public var notifyKindsURL: URL { configDirURL.appendingPathComponent("notify-kinds") }
     public var ntfyTokenURL: URL { configDirURL.appendingPathComponent("ntfy-token") }
     public var prometheusTokenURL: URL { configDirURL.appendingPathComponent("prometheus-token") }
 
@@ -187,6 +188,7 @@ public struct RemoteProfile: Sendable, Equatable {
         "mcp-token",
         "hook-token",
         "notify-enabled",
+        "notify-kinds",
         "ntfy-token",
         "prometheus-token",
     ]

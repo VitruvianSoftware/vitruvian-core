@@ -67,6 +67,7 @@ import dev.vitruvian.design.VText
 import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianIcons
 import dev.vitruvian.design.VitruvianType
+import dev.vitruvian.remote.state.AgentClient
 import dev.vitruvian.remote.state.AppInfo
 import dev.vitruvian.remote.state.Derive
 import dev.vitruvian.remote.state.MetricsSource
@@ -315,6 +316,25 @@ private fun NotificationsSection(state: RemoteState) {
               color = colors.textDim,
           )
           VButton("Test push", state::testPush, enabled = push.testEnabled)
+        }
+        // One switch per kind (API v1.27), in the Mac's settings order. Hidden while push is off,
+        // since none of them would fire, and from an older helper, which sends no kinds.
+        val kinds = state.notifyKinds
+        if (push.checked && kinds.isNotEmpty()) {
+          Rule(modifier = Modifier.fillMaxWidth().height(1.dp))
+          VText(
+              text = "Send a push when",
+              style = VitruvianType.listSub,
+              color = colors.textDim,
+          )
+          kinds.forEach { (kind, on) ->
+            VSwitch(
+                checked = on,
+                onCheckedChange = { state.setNotifyKind(kind, it) },
+                label = AgentClient.notifyKindLabel(kind),
+                enabled = push.switchEnabled,
+            )
+          }
         }
       }
     }
