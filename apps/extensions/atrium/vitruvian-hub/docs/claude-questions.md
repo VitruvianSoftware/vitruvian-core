@@ -98,8 +98,14 @@ Same setup (the helper built from #6014's branch). What it showed:
     the question waits and nobody has touched the screen) in the widget's settings.
   - Checked in the browser: with the doorbell set to repeat every 15 seconds, it played when a form
     arrived and 15 seconds later, and stopped at the first touch; the form arrived with a
-    90-second window. Not yet checked that a Nest Hub plays the sound: a browser may block sound
-    until someone has touched the page.
+    90-second window.
+  - **On the real Nest Hub the chime is silent.** Third run (2026-12-07, Lake Office display): no
+    sound with the page untouched, none after a touch, none with the media volume confirmed up.
+    Sound played by the page doesn't reach the Nest Hub's speaker through DashCast. DashHub itself
+    assumes it does: its Google Home plugin plays sounds on a display that is showing DashHub
+    through the page, because casting audio would close the dashboard. So DashHub's own screen
+    sounds are likely silent there too. The chime still works on screens that are a normal browser
+    (a tablet, a laptop). A working chime on a Nest Hub needs another path; see the PR.
 - **New finding: an 8-second "moved to the Mac" notice was gone before anyone looked.** Fixed: it
   now stays until someone touches the screen or another question arrives (at most 30 minutes).
   Checked in the browser: still showing 15 seconds after a link expired, cleared by one tap.
@@ -200,7 +206,7 @@ DashHub's display page, and the reply Claude Code would get was read back:
 
 ## Not done
 
-- **The chime on a real Nest Hub** (a browser may hold sound back until the page is touched).
+- **A chime that works on a Nest Hub** (page sound is silent there).
 - **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
 - **The per-display token** (see question 1).
