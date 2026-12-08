@@ -135,13 +135,49 @@ displays get control, and every other device gets the "others" setting (none by 
 owner can set it to view or control for the whole network).
 
 Approving a Claude tool call is not a dashboard tap, so the answer route is stricter: **only this
-Mac, or a registered Cast display that also sends its display key.** An address alone never counts:
-not the blanket "others" setting, not a client set to "control", and not a display's address
-without its key. A view-only screen sees how many questions wait, not what they say.
+Mac, or a screen the owner paired.** An address alone never counts: not the blanket "others"
+setting, not a client set to "control", and not a display's address without its key. A view-only
+screen sees how many questions wait, not what they say.
 
-**The display key** (`upstream/server/dashhub/screen_key.py`, patch 007). Without it, any device
-that ends up with a display's address could approve tool calls: a DHCP lease handed on to a guest's
-phone, or someone on the network faking the address.
+**Pairing a screen** works like signing a TV in to a streaming service:
+
+```mermaid
+sequenceDiagram
+  participant S as Screen (Nest Hub, tablet)
+  participant H as Hub server
+  participant R as Remote helper
+  participant P as Phone
+  participant A as Atrium on the Mac
+  S->>H: Pair this screen (sends its key)
+  H-->>S: code 572 335, good for 2 minutes
+  H->>R: POST /v1/hub/pair {screen, code}
+  R->>P: "Lake Office display wants to answer Claude: 572 335"
+  A->>H: GET /p/claude_questions/screens (admin token)
+  P->>R: Allow (or Allow in Atrium's Vitruvian Hub panel)
+  H->>R: GET /v1/hub/pair?id=…  → allow
+  H-->>S: paired: answers now reach Claude
+```
+
+- The screen shows a six-digit code. The owner allows it on the phone (a card from the Remote
+  helper, API v1.20) or in Atrium's Vitruvian Hub panel on the Mac ("Screens That Answer Claude",
+  with a badge while one waits), after checking the codes match. Matching codes are what stop the
+  wrong screen getting paired when two ask at once.
+- The name the owner sees comes from Hub ("Lake Office display", or "Screen at 192.168.86.40"),
+  never from the screen.
+- Which screen is which: a registered Cast display by its address plus its display key (below), so
+  it stays paired across recasts and Hub restarts; any other screen by a random key it makes and
+  keeps in its browser (`localStorage`), so a tablet stays paired when its address changes.
+- On the Mac only Atrium decides, with the Hub's admin token: the routes refuse other programs on
+  the Mac and every other device. Pairings are kept in the widget's storage. "Forget" in Atrium
+  unpairs a screen; removing a Cast display from Hub unpairs it too.
+- Codes last two minutes, at most four screens may wait at once, and a refused screen is told.
+  An older helper (no `/v1/hub/pair`) just means the phone isn't asked; Atrium still can.
+
+![A screen showing its pairing code](claude-questions/pair-code-1024x600.jpg)
+
+**The display key** (`upstream/server/dashhub/screen_key.py`, patch 007) is how Hub tells a paired
+Cast display from a device that later gets its address: a DHCP lease handed on to a guest's phone,
+or someone on the network faking the address.
 
 ```mermaid
 flowchart LR
@@ -173,6 +209,13 @@ Checked live against the test DashHub, with the test helper:
 | Same, with its key | | reaches the helper; Claude Code got `deny` |
 
 The Hub's cast status showed that display's address as `http://192.168.86.23:8799/?k=<32 hex>`.
+
+Pairing, checked live the same way (2026-12-07): the pretend display asked to pair and got code
+762 049; the screen list refused a request without Atrium's token (403) and listed it with the
+token; allowing it there paired it; then a different screen key was refused (403) and the paired
+display's answer reached Claude Code. In a browser at 1024×600, "Pair this screen" showed the code
+(above), and once allowed the banner went away. (On the first try the allow went to the wrong
+waiting screen, because the codes weren't compared: the reason the code is there.)
 On the real Nest Hub (Lake Office display, 2026-12-07): Hub cast it with its key, the display's
 page came back with the key (cast status "confirmed"), and a permission approved there with two
 taps reached Claude Code as `allow`.
@@ -184,8 +227,7 @@ address, a key that ignores the address) fails at least one test each (checked).
 home network's traffic can copy a key. And DashCast, the public receiver app that loads Hub's page
 on the display, can see the address, key included. Both need someone already able to watch the
 network or to change DashCast; a key that worked for one address only is no use outside it.
-Clients set to "control" (a tablet in a browser) can't answer for now: they get no key. Giving them
-one (a link or QR code from this Mac) is a follow-up.
+A tablet or laptop pairs with a key of its own (above), so it needs no display key.
 
 ### 2. Touch and typing
 
@@ -256,7 +298,6 @@ DashHub's display page, and the reply Claude Code would get was read back:
   `--home-only` and the widget's status shows its error.
 - **Deny wording:** with no note, the helper tells Claude "Denied from the phone" even when a display answered.
 - **Real Claude Code.** Questions came from the helper's test inputs, not a live Claude session.
-- **Answering from a tablet or other browser screen** (no key for clients yet; see question 1).
 - **A narrower helper token.** The Hub server holds the helper's full pairing token, which can
   also run commands and take screenshots through other endpoints. A token limited to Claude
   questions would be better, and needs a helper change.

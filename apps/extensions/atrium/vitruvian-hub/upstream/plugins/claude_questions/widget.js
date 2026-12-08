@@ -148,12 +148,79 @@ function Node({ node }) {
   }
 }
 
-// A Cast display's key, from the address Hub cast to it (dashhub/screen_key.py).
-// Answering from a display needs it; this Mac needs none.
-const headers = () => {
-  const key = new URLSearchParams(location.search).get("k");
-  return key ? { "Content-Type": "application/json", "X-Vitruvian-Screen-Key": key } : { "Content-Type": "application/json" };
-};
+// This screen's key. A Cast display has one in the address Hub cast to it
+// (dashhub/screen_key.py); any other screen makes a random one and keeps it in
+// this browser. Hub only lets a key answer once the owner paired the screen.
+const KEY_STORE = "vitruvian-hub-screen-key";
+const randomHex = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+let memoryKey = null;
+function screenKey() {
+  const cast = new URLSearchParams(location.search).get("k");
+  if (cast) return cast;
+  try {
+    let key = localStorage.getItem(KEY_STORE);
+    if (!/^[0-9a-f]{32,64}$/.test(key || "")) {
+      key = randomHex(16);
+      localStorage.setItem(KEY_STORE, key);
+    }
+    return key;
+  } catch {
+    memoryKey ??= randomHex(16); // no storage: paired until this page reloads
+    return memoryKey;
+  }
+}
+const headers = () => ({ "Content-Type": "application/json", "X-Vitruvian-Screen-Key": screenKey() });
+
+// Whether this screen may answer, or is waiting for the owner with a code.
+// Asks often while a code is up, now and then otherwise.
+const PAIR_POLL_MS = 3000;
+const PAIRED_POLL_MS = 20000;
+function usePairing() {
+  const [status, setStatus] = hooks.useState(null);
+  const check = hooks.useCallback(async () => {
+    try {
+      const r = await fetch("/p/claude_questions/pair", { headers: headers() });
+      if (r.ok) setStatus(await r.json());
+    } catch { /* offline: keep what we knew */ }
+  }, []);
+  hooks.useEffect(() => {
+    check();
+    const id = setInterval(check, status?.pending ? PAIR_POLL_MS : PAIRED_POLL_MS);
+    return () => clearInterval(id);
+  }, [check, Boolean(status?.pending)]);
+  const request = hooks.useCallback(async () => {
+    try {
+      const r = await fetch("/p/claude_questions/pair", { method: "POST", headers: headers(), body: "{}" });
+      const body = await r.json().catch(() => null);
+      setStatus(r.ok ? body : { ...(status ?? {}), error: body?.error || t("claude_questions.failed") });
+    } catch {
+      setStatus({ ...(status ?? {}), error: t("claude_questions.failed") });
+    }
+  }, [status]);
+  return [status, request];
+}
+
+const spaced = (code) => `${code.slice(0, 3)} ${code.slice(3)}`;
+
+function PairBanner({ status, request }) {
+  useTick(1000);
+  if (!status || status.paired) return null;
+  if (status.pending) {
+    const left = Math.max(0, Math.ceil((Date.parse(status.pending.expires_at) - Date.now()) / 1000));
+    return html`<div class="cq-pair" role="status">
+      <div>${t("claude_questions.pair_confirm")}</div>
+      <div class="cq-code">${spaced(status.pending.code)}</div>
+      <div class="cq-time">${t("claude_questions.pair_left", { seconds: left })}</div>
+    </div>`;
+  }
+  if (status.can_pair === false) return null;
+  return html`<div class="cq-pair">
+    <div>${status.denied ? t("claude_questions.pair_denied") : t("claude_questions.pair_needed")}</div>
+    <${Key} class="cq-button cq-primary" label=${t("claude_questions.pair_button")} onPress=${request}>
+      <div class="cq-text">${t("claude_questions.pair_button")}</div><//>
+    ${status.error && html`<div class="cq-note" role="status">${status.error}</div>`}
+  </div>`;
+}
 
 async function send(action) {
   const r = await fetch("/p/claude_questions/answer", {
@@ -296,6 +363,7 @@ function Card() {
   const s = state.value.claude_questions;
   const pending = s?.pending ?? [];
   const [notice, markAnswered] = useGoneNotice(pending[0]);
+  const [pairing, requestPairing] = usePairing();
   useChime(pending[0], s?.chime, s?.chime_repeat);
   if (!s?.available) {
     return html`<${Empty} icon="bot" title=${t("claude_questions.unavailable")} />`;
@@ -305,14 +373,16 @@ function Card() {
       hint=${t("claude_questions.view_only_hint")} />`;
   }
   const banner = notice && html`<div class="cq-notice" role="status">${notice}</div>`;
+  const pair = html`<${PairBanner} status=${pairing} request=${requestPairing} />`;
   if (!pending.length) {
-    return banner
-      ? html`<div class="cq">${banner}</div>`
+    return banner || (pairing && !pairing.paired && pairing.can_pair !== false)
+      ? html`<div class="cq">${banner}${pair}</div>`
       : html`<${Empty} icon="bot" title=${t("claude_questions.nothing_waiting")} hint=${t("claude_questions.nothing_waiting_hint")} />`;
   }
   const [first, ...rest] = pending;
   return html`<div class="cq">
     ${banner}
+    ${pair}
     <${Question} key=${first.id} q=${first} onAnswered=${markAnswered} />
     ${rest.length > 0 && html`<div class="cq-more">${t("claude_questions.more", { count: rest.length })}</div>`}
   </div>`;

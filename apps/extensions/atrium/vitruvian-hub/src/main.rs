@@ -40,8 +40,8 @@ use vitruvian_tool_kit::{
 };
 
 use crate::supervisor::{
-    is_valid_ipv4, sanitize_lan_access, HubPhase, HubPreferences, HubSnapshot, RemotePhone,
-    Supervisor, SupervisorCmd,
+    is_valid_ipv4, sanitize_lan_access, HubPhase, HubPreferences, HubSnapshot, PairedScreen,
+    RemotePhone, ScreenPairRequest, Supervisor, SupervisorCmd,
 };
 
 const VERSION: &str = "0.1.0";
@@ -137,6 +137,7 @@ struct HubState {
     prefs: HubPreferences,
     supervisor: Option<Supervisor>,
     last_status: Option<(String, Option<String>)>,
+    last_badge: Option<usize>,
     action_note: Option<String>,
 }
 
@@ -146,6 +147,7 @@ impl HubState {
             prefs: HubPreferences::default(),
             supervisor: None,
             last_status: None,
+            last_badge: None,
             action_note: None,
         }
     }
@@ -232,6 +234,14 @@ impl HubState {
                 }
             }
         };
+
+        // A badge on Hub's page while a screen waits to be allowed to answer Claude.
+        let waiting = snap.pair_requests.len();
+        if self.last_badge != Some(waiting) {
+            let count = (waiting > 0).then_some(waiting as i64);
+            let _ = refusal_ok(app.ui().badge(count, false));
+            self.last_badge = Some(waiting);
+        }
 
         let key = (state_str.to_string(), activity.clone());
         if self.last_status.as_ref() == Some(&key) {
@@ -433,6 +443,42 @@ impl HubState {
             blocks.push(divider().into());
             blocks.push(button("recastAll", "Recast All Displays").into());
             blocks.push(button("stopCasting", "Stop All Casting").into());
+        }
+
+        if !snap.pair_requests.is_empty() || !snap.paired_screens.is_empty() {
+            blocks.push(divider().into());
+            if app.supports(features::SECTIONS) {
+                blocks.push(section("Screens That Answer Claude").into());
+            } else {
+                blocks.push(heading("Screens That Answer Claude").into());
+            }
+            for req in &snap.pair_requests {
+                let tok = phone_token(&req.id);
+                let name = screen_name(&req.screen);
+                blocks.push(
+                    row(name)
+                        .subtitle(format!(
+                            "Wants to answer Claude. Allow only if it shows {}",
+                            spaced_code(&req.code)
+                        ))
+                        .icon("lock.display")
+                        .trailing(spaced_code(&req.code))
+                        .into(),
+                );
+                blocks.push(button(format!("pair_allow_{tok}"), format!("Allow {name}")).into());
+                blocks.push(button(format!("pair_deny_{tok}"), format!("Refuse {name}")).into());
+            }
+            for paired in &snap.paired_screens {
+                let tok = phone_token(&paired.id);
+                let name = screen_name(&paired.screen);
+                blocks.push(
+                    row(name)
+                        .subtitle("Can answer Claude")
+                        .icon("checkmark.shield")
+                        .into(),
+                );
+                blocks.push(button(format!("pair_forget_{tok}"), format!("Forget {name}")).into());
+            }
         }
 
         if !snap.remote_phones.is_empty() {
@@ -638,6 +684,35 @@ fn find_ip_for_token(snap: &HubSnapshot, tok: &str) -> Option<(String, String)> 
     None
 }
 
+/// "482917" as "482 917", the way the screen shows it.
+fn spaced_code(code: &str) -> String {
+    if code.len() == 6 && code.is_ascii() {
+        format!("{} {}", &code[..3], &code[3..])
+    } else {
+        code.to_string()
+    }
+}
+
+fn screen_name(name: &str) -> &str {
+    if name.trim().is_empty() {
+        "A screen"
+    } else {
+        name
+    }
+}
+
+fn find_pair_request<'a>(snap: &'a HubSnapshot, tok: &str) -> Option<&'a ScreenPairRequest> {
+    snap.pair_requests
+        .iter()
+        .find(|p| phone_token(&p.id) == tok)
+}
+
+fn find_paired_screen<'a>(snap: &'a HubSnapshot, tok: &str) -> Option<&'a PairedScreen> {
+    snap.paired_screens
+        .iter()
+        .find(|p| phone_token(&p.id) == tok)
+}
+
 fn find_phone_for_token<'a>(snap: &'a HubSnapshot, tok: &str) -> Option<&'a RemotePhone> {
     snap.remote_phones
         .iter()
@@ -704,6 +779,44 @@ fn handle_common_action(
             return Ok(true);
         }
         other => {
+            for (prefix, allow) in [("pair_allow_", true), ("pair_deny_", false)] {
+                if let Some(tok) = other.strip_prefix(prefix) {
+                    if let Some(req) = find_pair_request(&snap, tok) {
+                        let name = screen_name(&req.screen).to_string();
+                        if let Some(sup) = &hub.supervisor {
+                            sup.send(SupervisorCmd::AnswerPair {
+                                id: req.id.clone(),
+                                screen: name.clone(),
+                                allow,
+                            });
+                        }
+                        let (icon, msg) = if allow {
+                            ("checkmark.shield", format!("Letting {name} answer Claude…"))
+                        } else {
+                            ("xmark.shield", format!("Refusing {name}…"))
+                        };
+                        notify_safe(app, icon, &msg)?;
+                        return Ok(true);
+                    }
+                }
+            }
+            if let Some(tok) = other.strip_prefix("pair_forget_") {
+                if let Some(paired) = find_paired_screen(&snap, tok) {
+                    let name = screen_name(&paired.screen).to_string();
+                    if let Some(sup) = &hub.supervisor {
+                        sup.send(SupervisorCmd::ForgetScreen {
+                            id: paired.id.clone(),
+                            screen: name.clone(),
+                        });
+                    }
+                    notify_safe(
+                        app,
+                        "xmark.shield",
+                        &format!("{name} can no longer answer Claude"),
+                    )?;
+                    return Ok(true);
+                }
+            }
             if let Some(tok) = other.strip_prefix("cast_phone_") {
                 if let Some(phone) = find_phone_for_token(&snap, tok) {
                     let show = format_phone_show(&hub.prefs.default_phone_profile);
@@ -985,6 +1098,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pairing_codes_read_like_the_screen_shows_them() {
+        assert_eq!(spaced_code("482917"), "482 917");
+        assert_eq!(spaced_code("48291"), "48291");
+        assert_eq!(screen_name(""), "A screen");
+        assert_eq!(screen_name("Lake Office display"), "Lake Office display");
+        // A paired Cast display's id has ':' and '.', which a block id can't.
+        assert_eq!(phone_token("cast:192.168.1.20"), "cast_192_168_1_20");
+    }
 
     #[test]
     fn block_id_helpers_produce_valid_ids() {
