@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-watch-v0.1.2...vitruvian-watch-v0.1.3) (2026-12-08)
+
+
+### Features
+
+* **vitruvian-watch:** wire Vitruvian A2UI trust catalog for wrist agent cards ([#6104](https://github.com/VitruvianSoftware/vitruvian-core/issues/6104)) ([8a9f259](https://github.com/VitruvianSoftware/vitruvian-core/commit/8a9f2596d6802680b7c85536e87cc8b5555dd77b))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-watch-v0.1.1...vitruvian-watch-v0.1.2) (2026-11-16)
 
 
