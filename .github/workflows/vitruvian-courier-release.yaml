@@ -209,6 +209,7 @@ jobs:
         run: |
           version="${TAG#vitruvian-courier-v}"
           bazel run //tools/desktop-package:package-desktop -- --verify-only \
-            --app-name "Vitruvian Courier" --version "${version}" --tag "${TAG}"
+            --app-name "Vitruvian Courier" --version "${version}" --tag "${TAG}" \
+            --require-asset "VitruvianCourier-${version}-tool.zip"
           gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
             --jq '.assets[] | "\(.name)\t\(.size)"'

@@ -30,16 +30,21 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::archs;
+use crate::{archs, inject_app_credentials};
 
 pub const APP_NAME: &str = "Vitruvian Courier";
 pub const ARTIFACT_STEM: &str = "VitruvianCourier";
 pub const CASK_NAME: &str = "vitruvian-courier";
 pub const TAG_PREFIX: &str = "vitruvian-courier-v";
 pub const TARGET: &str = "//apps/desktop/vitruvian-courier/app:VitruvianCourier";
+pub const TOOL_TARGET: &str = "//apps/desktop/vitruvian-courier/atrium-extension:tool_universal";
+pub const TOOL_MANIFEST: &str =
+    "apps/desktop/vitruvian-courier/atrium-extension/vitruvian-tool.json";
 pub const VERSION_FILE: &str = "apps/desktop/vitruvian-courier/app/version.bzl";
 pub const DIST_DIR: &str = "apps/desktop/vitruvian-courier/dist";
 pub const CASK_DESC: &str = "Every chat app in one inbox, on this Mac";
@@ -218,6 +223,42 @@ pub fn injector_args(plan: &Plan, entitlements: &Path, app: &Path) -> Vec<String
     a
 }
 
+/// The tool archive attached to every release for the Atrium extension catalog.
+pub fn tool_asset_name(version: &str) -> String {
+    format!("{ARTIFACT_STEM}-{version}-tool.zip")
+}
+
+/// Reads `"version": "X.Y.Z"` from `atrium-extension/vitruvian-tool.json`.
+pub fn version_from_tool_manifest(text: &str) -> Result<String, String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(after) = trimmed.strip_prefix("\"version\"") {
+            let after = after.trim_start();
+            if let Some(rest) = after.strip_prefix(':') {
+                let rest = rest.trim_start();
+                if let Some(rest) = rest.strip_prefix('"') {
+                    if let Some(end) = rest.find('"') {
+                        let v = &rest[..end];
+                        if !v.is_empty() {
+                            return Ok(v.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Err(format!("publish: no \"version\" field in {TOOL_MANIFEST}"))
+}
+
+/// First non-empty path from `bazel cquery --output=files`.
+pub fn binary_from_cquery(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
 /// //tools/desktop-package's arguments.
 pub fn package_args(plan: &Plan, app: &Path, entitlements: &Path, dist: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec![
@@ -237,6 +278,8 @@ pub fn package_args(plan: &Plan, app: &Path, entitlements: &Path, dist: &Path) -
         entitlements.display().to_string(),
         "--dist-dir".into(),
         dist.display().to_string(),
+        "--require-asset".into(),
+        tool_asset_name(&plan.version),
     ];
     if !plan.tag.is_empty() {
         a.push("--tag".into());
@@ -256,6 +299,7 @@ pub fn expected_dist_files(version: &str) -> Vec<String> {
         format!("{ARTIFACT_STEM}-{version}-arm64.dmg"),
         format!("{ARTIFACT_STEM}-{version}-x86_64.dmg"),
         format!("{ARTIFACT_STEM}-{version}-universal.zip"),
+        tool_asset_name(version),
     ];
     let mut files = Vec::with_capacity(artifacts.len() * 2 + 1);
     for artifact in &artifacts {
@@ -388,13 +432,15 @@ fn publish(
     packager: &Path,
     sync_tool: &Path,
 ) -> Result<(), String> {
-    // 1. Build the app for both CPUs.
+    // 1. Build the app and universal Atrium extension tool for both CPUs.
     let mut build = vec!["build".to_string()];
     build.extend(plan.bazel_flags.iter().cloned());
     build.push(TARGET.to_string());
+    build.push(TOOL_TARGET.to_string());
     let mut shown = vec!["build".to_string()];
     shown.extend(redacted(&plan.bazel_flags));
     shown.push(TARGET.to_string());
+    shown.push(TOOL_TARGET.to_string());
     run_in(workspace, "bazel", &build, &shown)?;
 
     let mut query = vec!["cquery".to_string()];
@@ -415,7 +461,25 @@ fn publish(
         .ok_or("bazel cquery named no VitruvianCourier.zip")?;
     let archive = workspace.join(archive);
 
-    // 2. Unpack it into a clean dist.
+    let mut tool_query = vec!["cquery".to_string()];
+    tool_query.extend(plan.bazel_flags.iter().cloned());
+    tool_query.extend(["--output=files".to_string(), TOOL_TARGET.to_string()]);
+    let tool_out = Command::new("bazel")
+        .args(&tool_query)
+        .current_dir(workspace)
+        .output()
+        .map_err(|e| format!("cannot run bazel cquery for tool: {e}"))?;
+    if !tool_out.status.success() {
+        return Err(format!(
+            "bazel cquery for tool failed: {}",
+            String::from_utf8_lossy(&tool_out.stderr).trim()
+        ));
+    }
+    let tool_bin_rel = binary_from_cquery(&String::from_utf8_lossy(&tool_out.stdout))
+        .ok_or("bazel cquery named no tool_universal binary")?;
+    let tool_bin = workspace.join(tool_bin_rel);
+
+    // 2. Unpack the app archive into a clean dist.
     let dist = workspace.join(DIST_DIR);
     let _ = fs::remove_dir_all(&dist);
     let stage = dist.join("stage");
@@ -432,13 +496,14 @@ fn publish(
         return Err(format!("{} holds no {APP_NAME}.app", archive.display()));
     }
 
-    // 3. Both the app and its engine run on both CPUs.
+    // 3. The app, its engine, and the Atrium extension binary run on both CPUs.
     for (what, path) in [
         ("the app", app.join("Contents/MacOS/VitruvianCourier")),
         (
             "the engine",
             app.join("Contents/Helpers/vitruvian-courier-engine"),
         ),
+        ("the atrium tool", tool_bin.clone()),
     ] {
         let have = archs::read(&path)?;
         let lacking = archs::missing(&archs::RELEASE_ARCHS, &have);
@@ -466,6 +531,10 @@ fn publish(
         }
     }
 
+    // 4b. Stage, sign, and zip the Atrium extension folder into dist/ so
+    //     package-desktop checksums, uploads, and verifies it beside the app.
+    package_tool_zip(workspace, &tool_bin, &plan.version, &dist)?;
+
     // 5. Sign, notarise, package, upload, cask.
     let pkg = package_args(plan, &app, entitlements, &dist);
     println!("+ {} {}", packager.display(), pkg.join(" "));
@@ -488,6 +557,92 @@ fn publish(
             dist.display()
         ));
     }
+    Ok(())
+}
+
+fn package_tool_zip(
+    workspace: &Path,
+    tool_bin: &Path,
+    version: &str,
+    dist: &Path,
+) -> Result<(), String> {
+    let manifest_path = workspace.join(TOOL_MANIFEST);
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("cannot read {}: {e}", manifest_path.display()))?;
+    let manifest_version = version_from_tool_manifest(&manifest_text)?;
+    if manifest_version != version {
+        return Err(format!(
+            "publish: {TOOL_MANIFEST} says {manifest_version} but {VERSION_FILE} says {version}"
+        ));
+    }
+
+    let tool_stage = dist.join("tool-stage");
+    let _ = fs::remove_dir_all(&tool_stage);
+    let bin_dir = tool_stage.join("bin");
+    fs::create_dir_all(&bin_dir)
+        .map_err(|e| format!("cannot create {}: {e}", bin_dir.display()))?;
+    fs::copy(&manifest_path, tool_stage.join("vitruvian-tool.json"))
+        .map_err(|e| format!("cannot copy vitruvian-tool.json: {e}"))?;
+    let dst_tool = bin_dir.join("tool");
+    fs::copy(tool_bin, &dst_tool).map_err(|e| format!("cannot copy tool binary: {e}"))?;
+    #[cfg(unix)]
+    fs::set_permissions(&dst_tool, fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("cannot chmod {}: {e}", dst_tool.display()))?;
+
+    let dst_str = dst_tool.to_str().ok_or("invalid tool binary path")?;
+    let identity = inject_app_credentials::find_identity();
+    let signed = if identity == "-" {
+        inject_app_credentials::sign_one(
+            &identity,
+            &[
+                "--force",
+                "--sign",
+                "-",
+                "--identifier",
+                "dev.vitruvian.courier.tool",
+                dst_str,
+            ],
+        )
+    } else {
+        inject_app_credentials::sign_one(
+            &identity,
+            &[
+                "--force",
+                "--options",
+                "runtime",
+                "--timestamp",
+                "--sign",
+                &identity,
+                "--identifier",
+                "dev.vitruvian.courier.tool",
+                dst_str,
+            ],
+        )
+    };
+    if !signed {
+        return Err(format!("codesign failed on {}", dst_tool.display()));
+    }
+    let verify_args = vec![
+        "--verify".to_string(),
+        "--strict".to_string(),
+        dst_str.to_string(),
+    ];
+    run_in(workspace, "codesign", &verify_args, &verify_args)?;
+
+    let asset = dist.join(tool_asset_name(version));
+    let _ = fs::remove_file(&asset);
+    let asset_abs = fs::canonicalize(dist)
+        .unwrap_or_else(|_| dist.to_path_buf())
+        .join(tool_asset_name(version));
+    let zip_args = vec![
+        "-q".to_string(),
+        "-r".to_string(),
+        "-X".to_string(),
+        asset_abs.display().to_string(),
+        ".".to_string(),
+    ];
+    run_in(&tool_stage, "zip", &zip_args, &zip_args)?;
+    let _ = fs::remove_dir_all(&tool_stage);
     Ok(())
 }
 
@@ -697,6 +852,7 @@ mod tests {
         assert!(joined.contains("--cask-name vitruvian-courier"));
         assert!(joined.contains("--entitlements /e/C.ent"));
         assert!(joined.contains("--tag vitruvian-courier-v0.3.0"));
+        assert!(joined.contains("--require-asset VitruvianCourier-0.3.0-tool.zip"));
         assert!(!joined.contains("--dry-run"));
         assert!(!joined.to_lowercase().contains("beeper"));
 
@@ -721,11 +877,25 @@ mod tests {
             "VitruvianCourier-0.3.0-arm64.dmg.sha256",
             "VitruvianCourier-0.3.0-x86_64.dmg",
             "VitruvianCourier-0.3.0-universal.zip.sha256",
+            "VitruvianCourier-0.3.0-tool.zip",
+            "VitruvianCourier-0.3.0-tool.zip.sha256",
             "vitruvian-courier.rb",
         ] {
             assert!(f.contains(&name.to_string()), "{name} is not expected");
         }
-        assert_eq!(f.len(), 11);
+        assert_eq!(f.len(), 13);
+    }
+
+    #[test]
+    fn tool_manifest_in_the_tree_matches_version_bzl() {
+        let version_text =
+            fs::read_to_string(VERSION_FILE).expect("version.bzl is in the test's runfiles");
+        let manifest_text = fs::read_to_string(TOOL_MANIFEST)
+            .expect("vitruvian-tool.json is in the test's runfiles");
+        assert_eq!(
+            version_from_bzl(&version_text).unwrap(),
+            version_from_tool_manifest(&manifest_text).unwrap()
+        );
     }
 
     #[test]

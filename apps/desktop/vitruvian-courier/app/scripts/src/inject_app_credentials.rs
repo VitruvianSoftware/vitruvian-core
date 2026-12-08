@@ -202,10 +202,12 @@ fn resolve_default_entitlements() -> PathBuf {
     PathBuf::from("../Resources/VitruvianCourier.entitlements")
 }
 
-fn find_identity() -> String {
-    if let Ok(id) = env::var("VITRUVIAN_COURIER_SIGN_IDENTITY") {
-        if !id.is_empty() {
-            return id;
+pub fn find_identity() -> String {
+    for var in ["VITRUVIAN_COURIER_SIGN_IDENTITY", "SIGNING_IDENTITY"] {
+        if let Ok(id) = env::var(var) {
+            if !id.is_empty() {
+                return id;
+            }
         }
     }
 
@@ -233,7 +235,7 @@ fn find_identity() -> String {
     "-".to_string()
 }
 
-fn sign_one(identity: &str, args: &[&str]) -> bool {
+pub fn sign_one(identity: &str, args: &[&str]) -> bool {
     let max_attempts = if identity == "-" { 1 } else { 3 };
     for attempt in 1..=max_attempts {
         let mut cmd = Command::new("codesign");
