@@ -93,7 +93,10 @@ _LIB_SRCS = [
 # `cfg(test)` code reads it; the image builds with cargo and never does.
 _TEST_KEY = ["tests/testdata/test_rsa_key.b64"]
 
-_LIB_COMPILE_DATA = glob(["migrations/*.sql"]) + ["src/dashboard/relay.css"] + _TEST_KEY
+_LIB_COMPILE_DATA = glob(["migrations/*.sql"]) + [
+    "src/approval_app.html",
+    "src/dashboard/relay.css",
+] + _TEST_KEY
 
 rust_library(
     name = "vitruvian_relay",
