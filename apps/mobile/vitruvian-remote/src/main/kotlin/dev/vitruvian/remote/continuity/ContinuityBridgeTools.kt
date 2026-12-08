@@ -26,6 +26,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -33,17 +35,21 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.util.Base64
 import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
 import dev.vitruvian.remote.bridge.PhoneTool
 import dev.vitruvian.remote.bridge.PhoneTools
 import dev.vitruvian.remote.bridge.ToolResult
 import dev.vitruvian.remote.bridge.tool
 import dev.vitruvian.remote.state.AgentClient
 import dev.vitruvian.remote.state.AgentHostEntry
+import dev.vitruvian.remote.state.ClipboardImage
 import dev.vitruvian.remote.state.ContinuityPolicy
 import dev.vitruvian.remote.state.SharedClipboardEchoSuppressor
 import dev.vitruvian.remote.state.ToolTier
 import dev.vitruvian.remote.state.readClipboardSyncEnabled
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
@@ -66,8 +72,9 @@ public object ContinuityBridgeTools {
           ping(context),
           ring(context),
           shareReceive(context, hostProvider),
-          clipboardPush(context),
+          clipboardPush(context, hostProvider),
           clipboardSet(context),
+          clipboardSetImage(context),
       )
 
   private fun ping(context: Context): PhoneTool =
@@ -241,14 +248,41 @@ public object ContinuityBridgeTools {
         }
       }
 
-  private fun clipboardPush(context: Context): PhoneTool =
+  private fun clipboardPush(
+      context: Context,
+      hostProvider: () -> AgentHostEntry?,
+  ): PhoneTool =
       tool(
           name = "phone.clipboard.push",
           tier = ToolTier.Act,
           description =
-              "Read current Android clipboard text when foregrounded; returns an honest notice if blocked by Android 10+ background restriction.",
+              "Read current Android clipboard text or image URI (<= 10 MiB) when foregrounded, pushing images to POST /v1/clipboard/image; returns an honest notice if blocked by Android 10+ background restriction.",
           inputSchema = """{"type":"object","properties":{}}""",
       ) {
+        val image = ClipboardImageStore.readClipboardImage(context)
+        if (image != null) {
+          val sha = ContinuityPolicy.sha256Hex(image.bytes)
+          SharedClipboardEchoSuppressor.instance.recordPushedToMacHash(sha)
+          val host = hostProvider()
+          if (host != null) {
+            val client = AgentClient(host.url, host.token, host.lanBaseUrl)
+            runCatching { runBlocking { client.setClipboardImage(image.mime, image.bytes) } }
+                .onFailure { failure ->
+                  return@tool ToolResult(
+                      failure.message ?: "Failed to push clipboard image to Mac.",
+                      isError = true,
+                  )
+                }
+          }
+          return@tool ToolResult(
+              JSONObject()
+                  .put("ok", true)
+                  .put("kind", "image")
+                  .put("mime", image.mime)
+                  .put("bytes", image.bytes.size)
+                  .put("sha256", sha)
+                  .toString())
+        }
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val clip =
             runCatching { manager?.primaryClip }
@@ -271,6 +305,60 @@ public object ContinuityBridgeTools {
                   .put("sha256", ContinuityPolicy.sha256Hex(clip))
                   .toString())
         }
+      }
+
+  private fun clipboardSetImage(context: Context): PhoneTool =
+      tool(
+          name = "phone.clipboard.set_image",
+          tier = ToolTier.Act,
+          description =
+              "Write a validated PNG or JPEG image (<= 10 MiB) from the paired Mac to app cache and set its URI on the Android clipboard.",
+          inputSchema =
+              """
+              {"type":"object","properties":{
+                "mime":{"type":"string","enum":["image/png","image/jpeg"]},
+                "base64":{"type":"string"},
+                "sha256":{"type":"string"}
+              },"required":["base64"]}
+              """
+                  .trimIndent(),
+      ) { args ->
+        val rawB64 = args.optString("base64").trim()
+        if (rawB64.isEmpty()) {
+          return@tool ToolResult("base64 image payload is required.", isError = true)
+        }
+        val bytes =
+            runCatching { Base64.decode(rawB64, Base64.DEFAULT) }
+                .getOrElse {
+                  return@tool ToolResult("Invalid base64 image payload.", isError = true)
+                }
+        if (bytes.size > ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES) {
+          return@tool ToolResult("Clipboard image exceeds 10 MiB cap.", isError = true)
+        }
+        val validMime =
+            ContinuityPolicy.validateImageBytes(args.optString("mime").ifBlank { null }, bytes)
+                .getOrElse { err ->
+                  return@tool ToolResult(err.message ?: "Invalid image payload.", isError = true)
+                }
+        val sha = args.optString("sha256").trim().ifBlank { null }
+        if (!SharedClipboardEchoSuppressor.instance.shouldAcceptFromMacBytes(bytes, sha)) {
+          return@tool ToolResult(
+              JSONObject().put("ok", true).put("skipped", "echo_or_empty").toString())
+        }
+        val uri =
+            ClipboardImageStore.writeClipboardImage(context, validMime, bytes)
+                ?: return@tool ToolResult(
+                    "Clipboard service unavailable or failed to write image.", isError = true)
+        val computedSha = ContinuityPolicy.sha256Hex(bytes)
+        SharedClipboardEchoSuppressor.instance.recordReceivedFromMacHash(computedSha)
+        ToolResult(
+            JSONObject()
+                .put("ok", true)
+                .put("mime", validMime)
+                .put("bytes", bytes.size)
+                .put("sha256", computedSha)
+                .put("uri", uri.toString())
+                .toString())
       }
 
   private fun clipboardSet(context: Context): PhoneTool =
@@ -433,5 +521,90 @@ public object ContinuityBridgeTools {
         }
       }
     }
+  }
+}
+
+/**
+ * Shared helper for reading copied image URIs from `ClipboardManager` and writing received Mac
+ * images to `cacheDir/clipboard_images/` exposed via `FileProvider`.
+ */
+internal object ClipboardImageStore {
+  private const val MAX_CACHED_IMAGES = 5
+
+  fun readClipboardImage(context: Context): ClipboardImage? {
+    val manager =
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    val clip = runCatching { manager.primaryClip }.getOrNull() ?: return null
+    if (clip.itemCount <= 0) return null
+    val uri = clip.getItemAt(0).uri ?: return null
+    val resolver = context.contentResolver
+    val mime = resolver.getType(uri)?.trim()?.lowercase().orEmpty()
+    if (!mime.startsWith("image/")) return null
+
+    val raw =
+        runCatching {
+              resolver.openInputStream(uri)?.use { stream ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                  val n = stream.read(buf)
+                  if (n < 0) break
+                  total += n
+                  if (total > ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES) return null
+                  out.write(buf, 0, n)
+                }
+                out.toByteArray()
+              }
+            }
+            .getOrNull() ?: return null
+    if (raw.isEmpty()) return null
+
+    val direct = ContinuityPolicy.validateImageBytes(mime, raw).getOrNull()
+    if (direct != null) {
+      return ClipboardImage(direct, raw)
+    }
+    // Transcode other image formats (e.g. WebP / HEIC screenshots) to PNG if within the 10 MiB cap.
+    val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
+    val pngOut = ByteArrayOutputStream()
+    val encoded =
+        try {
+          if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, pngOut)) return null
+          pngOut.toByteArray()
+        } finally {
+          decoded.recycle()
+        }
+    if (encoded.isEmpty() || encoded.size > ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES) return null
+    return ClipboardImage("image/png", encoded)
+  }
+
+  fun writeClipboardImage(context: Context, mime: String, bytes: ByteArray): Uri? {
+    val validMime = ContinuityPolicy.validateImageBytes(mime, bytes).getOrNull() ?: return null
+    if (bytes.size > ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES) return null
+    val manager =
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    val appCtx = context.applicationContext
+    val dir = File(appCtx.cacheDir, "clipboard_images").apply { mkdirs() }
+    pruneOldImages(dir)
+    val ext = if (validMime == "image/jpeg") "jpg" else "png"
+    val target = File(dir, "clip-${System.currentTimeMillis()}.$ext")
+    return runCatching {
+          FileOutputStream(target).use { out ->
+            out.write(bytes)
+            out.flush()
+          }
+          val uri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.fileprovider", target)
+          manager.setPrimaryClip(ClipData.newUri(appCtx.contentResolver, "Vitruvian Remote", uri))
+          uri
+        }
+        .getOrElse {
+          runCatching { target.delete() }
+          null
+        }
+  }
+
+  private fun pruneOldImages(dir: File) {
+    val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+    files.drop(MAX_CACHED_IMAGES - 1).forEach { runCatching { it.delete() } }
   }
 }

@@ -27,13 +27,16 @@ import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.util.Base64
 import dev.vitruvian.remote.bridge.PhoneTool
 import dev.vitruvian.remote.bridge.PhoneTools
 import dev.vitruvian.remote.bridge.ToolResult
 import dev.vitruvian.remote.bridge.tool
+import dev.vitruvian.remote.state.BridgePolicy
 import dev.vitruvian.remote.state.CommsPolicy
 import dev.vitruvian.remote.state.ContinuityPolicy
 import dev.vitruvian.remote.state.ToolTier
+import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -54,6 +57,7 @@ public object CommsTools {
           telephonyAction(context),
           smsThreads(context),
           smsThread(context),
+          smsAttachment(context),
           contactsList(context),
       )
 
@@ -162,9 +166,10 @@ public object CommsTools {
 
   private data class ThreadAccum(
       val threadId: String,
-      val address: String,
-      val snippet: String,
-      val dateMs: Long,
+      var address: String,
+      val addresses: LinkedHashSet<String> = LinkedHashSet(),
+      var snippet: String,
+      var dateMs: Long,
       var unreadCount: Int,
   )
 
@@ -173,8 +178,8 @@ public object CommsTools {
           name = "sms.threads",
           tier = ToolTier.Read,
           description =
-              "Lists the newest SMS conversation threads with thread_id, snippet, address, " +
-                  "optional contact_name, date, and unread_count.",
+              "Lists the newest SMS/MMS conversation threads with thread_id, snippet, address, " +
+                  "optional addresses (group threads), contact_name, date, and unread_count.",
           inputSchema =
               """
               {"type":"object","properties":{
@@ -212,8 +217,8 @@ public object CommsTools {
                   val isRead = cursor.getInt(4) != 0
                   val existing = threads[threadId]
                   if (existing == null) {
-                    if (threads.size >= limit) continue
-                    threads[threadId] =
+                    if (threads.size >= limit * 2) continue
+                    val accum =
                         ThreadAccum(
                             threadId = threadId,
                             address = address,
@@ -221,42 +226,140 @@ public object CommsTools {
                             dateMs = dateMs,
                             unreadCount = if (isRead) 0 else 1,
                         )
-                  } else if (!isRead) {
-                    existing.unreadCount += 1
+                    if (address.isNotEmpty()) accum.addresses.add(address)
+                    threads[threadId] = accum
+                  } else {
+                    if (address.isNotEmpty()) existing.addresses.add(address)
+                    if (!isRead) existing.unreadCount += 1
+                  }
+                }
+              }
+
+              // Also scan recent MMS rows so MMS-only / group MMS threads appear with participants.
+              runCatching {
+                PhoneTools.query(
+                    context,
+                    Telephony.Mms.CONTENT_URI,
+                    arrayOf(
+                        Telephony.Mms._ID,
+                        Telephony.Mms.THREAD_ID,
+                        Telephony.Mms.DATE,
+                        Telephony.Mms.READ,
+                    ),
+                    null,
+                    null,
+                    "${Telephony.Mms.DATE} DESC",
+                ) { cursor ->
+                  var scanned = 0
+                  while (cursor.moveToNext() && scanned < 300) {
+                    scanned++
+                    val mmsId = cursor.getLong(0)
+                    val threadId = cursor.getLong(1).toString()
+                    if (threadId == "0") continue
+                    val dateMs = cursor.getLong(2) * 1000L
+                    val isRead = cursor.getInt(3) != 0
+                    val existing = threads[threadId]
+                    if (existing == null && threads.size >= limit * 2) continue
+                    val addrs = readMmsAddresses(context, mmsId)
+                    val primaryAddr = addrs.firstOrNull().orEmpty()
+                    if (existing == null) {
+                      val (textBody, parts) = readMmsPartsMetadata(context, mmsId)
+                      val snippetText =
+                          when {
+                            textBody.isNotBlank() -> CommsPolicy.clipField(textBody, 160)
+                            parts.any { it.mime.startsWith("image/") } -> "[Photo]"
+                            else -> "[MMS]"
+                          }
+                      val accum =
+                          ThreadAccum(
+                              threadId = threadId,
+                              address = primaryAddr,
+                              snippet = snippetText,
+                              dateMs = dateMs,
+                              unreadCount = if (isRead) 0 else 1,
+                          )
+                      accum.addresses.addAll(addrs)
+                      threads[threadId] = accum
+                    } else {
+                      existing.addresses.addAll(addrs)
+                      if (existing.address.isEmpty() && primaryAddr.isNotEmpty()) {
+                        existing.address = primaryAddr
+                      }
+                      if (dateMs > existing.dateMs) {
+                        val (textBody, parts) = readMmsPartsMetadata(context, mmsId)
+                        existing.dateMs = dateMs
+                        existing.snippet =
+                            when {
+                              textBody.isNotBlank() -> CommsPolicy.clipField(textBody, 160)
+                              parts.any { it.mime.startsWith("image/") } -> "[Photo]"
+                              else -> "[MMS]"
+                            }
+                      }
+                      if (!isRead) existing.unreadCount += 1
+                    }
                   }
                 }
               }
 
               val nameCache = HashMap<String, String?>()
               val rows = JSONArray()
-              threads.values.forEach { t ->
-                val contactName =
-                    nameCache.getOrPut(t.address) { ContactsLookup.resolveName(context, t.address) }
-                rows.put(
-                    JSONObject()
-                        .put("thread_id", t.threadId)
-                        .put("address", t.address)
-                        .put("contact_name", contactName.orEmpty())
-                        .put("snippet", t.snippet)
-                        .put("date", PhoneTools.iso(t.dateMs))
-                        .put("date_ms", t.dateMs)
-                        .put("unread_count", t.unreadCount))
-              }
+              threads.values
+                  .sortedByDescending { it.dateMs }
+                  .take(limit)
+                  .forEach { t ->
+                    val contactName =
+                        if (t.addresses.size <= 1) {
+                          nameCache.getOrPut(t.address) {
+                            ContactsLookup.resolveName(context, t.address)
+                          }
+                        } else {
+                          t.addresses
+                              .mapNotNull { addr ->
+                                nameCache.getOrPut(addr) {
+                                  ContactsLookup.resolveName(context, addr)
+                                } ?: addr.takeIf { it.isNotEmpty() }
+                              }
+                              .joinToString(", ")
+                              .takeIf { it.isNotBlank() }
+                        }
+                    val obj =
+                        JSONObject()
+                            .put("thread_id", t.threadId)
+                            .put("address", t.address)
+                            .put("contact_name", contactName.orEmpty())
+                            .put("snippet", t.snippet)
+                            .put("date", PhoneTools.iso(t.dateMs))
+                            .put("date_ms", t.dateMs)
+                            .put("unread_count", t.unreadCount)
+                    if (t.addresses.size > 1) {
+                      val addrArr = JSONArray()
+                      t.addresses.forEach { addrArr.put(it) }
+                      obj.put("addresses", addrArr)
+                    }
+                    rows.put(obj)
+                  }
               ToolResult(JSONObject().put("threads", rows).put("count", rows.length()).toString())
             }
       }
 
   // --- sms.thread -------------------------------------------------------
 
+  private data class MmsPartMeta(
+      val partId: String,
+      val mime: String,
+      val size: Long,
+  )
+
   private data class ThreadMsg(
       val id: String,
       val kind: String,
       val address: String,
+      val addresses: List<String> = emptyList(),
       val body: String,
       val dateMs: Long,
       val direction: String,
       val read: Boolean,
-      val mmsParts: List<Pair<String, Long>> = emptyList(),
+      val mmsParts: List<MmsPartMeta> = emptyList(),
   )
 
   private fun smsThread(context: Context): PhoneTool =
@@ -265,7 +368,7 @@ public object CommsTools {
           tier = ToolTier.Read,
           description =
               "Reads messages in one SMS/MMS thread (paginated with limit and optional before_ms), " +
-                  "including MMS part mime/size metadata without inline binary blobs.",
+                  "including MMS part_id/mime/size metadata without inline binary blobs.",
           inputSchema =
               """
               {"type":"object","required":["thread_id"],"properties":{
@@ -329,7 +432,7 @@ public object CommsTools {
                 }
               }
 
-              // Include MMS messages with part MIME/size metadata (no binary payloads).
+              // Include MMS messages with part_id/MIME/size metadata (no binary payloads).
               val beforeSec = beforeMs / 1000L
               val mmsSel =
                   if (beforeMs > 0L) "${Telephony.Mms.THREAD_ID} = ? AND ${Telephony.Mms.DATE} < ?"
@@ -358,11 +461,13 @@ public object CommsTools {
                   val direction =
                       if (box == Telephony.Mms.MESSAGE_BOX_INBOX) "incoming" else "outgoing"
                   val (textBody, parts) = readMmsPartsMetadata(context, mmsId)
+                  val mmsAddrs = readMmsAddresses(context, mmsId)
                   collected.add(
                       ThreadMsg(
                           id = "mms-$mmsId",
                           kind = "mms",
-                          address = "",
+                          address = mmsAddrs.firstOrNull().orEmpty(),
+                          addresses = mmsAddrs,
                           body = textBody,
                           dateMs = dateMs,
                           direction = direction,
@@ -386,10 +491,19 @@ public object CommsTools {
                         .put("date_ms", msg.dateMs)
                         .put("direction", msg.direction)
                         .put("read", msg.read)
+                if (msg.addresses.size > 1) {
+                  val addrsArr = JSONArray()
+                  msg.addresses.forEach { addrsArr.put(it) }
+                  obj.put("addresses", addrsArr)
+                }
                 if (msg.mmsParts.isNotEmpty()) {
                   val partsArr = JSONArray()
-                  msg.mmsParts.forEach { (mime, size) ->
-                    partsArr.put(JSONObject().put("mime", mime).put("size", size))
+                  msg.mmsParts.forEach { part ->
+                    partsArr.put(
+                        JSONObject()
+                            .put("part_id", part.partId)
+                            .put("mime", part.mime)
+                            .put("size", part.size))
                   }
                   obj.put("mms_parts", partsArr)
                 }
@@ -404,11 +518,36 @@ public object CommsTools {
             }
       }
 
+  private fun readMmsAddresses(context: Context, mmsId: Long): List<String> {
+    val out = ArrayList<String>()
+    val seen = HashSet<String>()
+    runCatching {
+      PhoneTools.query(
+          context,
+          Uri.parse("content://mms/$mmsId/addr"),
+          arrayOf("address"),
+          null,
+          null,
+          null,
+      ) { cursor ->
+        while (cursor.moveToNext()) {
+          val addr = cursor.getString(0).orEmpty().trim()
+          if (addr.isNotEmpty() &&
+              !addr.equals("insert-address-token", ignoreCase = true) &&
+              seen.add(addr)) {
+            out.add(addr)
+          }
+        }
+      }
+    }
+    return out
+  }
+
   private fun readMmsPartsMetadata(
       context: Context,
       mmsId: Long,
-  ): Pair<String, List<Pair<String, Long>>> {
-    val parts = ArrayList<Pair<String, Long>>()
+  ): Pair<String, List<MmsPartMeta>> {
+    val parts = ArrayList<MmsPartMeta>()
     val textParts = ArrayList<String>()
     PhoneTools.query(
         context,
@@ -419,17 +558,117 @@ public object CommsTools {
         null,
     ) { cursor ->
       while (cursor.moveToNext()) {
+        val partId = cursor.getLong(0).toString()
         val mime = cursor.getString(1).orEmpty().ifBlank { "application/octet-stream" }
         val txt = cursor.getString(2).orEmpty()
         val size = cursor.getLong(3)
         if (mime == "text/plain" && txt.isNotBlank()) {
           textParts.add(txt)
         }
-        parts.add(mime to size)
+        parts.add(MmsPartMeta(partId = partId, mime = mime, size = size))
       }
     }
     return textParts.joinToString("\n") to parts
   }
+
+  // --- sms.attachment ---------------------------------------------------
+
+  private fun smsAttachment(context: Context): PhoneTool =
+      tool(
+          name = "sms.attachment",
+          tier = ToolTier.Read,
+          description =
+              "Reads an MMS image attachment part by part_id (PNG, JPEG, GIF, or WebP, bounded <= 5 MiB base64). " +
+                  BridgePolicy.UNTRUSTED,
+          inputSchema =
+              """
+              {"type":"object","required":["part_id"],"properties":{
+                "part_id":{"type":"string","description":"Numeric MMS part_id from sms.thread mms_parts"}
+              }}
+              """
+                  .trimIndent(),
+      ) { args ->
+        val partId =
+            CommsPolicy.parseNumericPartId(args.optString("part_id"))
+                ?: return@tool ToolResult("valid numeric \"part_id\" is required", isError = true)
+        PhoneTools.requirePermission(context, "read_sms")
+            ?: run {
+              val partUri = Uri.parse("content://mms/part/$partId")
+              var rawMime: String? = null
+              PhoneTools.query(
+                  context,
+                  partUri,
+                  arrayOf("_id", "ct"),
+                  null,
+                  null,
+                  null,
+              ) { cursor ->
+                if (cursor.moveToFirst()) {
+                  rawMime = cursor.getString(1)
+                }
+              }
+              val normalizedMime =
+                  CommsPolicy.normalizeMmsImageMime(rawMime)
+                      ?: return@tool ToolResult(
+                          if (rawMime == null) "MMS part $partId not found."
+                          else "Unsupported MMS part MIME '${rawMime.orEmpty()}'.",
+                          isError = true,
+                      )
+              val bytes =
+                  runCatching {
+                        context.contentResolver.openInputStream(partUri)?.use { stream ->
+                          val out = ByteArrayOutputStream()
+                          val buf = ByteArray(16 * 1024)
+                          var total = 0
+                          while (true) {
+                            val n = stream.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > CommsPolicy.MAX_MMS_ATTACHMENT_RAW_BYTES) {
+                              return@tool ToolResult(
+                                  "MMS attachment exceeds 5 MiB base64 limit.",
+                                  isError = true,
+                              )
+                            }
+                            out.write(buf, 0, n)
+                          }
+                          out.toByteArray()
+                        }
+                      }
+                      .getOrElse { failure ->
+                        return@tool ToolResult(
+                            "Could not read MMS part $partId: ${failure.message}",
+                            isError = true,
+                        )
+                      }
+                      ?: return@tool ToolResult(
+                          "MMS part $partId stream is unavailable.",
+                          isError = true,
+                      )
+              val validMime =
+                  ContinuityPolicy.validateImageBytes(normalizedMime, bytes, allowGifWebp = true)
+                      .getOrElse { err ->
+                        return@tool ToolResult(
+                            err.message ?: "Invalid MMS image payload.",
+                            isError = true,
+                        )
+                      }
+              val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+              if (b64.length > CommsPolicy.MAX_MMS_ATTACHMENT_BASE64_CHARS) {
+                return@tool ToolResult(
+                    "MMS attachment exceeds 5 MiB base64 limit.",
+                    isError = true,
+                )
+              }
+              ToolResult(
+                  JSONObject()
+                      .put("part_id", partId)
+                      .put("mime", validMime)
+                      .put("bytes", bytes.size)
+                      .put("base64", b64)
+                      .toString())
+            }
+      }
 
   // --- contacts.list ----------------------------------------------------
 

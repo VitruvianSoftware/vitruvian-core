@@ -20,6 +20,8 @@
 
 package dev.vitruvian.remote.bridge
 
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -51,6 +53,8 @@ import android.speech.tts.UtteranceProgressListener
 import android.telephony.SmsManager
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.texttospeech.SpeechSynthesis
@@ -60,11 +64,16 @@ import com.google.mlkit.genai.texttospeech.SpeechSynthesizerRequest
 import com.google.mlkit.genai.texttospeech.SpeechSynthesizerResponse
 import com.google.mlkit.genai.texttospeech.VoiceInfo
 import dev.vitruvian.remote.state.BridgePolicy
+import dev.vitruvian.remote.state.CommsPolicy
+import dev.vitruvian.remote.state.ContinuityPolicy
 import dev.vitruvian.remote.state.Derive
 import dev.vitruvian.remote.state.PhoneVoiceOption
 import dev.vitruvian.remote.state.ToolDescriptor
 import dev.vitruvian.remote.state.ToolTier
 import dev.vitruvian.remote.state.readPhoneVoice
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -308,39 +317,262 @@ public object PhoneTools {
 
   // --- sms.send ---------------------------------------------------------
 
+  private val mmsSendSeq = AtomicInteger(0)
+
   private fun smsSend(context: Context): PhoneTool =
       tool(
           name = "sms.send",
           tier = ToolTier.Outbound,
-          description = "Sends a text message from this phone.",
+          description =
+              "Sends an SMS or group/media MMS message from this phone (supports optional addresses array and media_base64 + media_mime).",
           inputSchema =
               """
-              {"type":"object","required":["to","body"],"properties":{
-                "to":{"type":"string","description":"The phone number to text"},
-                "body":{"type":"string","description":"The message"}
+              {"type":"object","properties":{
+                "to":{"type":"string","description":"Primary recipient phone number"},
+                "addresses":{"type":"array","items":{"type":"string"},"description":"Optional multi-recipient addresses for group messaging"},
+                "body":{"type":"string","description":"The message text"},
+                "media_base64":{"type":"string","description":"Optional base64-encoded PNG/JPEG/GIF/WebP image attachment (<= 5 MiB base64)"},
+                "media_mime":{"type":"string","description":"MIME type of media_base64 (image/png, image/jpeg, image/gif, image/webp)"}
               }}
               """
                   .trimIndent(),
       ) { args ->
-        val to = args.optString("to").trim()
-        val body = args.optString("body")
-        when {
-          to.isBlank() || body.isBlank() ->
-              ToolResult("\"to\" and \"body\" are both required", true)
-          else ->
-              requirePermission(context, "send_sms")
-                  ?: runCatching {
-                        sendMultipartSms(context, to, body)
-                        ToolResult(
-                            JSONObject()
-                                .put("sent", true)
-                                .put("to", to)
-                                .put("parts", smsManager(context).divideMessage(body).size)
-                                .toString())
-                      }
-                      .getOrElse { ToolResult("could not send: ${it.message}", true) }
+        val rawTo = args.optString("to").trim()
+        val rawAddresses = ArrayList<String>()
+        val addrsJson = args.optJSONArray("addresses")
+        if (addrsJson != null) {
+          for (i in 0 until addrsJson.length()) {
+            val item = addrsJson.optString(i).trim()
+            if (item.isNotEmpty()) rawAddresses.add(item)
+          }
         }
+        val recipients = CommsPolicy.resolveSmsRecipients(rawTo, rawAddresses)
+        val body = args.optString("body").ifBlank { args.optString("text") }
+        val mediaB64 = args.optString("media_base64").trim()
+        val mediaMimeRaw = args.optString("media_mime").trim().ifBlank { null }
+
+        if (recipients.isEmpty()) {
+          return@tool ToolResult("\"to\" or \"addresses\" is required", true)
+        }
+        if (body.isBlank() && mediaB64.isEmpty()) {
+          return@tool ToolResult("\"body\" or \"media_base64\" is required", true)
+        }
+        if (body.length > CommsPolicy.MAX_SMS_TEXT_CHARS) {
+          return@tool ToolResult("SMS text exceeds 4 KiB limit.", true)
+        }
+        requirePermission(context, "send_sms")
+            ?: runCatching {
+                  if (mediaB64.isNotEmpty()) {
+                    if (mediaB64.length > CommsPolicy.MAX_MMS_ATTACHMENT_BASE64_CHARS) {
+                      return@runCatching ToolResult(
+                          "MMS media_base64 exceeds 5 MiB limit.",
+                          isError = true,
+                      )
+                    }
+                    val mediaBytes =
+                        runCatching { Base64.decode(mediaB64, Base64.DEFAULT) }
+                            .getOrElse {
+                              return@runCatching ToolResult(
+                                  "Invalid media_base64 payload.",
+                                  isError = true,
+                              )
+                            }
+                    val validMime =
+                        ContinuityPolicy.validateImageBytes(
+                                mediaMimeRaw, mediaBytes, allowGifWebp = true)
+                            .getOrElse { err ->
+                              return@runCatching ToolResult(
+                                  err.message ?: "Invalid MMS image payload.",
+                                  isError = true,
+                              )
+                            }
+                    sendMultimediaMms(context, recipients, body, validMime, mediaBytes)
+                  } else if (recipients.size > 1) {
+                    var totalParts = 0
+                    for (recipient in recipients) {
+                      totalParts += sendMultipartSms(context, recipient, body)
+                    }
+                    val addrsArr = org.json.JSONArray()
+                    recipients.forEach { addrsArr.put(it) }
+                    ToolResult(
+                        JSONObject()
+                            .put("sent", true)
+                            .put("mode", "multi_sms")
+                            .put("to", recipients.first())
+                            .put("addresses", addrsArr)
+                            .put("parts", totalParts)
+                            .toString())
+                  } else {
+                    val parts = sendMultipartSms(context, recipients.first(), body)
+                    ToolResult(
+                        JSONObject()
+                            .put("sent", true)
+                            .put("mode", "sms")
+                            .put("to", recipients.first())
+                            .put("parts", parts)
+                            .toString())
+                  }
+                }
+                .getOrElse { ToolResult("could not send: ${it.message}", true) }
       }
+
+  private fun sendMultimediaMms(
+      context: Context,
+      recipients: List<String>,
+      body: String,
+      mediaMime: String,
+      mediaBytes: ByteArray,
+  ): ToolResult {
+    val appCtx = context.applicationContext
+    val dir = File(appCtx.cacheDir, "mms_drafts").apply { mkdirs() }
+    val seq = mmsSendSeq.incrementAndGet()
+    val pduFile = File(dir, "mms-$seq.pdu")
+    val action = "${appCtx.packageName}.MMS_SENT.$seq"
+    val latch = CountDownLatch(1)
+    var resultCode = Int.MIN_VALUE
+    var errorMessage: String? = null
+
+    val receiver =
+        object : BroadcastReceiver() {
+          override fun onReceive(ctx: Context?, intent: Intent?) {
+            resultCode = getResultCode()
+            val httpStatus = intent?.getIntExtra(SmsManager.EXTRA_MMS_HTTP_STATUS, -1) ?: -1
+            if (resultCode != Activity.RESULT_OK) {
+              errorMessage =
+                  "Carrier/OS blocked or rejected programmatic MMS (result=$resultCode, http=$httpStatus). Android requires carrier MMS support or default SMS app role on some devices."
+            }
+            latch.countDown()
+          }
+        }
+
+    return try {
+      val pdu = buildMmsSendReqPdu(recipients, body, mediaMime, mediaBytes)
+      FileOutputStream(pduFile).use { out ->
+        out.write(pdu)
+        out.flush()
+      }
+      val uri = FileProvider.getUriForFile(appCtx, "${appCtx.packageName}.fileprovider", pduFile)
+      ContextCompat.registerReceiver(
+          appCtx,
+          receiver,
+          IntentFilter(action),
+          ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
+      val sentIntent = Intent(action).setPackage(appCtx.packageName)
+      val piFlags =
+          PendingIntent.FLAG_UPDATE_CURRENT or
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+      val pending = PendingIntent.getBroadcast(appCtx, seq, sentIntent, piFlags)
+      smsManager(appCtx).sendMultimediaMessage(appCtx, uri, null, null, pending)
+      val completed = latch.await(20, TimeUnit.SECONDS)
+      if (!completed) {
+        return ToolResult(
+            "Timed out waiting for Android/carrier MMS confirmation (carrier or OS may block background programmatic MMS).",
+            isError = true,
+        )
+      }
+      if (resultCode != Activity.RESULT_OK) {
+        return ToolResult(
+            errorMessage ?: "Carrier/OS rejected programmatic MMS (code $resultCode).",
+            isError = true,
+        )
+      }
+      val addrsArr = JSONArray()
+      recipients.forEach { addrsArr.put(it) }
+      ToolResult(
+          JSONObject()
+              .put("sent", true)
+              .put("mode", "mms")
+              .put("to", recipients.first())
+              .put("addresses", addrsArr)
+              .put("media_mime", mediaMime)
+              .put("media_bytes", mediaBytes.size)
+              .toString())
+    } catch (se: SecurityException) {
+      ToolResult(
+          "Programmatic MMS blocked by Android OS (${se.message ?: "SecurityException"}).",
+          isError = true,
+      )
+    } catch (t: Throwable) {
+      ToolResult(
+          "Programmatic MMS failed (${t.message ?: t::class.simpleName}).",
+          isError = true,
+      )
+    } finally {
+      runCatching { appCtx.unregisterReceiver(receiver) }
+      runCatching { pduFile.delete() }
+    }
+  }
+
+  /** Encodes a minimal WAP-209 `m-send-req` binary MMS PDU with optional text + image part. */
+  private fun buildMmsSendReqPdu(
+      recipients: List<String>,
+      body: String,
+      mediaMime: String,
+      mediaBytes: ByteArray,
+  ): ByteArray {
+    val out = ByteArrayOutputStream()
+    fun writeUintVar(value: Int) {
+      var v = value
+      val bytes = ByteArray(5)
+      var idx = 4
+      bytes[idx] = (v and 0x7f).toByte()
+      v = v ushr 7
+      while (v > 0 && idx > 0) {
+        idx--
+        bytes[idx] = ((v and 0x7f) or 0x80).toByte()
+        v = v ushr 7
+      }
+      out.write(bytes, idx, 5 - idx)
+    }
+    fun writeTextString(s: String) {
+      out.write(s.toByteArray(Charsets.UTF_8))
+      out.write(0)
+    }
+    // X-Mms-Message-Type: m-send-req (0x80)
+    out.write(0x8c)
+    out.write(0x80)
+    // X-Mms-Transaction-ID
+    out.write(0x98)
+    writeTextString("vt-${System.currentTimeMillis()}")
+    // X-Mms-MMS-Version: 1.0 (0x90)
+    out.write(0x8d)
+    out.write(0x90)
+    // From: insert-address-token (length 1, 0x81)
+    out.write(0x89)
+    out.write(0x01)
+    out.write(0x81)
+    // To (repeated for each recipient)
+    for (addr in recipients) {
+      out.write(0x97)
+      val formatted = if ('@' in addr || addr.endsWith("/TYPE=PLMN")) addr else "$addr/TYPE=PLMN"
+      writeTextString(formatted)
+    }
+    // Content-Type: application/vnd.wap.multipart.mixed (well-known 0x23 -> 0xa3)
+    out.write(0x84)
+    out.write(0xa3)
+
+    val parts = ArrayList<Pair<ByteArray, ByteArray>>()
+    if (body.isNotBlank()) {
+      val hdr = ByteArrayOutputStream()
+      hdr.write("text/plain".toByteArray(Charsets.US_ASCII))
+      hdr.write(0)
+      parts.add(hdr.toByteArray() to body.toByteArray(Charsets.UTF_8))
+    }
+    val imgHdr = ByteArrayOutputStream()
+    imgHdr.write(mediaMime.toByteArray(Charsets.US_ASCII))
+    imgHdr.write(0)
+    parts.add(imgHdr.toByteArray() to mediaBytes)
+
+    writeUintVar(parts.size)
+    for ((hdrBytes, dataBytes) in parts) {
+      writeUintVar(hdrBytes.size)
+      writeUintVar(dataBytes.size)
+      out.write(hdrBytes)
+      out.write(dataBytes)
+    }
+    return out.toByteArray()
+  }
 
   internal fun sendMultipartSms(context: Context, to: String, body: String): Int {
     val manager = smsManager(context)

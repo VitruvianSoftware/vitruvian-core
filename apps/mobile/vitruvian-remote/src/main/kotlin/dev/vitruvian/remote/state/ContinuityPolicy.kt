@@ -32,8 +32,68 @@ public object ContinuityPolicy {
   public const val MAX_SHARE_FILE_BYTES: Long = 256L * 1024L * 1024L
   public const val MAX_URL_BYTES: Int = 2048
   public const val MAX_CLIPBOARD_BYTES: Int = 64 * 1024
+  public const val MAX_CLIPBOARD_IMAGE_BYTES: Int = 10 * 1024 * 1024
   public const val BATTERY_DELTA_THRESHOLD: Int = 5
   public const val RING_TIMEOUT_MS: Long = 60_000L
+
+  /**
+   * Validates raw image bytes against PNG/JPEG (or GIF/WebP when [allowGifWebp] is true) magic
+   * headers and an optional declared MIME type, returning the canonical MIME string.
+   */
+  public fun validateImageBytes(
+      mime: String?,
+      bytes: ByteArray,
+      allowGifWebp: Boolean = false,
+  ): Result<String> {
+    if (bytes.isEmpty()) return Result.failure(IllegalArgumentException("Image payload is empty."))
+    val detected =
+        when {
+          bytes.size >= 8 &&
+              bytes[0] == 0x89.toByte() &&
+              bytes[1] == 'P'.code.toByte() &&
+              bytes[2] == 'N'.code.toByte() &&
+              bytes[3] == 'G'.code.toByte() &&
+              bytes[4] == 0x0d.toByte() &&
+              bytes[5] == 0x0a.toByte() &&
+              bytes[6] == 0x1a.toByte() &&
+              bytes[7] == 0x0a.toByte() -> "image/png"
+          bytes.size >= 3 &&
+              bytes[0] == 0xff.toByte() &&
+              bytes[1] == 0xd8.toByte() &&
+              bytes[2] == 0xff.toByte() -> "image/jpeg"
+          allowGifWebp &&
+              bytes.size >= 6 &&
+              (bytes.sliceArray(0 until 6).contentEquals("GIF87a".toByteArray()) ||
+                  bytes.sliceArray(0 until 6).contentEquals("GIF89a".toByteArray())) -> "image/gif"
+          allowGifWebp &&
+              bytes.size >= 12 &&
+              bytes.sliceArray(0 until 4).contentEquals("RIFF".toByteArray()) &&
+              bytes.sliceArray(8 until 12).contentEquals("WEBP".toByteArray()) -> "image/webp"
+          else -> null
+        }
+            ?: return Result.failure(
+                IllegalArgumentException(
+                    if (allowGifWebp) "Image payload must be PNG, JPEG, GIF, or WebP."
+                    else "Image payload must be PNG or JPEG."))
+    val rawMime = mime?.trim()?.lowercase().orEmpty()
+    if (rawMime.isNotEmpty()) {
+      val normalized =
+          when (rawMime) {
+            "image/png" -> "image/png"
+            "image/jpeg",
+            "image/jpg" -> "image/jpeg"
+            "image/gif" -> if (allowGifWebp) "image/gif" else null
+            "image/webp" -> if (allowGifWebp) "image/webp" else null
+            else -> null
+          } ?: return Result.failure(IllegalArgumentException("Unsupported image MIME '$rawMime'."))
+      if (normalized != detected) {
+        return Result.failure(
+            IllegalArgumentException(
+                "Declared MIME $normalized does not match image header ($detected)."))
+      }
+    }
+    return Result.success(detected)
+  }
 
   public fun sha256Hex(text: String): String = sha256Hex(text.toByteArray(Charsets.UTF_8))
 
@@ -146,16 +206,26 @@ public class ClipboardEchoSuppressor {
   private var lastReceivedHash: String? = null
 
   public fun recordReceivedFromMac(text: String) {
-    val hash = ContinuityPolicy.sha256Hex(text)
+    recordReceivedFromMacHash(ContinuityPolicy.sha256Hex(text))
+  }
+
+  public fun recordReceivedFromMacHash(hash: String) {
+    val norm = hash.trim().lowercase()
+    if (norm.isEmpty()) return
     synchronized(lock) {
-      lastReceivedHash = hash
-      lastPushedHash = hash
+      lastReceivedHash = norm
+      lastPushedHash = norm
     }
   }
 
   public fun recordPushedToMac(text: String) {
-    val hash = ContinuityPolicy.sha256Hex(text)
-    synchronized(lock) { lastPushedHash = hash }
+    recordPushedToMacHash(ContinuityPolicy.sha256Hex(text))
+  }
+
+  public fun recordPushedToMacHash(hash: String) {
+    val norm = hash.trim().lowercase()
+    if (norm.isEmpty()) return
+    synchronized(lock) { lastPushedHash = norm }
   }
 
   public fun shouldPushForeground(text: String): Boolean {
@@ -163,7 +233,18 @@ public class ClipboardEchoSuppressor {
         text.toByteArray(Charsets.UTF_8).size > ContinuityPolicy.MAX_CLIPBOARD_BYTES) {
       return false
     }
-    val hash = ContinuityPolicy.sha256Hex(text)
+    return shouldPushForegroundHash(ContinuityPolicy.sha256Hex(text))
+  }
+
+  public fun shouldPushForegroundBytes(
+      bytes: ByteArray,
+      maxBytes: Int = ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES,
+  ): Boolean {
+    if (bytes.isEmpty() || bytes.size > maxBytes) return false
+    return shouldPushForegroundHash(ContinuityPolicy.sha256Hex(bytes))
+  }
+
+  private fun shouldPushForegroundHash(hash: String): Boolean {
     synchronized(lock) {
       if (hash == lastReceivedHash || hash == lastPushedHash) return false
       lastPushedHash = hash
@@ -176,7 +257,17 @@ public class ClipboardEchoSuppressor {
         text.toByteArray(Charsets.UTF_8).size > ContinuityPolicy.MAX_CLIPBOARD_BYTES) {
       return false
     }
-    val computed = ContinuityPolicy.sha256Hex(text)
+    return shouldAcceptFromMacBytes(
+        text.toByteArray(Charsets.UTF_8), hash, ContinuityPolicy.MAX_CLIPBOARD_BYTES)
+  }
+
+  public fun shouldAcceptFromMacBytes(
+      bytes: ByteArray,
+      hash: String? = null,
+      maxBytes: Int = ContinuityPolicy.MAX_CLIPBOARD_IMAGE_BYTES,
+  ): Boolean {
+    if (bytes.isEmpty() || bytes.size > maxBytes) return false
+    val computed = ContinuityPolicy.sha256Hex(bytes)
     if (!hash.isNullOrBlank() && !hash.equals(computed, ignoreCase = true)) {
       return false
     }

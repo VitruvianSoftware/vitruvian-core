@@ -43,6 +43,7 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let pingPhone = "pingPhone"
         public static let ringPhone = "ringPhone"
         public static let shareFileToPhone = "shareFileToPhone"
+        public static let shareFinderSelection = "shareFinderSelection"
         public static let toggleClipboardSync = "toggleClipboardSync"
         public static let silenceIncomingCall = "silenceIncomingCall"
         public static let togglePauseOnCall = "togglePauseOnCall"
@@ -58,6 +59,7 @@ public final class RemoteToolController: @unchecked Sendable {
             pingPhone,
             ringPhone,
             shareFileToPhone,
+            shareFinderSelection,
             toggleClipboardSync,
             silenceIncomingCall,
             togglePauseOnCall,
@@ -78,6 +80,7 @@ public final class RemoteToolController: @unchecked Sendable {
     private let macEventsSubscriber: MacEventsSubscriber
     private var presenterOverlay: PresenterOverlayWindow?
     private let pickShareFile: @Sendable () -> URL?
+    private let resolveFinderOrClipboardFiles: @Sendable () -> [URL]
     private let saveDownloadedFile: @Sendable (String, Data) -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
@@ -110,6 +113,8 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var smsRecipientDraft: String = ""
     public private(set) var smsBodyDraft: String = ""
     public private(set) var smsConfirmingSend: Bool = false
+    public private(set) var smsAttachmentsByPartId: [String: SmsAttachmentItem] = [:]
+    public private(set) var smsAttachmentDraft: RemotePages.SmsComposerAttachment?
     public private(set) var phoneMedia: PhoneMediaState = PhoneMediaState()
     public private(set) var phoneVolume: PhoneVolumeState = PhoneVolumeState()
     public private(set) var macCommands: MacCommandsState = MacCommandsState()
@@ -140,6 +145,7 @@ public final class RemoteToolController: @unchecked Sendable {
         slice4Client: Slice4Client? = nil,
         clipboardWatcher: ClipboardWatcher? = nil,
         pickShareFile: (@Sendable () -> URL?)? = nil,
+        resolveFinderOrClipboardFiles: (@Sendable () -> [URL])? = nil,
         saveDownloadedFile: (@Sendable (String, Data) -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
         resolveTailscaleAddress: @escaping @Sendable () -> String? = QRPairing.tailscaleAddress,
@@ -163,6 +169,7 @@ public final class RemoteToolController: @unchecked Sendable {
         self.clipboardWatcher = clipboardWatcher ?? ClipboardWatcher()
         self.macEventsSubscriber = MacEventsSubscriber(baseURL: resolvedContinuity.baseURL, tokenURL: profile.tokenURL)
         self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
+        self.resolveFinderOrClipboardFiles = resolveFinderOrClipboardFiles ?? RemoteToolController.defaultResolveFinderOrClipboardFiles
         self.saveDownloadedFile = saveDownloadedFile ?? RemoteToolController.defaultSaveDownloadedFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
@@ -448,6 +455,13 @@ public final class RemoteToolController: @unchecked Sendable {
                         let pct = (obj["percent"] as? Int) ?? 0
                         self.notice = "\(name) battery low (\(pct)%)."
                     }
+                } else if eventName == "clipboard.image" {
+                    if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                       let sha = obj["sha256"] as? String,
+                       !sha.isEmpty
+                    {
+                        self.clipboardWatcher.suppressRemoteEcho(hash: sha)
+                    }
                 }
             }
         }
@@ -534,6 +548,8 @@ public final class RemoteToolController: @unchecked Sendable {
             smsRecipientDraft: smsRecipientDraft,
             smsBodyDraft: smsBodyDraft,
             smsConfirmingSend: smsConfirmingSend,
+            smsAttachmentsByPartId: smsAttachmentsByPartId,
+            smsAttachmentDraft: smsAttachmentDraft,
             phoneMedia: phoneMedia,
             phoneVolume: phoneVolume,
             macCommands: macCommands,
@@ -580,10 +596,8 @@ public final class RemoteToolController: @unchecked Sendable {
            case .success(let threads) = commsClient.fetchSmsThreads(limit: 30)
         {
             smsThreads = threads
-            if let sel = selectedSmsThreadId,
-               case .success(let msgs) = commsClient.fetchSmsMessages(threadId: sel, limit: 50)
-            {
-                smsMessages = msgs
+            if let sel = selectedSmsThreadId {
+                loadSmsMessagesAndAttachments(threadId: sel)
             }
         }
         return RemotePages.smsPage(currentState())
@@ -978,6 +992,14 @@ public final class RemoteToolController: @unchecked Sendable {
                 }
             } else {
                 return .keep
+            }
+
+        case RemotePages.Block.islandShareFinderOrClipboard:
+            switch shareFinderOrClipboardToPhone() {
+            case .success(let msg):
+                notice = msg
+            case .failure(let err):
+                notice = err.userMessage
             }
 
         case RemotePages.Block.islandToggleClipboardSync, RemotePages.Block.clipboardSyncToggle:
@@ -1401,9 +1423,7 @@ public final class RemoteToolController: @unchecked Sendable {
                 smsConfirmingSend = false
                 if let match = smsThreads.first(where: { $0.address.contains(num) || num.contains($0.address) }) {
                     selectedSmsThreadId = match.threadId
-                    if case .success(let msgs) = commsClient.fetchSmsMessages(threadId: match.threadId) {
-                        smsMessages = msgs
-                    }
+                    loadSmsMessagesAndAttachments(threadId: match.threadId)
                 }
                 notice = "Selected \(contact.name) (\(num))."
             } else {
@@ -1420,10 +1440,8 @@ public final class RemoteToolController: @unchecked Sendable {
             switch commsClient.fetchSmsThreads(limit: 30) {
             case .success(let threads):
                 smsThreads = threads
-                if let sel = selectedSmsThreadId,
-                   case .success(let msgs) = commsClient.fetchSmsMessages(threadId: sel)
-                {
-                    smsMessages = msgs
+                if let sel = selectedSmsThreadId {
+                    loadSmsMessagesAndAttachments(threadId: sel)
                 }
                 notice = "Loaded \(threads.count) SMS thread(s)."
             case .failure(let err):
@@ -1435,14 +1453,10 @@ public final class RemoteToolController: @unchecked Sendable {
             guard let idx = Int(idxStr), smsThreads.indices.contains(idx) else { return .keep }
             let thread = smsThreads[idx]
             selectedSmsThreadId = thread.threadId
-            smsRecipientDraft = thread.address
+            let addrs = thread.resolvedAddresses
+            smsRecipientDraft = addrs.count > 1 ? addrs.joined(separator: ", ") : thread.address
             smsConfirmingSend = false
-            switch commsClient.fetchSmsMessages(threadId: thread.threadId) {
-            case .success(let msgs):
-                smsMessages = msgs
-            case .failure(let err):
-                notice = err.userMessage
-            }
+            loadSmsMessagesAndAttachments(threadId: thread.threadId, reportErrors: true)
 
         case RemotePages.Block.smsComposerBody:
             if let text = event.text {
@@ -1452,6 +1466,22 @@ public final class RemoteToolController: @unchecked Sendable {
                 }
             }
 
+        case RemotePages.Block.smsAttachImage:
+            guard let fileURL = pickShareFile() else { return .keep }
+            switch Self.prepareSmsImageAttachment(url: fileURL) {
+            case .success(let att):
+                smsAttachmentDraft = att
+                smsConfirmingSend = false
+                notice = "Attached \(att.filename) (\(att.bytes) bytes)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case RemotePages.Block.smsClearAttachment:
+            smsAttachmentDraft = nil
+            smsConfirmingSend = false
+            notice = "Removed attached image."
+
         case RemotePages.Block.smsReviewSend:
             beginSmsSendReview()
 
@@ -1460,21 +1490,30 @@ public final class RemoteToolController: @unchecked Sendable {
             notice = "Cancelled SMS send."
 
         case RemotePages.Block.smsConfirmSend:
-            let to = smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let recipients = RemotePages.parseSmsRecipients(smsRecipientDraft)
             let body = smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let attachment = smsAttachmentDraft
             smsConfirmingSend = false
-            guard !to.isEmpty, !body.isEmpty else {
-                notice = "Recipient number and message text are required."
+            guard let primaryTo = recipients.first, (!body.isEmpty || attachment != nil) else {
+                notice = "Recipient number and message text or image attachment are required."
                 break
             }
-            switch commsClient.sendSms(to: to, text: body) {
+            switch commsClient.sendSms(
+                to: primaryTo,
+                addresses: recipients.count > 1 ? recipients : [],
+                text: body,
+                mediaBase64: attachment?.base64,
+                mediaMime: attachment?.mime
+            ) {
             case .success:
                 smsBodyDraft = ""
-                notice = "SMS sent to \(to)."
-                if let sel = selectedSmsThreadId,
-                   case .success(let msgs) = commsClient.fetchSmsMessages(threadId: sel)
-                {
-                    smsMessages = msgs
+                smsAttachmentDraft = nil
+                let targetLabel = recipients.count > 1 ? "\(recipients.count) recipients" : primaryTo
+                notice = attachment != nil || recipients.count > 1
+                    ? "MMS sent to \(targetLabel)."
+                    : "SMS sent to \(targetLabel)."
+                if let sel = selectedSmsThreadId {
+                    loadSmsMessagesAndAttachments(threadId: sel)
                 }
             case .failure(let err):
                 notice = err.userMessage
@@ -1570,6 +1609,13 @@ public final class RemoteToolController: @unchecked Sendable {
             switch continuityClient.shareFileToPhone(path: fileURL.path) {
             case .success(let name):
                 try? app.showMessage("Sent \(name) to paired phone", icon: "paperplane")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.shareFinderSelection:
+            switch shareFinderOrClipboardToPhone() {
+            case .success(let msg):
+                try? app.showMessage(msg, icon: "doc.badge.arrow.up")
             case .failure(let err):
                 throw CommandRefused(err.userMessage)
             }
@@ -1899,14 +1945,172 @@ public final class RemoteToolController: @unchecked Sendable {
     }
 
     private func beginSmsSendReview() {
-        let to = smsRecipientDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recipients = RemotePages.parseSmsRecipients(smsRecipientDraft)
         let body = smsBodyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if to.isEmpty || body.isEmpty {
-            notice = "Enter both a recipient phone number and message text."
+        if recipients.isEmpty || (body.isEmpty && smsAttachmentDraft == nil) {
+            notice = "Enter a recipient phone number and message text or attach an image."
             smsConfirmingSend = false
         } else {
             smsConfirmingSend = true
         }
+    }
+
+    private func loadSmsMessagesAndAttachments(threadId: String, reportErrors: Bool = false) {
+        switch commsClient.fetchSmsMessages(threadId: threadId) {
+        case .success(let msgs):
+            smsMessages = msgs
+            var fetchedCount = 0
+            for msg in msgs.suffix(12) {
+                for part in msg.mmsParts ?? [] where part.isImage {
+                    guard let partId = part.partId,
+                          !partId.isEmpty,
+                          smsAttachmentsByPartId[partId] == nil,
+                          fetchedCount < 6
+                    else { continue }
+                    fetchedCount += 1
+                    if case .success(let att) = commsClient.fetchSmsAttachment(partId: partId) {
+                        if smsAttachmentsByPartId.count >= 24, let firstKey = smsAttachmentsByPartId.keys.first {
+                            smsAttachmentsByPartId.removeValue(forKey: firstKey)
+                        }
+                        smsAttachmentsByPartId[partId] = att
+                    }
+                }
+            }
+        case .failure(let err):
+            if reportErrors {
+                notice = err.userMessage
+            }
+        }
+    }
+
+    private struct ShareFlowError: Error {
+        let userMessage: String
+    }
+
+    private func shareFinderOrClipboardToPhone() -> Result<String, ShareFlowError> {
+        let urls = resolveFinderOrClipboardFiles()
+        guard !urls.isEmpty else {
+            return .failure(ShareFlowError(userMessage: "No file selected in Finder or copied to the clipboard."))
+        }
+        var sentNames: [String] = []
+        for url in urls.prefix(10) {
+            switch continuityClient.shareFileToPhone(path: url.path) {
+            case .success(let name):
+                sentNames.append(name)
+            case .failure(let err):
+                return .failure(ShareFlowError(userMessage: err.userMessage))
+            }
+        }
+        if sentNames.count == 1, let first = sentNames.first {
+            return .success("Sent \(first) to paired phone.")
+        }
+        return .success("Sent \(sentNames.count) files to paired phone (\(sentNames.joined(separator: ", "))).")
+    }
+
+    public static func prepareSmsImageAttachment(url: URL) -> Result<RemotePages.SmsComposerAttachment, ContinuityClient.ContinuityError> {
+        guard let raw = try? Data(contentsOf: url), !raw.isEmpty else {
+            return .failure(.requestFailed("Could not read \(url.lastPathComponent)."))
+        }
+        let maxRawBytes = 3_932_160 // 5 MiB base64 ceiling
+        let ext = url.pathExtension.lowercased()
+        var finalBytes = raw
+        var mime: String?
+        if raw.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            mime = "image/png"
+        } else if raw.starts(with: [0xFF, 0xD8, 0xFF]) {
+            mime = "image/jpeg"
+        } else if raw.starts(with: Array("GIF87a".utf8)) || raw.starts(with: Array("GIF89a".utf8)) {
+            mime = "image/gif"
+        } else if raw.count >= 12 && raw.starts(with: Array("RIFF".utf8)) && Array(raw[8..<12]) == Array("WEBP".utf8) {
+            mime = "image/webp"
+        } else if ext == "tif" || ext == "tiff" || ext == "heic" || ext == "bmp",
+                  let png = SystemPasteboardReader.pngData(fromTIFF: raw)
+        {
+            finalBytes = png
+            mime = "image/png"
+        }
+        guard let resolvedMime = mime else {
+            return .failure(.requestFailed("Select a PNG, JPEG, GIF, or WebP image for MMS."))
+        }
+        let b64 = finalBytes.base64EncodedString()
+        guard finalBytes.count <= maxRawBytes, b64.utf8.count <= 5 * 1024 * 1024 else {
+            return .failure(.requestFailed("MMS image attachment exceeds 5 MiB base64 limit."))
+        }
+        return .success(
+            RemotePages.SmsComposerAttachment(
+                filename: url.lastPathComponent,
+                mime: resolvedMime,
+                base64: b64,
+                bytes: finalBytes.count
+            )
+        )
+    }
+
+    public static func defaultResolveFinderOrClipboardFiles() -> [URL] {
+        let finderURLs = readFinderSelectedFileURLs()
+        if !finderURLs.isEmpty {
+            return finderURLs
+        }
+        return readPasteboardFileURLs()
+    }
+
+    private static func readFinderSelectedFileURLs() -> [URL] {
+        let script = """
+        if application "Finder" is running then
+            tell application "Finder"
+                set sel to selection
+                if (count of sel) > 0 then
+                    set outPaths to {}
+                    repeat with itm in sel
+                        try
+                            set p to POSIX path of (itm as alias)
+                            set end of outPaths to p
+                        end try
+                    end repeat
+                    set AppleScript's text item delimiters to linefeed
+                    return outPaths as text
+                end if
+            end tell
+        end if
+        return ""
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", script]
+        let outPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = Pipe()
+        guard (try? proc.run()) != nil else { return [] }
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return [] }
+        let raw = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return filterRegularFileURLs(
+            raw.split(whereSeparator: \.isNewline).map {
+                URL(fileURLWithPath: String($0).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        )
+    }
+
+    public static func readPasteboardFileURLs(pasteboard: NSPasteboard = .general) -> [URL] {
+        let objs = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+        return filterRegularFileURLs(objs)
+    }
+
+    private static func filterRegularFileURLs(_ candidates: [URL]) -> [URL] {
+        let fm = FileManager.default
+        var out: [URL] = []
+        var seen = Set<String>()
+        for url in candidates where url.isFileURL {
+            let path = url.path
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue, seen.insert(path).inserted {
+                out.append(url)
+            }
+        }
+        return out
     }
 
     public func reconcileClipboardWatcher() {
@@ -1914,8 +2118,13 @@ public final class RemoteToolController: @unchecked Sendable {
         let settings = settingsStore.load()
         if role.isActive && settings.clipboardSyncEnabled {
             let client = continuityClient
-            clipboardWatcher.start { text, sha256 in
-                _ = client.pushClipboardToPhone(text: text, sha256: sha256)
+            clipboardWatcher.start { payload in
+                switch payload {
+                case .text(let text, let sha256):
+                    _ = client.pushClipboardToPhone(text: text, sha256: sha256)
+                case .image(let data, let mime, let sha256):
+                    _ = client.pushClipboardImageToPhone(data: data, mime: mime, sha256: sha256)
+                }
             }
         } else {
             clipboardWatcher.stop()

@@ -357,6 +357,14 @@ public data class Vm(
  */
 public data class Container(val name: String, val subtitle: String, val trailing: String)
 
+public data class ClipboardImage(val mime: String, val bytes: ByteArray) {
+  override fun equals(other: Any?): Boolean =
+      this === other ||
+          (other is ClipboardImage && mime == other.mime && bytes.contentEquals(other.bytes))
+
+  override fun hashCode(): Int = 31 * mime.hashCode() + bytes.contentHashCode()
+}
+
 /**
  * The phone's own clipboard.
  *
@@ -369,6 +377,10 @@ public interface PhoneClipboard {
   public fun read(): String
 
   public fun write(text: String)
+
+  public fun readImage(): ClipboardImage? = null
+
+  public fun writeImage(mime: String, bytes: ByteArray): Boolean = false
 }
 
 /**

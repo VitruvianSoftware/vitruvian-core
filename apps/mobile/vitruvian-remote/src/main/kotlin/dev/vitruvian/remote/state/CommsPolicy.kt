@@ -44,6 +44,9 @@ public object CommsPolicy {
   public const val MAX_NOTIFICATION_TEXT_CHARS: Int = 2048
   public const val MAX_SMS_TEXT_CHARS: Int = 4096
   public const val MAX_FILTER_PACKAGES: Int = 200
+  public const val MAX_MMS_ATTACHMENT_BASE64_CHARS: Int = 5 * 1024 * 1024
+  public const val MAX_MMS_ATTACHMENT_RAW_BYTES: Int = (MAX_MMS_ATTACHMENT_BASE64_CHARS / 4) * 3
+  public const val MAX_SMS_GROUP_RECIPIENTS: Int = 20
 
   private val SKIPPED_NOTIFICATION_CATEGORIES = setOf("progress", "service", "sys", "transport")
   private val VALID_CALL_STATES = setOf("idle", "ringing", "offhook")
@@ -130,4 +133,40 @@ public object CommsPolicy {
   /** Strips message/notification contents before writing any diagnostic log line. */
   public fun redactNotificationLogSummary(packageName: String, action: String): String =
       "notif $action pkg=${packageName.trim().ifBlank { "unknown" }}"
+
+  /** Validates an MMS part_id as a positive integer string with no traversal/query characters. */
+  public fun parseNumericPartId(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || !trimmed.all { it in '0'..'9' }) return null
+    val parsed = trimmed.toLongOrNull() ?: return null
+    return if (parsed > 0L) trimmed else null
+  }
+
+  /**
+   * Normalizes supported MMS image MIME types, returning null for unsupported or non-image types.
+   */
+  public fun normalizeMmsImageMime(raw: String?): String? =
+      when (raw?.trim()?.lowercase().orEmpty()) {
+        "image/png" -> "image/png"
+        "image/jpeg",
+        "image/jpg" -> "image/jpeg"
+        "image/gif" -> "image/gif"
+        "image/webp" -> "image/webp"
+        else -> null
+      }
+
+  /** Merges `to` and `addresses` into a deduplicated, bounded list of recipients. */
+  public fun resolveSmsRecipients(to: String, addresses: List<String>): List<String> {
+    val out = ArrayList<String>()
+    val seen = HashSet<String>()
+    fun addCandidate(raw: String) {
+      val trimmed = raw.trim()
+      if (trimmed.isNotEmpty() && seen.add(trimmed) && out.size < MAX_SMS_GROUP_RECIPIENTS) {
+        out.add(trimmed)
+      }
+    }
+    to.split(',', ';').forEach(::addCandidate)
+    addresses.forEach(::addCandidate)
+    return out
+  }
 }

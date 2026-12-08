@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import AppKit
 import Foundation
+import ImageIO
 import RemoteMenuCore
 
 public struct PhoneNotificationItem: Decodable, Equatable, Sendable {
@@ -64,6 +66,7 @@ public struct PhoneNotificationItem: Decodable, Equatable, Sendable {
 public struct SmsThreadItem: Decodable, Equatable, Sendable {
     public var threadId: String
     public var address: String
+    public var addresses: [String]?
     public var contactName: String
     public var snippet: String
     public var date: String
@@ -72,6 +75,7 @@ public struct SmsThreadItem: Decodable, Equatable, Sendable {
     public init(
         threadId: String,
         address: String,
+        addresses: [String]? = nil,
         contactName: String = "",
         snippet: String = "",
         date: String = "",
@@ -79,21 +83,194 @@ public struct SmsThreadItem: Decodable, Equatable, Sendable {
     ) {
         self.threadId = threadId
         self.address = address
+        self.addresses = addresses
         self.contactName = contactName
         self.snippet = snippet
         self.date = date
         self.unreadCount = unreadCount
     }
 
+    public var resolvedAddresses: [String] {
+        let list = (addresses ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if !list.isEmpty { return list }
+        let single = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        return single.isEmpty ? [] : [single]
+    }
+
     public var displayTitle: String {
-        contactName.isEmpty ? address : contactName
+        if !contactName.isEmpty { return contactName }
+        let addrs = resolvedAddresses
+        return addrs.isEmpty ? address : addrs.joined(separator: ", ")
     }
 
     enum CodingKeys: String, CodingKey {
-        case address, snippet, date
+        case address, addresses, snippet, date
         case threadId = "thread_id"
         case contactName = "contact_name"
         case unreadCount = "unread_count"
+    }
+}
+
+public struct MmsPartItem: Decodable, Equatable, Sendable {
+    public var partId: String?
+    public var mime: String
+    public var size: Int64
+
+    public init(partId: String? = nil, mime: String, size: Int64 = 0) {
+        self.partId = partId
+        self.mime = mime
+        self.size = size
+    }
+
+    public var isImage: Bool {
+        mime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("image/")
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mime, size
+        case partId = "part_id"
+    }
+}
+
+public enum SmsImagePreview {
+    public static let maxPreviewPixelSize = 320
+    public static let maxPreviewBase64Bytes = 32 * 1024
+    public static let maxPageInlineImageBytes = 140 * 1024
+
+    /// Builds an Atrium-compatible (`image/png` or `image/jpeg`) thumbnail data URL bounded by `maxBase64Bytes`.
+    public static func makePreviewDataURL(
+        mime: String,
+        base64: String,
+        maxBase64Bytes: Int = maxPreviewBase64Bytes
+    ) -> String? {
+        let normalized = mime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let rawData = Data(base64Encoded: base64), !rawData.isEmpty else {
+            return nil
+        }
+        if (normalized == "image/png" || normalized == "image/jpeg"),
+           base64.utf8.count <= maxBase64Bytes
+        {
+            return "data:\(normalized);base64,\(base64)"
+        }
+
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        let cgSource = CGImageSourceCreateWithData(rawData as CFData, sourceOptions)
+
+        for pixelSize in [maxPreviewPixelSize, 200, 128, 64] {
+            guard let cgImage = thumbnailCGImage(
+                rawData: rawData,
+                cgSource: cgSource,
+                maxPixelSize: pixelSize
+            ) else {
+                continue
+            }
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            for quality in [0.72, 0.5, 0.3] {
+                if let jpegData = rep.representation(
+                    using: .jpeg,
+                    properties: [.compressionFactor: quality]
+                ), !jpegData.isEmpty {
+                    let b64 = jpegData.base64EncodedString()
+                    if b64.utf8.count <= maxBase64Bytes {
+                        return "data:image/jpeg;base64,\(b64)"
+                    }
+                }
+            }
+            if let pngData = rep.representation(using: .png, properties: [:]), !pngData.isEmpty {
+                let b64 = pngData.base64EncodedString()
+                if b64.utf8.count <= maxBase64Bytes {
+                    return "data:image/png;base64,\(b64)"
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func thumbnailCGImage(
+        rawData: Data,
+        cgSource: CGImageSource?,
+        maxPixelSize: Int
+    ) -> CGImage? {
+        var decoded: CGImage?
+        if let cgSource {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            ]
+            decoded = CGImageSourceCreateThumbnailAtIndex(cgSource, 0, options as CFDictionary)
+                ?? CGImageSourceCreateImageAtIndex(cgSource, 0, nil)
+        }
+        if decoded == nil, let nsImage = NSImage(data: rawData) {
+            decoded = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        }
+        guard let sourceImage = decoded, sourceImage.width > 0, sourceImage.height > 0 else {
+            return nil
+        }
+
+        let maxDim = max(sourceImage.width, sourceImage.height)
+        let scale = maxDim > maxPixelSize ? Double(maxPixelSize) / Double(maxDim) : 1.0
+        let targetW = max(1, Int((Double(sourceImage.width) * scale).rounded()))
+        let targetH = max(1, Int((Double(sourceImage.height) * scale).rounded()))
+
+        guard let context = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else {
+            return sourceImage
+        }
+        let rect = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(rect)
+        context.interpolationQuality = .high
+        context.draw(sourceImage, in: rect)
+        return context.makeImage() ?? sourceImage
+    }
+}
+
+public struct SmsAttachmentItem: Decodable, Equatable, Sendable {
+    public var partId: String
+    public var mime: String
+    public var bytes: Int
+    public var base64: String
+    public var previewDataURL: String?
+
+    public init(
+        partId: String,
+        mime: String,
+        bytes: Int,
+        base64: String,
+        previewDataURL: String? = nil
+    ) {
+        self.partId = partId
+        self.mime = mime
+        self.bytes = bytes
+        self.base64 = base64
+        self.previewDataURL = previewDataURL ?? SmsImagePreview.makePreviewDataURL(mime: mime, base64: base64)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let partId = try container.decode(String.self, forKey: .partId)
+        let mime = try container.decode(String.self, forKey: .mime)
+        let bytes = try container.decode(Int.self, forKey: .bytes)
+        let base64 = try container.decode(String.self, forKey: .base64)
+        self.init(partId: partId, mime: mime, bytes: bytes, base64: base64)
+    }
+
+    public var dataURL: String {
+        previewDataURL ?? "data:\(mime);base64,\(base64)"
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case mime, bytes, base64
+        case partId = "part_id"
     }
 }
 
@@ -101,30 +278,41 @@ public struct SmsMessageItem: Decodable, Equatable, Sendable {
     public var id: String
     public var kind: String
     public var address: String
+    public var addresses: [String]?
     public var body: String
     public var date: String
     public var direction: String
     public var read: Bool
+    public var mmsParts: [MmsPartItem]?
 
     public init(
         id: String,
         kind: String = "sms",
         address: String = "",
+        addresses: [String]? = nil,
         body: String,
         date: String = "",
         direction: String = "incoming",
-        read: Bool = true
+        read: Bool = true,
+        mmsParts: [MmsPartItem]? = nil
     ) {
         self.id = id
         self.kind = kind
         self.address = address
+        self.addresses = addresses
         self.body = body
         self.date = date
         self.direction = direction
         self.read = read
+        self.mmsParts = mmsParts
     }
 
     public var isOutgoing: Bool { direction == "outgoing" }
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, address, addresses, body, date, direction, read
+        case mmsParts = "mms_parts"
+    }
 }
 
 public struct PhoneContactItem: Decodable, Equatable, Sendable {
@@ -312,11 +500,36 @@ public struct CommsClient: Sendable {
         ).map(\.messages)
     }
 
-    public func sendSms(to: String, text: String) -> Result<Void, ContinuityClient.ContinuityError> {
-        http.requestJSON(
+    public func fetchSmsAttachment(partId: String) -> Result<SmsAttachmentItem, ContinuityClient.ContinuityError> {
+        decode(
+            SmsAttachmentItem.self,
+            method: "GET",
+            path: "/v1/phone/sms/attachment",
+            queryItems: [URLQueryItem(name: "part_id", value: partId)]
+        )
+    }
+
+    public func sendSms(
+        to: String,
+        addresses: [String] = [],
+        text: String,
+        mediaBase64: String? = nil,
+        mediaMime: String? = nil
+    ) -> Result<Void, ContinuityClient.ContinuityError> {
+        var obj: [String: Any] = ["to": to, "text": text]
+        if !addresses.isEmpty {
+            obj["addresses"] = addresses
+        }
+        if let mediaBase64, !mediaBase64.isEmpty {
+            obj["media_base64"] = mediaBase64
+            if let mediaMime, !mediaMime.isEmpty {
+                obj["media_mime"] = mediaMime
+            }
+        }
+        return http.requestJSON(
             method: "POST",
             path: "/v1/phone/sms/send",
-            object: ["to": to, "text": text]
+            object: obj
         ).map { _ in () }
     }
 

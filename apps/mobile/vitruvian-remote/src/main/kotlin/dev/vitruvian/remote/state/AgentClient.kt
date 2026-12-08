@@ -646,6 +646,33 @@ public class AgentClient(
     withContext(Dispatchers.IO) { post("/v1/clipboard", JSONObject().put("text", text).toString()) }
   }
 
+  public suspend fun clipboardImage(): ClipboardImage? =
+      withContext(Dispatchers.IO) {
+        val raw = get("/v1/clipboard/image", readTimeoutMs = SHARE_TRANSFER_TIMEOUT_MS)
+        if (raw.isBlank()) return@withContext null
+        val o = JSONObject(raw)
+        val mime = o.optString("mime").trim()
+        val b64 = o.optString("base64").trim()
+        if (mime.isEmpty() || b64.isEmpty()) return@withContext null
+        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+        val validMime =
+            ContinuityPolicy.validateImageBytes(mime, bytes).getOrNull() ?: return@withContext null
+        ClipboardImage(validMime, bytes)
+      }
+
+  public suspend fun setClipboardImage(mime: String, bytes: ByteArray) {
+    withContext(Dispatchers.IO) {
+      val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+      val body =
+          JSONObject()
+              .put("mime", mime)
+              .put("base64", b64)
+              .put("sha256", ContinuityPolicy.sha256Hex(bytes))
+              .toString()
+      post("/v1/clipboard/image", body, readTimeoutMs = SHARE_TRANSFER_TIMEOUT_MS)
+    }
+  }
+
   // --- KDE Connect Slice 1: Core Daily Continuity -----------------------
 
   public data class ShareFileResult(

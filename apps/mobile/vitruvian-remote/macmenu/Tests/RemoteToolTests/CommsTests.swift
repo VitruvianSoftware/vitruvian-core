@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import CoreGraphics
 import Foundation
+import ImageIO
 import RemoteMenuCore
 import RemoteToolCore
 import VitruvianToolKit
@@ -350,5 +352,246 @@ final class CommsTests: XCTestCase {
             PanelEvent(block: "\(RemotePages.Block.deleteRulePrefix)com.slack", kind: .tap)
         )
         XCTAssertTrue(controller.appRules.rules.isEmpty)
+    }
+
+    func testMmsInlineImageRenderingAndGroupMediaComposer() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-mms-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        let pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        let imgFile = tmp.appendingPathComponent("photo.png")
+        try XCTUnwrap(Data(base64Encoded: pngB64)).write(to: imgFile)
+
+        let recorded = RecordedCommsRequests()
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { method, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(method: method, path: url.path, query: url.query ?? "", body: obj)
+            switch url.path {
+            case "/v1/phone/sms/threads":
+                let payload = """
+                {
+                  "threads": [
+                    {"thread_id":"99","address":"+15551112222","addresses":["+15551112222","+15553334444"],"contact_name":"","snippet":"Photo","date":"2026-12-08T02:00:00Z","unread_count":0}
+                  ]
+                }
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            case "/v1/phone/sms/messages":
+                let payload = """
+                {
+                  "thread_id":"99",
+                  "messages": [
+                    {"id":"mms-1","kind":"mms","address":"+15551112222","addresses":["+15551112222","+15553334444"],"body":"Check this out","date":"02:00","direction":"incoming","read":true,"mms_parts":[{"part_id":"501","mime":"image/png","size":67}]}
+                  ]
+                }
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            case "/v1/phone/sms/attachment":
+                let payload = """
+                {"part_id":"501","mime":"image/png","bytes":67,"base64":"\(pngB64)"}
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            default:
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+            }
+        }
+
+        let snapshot = StatusSnapshot(
+            state: .running(version: "0.1.75"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.75", paired: true),
+            phone: PhoneLink(connected: true, device: .init(model: "Pixel 9", android: "16")),
+            tailnetReachable: true
+        )
+
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            pickShareFile: { imgFile },
+            pollSnapshot: { snapshot },
+            resolveTailscaleAddress: { "100.64.0.12" },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+        _ = controller.reconcileProcessAndPoll()
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+
+        // Load threads and select group MMS thread -> fetches attachment 501 and renders inline image.
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsRefreshThreads, kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: "\(RemotePages.Block.smsSelectThreadPrefix)0", kind: .tap))
+
+        let threadTree = String(data: try encoder.encode(controller.smsPage()), encoding: .utf8) ?? ""
+        XCTAssertTrue(threadTree.contains("Group MMS: 2 recipients"))
+        XCTAssertTrue(threadTree.contains("data:image/png;base64,\(pngB64)"))
+
+        // Attach image in composer -> review -> confirm sends addresses + media_base64 + media_mime.
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsAttachImage, kind: .tap))
+        XCTAssertEqual(controller.smsAttachmentDraft?.filename, "photo.png")
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsComposerBody, kind: .change, value: .string("Group reply")))
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsReviewSend, kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsConfirmSend, kind: .tap))
+
+        let sendReq = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/sms/send" })
+        XCTAssertEqual(sendReq.body["to"] as? String, "+15551112222")
+        XCTAssertEqual(sendReq.body["addresses"] as? [String], ["+15551112222", "+15553334444"])
+        XCTAssertEqual(sendReq.body["media_mime"] as? String, "image/png")
+        XCTAssertEqual(sendReq.body["media_base64"] as? String, pngB64)
+        XCTAssertNil(controller.smsAttachmentDraft)
+    }
+
+    func testSmsPageBoundsLargeImagesAndConvertsGifPreviewToJpegOrPng() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-mms-large-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        // Generate an incompressible >300 KiB RGBA PNG and a valid GIF image.
+        let width = 512
+        let height = 512
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        var seed: UInt32 = 0x1234_5678
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            pixels[i] = UInt8(truncatingIfNeeded: seed)
+            pixels[i + 1] = UInt8(truncatingIfNeeded: seed >> 8)
+            pixels[i + 2] = UInt8(truncatingIfNeeded: seed >> 16)
+            pixels[i + 3] = 255
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let cgImg: CGImage = try pixels.withUnsafeMutableBytes { buf in
+            let ctx = try XCTUnwrap(
+                CGContext(
+                    data: buf.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            )
+            return try XCTUnwrap(ctx.makeImage())
+        }
+        let largePngBuf = NSMutableData()
+        let pngDest = try XCTUnwrap(CGImageDestinationCreateWithData(largePngBuf, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(pngDest, cgImg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(pngDest))
+        let largePngData = largePngBuf as Data
+        XCTAssertGreaterThan(largePngData.count, 300_000)
+        let largePngB64 = largePngData.base64EncodedString()
+
+        let gifBuf = NSMutableData()
+        let gifDest = try XCTUnwrap(CGImageDestinationCreateWithData(gifBuf, "com.compuserve.gif" as CFString, 1, nil))
+        CGImageDestinationAddImage(gifDest, cgImg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(gifDest))
+        let gifData = gifBuf as Data
+        let gifB64 = gifData.base64EncodedString()
+        let gifFile = tmp.appendingPathComponent("anim.gif")
+        try gifData.write(to: gifFile)
+
+        let recorded = RecordedCommsRequests()
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { method, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(method: method, path: url.path, query: url.query ?? "", body: obj)
+            switch url.path {
+            case "/v1/phone/sms/threads":
+                let payload = """
+                {
+                  "threads": [
+                    {"thread_id":"77","address":"+15551112222","addresses":["+15551112222"],"contact_name":"","snippet":"Photos","date":"2026-12-08T02:00:00Z","unread_count":0}
+                  ]
+                }
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            case "/v1/phone/sms/messages":
+                let payload = """
+                {
+                  "thread_id":"77",
+                  "messages": [
+                    {"id":"mms-a","kind":"mms","address":"+15551112222","body":"Big photo","date":"02:00","direction":"incoming","read":true,"mms_parts":[{"part_id":"901","mime":"image/png","size":\(largePngData.count)}]},
+                    {"id":"mms-b","kind":"mms","address":"+15551112222","body":"Gif photo","date":"02:01","direction":"incoming","read":true,"mms_parts":[{"part_id":"902","mime":"image/gif","size":\(gifData.count)}]}
+                  ]
+                }
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            case "/v1/phone/sms/attachment":
+                let q = url.query ?? ""
+                if q.contains("902") {
+                    let payload = """
+                    {"part_id":"902","mime":"image/gif","bytes":\(gifData.count),"base64":"\(gifB64)"}
+                    """
+                    return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+                }
+                let payload = """
+                {"part_id":"901","mime":"image/png","bytes":\(largePngData.count),"base64":"\(largePngB64)"}
+                """
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(payload.utf8)))
+            default:
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8)))
+            }
+        }
+
+        let snapshot = StatusSnapshot(
+            state: .running(version: "0.1.75"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.75", paired: true),
+            phone: PhoneLink(connected: true, device: .init(model: "Pixel 9", android: "16")),
+            tailnetReachable: true
+        )
+
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            pickShareFile: { gifFile },
+            pollSnapshot: { snapshot },
+            resolveTailscaleAddress: { "100.64.0.12" },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+        _ = controller.reconcileProcessAndPoll()
+
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsRefreshThreads, kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: "\(RemotePages.Block.smsSelectThreadPrefix)0", kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsAttachImage, kind: .tap))
+
+        XCTAssertEqual(controller.smsAttachmentDraft?.mime, "image/gif")
+        XCTAssertEqual(controller.smsAttachmentDraft?.base64, gifB64)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let treeData = try encoder.encode(controller.smsPage())
+        XCTAssertLessThanOrEqual(treeData.count, UILimits.maxTreeBytes)
+        let treeJSON = String(data: treeData, encoding: .utf8) ?? ""
+        XCTAssertFalse(treeJSON.contains("data:image/gif;base64,"))
+        XCTAssertTrue(
+            treeJSON.contains("data:image/jpeg;base64,") || treeJSON.contains("data:image/png;base64,")
+        )
+
+        // Confirm send preserves full original GIF payload.
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsReviewSend, kind: .tap))
+        _ = controller.handleSmsEvent(PanelEvent(block: RemotePages.Block.smsConfirmSend, kind: .tap))
+        let sendReq = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/sms/send" })
+        XCTAssertEqual(sendReq.body["media_mime"] as? String, "image/gif")
+        XCTAssertEqual(sendReq.body["media_base64"] as? String, gifB64)
     }
 }

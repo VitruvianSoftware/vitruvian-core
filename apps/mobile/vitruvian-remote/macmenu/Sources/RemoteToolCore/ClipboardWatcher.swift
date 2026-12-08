@@ -26,11 +26,21 @@ import Foundation
 public struct PasteboardSnapshot: Equatable, Sendable {
     public var changeCount: Int
     public var text: String?
+    public var imageData: Data?
+    public var imageMime: String?
     public var isConcealedOrTransient: Bool
 
-    public init(changeCount: Int, text: String?, isConcealedOrTransient: Bool) {
+    public init(
+        changeCount: Int,
+        text: String?,
+        imageData: Data? = nil,
+        imageMime: String? = nil,
+        isConcealedOrTransient: Bool
+    ) {
         self.changeCount = changeCount
         self.text = text
+        self.imageData = imageData
+        self.imageMime = imageMime
         self.isConcealedOrTransient = isConcealedOrTransient
     }
 }
@@ -50,19 +60,66 @@ public struct SystemPasteboardReader: PasteboardReading {
 
     public init() {}
 
+    /// Converts raw TIFF pasteboard data into PNG bytes.
+    public static func pngData(fromTIFF tiffData: Data) -> Data? {
+        guard let rep = NSBitmapImageRep(data: tiffData) else { return nil }
+        return rep.representation(using: .png, properties: [:])
+    }
+
     public func snapshot() -> PasteboardSnapshot {
         let pb = NSPasteboard.general
         let count = pb.changeCount
         let types = Set(pb.types ?? [])
         let ignored = !types.isDisjoint(with: Self.ignoredTypes)
-        let text = ignored ? nil : pb.string(forType: .string)
-        return PasteboardSnapshot(changeCount: count, text: text, isConcealedOrTransient: ignored)
+        if ignored {
+            return PasteboardSnapshot(
+                changeCount: count,
+                text: nil,
+                imageData: nil,
+                imageMime: nil,
+                isConcealedOrTransient: true
+            )
+        }
+        var imageData: Data?
+        var imageMime: String?
+        // Avoid treating Finder's file-icon TIFF as a copied image when a file URL is on the pasteboard.
+        if !types.contains(.fileURL) {
+            if let png = pb.data(forType: .png), !png.isEmpty {
+                imageData = png
+                imageMime = "image/png"
+            } else if let tiff = pb.data(forType: .tiff),
+                      let png = Self.pngData(fromTIFF: tiff),
+                      !png.isEmpty
+            {
+                imageData = png
+                imageMime = "image/png"
+            } else if let jpeg = pb.data(forType: NSPasteboard.PasteboardType("public.jpeg")),
+                      !jpeg.isEmpty
+            {
+                imageData = jpeg
+                imageMime = "image/jpeg"
+            }
+        }
+        let text = pb.string(forType: .string)
+        return PasteboardSnapshot(
+            changeCount: count,
+            text: text,
+            imageData: imageData,
+            imageMime: imageMime,
+            isConcealedOrTransient: false
+        )
     }
 }
 
 /// Opt-in background `NSPasteboard.changeCount` watcher with SHA-256 echo-loop suppression.
 public final class ClipboardWatcher: @unchecked Sendable {
     public static let maxClipboardBytes = 64 * 1024
+    public static let maxImageBytes = 10 * 1024 * 1024
+
+    public enum ClipboardPayload: Equatable, Sendable {
+        case text(text: String, sha256: String)
+        case image(data: Data, mime: String, sha256: String)
+    }
 
     private let reader: PasteboardReading
     private let lock = NSLock()
@@ -81,7 +138,11 @@ public final class ClipboardWatcher: @unchecked Sendable {
     }
 
     public static func sha256Hex(_ text: String) -> String {
-        let digest = SHA256.hash(data: Data(text.utf8))
+        sha256Hex(Data(text.utf8))
+    }
+
+    public static func sha256Hex(_ data: Data) -> String {
+        let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
@@ -96,14 +157,26 @@ public final class ClipboardWatcher: @unchecked Sendable {
         suppressRemoteEcho(hash: Self.sha256Hex(text))
     }
 
+    public func suppressRemoteEcho(data: Data) {
+        suppressRemoteEcho(hash: Self.sha256Hex(data))
+    }
+
     public func suppressRemoteEcho(hash: String) {
         lock.lock()
-        suppressedRemoteHash = hash
+        suppressedRemoteHash = hash.lowercased()
         lock.unlock()
     }
 
-    /// Polls once; returns `(text, sha256)` only when a new, non-concealed, non-echo value appears.
+    /// Polls once; returns `(text, sha256)` when a new text payload appears.
     public func pollOnce() -> (text: String, sha256: String)? {
+        guard case .text(let text, let sha256) = pollPayloadOnce() else {
+            return nil
+        }
+        return (text, sha256)
+    }
+
+    /// Polls once; returns a text or bounded image payload when a new, non-concealed, non-echo value appears.
+    public func pollPayloadOnce() -> ClipboardPayload? {
         let snap = reader.snapshot()
 
         lock.lock()
@@ -119,30 +192,63 @@ public final class ClipboardWatcher: @unchecked Sendable {
         }
         lastChangeCount = snap.changeCount
 
-        guard !snap.isConcealedOrTransient,
-              let text = snap.text,
-              !text.isEmpty,
-              text.utf8.count <= Self.maxClipboardBytes
-        else {
+        guard !snap.isConcealedOrTransient else {
             return nil
         }
 
-        let hash = Self.sha256Hex(text)
+        if let imgData = snap.imageData,
+           !imgData.isEmpty,
+           imgData.count <= Self.maxImageBytes
+        {
+            let hash = Self.sha256Hex(imgData)
+            if !acceptHashLocked(hash) {
+                return nil
+            }
+            let mime = snap.imageMime ?? "image/png"
+            return .image(data: imgData, mime: mime, sha256: hash)
+        }
+
+        if let text = snap.text,
+           !text.isEmpty,
+           text.utf8.count <= Self.maxClipboardBytes
+        {
+            let hash = Self.sha256Hex(text)
+            if !acceptHashLocked(hash) {
+                return nil
+            }
+            return .text(text: text, sha256: hash)
+        }
+
+        return nil
+    }
+
+    private func acceptHashLocked(_ hash: String) -> Bool {
         if hash == suppressedRemoteHash {
             suppressedRemoteHash = nil
             lastPushedHash = hash
-            return nil
+            return false
         }
         if hash == lastPushedHash {
-            return nil
+            return false
         }
         lastPushedHash = hash
-        return (text, hash)
+        return true
     }
 
     public func start(
         interval: TimeInterval = 1.0,
         onChange: @escaping @Sendable (String, String) -> Void
+    ) {
+        start(interval: interval) { payload in
+            if case .text(let text, let sha256) = payload {
+                onChange(text, sha256)
+            }
+        }
+    }
+
+    public func start(
+        interval: TimeInterval = 1.0,
+        onPayload: @escaping @Sendable (ClipboardPayload) -> Void
     ) {
         lock.lock()
         if running {
@@ -156,8 +262,8 @@ public final class ClipboardWatcher: @unchecked Sendable {
         t.schedule(deadline: .now() + interval, repeating: interval)
         t.setEventHandler { [weak self] in
             guard let self else { return }
-            if let change = self.pollOnce() {
-                onChange(change.text, change.sha256)
+            if let payload = self.pollPayloadOnce() {
+                onPayload(payload)
             }
         }
         timer = t
