@@ -197,16 +197,11 @@ public object ContinuityBridgeTools {
                         isError = true,
                     )
             val resolvedPath =
-                when {
-                  downloadPath.startsWith("/v1/share/staged/") ||
-                      downloadPath.startsWith("/v1/share/pending/") -> downloadPath
-                  shareId.matches(Regex("[A-Za-z0-9_-]{4,128}")) -> "/v1/share/staged/$shareId"
-                  else ->
-                      return@tool ToolResult(
-                          "Missing valid staged share id or download_path.",
-                          isError = true,
-                      )
-                }
+                ContinuityPolicy.resolveStagedSharePath(downloadPath, shareId)
+                    ?: return@tool ToolResult(
+                        "Missing valid staged share id or download_path.",
+                        isError = true,
+                    )
             val declaredBytes = args.optLong("bytes", -1L)
             if (declaredBytes > ContinuityPolicy.MAX_SHARE_FILE_BYTES) {
               return@tool ToolResult("Shared file exceeds 256 MiB limit.", isError = true)

@@ -93,4 +93,26 @@ public class ContinuityPolicyTest {
     assertTrue(ContinuityPolicy.shouldEmitTelemetry(base, base.copy(charging = true)))
     assertTrue(ContinuityPolicy.shouldEmitTelemetry(base, base.copy(networkType = "cellular")))
   }
+
+  @Test
+  public fun `resolveStagedSharePath accepts valid ids and rejects traversal or queries`() {
+    assertEquals(
+        "/v1/share/staged/abc_123-XYZ",
+        ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/abc_123-XYZ", ""),
+    )
+    assertEquals(
+        "/v1/share/pending/share1",
+        ContinuityPolicy.resolveStagedSharePath("/v1/share/pending/share1", ""),
+    )
+    assertEquals(
+        "/v1/share/staged/share_42",
+        ContinuityPolicy.resolveStagedSharePath("", "share_42"),
+    )
+    assertNull(ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/../secrets", ""))
+    assertNull(ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/abc?token=x", ""))
+    assertNull(ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/abc#frag", ""))
+    assertNull(ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/abc/extra", ""))
+    assertNull(ContinuityPolicy.resolveStagedSharePath("/v1/share/staged/", ""))
+    assertNull(ContinuityPolicy.resolveStagedSharePath("", "ab"))
+  }
 }

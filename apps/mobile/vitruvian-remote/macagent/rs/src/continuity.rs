@@ -1703,4 +1703,38 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_chunked_share_file_upload_over_tcp_writes_full_payload() {
+        let (srv, _ops, tok, dir, dl) = test_server("cont-chunked");
+        let srv = Arc::new(srv);
+        let srv_handle = Arc::clone(&srv);
+        let tcp_srv =
+            crate::http_util::TestServer::start(move |req: &HttpRequest| srv_handle.handle(req));
+
+        let payload = b"chunked-streamed-content-from-android";
+        let mut raw = format!(
+            "POST /v1/share/file HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {tok}\r\nX-File-Name: streamed.bin\r\nTransfer-Encoding: chunked\r\n\r\n"
+        )
+        .into_bytes();
+        let (part1, part2) = payload.split_at(15);
+        raw.extend_from_slice(format!("{:x}\r\n", part1.len()).as_bytes());
+        raw.extend_from_slice(part1);
+        raw.extend_from_slice(b"\r\n");
+        raw.extend_from_slice(format!("{:x}\r\n", part2.len()).as_bytes());
+        raw.extend_from_slice(part2);
+        raw.extend_from_slice(b"\r\n0\r\n\r\n");
+
+        let mut stream = std::net::TcpStream::connect(&tcp_srv.addr).unwrap();
+        std::io::Write::write_all(&mut stream, &raw).unwrap();
+        std::io::Write::flush(&mut stream).unwrap();
+        let mut resp = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut resp).unwrap();
+
+        assert!(resp.starts_with("HTTP/1.1 201"), "{resp}");
+        let saved_bytes = fs::read(dl.join("streamed.bin")).unwrap();
+        assert_eq!(saved_bytes, payload);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

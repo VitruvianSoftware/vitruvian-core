@@ -94,6 +94,22 @@ public object ContinuityPolicy {
     return if (result.length > 180) result.take(180) else result
   }
 
+  private val STAGED_SHARE_PATH_REGEX = Regex("^/v1/share/(staged|pending)/[A-Za-z0-9_-]{1,128}$")
+  private val SHARE_ID_REGEX = Regex("^[A-Za-z0-9_-]{4,128}$")
+
+  /**
+   * Validates a staged-share download path (`^/v1/share/(staged|pending)/[A-Za-z0-9_-]{1,128}$`) or
+   * falls back to constructing `/v1/share/staged/<id>` from a validated [shareId].
+   */
+  public fun resolveStagedSharePath(downloadPath: String, shareId: String): String? {
+    val cleanPath = downloadPath.trim()
+    if (cleanPath.isNotEmpty()) {
+      return if (STAGED_SHARE_PATH_REGEX.matches(cleanPath)) cleanPath else null
+    }
+    val cleanId = shareId.trim()
+    return if (SHARE_ID_REGEX.matches(cleanId)) "/v1/share/staged/$cleanId" else null
+  }
+
   public data class TelemetrySnapshot(
       val batteryPercent: Int?,
       val charging: Boolean,

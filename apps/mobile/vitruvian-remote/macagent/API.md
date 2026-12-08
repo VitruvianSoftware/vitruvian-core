@@ -1070,31 +1070,35 @@ agent answers `404` for the path itself; a screen should treat that as "no exten
 
 # v1.20: KDE Connect Slice 1 core continuity
 
-All Slice 1 endpoints require Bearer authentication (`Authorization: Bearer <token>`) and return
-JSON (or binary bytes for staged share downloads).
+Mutating and phone-control Slice 1 endpoints (`act` tier) require `Authorization: Bearer <token>`.
+Read-only status polling (`GET /v1/find-mac`, `GET /v1/find`, `GET /v1/clipboard/sync`) matches
+`GET /v1/phone` without auth; `GET /v1/events/mac` accepts Bearer auth or loopback (`act_or_loopback`).
 
 ## Share (Phone ↔ Mac)
 
-- `POST /v1/share/file` — Accepts `application/octet-stream` body up to **256 MiB** (`413 Payload Too Large` above), using the `X-File-Name` header (sanitized and placed atomically into canonicalized `~/Downloads` with mode `0644`, never auto-executed). Replies `201 {"path":"…","filename":"…","bytes":…,"sha256":"…"}`.
-- `POST /v1/share/url` — Accepts `{"url":"https://…","title":"…"}`. Rejects non-HTTP(S) schemes with `400`; opens validated URLs on macOS and replies `200 {"ok":true,"url":"…"}`.
-- `POST /v1/phone/share` — Initiates a Mac → Phone share (`kind`: `"file"`, `"url"`, or `"text"`). For files (`path` / `filename`), stages the file for up to 10 minutes (`256 MiB` cap) and invokes `phone.share.receive` on the linked phone (and emits an event on `/v1/events`). For URLs, validates `http`/`https` and invokes `phone.share.receive` (`kind: "url"`).
-- `GET /v1/share/staged/{id}` (alias `GET /v1/share/pending/{id}`) — Streams staged file bytes to the linked phone with `X-Share-Sha256` verification header and `404` once expired or missing.
+- `POST /v1/share/file` (act) — Accepts `application/octet-stream` body (either `Content-Length` or `Transfer-Encoding: chunked`) up to **256 MiB** (`413 Payload Too Large` above), using the `X-File-Name` header (sanitized and placed atomically into canonicalized `~/Downloads` with mode `0644`, never auto-executed). Emits `share.file` on `/v1/events/mac` and replies `201 {"ok":true,"path":"…","filename":"…","bytes":…,"sha256":"…"}`.
+- `POST /v1/share/url` (act) — Accepts `{"url":"https://…","title":"…","open":true}`. Rejects non-HTTP(S) schemes with `400`; opens validated URLs on macOS, emits `share.url` on `/v1/events/mac`, and replies `200 {"ok":true,"url":"…"}`.
+- `POST /v1/phone/share` (act) — Initiates a Mac → Phone share (`kind`: `"file"`, `"url"`, or `"text"`). For `"file"` (`path`), stages the file for up to 10 minutes (`256 MiB` cap), emits `share` on `/v1/events`, and invokes `phone.share.receive` (`kind: "file"`, `id`, `filename`, `bytes`, `sha256`, `download_path: "/v1/share/staged/{id}"`) on the linked phone. For `"url"`, validates `http`/`https`, emits `share` on `/v1/events`, and invokes `apps.open` (`target: url`). For `"text"`, invokes `phone.share.receive` (`kind: "text"`, `text`).
+- `GET /v1/share/staged/{id}` (act; alias `GET /v1/share/pending/{id}`) — Streams staged file bytes to the linked phone with `X-Share-Sha256` verification header and `404` once expired or missing.
 
 ## Ping & Find Device
 
-- `POST /v1/ping` — Optional `{"message":"…"}`. Displays a macOS notification, plays a chime, and emits a `ping` event on `/v1/events`.
-- `POST /v1/phone/ping` — Invokes `phone.ping` on the linked phone to notify and vibrate it (`200` on success, `503` if unlinked).
-- `GET /v1/find-mac` / `POST /v1/find-mac` (aliases `GET /v1/find`, `POST /v1/find`) — Starts or stops (`{"action":"start"|"stop","message":"…"}`) a bounded 30-second Find This Mac alert chime and status flag (`{"active":bool,"message":"…","started_at":"…"}`).
-- `POST /v1/phone/ring` — Invokes `phone.ring` (`{"action":"start"|"stop","reason":"…"}`) on the linked phone to override silent mode and ring with a full-screen Stop control.
+- `POST /v1/ping` (act) — Optional `{"message":"…"}`. Displays a macOS notification, plays a chime, emits `ping` on `/v1/events/mac`, and replies `200 {"ok":true}`.
+- `POST /v1/phone/ping` (act) — Emits `ping` on `/v1/events` and invokes `phone.ping` on the linked phone to notify and vibrate it (`200 {"ok":true}` on success, `503` if unlinked).
+- `GET /v1/find-mac` (read; alias `GET /v1/find`) — Returns current Find This Mac status: `200 {"ringing":bool,"message":"…"}`.
+- `POST /v1/find-mac` (act; alias `POST /v1/find`) — Accepts `{"action":"start"|"stop","message":"…"}`, starts or stops a bounded 30-second Find This Mac alert chime, emits `find` on `/v1/events/mac`, and replies `200 {"ok":true,"ringing":bool}`.
+- `POST /v1/phone/ring` (act) — Emits `ring` on `/v1/events` and invokes `phone.ring` (`{"action":"start"|"stop"}`) on the linked phone, returning `200 {"ok":true,"ringing":bool}`.
 
 ## Clipboard Sync & Events
 
-- `GET /v1/clipboard/sync` / `POST /v1/clipboard/sync` — Reads or sets (`{"enabled":bool}`) the Mac agent's opt-in clipboard sync state (default `false`).
-- `POST /v1/phone/clipboard` — Accepts `{"text":"…","sha256":"…"}`, suppresses echo loops when the SHA-256 matches the most recent phone-originated push, and forwards updates via `phone.clipboard.set` + `/v1/events`.
-- `GET /v1/events` (alias `GET /v1/events/mac`) — Server-Sent Events stream for Mac-side continuity subscribers (Atrium extension) delivering `ping`, `find_mac`, `share_received`, `clipboard`, and `telemetry` events.
-- `POST /v1/phone/events` — Accepts batches of phone continuity events (`{"events":[…]}`) to fan out to `/v1/events` subscribers.
+- `GET /v1/clipboard/sync` (read) — Returns `200 {"enabled":bool}` (default `false`).
+- `POST /v1/clipboard/sync` (act) — Accepts `{"enabled":bool}` and replies `200 {"ok":true,"enabled":bool}`.
+- `POST /v1/phone/clipboard` (act) — Accepts `{"text":"…"}`, computes SHA-256 server-side, suppresses echo loops when the hash matches the most recent phone-originated push (`200 {"ok":true,"suppressed":true,"sha256":"…"}`), emits `clipboard` on `/v1/events`, and invokes `phone.clipboard.set` (`200 {"ok":true,"suppressed":false,"sha256":"…"}`).
+- `GET /v1/events` (act) — Mac → Phone Server-Sent Events stream delivering `ping`, `ring`, `share`, and `clipboard` events.
+- `GET /v1/events/mac` (loopback or Bearer) — Phone → Mac Server-Sent Events stream for Atrium delivering `ping`, `find`, `share.file`, `share.url`, `battery.changed`, and `connectivity.changed` events.
+- `POST /v1/phone/events` (act) — Accepts batches of phone continuity events (`{"events":[{"type":"…","payload":{…}}]}`) supporting `battery.changed`, `connectivity.changed`, and `clipboard.changed`.
 
 ## Live Phone Telemetry
 
-- `POST /v1/phone/telemetry` — Accepts `{"battery":{"percent":0..100,"charging":bool},"connectivity":{"type":"wifi|cellular|ethernet|vpn|offline|other","name":"…","signal_level":0..4,"metered":bool}}`.
-- `GET /v1/phone` — Now includes optional `battery` and `connectivity` objects when the linked phone has reported telemetry (cleared on unlink).
+- `POST /v1/phone/telemetry` (act) — Accepts `{"battery":{"percent":0..100,"charging":bool},"connectivity":{"type":"wifi|cellular|ethernet|vpn|offline|other","name":"…","signal_level":0..4,"metered":bool}}` and fans updates out on `/v1/events/mac`.
+- `GET /v1/phone` (read) — Now includes optional `battery` and `connectivity` objects when the linked phone has reported telemetry (cleared on unlink).

@@ -492,6 +492,7 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
 
     let mut headers = Vec::new();
     let mut content_length: usize = 0;
+    let mut is_chunked = false;
     let mut host = String::new();
     loop {
         let mut line = String::new();
@@ -508,6 +509,13 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
             if key.eq_ignore_ascii_case("content-length") {
                 content_length = val.parse::<usize>().unwrap_or(0);
             }
+            if key.eq_ignore_ascii_case("transfer-encoding")
+                && val
+                    .split(',')
+                    .any(|part| part.trim().eq_ignore_ascii_case("chunked"))
+            {
+                is_chunked = true;
+            }
             if key.eq_ignore_ascii_case("host") {
                 host = val.clone();
             }
@@ -520,36 +528,30 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
     } else {
         16 * 1024 * 1024
     };
-    if content_length > max_body_bytes {
-        let resp = HttpResponse::json_error(
-            413,
-            &format!("payload exceeds maximum size of {} bytes", max_body_bytes),
-        );
-        let bytes = match resp.body {
-            HttpResponseBody::Bytes(b) => b,
-            HttpResponseBody::Sse(_) => Vec::new(),
-        };
-        let mut header_str = format!(
-            "HTTP/1.1 413 Payload Too Large\r\nContent-Length: {}\r\nConnection: close\r\n",
-            bytes.len()
-        );
-        for (k, v) in &resp.headers {
-            header_str.push_str(&format!("{}: {}\r\n", k, v));
+    let body = if is_chunked {
+        match read_chunked_body(&mut reader, max_body_bytes) {
+            Ok(b) => b,
+            Err((status, reason, msg)) => {
+                write_immediate_error(&mut stream, status, reason, &msg);
+                return;
+            }
         }
-        header_str.push_str("\r\n");
-        let _ = stream.write_all(header_str.as_bytes());
-        if !bytes.is_empty() {
-            let _ = stream.write_all(&bytes);
+    } else {
+        if content_length > max_body_bytes {
+            write_immediate_error(
+                &mut stream,
+                413,
+                "Payload Too Large",
+                &format!("payload exceeds maximum size of {} bytes", max_body_bytes),
+            );
+            return;
         }
-        let _ = stream.flush();
-        let _ = stream.shutdown(Shutdown::Both);
-        return;
-    }
-
-    let mut body = vec![0u8; content_length];
-    if content_length > 0 && reader.read_exact(&mut body).is_err() {
-        return;
-    }
+        let mut body = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body).is_err() {
+            return;
+        }
+        body
+    };
 
     let cancel = CancelToken::new();
     let done = Arc::new(AtomicBool::new(false));
@@ -620,6 +622,92 @@ pub fn serve_http_connection(mut stream: TcpStream, handler: Arc<dyn HttpHandler
     done.store(true, Ordering::SeqCst);
     cancel.cancel();
     let _ = stream.shutdown(Shutdown::Both);
+}
+
+fn write_immediate_error(stream: &mut TcpStream, status: u16, reason: &str, message: &str) {
+    let resp = HttpResponse::json_error(status, message);
+    let bytes = match resp.body {
+        HttpResponseBody::Bytes(b) => b,
+        HttpResponseBody::Sse(_) => Vec::new(),
+    };
+    let mut header_str = format!(
+        "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        status,
+        reason,
+        bytes.len()
+    );
+    for (k, v) in &resp.headers {
+        header_str.push_str(&format!("{}: {}\r\n", k, v));
+    }
+    header_str.push_str("\r\n");
+    let _ = stream.write_all(header_str.as_bytes());
+    if !bytes.is_empty() {
+        let _ = stream.write_all(&bytes);
+    }
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
+fn read_chunked_body<R: std::io::BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Vec<u8>, (u16, &'static str, String)> {
+    let mut out = Vec::new();
+    loop {
+        let mut size_line = String::new();
+        let n = reader
+            .read_line(&mut size_line)
+            .map_err(|_| (400, "Bad Request", "truncated chunked stream".to_string()))?;
+        if n == 0 || size_line.len() > 256 {
+            return Err((400, "Bad Request", "invalid chunk header".to_string()));
+        }
+        let trimmed = size_line.trim_end_matches(['\r', '\n']);
+        let hex_part = trimmed
+            .split_once(';')
+            .map(|(h, _)| h)
+            .unwrap_or(trimmed)
+            .trim();
+        let chunk_len = usize::from_str_radix(hex_part, 16)
+            .map_err(|_| (400, "Bad Request", "invalid chunk size".to_string()))?;
+        if chunk_len == 0 {
+            loop {
+                let mut trailer = String::new();
+                if reader.read_line(&mut trailer).unwrap_or(0) == 0 {
+                    break;
+                }
+                if trailer == "\r\n" || trailer == "\n" {
+                    break;
+                }
+            }
+            return Ok(out);
+        }
+        let new_len = out.len().checked_add(chunk_len).ok_or_else(|| {
+            (
+                413,
+                "Payload Too Large",
+                format!("payload exceeds maximum size of {} bytes", max_bytes),
+            )
+        })?;
+        if new_len > max_bytes {
+            return Err((
+                413,
+                "Payload Too Large",
+                format!("payload exceeds maximum size of {} bytes", max_bytes),
+            ));
+        }
+        let start = out.len();
+        out.resize(new_len, 0);
+        reader
+            .read_exact(&mut out[start..new_len])
+            .map_err(|_| (400, "Bad Request", "truncated chunk payload".to_string()))?;
+        let mut crlf = String::new();
+        let tn = reader
+            .read_line(&mut crlf)
+            .map_err(|_| (400, "Bad Request", "missing chunk terminator".to_string()))?;
+        if tn == 0 || !crlf.trim_end_matches(['\r', '\n']).is_empty() {
+            return Err((400, "Bad Request", "malformed chunk terminator".to_string()));
+        }
+    }
 }
 
 pub fn serve_listener(listener: TcpListener, handler: Arc<dyn HttpHandler>, cancel: CancelToken) {
@@ -1252,5 +1340,35 @@ mod tests {
             captured2.contains("/second-capture"),
             "second capture missed line: {captured2:?}"
         );
+    }
+
+    #[test]
+    fn test_chunked_transfer_decoding_and_bounds() {
+        let srv = TestServer::start(|req: &HttpRequest| HttpResponse::new(200, req.body.clone()));
+        let send_raw = |raw: &[u8]| -> String {
+            let mut s = TcpStream::connect(&srv.addr).unwrap();
+            s.write_all(raw).unwrap();
+            s.flush().unwrap();
+            let mut resp = String::new();
+            s.read_to_string(&mut resp).unwrap();
+            resp
+        };
+
+        // Multi-chunk request with chunk extension and trailer header.
+        let ok_req = b"POST /echo HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX-Trailer: yes\r\n\r\n";
+        let ok_resp = send_raw(ok_req);
+        assert!(ok_resp.starts_with("HTTP/1.1 200 OK"), "{ok_resp}");
+        assert!(ok_resp.ends_with("\r\n\r\nhello world"), "{ok_resp}");
+
+        // Malformed chunk header -> 400 Bad Request.
+        let bad_req =
+            b"POST /echo HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\nZZZZ\r\n";
+        let bad_resp = send_raw(bad_req);
+        assert!(bad_resp.starts_with("HTTP/1.1 400"), "{bad_resp}");
+
+        // Oversized chunk (>16 MiB on non-/v1/share/file path) -> 413 Payload Too Large.
+        let big_req = b"POST /echo HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n1000001\r\n";
+        let big_resp = send_raw(big_req);
+        assert!(big_resp.starts_with("HTTP/1.1 413"), "{big_resp}");
     }
 }
