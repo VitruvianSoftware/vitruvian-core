@@ -475,6 +475,7 @@ jobs:
               - 'apps/desktop/vitruvian-code/**'
               - 'apps/desktop/vitruvian-speaker/**'
               - 'apps/mobile/vitruvian-remote/macmenu/**'
+              - 'packages/agent-telemetry/**'
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
               - 'packages/sentry-lite/**'
