@@ -328,7 +328,7 @@ impl McpServer {
                     }
                 }),
                 annotations: action.clone(),
-                meta: None,
+                meta: Some(json!({"ui": {"resourceUri": DASHBOARD_URI}})),
             },
             ToolDefinition {
                 name: "control".to_string(),
@@ -378,7 +378,7 @@ impl McpServer {
                 description: "The current floor map as a PNG image, with the vacuum's position and path.".to_string(),
                 input_schema: json!({"type": "object", "properties": {}}),
                 annotations: read_only,
-                meta: None,
+                meta: Some(json!({"ui": {"resourceUri": DASHBOARD_URI}})),
             },
             ToolDefinition {
                 name: "setup_login".to_string(),
@@ -572,6 +572,172 @@ impl McpServer {
         }
     }
 
+    pub fn handle_jsonrpc(&self, req: &Value) -> Option<Value> {
+        let req_id = req.get("id").filter(|v| !v.is_null()).cloned()?;
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        let response = match method {
+            "initialize" => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "serverInfo": {"name": self.name, "version": self.version},
+                    "instructions": self.instructions,
+                    "capabilities": {"tools": {}, "resources": {}}
+                }
+            }),
+            "tools/list" => {
+                let tools: Vec<Value> = self
+                    .list_tools()
+                    .into_iter()
+                    .map(|t| {
+                        let mut obj = Map::new();
+                        obj.insert("name".to_string(), Value::String(t.name));
+                        obj.insert("title".to_string(), Value::String(t.title));
+                        obj.insert("description".to_string(), Value::String(t.description));
+                        obj.insert("inputSchema".to_string(), t.input_schema);
+                        obj.insert(
+                            "annotations".to_string(),
+                            json!({
+                                "readOnlyHint": t.annotations.read_only_hint,
+                                "destructiveHint": t.annotations.destructive_hint,
+                                "idempotentHint": t.annotations.idempotent_hint,
+                                "openWorldHint": t.annotations.open_world_hint,
+                            }),
+                        );
+                        if let Some(meta) = t.meta {
+                            obj.insert("_meta".to_string(), meta);
+                        }
+                        Value::Object(obj)
+                    })
+                    .collect();
+                json!({"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
+            }
+            "resources/list" => {
+                let resources: Vec<Value> = self
+                    .list_resources()
+                    .into_iter()
+                    .map(|r| {
+                        json!({
+                            "uri": r.uri,
+                            "name": r.name,
+                            "title": r.title,
+                            "description": r.description,
+                            "mimeType": r.mime_type,
+                        })
+                    })
+                    .collect();
+                json!({"jsonrpc": "2.0", "id": req_id, "result": {"resources": resources}})
+            }
+            "resources/read" => {
+                let uri = req
+                    .get("params")
+                    .and_then(|v| v.as_object())
+                    .and_then(|p| p.get("uri"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty());
+                match uri {
+                    None => json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32602, "message": "Missing required parameter: uri"}
+                    }),
+                    Some(uri) => match self.read_resource(uri) {
+                        Ok(items) => {
+                            let contents: Vec<Value> = items
+                                .into_iter()
+                                .map(|item| {
+                                    let mut obj = Map::new();
+                                    obj.insert("uri".to_string(), Value::String(item.uri));
+                                    obj.insert(
+                                        "mimeType".to_string(),
+                                        Value::String(item.mime_type),
+                                    );
+                                    if let Some(text) = item.text {
+                                        obj.insert("text".to_string(), Value::String(text));
+                                    } else if let Some(bytes) = item.bytes {
+                                        obj.insert(
+                                            "blob".to_string(),
+                                            Value::String(config::base64_encode(&bytes)),
+                                        );
+                                    }
+                                    Value::Object(obj)
+                                })
+                                .collect();
+                            json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "result": {"contents": contents}
+                            })
+                        }
+                        Err(err) => json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32602, "message": err}
+                        }),
+                    },
+                }
+            }
+            "tools/call" => {
+                let params = req.get("params").and_then(|v| v.as_object());
+                let tool_name = params
+                    .and_then(|p| p.get("name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let args = params
+                    .and_then(|p| p.get("arguments"))
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                match self.call_tool(tool_name, &args) {
+                    Ok(res) => {
+                        let content: Vec<Value> = res
+                            .content
+                            .into_iter()
+                            .map(|block| {
+                                let mut obj = Map::new();
+                                obj.insert("type".to_string(), Value::String(block.content_type));
+                                if let Some(text) = block.text {
+                                    obj.insert("text".to_string(), Value::String(text));
+                                }
+                                if let Some(data) = block.data {
+                                    obj.insert("data".to_string(), Value::String(data));
+                                }
+                                if let Some(mime_type) = block.mime_type {
+                                    obj.insert("mimeType".to_string(), Value::String(mime_type));
+                                }
+                                Value::Object(obj)
+                            })
+                            .collect();
+                        let mut result = Map::new();
+                        result.insert("content".to_string(), Value::Array(content));
+                        result.insert("isError".to_string(), Value::Bool(res.is_error));
+                        if let Some(structured) = res.structured_content {
+                            result
+                                .insert("structuredContent".to_string(), Value::Object(structured));
+                        }
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": Value::Object(result),
+                        })
+                    }
+                    Err(err) => json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32602, "message": err.to_string()}
+                    }),
+                }
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": "Method not found"}
+            }),
+        };
+        Some(response)
+    }
+
     pub fn run_stdio(&self) -> std::io::Result<()> {
         let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
@@ -583,88 +749,10 @@ impl McpServer {
             let Ok(req) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            let id = req.get("id").cloned();
-            let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
-            let Some(req_id) = id else {
-                continue;
-            };
-            let response = match method {
-                "initialize" => json!({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "protocolVersion": "2024-11-05",
-                        "serverInfo": {"name": self.name, "version": self.version},
-                        "instructions": self.instructions,
-                        "capabilities": {"tools": {}, "resources": {}}
-                    }
-                }),
-                "tools/list" => {
-                    let tools: Vec<Value> = self
-                        .list_tools()
-                        .into_iter()
-                        .map(|t| {
-                            json!({
-                                "name": t.name,
-                                "title": t.title,
-                                "description": t.description,
-                                "inputSchema": t.input_schema,
-                            })
-                        })
-                        .collect();
-                    json!({"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
-                }
-                "resources/list" => {
-                    let resources: Vec<Value> = self
-                        .list_resources()
-                        .into_iter()
-                        .map(|r| {
-                            json!({
-                                "uri": r.uri,
-                                "name": r.name,
-                                "title": r.title,
-                                "description": r.description,
-                                "mimeType": r.mime_type,
-                            })
-                        })
-                        .collect();
-                    json!({"jsonrpc": "2.0", "id": req_id, "result": {"resources": resources}})
-                }
-                "tools/call" => {
-                    let params = req.get("params").and_then(|v| v.as_object());
-                    let tool_name = params
-                        .and_then(|p| p.get("name"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let args = params
-                        .and_then(|p| p.get("arguments"))
-                        .and_then(|v| v.as_object())
-                        .cloned()
-                        .unwrap_or_default();
-                    match self.call_tool(tool_name, &args) {
-                        Ok(res) => json!({
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "result": {
-                                "isError": res.is_error,
-                                "structuredContent": res.structured_content,
-                            }
-                        }),
-                        Err(err) => json!({
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "error": {"code": -32602, "message": err.to_string()}
-                        }),
-                    }
-                }
-                _ => json!({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32601, "message": "Method not found"}
-                }),
-            };
-            writeln!(stdout, "{response}")?;
-            stdout.flush()?;
+            if let Some(response) = self.handle_jsonrpc(&req) {
+                writeln!(stdout, "{response}")?;
+                stdout.flush()?;
+            }
         }
         Ok(())
     }
