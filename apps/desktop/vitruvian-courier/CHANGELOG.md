@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.49](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.48...vitruvian-courier-v0.3.49) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-courier:** place thread actions and banners next to composer so Back stays visible ([#6154](https://github.com/VitruvianSoftware/vitruvian-core/issues/6154)) ([7ed7281](https://github.com/VitruvianSoftware/vitruvian-core/commit/7ed7281a8304fa05e0c359bb1634b8982fbfc548))
+
 ## [0.3.48](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.47...vitruvian-courier-v0.3.48) (2026-12-08)
 
 
