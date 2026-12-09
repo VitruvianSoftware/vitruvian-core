@@ -12,8 +12,10 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 package(default_visibility = ["//apps/mcp/vitruvian-pagerduty-mcp:__subpackages__"])
 
 exports_files([
+    ".release-please-manifest.json",
     "Cargo.lock",
     "Cargo.toml",
+    "release-please-config.json",
 ])
 
 # The crates come from apps/mcp/vitruvian-pagerduty-mcp/Cargo.toml through the
@@ -66,7 +68,7 @@ rust_library(
     crate_root = "rust_src/lib.rs",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    version = "0.1.0",
+    version = "0.1.0",  # x-release-please-version
     deps = _CRATES,
 )
 
@@ -76,7 +78,7 @@ rust_binary(
     srcs = ["rust_src/main.rs"],
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    version = "0.1.0",
+    version = "0.1.0",  # x-release-please-version
     deps = [":vitruvian_pagerduty_mcp_lib"],
 )
 
@@ -92,5 +94,5 @@ rust_test(
     crate = ":vitruvian_pagerduty_mcp_lib",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    version = "0.1.0",
+    version = "0.1.0",  # x-release-please-version
 )

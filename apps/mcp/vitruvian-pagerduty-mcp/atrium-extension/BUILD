@@ -24,7 +24,7 @@
 #
 # Hand-written: //:gazelle excludes apps/mcp.
 
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 rust_binary(
     name = "vitruvian-pagerduty-tool",
@@ -57,8 +57,8 @@ rust_test(
     ],
 )
 
-# Self-contained extension folder that Vitruvian Atrium can install via
-# Settings -> Extensions -> Add from Folder...
+# Self-contained extension folder packaged by `:publish-tool` into the signed
+# Atrium catalog release zip (`VitruvianPagerDuty-<version>-tool.zip`).
 #
 #   bazel build //apps/mcp/vitruvian-pagerduty-mcp/atrium-extension:tool-folder
 genrule(
@@ -98,4 +98,68 @@ rust_test(
         "MANIFEST_PATH": "$(rootpath built/vitruvian-pagerduty/vitruvian-tool.json)",
     },
     tags = ["block-network"],
+)
+
+# Keeps vitruvian-tool.json in release-please's JSON layout and in lockstep
+# with release-please-config.json, .release-please-manifest.json, and src/main.rs.
+rust_test(
+    name = "version_test",
+    size = "small",
+    srcs = ["scripts/src/version_test.rs"],
+    data = [
+        "src/main.rs",
+        "vitruvian-tool.json",
+        "//apps/mcp/vitruvian-pagerduty-mcp:.release-please-manifest.json",
+        "//apps/mcp/vitruvian-pagerduty-mcp:release-please-config.json",
+    ],
+    edition = "2021",
+    env = {
+        "MAIN_RS_PATH": "$(rootpath src/main.rs)",
+        "MANIFEST_PATH": "$(rootpath vitruvian-tool.json)",
+        "RP_CONFIG_PATH": "$(rootpath //apps/mcp/vitruvian-pagerduty-mcp:release-please-config.json)",
+        "RP_MANIFEST_PATH": "$(rootpath //apps/mcp/vitruvian-pagerduty-mcp:.release-please-manifest.json)",
+    },
+    deps = [
+        "//packages/vitruvian-sdk:conformance_lib",
+        "@crates//:serde_json",
+    ],
+)
+
+# Holds bin/tool's LC_BUILD_VERSION minos <= Vitruvian Atrium's LSMinimumSystemVersion.
+rust_test(
+    name = "minos_test",
+    size = "small",
+    srcs = ["scripts/src/minos_test.rs"],
+    data = [
+        ":vitruvian-pagerduty-tool",
+        "//catalog:app_info_plist",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_PATH": "$(rootpath :vitruvian-pagerduty-tool)",
+        "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
+    },
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = ["//catalog:catalog_lib"],
+)
+
+rust_library(
+    name = "publish_tool_lib",
+    srcs = ["scripts/src/publish_tool/lib.rs"],
+    crate_name = "publish_tool_lib",
+    edition = "2021",
+    deps = ["@crates//:serde_json"],
+)
+
+rust_binary(
+    name = "publish-tool",
+    srcs = ["scripts/src/publish_tool/main.rs"],
+    edition = "2021",
+    deps = [":publish_tool_lib"],
+)
+
+rust_test(
+    name = "publish_tool_lib_test",
+    size = "small",
+    crate = ":publish_tool_lib",
 )

@@ -2568,7 +2568,10 @@ mod tests {
         // Gemini extension.
         let ext = read_json(&gemini_dir.join("gemini-extension.json"));
         assert_eq!(ext["name"], NAME);
-        assert_eq!(ext["version"], "0.1.0");
+        assert_eq!(
+            ext["version"],
+            option_env!("CARGO_PKG_VERSION").unwrap_or("0.1.0")
+        );
         assert_eq!(ext["contextFileName"], "GEMINI.md");
         assert_eq!(
             ext["mcpServers"][NAME],
