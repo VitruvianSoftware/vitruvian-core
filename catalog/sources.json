@@ -100,6 +100,15 @@
       "uploader": "github-actions[bot]",
       "universal": true,
       "releaseWorkflow": "vitruvian-courier-release"
+    },
+    {
+      "id": "dev.vitruvian.pagerduty",
+      "repo": "VitruvianSoftware/vitruvian-core",
+      "tagPrefix": "vitruvian-pagerduty-mcp-v",
+      "asset": "VitruvianPagerDuty-{version}-tool.zip",
+      "uploader": "github-actions[bot]",
+      "universal": false,
+      "releaseWorkflow": "vitruvian-pagerduty-mcp-release"
     }
   ],
   "manual": {
