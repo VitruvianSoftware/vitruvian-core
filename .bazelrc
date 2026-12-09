@@ -48,6 +48,7 @@ common --downloader_config=tools/downloader.cfg
 # on the Go SDK knocked #2554 out of the merge queue on 2026-09-28.
 common --http_connector_attempts=10
 common --http_timeout_scaling=2.0
+# SWC is the default transpiler for ts_project targets (tsc handles type-checking and .d.ts emission).
 # for speed, passes an argument `--skipLibCheck` to *every* spawn of tsc
 common --@aspect_rules_ts//ts:skipLibCheck=always
 
