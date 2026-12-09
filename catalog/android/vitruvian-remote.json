@@ -2,18 +2,16 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.76",
-  "versionCode": 176,
+  "version": "0.1.77",
+  "versionCode": 177,
   "minSdk": 26,
   "published": "2026-12-09",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.76/VitruvianRemote-0.1.76.apk",
-    "size": 17082755,
-    "sha256": "81438e68ce3e3f0dd97b64f3205410c269c917a977f78644f0de7dc788b70240"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.77/VitruvianRemote-0.1.77.apk",
+    "size": 17095123,
+    "sha256": "ff7fac44013c1dec5d6e2531cfc3ebc79d1ddf76bf0ea6abfa33d9b0ecc7aedd"
   },
   "notes": [
-    "add macOS Finder Send File context menu service",
-    "image clipboard sync, Finder/clipboard share, and MMS photo/group support",
-    "native macOS media, artwork, battery alerts, and per-app rules"
+    "outbound KDE Connect LAN bridging, extended LAN packets, and opt-in Remote Keyboard IME"
   ]
 }
