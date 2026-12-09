@@ -1112,6 +1112,58 @@ package final class AgentUsageService: ObservableObject {
         return nil
     }
 
+    /// Parses CodexBar's Claude `usage` JSON into Atrium limit windows, ignoring synthetic
+    /// 5-hour session placeholders (`primary` without a future `resetsAt`) and expired windows.
+    nonisolated package static func parseCodexBarClaudeLimits(usageObj: [String: Any], now: Date) -> AgentLimits? {
+        func nonExpiredReset(in window: [String: Any]) -> (valid: Bool, date: Date?) {
+            let resetStr = (window["resetsAt"] as? String) ?? ""
+            guard !resetStr.isEmpty else { return (true, nil) }
+            guard let parsed = AgentTimestamp.parse(resetStr), parsed > now else { return (false, nil) }
+            return (true, parsed)
+        }
+
+        var windows: [AgentLimitWindow] = []
+        if let primary = usageObj["primary"] as? [String: Any] {
+            let resetStr = (primary["resetsAt"] as? String) ?? ""
+            if let resetsAt = AgentTimestamp.parse(resetStr), resetsAt > now {
+                let used = (primary["usedPercent"] as? NSNumber)?.doubleValue ?? 0
+                let minutes = (primary["windowMinutes"] as? NSNumber)?.intValue ?? 300
+                windows.append(AgentLimitWindow(id: "claude.fh", kind: .session, minutes: minutes, scope: nil, usedPercent: used, resetsAt: resetsAt))
+            }
+        }
+        if let secondary = usageObj["secondary"] as? [String: Any] {
+            let reset = nonExpiredReset(in: secondary)
+            if reset.valid {
+                let used = (secondary["usedPercent"] as? NSNumber)?.doubleValue ?? 0
+                let minutes = (secondary["windowMinutes"] as? NSNumber)?.intValue ?? 10080
+                windows.append(AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: minutes, scope: nil, usedPercent: used, resetsAt: reset.date))
+            }
+        }
+        if let extras = usageObj["extraRateWindows"] as? [[String: Any]] {
+            for extra in extras {
+                let eId = (extra["id"] as? String) ?? ""
+                let title = (extra["title"] as? String) ?? ""
+                if let wObj = extra["window"] as? [String: Any] {
+                    let reset = nonExpiredReset(in: wObj)
+                    guard reset.valid else { continue }
+                    let used = (wObj["usedPercent"] as? NSNumber)?.doubleValue ?? 0
+                    let minutes = (wObj["windowMinutes"] as? NSNumber)?.intValue ?? 10080
+                    let kind: AgentLimitWindow.Kind = minutes <= 300 ? .session : .weekly
+                    let scope = title.contains("Fable") ? "Fable" : (title.isEmpty ? nil : title)
+                    windows.append(AgentLimitWindow(id: eId, kind: kind, minutes: minutes, scope: scope, usedPercent: used, resetsAt: reset.date))
+                }
+            }
+        }
+        return windows.isEmpty ? nil : AgentLimits(provider: .claude, windows: windows, observedAt: now, source: .account)
+    }
+
+    /// Returns true only when no unexpired direct Claude account reading is currently fresh,
+    /// keeping CodexBar strictly as a fallback so it never overwrites `AgentClaudeServer` data.
+    nonisolated package static func shouldApplyCodexBarClaudeLimits(existing: AgentLimits?, now: Date) -> Bool {
+        guard let current = AgentClaudeServer.current(existing, now: now) else { return true }
+        return now.timeIntervalSince(current.observedAt) >= AgentClaudeAppUsage.freshness
+    }
+
     /// Reads Claude and Antigravity cost metrics, credits, and live limits via CodexBar when present.
     /// Runs asynchronously on a background utility queue with single-flight guard to avoid stalling `queue`.
     nonisolated private func readCodexBarMetrics(now: Date) {
@@ -1211,36 +1263,7 @@ package final class AgentUsageService: ObservableObject {
                let uJson = (try? JSONSerialization.jsonObject(with: uData)) as? [[String: Any]],
                let uFirst = uJson.first,
                let usageObj = uFirst["usage"] as? [String: Any] {
-                var windows: [AgentLimitWindow] = []
-                if let primary = usageObj["primary"] as? [String: Any] {
-                    let used = (primary["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                    let minutes = (primary["windowMinutes"] as? NSNumber)?.intValue ?? 300
-                    let resetStr = (primary["resetsAt"] as? String) ?? ""
-                    windows.append(AgentLimitWindow(id: "claude.fh", kind: .session, minutes: minutes, scope: nil, usedPercent: used, resetsAt: AgentTimestamp.parse(resetStr)))
-                }
-                if let secondary = usageObj["secondary"] as? [String: Any] {
-                    let used = (secondary["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                    let minutes = (secondary["windowMinutes"] as? NSNumber)?.intValue ?? 10080
-                    let resetStr = (secondary["resetsAt"] as? String) ?? ""
-                    windows.append(AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: minutes, scope: nil, usedPercent: used, resetsAt: AgentTimestamp.parse(resetStr)))
-                }
-                if let extras = usageObj["extraRateWindows"] as? [[String: Any]] {
-                    for extra in extras {
-                        let eId = (extra["id"] as? String) ?? ""
-                        let title = (extra["title"] as? String) ?? ""
-                        if let wObj = extra["window"] as? [String: Any] {
-                            let used = (wObj["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                            let minutes = (wObj["windowMinutes"] as? NSNumber)?.intValue ?? 10080
-                            let resetStr = (wObj["resetsAt"] as? String) ?? ""
-                            let kind: AgentLimitWindow.Kind = minutes <= 300 ? .session : .weekly
-                            let scope = title.contains("Fable") ? "Fable" : (title.isEmpty ? nil : title)
-                            windows.append(AgentLimitWindow(id: eId, kind: kind, minutes: minutes, scope: scope, usedPercent: used, resetsAt: AgentTimestamp.parse(resetStr)))
-                        }
-                    }
-                }
-                if !windows.isEmpty {
-                    newClaudeLimits = AgentLimits(provider: .claude, windows: windows, observedAt: now, source: .account)
-                }
+                newClaudeLimits = Self.parseCodexBarClaudeLimits(usageObj: usageObj, now: now)
 
                 if let ident = (usageObj["identity"] as? [String: Any]) ?? (uFirst["identity"] as? [String: Any]) {
                     let email = (ident["accountEmail"] as? String) ?? (usageObj["accountEmail"] as? String)
@@ -1312,7 +1335,7 @@ package final class AgentUsageService: ObservableObject {
                 for (p, s) in dailySpend { self.cachedDailySpend[p] = s }
                 for (p, id) in identities { self.identities[p] = id }
 
-                if let cl = claudeLimits {
+                if let cl = claudeLimits, Self.shouldApplyCodexBarClaudeLimits(existing: self.claudeAccountLimits, now: now) {
                     self.claudeAccountLimits = cl
                     var merged = cl.windows
                     if let existing = self.store.limits[.claude] {
