@@ -138,7 +138,7 @@ pub fn read_token() -> Result<String, String> {
         }
     }
     read_secret_input(
-        "PagerDuty User API Token (input hidden; My Profile > User Settings > Create API User Token): ",
+        "PagerDuty API Token (input hidden; Integrations > API Access Keys > Create New API Key, or My Profile > User Settings > Create API User Token): ",
         "no token given",
     )
 }

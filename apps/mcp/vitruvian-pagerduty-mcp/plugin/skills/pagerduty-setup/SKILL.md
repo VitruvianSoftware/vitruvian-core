@@ -27,11 +27,15 @@ or in the vitruvian-core monorepo run
 Call `get_setup_status` first and skip the steps it reports done.
 
 1. **Pick a sign-in method.**
-   - **User API Token (quickest; REST API v2):** in PagerDuty, open
-     `My Profile > User Settings > Create API User Token` (there is no separate
-     MCP permission toggle needed; `pdctl` routes User API Tokens directly to
-     PagerDuty REST API v2). Then run `pdctl setup --token` and paste it at the
-     hidden prompt.
+   - **API Key / User Token (quickest; REST API v2):** in PagerDuty, either
+     open `Integrations > API Access Keys > Create New API Key` (leave Read-only
+     unchecked for writes; works on all plans including Free; copy the unmasked
+     key once created) or, if available on your plan, `My Profile > User Settings > Create API User Token`.
+     There is no separate MCP permission toggle needed (`pdctl` routes API
+     tokens directly to PagerDuty REST API v2). Run `pdctl setup --token` and
+     paste the full key at the hidden prompt. On multi-user accounts with a
+     General Access key, set `pdctl settings --from-email <your-pagerduty-email>`
+     for writes (single-user accounts auto-discover it).
    - **OAuth 2.1 (hosted `mcp.pagerduty.com`):** register a Scoped OAuth app in
      PagerDuty (`Integrations > Developer Tools > App Registration`) with
      redirect URI `http://127.0.0.1:8765/callback`, then run

@@ -110,6 +110,9 @@ pub struct Config {
     /// Custom OAuth scopes to request instead of the curated default set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_scopes: Option<Vec<String>>,
+    /// Acting user email sent in `From:` headers when using a General Access key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_email: Option<String>,
 }
 
 fn default_region() -> String {
@@ -130,6 +133,7 @@ impl Default for Config {
             oauth_client_id: None,
             oauth_port: None,
             oauth_scopes: None,
+            from_email: None,
         }
     }
 }
@@ -149,6 +153,12 @@ impl Config {
         if let Ok(u) = std::env::var("PAGERDUTY_MCP_URL") {
             if !u.trim().is_empty() {
                 cfg.endpoint = Some(u.trim().to_string());
+            }
+        }
+        if let Ok(f) = std::env::var("PAGERDUTY_FROM_EMAIL") {
+            let trimmed = f.trim();
+            if !trimmed.is_empty() {
+                cfg.from_email = Some(trimmed.to_string());
             }
         }
         if normalize_region(&cfg.region).is_none() {

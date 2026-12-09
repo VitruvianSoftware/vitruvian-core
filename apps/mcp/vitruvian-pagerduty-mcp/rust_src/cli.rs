@@ -57,6 +57,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--tags",
     "--body-file",
     "--poll-seconds",
+    "--from-email",
     "--add-runbook-dir",
     "--remove-runbook-dir",
     "--endpoint",
@@ -86,7 +87,8 @@ pub fn help_text() -> String {
 Usage: pdctl <command> [options]
 
 Setup
-  setup [--token] [--region us|eu]   Store a User API Token (uses REST API v2;
+  setup [--token] [--region us|eu] [--from-email EMAIL]
+                                     Store a PagerDuty API key (REST API v2;
                                      hidden prompt, piped stdin, or
                                      PAGERDUTY_USER_API_TOKEN; never argv)
   login [--region us|eu] [--client-id ID] [--port N] [--scope LIST]
@@ -121,7 +123,7 @@ Other
   dashboard [--port N] [--no-open]   Local web dashboard
   audit [--json] [--limit N]         Recent audit log entries
   settings [--poll-seconds N] [--add-runbook-dir D] [--remove-runbook-dir D]
-           [--region us|eu] [--json]
+           [--region us|eu] [--from-email EMAIL] [--json]
   --version
 
 Files live in $PAGERDUTY_MCP_HOME (default ~/.config/vitruvian/pagerduty-mcp).",
@@ -348,12 +350,33 @@ fn cmd_setup(ctx: &Ctx, args: &Args) -> i32 {
             return fail(false, &err.to_string());
         }
     }
+    if let Some(email) = args.get("--from-email") {
+        let trimmed = email.trim();
+        if !trimmed.is_empty() && !trimmed.contains('@') {
+            return fail(
+                args.has("--json"),
+                "from_email must be a valid email address",
+            );
+        }
+    }
     let token = match auth::read_token() {
         Ok(t) => t,
         Err(e) => return fail(args.has("--json"), &e),
     };
     if let Err(e) = auth::save_token(&ctx.paths, &token, args.get("--region")) {
         return fail(args.has("--json"), &e);
+    }
+    if let Some(email) = args.get("--from-email") {
+        let trimmed = email.trim();
+        let mut cfg = Config::load_file(&ctx.paths);
+        cfg.from_email = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        if let Err(err) = cfg.save(&ctx.paths) {
+            return fail(args.has("--json"), &err.to_string());
+        }
     }
     let ctx = Ctx::load();
     let _ = std::fs::remove_file(ctx.paths.cache_file());
@@ -373,7 +396,10 @@ fn cmd_setup(ctx: &Ctx, args: &Args) -> i32 {
     if args.has("--json") {
         print_json(&d);
     } else if d["authenticated"] == true {
-        let who = d["user"]["name"].as_str().unwrap_or("you");
+        let who = d["user"]["name"]
+            .as_str()
+            .or_else(|| d["user"]["email"].as_str())
+            .unwrap_or("you");
         println!("Connected to PagerDuty ({}) as {who}. Next: `pdctl install` to add the plugin to your agents.", d["region"].as_str().unwrap_or("us"));
     } else {
         eprintln!("Saved the token, but PagerDuty did not accept it yet:");
@@ -833,6 +859,9 @@ fn cmd_settings(ctx: &Ctx, args: &Args) -> i32 {
     if let Some(r) = args.get("--region") {
         body["region"] = Value::String(r.to_string());
     }
+    if let Some(f) = args.get("--from-email") {
+        body["from_email"] = Value::String(f.to_string());
+    }
     let mut dirs = Config::load_file(&ctx.paths).runbook_dirs;
     let mut dirs_changed = false;
     if let Some(d) = args.get("--add-runbook-dir") {
@@ -862,6 +891,9 @@ fn cmd_settings(ctx: &Ctx, args: &Args) -> i32 {
     } else {
         println!("poll_seconds  {}", cfg.poll_seconds);
         println!("region        {}", cfg.region);
+        if let Some(f) = &cfg.from_email {
+            println!("from_email    {f}");
+        }
         println!("endpoint      {}", cfg.endpoint());
         println!("runbook_dirs  {}", cfg.runbook_dirs.join(", "));
     }
