@@ -28,6 +28,8 @@
 //! * [`actions`] builds the normalized snapshot the dashboard, the Antigravity
 //!   sidecar and the Atrium extension read, and runs incident actions.
 //! * [`audit`] is the fail-closed audit log every write goes through.
+//! * [`watch`] is `pdctl watch`: poll, dedup, notify or hand incidents to a
+//!   headless agent CLI.
 
 pub mod actions;
 pub mod audit;
@@ -42,6 +44,7 @@ pub mod remote_mcp;
 pub mod rest_backend;
 pub mod runbooks;
 pub mod util;
+pub mod watch;
 
 /// The crate version, which is also the plugin version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
