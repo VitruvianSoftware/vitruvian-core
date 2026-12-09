@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.51.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.0...vitruvian-speaker-v1.51.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** speak long AI voice announcements in short parts ([#6191](https://github.com/VitruvianSoftware/vitruvian-core/issues/6191)) ([2542087](https://github.com/VitruvianSoftware/vitruvian-core/commit/254208730bf5e091fecd1e926776d4efb251057b))
+
 ## [1.51.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.50.0...vitruvian-speaker-v1.51.0) (2026-12-09)
 
 
