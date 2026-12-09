@@ -905,13 +905,34 @@ fn cmd_dashboard(ctx: Ctx, args: &Args) -> i32 {
         Ok(p) => p.unwrap_or(0) as u16,
         Err(e) => return fail(false, &e),
     };
+    if port == 0 {
+        if let Ok(saved) = std::fs::read_to_string(ctx.paths.dashboard_url_file()) {
+            if let Some(p) = dashboard::parse_loopback_port(&saved) {
+                let existing = format!("http://127.0.0.1:{p}/");
+                if dashboard::probe_running(&existing) {
+                    println!("PagerDuty dashboard: {existing}  (already running)");
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                    if !args.has("--no-open") {
+                        util::open_browser(&existing);
+                    }
+                    return 0;
+                }
+            }
+        }
+    }
     let listener = match dashboard::bind(port) {
         Ok(l) => l,
         Err(e) => return fail(false, &format!("cannot listen on 127.0.0.1:{port}: {e}")),
     };
     let actual = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let url = format!("http://127.0.0.1:{actual}/");
+    let _ = ctx.paths.ensure();
+    let _ = util::write_private(
+        &ctx.paths.dashboard_url_file(),
+        format!("{url}\n").as_bytes(),
+    );
     println!("PagerDuty dashboard: {url}  (Ctrl-C to stop)");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
     if !args.has("--no-open") {
         util::open_browser(&url);
     }
