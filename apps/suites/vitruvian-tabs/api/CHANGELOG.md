@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.36](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-tabs-api-v0.1.35...vitruvian-tabs-api-v0.1.36) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-tabs:** retry prisma-cli exec on Linux ETXTBSY ([#6160](https://github.com/VitruvianSoftware/vitruvian-core/issues/6160)) ([f5b55f6](https://github.com/VitruvianSoftware/vitruvian-core/commit/f5b55f67f9becd14c6eb990029881ffd8df00fc0))
+
 ## [0.1.35](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-tabs-api-v0.1.34...vitruvian-tabs-api-v0.1.35) (2026-11-22)
 
 
