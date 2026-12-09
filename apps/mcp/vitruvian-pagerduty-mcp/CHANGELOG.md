@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.0...vitruvian-pagerduty-mcp-v0.1.1) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-sdk,vitruvian-atrium,vitruvian-courier:** add pinned header/footer bars, message markdown, and Courier UX upgrades ([#6200](https://github.com/VitruvianSoftware/vitruvian-core/issues/6200)) ([6ca4be2](https://github.com/VitruvianSoftware/vitruvian-core/commit/6ca4be2273a97f4b2ad88c6e81a935ae504f893e))
+
+
+### Bug Fixes
+
+* **vitruvian-pagerduty-mcp:** bump all plugin manifests in release-please-config ([#6222](https://github.com/VitruvianSoftware/vitruvian-core/issues/6222)) ([16ab564](https://github.com/VitruvianSoftware/vitruvian-core/commit/16ab564374359ece9b73b7c71cfbda4dd153044f))
+* **vitruvian-pagerduty-mcp:** bump Cargo.lock in release-please-config ([#6217](https://github.com/VitruvianSoftware/vitruvian-core/issues/6217)) ([412716f](https://github.com/VitruvianSoftware/vitruvian-core/commit/412716f398c837a469cbd8a40b6dc9661faf1cd0))
+
 ## 0.1.0 (2026-12-09)
 
 
