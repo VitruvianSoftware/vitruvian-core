@@ -98,40 +98,76 @@ private func strings(_ ranges: [Range<Int>], _ text: String) -> [String] {
         #expect(parts.joined(separator: " ") == longAnnouncement, "nothing lost, changed or reordered")
     }
 
+    /// A sentence with no clause break that is over the ceiling can only be
+    /// broken between words: never inside one.
     @Test func aLongSentenceWithNoPunctuationIsBrokenBetweenWords() {
         let words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]
         let text = (0..<160).map { words[$0 % words.count] }.joined(separator: " ")
-        #expect(text.count > 900)
+        #expect(text.count > 2 * AIVoiceTextParts.sentenceCeiling - 100)
         let parts = AIVoiceTextParts.split(text)
-        #expect(parts.count >= 4)
-        #expect(parts.allSatisfy { $0.count <= AIVoiceTextParts.maximumCharacters }, "\(parts.map(\.count))")
+        #expect(parts.count >= 2)
+        #expect(parts.allSatisfy { $0.count <= AIVoiceTextParts.sentenceCeiling }, "\(parts.map(\.count))")
         #expect(parts.joined(separator: " ") == text, "no word was cut in two")
         for part in parts {
             #expect(part.split(separator: " ").allSatisfy { words.contains(String($0)) }, "\(part)")
         }
     }
 
-    @Test func aLongSentenceIsBrokenAtACommaWhenThereIsOne() {
-        let first = String(repeating: "word ", count: 40) + "and the end of the clause,"
-        let text = first + " " + String(repeating: "more ", count: 40) + "words."
-        let parts = AIVoiceTextParts.split(text)
-        #expect(parts.first == first, "\(parts)")
-    }
-
-    /// A sentence a little over the limit is broken near its middle, not
-    /// just short of the limit: a short tail is what the model reads worst
-    /// (clip 734's 87-character tail was swallowed in 2 of 5 real runs).
-    @Test func aLongSentenceIsBrokenIntoBalancedPiecesNotAShortTail() {
-        let text = "Published bundle verified: the signed catalog now points the remote package to the new version, "
+    /// A sentence over the 300-character grouping size but under the
+    /// ceiling is sent whole, as one part: a part that starts mid-sentence
+    /// is what the model reads worst. On the real model, clip 734's
+    /// 342-character sentence broken in two lost "send-file and install
+    /// finder service in --help" in 5 of 10 runs; kept whole, in 0 of 5.
+    @Test func aSentenceUpToTheCeilingIsNeverBroken() {
+        let sentence = "Published bundle verified: the signed catalog now points the remote package to the new version, "
             + "and downloading the tool archive from the release confirmed an exact SHA-256 match, valid code "
             + "signatures on both binaries, the send-file and install commands in the help output, and valid XML "
             + "property lists from the lint check."
-        #expect(text.count > AIVoiceTextParts.maximumCharacters)
+        #expect(sentence.count > AIVoiceTextParts.maximumCharacters)
+        #expect(sentence.count <= AIVoiceTextParts.sentenceCeiling)
+        let text = "The release is out. " + sentence + " That is all for now."
+        #expect(AIVoiceTextParts.split(text) == ["The release is out.", sentence, "That is all for now."])
+    }
+
+    /// Past the ceiling, a sentence is broken only at a comma, semicolon or
+    /// colon, never at a plain word gap when a clause break will do, and
+    /// into pieces no longer than the ceiling.
+    @Test func aSentenceOverTheCeilingBreaksOnlyAtClauseBreaks() {
+        let first = String(repeating: "word ", count: 70) + "and that closes the first clause;"
+        let second = String(repeating: "more ", count: 50) + "until the second one ends,"
+        let third = String(repeating: "last ", count: 30) + "and then it stops."
+        let text = [first, second, third].joined(separator: " ")
+        #expect(text.count > AIVoiceTextParts.sentenceCeiling)
         let parts = AIVoiceTextParts.split(text)
-        #expect(parts.count == 2, "\(parts)")
-        #expect(parts.allSatisfy { $0.count >= AIVoiceTextParts.minimumBreak }, "\(parts.map(\.count))")
-        #expect(parts.first?.last == ",", "broken at a comma: \(parts)")
+        #expect(parts.count >= 2, "\(parts)")
+        #expect(parts.allSatisfy { $0.count <= AIVoiceTextParts.sentenceCeiling }, "\(parts.map(\.count))")
+        #expect(parts.dropLast().allSatisfy { ",;:".contains($0.last!) }, "every break is a clause break: \(parts)")
         #expect(parts.joined(separator: " ") == text)
+    }
+
+    /// The ceiling keeps the run-on cap tight. What a run-on can add is a
+    /// part's allowance less the speech it should take (its words at the
+    /// voice's measured speed). For a part at the ceiling, in Narrator
+    /// Velvet (2.58 words a second), that is under 30 s of ordinary prose
+    /// and under 50 s of the densest digit-heavy text (every digit counts
+    /// as a word), where a 1,345-character announcement sent whole, like
+    /// clip 734, leaves 64 s: and clip 734 used all of its allowance.
+    @Test func theCeilingKeepsEachPartsRunOnCapTight() {
+        let velvet = 2.58
+        func room(_ text: String) -> TimeInterval {
+            AIVoiceSpeed.allowance(for: text, measuredWordsPerSecond: velvet).seconds
+                - Double(AnnouncementTiming.spokenWords(in: text)) / velvet
+        }
+        func repeated(_ phrase: String, upTo count: Int) -> String {
+            String(String(repeating: phrase, count: count / phrase.count + 1).prefix(count))
+        }
+        let ceiling = AIVoiceTextParts.sentenceCeiling
+        let prose = repeated("The quick brown fox jumps over the lazy dog, ", upTo: ceiling)
+        let digits = repeated("PR #6182 passed 19/19 checks and 0.1.77 shipped, ", upTo: ceiling)
+        let whole = repeated("PR #6182 passed its checks and the release shipped to the catalog, ", upTo: 1_345)
+        #expect(room(prose) < 30, "\(room(prose))")
+        #expect(room(digits) < 50, "\(room(digits))")
+        #expect(room(whole) > 60, "\(room(whole))")
     }
 
     @Test func aWordLongerThanAPartIsKeptWhole() {

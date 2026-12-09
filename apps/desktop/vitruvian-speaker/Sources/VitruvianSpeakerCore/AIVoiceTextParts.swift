@@ -28,16 +28,26 @@ import Foundation
 // one short part, and each part's own length limit is tight.
 
 public enum AIVoiceTextParts {
-    /// The longest part, in characters: about 45 words, 15 to 20 s of speech.
-    /// A text no longer than this is sent whole, exactly as before.
+    /// How long a part made of several sentences may be, in characters:
+    /// about 45 words, 15 to 20 s of speech. A text no longer than this is
+    /// sent whole, exactly as before.
     public static let maximumCharacters = 300
 
-    /// A sentence too long for one part is broken into pieces of about equal
-    /// length, at a comma, semicolon, colon or dash that leaves at least this
-    /// many characters on both sides when there is one. A short fragment cut
-    /// off the end of a sentence is what the model reads worst: on the
-    /// real model, an 87-character tail of clip 734's longest sentence was
-    /// swallowed in 2 of 5 runs.
+    /// How long one sentence may be and still be sent whole, as a part of
+    /// its own. A part that starts in the middle of a sentence is what the
+    /// model reads worst: on the real model, clip 734's 342-character
+    /// sentence broken in two left "send-file and install finder service in
+    /// --help" unintelligible in 5 of 10 runs, where the whole text never
+    /// did; kept whole, the phrase was clear in 5 of 5. The ceiling is set by the run-on cap: what a run-on can add is
+    /// a part's allowance less the speech it should take, about 0.45 of its
+    /// estimate plus 6 s. At 500 characters, in Narrator Velvet, that is
+    /// about 27 s of ordinary prose and 47 s of the densest digit-heavy
+    /// text, against 64 s for clip 734 sent whole.
+    public static let sentenceCeiling = 500
+
+    /// A sentence over the ceiling is broken at a comma, semicolon or colon
+    /// that leaves at least this many characters on both sides when there
+    /// is one, so no piece is a stub.
     public static let minimumBreak = 120
 
     /// Words a period after which does not end a sentence.
@@ -53,11 +63,12 @@ public enum AIVoiceTextParts {
         return parts.count > 1 ? parts : [text]
     }
 
-    /// `text` as parts of at most `maximumCharacters`, each a run of whole
-    /// sentences copied from it (only the space between parts is dropped).
-    /// A sentence longer than that is broken between words, at a comma or the
-    /// like when there is one; a single word longer than that is kept whole.
-    /// Empty or blank text has no parts.
+    /// `text` as parts, each copied from it (only the space between parts
+    /// is dropped): whole sentences, grouped up to `maximumCharacters`; a
+    /// sentence longer than that alone, up to `sentenceCeiling`; and only a
+    /// sentence longer than that broken, at clause breaks (`breakLong`). A
+    /// single word longer than the ceiling is kept whole. Empty or blank
+    /// text has no parts.
     public static func split(_ text: String) -> [String] {
         let chars = Array(text)
         var spans: [Range<Int>] = []
@@ -136,30 +147,33 @@ public enum AIVoiceTextParts {
         return true
     }
 
-    /// `span` as pieces of at most `maximumCharacters`, broken between words,
-    /// as near equal in length as the breaks allow: at a clause break (a
-    /// comma, semicolon, colon or spaced dash) with `minimumBreak` characters
-    /// on both sides, the one nearest an equal share; else at the space
-    /// nearest it.
+    /// `span` whole when it is no longer than `sentenceCeiling`; else as
+    /// pieces no longer than that, as near equal in length as the breaks
+    /// allow. It is broken only at a comma, semicolon or colon when there is
+    /// one in reach: one with `minimumBreak` characters on both sides if
+    /// there is such, nearest an equal share. Only a stretch with no clause
+    /// break in reach is broken at the space nearest an equal share.
     static func breakLong(_ span: Range<Int>, _ chars: [Character]) -> [Range<Int>] {
         var pieces: [Range<Int>] = []
         var start = span.lowerBound
-        while span.upperBound - start > maximumCharacters {
+        while span.upperBound - start > sentenceCeiling {
             let remaining = span.upperBound - start
-            let count = (remaining + maximumCharacters - 1) / maximumCharacters
+            let count = (remaining + sentenceCeiling - 1) / sentenceCeiling
             let target = start + remaining / count
-            let limit = start + maximumCharacters
+            let limit = start + sentenceCeiling
+            func nearer(_ i: Int, than best: Int?) -> Bool { best.map { abs($0 - target) > abs(i - target) } ?? true }
+            var roomy: Int?
             var clause: Int?
             var space: Int?
             for i in (start + 1)...limit where chars[i].isWhitespace {
-                if space.map({ abs($0 - target) > abs(i - target) }) ?? true { space = i }
-                let before = chars[i - 1]
-                let isClause = ",;:—–".contains(before) || (before == "-" && i - 2 >= start && chars[i - 2].isWhitespace)
-                guard isClause, i - start >= minimumBreak, span.upperBound - i >= minimumBreak else { continue }
-                if clause.map({ abs($0 - target) > abs(i - target) }) ?? true { clause = i }
+                if nearer(i, than: space) { space = i }
+                guard ",;:".contains(chars[i - 1]) else { continue }
+                if nearer(i, than: clause) { clause = i }
+                if i - start >= minimumBreak, span.upperBound - i >= minimumBreak, nearer(i, than: roomy) { roomy = i }
             }
-            // One word longer than a part: keep it whole.
-            guard let at = clause ?? space ?? (limit..<span.upperBound).first(where: { chars[$0].isWhitespace }) else { break }
+            // One word longer than the ceiling: keep it whole.
+            guard let at = roomy ?? clause ?? space ?? (limit..<span.upperBound).first(where: { chars[$0].isWhitespace })
+            else { break }
             var end = at
             while end > start, chars[end - 1].isWhitespace { end -= 1 }
             pieces.append(start..<end)
