@@ -17,7 +17,6 @@ rust_library(
     crate_name = "npm_publish_audit",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/pycompat/vitruvian-pyjson:vitruvian_pyjson",
         "@crates//:serde",
@@ -29,7 +28,6 @@ rust_binary(
     name = "check",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":npm_publish_audit_lib"],
 )

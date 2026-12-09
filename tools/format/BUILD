@@ -56,14 +56,12 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "prettier_wrapper_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "prettier-wrapper",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":prettier_wrapper_lib"],
 )
 
@@ -72,5 +70,4 @@ rust_test(
     size = "small",
     crate = ":prettier_wrapper_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

@@ -240,7 +240,6 @@ rust_binary(
         "//apps/desktop/vitruvian-courier/seed:scenarios",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     deps = [":vitruvian_courier_scripts_lib"],
@@ -260,7 +259,6 @@ rust_test(
     crate_root = "scripts/src/bin/app_holds_engine.rs",
     data = [":VitruvianCourier"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     use_libtest_harness = False,
@@ -288,7 +286,6 @@ rust_test(
         "//apps/desktop/vitruvian-courier/engine/internal/seed:seed.go",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     use_libtest_harness = False,
@@ -316,7 +313,6 @@ rust_binary(
         ":inject-app-credentials",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
@@ -341,7 +337,6 @@ rust_test(
         "//apps/desktop/vitruvian-courier/seed:scenarios",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
 )
@@ -369,7 +364,6 @@ rust_test(
         "//apps/desktop/vitruvian-courier/protocol",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":vitruvian_courier_scripts_lib"],
 )
@@ -423,7 +417,6 @@ rust_binary(
         "//tools/sync-downloads:sync_downloads",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     deps = [":vitruvian_courier_scripts_lib"],
@@ -439,7 +432,6 @@ rust_library(
     ),
     crate_name = "vitruvian_courier_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -453,14 +445,12 @@ rust_test(
         "//apps/desktop/vitruvian-courier/seed:scenarios",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "inject-app-credentials",
     srcs = ["scripts/src/bin/inject_app_credentials.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
     deps = [":vitruvian_courier_scripts_lib"],
 )
@@ -475,7 +465,6 @@ rust_binary(
     name = "engine-contract",
     srcs = ["scripts/src/bin/engine_contract.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
     deps = [":vitruvian_courier_scripts_lib"],
 )
@@ -490,7 +479,6 @@ rust_binary(
     name = "app-holds-engine",
     srcs = ["scripts/src/bin/app_holds_engine.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
     deps = [":vitruvian_courier_scripts_lib"],
 )

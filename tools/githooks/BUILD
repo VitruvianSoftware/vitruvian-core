@@ -45,7 +45,6 @@ rust_library(
     crate_name = "githooks_lib",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -53,7 +52,6 @@ rust_binary(
     name = "check_config",
     srcs = ["src/bin/check_config.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":githooks_lib",
@@ -71,7 +69,6 @@ rust_binary(
     name = "pre_commit",
     srcs = ["src/bin/pre_commit.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":githooks_lib",
@@ -84,7 +81,6 @@ rust_test(
     size = "small",
     crate = ":githooks_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

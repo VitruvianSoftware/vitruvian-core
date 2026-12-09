@@ -30,7 +30,6 @@ rust_library(
     crate_name = "techdocs",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -38,7 +37,6 @@ rust_binary(
     name = "check",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":techdocs_lib",
@@ -51,5 +49,4 @@ rust_test(
     size = "small",
     crate = ":techdocs_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

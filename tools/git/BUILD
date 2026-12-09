@@ -34,7 +34,6 @@ rust_library(
     ),
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -42,7 +41,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = _DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":git_lib"],
 )
@@ -53,7 +51,6 @@ rust_binary(
     args = ["commit"],
     data = _DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":git_lib"],
 )
@@ -64,7 +61,6 @@ rust_binary(
     args = ["push"],
     data = _DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":git_lib"],
 )
@@ -75,7 +71,6 @@ rust_binary(
     args = ["sync"],
     data = _DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":git_lib"],
 )
@@ -86,7 +81,6 @@ rust_binary(
     args = ["update-main"],
     data = _DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":git_lib"],
 )
@@ -97,7 +91,6 @@ rust_binary(
     args = ["clone"],
     data = _DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":git_lib"],
 )
@@ -107,7 +100,6 @@ rust_test(
     size = "small",
     crate = ":git_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

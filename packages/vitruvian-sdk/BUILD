@@ -264,7 +264,6 @@ rust_test(
         ":reference-tool-2",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )
@@ -282,7 +281,6 @@ rust_library(
     crate_name = "conformance_rs_lib",
     crate_root = "conformance/src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//packages/vitruvian-sdk/consumers:tools"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -292,7 +290,6 @@ rust_binary(
     srcs = ["conformance/src/main.rs"],
     crate_root = "conformance/src/main.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//packages/vitruvian-sdk/consumers:tools"],
     deps = [":conformance_lib"],
 )
@@ -302,7 +299,6 @@ rust_test(
     size = "small",
     crate = ":conformance_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The reference tools pass, one for each protocol version, and tools that
@@ -315,7 +311,6 @@ rust_test(
     crate_root = "verification/src/bin/conformance_test.rs",
     data = REFERENCE_TOOL + REFERENCE_TOOL_2,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )
@@ -330,7 +325,6 @@ rust_library(
     crate_name = "verification_rs_lib",
     crate_root = "verification/src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":conformance_lib"],
 )
 
@@ -339,7 +333,6 @@ rust_test(
     size = "small",
     crate = ":verification_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -347,7 +340,6 @@ rust_binary(
     srcs = ["verification/src/bin/reference_tool.rs"],
     crate_root = "verification/src/bin/reference_tool.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":verification_lib"],
 )
 
@@ -356,7 +348,6 @@ rust_binary(
     srcs = ["verification/src/bin/reference_tool_2.rs"],
     crate_root = "verification/src/bin/reference_tool_2.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":verification_lib"],
 )
 
@@ -502,7 +493,6 @@ filegroup(
         crate_root = "verification/src/bin/samples_test.rs",
         data = [":%s-folder" % sample for sample in samples] + ["built/%s/vitruvian-tool.json" % sample for sample in samples],
         edition = "2021",
-        rustc_flags = ["-Copt-level=3"],
         use_libtest_harness = False,
         deps = [":verification_lib"],
     )
@@ -529,7 +519,6 @@ rust_test(
         "//packages/vitruvian-sdk/kits/typescript:package.json",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )
@@ -544,7 +533,6 @@ rust_test(
     crate_root = "verification/src/bin/samples_test.rs",
     data = [":sample-folders"] + ["built/%s/vitruvian-tool.json" % sample for sample in SWIFT_SAMPLES] + glob(["samples/**"]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     use_libtest_harness = False,
@@ -567,7 +555,6 @@ rust_test(
         ".github/workflows/release.yml",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["no-remote-exec"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
@@ -679,7 +666,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"VITRUVIAN_NODE": "$(NODE_PATH)"},
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
@@ -695,7 +681,6 @@ rust_library(
     crate_name = "sync_templates_rs_lib",
     crate_root = "samples/src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -704,7 +689,6 @@ rust_binary(
     crate_root = "samples/src/main.rs",
     data = glob(["samples/hello-*/**"]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":sync_templates_lib"],
 )
 
@@ -718,7 +702,6 @@ rust_test(
         "Sources/VitruvianToolCLI/Templates.swift",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # What `init` writes passes `validate`, the conformance validator and `run`. It
@@ -740,7 +723,6 @@ rust_test(
         "VITRUVIAN_NODE": "$(NODE_PATH)",
         "VITRUVIAN_TOOL_KIT_TYPESCRIPT": "$(rootpath //packages/vitruvian-sdk/kits/typescript:tool-kit-typescript)",
     },
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     toolchains = ["@nodejs_toolchains//:resolved_toolchain"],
@@ -784,7 +766,6 @@ rust_test(
         "samples/**",
     ]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = [
         "manual",
         "no-remote",
@@ -802,7 +783,6 @@ rust_test(
     srcs = ["verification/src/bin/swift_template_cleanup_test.rs"],
     crate_root = "verification/src/bin/swift_template_cleanup_test.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )
@@ -829,7 +809,6 @@ rust_test(
     crate_root = "verification/src/bin/go_template_test.rs",
     data = GO_KIT + ["//tools/go-sdk:go"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )
@@ -856,7 +835,6 @@ rust_test(
         "//tools/go-sdk:go",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
     use_libtest_harness = False,
@@ -881,7 +859,6 @@ rust_test(
         "//packages/vitruvian-sdk/kits/rust:src/app.rs",
     ] + glob(["Sources/VitruvianToolKit/**/*.swift"]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )
@@ -912,7 +889,6 @@ rust_test(
         "//packages/vitruvian-sdk/kits/typescript:package.json",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":verification_lib"],
 )

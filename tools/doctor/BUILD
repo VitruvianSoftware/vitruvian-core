@@ -32,14 +32,12 @@ rust_library(
     crate_name = "doctor",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "doctor",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":doctor_lib"],
 )
@@ -50,7 +48,6 @@ rust_test(
     size = "small",
     crate = ":doctor_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

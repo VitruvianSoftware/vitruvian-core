@@ -70,7 +70,6 @@ rust_library(
     srcs = ["scripts/src/lib.rs"],
     crate_name = "devx_migrate_to_docker",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-devx:__subpackages__"],
 )
 
@@ -78,7 +77,6 @@ rust_binary(
     name = "migrate-to-docker",
     srcs = ["scripts/src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-devx:__subpackages__"],
     deps = [":migrate_to_docker_lib"],
 )
@@ -88,7 +86,6 @@ rust_test(
     size = "small",
     crate = ":migrate_to_docker_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-devx:__subpackages__"],
 )
 

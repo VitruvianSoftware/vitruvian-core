@@ -62,7 +62,6 @@ rust_library(
     crate_name = "prometheus_rule_tests",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -72,7 +71,6 @@ rust_binary(
     data = RULE_TEST_DATA,
     edition = "2021",
     env = RULE_TEST_ENV,
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":prometheus_rule_tests_lib",
@@ -91,7 +89,6 @@ rust_test(
     data = RULE_TEST_DATA,
     edition = "2021",
     env = RULE_TEST_ENV,
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

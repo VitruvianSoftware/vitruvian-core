@@ -37,7 +37,6 @@ rust_library(
     crate_name = "model_prices",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",
@@ -48,7 +47,6 @@ rust_binary(
     name = "update",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":model_prices_lib"],
 )
@@ -62,7 +60,6 @@ rust_test(
     ],
     crate = ":model_prices_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

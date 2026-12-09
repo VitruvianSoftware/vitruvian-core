@@ -24,7 +24,6 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "shell_compat",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//tools:__subpackages__"],
 )
 
@@ -33,5 +32,4 @@ rust_test(
     size = "small",
     crate = ":shell_compat",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

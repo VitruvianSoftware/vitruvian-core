@@ -30,14 +30,12 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "pulumi_foundation_helpers",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "pulumi-foundation-helpers",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":pulumi_foundation_helpers_lib"],
 )
 
@@ -46,7 +44,6 @@ rust_test(
     size = "small",
     crate = ":pulumi_foundation_helpers_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The two foundation mirrors' Sponsor buttons. The stripe stack's

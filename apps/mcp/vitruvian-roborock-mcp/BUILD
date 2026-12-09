@@ -48,7 +48,6 @@ rust_library(
     crate_name = "vitruvian_roborock_mcp_rs_lib",
     crate_root = "rust_src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = _CRATES,
 )
 
@@ -57,7 +56,6 @@ rust_binary(
     name = "rrctl",
     srcs = ["rust_src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":vitruvian_roborock_mcp_lib",
         "@vitruvian_roborock_mcp_crates//:sentry",
@@ -78,7 +76,6 @@ rust_test(
     ],
     crate = ":vitruvian_roborock_mcp_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The plugin manifests, for anything that packages or validates them.

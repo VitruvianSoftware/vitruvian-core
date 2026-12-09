@@ -28,7 +28,6 @@ rust_library(
     crate_name = "publish_local",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         "//tools/shell-compat:shell_compat",
@@ -41,7 +40,6 @@ rust_binary(
     name = "publish-local",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":release_lib",
@@ -54,7 +52,6 @@ rust_test(
     size = "small",
     crate = ":release_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

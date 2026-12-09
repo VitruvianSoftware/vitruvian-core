@@ -85,7 +85,6 @@ def android_launch_test(
         data = [apk],
         edition = "2021",
         env = env,
-        rustc_flags = ["-Copt-level=3"],
         tags = [
             # Drives an external device: never hermetic, never cacheable, and
             # not something a wildcard build should pick up.

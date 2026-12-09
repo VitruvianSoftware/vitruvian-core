@@ -9,7 +9,6 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "bridge_agent_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:private"],
     deps = ["@crates//:serde_json"],
 )
@@ -18,7 +17,6 @@ rust_binary(
     name = "bridge-agent",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-devx:__subpackages__"],
     deps = [":bridge_agent_lib"],
 )
@@ -40,7 +38,6 @@ rust_test(
     size = "small",
     crate = ":bridge_agent_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 alias(

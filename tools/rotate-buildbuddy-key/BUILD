@@ -33,7 +33,6 @@ rust_library(
     crate_name = "rotate_buildbuddy_key",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -41,7 +40,6 @@ rust_binary(
     name = "rotate-buildbuddy-key",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":rotate_buildbuddy_key_lib"],
 )
@@ -51,5 +49,4 @@ rust_test(
     size = "small",
     crate = ":rotate_buildbuddy_key_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

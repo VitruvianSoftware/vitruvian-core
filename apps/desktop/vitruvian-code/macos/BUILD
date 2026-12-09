@@ -529,7 +529,6 @@ rust_binary(
     name = "bazel-app-holds-node",
     srcs = ["scripts/src/bin/bazel_app_holds_node.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":vitruvian_code_scripts_lib"],
 )
@@ -553,7 +552,6 @@ rust_library(
     ),
     crate_name = "vitruvian_code_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -565,7 +563,6 @@ rust_test(
         "Resources/node.entitlements",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -583,14 +580,12 @@ rust_test(
         "NODE_ENTITLEMENTS_PATH": "$(rootpath Resources/node.entitlements)",
         "SIGN_SCRIPT": "$(rootpath //apps/desktop/vitruvian-code:sign_and_notarize_script)",
     },
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "bazel-app-holds-mermaid",
     srcs = ["scripts/src/bin/bazel_app_holds_mermaid.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":vitruvian_code_scripts_lib"],
 )
@@ -607,7 +602,6 @@ rust_binary(
     name = "bazel-app-holds-bot",
     srcs = ["scripts/src/bin/bazel_app_holds_bot.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":vitruvian_code_scripts_lib"],
 )
@@ -624,7 +618,6 @@ rust_binary(
     name = "bundle-app",
     srcs = ["scripts/src/bin/bundle.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":vitruvian_code_scripts_lib"],
 )
@@ -641,7 +634,6 @@ rust_binary(
     name = "check-packaged-app",
     srcs = ["scripts/src/bin/check_packaged_app.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":vitruvian_code_scripts_lib"],
 )
@@ -658,7 +650,6 @@ rust_binary(
     name = "record-acp-fixture",
     srcs = ["scripts/src/bin/record_acp_fixture.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":vitruvian_code_scripts_lib"],
 )

@@ -38,7 +38,6 @@ rust_library(
     ),
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/ci:transient_lib"],
 )
 
@@ -46,7 +45,6 @@ rust_binary(
     name = "tidy",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":gomod_lib"],
 )
@@ -58,7 +56,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["--check"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":gomod_lib"],
 )
@@ -68,7 +65,6 @@ rust_test(
     size = "small",
     crate = ":gomod_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

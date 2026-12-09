@@ -11,7 +11,6 @@ rust_library(
     crate_name = "copybara_sync",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/gocompat:vitruvian_gocompat",
         "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
@@ -24,7 +23,6 @@ rust_binary(
     name = "sync",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":copybara_sync_lib"],
 )
@@ -34,7 +32,6 @@ rust_test(
     size = "small",
     crate = ":copybara_sync_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

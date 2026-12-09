@@ -25,7 +25,6 @@ rust_library(
     crate_name = "grafana_dashboards_tests",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",
@@ -38,7 +37,6 @@ rust_test(
     crate = ":grafana_dashboards_tests_lib",
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -46,7 +44,6 @@ rust_binary(
     srcs = ["src/bin/runner.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":grafana_dashboards_tests_lib"],
 )
 
@@ -56,7 +53,6 @@ rust_test(
     srcs = ["src/bin/tier1_schema_test.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":grafana_dashboards_tests_lib"],
 )
@@ -67,7 +63,6 @@ rust_test(
     srcs = ["src/bin/tier2_promql_test.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":grafana_dashboards_tests_lib"],
 )
@@ -78,7 +73,6 @@ rust_test(
     srcs = ["src/bin/tier3_integration_test.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":grafana_dashboards_tests_lib"],
 )
@@ -89,7 +83,6 @@ rust_test(
     srcs = ["src/bin/tier4_telemetry_test.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     use_libtest_harness = False,
     deps = [":grafana_dashboards_tests_lib"],
@@ -101,7 +94,6 @@ rust_test(
     srcs = ["src/bin/runner.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     use_libtest_harness = False,
     deps = [":grafana_dashboards_tests_lib"],
@@ -113,7 +105,6 @@ rust_test(
     srcs = ["src/bin/ci_pipelines_test.rs"],
     data = _DASHBOARDS_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
     deps = [":grafana_dashboards_tests_lib"],
 )

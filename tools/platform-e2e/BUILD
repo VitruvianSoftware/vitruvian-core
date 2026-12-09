@@ -19,7 +19,6 @@ rust_library(
     crate_name = "runner",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",
@@ -31,7 +30,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = _RUNNER_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":runner_lib"],
 )
 
@@ -40,7 +38,6 @@ rust_test(
     size = "small",
     crate = ":runner_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

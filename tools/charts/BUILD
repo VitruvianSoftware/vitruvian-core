@@ -44,7 +44,6 @@ rust_library(
     crate_name = "charts",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -52,7 +51,6 @@ rust_binary(
     name = "publish",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":charts_lib",
@@ -66,7 +64,6 @@ rust_test(
     size = "small",
     crate = ":charts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

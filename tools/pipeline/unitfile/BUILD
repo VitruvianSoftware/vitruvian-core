@@ -28,7 +28,6 @@ rust_library(
     crate_name = "unitfile",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//tools/pipeline:__subpackages__"],
     deps = [
         "//packages/gocompat/gojson:vitruvian_gojson",
@@ -42,7 +41,6 @@ rust_test(
     crate = ":unitfile_lib",
     data = [":real_units"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

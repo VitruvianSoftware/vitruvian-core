@@ -125,7 +125,6 @@ rust_library(
     srcs = ["scripts/src/cc_in_execroot/lib.rs"],
     crate_name = "cc_in_execroot_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-courier:__subpackages__"],
 )
 
@@ -133,7 +132,6 @@ rust_binary(
     name = "cc_in_execroot",
     srcs = ["scripts/src/cc_in_execroot/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":cc_in_execroot_lib"],
 )
@@ -143,7 +141,6 @@ rust_test(
     size = "small",
     crate = ":cc_in_execroot_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 bzl_library(

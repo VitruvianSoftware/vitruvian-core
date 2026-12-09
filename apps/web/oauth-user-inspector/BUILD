@@ -59,7 +59,6 @@ rust_library(
     ],
     crate_name = "oauth_server_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@oauth_user_inspector_server_crates//:sentry",
         "@oauth_user_inspector_server_crates//:serde",
@@ -71,7 +70,6 @@ rust_binary(
     name = "oauth-user-inspector-server",
     srcs = ["server/src/bin/server.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":oauth_server_lib",
         "@oauth_user_inspector_server_crates//:sentry",
@@ -100,7 +98,6 @@ rust_test(
         "package.json",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Developer-environment check: `bazel run //oauth-user-inspector:doctor`.
@@ -131,7 +128,6 @@ rust_library(
     ],
     crate_name = "oauth_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -139,14 +135,12 @@ rust_test(
     size = "small",
     crate = ":oauth_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "check-sensitive",
     srcs = ["scripts/src/bin/check_sensitive.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":oauth_scripts_lib"],
 )
 
@@ -156,7 +150,6 @@ rust_binary(
     name = "smoke",
     srcs = ["scripts/src/bin/smoke.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":oauth_scripts_lib"],
 )
 
@@ -193,7 +186,6 @@ rust_binary(
     name = "start",
     srcs = ["scripts/src/bin/start.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":oauth_scripts_lib"],
 )
 
@@ -242,7 +234,6 @@ rust_binary(
     name = "deploy-cloudbuild",
     srcs = ["scripts/src/bin/deploy.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":oauth_scripts_lib"],
 )
 
@@ -255,7 +246,6 @@ rust_binary(
     name = "setup-dev",
     srcs = ["scripts/src/bin/setup_dev.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":oauth_scripts_lib"],
 )
 

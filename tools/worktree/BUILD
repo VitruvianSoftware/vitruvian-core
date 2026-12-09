@@ -15,7 +15,6 @@ rust_library(
     ),
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -27,7 +26,6 @@ rust_binary(
         "//tools/landed:landed.sh",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":worktree_lib"],
 )
@@ -37,7 +35,6 @@ rust_test(
     size = "small",
     crate = ":worktree_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

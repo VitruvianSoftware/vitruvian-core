@@ -32,7 +32,6 @@ rust_library(
     crate_name = "postgres",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -40,7 +39,6 @@ rust_binary(
     srcs = ["src/bin/run_postgres.rs"],
     data = ["//tools/testinfra:pg_dist"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":postgres_lib"],
 )
@@ -50,7 +48,6 @@ rust_binary(
     srcs = ["src/bin/check_postgres.rs"],
     data = ["//tools/testinfra:pg_isready_bin"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":postgres_lib"],
 )
@@ -74,7 +71,6 @@ rust_test(
     size = "small",
     crate = ":postgres_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

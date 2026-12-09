@@ -43,7 +43,6 @@ rust_library(
     # //tools/ci:macos_paths keeps tools/sync-downloads in the Mac filter.
     data = ["//tools/sync-downloads:rust_sources"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The downloads sync (--sync-downloads) runs the binary named by
@@ -54,7 +53,6 @@ rust_binary(
     data = ["//tools/sync-downloads:sync_downloads"],
     edition = "2021",
     env = {"PACKAGE_DESKTOP_SYNC_DOWNLOADS": "$(rootpath //tools/sync-downloads:sync_downloads)"},
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":package_desktop_lib"],
 )
@@ -81,7 +79,6 @@ rust_test(
     size = "small",
     crate = ":package_desktop_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

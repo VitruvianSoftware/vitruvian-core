@@ -9,7 +9,6 @@ rust_library(
     ),
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -17,7 +16,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["gc"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":bazel_cache_lib"],
 )
@@ -27,7 +25,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["status"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":bazel_cache_lib"],
 )
@@ -37,7 +34,6 @@ rust_test(
     size = "small",
     crate = ":bazel_cache_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

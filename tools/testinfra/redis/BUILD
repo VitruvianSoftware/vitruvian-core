@@ -34,14 +34,12 @@ rust_library(
     crate_name = "check_loopback",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "check-loopback",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":check_loopback_lib"],
 )
@@ -59,7 +57,6 @@ rust_test(
     size = "small",
     crate = ":check_loopback_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

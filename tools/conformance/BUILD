@@ -39,7 +39,6 @@ rust_library(
     ),
     crate_name = "conformance_check",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//tools:__subpackages__"],
     deps = [
         "//tools/pipeline/plan:pipeline_plan_lib",
@@ -59,7 +58,6 @@ rust_binary(
         "//tools/packages-index",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":conformance_check",
@@ -74,7 +72,6 @@ rust_binary(
     srcs = ["src/bin/workflow_labels.rs"],
     data = ["version-pins.tsv"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":conformance_check",
@@ -92,7 +89,6 @@ rust_test(
         "//:workflow_files",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 [

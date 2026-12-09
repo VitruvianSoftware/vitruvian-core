@@ -45,7 +45,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_code_src_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -53,7 +52,6 @@ rust_test(
     size = "small",
     srcs = ["rs/annotations_test.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_code_src_lib"],
 )
 
@@ -62,7 +60,6 @@ rust_test(
     size = "small",
     srcs = ["rs/formatter_test.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_code_src_lib"],
 )
 
@@ -71,7 +68,6 @@ rust_test(
     size = "small",
     srcs = ["rs/sessions_test.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_code_src_lib"],
 )
 
@@ -81,7 +77,6 @@ rust_test(
     srcs = ["rs/shared_cases_test.rs"],
     data = ["//apps/desktop/vitruvian-code:testdata_files"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_code_src_lib"],
 )
 

@@ -37,14 +37,12 @@ rust_library(
     crate_name = "agent_roster",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "agent-roster",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":agent_roster_lib"],
 )
@@ -54,7 +52,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     edition = "2021",
     rustc_env = {"AGENT_ROSTER_DEFAULT_MODE": "write"},
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":agent_roster_lib"],
 )
@@ -90,7 +87,6 @@ rust_test(
         "//apps/opencode/plugins/vitruvian-orchestrator:generated_generic_files",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

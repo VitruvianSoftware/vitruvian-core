@@ -169,14 +169,12 @@ rust_library(
     crate_name = "license_verify",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "verify",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":license_verify_lib"],
 )
@@ -186,7 +184,6 @@ rust_test(
     size = "small",
     crate = ":license_verify_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

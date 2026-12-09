@@ -14,14 +14,12 @@ rust_library(
     ),
     crate_name = "parity_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "parity",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":parity_lib"],
 )
@@ -32,7 +30,6 @@ rust_test(
     crate = ":parity_lib",
     data = ["Dockerfile"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

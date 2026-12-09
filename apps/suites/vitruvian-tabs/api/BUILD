@@ -92,7 +92,6 @@ rust_binary(
     name = "prisma-client-gen",
     srcs = ["rs/src/bin/generate_client.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":vitruvian_tabs_api_tools_lib",
         "@crates//:sentry",
@@ -103,7 +102,6 @@ rust_binary(
     name = "seed-test-user",
     srcs = ["rs/src/bin/seed_test_user.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/suites/vitruvian-tabs:__subpackages__"],
     deps = [
         ":vitruvian_tabs_api_tools_lib",
@@ -122,7 +120,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_tabs_api_tools_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:sentry",
         "@crates//:serde",
@@ -135,7 +132,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_tabs_api_tools_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:sentry",
         "@crates//:serde",
@@ -185,7 +181,6 @@ rust_binary(
     ] + glob(["prisma/migrations/**"]),
     edition = "2021",
     rustc_env = {"PRISMA_CLI_RLOCATION": "$(rlocationpath :prisma_cli)"},
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/suites/vitruvian-tabs:__subpackages__"],
     deps = [
         ":vitruvian_tabs_api_tools_lib",
