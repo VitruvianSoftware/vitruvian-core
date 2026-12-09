@@ -50,9 +50,6 @@ common --http_connector_attempts=10
 common --http_timeout_scaling=2.0
 # for speed, passes an argument `--skipLibCheck` to *every* spawn of tsc
 common --@aspect_rules_ts//ts:skipLibCheck=always
-# use `tsc` for transpiling, even though it's slow.
-# TODO(alex): change to SWC by default
-common --@aspect_rules_ts//ts:default_to_tsc_transpiler
 
 
 # rules_python is working to enable this default to avoid dependency on a system interpreter

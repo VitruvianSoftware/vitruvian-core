@@ -26,7 +26,9 @@
 
 load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
 load("@aspect_rules_js//npm:defs.bzl", "npm_package")
+load("@aspect_rules_swc//swc:defs.bzl", "swc")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
+load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 
 npm_link_all_packages(name = "node_modules")
@@ -41,14 +43,23 @@ filegroup(
 # Read by //packages/vitruvian-sdk:samples_test, which holds the SDK to one version.
 exports_files(["package.json"])
 
-# The kit compiled the way `npm run build` compiles it before a publish: tsc,
-# to dist/, with the declarations beside the JavaScript.
+# The kit compiled the way `npm run build` lays it out before a publish: to
+# dist/, with the declarations (tsc) beside the JavaScript (SWC).
 ts_project(
     name = "kit",
     srcs = glob(["src/**/*.ts"]),
     declaration = True,
     out_dir = "dist",
     root_dir = "src",
+    # SWC transpiles the JavaScript; tsc only emits the declarations (and
+    # typechecks). `out_dir`/`root_dir` are not forwarded to a custom
+    # transpiler, so pass them through `partial.make` -- see
+    # packages/design-system/web/BUILD for the full explanation.
+    transpiler = partial.make(
+        swc,
+        out_dir = "dist",
+        root_dir = "src",
+    ),
     tsconfig = "tsconfig.json",
     deps = [":node_modules/@types/node"],
 )

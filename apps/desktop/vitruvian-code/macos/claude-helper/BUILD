@@ -26,8 +26,10 @@
 
 load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
 load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_run_binary")
+load("@aspect_rules_swc//swc:defs.bzl", "swc")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
 load("@bazel_lib//lib:write_source_files.bzl", "write_source_files")
+load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@npm//:defs.bzl", "npm_link_all_packages")
 load("@npm//apps/desktop/vitruvian-code/macos/claude-helper:esbuild/package_json.bzl", esbuild = "bin")
 load(":node_lock.bzl", "rules_nodejs_darwin_sums")
@@ -143,6 +145,15 @@ ts_project(
     declaration = True,
     out_dir = "dist",
     root_dir = "src",
+    # SWC transpiles the JavaScript; tsc only emits the declarations (and
+    # typechecks). `out_dir`/`root_dir` are not forwarded to a custom
+    # transpiler, so pass them through `partial.make` -- see
+    # packages/design-system/web/BUILD for the full explanation.
+    transpiler = partial.make(
+        swc,
+        out_dir = "dist",
+        root_dir = "src",
+    ),
     tsconfig = "tsconfig.json",
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [
