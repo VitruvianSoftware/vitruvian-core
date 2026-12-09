@@ -2,14 +2,16 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.78",
-  "versionCode": 178,
+  "version": "0.1.79",
+  "versionCode": 179,
   "minSdk": 26,
   "published": "2026-12-09",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.78/VitruvianRemote-0.1.78.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.79/VitruvianRemote-0.1.79.apk",
     "size": 17099219,
-    "sha256": "b6a8e4018c8f5255b95645fe3226bc9f5745401ba4f241277f8a1521a4747243"
+    "sha256": "e5b91f3bd9fc5f12647beda9a175739a992aeec8fa033ec94f1c46128de54034"
   },
-  "notes": ["sign the Hub screen in again when its session expires"]
+  "notes": [
+    "register Finder workflow as a macOS Service instead of a Quick Action"
+  ]
 }
