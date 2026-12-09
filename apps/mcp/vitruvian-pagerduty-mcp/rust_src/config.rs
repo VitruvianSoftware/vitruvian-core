@@ -80,6 +80,14 @@ impl Paths {
     pub fn dashboard_url_file(&self) -> PathBuf {
         self.home.join("dashboard.url")
     }
+    /// `pdctl watch`'s dedup state (0600).
+    pub fn watch_state_file(&self) -> PathBuf {
+        self.home.join("watch-state.json")
+    }
+    /// Output of agents started by `pdctl watch --agent`.
+    pub fn watch_logs_dir(&self) -> PathBuf {
+        self.home.join("watch-logs")
+    }
 
     /// Create the folder (0700), fixing its mode if it already exists.
     pub fn ensure(&self) -> std::io::Result<()> {

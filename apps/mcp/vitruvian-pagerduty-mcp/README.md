@@ -121,6 +121,55 @@ They are read from:
    incident (saved as `confirm`).
 5. You review it and, if you trust it, promote it to `auto` (edit the file in git, or `pdctl runbooks save --autonomy auto`).
 
+## Watching incidents from any agent
+
+`pdctl watch` polls PagerDuty and acts once on each new incident state. It works
+the same whichever agent you use, because it starts the agent itself:
+
+```bash
+pdctl watch --notify                         # desktop notification per new incident
+pdctl watch --agent claude --only-mine       # hand each new incident to `claude -p`
+pdctl watch --agent codex --min-urgency high # `codex exec -`, high urgency only
+pdctl watch --agent exec --cmd "my-bot --incident {incident_id} --mode {mode}"
+pdctl watch --once --dry-run --agent claude  # print the plan and the prompt, change nothing
+```
+
+How it decides:
+
+- Only **triggered, un-snoozed** incidents wake an agent (acknowledged means a
+  person already has it). This is the same policy as the Antigravity panel.
+- Each `(incident, status, updated_at)` is acted on **once**, remembered across
+  restarts in `watch-state.json`. A status change (for example an ack that timed
+  out and re-triggered) acts again straight away; an `updated_at`-only change
+  waits out `--cooldown` (default 900 s) so the agent's own notes don't loop it.
+  Resolved incidents drop out of the state.
+- A matched runbook with `autonomy: auto` gets an **autonomous** prompt. A
+  `confirm` runbook, no match, or `--autonomy confirm` gets a **diagnose-only**
+  prompt: the agent runs read-only checks, posts one note and changes nothing,
+  because nobody is there to approve.
+
+Safety:
+
+- The prompt goes to the agent on **stdin**. Incident titles never reach argv or
+  a shell; `--cmd` is split into argv without a shell, and its only placeholders
+  are `{incident_id}` (validated) and `{mode}`. Incident text in the prompt is
+  flattened and quoted as untrusted data.
+- The agent starts with a **clean environment**: a short allowlist (PATH, HOME,
+  locale, proxies, `PAGERDUTY_MCP_HOME`) plus its own provider variables (for
+  example `ANTHROPIC_*` for claude). PagerDuty tokens are never passed; the
+  agent's `pdctl mcp` uses the credentials stored by `pdctl setup`/`login`, so a
+  token that only lives in an environment variable will not reach it.
+- Every dispatch is written to the audit log **before** the agent starts. If the
+  log is not writable, `--agent` refuses to start, and a dispatch that cannot be
+  audited mid-run is skipped and retried later.
+- `--dry-run` runs no agent and writes no state, audit entry or notification.
+- Agent output goes to `watch-logs/` (0600, newest 100 kept). Headless agents
+  need their own permission to use the pagerduty tools (for Claude Code, an
+  allow-list in settings or `--cmd "claude -p --allowedTools ..."`).
+
+`pdctl watch --help` lists every flag. `--interval` defaults to `poll_seconds`
+and never goes below 10 s.
+
 ## Tools
 
 | Kind | Tools |
@@ -155,7 +204,9 @@ All in `~/.config/vitruvian/pagerduty-mcp/` (or `$PAGERDUTY_MCP_HOME`), director
 | `config.json` | region, poll interval, runbook directories |
 | `credentials.json` | OAuth tokens or the User API Token |
 | `cache.json` | last incident and on-call snapshot (no credentials, no note text) |
-| `audit.log` | every write, before and after it is sent |
+| `audit.log` | every write, before and after it is sent (including `pdctl watch` agent dispatches) |
+| `watch-state.json` | which incident states `pdctl watch` already acted on |
+| `watch-logs/` | output of agents started by `pdctl watch --agent` |
 | `runbooks/` | your personal runbooks |
 | `agents/` | plugin copies written by `pdctl install` |
 

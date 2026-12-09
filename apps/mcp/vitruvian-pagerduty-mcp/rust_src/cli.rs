@@ -62,6 +62,11 @@ const VALUE_FLAGS: &[&str] = &[
     "--remove-runbook-dir",
     "--endpoint",
     "--incident",
+    "--interval",
+    "--min-urgency",
+    "--agent",
+    "--cmd",
+    "--cooldown",
 ];
 
 const BOOL_FLAGS: &[&str] = &[
@@ -78,6 +83,10 @@ const BOOL_FLAGS: &[&str] = &[
     "--help",
     "-h",
     "--offline",
+    "--once",
+    "--dry-run",
+    "--only-mine",
+    "--notify",
 ];
 
 pub fn help_text() -> String {
@@ -108,6 +117,11 @@ Incidents
          [--confirm] [--json]
   tools [--json]                     The official remote tools
   call <tool> [--args JSON]          Call any tool (writes are audited)
+  watch [--once] [--dry-run] [--json] [--interval N] [--only-mine]
+        [--min-urgency high|low] [--notify]
+        [--agent claude|codex|opencode|gemini|exec] [--cmd TEMPLATE]
+                                     Poll and act once per new incident state
+                                     (`pdctl watch --help` for details)
 
 Runbooks
   runbooks list|dirs [--json]
@@ -244,7 +258,11 @@ pub fn run(argv: &[String]) -> i32 {
         }
     };
     if args.has("--help") || args.has("-h") {
-        println!("{}", help_text());
+        if cmd == "watch" {
+            println!("{}", crate::watch::help_text());
+        } else {
+            println!("{}", help_text());
+        }
         return 0;
     }
     let ctx = Ctx::load();
@@ -323,6 +341,7 @@ pub fn run(argv: &[String]) -> i32 {
             0
         }
         "settings" => cmd_settings(&ctx, &args),
+        "watch" => crate::watch::run(&ctx, &args),
         "dashboard" => cmd_dashboard(ctx, &args),
         "install" | "uninstall" => cmd_install(&ctx, &args, cmd == "install"),
         other => {
