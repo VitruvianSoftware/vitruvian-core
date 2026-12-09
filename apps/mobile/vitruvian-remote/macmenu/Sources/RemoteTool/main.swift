@@ -93,12 +93,15 @@ func reconcileFinderService() {
     DispatchQueue.global(qos: .utility).async {
         guard FinderService.shouldAutoInstallWorkflow(
             door: profile.door,
-            standaloneAppInstalled: RemoteCoexistence.isStandaloneInstalled(home: home),
+            standaloneAppInstalled: FinderService.isStandaloneAppBundleInstalled(home: home),
             optedOut: FinderService.isOptedOut(configDir: profile.configDirURL)
         ) else { return }
         let servicesDir = FinderService.defaultServicesDirectory(home: home)
         if !FinderService.isInstalled(servicesDir: servicesDir) {
-            _ = supervisor.installFinderService(servicesDir: servicesDir)
+            _ = supervisor.installFinderService(
+                servicesDir: servicesDir,
+                agentBin: profile.agentBinaryURL
+            )
         }
     }
 }

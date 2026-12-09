@@ -301,7 +301,10 @@ pub fn run_send_file_with(
     env_port: Option<&str>,
     notify: &dyn Fn(&str),
 ) -> Result<String, String> {
-    let wants_notify = args.iter().any(|a| a == "--notify");
+    let wants_notify = args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "--notify");
     let result = parse_send_args(args).and_then(|opts| {
         let port = resolve_port(opts.port, env_port);
         send_files(&opts, port)
@@ -1079,6 +1082,27 @@ mod tests {
         assert_eq!(got.borrow().len(), 1);
         assert!(got.borrow()[0].starts_with("Could not send to phone: "));
         assert!(got.borrow()[0].contains(&err));
+
+        // `--notify` after `--` is a filename, not the flag.
+        got.borrow_mut().clear();
+        let dash_notify = make_file(t.path(), "--notify");
+        let (port2, _, h2) = mock_server(vec![(200, "{}".into())]);
+        let args = vec![
+            format!("--config-dir={}", cfg.display()),
+            "--port".into(),
+            port2.to_string(),
+            "--".into(),
+            dash_notify.to_string_lossy().into_owned(),
+        ];
+        let msg =
+            run_send_file_with(&args, None, &|m| got.borrow_mut().push(m.to_string())).unwrap();
+        h2.join().unwrap();
+        assert_eq!(msg, "Sent --notify to phone");
+        assert!(
+            got.borrow().is_empty(),
+            "expected no notification, got {:?}",
+            *got.borrow()
+        );
     }
 
     #[test]

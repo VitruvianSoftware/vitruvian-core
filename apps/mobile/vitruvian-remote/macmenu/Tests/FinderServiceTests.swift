@@ -264,4 +264,92 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(result, CommandResult(exitStatus: 2, output: "No file paths provided"))
         XCTAssertTrue(log.calls.isEmpty)
     }
+
+    // MARK: Coexistence helpers
+
+    func testStandaloneAppBundleInstalledIgnoresAgentOnlyInstall() throws {
+        let binDir = scratch.appendingPathComponent(".local/bin", isDirectory: true)
+        let launchDir = scratch.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: launchDir, withIntermediateDirectories: true)
+        let agentPath = binDir.appendingPathComponent("vitruvian-remote-agent")
+        let plistPath = launchDir.appendingPathComponent("com.vitruvian.remote-agent.plist")
+        try Data().write(to: agentPath)
+        try Data().write(to: plistPath)
+
+        // Restrict fileExists to our scratch home so the host's /Applications does not interfere.
+        let scratchOnly: (String) -> Bool = { path in
+            path.hasPrefix(self.scratch.path + "/") && FileManager.default.fileExists(atPath: path)
+        }
+        XCTAssertTrue(RemoteCoexistence.isStandaloneInstalled(home: scratch, fileExists: scratchOnly))
+        XCTAssertFalse(FinderService.isStandaloneAppBundleInstalled(home: scratch, fileExists: scratchOnly))
+
+        let userApp = scratch.appendingPathComponent("Applications/VitruvianRemote.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: userApp, withIntermediateDirectories: true)
+        XCTAssertTrue(FinderService.isStandaloneAppBundleInstalled(home: scratch, fileExists: scratchOnly))
+    }
+
+    func testResolveActiveProfileFollowsChoiceFile() throws {
+        let appProfile = RemoteProfile.app(home: scratch, bundledAgentURL: nil, fileExists: { _ in false })
+        let extData = scratch.appendingPathComponent("ToolData", isDirectory: true)
+        let extProgram = scratch.appendingPathComponent("Tools/dev.vitruvian.remote/bin/tool")
+        try FileManager.default.createDirectory(at: extProgram.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: extProgram)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: extProgram.path)
+
+        let record = RemoteChoice.ExtensionRecord(
+            program: extProgram.path,
+            dataFolder: extData.path,
+            version: "0.1.0"
+        )
+
+        // Default / unchosen -> appProfile.
+        XCTAssertEqual(
+            FinderService.resolveActiveProfile(appProfile: appProfile, home: scratch).door,
+            .app
+        )
+
+        // Extension chosen and installed -> extension profile with extension config dir.
+        let extChoice = RemoteChoice(chosen: .extension, extensionRecord: record)
+        let resolvedExt = FinderService.resolveActiveProfile(
+            appProfile: appProfile,
+            choice: extChoice,
+            home: scratch
+        )
+        XCTAssertEqual(resolvedExt.door, .extension)
+        XCTAssertEqual(
+            resolvedExt.configDirURL.standardizedFileURL.path,
+            extData.appendingPathComponent("config").standardizedFileURL.path
+        )
+
+        // Extension chosen in remote_door.json on disk -> read automatically when choice is nil.
+        try FileManager.default.createDirectory(
+            at: appProfile.choiceFileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try RemoteChoiceFile.recordExtension(
+            program: extProgram.path,
+            dataFolder: extData.path,
+            at: appProfile.choiceFileURL
+        )
+        try RemoteChoiceFile.choose(.extension, at: appProfile.choiceFileURL)
+        XCTAssertEqual(
+            FinderService.resolveActiveProfile(appProfile: appProfile, home: scratch).door,
+            .extension
+        )
+
+        // App chosen -> appProfile.
+        try RemoteChoiceFile.choose(.app, at: appProfile.choiceFileURL)
+        XCTAssertEqual(
+            FinderService.resolveActiveProfile(appProfile: appProfile, home: scratch).door,
+            .app
+        )
+
+        // Extension chosen but extension binary missing -> falls back to appProfile.
+        try FileManager.default.removeItem(at: extProgram)
+        XCTAssertEqual(
+            FinderService.resolveActiveProfile(appProfile: appProfile, choice: extChoice, home: scratch).door,
+            .app
+        )
+    }
 }

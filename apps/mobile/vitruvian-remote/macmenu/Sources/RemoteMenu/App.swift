@@ -43,10 +43,14 @@ struct VitruvianRemoteApp: App {
 /// (`NSServices` in Info.plist). `NSApplication.servicesProvider` does not retain
 /// its provider, so the app delegate owns it.
 final class FinderServiceProvider: NSObject {
-    private let supervisor: AgentSupervisor
+    private let resolveSupervisor: () -> AgentSupervisor
 
-    init(supervisor: AgentSupervisor) {
-        self.supervisor = supervisor
+    init(resolveSupervisor: @escaping () -> AgentSupervisor = {
+        let appProfile = RemoteProfile.app()
+        let active = FinderService.resolveActiveProfile(appProfile: appProfile)
+        return AgentSupervisor(profile: active)
+    }) {
+        self.resolveSupervisor = resolveSupervisor
     }
 
     @objc func sendViaVitruvianRemote(
@@ -59,7 +63,7 @@ final class FinderServiceProvider: NSObject {
             error.pointee = "No files found to send." as NSString
             return
         }
-        let supervisor = self.supervisor
+        let supervisor = self.resolveSupervisor()
         // Never block Finder on the transfer.
         DispatchQueue.global(qos: .userInitiated).async {
             _ = supervisor.sendFiles(paths, notify: true)
@@ -71,8 +75,8 @@ final class RemoteAppDelegate: NSObject, NSApplicationDelegate {
     private var servicesProvider: FinderServiceProvider?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let supervisor = AgentSupervisor(profile: RemoteProfile.app())
-        let provider = FinderServiceProvider(supervisor: supervisor)
+        let appProfile = RemoteProfile.app()
+        let provider = FinderServiceProvider()
         servicesProvider = provider
         NSApplication.shared.servicesProvider = provider
         NSUpdateDynamicServices()
@@ -80,6 +84,7 @@ final class RemoteAppDelegate: NSObject, NSApplicationDelegate {
         // The extension's Automator workflow would show a second identical Finder item.
         DispatchQueue.global(qos: .utility).async {
             if FinderService.isInstalled() {
+                let supervisor = AgentSupervisor(profile: appProfile)
                 _ = supervisor.installFinderService(remove: true)
             }
         }

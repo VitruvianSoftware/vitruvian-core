@@ -57,6 +57,41 @@ public enum FinderService: Sendable {
         FileManager.default.fileExists(atPath: configDir.appendingPathComponent(optOutFileName).path)
     }
 
+    /// True when a `VitruvianRemote.app` bundle exists on disk (which registers `NSServices`
+    /// in Finder). An agent-only standalone install (`~/.local/bin/vitruvian-remote-agent`
+    /// without `.app`) does not provide `NSServices`, so the extension still needs `.workflow`.
+    public static func isStandaloneAppBundleInstalled(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> Bool {
+        RemoteCoexistence.defaultAppBundlePaths(home: home).contains(where: fileExists)
+    }
+
+    /// Resolves which `RemoteProfile` owns the running agent for Finder Services:
+    /// when `remote_door.json` picks `.extension` and the extension is installed, returns
+    /// the extension profile so `send-file` uses its `configDir` and `token`; otherwise
+    /// falls back to `appProfile`.
+    public static func resolveActiveProfile(
+        appProfile: RemoteProfile,
+        choice: RemoteChoice? = nil,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        extensionInstalled: ((RemoteChoice) -> Bool)? = nil
+    ) -> RemoteProfile {
+        let resolvedChoice = choice ?? RemoteChoiceFile.read(at: appProfile.choiceFileURL)
+        let isExtInstalled = extensionInstalled ?? { RemoteCoexistence.isExtensionInstalled(choice: $0) }
+        guard resolvedChoice.chosen == .extension,
+              isExtInstalled(resolvedChoice),
+              let ext = RemoteCoexistence.extensionProfile(
+                  from: resolvedChoice,
+                  home: home,
+                  choiceFileURL: appProfile.choiceFileURL
+              )
+        else {
+            return appProfile
+        }
+        return ext
+    }
+
     /// True only for the extension door, with no standalone app installed, no opt-out,
     /// and a real (non-scratch) home directory.
     public static func shouldAutoInstallWorkflow(
