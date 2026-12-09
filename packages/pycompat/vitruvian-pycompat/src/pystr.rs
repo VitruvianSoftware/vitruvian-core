@@ -33,9 +33,8 @@ const DIGIT_ZEROS: [u32; 68] = [
     0x1FBF0,
 ];
 
-/// The value of a decimal digit as Python's `\d` and `int()` read it.
-pub fn decimal_value(c: char) -> Option<u32> {
-    let cp = c as u32;
+/// The value of a decimal digit as Python's `\d` and `int()` read it, by code point.
+pub fn decimal_cp(cp: u32) -> Option<u32> {
     // The table is sorted: the last zero at or below cp is the candidate.
     let idx = DIGIT_ZEROS.partition_point(|&z| z <= cp);
     if idx == 0 {
@@ -47,6 +46,16 @@ pub fn decimal_value(c: char) -> Option<u32> {
     } else {
         None
     }
+}
+
+/// The value of a decimal digit as Python's `\d` and `int()` read it.
+pub fn decimal_value(c: char) -> Option<u32> {
+    decimal_cp(c as u32)
+}
+
+/// `chr(cp).isspace()`, which is also what `\s` matches in a str pattern.
+pub fn is_space_cp(cp: u32) -> bool {
+    in_ranges(crate::unicode_tables::SPACE, cp)
 }
 
 /// `str.isspace()`, which is also what `\s` matches in a str pattern.
@@ -67,29 +76,64 @@ pub fn is_space(c: char) -> bool {
     )
 }
 
+/// `\w` in a str pattern, by code point.
+pub fn is_word_cp(cp: u32) -> bool {
+    in_ranges(crate::unicode_tables::WORD, cp)
+}
+
+/// `\w` in a str pattern.
+pub fn is_word(c: char) -> bool {
+    is_word_cp(c as u32)
+}
+
+/// `str.isdecimal()` of one character, which is also `\d`.
+pub fn is_decimal(c: char) -> bool {
+    in_ranges(crate::unicode_tables::DECIMAL, c as u32)
+}
+
+/// `str.isdigit()` of one character.
+pub fn is_digit(c: char) -> bool {
+    in_ranges(crate::unicode_tables::DIGIT, c as u32)
+}
+
 /// `str.strip()` with no argument.
 pub fn strip(s: &str) -> &str {
     s.trim_matches(is_space)
 }
 
-/// `str.splitlines(keepends=True)`.
-pub fn splitlines_keepends(s: &str) -> Vec<String> {
+/// `str.lstrip()` with no argument.
+pub fn lstrip(s: &str) -> &str {
+    s.trim_start_matches(is_space)
+}
+
+/// `str.rstrip()` with no argument.
+pub fn rstrip(s: &str) -> &str {
+    s.trim_end_matches(is_space)
+}
+
+/// Whether `c` ends a line for `str.splitlines`.
+pub fn is_line_break(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0A | 0x0B | 0x0C | 0x0D | 0x1C | 0x1D | 0x1E | 0x85 | 0x2028 | 0x2029
+    )
+}
+
+/// `str.splitlines(keepends)`.
+pub fn splitlines(s: &str, keepends: bool) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
     let mut start = 0;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        let brk = matches!(
-            c as u32,
-            0x0A | 0x0B | 0x0C | 0x0D | 0x1C | 0x1D | 0x1E | 0x85 | 0x2028 | 0x2029
-        );
-        if brk {
+        if is_line_break(c) {
             let mut end = i + 1;
             if c == '\r' && i + 1 < chars.len() && chars[i + 1] == '\n' {
                 end += 1;
             }
-            out.push(chars[start..end].iter().collect());
+            let stop = if keepends { end } else { i };
+            out.push(chars[start..stop].iter().collect());
             start = end;
             i = end;
         } else {
@@ -102,29 +146,56 @@ pub fn splitlines_keepends(s: &str) -> Vec<String> {
     out
 }
 
+/// `str.splitlines(keepends=True)`.
+pub fn splitlines_keepends(s: &str) -> Vec<String> {
+    splitlines(s, true)
+}
+
+/// `str.splitlines()` returning slices without line endings.
+pub fn splitlines_slices(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut it = s.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if is_line_break(c) {
+            out.push(&s[start..i]);
+            let mut next = i + c.len_utf8();
+            if c == '\r' {
+                if let Some(&(j, '\n')) = it.peek() {
+                    it.next();
+                    next = j + 1;
+                }
+            }
+            start = next;
+        }
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
 /// The first element of `str.splitlines()` (no ends), or "" for "".
 pub fn first_line(s: &str) -> String {
     match splitlines_keepends(s).into_iter().next() {
         None => String::new(),
-        Some(line) => line
-            .trim_end_matches(|c: char| {
-                matches!(
-                    c as u32,
-                    0x0A | 0x0B | 0x0C | 0x0D | 0x1C | 0x1D | 0x1E | 0x85 | 0x2028 | 0x2029
-                )
-            })
-            .to_string(),
+        Some(line) => line.trim_end_matches(is_line_break).to_string(),
     }
+}
+
+/// `chr(cp).isprintable()`.
+pub fn is_printable_cp(cp: u32) -> bool {
+    in_ranges(crate::unicode_tables::PRINTABLE, cp)
 }
 
 /// `str.isprintable()` for one character, from Python's own table: what
 /// `repr()` leaves as it is rather than escaping.
-fn is_printable(c: char) -> bool {
-    in_ranges(crate::unicode_tables::PRINTABLE, c as u32)
+pub fn is_printable(c: char) -> bool {
+    is_printable_cp(c as u32)
 }
 
 /// Whether `cp` falls in one of the sorted, inclusive `ranges`.
-fn in_ranges(ranges: &[(u32, u32)], cp: u32) -> bool {
+pub fn in_ranges(ranges: &[(u32, u32)], cp: u32) -> bool {
     ranges
         .binary_search_by(|&(lo, hi)| {
             if hi < cp {
@@ -136,6 +207,246 @@ fn in_ranges(ranges: &[(u32, u32)], cp: u32) -> bool {
             }
         })
         .is_ok()
+}
+
+/// `\xNN`, `\uNNNN` or `\UNNNNNNNN`, as `repr()` and `backslashreplace` write a
+/// non-printable code point or lone surrogate.
+pub fn escape_cp(cp: u32) -> String {
+    if cp < 0x100 {
+        format!("\\x{:02x}", cp)
+    } else if cp < 0x10000 {
+        format!("\\u{:04x}", cp)
+    } else {
+        format!("\\U{:08x}", cp)
+    }
+}
+
+/// `repr(s)` for a sequence of Unicode code points (which may include lone surrogates).
+pub fn repr_codepoints(s: &[u32]) -> String {
+    let quote = if s.contains(&('\'' as u32)) && !s.contains(&('"' as u32)) {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for &cp in s {
+        match cp {
+            0x5C => out.push_str("\\\\"),
+            0x09 => out.push_str("\\t"),
+            0x0A => out.push_str("\\n"),
+            0x0D => out.push_str("\\r"),
+            _ if cp == quote as u32 => {
+                out.push('\\');
+                out.push(quote);
+            }
+            _ if (0x20..0x7F).contains(&cp) => out.push(cp as u8 as char),
+            _ if is_printable_cp(cp) => {
+                if let Some(c) = char::from_u32(cp) {
+                    out.push(c);
+                } else {
+                    out.push_str(&escape_cp(cp));
+                }
+            }
+            _ => out.push_str(&escape_cp(cp)),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// Render code points as UTF-8, escaping any lone surrogates with `\udXXX`
+/// (Python's `backslashreplace` error handler).
+pub fn backslashreplace(s: &[u32]) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &cp in s {
+        match char::from_u32(cp) {
+            Some(c) => out.push(c),
+            None => out.push_str(&escape_cp(cp)),
+        }
+    }
+    out
+}
+
+/// `str(UnicodeEncodeError)` for lone surrogates at `[start, end)` of `s`.
+pub fn utf8_encode_error_message(s: &[u32], start: usize, end: usize) -> String {
+    if end == start + 1 {
+        format!(
+            "'utf-8' codec can't encode character '{}' in position {}: surrogates not allowed",
+            escape_cp(s[start]),
+            start
+        )
+    } else {
+        format!(
+            "'utf-8' codec can't encode characters in position {}-{}: surrogates not allowed",
+            start,
+            end - 1
+        )
+    }
+}
+
+/// Error from CPython's UTF-8 decoder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Utf8DecodeError {
+    pub start: usize,
+    pub end: usize,
+    pub reason: &'static str,
+    pub byte: u8,
+}
+
+impl Utf8DecodeError {
+    /// `str(UnicodeDecodeError)`.
+    pub fn message(&self) -> String {
+        if self.end == self.start + 1 {
+            format!(
+                "'utf-8' codec can't decode byte 0x{:02x} in position {}: {}",
+                self.byte, self.start, self.reason
+            )
+        } else {
+            format!(
+                "'utf-8' codec can't decode bytes in position {}-{}: {}",
+                self.start,
+                self.end - 1,
+                self.reason
+            )
+        }
+    }
+}
+
+fn cont_byte(b: u8) -> bool {
+    (0x80..=0xBF).contains(&b)
+}
+
+fn utf8_truncated(
+    data: &[u8],
+    at: usize,
+    final_: bool,
+    out: Vec<u32>,
+) -> Result<(Vec<u32>, usize), Utf8DecodeError> {
+    if final_ {
+        Err(Utf8DecodeError {
+            start: at,
+            end: data.len(),
+            reason: "unexpected end of data",
+            byte: data[at],
+        })
+    } else {
+        Ok((out, at))
+    }
+}
+
+/// CPython's UTF-8 decoder returning code points and consumed byte count.
+/// When `final_` is false, an incomplete trailing sequence stops cleanly and
+/// returns the prefix decoded so far. When `surrogatepass` is true, encoded
+/// surrogates (`0xED 0xA0..0xBF 0x80..0xBF`) decode to `0xD800..=0xDFFF`.
+pub fn decode_utf8_codepoints(
+    data: &[u8],
+    final_: bool,
+    surrogatepass: bool,
+) -> Result<(Vec<u32>, usize), Utf8DecodeError> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    let n = data.len();
+    let invalid = |start: usize, len: usize, reason: &'static str| Utf8DecodeError {
+        start,
+        end: start + len,
+        reason,
+        byte: data[start],
+    };
+    while i < n {
+        let ch = data[i];
+        if ch < 0x80 {
+            out.push(ch as u32);
+            i += 1;
+            continue;
+        }
+        let left = n - i;
+        if ch < 0xC2 {
+            return Err(invalid(i, 1, "invalid start byte"));
+        }
+        if ch < 0xE0 {
+            if left < 2 {
+                return utf8_truncated(data, i, final_, out);
+            }
+            if !cont_byte(data[i + 1]) {
+                return Err(invalid(i, 1, "invalid continuation byte"));
+            }
+            out.push(((ch as u32 & 0x1F) << 6) | (data[i + 1] as u32 & 0x3F));
+            i += 2;
+            continue;
+        }
+        if ch < 0xF0 {
+            let bad_ed = |ch2: u8| !surrogatepass && ch == 0xED && ch2 >= 0xA0;
+            if left < 3 {
+                if left < 2 {
+                    return utf8_truncated(data, i, final_, out);
+                }
+                let ch2 = data[i + 1];
+                if !cont_byte(ch2) || (ch == 0xE0 && ch2 < 0xA0) || bad_ed(ch2) {
+                    return Err(invalid(i, 1, "invalid continuation byte"));
+                }
+                return utf8_truncated(data, i, final_, out);
+            }
+            let (ch2, ch3) = (data[i + 1], data[i + 2]);
+            if !cont_byte(ch2) || (ch == 0xE0 && ch2 < 0xA0) || bad_ed(ch2) {
+                return Err(invalid(i, 1, "invalid continuation byte"));
+            }
+            if !cont_byte(ch3) {
+                return Err(invalid(i, 2, "invalid continuation byte"));
+            }
+            out.push(((ch as u32 & 0x0F) << 12) | ((ch2 as u32 & 0x3F) << 6) | (ch3 as u32 & 0x3F));
+            i += 3;
+            continue;
+        }
+        if ch < 0xF5 {
+            if left < 4 {
+                if left < 2 {
+                    return utf8_truncated(data, i, final_, out);
+                }
+                let ch2 = data[i + 1];
+                if !cont_byte(ch2) || (if ch2 < 0x90 { ch == 0xF0 } else { ch == 0xF4 }) {
+                    return Err(invalid(i, 1, "invalid continuation byte"));
+                }
+                if left < 3 {
+                    return utf8_truncated(data, i, final_, out);
+                }
+                if !cont_byte(data[i + 2]) {
+                    return Err(invalid(i, 2, "invalid continuation byte"));
+                }
+                return utf8_truncated(data, i, final_, out);
+            }
+            let (ch2, ch3, ch4) = (data[i + 1], data[i + 2], data[i + 3]);
+            if !cont_byte(ch2) || (ch == 0xF0 && ch2 < 0x90) || (ch == 0xF4 && ch2 >= 0x90) {
+                return Err(invalid(i, 1, "invalid continuation byte"));
+            }
+            if !cont_byte(ch3) {
+                return Err(invalid(i, 2, "invalid continuation byte"));
+            }
+            if !cont_byte(ch4) {
+                return Err(invalid(i, 3, "invalid continuation byte"));
+            }
+            out.push(
+                ((ch as u32 & 0x07) << 18)
+                    | ((ch2 as u32 & 0x3F) << 12)
+                    | ((ch3 as u32 & 0x3F) << 6)
+                    | (ch4 as u32 & 0x3F),
+            );
+            i += 4;
+            continue;
+        }
+        return Err(invalid(i, 1, "invalid start byte"));
+    }
+    Ok((out, n))
+}
+
+/// CPython's UTF-8 decoder into a Rust `String`. With `surrogatepass`,
+/// encoded surrogates become U+FFFD so a Rust `String` can hold them.
+pub fn decode_utf8_py(data: &[u8], surrogatepass: bool) -> Result<String, Utf8DecodeError> {
+    let (cps, _) = decode_utf8_codepoints(data, true, surrogatepass)?;
+    Ok(cps
+        .into_iter()
+        .map(|cp| char::from_u32(cp).unwrap_or('\u{FFFD}'))
+        .collect())
 }
 
 /// `repr(s)` for a str.
@@ -366,5 +677,74 @@ mod tests {
         assert_eq!(repr_str("\u{e0001}"), "'\\U000e0001'");
         assert_eq!(repr_str("\u{f0000}"), "'\\U000f0000'");
         assert_eq!(repr_str("\u{10fffe}"), "'\\U0010fffe'");
+    }
+
+    #[test]
+    fn extended_pystr_helpers_match_cpython() {
+        assert!(is_space_cp(0x3000));
+        assert!(!is_space_cp(0x200B));
+        assert!(is_word('_'));
+        assert!(!is_word('-'));
+        assert!(is_word_cp(0x41));
+        assert!(is_digit('\u{00B2}'));
+        assert!(!is_decimal('\u{00B2}'));
+        assert!(is_decimal('\u{0663}'));
+        assert_eq!(decimal_cp(0x0663), Some(3));
+        assert_eq!(lstrip(" \u{3000}x "), "x ");
+        assert_eq!(rstrip(" x\u{3000} "), " x");
+        assert!(is_line_break('\u{2028}'));
+        assert!(!is_line_break(' '));
+        assert_eq!(splitlines("a\nb\r\nc", false), vec!["a", "b", "c"]);
+        assert_eq!(splitlines_slices("a\nb\r\nc\n"), vec!["a", "b", "c"]);
+        assert_eq!(splitlines_slices(""), Vec::<&str>::new());
+
+        assert_eq!(escape_cp(0x7F), "\\x7f");
+        assert_eq!(escape_cp(0x200B), "\\u200b");
+        assert_eq!(escape_cp(0xE0001), "\\U000e0001");
+        assert_eq!(repr_codepoints(&[0x61, 0xD800, 0x27]), "\"a\\ud800'\"");
+        assert_eq!(backslashreplace(&[0x61, 0xD800, 0xE9]), "a\\ud800é");
+        assert_eq!(
+            utf8_encode_error_message(&[0xD800], 0, 1),
+            "'utf-8' codec can't encode character '\\ud800' in position 0: surrogates not allowed"
+        );
+        assert_eq!(
+            utf8_encode_error_message(&[0x61, 0xD800, 0xDFFF], 1, 3),
+            "'utf-8' codec can't encode characters in position 1-2: surrogates not allowed"
+        );
+    }
+
+    #[test]
+    fn decode_utf8_matches_cpython() {
+        assert_eq!(decode_utf8_py(b"ok\xc3\xa9", false).unwrap(), "ok\u{e9}");
+        assert_eq!(
+            decode_utf8_py(b"a\xffb", false).unwrap_err().message(),
+            "'utf-8' codec can't decode byte 0xff in position 1: invalid start byte"
+        );
+        assert_eq!(
+            decode_utf8_py(b"\xe2\x82", false).unwrap_err().message(),
+            "'utf-8' codec can't decode bytes in position 0-1: unexpected end of data"
+        );
+        assert_eq!(
+            decode_utf8_py(b"\xf0\x90\x28", false)
+                .unwrap_err()
+                .message(),
+            "'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte"
+        );
+        assert_eq!(
+            decode_utf8_py(b"\xe0\x80\x80", false)
+                .unwrap_err()
+                .message(),
+            "'utf-8' codec can't decode byte 0xe0 in position 0: invalid continuation byte"
+        );
+        assert!(decode_utf8_py(b"\xed\xa0\x80", false).is_err());
+        assert_eq!(
+            decode_utf8_codepoints(b"\xed\xa0\x80", true, true).unwrap(),
+            (vec![0xD800], 3)
+        );
+        assert_eq!(decode_utf8_py(b"\xed\xa0\x80", true).unwrap(), "\u{FFFD}");
+        assert_eq!(
+            decode_utf8_codepoints(b"a\xe2\x82", false, false).unwrap(),
+            (vec![0x61], 1)
+        );
     }
 }

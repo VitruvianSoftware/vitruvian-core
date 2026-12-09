@@ -269,12 +269,43 @@ impl Parser {
         self.parse_inner(args, Some(width), convert)
     }
 
+    /// `parser.parse_known_args(args)`: the values and what nothing
+    /// consumed, in order. `convert` is as for [`Parser::parse`].
+    pub fn parse_known(
+        &self,
+        args: &[String],
+        convert: &dyn Fn(&str, &str) -> Result<(), &'static str>,
+    ) -> Result<(Values, Vec<String>), Exit> {
+        self.parse_known_inner(args, None, convert)
+    }
+
+    /// The error `parse_args` gives for arguments nothing consumed.
+    pub fn unrecognized(&self, extras: &[String]) -> Exit {
+        self.error(&format!("unrecognized arguments: {}", extras.join(" ")))
+    }
+
     fn parse_inner(
         &self,
         args: &[String],
         width: Option<i64>,
         convert: &dyn Fn(&str, &str) -> Result<(), &'static str>,
     ) -> Result<Values, Exit> {
+        let (values, extras) = self.parse_known_inner(args, width, convert)?;
+        if !extras.is_empty() {
+            return Err(self.error_opt(
+                width,
+                &format!("unrecognized arguments: {}", extras.join(" ")),
+            ));
+        }
+        Ok(values)
+    }
+
+    fn parse_known_inner(
+        &self,
+        args: &[String],
+        width: Option<i64>,
+        convert: &dyn Fn(&str, &str) -> Result<(), &'static str>,
+    ) -> Result<(Values, Vec<String>), Exit> {
         let mut pattern: Vec<char> = Vec::new();
         let mut indices: Vec<Option<Vec<Tuple>>> = Vec::new();
         let mut after_dashes = false;
@@ -343,13 +374,7 @@ impl Parser {
                 ),
             ));
         }
-        if !extras.is_empty() {
-            return Err(self.error_opt(
-                width,
-                &format!("unrecognized arguments: {}", extras.join(" ")),
-            ));
-        }
-        Ok(values)
+        Ok((values, extras))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1083,5 +1108,47 @@ mod tests {
             assert!(p.format_help_with_width(w).contains("usage: tool.py"));
             assert!(p.format_usage_with_width(w).contains("usage: tool.py"));
         }
+    }
+
+    #[test]
+    fn parse_known_and_unrecognized() {
+        let p = parser();
+        let args: Vec<String> = vec![
+            "--dry-run",
+            "pos1",
+            "--extra",
+            "--file",
+            "a.txt",
+            "--",
+            "--after-dash",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let (vals, extras) = p.parse_known(&args, &|_, _| Ok(())).unwrap();
+        assert!(vals.flag("dry_run"));
+        assert_eq!(vals.value("file"), Some("a.txt"));
+        assert_eq!(extras, vec!["pos1", "--extra", "--", "--after-dash"]);
+
+        let unrec = p.unrecognized(&extras);
+        assert_eq!(unrec.code, 2);
+        assert_eq!(unrec.stdout, "");
+        assert!(
+            unrec.stderr.ends_with(
+                "tool.py: error: unrecognized arguments: pos1 --extra -- --after-dash\n"
+            ),
+            "{}",
+            unrec.stderr
+        );
+
+        let rejected = p.parse(&args, &|_, _| Ok(())).unwrap_err();
+        assert_eq!(rejected.code, 2);
+        assert!(
+            rejected.stderr.ends_with(
+                "tool.py: error: unrecognized arguments: pos1 --extra -- --after-dash\n"
+            ),
+            "{}",
+            rejected.stderr
+        );
     }
 }

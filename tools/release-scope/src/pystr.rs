@@ -23,44 +23,11 @@
 //! UTF-8). Rust's `String` cannot hold those, so this keeps code points.
 //! Ordering is Python's: code point by code point.
 
-use crate::unicode_tables::{DECIMAL, PRINTABLE, SPACE, WORD};
-
-fn in_table(table: &[(u32, u32)], c: u32) -> bool {
-    table
-        .binary_search_by(|&(lo, hi)| {
-            if hi < c {
-                std::cmp::Ordering::Less
-            } else if lo > c {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
-}
-
-/// `chr(c).isspace()`, and re's `\s`.
-pub fn is_space(c: u32) -> bool {
-    in_table(SPACE, c)
-}
-
-/// re's `\w`.
-pub fn is_word(c: u32) -> bool {
-    in_table(WORD, c)
-}
-
-/// `chr(c).isprintable()`.
-pub fn is_printable(c: u32) -> bool {
-    in_table(PRINTABLE, c)
-}
-
-/// The value int() gives the digit `c`, if it is one.
-pub fn decimal(c: u32) -> Option<u32> {
-    DECIMAL
-        .iter()
-        .find(|&&(lo, hi)| lo <= c && c <= hi)
-        .map(|&(lo, _)| (c - lo) % 10)
-}
+pub use vitruvian_pycompat::pystr::{
+    decimal_cp as decimal, escape_cp as escape, is_printable_cp as is_printable,
+    is_space_cp as is_space, is_word_cp as is_word, utf8_encode_error_message as encode_error,
+    Utf8DecodeError as Utf8Error,
+};
 
 pub fn is_surrogate(c: u32) -> bool {
     (0xD800..=0xDFFF).contains(&c)
@@ -189,58 +156,13 @@ impl PyStr {
 
     /// `repr(s)`, quotes and escapes as Python writes them.
     pub fn repr(&self) -> PyStr {
-        let quote = if self.0.contains(&('\'' as u32)) && !self.0.contains(&('"' as u32)) {
-            '"' as u32
-        } else {
-            '\'' as u32
-        };
-        let mut out = PyStr::new();
-        out.push(quote);
-        for &c in &self.0 {
-            if c == quote || c == '\\' as u32 {
-                out.push('\\' as u32);
-                out.push(c);
-            } else if c == '\t' as u32 {
-                out.push_str("\\t");
-            } else if c == '\n' as u32 {
-                out.push_str("\\n");
-            } else if c == '\r' as u32 {
-                out.push_str("\\r");
-            } else if c < 0x20 || c == 0x7F {
-                out.push_str(&format!("\\x{:02x}", c));
-            } else if c < 0x7F || is_printable(c) {
-                out.push(c);
-            } else {
-                out.push_str(&escape(c));
-            }
-        }
-        out.push(quote);
-        out
+        PyStr::from(vitruvian_pycompat::pystr::repr_codepoints(&self.0).as_str())
     }
 
     /// The text, with each lone surrogate written `\udXXX`: what Python's
     /// backslashreplace (stderr's handler) writes. Only for messages.
     pub fn lossy(&self) -> String {
-        let mut out = String::new();
-        for &c in &self.0 {
-            match char::from_u32(c) {
-                Some(ch) => out.push(ch),
-                None => out.push_str(&escape(c)),
-            }
-        }
-        out
-    }
-}
-
-/// `\xNN`, `\uNNNN` or `\UNNNNNNNN`, as repr() and backslashreplace write a
-/// character.
-pub fn escape(c: u32) -> String {
-    if c < 0x100 {
-        format!("\\x{:02x}", c)
-    } else if c < 0x10000 {
-        format!("\\u{:04x}", c)
-    } else {
-        format!("\\U{:08x}", c)
+        vitruvian_pycompat::pystr::backslashreplace(&self.0)
     }
 }
 
@@ -275,153 +197,9 @@ pub fn find_from(hay: &[u32], needle: &[u32], from: usize) -> Option<usize> {
     (from..=hay.len() - needle.len()).find(|&i| hay[i..i + needle.len()] == *needle)
 }
 
-/// Python's own UTF-8 decoder, strict: the error it raises, or the text.
-/// `final_` is false while more input may follow; then an incomplete
-/// sequence at the end is not an error, and its bytes are left over.
-pub struct Utf8Error {
-    pub start: usize,
-    pub end: usize,
-    pub reason: &'static str,
-    pub byte: u8,
-}
-
-impl Utf8Error {
-    /// str(UnicodeDecodeError).
-    pub fn message(&self) -> String {
-        if self.end == self.start + 1 {
-            format!(
-                "'utf-8' codec can't decode byte 0x{:02x} in position {}: {}",
-                self.byte, self.start, self.reason
-            )
-        } else {
-            format!(
-                "'utf-8' codec can't decode bytes in position {}-{}: {}",
-                self.start,
-                self.end - 1,
-                self.reason
-            )
-        }
-    }
-}
-
-fn cont(b: u8) -> bool {
-    (0x80..=0xBF).contains(&b)
-}
-
 /// Decodes `data`; returns the code points and how many bytes it consumed.
 pub fn decode_utf8(data: &[u8], final_: bool) -> Result<(Vec<u32>, usize), Utf8Error> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut i = 0;
-    let n = data.len();
-    let invalid = |start: usize, len: usize, reason: &'static str| Utf8Error {
-        start,
-        end: start + len,
-        reason,
-        byte: data[start],
-    };
-    while i < n {
-        let ch = data[i];
-        if ch < 0x80 {
-            out.push(ch as u32);
-            i += 1;
-            continue;
-        }
-        let left = n - i;
-        // CPython's stringlib utf8_decode: which error, and how many bytes it
-        // covers (1 for an invalid start or a bad second byte, and so on).
-        if ch < 0xC2 {
-            return Err(invalid(i, 1, "invalid start byte"));
-        }
-        if ch < 0xE0 {
-            if left < 2 {
-                return truncated(data, i, final_, out);
-            }
-            if !cont(data[i + 1]) {
-                return Err(invalid(i, 1, "invalid continuation byte"));
-            }
-            out.push(((ch as u32 & 0x1F) << 6) | (data[i + 1] as u32 & 0x3F));
-            i += 2;
-            continue;
-        }
-        if ch < 0xF0 {
-            if left < 3 {
-                if left < 2 {
-                    return truncated(data, i, final_, out);
-                }
-                let ch2 = data[i + 1];
-                if !cont(ch2) || (if ch2 < 0xA0 { ch == 0xE0 } else { ch == 0xED }) {
-                    return Err(invalid(i, 1, "invalid continuation byte"));
-                }
-                return truncated(data, i, final_, out);
-            }
-            let (ch2, ch3) = (data[i + 1], data[i + 2]);
-            if !cont(ch2) || (ch == 0xE0 && ch2 < 0xA0) || (ch == 0xED && ch2 >= 0xA0) {
-                return Err(invalid(i, 1, "invalid continuation byte"));
-            }
-            if !cont(ch3) {
-                return Err(invalid(i, 2, "invalid continuation byte"));
-            }
-            out.push(((ch as u32 & 0x0F) << 12) | ((ch2 as u32 & 0x3F) << 6) | (ch3 as u32 & 0x3F));
-            i += 3;
-            continue;
-        }
-        if ch < 0xF5 {
-            if left < 4 {
-                if left < 2 {
-                    return truncated(data, i, final_, out);
-                }
-                let ch2 = data[i + 1];
-                if !cont(ch2) || (if ch2 < 0x90 { ch == 0xF0 } else { ch == 0xF4 }) {
-                    return Err(invalid(i, 1, "invalid continuation byte"));
-                }
-                if left < 3 {
-                    return truncated(data, i, final_, out);
-                }
-                if !cont(data[i + 2]) {
-                    return Err(invalid(i, 2, "invalid continuation byte"));
-                }
-                return truncated(data, i, final_, out);
-            }
-            let (ch2, ch3, ch4) = (data[i + 1], data[i + 2], data[i + 3]);
-            if !cont(ch2) || (ch == 0xF0 && ch2 < 0x90) || (ch == 0xF4 && ch2 >= 0x90) {
-                return Err(invalid(i, 1, "invalid continuation byte"));
-            }
-            if !cont(ch3) {
-                return Err(invalid(i, 2, "invalid continuation byte"));
-            }
-            if !cont(ch4) {
-                return Err(invalid(i, 3, "invalid continuation byte"));
-            }
-            out.push(
-                ((ch as u32 & 0x07) << 18)
-                    | ((ch2 as u32 & 0x3F) << 12)
-                    | ((ch3 as u32 & 0x3F) << 6)
-                    | (ch4 as u32 & 0x3F),
-            );
-            i += 4;
-            continue;
-        }
-        return Err(invalid(i, 1, "invalid start byte"));
-    }
-    Ok((out, n))
-}
-
-fn truncated(
-    data: &[u8],
-    at: usize,
-    final_: bool,
-    out: Vec<u32>,
-) -> Result<(Vec<u32>, usize), Utf8Error> {
-    if final_ {
-        Err(Utf8Error {
-            start: at,
-            end: data.len(),
-            reason: "unexpected end of data",
-            byte: data[at],
-        })
-    } else {
-        Ok((out, at))
-    }
+    vitruvian_pycompat::pystr::decode_utf8_codepoints(data, final_, false)
 }
 
 /// Bytes from the operating system (a path, an argument, an environment
@@ -487,23 +265,6 @@ impl Errors {
             "xmlcharrefreplace" => Errors::XmlCharRefReplace,
             _ => return None,
         })
-    }
-}
-
-/// str(UnicodeEncodeError) for the code points [start, end) of `s`.
-pub fn encode_error(s: &[u32], start: usize, end: usize) -> String {
-    if end == start + 1 {
-        format!(
-            "'utf-8' codec can't encode character '{}' in position {}: surrogates not allowed",
-            escape(s[start]),
-            start
-        )
-    } else {
-        format!(
-            "'utf-8' codec can't encode characters in position {}-{}: surrogates not allowed",
-            start,
-            end - 1
-        )
     }
 }
 

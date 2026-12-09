@@ -274,7 +274,7 @@ pub fn build(folder: &Path, base: &str, private: &str, scenario: &str, when: i64
     ]);
     let data = (json::dumps(&listed, Some(2), true) + "\n").into_bytes();
     let key = if scenario == "not-ours" {
-        signing::new_key().map_err(|e| Crash::os(&e, "/dev/urandom"))?
+        signing::new_key().map_err(|e| Crash::os(&e, Some("/dev/urandom")))?
     } else {
         private.to_string()
     };
@@ -425,7 +425,7 @@ fn run(port: i64) -> Res<i32> {
         "packages/vitruvian-sdk/conformance/reference-tool",
     ));
     let base = format!("http://127.0.0.1:{}", port);
-    let private = signing::new_key().map_err(|e| Crash::os(&e, "/dev/urandom"))?;
+    let private = signing::new_key().map_err(|e| Crash::os(&e, Some("/dev/urandom")))?;
     let rehearsal = Arc::new(Rehearsal::new(
         folder,
         base.clone(),
@@ -479,7 +479,7 @@ fn run(port: i64) -> Res<i32> {
         let mut raw = Vec::new();
         if lock
             .read_until(b'\n', &mut raw)
-            .map_err(|e| Crash::os(&e, "<stdin>"))?
+            .map_err(|e| Crash::os(&e, Some("<stdin>")))?
             == 0
         {
             break;

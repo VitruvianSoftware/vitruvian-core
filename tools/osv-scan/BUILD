@@ -28,7 +28,10 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    deps = ["//packages/jq:vitruvian_jq"],
+    deps = [
+        "//packages/jq:vitruvian_jq",
+        "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
+    ],
 )
 
 filegroup(

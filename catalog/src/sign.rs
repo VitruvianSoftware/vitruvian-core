@@ -141,5 +141,5 @@ pub fn make_dirs(path: &str) -> Res<()> {
     if p.is_dir() {
         return Ok(());
     }
-    std::fs::create_dir_all(p).map_err(|e| Crash::os(&e, path))
+    std::fs::create_dir_all(p).map_err(|e| Crash::os(&e, Some(path)))
 }

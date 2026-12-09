@@ -22,7 +22,7 @@
 //! :rehearse and :bump), ported from their Python scripts, which stay the
 //! reference: each binary prints, writes and exits as its script does.
 
-pub mod argparse;
+pub use vitruvian_pycompat::argparse;
 pub mod base64;
 pub mod bump;
 pub mod catalogue;
@@ -37,7 +37,7 @@ pub mod py;
 pub mod pyerr;
 pub mod pypath;
 pub mod pyre;
-pub mod pystr;
+pub use vitruvian_pycompat::pystr;
 pub mod pytext;
 pub mod rehearse;
 pub mod rules;

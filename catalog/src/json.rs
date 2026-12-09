@@ -139,7 +139,7 @@ impl ValueExt for Value {
     fn py_get(&self, key: &str) -> Res<Option<&Value>> {
         match self {
             Value::Obj(d) => Ok(d.dict_get(key)),
-            other => Err(Crash::no_get(other)),
+            other => Err(Crash::attribute(other, "get")),
         }
     }
 

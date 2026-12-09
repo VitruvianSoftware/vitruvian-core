@@ -77,82 +77,34 @@ impl Exc {
     }
 }
 
-/// The OSError subclass Python raises for an errno.
-fn os_error_class(errno: i32) -> &'static str {
-    match errno {
-        1 | 13 => "PermissionError",
-        2 => "FileNotFoundError",
-        4 => "InterruptedError",
-        17 => "FileExistsError",
-        20 => "NotADirectoryError",
-        21 => "IsADirectoryError",
-        _ => "OSError",
-    }
-}
-
 /// The OSError for a failed open, read or write of `filename`:
 /// `[Errno N] strerror: 'filename'`.
 pub fn os_error(err: &std::io::Error, filename: &PyStr) -> Exc {
-    let Some(errno) = err.raw_os_error() else {
+    if err.raw_os_error().is_none() {
         return Exc::new("OSError", err.to_string());
-    };
-    let text = err.to_string();
-    let text = match text.rfind(" (os error ") {
-        Some(i) => text[..i].to_string(),
-        None => text,
-    };
+    }
     Exc::new(
-        os_error_class(errno),
-        format!("[Errno {}] {}: {}", errno, text, pystr::repr(filename)),
+        vitruvian_pycompat::pyerr::os_error_class(err),
+        format!(
+            "{}: {}",
+            vitruvian_pycompat::pyerr::os_error_message(err, None),
+            pystr::repr(filename)
+        ),
     )
 }
 
 /// `data.decode("utf-8")`, failing with the UnicodeDecodeError CPython's
 /// decoder raises (the same maximal-subpart ranges Rust reports).
 pub fn decode_utf8(data: &[u8]) -> Result<String, Exc> {
-    match std::str::from_utf8(data) {
-        Ok(s) => Ok(s.to_string()),
-        Err(e) => {
-            let start = e.valid_up_to();
-            let (len, reason) = match e.error_len() {
-                None => (data.len() - start, "unexpected end of data"),
-                Some(n) => {
-                    let b = data[start];
-                    let invalid_start = (0x80..0xC2).contains(&b) || b > 0xF4;
-                    let reason = if invalid_start {
-                        "invalid start byte"
-                    } else {
-                        "invalid continuation byte"
-                    };
-                    (n, reason)
-                }
-            };
-            let what = if len == 1 {
-                format!("byte 0x{:02x} in position {}", data[start], start)
-            } else {
-                format!("bytes in position {}-{}", start, start + len - 1)
-            };
-            Err(Exc::new(
-                "UnicodeDecodeError",
-                format!("'utf-8' codec can't decode {}: {}", what, reason),
-            ))
-        }
-    }
+    vitruvian_pycompat::pystr::decode_utf8_py(data, false)
+        .map_err(|e| Exc::new("UnicodeDecodeError", e.message()))
 }
 
 /// The UnicodeEncodeError for surrogates at `start..end` of `text`.
 pub fn encode_error(text: &[u32], start: usize, end: usize) -> Exc {
-    let what = if end - start == 1 {
-        format!("character '\\u{:04x}' in position {}", text[start], start)
-    } else {
-        format!("characters in position {}-{}", start, end - 1)
-    };
     Exc::new(
         "UnicodeEncodeError",
-        format!(
-            "'utf-8' codec can't encode {}: surrogates not allowed",
-            what
-        ),
+        vitruvian_pycompat::pystr::utf8_encode_error_message(text, start, end),
     )
 }
 

@@ -24,11 +24,13 @@
 //! way of src/unicode_tables.rs.
 
 use crate::unicode_tables as t;
+pub use vitruvian_pycompat::pystr::{
+    is_decimal, is_digit, is_line_break, is_printable, is_space, is_word, repr_float, repr_str,
+    rstrip, splitlines, strip,
+};
 
 fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
-    let cp = c as u32;
-    let idx = table.partition_point(|&(lo, _)| lo <= cp);
-    idx > 0 && cp <= table[idx - 1].1
+    vitruvian_pycompat::pystr::in_ranges(table, c as u32)
 }
 
 fn mapped(table: &'static [(u32, &'static str)], c: char) -> Option<&'static str> {
@@ -37,26 +39,6 @@ fn mapped(table: &'static [(u32, &'static str)], c: char) -> Option<&'static str
         .binary_search_by_key(&cp, |&(k, _)| k)
         .ok()
         .map(|i| table[i].1)
-}
-
-/// `str.isspace()` of one character, which is also `\s`.
-pub fn is_space(c: char) -> bool {
-    in_ranges(t::SPACE, c)
-}
-
-/// `\w` in a str pattern.
-pub fn is_word(c: char) -> bool {
-    in_ranges(t::WORD, c)
-}
-
-/// `str.isdecimal()` of one character, which is also `\d`.
-pub fn is_decimal(c: char) -> bool {
-    in_ranges(t::DECIMAL, c)
-}
-
-/// `str.isdigit()` of one character.
-pub fn is_digit(c: char) -> bool {
-    in_ranges(t::DIGIT, c)
 }
 
 /// `str.isalpha()` of one character.
@@ -72,11 +54,6 @@ pub fn is_upper(c: char) -> bool {
 /// `str.islower()` of one character.
 pub fn is_lower(c: char) -> bool {
     in_ranges(t::LOWER, c)
-}
-
-/// `str.isprintable()` of one character.
-pub fn is_printable(c: char) -> bool {
-    in_ranges(t::PRINTABLE, c)
 }
 
 /// `str.isidentifier()`.
@@ -183,16 +160,6 @@ pub fn ljust(s: &str, width: usize) -> String {
     out
 }
 
-/// `s.strip()` with no argument.
-pub fn strip(s: &str) -> &str {
-    s.trim_matches(is_space)
-}
-
-/// `s.rstrip()` with no argument.
-pub fn rstrip(s: &str) -> &str {
-    s.trim_end_matches(is_space)
-}
-
 /// `s.expandtabs(tabsize)`.
 pub fn expandtabs(s: &str, tabsize: usize) -> String {
     let mut out = String::new();
@@ -216,142 +183,6 @@ pub fn expandtabs(s: &str, tabsize: usize) -> String {
                 out.push(c);
                 col += 1;
             }
-        }
-    }
-    out
-}
-
-/// Whether `c` ends a line for `str.splitlines`.
-pub fn is_line_break(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0A | 0x0B | 0x0C | 0x0D | 0x1C | 0x1D | 0x1E | 0x85 | 0x2028 | 0x2029
-    )
-}
-
-/// `s.splitlines(keepends)`.
-pub fn splitlines(s: &str, keepends: bool) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if is_line_break(c) {
-            let mut end = i + 1;
-            if c == '\r' && i + 1 < chars.len() && chars[i + 1] == '\n' {
-                end += 1;
-            }
-            let stop = if keepends { end } else { i };
-            out.push(chars[start..stop].iter().collect());
-            start = end;
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    if start < chars.len() {
-        out.push(chars[start..].iter().collect());
-    }
-    out
-}
-
-/// `repr(s)` for a str.
-pub fn repr_str(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
-            }
-            c if (c as u32) < 0x7f => out.push(c),
-            c if !is_printable(c) => {
-                let cp = c as u32;
-                if cp < 0x100 {
-                    out.push_str(&format!("\\x{:02x}", cp));
-                } else if cp < 0x10000 {
-                    out.push_str(&format!("\\u{:04x}", cp));
-                } else {
-                    out.push_str(&format!("\\U{:08x}", cp));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
-}
-
-/// `repr(x)` (and `str(x)`) for a float.
-pub fn repr_float(x: f64) -> String {
-    if x.is_nan() {
-        return "nan".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "inf".into() } else { "-inf".into() };
-    }
-    if x == 0.0 {
-        return if x.is_sign_negative() {
-            "-0.0".into()
-        } else {
-            "0.0".into()
-        };
-    }
-    // Rust's {:e} gives the shortest digits that read back, as repr does.
-    let sci = format!("{:e}", x);
-    let (mant, exp) = sci.split_once('e').unwrap();
-    let exp: i32 = exp.parse().unwrap();
-    let (neg, mant) = match mant.strip_prefix('-') {
-        Some(m) => (true, m),
-        None => (false, mant),
-    };
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let decpt = exp + 1;
-    let mut out = String::new();
-    if neg {
-        out.push('-');
-    }
-    if !(-4 < decpt && decpt <= 16) {
-        out.push_str(&digits[..1]);
-        if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push('e');
-        out.push(if exp < 0 { '-' } else { '+' });
-        out.push_str(&format!("{:02}", exp.abs()));
-    } else if decpt <= 0 {
-        out.push_str("0.");
-        for _ in 0..(-decpt) {
-            out.push('0');
-        }
-        out.push_str(&digits);
-    } else {
-        let d = decpt as usize;
-        if digits.len() <= d {
-            out.push_str(&digits);
-            for _ in digits.len()..d {
-                out.push('0');
-            }
-            out.push_str(".0");
-        } else {
-            out.push_str(&digits[..d]);
-            out.push('.');
-            out.push_str(&digits[d..]);
         }
     }
     out

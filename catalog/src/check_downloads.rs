@@ -78,7 +78,7 @@ pub fn validate(tool: &str, folder: &Path) -> Res<(i32, String)> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| Crash::os(&e, tool))?;
+        .map_err(|e| Crash::os(&e, Some(tool)))?;
     let mut out_pipe = child.stdout.take().unwrap();
     let mut err_pipe = child.stderr.take().unwrap();
     let out_reader = std::thread::spawn(move || {
@@ -93,7 +93,7 @@ pub fn validate(tool: &str, folder: &Path) -> Res<(i32, String)> {
     });
     let deadline = Instant::now() + Duration::from_secs(120);
     let status = loop {
-        if let Some(s) = child.try_wait().map_err(|e| Crash::os(&e, tool))? {
+        if let Some(s) = child.try_wait().map_err(|e| Crash::os(&e, Some(tool)))? {
             break s;
         }
         if Instant::now() > deadline {
@@ -180,7 +180,7 @@ fn check_one(
     if !problems.is_empty() {
         return Ok(problems);
     }
-    let work = TempDir::new().map_err(|e| Crash::os(&e, "tmp"))?;
+    let work = TempDir::new().map_err(|e| Crash::os(&e, Some("tmp")))?;
     let zip_path = work.path().join("download.zip");
     std::fs::write(&zip_path, &data).map_err(|e| pyerr::os_stop(&e, &zip_path))?;
     let problems = rules::zip_problems(&zip_path)?;
