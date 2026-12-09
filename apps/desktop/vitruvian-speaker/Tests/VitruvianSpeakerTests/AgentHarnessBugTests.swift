@@ -84,6 +84,12 @@ private enum Agy {
         step("SYSTEM_MESSAGE", "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-03T15:42:14Z sender=cf2f7f21-e152-44ae-86ff-936d160d1d65/task-6 priority=MESSAGE_PRIORITY_HIGH content=\(body)\n</SYSTEM_MESSAGE>", source: "SYSTEM")
     }
 
+    /// The system message Antigravity writes when a recurring cron task triggers
+    /// (`sender=<id>/task-<n>`, ending with `(iteration <k>)`).
+    static func cronWake(_ prompt: String, iteration: Int = 1) -> String {
+        step("SYSTEM_MESSAGE", "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-09T07:07:05Z sender=135590b2-3441-4fe6-b848-617adf3ad9ae/task-3972 priority=MESSAGE_PRIORITY_HIGH content=\(prompt) (iteration \(iteration))\n</SYSTEM_MESSAGE>", source: "SYSTEM")
+    }
+
     /// The note Antigravity attaches to the first input after a restart.
     static func restartNotice() -> String {
         step("SYSTEM_MESSAGE", "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-03T15:13:36Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>", source: "SYSTEM")
@@ -166,6 +172,35 @@ private func runAntigravity(
         ]
         let run = try await runAntigravity(lines, idle: true)
         #expect(run.spoken == ["Fidel replied: he is all set."])
+    }
+
+    @Test func aRecurringCronWakeStaysSilentEvenWhenFullyIdle() async throws {
+        let lines = [
+            Agy.user("Check the incident."), Agy.reply("Resolved."),
+            Agy.cronWake("Check pipelines."), Agy.reply("All pipelines are healthy."),
+        ]
+        let run = try await runAntigravity(lines, idle: true)
+        #expect(run.spoken.isEmpty)
+        #expect(run.log.contains("turn started by an automated prompt"), "\(run.log)")
+    }
+
+    @Test func aRecurringCronWakeWithNestedTaskOrSubagentWakeStaysSilent() async throws {
+        let lines = [
+            Agy.user("Check the incident."), Agy.reply("Resolved."),
+            Agy.cronWake("Check pipelines."), Agy.wake(), Agy.reply("All pipelines are healthy."),
+        ]
+        let run = try await runAntigravity(lines, idle: true)
+        #expect(run.spoken.isEmpty)
+    }
+
+    @Test func aPersonsPromptAfterARecurringCronWakeStillSpeaks() async throws {
+        let lines = [
+            Agy.user("Check the incident."), Agy.reply("Resolved."),
+            Agy.cronWake("Check pipelines."), Agy.reply("All pipelines are healthy."),
+            Agy.user("What is the status?"), Agy.reply("Everything is green."),
+        ]
+        let run = try await runAntigravity(lines, idle: true)
+        #expect(run.spoken == ["Everything is green."])
     }
 
     @Test func aRestartNoticeOnTheFirstInputDoesNotMakeThePersonsTurnAWakeTurn() async throws {

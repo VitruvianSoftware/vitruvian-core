@@ -56,7 +56,15 @@ public enum AntigravityHook {
             case "SYSTEM_MESSAGE":
                 let content = obj["content"] as? String ?? ""
                 if isWakeMessage(content, source: obj["source"] as? String) {
-                    entries.append(.init(role: "system", text: content, isWake: true, id: stepID(obj, content)))
+                    if isScheduledCronWake(content) {
+                        entries.append(.init(role: "system", isTurnEnd: true))
+                        entries.append(.init(
+                            role: "user", text: content,
+                            isPlainUserPrompt: false, isPrompt: true,
+                            id: stepID(obj, content)))
+                    } else {
+                        entries.append(.init(role: "system", text: content, isWake: true, id: stepID(obj, content)))
+                    }
                 }
             case "PLANNER_RESPONSE":
                 let calls = (obj["tool_calls"] as? [[String: Any]]) ?? []
@@ -84,6 +92,22 @@ public enum AntigravityHook {
     static func isWakeMessage(_ content: String, source: String?) -> Bool {
         guard source == "SYSTEM", content.contains("[Message] ") else { return false }
         return !content.contains("content=[Notice]")
+    }
+
+    /// True for a recurring cron trigger from Antigravity's `schedule` tool:
+    /// `[Message] ... sender=<id>/task-<n> ... content=<prompt> (iteration <k>)`.
+    /// Unlike a one-shot timer or background command finishing a person's turn,
+    /// a recurring cron starts its own automated turn (like Claude Code's
+    /// `<scheduled-task>`), so the Stop hook stays silent unless the agent
+    /// explicitly calls `speaker-broadcast`.
+    static func isScheduledCronWake(_ content: String) -> Bool {
+        guard content.range(of: #"\bsender=[^\s]+/task-\d+\b"#, options: .regularExpression) != nil else {
+            return false
+        }
+        let trimmed = content
+            .replacingOccurrences(of: #"\s*</SYSTEM_MESSAGE>\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.range(of: #"\(iteration \d+\)$"#, options: .regularExpression) != nil
     }
 
     /// True when one of Antigravity's tool calls announces something:
