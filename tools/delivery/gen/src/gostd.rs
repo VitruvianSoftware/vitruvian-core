@@ -31,7 +31,10 @@
 use std::collections::BTreeMap;
 use std::io;
 
-pub use vitruvian_gocompat::gostd::{clean, decode_rune, errno_text, join, path_error as path_err};
+pub use vitruvian_gocompat::gostd::{
+    clean, decode_rune, dir, errno_text, go_lossy, is_print_char as is_print, join,
+    path_error as path_err, quote as q, quote_bytes, quote_char, read_file, signal_name,
+};
 
 /// A decoded `interface{}` value from a delivery() JSON file — the element
 /// type of `workflow_inputs` / `changelog_inputs`.
@@ -43,142 +46,6 @@ pub enum Value {
     Str(String),
     Arr(Vec<Value>),
     Obj(BTreeMap<String, Value>),
-}
-
-// ---------------------------------------------------------------------------
-// UTF-8 decoding with Go's error semantics.
-// ---------------------------------------------------------------------------
-
-/// Bytes to a String the way a Go `string([]byte)` later ranged over as
-/// runes would read: each invalid byte becomes U+FFFD.
-pub fn go_lossy(b: &[u8]) -> String {
-    if let Ok(s) = std::str::from_utf8(b) {
-        return s.to_string();
-    }
-    let mut out = String::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let (r, n) = decode_rune(&b[i..]);
-        out.push(r.unwrap_or('\u{FFFD}'));
-        i += n;
-    }
-    out
-}
-
-// ---------------------------------------------------------------------------
-// strconv.Quote — what `%q` prints.
-// ---------------------------------------------------------------------------
-
-/// unicode.IsPrint, as closely as the Rust standard library allows: letters,
-/// marks, numbers, punctuation and symbols plus the ASCII space. Rust exposes
-/// no general-category table, so this excludes the categories Go excludes —
-/// controls, separators, format characters, private use, surrogates and the
-/// noncharacters — by range. Unassigned code points are the one gap: Go treats
-/// them as unprintable, this treats them as printable.
-pub fn is_print(c: char) -> bool {
-    let r = c as u32;
-    if r < 0x80 {
-        return (0x20..0x7F).contains(&r);
-    }
-    if c.is_control() || c.is_whitespace() {
-        return false;
-    }
-    let ranges: &[(u32, u32)] = &[
-        (0x00AD, 0x00AD),
-        (0x0600, 0x0605),
-        (0x061C, 0x061C),
-        (0x06DD, 0x06DD),
-        (0x070F, 0x070F),
-        (0x0890, 0x0891),
-        (0x08E2, 0x08E2),
-        (0x180E, 0x180E),
-        (0x200B, 0x200F),
-        (0x202A, 0x202E),
-        (0x2060, 0x2064),
-        (0x2066, 0x206F),
-        (0xD800, 0xDFFF),
-        (0xE000, 0xF8FF),
-        (0xFDD0, 0xFDEF),
-        (0xFEFF, 0xFEFF),
-        (0xFFF0, 0xFFFB),
-        (0x110BD, 0x110BD),
-        (0x110CD, 0x110CD),
-        (0x13430, 0x1343F),
-        (0x1BCA0, 0x1BCA3),
-        (0x1D173, 0x1D17A),
-        (0xE0000, 0xE0FFF),
-        (0xF0000, 0x10FFFF),
-    ];
-    if (r & 0xFFFE) == 0xFFFE {
-        return false;
-    }
-    !ranges.iter().any(|&(lo, hi)| r >= lo && r <= hi)
-}
-
-fn push_escaped_rune(out: &mut String, c: char, quote: char) {
-    if c == quote || c == '\\' {
-        out.push('\\');
-        out.push(c);
-        return;
-    }
-    if is_print(c) {
-        out.push(c);
-        return;
-    }
-    match c {
-        '\x07' => out.push_str("\\a"),
-        '\x08' => out.push_str("\\b"),
-        '\x0C' => out.push_str("\\f"),
-        '\n' => out.push_str("\\n"),
-        '\r' => out.push_str("\\r"),
-        '\t' => out.push_str("\\t"),
-        '\x0B' => out.push_str("\\v"),
-        _ => {
-            let r = c as u32;
-            if r < 0x20 || r == 0x7F {
-                out.push_str(&format!("\\x{:02x}", r));
-            } else if r < 0x10000 {
-                out.push_str(&format!("\\u{:04x}", r));
-            } else {
-                out.push_str(&format!("\\U{:08x}", r));
-            }
-        }
-    }
-}
-
-/// strconv.Quote over raw bytes (invalid UTF-8 becomes `\xHH`).
-pub fn quote_bytes(b: &[u8]) -> String {
-    let mut out = String::with_capacity(b.len() + 2);
-    out.push('"');
-    let mut i = 0;
-    while i < b.len() {
-        let (r, n) = decode_rune(&b[i..]);
-        match r {
-            None => out.push_str(&format!("\\x{:02x}", b[i])),
-            Some(c) => push_escaped_rune(&mut out, c, '"'),
-        }
-        i += n;
-    }
-    out.push('"');
-    out
-}
-
-/// `%q` of a string.
-pub fn q(s: &str) -> String {
-    quote_bytes(s.as_bytes())
-}
-
-/// The JSON scanner's quoteChar: a single BYTE, widened to a rune.
-pub fn quote_char(c: u8) -> String {
-    if c == b'\'' {
-        return "'\\''".to_string();
-    }
-    if c == b'"' {
-        return "'\"'".to_string();
-    }
-    let mut s = String::new();
-    push_escaped_rune(&mut s, c as char, '"');
-    format!("'{}'", s)
 }
 
 // ---------------------------------------------------------------------------
@@ -512,12 +379,6 @@ pub fn parse_int0(s: &str) -> Result<i64, NumErr> {
 // path/filepath (Unix).
 // ---------------------------------------------------------------------------
 
-/// filepath.Dir.
-pub fn dir(path: &str) -> String {
-    let i = path.rfind('/').map(|i| i + 1).unwrap_or(0);
-    clean(&path[..i])
-}
-
 /// filepath.Ext.
 pub fn ext(path: &str) -> &str {
     for (i, c) in path.char_indices().rev() {
@@ -541,16 +402,6 @@ pub fn is_abs(path: &str) -> bool {
 
 pub fn is_not_exist(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound
-}
-
-/// os.ReadFile with Go's error text ("open P: …" or "read P: …").
-pub fn read_file(path: &str) -> Result<Vec<u8>, (String, io::Error)> {
-    use std::io::Read;
-    let mut f = std::fs::File::open(path).map_err(|e| (path_err("open", path, &e), e))?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)
-        .map_err(|e| (path_err("read", path, &e), e))?;
-    Ok(buf)
 }
 
 /// os.MkdirAll, with its error shapes.
@@ -590,53 +441,7 @@ pub fn mkdir_all(path: &str) -> Result<(), String> {
 
 /// os.Getwd: $PWD when it names the current directory, else getcwd(3).
 pub fn getwd() -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    let dot = std::fs::metadata(".").ok()?;
-    if let Ok(pwd) = std::env::var("PWD") {
-        if pwd.starts_with('/') {
-            if let Ok(d) = std::fs::metadata(&pwd) {
-                if d.dev() == dot.dev() && d.ino() == dot.ino() {
-                    return Some(pwd);
-                }
-            }
-        }
-    }
-    std::env::current_dir()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
-/// A Go signal's String().
-pub fn signal_name(sig: i32) -> String {
-    let mac = cfg!(target_os = "macos");
-    let s = match sig {
-        1 => "hangup",
-        2 => "interrupt",
-        3 => "quit",
-        4 => "illegal instruction",
-        5 => "trace/breakpoint trap",
-        6 => {
-            if mac {
-                "abort trap"
-            } else {
-                "aborted"
-            }
-        }
-        8 => "floating point exception",
-        9 => "killed",
-        11 => "segmentation fault",
-        13 => "broken pipe",
-        14 => "alarm clock",
-        15 => "terminated",
-        10 if mac => "bus error",
-        7 if !mac => "bus error",
-        30 if mac => "user defined signal 1",
-        31 if mac => "user defined signal 2",
-        10 => "user defined signal 1",
-        12 => "user defined signal 2",
-        _ => return format!("signal {}", sig),
-    };
-    s.to_string()
+    vitruvian_gocompat::gostd::getwd().ok()
 }
 
 #[cfg(test)]

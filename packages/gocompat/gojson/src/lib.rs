@@ -323,17 +323,7 @@ pub fn marshal_indent_string<T: Serialize>(v: &T) -> Result<String, String> {
     Ok(String::from_utf8(bytes).expect("Go JSON output is valid UTF-8"))
 }
 
-/// Go's `string(b)` conversion: invalid UTF-8 bytes become `U+FFFD` one byte at a time.
-pub fn go_string(b: &[u8]) -> String {
-    let mut out = String::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let (c, n) = gostd::decode_rune(&b[i..]);
-        out.push(c.unwrap_or('\u{fffd}'));
-        i += n;
-    }
-    out
-}
+pub use vitruvian_gocompat::gostd::go_lossy as go_string;
 
 // ---------------------------------------------------------------------------
 // Go's scanner
@@ -368,24 +358,7 @@ enum Ps {
     ArrayValue,
 }
 
-fn quote_char(c: u8) -> String {
-    match c {
-        b'\'' => "'\\''".to_string(),
-        b'"' => "'\"'".to_string(),
-        b'\\' => "'\\\\'".to_string(),
-        0x07 => "'\\a'".to_string(),
-        0x08 => "'\\b'".to_string(),
-        b'\t' => "'\\t'".to_string(),
-        b'\n' => "'\\n'".to_string(),
-        0x0b => "'\\v'".to_string(),
-        0x0c => "'\\f'".to_string(),
-        b'\r' => "'\\r'".to_string(),
-        _ if c < 0x20 || c == 0x7f => format!("'\\x{:02x}'", c),
-        _ if c < 0x7f => format!("'{}'", c as char),
-        _ if c <= 0xa0 || c == 0xad => format!("'\\u{:04x}'", c),
-        _ => format!("'{}'", char::from(c)),
-    }
-}
+use vitruvian_gocompat::gostd::quote_char;
 
 fn is_space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n')
