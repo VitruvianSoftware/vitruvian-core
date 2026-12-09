@@ -81,6 +81,7 @@ public fun ColumnScope.PhoneBridgeScreen(state: RemoteState) {
 
   LaunchedEffect(Unit) {
     state.refreshBridgePermissions()
+    state.refreshImeStatus()
     state.refreshNotificationPermission()
     state.refreshPhoneVoices()
   }
@@ -260,7 +261,10 @@ public fun ColumnScope.PhoneBridgeScreen(state: RemoteState) {
         Rule(modifier = Modifier.fillMaxWidth().height(1.dp))
         CommsMirrorSection(state)
 
-        Rule(modifier = Modifier.fillMaxWidth().height(1.dp))
+        Rule()
+        RemoteKeyboardImeSection(state)
+
+        Rule()
         Label("Permissions")
         state.bridgePermissions.forEach { permission ->
           ListItem(
@@ -633,6 +637,72 @@ private fun CommsMirrorSection(state: RemoteState) {
             VButton("Revoke", { state.revokeSafFolder(root.rootId) })
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RemoteKeyboardImeSection(state: RemoteState) {
+  val ime = state.imeStatus
+  val statusLabel =
+      when {
+        ime.selected -> "active"
+        ime.enabled -> "enabled"
+        else -> "off"
+      }
+  val tagTone =
+      when {
+        ime.selected -> TagTone.Ok
+        ime.enabled -> TagTone.Warn
+        else -> TagTone.Outline
+      }
+  val statusTone =
+      when {
+        ime.selected -> StatusTone.Ok
+        ime.enabled -> StatusTone.Warn
+        else -> StatusTone.Neutral
+      }
+  val subtitle =
+      when {
+        ime.selected ->
+            "Active keyboard: Mac typing and keys commit directly into the focused Android field."
+        ime.enabled ->
+            "Enabled in Android Settings: tap Select to switch to Vitruvian Remote Keyboard."
+        else ->
+            "Opt-in Android keyboard so Mac typing works directly in any field without Screen control."
+      }
+  Label("Remote Keyboard (IME)")
+  ListItem(
+      title = "Enable Remote Keyboard (IME)",
+      subtitle = subtitle,
+      status = statusTone,
+      statusAdjacentText = statusLabel,
+      contentPadding = PaddingValues(vertical = Space.s3),
+  ) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Tag(text = statusLabel, tone = tagTone)
+      when {
+        !ime.enabled ->
+            VButton(
+                label = "Enable",
+                onClick = state::openImeSettings,
+                variant = ButtonVariant.Primary,
+            )
+        !ime.selected ->
+            VButton(
+                label = "Select",
+                onClick = state::showImePicker,
+                variant = ButtonVariant.Primary,
+            )
+        else ->
+            VButton(
+                label = "Switch",
+                onClick = state::showImePicker,
+            )
       }
     }
   }

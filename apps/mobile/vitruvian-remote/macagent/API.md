@@ -1,4 +1,4 @@
-# vitruvian-remote-agent · HTTP API (v1.29 contract)
+# vitruvian-remote-agent · HTTP API (v1.30 contract)
 
 Both halves of Vitruvian Remote are built against this document: the Rust agent
 (`macagent/`) serves it, the Android app (`state/AgentClient.kt`) consumes it.
@@ -1394,4 +1394,34 @@ default above.
 
 - `GET /v1/phone/sms/attachment?part_id=<id>` (act; `&raw=1` optional) — Dispatches `sms.attachment` on the linked phone to read an MMS image part (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `<= 5 MiB` base64), returning `200 {"part_id":string,"mime":string,"bytes":int,"base64":string}` (or raw image bytes with `Content-Type` when `raw=1`).
 - `POST /v1/phone/sms/send` (act) — Extended with optional `"addresses": [string]` (multi-recipient group messaging, up to 20 addresses) and optional `"media_base64"` + `"media_mime"` (`<= 5 MiB` base64 PNG/JPEG/GIF/WebP). Forwards all fields to `sms.send` (message body and media remain redacted from logs).
+
+---
+
+# v1.30: Outbound KDE Connect LAN Bridging, Extended LAN Packets, and Android Remote Keyboard IME
+
+## Outbound KDE Connect LAN Bridging (`VITRUVIAN_REMOTE_KDECONNECT_LAN=1` / `--kdeconnect-lan`)
+
+All outbound KDE Connect LAN endpoints require `act`-tier Bearer auth (plus LAN Bearer auth when `--lan` is active), stay strictly gated behind `VITRUVIAN_REMOTE_KDECONNECT_LAN=1` / `--kdeconnect-lan` (`503` when disabled), and refuse unknown (`404`) or unpaired (`403`) peers using `PeerTrustPolicy::PinnedOnly`:
+
+- `POST /v1/kdeconnect/share` (act) — Accepts either JSON `{"device_id":string,"url":string}` (`http://`/`https://`, `<= 2 KiB`) OR a raw binary body (`<= 256 MiB`, `413` above) with `X-Device-Id` and `X-File-Name` (validated/sanitized basename via `sanitize_filename`, rejecting traversal/separators with `400`). Dispatches a TLS-pinned `kdeconnect.share.request` packet and streams the file payload over `send_payload_tls` (`packages/kdeconnect-protocol`) to the paired peer.
+- `POST /v1/kdeconnect/action` (act) — Body: `{"device_id":string,"action":"ping"|"ring"|"clipboard"|"mpris"|"command"|"volume", ...}` dispatching typed KDE Connect packets over pinned TLS:
+  - `"ping"`: optional `"message"` (`<= 200` chars) -> `kdeconnect.ping`
+  - `"ring"`: Find My Phone alert -> `kdeconnect.findmyphone.request`
+  - `"clipboard"`: optional `"content"`/`"text"` (`<= 64 KiB`, falling back to `pbpaste` when omitted) -> `kdeconnect.clipboard`. Non-suppressed `POST /v1/phone/clipboard` updates also fan out best-effort to paired LAN peers when enabled.
+  - `"mpris"`: `"mpris_action"` (`play`/`pause`/`play_pause`/`next`/`prev`/`stop`), `"player"`, `"seek"`, `"set_position"`, `"set_volume"`, `"request_player_list"`, `"request_now_playing"`, `"request_volume"` -> `kdeconnect.mpris.request`
+  - `"command"`: `"key"` or `"request_command_list": true` -> `kdeconnect.runcommand.request`
+  - `"volume"`: `"request_sinks"`, `"name"`, `"volume"` (`0..100`), `"muted"`, `"enabled"` -> `kdeconnect.systemvolume.request`
+
+## Extended Inbound KDE Connect LAN Packets
+
+- `GET /v1/kdeconnect/peers` (act) — Peer records now include optional `"connectivity_type"`, `"connectivity_signal"`, `"volume_percent"`, and `"volume_muted"` fields when reported by the paired peer.
+- Inbound `kdeconnect.connectivity_report` updates peer signal telemetry and emits `connectivity.changed` on `/v1/events/mac`.
+- Inbound `kdeconnect.telephony` updates `CommsState` / `pausemusic` call state and emits `telephony.state` on `/v1/events/mac`.
+- Inbound `kdeconnect.findmyphone.request` triggers the bounded 30-second Find This Mac alert chime (`start_find_mac`).
+- Inbound `kdeconnect.systemvolume.request` reads or updates macOS audio volume/mute/output device via `MediaAndAudioState` and replies with `kdeconnect.systemvolume` (`sinkList`).
+
+## Opt-in Android Remote Keyboard IME (`remotekeyboard`)
+
+- `phone.keyboard.input` (`act` tier on Phone Bridge) accepts `{"text"?:string,"key"?:"enter"|"backspace"|"forward_delete"|"tab"|"space"|"escape"|"up"|"down"|"left"|"right"|"home"|"end","clear"?:bool}` and commits text/key events directly via `RemoteKeyboardService` (`currentInputConnection`) when enabled & selected, falling back cleanly to `BridgeAccessibilityService` (`ACTION_SET_TEXT`) and then `ClipboardManager` paste fallback.
+
 

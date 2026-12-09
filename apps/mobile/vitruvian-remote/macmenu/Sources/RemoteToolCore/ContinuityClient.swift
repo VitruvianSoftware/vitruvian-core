@@ -40,6 +40,14 @@ public struct ContinuityClient: Sendable {
         _ body: Data?
     ) -> Result<HTTPResponse, ContinuityError>
 
+    public typealias HeaderTransport = @Sendable (
+        _ method: String,
+        _ url: URL,
+        _ token: String,
+        _ headers: [String: String],
+        _ body: Data?
+    ) -> Result<HTTPResponse, ContinuityError>
+
     public enum ContinuityError: Error, Equatable, Sendable {
         case missingToken
         case requestFailed(String)
@@ -59,16 +67,19 @@ public struct ContinuityClient: Sendable {
 
     public let baseURL: URL
     public let tokenURL: URL
-    private let transport: Transport
+    private let transport: Transport?
+    private let headerTransport: HeaderTransport?
 
     public init(
         baseURL: URL = AgentPaths.baseURL,
         tokenURL: URL,
-        transport: Transport? = nil
+        transport: Transport? = nil,
+        headerTransport: HeaderTransport? = nil
     ) {
         self.baseURL = baseURL
         self.tokenURL = tokenURL
-        self.transport = transport ?? Self.defaultTransport
+        self.transport = transport
+        self.headerTransport = headerTransport
     }
 
     public func pingPhone(message: String? = nil) -> Result<Void, ContinuityError> {
@@ -175,6 +186,23 @@ public struct ContinuityClient: Sendable {
         queryItems: [URLQueryItem] = [],
         rawBody: Data? = nil
     ) -> Result<Data, ContinuityError> {
+        let headers = rawBody == nil ? [:] : ["Content-Type": "application/json"]
+        return requestRawDataWithHeaders(
+            method: method,
+            path: path,
+            queryItems: queryItems,
+            headers: headers,
+            rawBody: rawBody
+        )
+    }
+
+    public func requestRawDataWithHeaders(
+        method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        headers: [String: String] = [:],
+        rawBody: Data? = nil
+    ) -> Result<Data, ContinuityError> {
         guard let token = readToken() else {
             return .failure(.missingToken)
         }
@@ -186,7 +214,15 @@ public struct ContinuityClient: Sendable {
         guard let url = components?.url else {
             return .failure(.requestFailed("Invalid request URL."))
         }
-        switch transport(method, url, token, rawBody) {
+        let responseResult: Result<HTTPResponse, ContinuityError>
+        if let headerTransport {
+            responseResult = headerTransport(method, url, token, headers, rawBody)
+        } else if let transport {
+            responseResult = transport(method, url, token, rawBody)
+        } else {
+            responseResult = Self.defaultRawTransport(method, url, token, headers, rawBody)
+        }
+        switch responseResult {
         case .failure(let err):
             return .failure(err)
         case .success(let resp):
@@ -201,14 +237,24 @@ public struct ContinuityClient: Sendable {
     }
 
     public static let defaultTransport: Transport = { method, url, token, body in
+        let headers = body == nil ? [:] : ["Content-Type": "application/json"]
+        return defaultRawTransport(method, url, token, headers, body)
+    }
+
+    public static let defaultRawTransport: HeaderTransport = { method, url, token, headers, body in
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 10
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
         if let body {
             req.httpBody = body
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if req.value(forHTTPHeaderField: "Content-Type") == nil {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
         }
 
         let box = SendableResultBox()

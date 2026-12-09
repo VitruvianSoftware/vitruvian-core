@@ -177,6 +177,7 @@ a second signing key, for what Obtainium already does with no setup on our side.
 
 ## What is missing
 
+- **Phone Bridge & Opt-in Remote Keyboard (IME).** [`docs/phone-bridge.md`](docs/phone-bridge.md) documents the outbound Tailscale bridge, per-permission Phone Bridge controls, and the opt-in **Vitruvian Remote Keyboard (IME)** under **Settings → Phone Bridge** for direct Mac-to-phone typing with Accessibility and clipboard fallbacks, plus opt-in KDE Connect v7/v8 LAN peer interop in Atrium.
 - **Exec policy & allow-listed commands.** `/v1/commands` and `/v1/commands/run` execute
   user-configured entries from `~/.config/vitruvian-remote-agent/commands.json`. Setting
   `"allowlist_only": true` in `commands.json` restricts `/v1/exec` on the Mac helper to those

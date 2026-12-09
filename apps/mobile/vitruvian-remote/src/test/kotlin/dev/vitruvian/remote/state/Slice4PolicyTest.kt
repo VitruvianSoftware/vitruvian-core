@@ -134,4 +134,31 @@ public class Slice4PolicyTest {
     assertEquals(MacKeySpec("f11", emptyList()), Slice4Policy.macKeyForHidUsage(0x00, 0x44))
     assertNull(Slice4Policy.macKeyForHidUsage(0x00, 0xFF))
   }
+
+  @Test
+  public fun keyboardInputParsesTextKeysAndClearSafely() {
+    assertEquals(
+        KeyboardInputRequest(text = "hello", key = null, clear = false),
+        Slice4Policy.parseKeyboardInput(rawText = "hello", rawKey = null, clear = false),
+    )
+    assertEquals(
+        KeyboardInputRequest(text = null, key = "enter", clear = false),
+        Slice4Policy.parseKeyboardInput(rawText = null, rawKey = " Return ", clear = false),
+    )
+    assertEquals(
+        KeyboardInputRequest(text = "next", key = "tab", clear = true),
+        Slice4Policy.parseKeyboardInput(rawText = "next", rawKey = "TAB", clear = true),
+    )
+    assertEquals(
+        KeyboardInputRequest(text = null, key = "backspace", clear = false),
+        Slice4Policy.parseKeyboardInput(rawText = "", rawKey = "del", clear = false),
+    )
+    assertEquals(
+        KeyboardInputRequest(text = null, key = null, clear = true),
+        Slice4Policy.parseKeyboardInput(rawText = null, rawKey = null, clear = true),
+    )
+    assertNull(Slice4Policy.parseKeyboardInput(rawText = "", rawKey = "", clear = false))
+    assertNull(
+        Slice4Policy.parseKeyboardInput(rawText = "hi", rawKey = "unknown_key", clear = false))
+  }
 }

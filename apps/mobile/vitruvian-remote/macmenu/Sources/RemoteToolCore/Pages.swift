@@ -335,6 +335,10 @@ public enum RemotePages {
         public static let islandKdePairAcceptPrefix = "islandKdePairAccept_"
         public static let islandKdePairRejectPrefix = "islandKdePairReject_"
         public static let islandKdeUnpairPrefix = "islandKdeUnpair_"
+        public static let islandKdePingPrefix = "islandKdePing_"
+        public static let islandKdeRingPrefix = "islandKdeRing_"
+        public static let islandKdeShareFilePrefix = "islandKdeShareFile_"
+        public static let islandKdePushClipboardPrefix = "islandKdePushClipboard_"
 
         // Phone Files (SAF) window panel
         public static let filesRefreshRoots = "filesRefreshRoots"
@@ -804,57 +808,7 @@ public enum RemotePages {
                     )
                 )
             }
-            if state.settings.kdeconnectLanEnabled || state.kdePeers.enabled {
-                blocks.append(divider())
-                blocks.append(heading(.plain("KDE Connect LAN")))
-                blocks.append(
-                    button(
-                        Block.islandRefreshKdePeers,
-                        .plain("Refresh LAN Peers")
-                    )
-                )
-                if state.kdePeers.peers.isEmpty {
-                    blocks.append(
-                        text(.plain("No KDE Connect LAN peers discovered yet."), style: .caption)
-                    )
-                } else {
-                    for peer in state.kdePeers.peers.prefix(3) {
-                        var sub = "\(peer.address):\(peer.tcpPort) · \(peer.state)"
-                        if !peer.verificationKey.isEmpty {
-                            sub += " · Key \(peer.verificationKey)"
-                        }
-                        blocks.append(
-                            row(
-                                "islandKdePeer_\(peer.deviceId)",
-                                .plain(peer.name),
-                                subtitle: .plain(sub),
-                                icon: peer.trusted ? "checkmark.shield" : "desktopcomputer"
-                            )
-                        )
-                        switch peer.state {
-                        case "paired":
-                            blocks.append(
-                                button("\(Block.islandKdeUnpairPrefix)\(peer.deviceId)", .plain("Unpair \(peer.name)"))
-                            )
-                        case "requested_by_peer":
-                            blocks.append(
-                                button(
-                                    "\(Block.islandKdePairAcceptPrefix)\(peer.deviceId)",
-                                    .plain("Accept \(peer.name)"),
-                                    style: .prominent
-                                )
-                            )
-                            blocks.append(
-                                button("\(Block.islandKdePairRejectPrefix)\(peer.deviceId)", .plain("Reject \(peer.name)"))
-                            )
-                        default:
-                            blocks.append(
-                                button("\(Block.islandKdePairRequestPrefix)\(peer.deviceId)", .plain("Pair \(peer.name)"))
-                            )
-                        }
-                    }
-                }
-            }
+            blocks += kdeConnectLanBlocks(state)
             blocks.append(divider())
         }
 
@@ -1055,6 +1009,81 @@ public enum RemotePages {
                 style: .prominent
             ),
         ]
+    }
+
+    private static func kdeConnectLanBlocks(_ state: State) -> [UIBlock] {
+        guard state.settings.kdeconnectLanEnabled || state.kdePeers.enabled else {
+            return []
+        }
+        var blocks: [UIBlock] = [
+            divider(),
+            heading(.plain("KDE Connect LAN")),
+            button(
+                Block.islandRefreshKdePeers,
+                .plain("Refresh LAN Peers")
+            ),
+        ]
+        if state.kdePeers.peers.isEmpty {
+            blocks.append(
+                text(.plain("No KDE Connect LAN peers discovered yet."), style: .caption)
+            )
+            return blocks
+        }
+        for peer in state.kdePeers.peers.prefix(3) {
+            var parts = ["\(peer.address):\(peer.tcpPort)", peer.state]
+            if let bat = peer.batteryPercent {
+                let chg = peer.batteryCharging == true ? "⚡" : ""
+                parts.append("\(bat)%\(chg)")
+            }
+            if let conn = peer.connectivityType, !conn.isEmpty {
+                parts.append(conn)
+            }
+            if !peer.verificationKey.isEmpty {
+                parts.append("Key \(peer.verificationKey)")
+            }
+            blocks.append(
+                row(
+                    "islandKdePeer_\(peer.deviceId)",
+                    .plain(peer.name),
+                    subtitle: .plain(parts.joined(separator: " · ")),
+                    icon: peer.trusted ? "checkmark.shield" : "desktopcomputer"
+                )
+            )
+            switch peer.state {
+            case "paired":
+                blocks.append(
+                    button("\(Block.islandKdePingPrefix)\(peer.deviceId)", .plain("Ping \(peer.name)"))
+                )
+                blocks.append(
+                    button("\(Block.islandKdeRingPrefix)\(peer.deviceId)", .plain("Ring \(peer.name)"))
+                )
+                blocks.append(
+                    button("\(Block.islandKdeShareFilePrefix)\(peer.deviceId)", .plain("Send File to \(peer.name)…"))
+                )
+                blocks.append(
+                    button("\(Block.islandKdePushClipboardPrefix)\(peer.deviceId)", .plain("Push Clipboard to \(peer.name)"))
+                )
+                blocks.append(
+                    button("\(Block.islandKdeUnpairPrefix)\(peer.deviceId)", .plain("Unpair \(peer.name)"))
+                )
+            case "requested_by_peer":
+                blocks.append(
+                    button(
+                        "\(Block.islandKdePairAcceptPrefix)\(peer.deviceId)",
+                        .plain("Accept \(peer.name)"),
+                        style: .prominent
+                    )
+                )
+                blocks.append(
+                    button("\(Block.islandKdePairRejectPrefix)\(peer.deviceId)", .plain("Reject \(peer.name)"))
+                )
+            default:
+                blocks.append(
+                    button("\(Block.islandKdePairRequestPrefix)\(peer.deviceId)", .plain("Pair \(peer.name)"))
+                )
+            }
+        }
+        return blocks
     }
 
     // MARK: - Live Status Blocks
@@ -1335,57 +1364,7 @@ public enum RemotePages {
                     )
                 )
             }
-            if state.settings.kdeconnectLanEnabled || state.kdePeers.enabled {
-                blocks.append(divider())
-                blocks.append(heading(.plain("KDE Connect LAN")))
-                blocks.append(
-                    button(
-                        Block.islandRefreshKdePeers,
-                        .plain("Refresh LAN Peers")
-                    )
-                )
-                if state.kdePeers.peers.isEmpty {
-                    blocks.append(
-                        text(.plain("No KDE Connect LAN peers discovered yet."), style: .caption)
-                    )
-                } else {
-                    for peer in state.kdePeers.peers.prefix(3) {
-                        var sub = "\(peer.address):\(peer.tcpPort) · \(peer.state)"
-                        if !peer.verificationKey.isEmpty {
-                            sub += " · Key \(peer.verificationKey)"
-                        }
-                        blocks.append(
-                            row(
-                                "islandKdePeer_\(peer.deviceId)",
-                                .plain(peer.name),
-                                subtitle: .plain(sub),
-                                icon: peer.trusted ? "checkmark.shield" : "desktopcomputer"
-                            )
-                        )
-                        switch peer.state {
-                        case "paired":
-                            blocks.append(
-                                button("\(Block.islandKdeUnpairPrefix)\(peer.deviceId)", .plain("Unpair \(peer.name)"))
-                            )
-                        case "requested_by_peer":
-                            blocks.append(
-                                button(
-                                    "\(Block.islandKdePairAcceptPrefix)\(peer.deviceId)",
-                                    .plain("Accept \(peer.name)"),
-                                    style: .prominent
-                                )
-                            )
-                            blocks.append(
-                                button("\(Block.islandKdePairRejectPrefix)\(peer.deviceId)", .plain("Reject \(peer.name)"))
-                            )
-                        default:
-                            blocks.append(
-                                button("\(Block.islandKdePairRequestPrefix)\(peer.deviceId)", .plain("Pair \(peer.name)"))
-                            )
-                        }
-                    }
-                }
-            }
+            blocks += kdeConnectLanBlocks(state)
             blocks.append(divider())
         }
 

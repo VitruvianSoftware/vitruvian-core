@@ -334,6 +334,23 @@
         </service>
 
         <!--
+          Opt-in Remote Keyboard IME: receives Mac-originated text and key events over Phone
+          Bridge's `phone.keyboard.input` tool via `currentInputConnection` when selected by the user.
+        -->
+        <service
+            android:name=".ime.RemoteKeyboardService"
+            android:exported="true"
+            android:label="@string/ime_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/remote_keyboard_method" />
+        </service>
+
+        <!--
           Quick Settings tiles: sleep the Mac's display, and lock it. Both are
           HID key presses, so they need no agent and no pairing.
 

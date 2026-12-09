@@ -703,6 +703,24 @@ public interface SafControl {
   public fun revokeFolder(rootId: String): Boolean
 }
 
+/** Status of the opt-in Vitruvian Remote Keyboard (`InputMethodService`). */
+public data class ImeStatus(
+    val enabled: Boolean = false,
+    val selected: Boolean = false,
+)
+
+/**
+ * Port for checking, enabling, and selecting the opt-in Remote Keyboard IME without holding
+ * `Context` inside `RemoteState`.
+ */
+public interface ImeControl {
+  public fun status(): ImeStatus
+
+  public fun openSettings()
+
+  public fun showPicker()
+}
+
 /**
  * The phone's on-device announcement voices (Google's ML Kit voices), as a port for the same reason
  * as [BridgeControl]: listing, downloading and playing them needs a `Context`. Null in previews and

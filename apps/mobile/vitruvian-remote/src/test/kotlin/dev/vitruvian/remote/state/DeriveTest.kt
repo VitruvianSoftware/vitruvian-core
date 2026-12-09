@@ -5822,4 +5822,23 @@ public class DeriveTest {
     assertEquals("Cluster", Derive.hubShowLabel("pages:cluster", status))
     assertEquals("All pages", Derive.hubShowLabel("", status))
   }
+
+  @Test
+  public fun `PhoneBridgeScreen and AndroidManifest register opt-in RemoteKeyboardService IME cleanly`() {
+    val manifest = readRunfile("apps/mobile/vitruvian-remote/src/main/AndroidManifest.xml")
+    assertTrue(manifest.contains("android:name=\".ime.RemoteKeyboardService\""))
+    assertTrue(manifest.contains("android:permission=\"android.permission.BIND_INPUT_METHOD\""))
+    assertTrue(manifest.contains("android:name=\"android.view.InputMethod\""))
+    assertTrue(manifest.contains("android:name=\"android.view.im\""))
+    assertTrue(manifest.contains("android:resource=\"@xml/remote_keyboard_method\""))
+
+    val phoneBridge =
+        readRunfile(
+            "apps/mobile/vitruvian-remote/src/main/kotlin/dev/vitruvian/remote/screens/PhoneBridgeScreen.kt")
+    assertTrue(phoneBridge.contains("Enable Remote Keyboard (IME)"))
+    assertTrue(phoneBridge.contains("state.refreshImeStatus()"))
+    val imeSection = phoneBridge.substringAfter("private fun RemoteKeyboardImeSection(")
+    assertFalse(Regex("""\d+\.(dp|sp)\b""").containsMatchIn(imeSection))
+    assertFalse(imeSection.contains("Color("))
+  }
 }

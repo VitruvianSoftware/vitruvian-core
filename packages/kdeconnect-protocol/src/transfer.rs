@@ -22,11 +22,11 @@
 //! socket timeouts, and path-traversal-safe filename sanitization.
 
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, StreamOwned};
 
@@ -185,8 +185,33 @@ pub fn read_payload_stream<R: Read, W: Write>(
     Ok(total)
 }
 
+/// Standard KDE Connect payload transfer TCP port range.
+pub const PAYLOAD_PORT_RANGE: std::ops::RangeInclusive<u16> = 1739..=1764;
+
+/// Binds a TCP listener for an outbound KDE Connect payload transfer, preferring `1739..=1764`
+/// and falling back to an OS-assigned ephemeral port on `bind_ip`.
+pub fn bind_payload_listener(bind_ip: IpAddr) -> Result<TcpListener, ProtocolError> {
+    for port in PAYLOAD_PORT_RANGE {
+        if let Ok(listener) = TcpListener::bind(SocketAddr::new(bind_ip, port)) {
+            return Ok(listener);
+        }
+    }
+    Ok(TcpListener::bind(SocketAddr::new(bind_ip, 0))?)
+}
+
 /// Accepts one mutual-TLS connection on an already-bound `listener` and streams `payload` bytes.
 pub fn serve_payload_tls(
+    listener: &TcpListener,
+    server_config: Arc<ServerConfig>,
+    payload: &[u8],
+    timeout: Duration,
+) -> Result<u64, ProtocolError> {
+    send_payload_tls(listener, server_config, payload, timeout)
+}
+
+/// Accepts one mutual-TLS connection on `listener` within `timeout` and streams `payload` bytes
+/// (`<= MAX_PAYLOAD_SIZE`) to the authenticated peer.
+pub fn send_payload_tls(
     listener: &TcpListener,
     server_config: Arc<ServerConfig>,
     payload: &[u8],
@@ -199,12 +224,37 @@ pub fn serve_payload_tls(
             max: MAX_PAYLOAD_SIZE,
         });
     }
-    let (stream, _) = listener.accept()?;
+    listener.set_nonblocking(true)?;
+    let deadline = Instant::now() + timeout;
+    let stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    let _ = listener.set_nonblocking(false);
+                    return Err(ProtocolError::Io(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "timed out waiting for peer payload connection",
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                let _ = listener.set_nonblocking(false);
+                return Err(ProtocolError::Io(err));
+            }
+        }
+    };
+    let _ = listener.set_nonblocking(false);
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
-    let conn =
+    let mut conn =
         ServerConnection::new(server_config).map_err(|e| ProtocolError::Tls(e.to_string()))?;
-    let mut tls = StreamOwned::new(conn, stream);
+    let mut sock = stream;
+    conn.complete_io(&mut sock)
+        .map_err(|e| ProtocolError::Tls(e.to_string()))?;
+    let mut tls = StreamOwned::new(conn, sock);
     let mut cursor = std::io::Cursor::new(payload);
     let sent = write_payload_stream(&mut cursor, &mut tls, Some(payload_len))?;
     tls.conn.send_close_notify();
@@ -435,5 +485,80 @@ mod tests {
             assert_eq!(mode & 0o111, 0, "received file must never be executable");
         }
         let _ = fs::remove_dir_all(&download_dir);
+    }
+
+    #[test]
+    fn send_payload_tls_streams_and_times_out_cleanly() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let sender_cert = DeviceCertificate::generate_at("sender_dev_2", now).unwrap();
+        let recv_cert = DeviceCertificate::generate_at("recv_dev_2", now).unwrap();
+
+        let sender_store = Arc::new(RwLock::new(TrustedPeerStore::default()));
+        let recv_store = Arc::new(RwLock::new(TrustedPeerStore::default()));
+        sender_store
+            .write()
+            .unwrap()
+            .pin_peer("recv_dev_2", &recv_cert.cert_der, now)
+            .unwrap();
+        recv_store
+            .write()
+            .unwrap()
+            .pin_peer("sender_dev_2", &sender_cert.cert_der, now)
+            .unwrap();
+
+        let srv_cfg = build_server_config(
+            &sender_cert,
+            PeerTrustPolicy::PinnedOnly {
+                expected_device_id: "recv_dev_2".into(),
+                store: sender_store,
+            },
+        )
+        .unwrap();
+        let cli_cfg = build_client_config(
+            &recv_cert,
+            PeerTrustPolicy::PinnedOnly {
+                expected_device_id: "sender_dev_2".into(),
+                store: recv_store,
+            },
+        )
+        .unwrap();
+
+        // Timeout when no peer connects
+        let idle_listener =
+            TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+        let err = send_payload_tls(
+            &idle_listener,
+            Arc::clone(&srv_cfg),
+            b"never-read",
+            Duration::from_millis(40),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ProtocolError::Io(ref e) if e.kind() == io::ErrorKind::TimedOut));
+
+        // Successful pinned transfer via bind_payload_listener + send_payload_tls
+        let listener = bind_payload_listener(IpAddr::V4(Ipv4Addr::LOCALHOST)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let payload = b"outbound-kdeconnect-stream".to_vec();
+        let expected_len = payload.len() as u64;
+        let handle = std::thread::spawn(move || {
+            send_payload_tls(&listener, srv_cfg, &payload, DEFAULT_TRANSFER_TIMEOUT).unwrap()
+        });
+
+        let mut out = Vec::new();
+        let received = download_payload_tls(
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1716),
+            &PayloadTransferInfo { port },
+            cli_cfg,
+            Some(expected_len),
+            DEFAULT_TRANSFER_TIMEOUT,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(handle.join().unwrap(), expected_len);
+        assert_eq!(received, expected_len);
+        assert_eq!(out, b"outbound-kdeconnect-stream");
     }
 }

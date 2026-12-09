@@ -1662,4 +1662,44 @@ public class MockHostWalkTest {
       server.stop(0)
     }
   }
+
+  @Test
+  public fun `RemoteState reflects ImeControl status and dispatches settings and picker actions`() {
+    var currentStatus = ImeStatus(enabled = false, selected = false)
+    var openedSettings = 0
+    var showedPicker = 0
+    val fakeIme =
+        object : ImeControl {
+          override fun status(): ImeStatus = currentStatus
+
+          override fun openSettings() {
+            openedSettings++
+          }
+
+          override fun showPicker() {
+            showedPicker++
+          }
+        }
+    val state =
+        RemoteState(
+            persistence = Persistence(InMemoryKeyValueStore()),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            ime = fakeIme,
+        )
+    assertEquals(ImeStatus(enabled = false, selected = false), state.imeStatus)
+
+    state.openImeSettings()
+    assertEquals(1, openedSettings)
+
+    currentStatus = ImeStatus(enabled = true, selected = false)
+    state.refreshImeStatus()
+    assertEquals(ImeStatus(enabled = true, selected = false), state.imeStatus)
+
+    state.showImePicker()
+    assertEquals(1, showedPicker)
+
+    currentStatus = ImeStatus(enabled = true, selected = true)
+    state.refreshBridgePermissions()
+    assertEquals(ImeStatus(enabled = true, selected = true), state.imeStatus)
+  }
 }

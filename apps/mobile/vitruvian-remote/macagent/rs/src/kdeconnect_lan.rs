@@ -37,29 +37,40 @@ use kdeconnect_protocol::identity::{
     DEFAULT_DISCOVERY_PORT, PROTOCOL_VERSION_8, TCP_PORT_RANGE,
 };
 use kdeconnect_protocol::packet::{
-    read_packet_line, write_packet_line, LockBody, NetworkPacket, PairBody, RunCommandBody,
-    RunCommandEntry, TypedPacket, TYPE_BATTERY, TYPE_CLIPBOARD, TYPE_CLIPBOARD_CONNECT,
+    read_packet_line, write_packet_line, ClipboardBody, FindMyPhoneRequestBody, LockBody,
+    MprisRequestBody, NetworkPacket, PairBody, PingBody, RunCommandBody, RunCommandEntry,
+    RunCommandRequestBody, ShareRequestBody, SystemVolumeBody, SystemVolumeRequestBody,
+    SystemVolumeSink, TypedPacket, TYPE_BATTERY, TYPE_CLIPBOARD, TYPE_CLIPBOARD_CONNECT,
     TYPE_CONNECTIVITY_REPORT, TYPE_FINDMYPHONE_REQUEST, TYPE_LOCK, TYPE_LOCK_REQUEST,
     TYPE_MOUSEPAD_REQUEST, TYPE_MPRIS, TYPE_MPRIS_REQUEST, TYPE_NOTIFICATION,
     TYPE_NOTIFICATION_ACTION, TYPE_NOTIFICATION_REPLY, TYPE_NOTIFICATION_REQUEST, TYPE_PING,
-    TYPE_PRESENTER, TYPE_RUNCOMMAND, TYPE_RUNCOMMAND_REQUEST, TYPE_SHARE_REQUEST, TYPE_TELEPHONY,
+    TYPE_PRESENTER, TYPE_RUNCOMMAND, TYPE_RUNCOMMAND_REQUEST, TYPE_SHARE_REQUEST,
+    TYPE_SYSTEMVOLUME, TYPE_SYSTEMVOLUME_REQUEST, TYPE_TELEPHONY,
 };
 use kdeconnect_protocol::pair::{PairingOutcome, PairingSession, PairingState};
 use kdeconnect_protocol::tls::{
     build_client_config, build_server_config, parse_cert_info, placeholder_server_name,
     verification_key_8_chunks, DeviceCertificate, PeerTrustPolicy, TrustedPeerStore,
 };
-use kdeconnect_protocol::transfer::{receive_payload_to_dir_tls, DEFAULT_TRANSFER_TIMEOUT};
+use kdeconnect_protocol::transfer::{
+    bind_payload_listener, receive_payload_to_dir_tls, sanitize_filename, send_payload_tls,
+    DEFAULT_TRANSFER_TIMEOUT, MAX_PAYLOAD_SIZE,
+};
 use rustls::{ClientConnection, ServerConnection, StreamOwned};
 use vitruvian_remote_macagent_metrics::json::{JsonObject, JsonValue};
+use vitruvian_remote_macagent_metrics::Audio;
 
 use crate::comms::CommsState;
-use crate::continuity::{resolve_downloads_dir, validate_share_url, ContinuityState};
-use crate::exec::pbcopy;
+use crate::continuity::{
+    resolve_downloads_dir, validate_share_url, ContinuityState, MAX_CLIPBOARD_BYTES,
+    MAX_PING_MESSAGE_CHARS,
+};
+use crate::exec::{pbcopy, pbpaste};
 use crate::http_util::{log_act, log_line, CancelToken, HttpRequest, HttpResponse};
 use crate::input_commands::{map_named_key, InputAndCommandsState, PointerAction, PointerButton};
 use crate::media::MediaAndAudioState;
 use crate::notify::Notification;
+use crate::phone::PhoneBridge;
 use crate::presenter::PresenterAndInhibitState;
 
 pub const ENV_KDECONNECT_LAN: &str = "VITRUVIAN_REMOTE_KDECONNECT_LAN";
@@ -70,6 +81,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct KdeLanBridgeDeps {
+    pub phone: Arc<PhoneBridge>,
     pub continuity: Arc<ContinuityState>,
     pub comms: Arc<CommsState>,
     pub media_audio: Arc<MediaAndAudioState>,
@@ -108,6 +120,8 @@ fn advertised_capabilities() -> Vec<String> {
         TYPE_TELEPHONY,
         TYPE_MPRIS,
         TYPE_MPRIS_REQUEST,
+        TYPE_SYSTEMVOLUME,
+        TYPE_SYSTEMVOLUME_REQUEST,
         TYPE_MOUSEPAD_REQUEST,
         TYPE_PRESENTER,
         TYPE_RUNCOMMAND,
@@ -219,6 +233,10 @@ pub struct LanPeerRecord {
     pub pending_peer_cert_der: Option<Vec<u8>>,
     pub battery_percent: Option<i32>,
     pub battery_charging: Option<bool>,
+    pub connectivity_type: Option<String>,
+    pub connectivity_signal: Option<i32>,
+    pub volume_percent: Option<i32>,
+    pub volume_muted: Option<bool>,
     pub last_seen_epoch_secs: u64,
 }
 
@@ -248,6 +266,18 @@ impl LanPeerRecord {
         }
         if let Some(chg) = self.battery_charging {
             m.push("battery_charging", JsonValue::Bool(chg));
+        }
+        if let Some(ref ct) = self.connectivity_type {
+            m.push("connectivity_type", JsonValue::Str(ct.clone()));
+        }
+        if let Some(sig) = self.connectivity_signal {
+            m.push("connectivity_signal", JsonValue::Int(sig as i64));
+        }
+        if let Some(vol) = self.volume_percent {
+            m.push("volume_percent", JsonValue::Int(vol as i64));
+        }
+        if let Some(muted) = self.volume_muted {
+            m.push("volume_muted", JsonValue::Bool(muted));
         }
         m.push(
             "last_seen_epoch_secs",
@@ -370,6 +400,10 @@ impl LanRuntime {
                 pending_peer_cert_der: None,
                 battery_percent: None,
                 battery_charging: None,
+                connectivity_type: None,
+                connectivity_signal: None,
+                volume_percent: None,
+                volume_muted: None,
                 last_seen_epoch_secs: now,
             },
         );
@@ -427,6 +461,27 @@ impl LanRuntime {
         tls.conn.send_close_notify();
         let _ = tls.flush();
         Ok(peer_der)
+    }
+
+    fn require_paired_peer(&self, device_id: &str) -> Result<LanPeerRecord, (u16, String)> {
+        if let Err(e) = validate_device_id(device_id) {
+            return Err((400, e.to_string()));
+        }
+        let peer = {
+            let peers = self.peers.lock().unwrap();
+            peers.get(device_id).cloned()
+        };
+        let Some(peer) = peer else {
+            return Err((404, format!("unknown KDE Connect peer {device_id:?}")));
+        };
+        let pinned = {
+            let store = self.store.read().unwrap();
+            store.get(device_id).is_some()
+        };
+        if peer.session.state() != PairingState::Paired || !pinned {
+            return Err((403, format!("KDE Connect peer {device_id:?} is not paired")));
+        }
+        Ok(peer)
     }
 
     fn pair_action(&self, device_id: &str, action: &str) -> Result<LanPeerRecord, (u16, String)> {
@@ -607,6 +662,143 @@ impl LanRuntime {
                 if let Some(peer) = peers.get_mut(device_id) {
                     peer.battery_percent = Some(body.current_charge);
                     peer.battery_charging = Some(body.is_charging);
+                }
+                None
+            }
+            TypedPacket::ConnectivityReport(body) => {
+                let best = body
+                    .signal_strengths
+                    .values()
+                    .max_by_key(|e| e.signal_strength)
+                    .cloned();
+                if let Some(entry) = best {
+                    {
+                        let mut peers = self.peers.lock().unwrap();
+                        if let Some(peer) = peers.get_mut(device_id) {
+                            peer.connectivity_type = Some(entry.network_type.clone());
+                            peer.connectivity_signal = Some(entry.signal_strength);
+                        }
+                    }
+                    let mut m = JsonObject::new();
+                    m.push("device_id", JsonValue::Str(device_id.to_string()));
+                    m.push("source", JsonValue::Str(format!("kdeconnect:{device_id}")));
+                    m.push("network_type", JsonValue::Str(entry.network_type));
+                    m.push(
+                        "signal_strength",
+                        JsonValue::Int(entry.signal_strength as i64),
+                    );
+                    deps.continuity
+                        .emit_mac_event("connectivity.changed", &m.into_value().to_json_string());
+                }
+                None
+            }
+            TypedPacket::Telephony(body) => {
+                let state = if body.is_cancel.unwrap_or(false) {
+                    "idle"
+                } else {
+                    match body.event.trim().to_ascii_lowercase().as_str() {
+                        "ringing" => "ringing",
+                        "talking" | "offhook" => "offhook",
+                        _ => "idle",
+                    }
+                };
+                let mut payload = JsonObject::new();
+                payload.push("state", JsonValue::Str(state.to_string()));
+                if let Some(num) = body.phone_number.filter(|s| !s.trim().is_empty()) {
+                    payload.push("number", JsonValue::Str(num));
+                }
+                if let Some(name) = body.contact_name.filter(|s| !s.trim().is_empty()) {
+                    payload.push("name", JsonValue::Str(name));
+                }
+                let val = payload.into_value();
+                if let Some(cs) = deps
+                    .comms
+                    .ingest_telephony_state(&deps.phone, device_id, &val)
+                {
+                    let mut ev = match cs.to_json_value() {
+                        JsonValue::Object(map) => map,
+                        _ => JsonObject::new(),
+                    };
+                    ev.push("device_id", JsonValue::Str(device_id.to_string()));
+                    ev.push("source", JsonValue::Str(format!("kdeconnect:{device_id}")));
+                    deps.continuity
+                        .emit_mac_event("telephony.state", &ev.into_value().to_json_string());
+                }
+                None
+            }
+            TypedPacket::FindMyPhoneRequest(_) => {
+                deps.continuity
+                    .start_find_mac(&format!("KDE Connect Find My Phone ({device_id})"));
+                None
+            }
+            TypedPacket::SystemVolume(body) => {
+                let primary = body.sink_list.as_ref().and_then(|list| {
+                    list.iter()
+                        .find(|s| s.enabled.unwrap_or(true))
+                        .or(list.first())
+                });
+                let vol = body.volume.or_else(|| primary.and_then(|s| s.volume));
+                let muted = body.muted.or_else(|| primary.and_then(|s| s.muted));
+                let mut peers = self.peers.lock().unwrap();
+                if let Some(peer) = peers.get_mut(device_id) {
+                    if vol.is_some() {
+                        peer.volume_percent = vol;
+                    }
+                    if muted.is_some() {
+                        peer.volume_muted = muted;
+                    }
+                }
+                None
+            }
+            TypedPacket::SystemVolumeRequest(body) => {
+                let state = if let (Some(name), Some(true)) = (body.name.as_deref(), body.enabled) {
+                    deps.media_audio
+                        .set_default_audio_device(name, Audio::default())
+                        .unwrap_or_else(|_| deps.media_audio.read_audio_state(Audio::default()))
+                } else if body.volume.is_some() || body.muted.is_some() {
+                    deps.media_audio
+                        .apply_audio_state(body.volume, body.muted, Audio::default())
+                        .unwrap_or_else(|_| deps.media_audio.read_audio_state(Audio::default()))
+                } else {
+                    deps.media_audio.read_audio_state(Audio::default())
+                };
+                if body.request_sinks == Some(true)
+                    || body.volume.is_some()
+                    || body.muted.is_some()
+                    || body.enabled == Some(true)
+                {
+                    let sinks: Vec<SystemVolumeSink> = if state.devices.is_empty() {
+                        vec![SystemVolumeSink {
+                            name: "default".to_string(),
+                            description: Some("Mac Output".to_string()),
+                            muted: Some(state.muted),
+                            volume: Some(state.volume_percent),
+                            max_volume: Some(100),
+                            enabled: Some(true),
+                        }]
+                    } else {
+                        state
+                            .devices
+                            .iter()
+                            .map(|d| SystemVolumeSink {
+                                name: d.id.clone(),
+                                description: Some(d.name.clone()),
+                                muted: d.muted.or(Some(state.muted)),
+                                volume: d.volume_percent.or(Some(state.volume_percent)),
+                                max_volume: Some(100),
+                                enabled: Some(d.is_default),
+                            })
+                            .collect()
+                    };
+                    return TypedPacket::SystemVolume(SystemVolumeBody {
+                        sink_list: Some(sinks),
+                        name: None,
+                        volume: Some(state.volume_percent),
+                        muted: Some(state.muted),
+                        enabled: Some(true),
+                    })
+                    .into_packet(now_epoch_millis())
+                    .ok();
                 }
                 None
             }
@@ -1111,6 +1303,396 @@ impl KdeConnectLanService {
             Err((status, msg)) => HttpResponse::json_error(status, &msg),
         }
     }
+
+    fn disabled_response() -> HttpResponse {
+        let mut m = JsonObject::new();
+        m.push("enabled", JsonValue::Bool(false));
+        m.push("reason", JsonValue::Str(DISABLED_REASON.to_string()));
+        m.push("error", JsonValue::Str(DISABLED_REASON.to_string()));
+        HttpResponse::json(503, &m.into_value())
+    }
+
+    /// Best-effort fan-out of Mac clipboard updates to all paired KDE Connect LAN peers.
+    pub fn broadcast_clipboard_to_paired_peers(&self, content: &str) {
+        let Some(rt) = &self.runtime else {
+            return;
+        };
+        if content.is_empty() || content.len() > MAX_CLIPBOARD_BYTES {
+            return;
+        }
+        let paired_ids: Vec<String> = {
+            let store = rt.store.read().unwrap();
+            let peers = rt.peers.lock().unwrap();
+            peers
+                .values()
+                .filter(|p| {
+                    p.session.state() == PairingState::Paired && store.get(&p.device_id).is_some()
+                })
+                .map(|p| p.device_id.clone())
+                .collect()
+        };
+        if paired_ids.is_empty() {
+            return;
+        }
+        let Ok(pkt) = TypedPacket::Clipboard(ClipboardBody {
+            content: content.to_string(),
+        })
+        .into_packet(now_epoch_millis()) else {
+            return;
+        };
+        let rt_clone = Arc::clone(rt);
+        thread::spawn(move || {
+            for id in paired_ids {
+                let _ = rt_clone.send_packet_to_peer(&id, &pkt, false);
+            }
+        });
+    }
+
+    /// `POST /v1/kdeconnect/share` (act tier) — sends URL (`{device_id, url}`) or raw file body
+    /// (`X-Device-Id` + `X-File-Name`, `<= 256 MiB`) to a paired KDE Connect LAN peer over pinned TLS.
+    pub fn handle_share_post(&self, req: &HttpRequest) -> HttpResponse {
+        self.handle_share_post_with_timeout(req, DEFAULT_TRANSFER_TIMEOUT)
+    }
+
+    pub fn handle_share_post_with_timeout(
+        &self,
+        req: &HttpRequest,
+        transfer_timeout: Duration,
+    ) -> HttpResponse {
+        let Some(rt) = &self.runtime else {
+            return Self::disabled_response();
+        };
+
+        let header_dev = req.header("X-Device-Id").trim();
+        let header_file = req.header("X-File-Name").trim();
+        let content_type = req.header("Content-Type").trim().to_ascii_lowercase();
+        let is_json = content_type.starts_with("application/json")
+            || (header_dev.is_empty() && header_file.is_empty());
+
+        if is_json {
+            let v = match req.json() {
+                Ok(v) => v,
+                Err(e) => return HttpResponse::json_error(400, &e),
+            };
+            let device_id = v.get_str("device_id").trim().to_string();
+            let raw_url = v.get_str("url").trim().to_string();
+            if device_id.is_empty() || raw_url.is_empty() {
+                return HttpResponse::json_error(400, "device_id and url are required");
+            }
+            let clean_url = match validate_share_url(&raw_url) {
+                Ok(u) => u,
+                Err(e) => return HttpResponse::json_error(400, &e),
+            };
+            if let Err((status, msg)) = rt.require_paired_peer(&device_id) {
+                return HttpResponse::json_error(status, &msg);
+            }
+            let pkt = match TypedPacket::ShareRequest(ShareRequestBody {
+                url: Some(clean_url.clone()),
+                ..Default::default()
+            })
+            .into_packet(now_epoch_millis())
+            {
+                Ok(p) => p,
+                Err(e) => return HttpResponse::json_error(400, &e.to_string()),
+            };
+            if let Err(e) = rt.send_packet_to_peer(&device_id, &pkt, false) {
+                return HttpResponse::json_error(502, &e);
+            }
+            log_act("kdeconnect-share-url", &format!("{device_id} {clean_url}"));
+            let mut m = JsonObject::new();
+            m.push("ok", JsonValue::Bool(true));
+            m.push("device_id", JsonValue::Str(device_id));
+            m.push("kind", JsonValue::Str("url".to_string()));
+            m.push("url", JsonValue::Str(clean_url));
+            return HttpResponse::json(200, &m.into_value());
+        }
+
+        if header_dev.is_empty() || header_file.is_empty() {
+            return HttpResponse::json_error(
+                400,
+                "X-Device-Id and X-File-Name headers are required for raw file share",
+            );
+        }
+        let clean_name = match sanitize_filename(header_file) {
+            Ok(name) => name,
+            Err(e) => return HttpResponse::json_error(400, &e.to_string()),
+        };
+        if let Some(cl_raw) = req.header_opt("Content-Length") {
+            match cl_raw.trim().parse::<u64>() {
+                Ok(n) if n > MAX_PAYLOAD_SIZE => {
+                    return HttpResponse::json_error(413, "payload exceeds 256 MiB maximum");
+                }
+                Err(_) => return HttpResponse::json_error(400, "invalid Content-Length"),
+                _ => {}
+            }
+        }
+        let payload_len = u64::try_from(req.body.len()).unwrap_or(u64::MAX);
+        if payload_len > MAX_PAYLOAD_SIZE {
+            return HttpResponse::json_error(413, "payload exceeds 256 MiB maximum");
+        }
+        let peer = match rt.require_paired_peer(header_dev) {
+            Ok(p) => p,
+            Err((status, msg)) => return HttpResponse::json_error(status, &msg),
+        };
+
+        let bind_ip = if peer.address.is_loopback() {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        } else {
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+        };
+        let listener = match bind_payload_listener(bind_ip) {
+            Ok(l) => l,
+            Err(e) => return HttpResponse::json_error(500, &format!("bind payload socket: {e}")),
+        };
+        let payload_port = match listener.local_addr() {
+            Ok(addr) => addr.port(),
+            Err(e) => return HttpResponse::json_error(500, &format!("payload port: {e}")),
+        };
+        let srv_cfg = match build_server_config(
+            &rt.local_cert,
+            PeerTrustPolicy::PinnedOnly {
+                expected_device_id: header_dev.to_string(),
+                store: Arc::clone(&rt.store),
+            },
+        ) {
+            Ok(cfg) => cfg,
+            Err(e) => return HttpResponse::json_error(500, &e.to_string()),
+        };
+
+        let payload_i64 = match i64::try_from(payload_len) {
+            Ok(v) => v,
+            Err(_) => return HttpResponse::json_error(413, "payload exceeds maximum size"),
+        };
+        let pkt = match TypedPacket::ShareRequest(ShareRequestBody {
+            filename: Some(clean_name.clone()),
+            number_of_files: Some(1),
+            total_payload_size: Some(payload_len),
+            ..Default::default()
+        })
+        .into_packet(now_epoch_millis())
+        .and_then(|p| p.with_payload(payload_i64, payload_port))
+        {
+            Ok(p) => p,
+            Err(e) => return HttpResponse::json_error(400, &e.to_string()),
+        };
+
+        let payload_bytes = req.body.clone();
+        let tx_handle = thread::spawn(move || {
+            send_payload_tls(&listener, srv_cfg, &payload_bytes, transfer_timeout)
+        });
+
+        if let Err(e) = rt.send_packet_to_peer(header_dev, &pkt, false) {
+            return HttpResponse::json_error(502, &e);
+        }
+
+        let sent = match tx_handle.join() {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(e)) => return HttpResponse::json_error(502, &format!("payload transfer: {e}")),
+            Err(_) => return HttpResponse::json_error(502, "payload transfer thread panicked"),
+        };
+
+        log_act(
+            "kdeconnect-share-file",
+            &format!("{header_dev} {clean_name} ({sent} B)"),
+        );
+        let mut m = JsonObject::new();
+        m.push("ok", JsonValue::Bool(true));
+        m.push("device_id", JsonValue::Str(header_dev.to_string()));
+        m.push("kind", JsonValue::Str("file".to_string()));
+        m.push("filename", JsonValue::Str(clean_name));
+        m.push("bytes", JsonValue::Int(sent as i64));
+        HttpResponse::json(200, &m.into_value())
+    }
+
+    /// `POST /v1/kdeconnect/action` (act tier) — dispatches typed outbound KDE Connect packets
+    /// (`ping`, `ring`, `clipboard`, `mpris`, `command`, `volume`) to a paired LAN peer over pinned TLS.
+    pub fn handle_action_post(&self, req: &HttpRequest) -> HttpResponse {
+        let Some(rt) = &self.runtime else {
+            return Self::disabled_response();
+        };
+        let v = match req.json() {
+            Ok(v) => v,
+            Err(e) => return HttpResponse::json_error(400, &e),
+        };
+        let Some(obj) = v.as_object() else {
+            return HttpResponse::json_error(400, "JSON object is required");
+        };
+        let device_id = v.get_str("device_id").trim().to_string();
+        let action = v.get_str("action").trim().to_ascii_lowercase();
+        if device_id.is_empty() || action.is_empty() {
+            return HttpResponse::json_error(400, "device_id and action are required");
+        }
+        if let Err((status, msg)) = rt.require_paired_peer(&device_id) {
+            return HttpResponse::json_error(status, &msg);
+        }
+
+        let typed = match action.as_str() {
+            "ping" => {
+                let raw_msg = v.get_str("message").trim();
+                let msg = if raw_msg.is_empty() {
+                    None
+                } else {
+                    Some(raw_msg.chars().take(MAX_PING_MESSAGE_CHARS).collect())
+                };
+                TypedPacket::Ping(PingBody { message: msg })
+            }
+            "ring" => TypedPacket::FindMyPhoneRequest(FindMyPhoneRequestBody {}),
+            "clipboard" => {
+                let explicit = obj
+                    .get("content")
+                    .or_else(|| obj.get("text"))
+                    .and_then(|x| x.as_str());
+                let content = match explicit {
+                    Some(s) => s.to_string(),
+                    None => match pbpaste(&CancelToken::new()) {
+                        Ok(s) => s,
+                        Err(e) => return HttpResponse::json_error(500, &format!("pbpaste: {e}")),
+                    },
+                };
+                if content.is_empty() {
+                    return HttpResponse::json_error(400, "clipboard content is empty");
+                }
+                if content.len() > MAX_CLIPBOARD_BYTES {
+                    return HttpResponse::json_error(413, "clipboard content exceeds 64 KiB");
+                }
+                TypedPacket::Clipboard(ClipboardBody { content })
+            }
+            "mpris" => {
+                let player = obj
+                    .get("player")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let raw_act = obj
+                    .get("mpris_action")
+                    .or_else(|| obj.get("command"))
+                    .or_else(|| obj.get("control"))
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let mpris_action = raw_act.map(|a| match a.to_ascii_lowercase().as_str() {
+                    "play" => "Play".to_string(),
+                    "pause" => "Pause".to_string(),
+                    "play_pause" | "playpause" => "PlayPause".to_string(),
+                    "next" => "Next".to_string(),
+                    "prev" | "previous" => "Previous".to_string(),
+                    "stop" => "Stop".to_string(),
+                    _ => a.to_string(),
+                });
+                let request_player_list = obj.get_opt_bool("request_player_list");
+                let request_now_playing = obj.get_opt_bool("request_now_playing");
+                let request_volume = obj.get_opt_bool("request_volume");
+                let seek = obj.get("seek").and_then(|x| x.as_i64());
+                let set_position = obj.get("set_position").and_then(|x| x.as_i64());
+                let set_volume = obj
+                    .get("set_volume")
+                    .and_then(|x| x.as_i32())
+                    .map(|vol| vol.clamp(0, 100));
+                if mpris_action.is_none()
+                    && request_player_list.is_none()
+                    && request_now_playing.is_none()
+                    && request_volume.is_none()
+                    && seek.is_none()
+                    && set_position.is_none()
+                    && set_volume.is_none()
+                {
+                    return HttpResponse::json_error(
+                        400,
+                        "mpris requires mpris_action, seek, set_position, set_volume, or request_*",
+                    );
+                }
+                TypedPacket::MprisRequest(MprisRequestBody {
+                    player,
+                    request_player_list,
+                    request_now_playing,
+                    request_volume,
+                    action: mpris_action,
+                    seek,
+                    set_position,
+                    set_volume,
+                    ..Default::default()
+                })
+            }
+            "command" => {
+                let key = obj
+                    .get("key")
+                    .or_else(|| obj.get("command_key"))
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let request_command_list = obj.get_opt_bool("request_command_list");
+                let setup = obj.get_opt_bool("setup");
+                if key.is_none() && request_command_list != Some(true) && setup != Some(true) {
+                    return HttpResponse::json_error(
+                        400,
+                        "command requires key or request_command_list=true",
+                    );
+                }
+                TypedPacket::RunCommandRequest(RunCommandRequestBody {
+                    key,
+                    request_command_list,
+                    setup,
+                })
+            }
+            "volume" => {
+                let request_sinks = obj.get_opt_bool("request_sinks");
+                let name = obj
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let volume = obj
+                    .get("volume")
+                    .and_then(|x| x.as_i32())
+                    .map(|vol| vol.clamp(0, 100));
+                let muted = obj.get_opt_bool("muted");
+                let enabled = obj.get_opt_bool("enabled");
+                if request_sinks.is_none()
+                    && volume.is_none()
+                    && muted.is_none()
+                    && enabled.is_none()
+                {
+                    return HttpResponse::json_error(
+                        400,
+                        "volume requires request_sinks, volume, muted, or enabled",
+                    );
+                }
+                TypedPacket::SystemVolumeRequest(SystemVolumeRequestBody {
+                    request_sinks,
+                    name,
+                    volume,
+                    muted,
+                    enabled,
+                })
+            }
+            other => {
+                return HttpResponse::json_error(
+                    400,
+                    &format!(
+                        "unsupported kdeconnect action {other:?} (want ping, ring, clipboard, mpris, command, or volume)"
+                    ),
+                );
+            }
+        };
+
+        let pkt = match typed.into_packet(now_epoch_millis()) {
+            Ok(p) => p,
+            Err(e) => return HttpResponse::json_error(400, &e.to_string()),
+        };
+        if let Err(e) = rt.send_packet_to_peer(&device_id, &pkt, false) {
+            return HttpResponse::json_error(502, &e);
+        }
+        log_act("kdeconnect-action", &format!("{action} {device_id}"));
+        let mut m = JsonObject::new();
+        m.push("ok", JsonValue::Bool(true));
+        m.push("device_id", JsonValue::Str(device_id));
+        m.push("action", JsonValue::Str(action));
+        m.push("packet_type", JsonValue::Str(pkt.packet_type));
+        HttpResponse::json(200, &m.into_value())
+    }
 }
 
 fn handle_incoming_tcp_connection(
@@ -1254,6 +1836,7 @@ mod tests {
         let dl_dir = dir.join("downloads");
         fs::create_dir_all(&dl_dir).unwrap();
         KdeLanBridgeDeps {
+            phone: Arc::new(PhoneBridge::new()),
             continuity: Arc::new(ContinuityState::new(None)),
             comms: Arc::new(CommsState::new()),
             media_audio: Arc::new(MediaAndAudioState::new()),
@@ -1599,5 +2182,347 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_outbound_share_and_action_gating_and_validation() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vr-kde-out-gate-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+
+        let off_svc = KdeConnectLanService::new(&dir, false);
+        assert_eq!(
+            off_svc
+                .handle_share_post(&HttpRequest::new_test(
+                    "POST",
+                    "/v1/kdeconnect/share",
+                    r#"{"device_id":"peer1","url":"https://example.com"}"#,
+                ))
+                .status,
+            503
+        );
+        assert_eq!(
+            off_svc
+                .handle_action_post(&HttpRequest::new_test(
+                    "POST",
+                    "/v1/kdeconnect/action",
+                    r#"{"device_id":"peer1","action":"ping"}"#,
+                ))
+                .status,
+            503
+        );
+
+        let on_svc = KdeConnectLanService::with_device_name(&dir, true, "Mac".to_string());
+        let peer_id = "peer_unpaired_1".to_string();
+        let peer_ident = DeviceIdentity::new(
+            peer_id.clone(),
+            "Linux".to_string(),
+            DeviceType::Desktop,
+            PROTOCOL_VERSION_8,
+            1716,
+        )
+        .unwrap();
+        on_svc.register_peer_for_test(
+            peer_ident,
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1716),
+        );
+
+        // Traversal filename rejected
+        let bad_file = HttpRequest::new_test("POST", "/v1/kdeconnect/share", b"evil")
+            .with_header("X-Device-Id", &peer_id)
+            .with_header("X-File-Name", "../etc/passwd");
+        assert_eq!(on_svc.handle_share_post(&bad_file).status, 400);
+
+        // Invalid URL scheme rejected
+        let bad_url = HttpRequest::new_test(
+            "POST",
+            "/v1/kdeconnect/share",
+            format!(r#"{{"device_id":"{peer_id}","url":"file:///etc/passwd"}}"#),
+        );
+        assert_eq!(on_svc.handle_share_post(&bad_url).status, 400);
+
+        // Unpaired peer refused (403)
+        let unpaired_share = HttpRequest::new_test("POST", "/v1/kdeconnect/share", b"hi")
+            .with_header("X-Device-Id", &peer_id)
+            .with_header("X-File-Name", "note.txt");
+        assert_eq!(on_svc.handle_share_post(&unpaired_share).status, 403);
+
+        let unpaired_act = HttpRequest::new_test(
+            "POST",
+            "/v1/kdeconnect/action",
+            format!(r#"{{"device_id":"{peer_id}","action":"ping"}}"#),
+        );
+        assert_eq!(on_svc.handle_action_post(&unpaired_act).status, 403);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_outbound_lan_share_actions_and_extended_packets_loopback() {
+        use kdeconnect_protocol::packet::{
+            ConnectivityEntry, ConnectivityReportBody, SystemVolumeRequestBody, TelephonyBody,
+        };
+        use std::collections::BTreeMap;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir_mac = std::env::temp_dir().join(format!("vr-kde-out-mac-{nanos}"));
+        let dir_peer = std::env::temp_dir().join(format!("vr-kde-out-peer-{nanos}"));
+        fs::create_dir_all(&dir_mac).unwrap();
+        fs::create_dir_all(&dir_peer).unwrap();
+
+        let cancel = CancelToken::new();
+        let deps_mac = test_deps(&dir_mac);
+        let deps_peer = test_deps(&dir_peer);
+        let mac_events = deps_mac.continuity.subscribe_mac();
+
+        let mac_svc = KdeConnectLanService::with_device_name(&dir_mac, true, "Mac Studio".into());
+        let peer_svc = KdeConnectLanService::with_device_name(&dir_peer, true, "Fedora Box".into());
+
+        let (mac_udp, _mac_tcp) = mac_svc
+            .start_with_addrs(
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                Some(0),
+                cancel.clone(),
+                deps_mac.clone(),
+            )
+            .unwrap();
+        let (peer_udp, _peer_tcp) = peer_svc
+            .start_with_addrs(
+                SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                Some(0),
+                cancel.clone(),
+                deps_peer.clone(),
+            )
+            .unwrap();
+
+        mac_svc.discover_peer_at(peer_udp).unwrap();
+        peer_svc.discover_peer_at(mac_udp).unwrap();
+
+        let peer_id = peer_svc
+            .runtime
+            .as_ref()
+            .unwrap()
+            .local_identity
+            .device_id
+            .clone();
+        let mac_id = mac_svc
+            .runtime
+            .as_ref()
+            .unwrap()
+            .local_identity
+            .device_id
+            .clone();
+
+        for _ in 0..40 {
+            let p1 = mac_svc.handle_peers_get().json_value().unwrap();
+            let p2 = peer_svc.handle_peers_get().json_value().unwrap();
+            if !p1.get("peers").unwrap().as_array().unwrap().is_empty()
+                && !p2.get("peers").unwrap().as_array().unwrap().is_empty()
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        // Pair Mac -> Peer
+        assert_eq!(
+            mac_svc
+                .handle_pair_post(&HttpRequest::new_test(
+                    "POST",
+                    "/v1/kdeconnect/pair",
+                    format!(r#"{{"device_id":"{peer_id}","action":"request"}}"#),
+                ))
+                .status,
+            200
+        );
+        for _ in 0..40 {
+            let list = peer_svc.handle_peers_get().json_value().unwrap();
+            if list
+                .get("peers")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| {
+                    x.get_str("device_id") == mac_id && x.get_str("state") == "requested_by_peer"
+                })
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(
+            peer_svc
+                .handle_pair_post(&HttpRequest::new_test(
+                    "POST",
+                    "/v1/kdeconnect/pair",
+                    format!(r#"{{"device_id":"{mac_id}","action":"accept"}}"#),
+                ))
+                .status,
+            200
+        );
+        for _ in 0..40 {
+            let list = mac_svc.handle_peers_get().json_value().unwrap();
+            if list
+                .get("peers")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x.get_str("device_id") == peer_id && x.get_str("state") == "paired")
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        // 1. Outbound raw file share over TLS-pinned ShareRequest + send_payload_tls
+        let file_req = HttpRequest::new_test("POST", "/v1/kdeconnect/share", b"hello-lan-file")
+            .with_header("X-Device-Id", &peer_id)
+            .with_header("X-File-Name", "hello.txt");
+        let file_resp = mac_svc.handle_share_post_with_timeout(&file_req, Duration::from_secs(5));
+        assert_eq!(file_resp.status, 200, "{}", file_resp.body_string());
+        let received_file = dir_peer.join("downloads").join("hello.txt");
+        for _ in 0..40 {
+            if received_file.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(fs::read(&received_file).unwrap(), b"hello-lan-file");
+
+        // 2. Outbound URL share + outbound actions (ping, ring, clipboard, mpris, command, volume)
+        let peer_events = deps_peer.continuity.subscribe_mac();
+        let url_resp = mac_svc.handle_share_post(&HttpRequest::new_test(
+            "POST",
+            "/v1/kdeconnect/share",
+            format!(r#"{{"device_id":"{peer_id}","url":"https://vitruviansoftware.dev"}}"#),
+        ));
+        assert_eq!(url_resp.status, 200);
+
+        for body in [
+            format!(r#"{{"device_id":"{peer_id}","action":"ping","message":"ping-lan"}}"#),
+            format!(r#"{{"device_id":"{peer_id}","action":"ring"}}"#),
+            format!(r#"{{"device_id":"{peer_id}","action":"clipboard","content":"mac-clip-lan"}}"#),
+            format!(r#"{{"device_id":"{peer_id}","action":"mpris","mpris_action":"play_pause"}}"#),
+            format!(
+                r#"{{"device_id":"{peer_id}","action":"command","request_command_list":true}}"#
+            ),
+            format!(r#"{{"device_id":"{peer_id}","action":"volume","request_sinks":true}}"#),
+        ] {
+            let resp = mac_svc.handle_action_post(&HttpRequest::new_test(
+                "POST",
+                "/v1/kdeconnect/action",
+                body,
+            ));
+            assert_eq!(resp.status, 200, "{}", resp.body_string());
+        }
+
+        // Verify peer received URL share, ping, findmyphone (find), and clipboard
+        let mut saw_share = false;
+        let mut saw_ping = false;
+        let mut saw_find = false;
+        let mut saw_clip = false;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !(saw_share && saw_ping && saw_find && saw_clip) {
+            if let Ok((ev, data)) = peer_events.recv_timeout(Duration::from_millis(50)) {
+                match ev.as_str() {
+                    "share" if data.contains("vitruviansoftware.dev") => saw_share = true,
+                    "ping" if data.contains("ping-lan") => saw_ping = true,
+                    "find" if data.contains("true") => saw_find = true,
+                    "clipboard" if data.contains("mac-clip-lan") => saw_clip = true,
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            saw_share && saw_ping && saw_find && saw_clip,
+            "share={saw_share} ping={saw_ping} find={saw_find} clip={saw_clip}"
+        );
+
+        // 3. Inbound ConnectivityReport, Telephony, FindMyPhoneRequest, SystemVolumeRequest on mac_svc
+        let mut sigs = BTreeMap::new();
+        sigs.insert(
+            "0".to_string(),
+            ConnectivityEntry {
+                network_type: "5G".to_string(),
+                signal_strength: 4,
+            },
+        );
+        let conn_pkt = TypedPacket::ConnectivityReport(ConnectivityReportBody {
+            signal_strengths: sigs,
+        })
+        .into_packet(10)
+        .unwrap();
+        let tel_pkt = TypedPacket::Telephony(TelephonyBody {
+            event: "ringing".to_string(),
+            phone_number: Some("+15550199".to_string()),
+            contact_name: Some("Alice".to_string()),
+            is_cancel: Some(false),
+            phone_thumbnail: None,
+        })
+        .into_packet(11)
+        .unwrap();
+        let sv_req = TypedPacket::SystemVolumeRequest(SystemVolumeRequestBody {
+            request_sinks: Some(true),
+            ..Default::default()
+        })
+        .into_packet(12)
+        .unwrap();
+
+        let peer_sock = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1716);
+        assert!(mac_svc
+            .handle_incoming_packet_for_test(&peer_id, &conn_pkt, peer_sock, &deps_mac)
+            .is_none());
+        assert!(mac_svc
+            .handle_incoming_packet_for_test(&peer_id, &tel_pkt, peer_sock, &deps_mac)
+            .is_none());
+        let sv_reply = mac_svc
+            .handle_incoming_packet_for_test(&peer_id, &sv_req, peer_sock, &deps_mac)
+            .expect("SystemVolumeRequest must reply with SystemVolume");
+        assert_eq!(sv_reply.packet_type, TYPE_SYSTEMVOLUME);
+
+        let peers_json = mac_svc.handle_peers_get().json_value().unwrap();
+        let peer_entry = peers_json
+            .get("peers")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x.get_str("device_id") == peer_id)
+            .unwrap();
+        assert_eq!(peer_entry.get_str("connectivity_type"), "5G");
+        assert_eq!(
+            peer_entry
+                .get("connectivity_signal")
+                .and_then(|x| x.as_i64()),
+            Some(4)
+        );
+
+        let mut saw_conn_ev = false;
+        let mut saw_tel_ev = false;
+        for _ in 0..10 {
+            if let Ok((ev, data)) = mac_events.try_recv() {
+                if ev == "connectivity.changed" && data.contains("5G") {
+                    saw_conn_ev = true;
+                }
+                if ev == "telephony.state" && data.contains("ringing") {
+                    saw_tel_ev = true;
+                }
+            }
+        }
+        assert!(saw_conn_ev && saw_tel_ev);
+
+        cancel.cancel();
+        let _ = fs::remove_dir_all(&dir_mac);
+        let _ = fs::remove_dir_all(&dir_peer);
     }
 }

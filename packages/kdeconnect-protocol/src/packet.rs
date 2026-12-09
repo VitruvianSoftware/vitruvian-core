@@ -1339,4 +1339,47 @@ mod tests {
         assert_eq!(read_packet_line(&mut reader).unwrap(), Some(p2));
         assert_eq!(read_packet_line(&mut reader).unwrap(), None);
     }
+
+    #[test]
+    fn roundtrip_extended_lan_packets_wire_shapes() {
+        // systemvolume sink list + single-sink update + request
+        let sv_update = TypedPacket::SystemVolume(SystemVolumeBody {
+            name: Some("Built-in Output".into()),
+            volume: Some(72),
+            muted: Some(false),
+            enabled: Some(true),
+            sink_list: None,
+        });
+        assert_eq!(roundtrip(sv_update.clone()), sv_update);
+
+        let sv_req = TypedPacket::SystemVolumeRequest(SystemVolumeRequestBody {
+            request_sinks: Some(true),
+            name: Some("Built-in Output".into()),
+            volume: Some(50),
+            muted: Some(true),
+            enabled: Some(true),
+        });
+        assert_eq!(roundtrip(sv_req.clone()), sv_req);
+
+        // connectivity_report empty and multi-SIM
+        let empty_conn = TypedPacket::ConnectivityReport(ConnectivityReportBody::default());
+        assert_eq!(roundtrip(empty_conn.clone()), empty_conn);
+
+        // telephony missedCall + cancel without optional fields
+        let missed = TypedPacket::Telephony(TelephonyBody {
+            event: "missedCall".into(),
+            phone_number: None,
+            contact_name: None,
+            is_cancel: Some(true),
+            phone_thumbnail: None,
+        });
+        assert_eq!(roundtrip(missed.clone()), missed);
+
+        // findmyphone.request empty JSON body
+        let fmp = TypedPacket::FindMyPhoneRequest(FindMyPhoneRequestBody {});
+        let fmp_pkt = fmp.into_packet(42).unwrap();
+        assert_eq!(fmp_pkt.packet_type, TYPE_FINDMYPHONE_REQUEST);
+        assert!(fmp_pkt.body.is_empty());
+        assert_eq!(roundtrip(fmp.clone()), fmp);
+    }
 }

@@ -1241,6 +1241,57 @@ public final class RemoteToolController: @unchecked Sendable {
             let deviceId = String(b.dropFirst(RemotePages.Block.islandKdeUnpairPrefix.count))
             performKdePairAction(deviceId: deviceId, action: "unpair")
 
+        case let b where b.hasPrefix(RemotePages.Block.islandKdePingPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePingPrefix.count))
+            switch slice4Client.sendKdeAction(deviceId: deviceId, action: "ping") {
+            case .success:
+                notice = "Pinged KDE Connect peer \(deviceId)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdeRingPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdeRingPrefix.count))
+            switch slice4Client.sendKdeAction(deviceId: deviceId, action: "ring") {
+            case .success:
+                notice = "Ringing KDE Connect peer \(deviceId)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdeShareFilePrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdeShareFilePrefix.count))
+            guard let fileURL = pickShareFile() else { return .keep }
+            guard let data = try? Data(contentsOf: fileURL) else {
+                notice = "Could not read \(fileURL.lastPathComponent)."
+                break
+            }
+            if data.count > 256 * 1024 * 1024 {
+                notice = "\(fileURL.lastPathComponent) exceeds the 256 MiB transfer limit."
+                break
+            }
+            switch slice4Client.shareFileToKdePeer(
+                deviceId: deviceId,
+                filename: fileURL.lastPathComponent,
+                data: data
+            ) {
+            case .success:
+                notice = "Sent \(fileURL.lastPathComponent) to \(deviceId)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandKdePushClipboardPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePushClipboardPrefix.count))
+            let clipText = NSPasteboard.general.string(forType: .string) ?? ""
+            let params: [String: Any] = clipText.isEmpty ? [:] : ["content": clipText]
+            switch slice4Client.sendKdeAction(deviceId: deviceId, action: "clipboard", params: params) {
+            case .success:
+                notice = "Pushed Mac clipboard to \(deviceId)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         // --- Slice 4 Phone Files (SAF) Window Panel ---
         case RemotePages.Block.filesRefreshRoots:
             refreshPhoneFilesState()
