@@ -2131,6 +2131,27 @@ impl MediaAndAudioState {
         }
     }
 
+    pub fn read_audio_state(&self, fallback: Audio) -> AudioState {
+        self.audio_ops.read_audio(fallback)
+    }
+
+    pub fn apply_audio_state(
+        &self,
+        volume_percent: Option<i32>,
+        muted: Option<bool>,
+        fallback: Audio,
+    ) -> Result<AudioState, String> {
+        self.audio_ops.apply_audio(volume_percent, muted, fallback)
+    }
+
+    pub fn set_default_audio_device(
+        &self,
+        id: &str,
+        fallback: Audio,
+    ) -> Result<AudioState, String> {
+        self.audio_ops.set_default_device(id, fallback)
+    }
+
     /// `GET /v1/media` (read tier)
     pub fn handle_media_get(&self) -> HttpResponse {
         match self.media_ops.list_players() {

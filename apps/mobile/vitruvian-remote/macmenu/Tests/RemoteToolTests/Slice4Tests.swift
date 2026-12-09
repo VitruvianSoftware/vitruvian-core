@@ -215,4 +215,118 @@ final class Slice4Tests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: first), Data("v1".utf8))
         XCTAssertEqual(try Data(contentsOf: second), Data("v2".utf8))
     }
+
+    func testSlice4ClientOutboundKdeShareAndActionsAndPairedPeerBlocks() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("s4-kde-out-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let tokURL = tmp.appendingPathComponent("token")
+        try "secret-tok".write(to: tokURL, atomically: true, encoding: .utf8)
+
+        let recordedActions = SendableArray<String>()
+        let client = ContinuityClient(
+            baseURL: URL(string: "http://127.0.0.1:8765")!,
+            tokenURL: tokURL,
+            headerTransport: { method, url, token, headers, body in
+                XCTAssertEqual(token, "secret-tok")
+                let path = url.path
+                if path == "/v1/kdeconnect/share" && method == "POST" {
+                    if headers["X-File-Name"] != nil {
+                        XCTAssertEqual(headers["X-Device-Id"], "fedora_1")
+                        XCTAssertEqual(headers["X-File-Name"], "report.pdf")
+                        XCTAssertEqual(headers["Content-Type"], "application/octet-stream")
+                        XCTAssertEqual(body, Data("pdf-bytes".utf8))
+                        recordedActions.append("share_file")
+                        return .success(.init(status: 200, body: Data(#"{"ok":true,"kind":"file"}"#.utf8)))
+                    }
+                    let obj = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
+                    XCTAssertEqual(obj?["device_id"] as? String, "fedora_1")
+                    XCTAssertEqual(obj?["url"] as? String, "https://vitruviansoftware.dev")
+                    recordedActions.append("share_url")
+                    return .success(.init(status: 200, body: Data(#"{"ok":true,"kind":"url"}"#.utf8)))
+                }
+                if path == "/v1/kdeconnect/action" && method == "POST" {
+                    let obj = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any]
+                    let act = obj?["action"] as? String ?? ""
+                    recordedActions.append("action:\(act)")
+                    return .success(.init(status: 200, body: Data(#"{"ok":true}"#.utf8)))
+                }
+                XCTFail("unexpected \(method) \(path)")
+                return .failure(.requestFailed("unexpected"))
+            }
+        )
+        let s4 = Slice4Client(continuityClient: client)
+
+        _ = try s4.shareUrlToKdePeer(deviceId: "fedora_1", url: "https://vitruviansoftware.dev").get()
+        _ = try s4.shareFileToKdePeer(deviceId: "fedora_1", filename: "/tmp/report.pdf", data: Data("pdf-bytes".utf8)).get()
+        _ = try s4.sendKdeAction(deviceId: "fedora_1", action: "ping").get()
+        _ = try s4.sendKdeAction(deviceId: "fedora_1", action: "ring").get()
+        _ = try s4.sendKdeAction(deviceId: "fedora_1", action: "clipboard", params: ["content": "hello"]).get()
+
+        XCTAssertEqual(
+            recordedActions.snapshot(),
+            ["share_url", "share_file", "action:ping", "action:ring", "action:clipboard"]
+        )
+
+        let profile = RemoteProfile.extension(
+            dataFolder: tmp.appendingPathComponent("data"),
+            toolFolder: tmp.appendingPathComponent("tool")
+        )
+        var settings = RemoteSettings()
+        settings.kdeconnectLanEnabled = true
+        let state = RemotePages.State(
+            profile: profile,
+            role: .activeAlone,
+            settings: settings,
+            snapshot: StatusSnapshot(
+                state: .running(version: "1.30"),
+                health: AgentHealth(ok: true, agentVersion: "1.30", paired: true),
+                phone: PhoneLink(connected: true, device: .init(model: "Pixel 11 Pro Fold", android: "16"))
+            ),
+            kdePeers: KdeConnectPeersState(
+                enabled: true,
+                peers: [
+                    KdeConnectPeerItem(
+                        deviceId: "fedora_1",
+                        name: "Fedora Desktop",
+                        type: "desktop",
+                        address: "192.168.1.25",
+                        state: "paired",
+                        trusted: true,
+                        batteryPercent: 88,
+                        connectivityType: "WiFi"
+                    )
+                ]
+            )
+        )
+        let island = RemotePages.islandPage(state)
+        let ids = Set(island.blocks.compactMap(\.id))
+        XCTAssertTrue(ids.contains("\(RemotePages.Block.islandKdePingPrefix)fedora_1"))
+        XCTAssertTrue(ids.contains("\(RemotePages.Block.islandKdeRingPrefix)fedora_1"))
+        XCTAssertTrue(ids.contains("\(RemotePages.Block.islandKdeShareFilePrefix)fedora_1"))
+        XCTAssertTrue(ids.contains("\(RemotePages.Block.islandKdePushClipboardPrefix)fedora_1"))
+        XCTAssertTrue(ids.contains("\(RemotePages.Block.islandKdeUnpairPrefix)fedora_1"))
+        let encoded = try JSONEncoder().encode(island)
+        XCTAssertLessThanOrEqual(island.blocks.count, UILimits.maxBlocks)
+        XCTAssertLessThanOrEqual(encoded.count, UILimits.maxTreeBytes)
+    }
+}
+
+private final class SendableArray<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [T] = []
+
+    func append(_ item: T) {
+        lock.lock()
+        items.append(item)
+        lock.unlock()
+    }
+
+    func snapshot() -> [T] {
+        lock.lock()
+        let copy = items
+        lock.unlock()
+        return copy
+    }
 }

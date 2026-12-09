@@ -41,16 +41,20 @@ pub use identity::{
     generate_device_id, validate_device_id, DeviceIdentity, DeviceType, DiscoverySocket,
     DEFAULT_DISCOVERY_PORT, PROTOCOL_VERSION_7, PROTOCOL_VERSION_8, TCP_PORT_RANGE,
 };
-pub use packet::{NetworkPacket, PayloadTransferInfo, TypedPacket};
+pub use packet::{
+    ConnectivityEntry, ConnectivityReportBody, FindMyPhoneRequestBody, NetworkPacket,
+    PayloadTransferInfo, SystemVolumeBody, SystemVolumeRequestBody, SystemVolumeSink,
+    TelephonyBody, TypedPacket,
+};
 pub use pair::{PairingOutcome, PairingSession, PairingState};
 pub use tls::{
     verification_key, verification_key_8_chunks, verification_key_digest, DeviceCertificate,
     ParsedCertInfo, PeerTrustPolicy, TrustedPeerRecord, TrustedPeerStore,
 };
 pub use transfer::{
-    download_payload_tls, read_payload_stream, receive_payload_to_dir_tls,
-    resolve_safe_download_path, sanitize_filename, serve_payload_tls, write_payload_stream,
-    DEFAULT_TRANSFER_TIMEOUT, MAX_PAYLOAD_SIZE,
+    bind_payload_listener, download_payload_tls, read_payload_stream, receive_payload_to_dir_tls,
+    resolve_safe_download_path, sanitize_filename, send_payload_tls, serve_payload_tls,
+    write_payload_stream, DEFAULT_TRANSFER_TIMEOUT, MAX_PAYLOAD_SIZE, PAYLOAD_PORT_RANGE,
 };
 
 #[cfg(test)]

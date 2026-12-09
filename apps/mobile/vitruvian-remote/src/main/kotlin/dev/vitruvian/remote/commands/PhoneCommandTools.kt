@@ -37,6 +37,7 @@ import dev.vitruvian.remote.bridge.BridgeAccessibilityService
 import dev.vitruvian.remote.bridge.PhoneTool
 import dev.vitruvian.remote.bridge.ToolResult
 import dev.vitruvian.remote.bridge.tool
+import dev.vitruvian.remote.ime.RemoteKeyboardBus
 import dev.vitruvian.remote.state.Slice4Policy
 import dev.vitruvian.remote.state.ToolTier
 import java.util.concurrent.atomic.AtomicBoolean
@@ -188,24 +189,60 @@ public object PhoneCommandTools {
           name = "phone.keyboard.input",
           tier = ToolTier.Act,
           description =
-              "Types Mac-originated text into the focused Android field when Accessibility is enabled, or copies to clipboard as an assisted fallback.",
+              "Types Mac-originated text, named keys (enter, backspace, tab, etc.), or clear into the active Android field via RemoteKeyboardService IME when selected, falling back to Accessibility or clipboard.",
           inputSchema =
-              """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
+              """{"type":"object","properties":{"text":{"type":"string"},"key":{"type":"string"},"clear":{"type":"boolean"}}}""",
       ) { args ->
-        val raw = args.optString("text")
-        val text =
-            Slice4Policy.validateInputText(raw)
-                ?: return@tool ToolResult("text is required (<= 4096 bytes)", true)
+        val rawText = if (args.has("text") && !args.isNull("text")) args.optString("text") else null
+        val rawKey = if (args.has("key") && !args.isNull("key")) args.optString("key") else null
+        val clear = args.optBoolean("clear", false)
+        val parsed =
+            Slice4Policy.parseKeyboardInput(rawText = rawText, rawKey = rawKey, clear = clear)
+                ?: return@tool ToolResult(
+                    "provide text (<= 4096 bytes), a supported key (${Slice4Policy.ALLOWED_KEYBOARD_KEYS.sorted().joinToString(", ")}), or clear=true",
+                    true,
+                )
+
+        // 1. Direct IME InputConnection when Vitruvian Remote Keyboard is the active IME.
+        if (RemoteKeyboardBus.commitInput(
+            text = parsed.text,
+            key = parsed.key,
+            clear = parsed.clear,
+        )) {
+          return@tool ToolResult(
+              JSONObject()
+                  .put("ok", true)
+                  .put("mode", "ime_input_connection")
+                  .put("bytes", parsed.text?.toByteArray(Charsets.UTF_8)?.size ?: 0)
+                  .apply {
+                    parsed.key?.let { put("key", it) }
+                    if (parsed.clear) put("clear", true)
+                  }
+                  .toString(),
+          )
+        }
+
+        // 2. Accessibility fallback on focused editable node.
         val svc = BridgeAccessibilityService.instance
         if (svc != null) {
           val focused = svc.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
           if (focused != null && focused.isEditable) {
-            val existing = focused.text?.toString().orEmpty()
+            var nextText = if (parsed.clear) "" else focused.text?.toString().orEmpty()
+            if (!parsed.text.isNullOrEmpty()) {
+              nextText += parsed.text
+            }
+            when (parsed.key) {
+              "backspace" -> if (nextText.isNotEmpty()) nextText = nextText.dropLast(1)
+              "tab" -> nextText += "\t"
+              "space" -> nextText += " "
+              "enter" -> nextText += "\n"
+              else -> Unit
+            }
             val bundle =
                 Bundle().apply {
                   putCharSequence(
                       AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                      existing + text,
+                      nextText,
                   )
                 }
             val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
@@ -214,27 +251,41 @@ public object PhoneCommandTools {
                   JSONObject()
                       .put("ok", true)
                       .put("mode", "accessibility_set_text")
-                      .put("bytes", text.toByteArray(Charsets.UTF_8).size)
+                      .put("bytes", parsed.text?.toByteArray(Charsets.UTF_8)?.size ?: 0)
+                      .apply {
+                        parsed.key?.let { put("key", it) }
+                        if (parsed.clear) put("clear", true)
+                      }
                       .toString(),
               )
             }
           }
         }
-        // Clipboard-assisted fallback when no Accessibility input focus or IME is active.
-        val mainHandler = Handler(Looper.getMainLooper())
-        mainHandler.post {
-          val cm = context.getSystemService(ClipboardManager::class.java)
-          cm?.setPrimaryClip(ClipData.newPlainText("Mac Keyboard", text))
+
+        // 3. Clipboard-assisted fallback when neither IME nor Accessibility editable focus is
+        // active.
+        val fallbackText = parsed.text
+        if (fallbackText != null) {
+          val mainHandler = Handler(Looper.getMainLooper())
+          mainHandler.post {
+            val cm = context.getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("Mac Keyboard", fallbackText))
+          }
+          return@tool ToolResult(
+              JSONObject()
+                  .put("ok", true)
+                  .put("mode", "clipboard_assisted")
+                  .put(
+                      "note",
+                      "Copied to phone clipboard — tap Paste in the active field, or enable Vitruvian Remote Keyboard (IME) or Accessibility in Settings → Phone Bridge for direct typing.",
+                  )
+                  .toString(),
+          )
         }
+
         ToolResult(
-            JSONObject()
-                .put("ok", true)
-                .put("mode", "clipboard_assisted")
-                .put(
-                    "note",
-                    "Copied to phone clipboard — tap Paste in the active field, or enable Vitruvian Remote Accessibility service for direct typing.",
-                )
-                .toString(),
+            "Vitruvian Remote Keyboard (IME) is not selected and no editable Accessibility focus was found. Enable Remote Keyboard (IME) in Settings → Phone Bridge.",
+            true,
         )
       }
 }

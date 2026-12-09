@@ -62,6 +62,12 @@ public data class SafRootSummary(
     val writable: Boolean,
 )
 
+public data class KeyboardInputRequest(
+    val text: String?,
+    val key: String?,
+    val clear: Boolean,
+)
+
 public object Slice4Policy {
   public const val MAX_INPUT_TEXT_BYTES: Int = 4096
   public const val MAX_POINTER_DELTA: Float = 4096f
@@ -146,6 +152,47 @@ public object Slice4Policy {
       end--
     }
     return text.substring(0, end).takeIf { it.isNotEmpty() }
+  }
+
+  public val ALLOWED_KEYBOARD_KEYS: Set<String> =
+      setOf(
+          "enter",
+          "backspace",
+          "forward_delete",
+          "tab",
+          "space",
+          "escape",
+          "up",
+          "down",
+          "left",
+          "right",
+          "home",
+          "end",
+      )
+
+  public fun normalizeKeyboardKey(raw: String?): String? {
+    val trimmed = raw?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val canonical =
+        when (trimmed) {
+          "return" -> "enter"
+          "del",
+          "delete" -> "backspace"
+          "esc" -> "escape"
+          else -> trimmed
+        }
+    return canonical.takeIf { it in ALLOWED_KEYBOARD_KEYS }
+  }
+
+  public fun parseKeyboardInput(
+      rawText: String?,
+      rawKey: String?,
+      clear: Boolean,
+  ): KeyboardInputRequest? {
+    val text = rawText?.takeIf { it.isNotEmpty() }?.let(::validateInputText)
+    val keyTrimmed = rawKey?.trim().orEmpty()
+    val key = if (keyTrimmed.isEmpty()) null else (normalizeKeyboardKey(keyTrimmed) ?: return null)
+    if (text == null && key == null && !clear) return null
+    return KeyboardInputRequest(text = text, key = key, clear = clear)
   }
 
   /**

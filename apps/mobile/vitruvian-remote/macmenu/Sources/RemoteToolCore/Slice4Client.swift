@@ -176,6 +176,10 @@ public struct KdeConnectPeerItem: Decodable, Equatable, Sendable {
     public var trusted: Bool
     public var batteryPercent: Int?
     public var batteryCharging: Bool?
+    public var connectivityType: String?
+    public var connectivitySignal: Int?
+    public var volumePercent: Int?
+    public var volumeMuted: Bool?
 
     public init(
         deviceId: String = "",
@@ -187,7 +191,11 @@ public struct KdeConnectPeerItem: Decodable, Equatable, Sendable {
         verificationKey: String = "",
         trusted: Bool = false,
         batteryPercent: Int? = nil,
-        batteryCharging: Bool? = nil
+        batteryCharging: Bool? = nil,
+        connectivityType: String? = nil,
+        connectivitySignal: Int? = nil,
+        volumePercent: Int? = nil,
+        volumeMuted: Bool? = nil
     ) {
         self.deviceId = deviceId
         self.name = name
@@ -199,6 +207,10 @@ public struct KdeConnectPeerItem: Decodable, Equatable, Sendable {
         self.trusted = trusted
         self.batteryPercent = batteryPercent
         self.batteryCharging = batteryCharging
+        self.connectivityType = connectivityType
+        self.connectivitySignal = connectivitySignal
+        self.volumePercent = volumePercent
+        self.volumeMuted = volumeMuted
     }
 
     enum CodingKeys: String, CodingKey {
@@ -208,6 +220,10 @@ public struct KdeConnectPeerItem: Decodable, Equatable, Sendable {
         case verificationKey = "verification_key"
         case batteryPercent = "battery_percent"
         case batteryCharging = "battery_charging"
+        case connectivityType = "connectivity_type"
+        case connectivitySignal = "connectivity_signal"
+        case volumePercent = "volume_percent"
+        case volumeMuted = "volume_muted"
     }
 }
 
@@ -351,6 +367,49 @@ public final class Slice4Client: Sendable {
             } catch {
                 return .failure(.requestFailed("Could not decode pairing response from Mac helper."))
             }
+        }
+    }
+
+    public func sendKdeAction(
+        deviceId: String,
+        action: String,
+        params: [String: Any] = [:]
+    ) -> Result<[String: Any], ContinuityClient.ContinuityError> {
+        var payload = params
+        payload["device_id"] = deviceId
+        payload["action"] = action
+        return http.requestJSON(method: "POST", path: "/v1/kdeconnect/action", object: payload)
+    }
+
+    public func shareUrlToKdePeer(
+        deviceId: String,
+        url: String
+    ) -> Result<[String: Any], ContinuityClient.ContinuityError> {
+        http.requestJSON(
+            method: "POST",
+            path: "/v1/kdeconnect/share",
+            object: ["device_id": deviceId, "url": url]
+        )
+    }
+
+    public func shareFileToKdePeer(
+        deviceId: String,
+        filename: String,
+        data: Data
+    ) -> Result<[String: Any], ContinuityClient.ContinuityError> {
+        let cleanName = (filename as NSString).lastPathComponent
+        return http.requestRawDataWithHeaders(
+            method: "POST",
+            path: "/v1/kdeconnect/share",
+            headers: [
+                "X-Device-Id": deviceId,
+                "X-File-Name": cleanName,
+                "Content-Type": "application/octet-stream",
+            ],
+            rawBody: data
+        ).flatMap { bodyData in
+            let parsed = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
+            return .success(parsed ?? [:])
         }
     }
 

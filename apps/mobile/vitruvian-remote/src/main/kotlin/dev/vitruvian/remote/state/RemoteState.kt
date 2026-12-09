@@ -157,6 +157,8 @@ public class RemoteState(
      * Null in previews and tests, where the SAF folders plate renders empty/unavailable cleanly.
      */
     private val saf: SafControl? = null,
+    /** Opt-in Remote Keyboard (`InputMethodService`) port. Null in previews and tests. */
+    private val ime: ImeControl? = null,
     /**
      * Where fire-and-forget actions run.
      *
@@ -1237,6 +1239,10 @@ public class RemoteState(
 
   /** Every permission the bridge's tools need, with its state. Refreshed when the screen shows. */
   public var bridgePermissions: List<BridgePermissionState> by mutableStateOf(emptyList())
+    private set
+
+  /** Current enablement/selection status of the opt-in Remote Keyboard IME. */
+  public var imeStatus: ImeStatus by mutableStateOf(ime?.status() ?: ImeStatus())
     private set
 
   /**
@@ -10860,7 +10866,20 @@ public class RemoteState(
   /** Re-reads the permission rows. Cheap, and the answer changes while the app is in the back. */
   public fun refreshBridgePermissions() {
     bridgePermissions = bridge?.permissions() ?: emptyList()
+    refreshImeStatus()
     bridgeNowMs = System.currentTimeMillis()
+  }
+
+  public fun refreshImeStatus() {
+    imeStatus = ime?.status() ?: ImeStatus()
+  }
+
+  public fun openImeSettings() {
+    ime?.openSettings()
+  }
+
+  public fun showImePicker() {
+    ime?.showPicker()
   }
 
   /** The switch on the Hosts plate. */

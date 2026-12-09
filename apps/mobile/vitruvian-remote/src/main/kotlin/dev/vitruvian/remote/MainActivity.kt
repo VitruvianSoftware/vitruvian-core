@@ -54,6 +54,7 @@ import dev.vitruvian.remote.bridge.PhoneTools
 import dev.vitruvian.remote.files.SafFileTools
 import dev.vitruvian.remote.hid.BluetoothHidTransport
 import dev.vitruvian.remote.hid.HidAction
+import dev.vitruvian.remote.ime.RemoteKeyboardService
 import dev.vitruvian.remote.state.AgentClient
 import dev.vitruvian.remote.state.AppInfo
 import dev.vitruvian.remote.state.BluetoothControl
@@ -65,6 +66,8 @@ import dev.vitruvian.remote.state.BridgeStatus
 import dev.vitruvian.remote.state.DeepLink
 import dev.vitruvian.remote.state.Derive
 import dev.vitruvian.remote.state.DialogKind
+import dev.vitruvian.remote.state.ImeControl
+import dev.vitruvian.remote.state.ImeStatus
 import dev.vitruvian.remote.state.Notifier
 import dev.vitruvian.remote.state.Persistence
 import dev.vitruvian.remote.state.PhoneClipboard
@@ -324,6 +327,22 @@ public class MainActivity : ComponentActivity() {
 
                   override fun revokeFolder(rootId: String): Boolean =
                       SafFileTools.revokeTreeGrant(this@MainActivity, rootId)
+                },
+            ime =
+                object : ImeControl {
+                  override fun status(): ImeStatus =
+                      ImeStatus(
+                          enabled = RemoteKeyboardService.isEnabledInSettings(this@MainActivity),
+                          selected = RemoteKeyboardService.isSelected(this@MainActivity),
+                      )
+
+                  override fun openSettings() {
+                    RemoteKeyboardService.openInputMethodSettings(this@MainActivity)
+                  }
+
+                  override fun showPicker() {
+                    RemoteKeyboardService.showInputMethodPicker(this@MainActivity)
+                  }
                 },
         )
     BridgeHub.addListener(bridgeListener)

@@ -21,4 +21,8 @@
       the access, what they can do with it, and when.
     -->
     <string name="accessibility_description">Lets agents you have paired read the screen, tap, type and take screenshots while the trust window is open.</string>
+    <string name="ime_label">Vitruvian Remote Keyboard</string>
+    <string name="ime_subtype_label">Mac Remote Input</string>
+    <string name="ime_active_banner">Vitruvian Remote Keyboard active</string>
+    <string name="ime_switch_keyboard">Switch keyboard</string>
 </resources>

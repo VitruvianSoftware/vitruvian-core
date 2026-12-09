@@ -282,6 +282,7 @@ impl Server {
 
     pub fn kde_lan_deps(&self) -> KdeLanBridgeDeps {
         KdeLanBridgeDeps {
+            phone: Arc::clone(&self.phone),
             continuity: Arc::clone(&self.continuity),
             comms: Arc::clone(&self.comms),
             media_audio: Arc::clone(&self.media_audio),
@@ -648,7 +649,19 @@ impl Server {
             },
             "/v1/phone/clipboard" => self.post_only(req, |r| {
                 self.act(r, |r2| {
-                    self.continuity.handle_phone_clipboard(&self.phone, r2)
+                    let resp = self.continuity.handle_phone_clipboard(&self.phone, r2);
+                    if self.kdeconnect_lan.is_enabled() {
+                        if let Ok(val) = r2.json() {
+                            let text = val.get_str("text");
+                            if !text.is_empty()
+                                && resp.json_value().is_ok_and(|v| !v.get_bool("suppressed"))
+                            {
+                                self.kdeconnect_lan
+                                    .broadcast_clipboard_to_paired_peers(text);
+                            }
+                        }
+                    }
+                    resp
                 })
             }),
             "/v1/phone/clipboard/image" => self.post_only(req, |r| {
@@ -808,6 +821,12 @@ impl Server {
             }),
             "/v1/kdeconnect/pair" => self.post_only(req, |r| {
                 self.act(r, |r2| self.kdeconnect_lan.handle_pair_post(r2))
+            }),
+            "/v1/kdeconnect/share" => self.post_only(req, |r| {
+                self.act(r, |r2| self.kdeconnect_lan.handle_share_post(r2))
+            }),
+            "/v1/kdeconnect/action" => self.post_only(req, |r| {
+                self.act(r, |r2| self.kdeconnect_lan.handle_action_post(r2))
             }),
 
             // --- Wave 1: Low-Phone-Battery Alerts & Per-App Auto-Rules ---
