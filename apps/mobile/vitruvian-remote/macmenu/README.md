@@ -28,6 +28,23 @@ It refreshes every five seconds from the agent's read-only endpoints
 | Open at Login        | Registers the app as a login item.                                           |
 | Copy Install Command | Shown only when the agent isn't installed.                                   |
 
+## Finder right-click: Send File via Vitruvian Remote
+
+Right-click a file in Finder, choose **Services → Send File via Vitruvian Remote**,
+and it goes to the paired phone (`vitruvian-remote-agent send-file --notify`).
+Finder is never blocked: the send runs in the background.
+
+- **Standalone app:** declared as an `NSServices` entry in `Resources/Info.plist`
+  and answered by a services provider registered at launch.
+- **Atrium extension:** has no app bundle, so on start it runs
+  `vitruvian-remote-agent install-finder-service`, which writes
+  `~/Library/Services/Send File via Vitruvian Remote.workflow`. This only happens
+  when the standalone app isn't installed, and never in a scratch `HOME`
+  (so tests don't touch your real Services folder).
+- **No duplicates:** when the standalone app launches it removes that workflow.
+- **Opt out:** create `finder-service-disabled` in the extension's config
+  directory, or set `VITRUVIAN_REMOTE_SKIP_FINDER_SERVICE=1`.
+
 ## Security
 
 The app holds no token. It reads only the agent's unauthenticated endpoints,

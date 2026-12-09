@@ -167,9 +167,10 @@ An empty `--kube-context` means **not configured**, not "whatever kubectl
 currently points at" — otherwise the agent would report a production cluster
 to a phone because somebody ran a kubectl command three days ago.
 
-Subcommands: `pair <code>`, `token [--rotate]`, `permission-hook` and
+Subcommands: `pair <code>`, `token [--rotate]`, `permission-hook`,
 `install-claude-hook [--remove] [--settings PATH]` (see **Claude permission
-prompts on the phone** below).
+prompts on the phone** below), and `send-file` / `install-finder-service` (see
+**Send a file from Finder** below).
 
 ## v1.2: what was added, and what it is honestly good for
 
@@ -442,6 +443,37 @@ Measured on agy 1.2.11: a `PreToolUse` hook that answers "allow" is read as
 Mac; only "deny" is honoured. Until agy lets a hook grant permission, this
 agent installs nothing in agy's configuration, and the phone's permission
 queue holds Claude Code's prompts only.
+
+## Send a file from Finder
+
+Right-click files in Finder, choose **Quick Actions → Send File via Vitruvian
+Remote**, and they go to the linked phone.
+
+```sh
+vitruvian-remote-agent install-finder-service            # add the Quick Action
+vitruvian-remote-agent install-finder-service --remove   # take it away again
+vitruvian-remote-agent send-file ~/Desktop/photo.jpg     # what the Quick Action runs
+```
+
+- `send-file [--config-dir DIR] [--port PORT] [--notify] <path>...` posts each
+  file to the running agent's `POST /v1/phone/share` on `127.0.0.1`, with the
+  paired token from `<config-dir>/token`. Port: `--port`, else
+  `VITRUVIAN_REMOTE_AGENT_PORT`, else 7411. Folders and missing files are
+  refused before anything is sent. `--notify` shows the result as a macOS
+  notification ("Sent photo.jpg to phone", or the reason it failed).
+- `install-finder-service` writes `~/Library/Services/Send File via Vitruvian
+  Remote.workflow` (`--services-dir` to change it). Its script uses the first
+  agent it can run: `--agent-bin`, then the Atrium tools copy, then
+  `/Applications/VitruvianRemote.app`, `~/Applications/VitruvianRemote.app`,
+  `~/.local/bin`. Re-running is a no-op when nothing changed. It refreshes the
+  Services menu (`pbs -update`) unless `--no-refresh`.
+- `--remove` deletes only that bundle. Add `--record-opt-out` to also leave
+  `<config-dir>/finder-service-disabled`, so an installer that runs on every
+  launch knows not to put it back; installing again clears it.
+
+Filenames never reach AppleScript or the shell as code: notification text is
+passed as `osascript` arguments, and `--agent-bin` is quoted before it goes
+into the script.
 
 ## What it reads, and what it honestly cannot
 
