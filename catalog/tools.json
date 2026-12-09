@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-09T12:38:54Z",
+  "generated": "2026-12-09T13:05:17Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -608,14 +608,14 @@
       "summary": {
         "en": "Read, triage, snooze, and reply to Vitruvian Courier chats from the Dynamic Island, Command Bar, and pop-out windows."
       },
-      "version": "0.3.49",
+      "version": "0.3.50",
       "protocol": "2",
       "minimumAppVersion": "3.106.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-courier",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.49/VitruvianCourier-0.3.49-tool.zip",
-        "sha256": "f8f764ad38eaeeadd275912be5529333fd43ed0a40bede445e5da954ff312b7c",
-        "size": 5223434
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-courier-v0.3.50/VitruvianCourier-0.3.50-tool.zip",
+        "sha256": "775df7a481010c13cd6bf3d0ee7dd7109dc4343b88fa26faf656a74767cbc9f8",
+        "size": 5244237
       },
       "uses": ["notify", "storage"],
       "commands": [
