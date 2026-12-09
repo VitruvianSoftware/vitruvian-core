@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.10.0...vitruvian-sdk-v1.11.0) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-sdk,vitruvian-atrium,vitruvian-courier:** add pinned header/footer bars, message markdown, and Courier UX upgrades ([#6200](https://github.com/VitruvianSoftware/vitruvian-core/issues/6200)) ([6ca4be2](https://github.com/VitruvianSoftware/vitruvian-core/commit/6ca4be2273a97f4b2ad88c6e81a935ae504f893e))
+
 ## [1.10.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.9.4...vitruvian-sdk-v1.10.0) (2026-12-08)
 
 
