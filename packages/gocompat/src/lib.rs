@@ -19,12 +19,15 @@
 // SOFTWARE.
 
 //! Go standard-library behaviour where Rust's differs, for the tools ported
-//! from Go that must find executables, clean paths, decode UTF-8 runes, format
-//! errors, and map rune case identically to Go (`goexec`, `gostd`, `unicode`).
+//! from Go that must find executables, clean/join paths, decode UTF-8 runes,
+//! quote strings/bytes (`strconv.Quote`), format OS/process errors and signals,
+//! and map rune printability/space/case identically to Go (`goexec`, `goprint`,
+//! `gostd`, `unicode`).
 //!
 //! Standard library only, with no third-party crates, so any tool can link
 //! it whatever crate hub it uses.
 
 pub mod goexec;
+pub mod goprint;
 pub mod gostd;
 pub mod unicode;

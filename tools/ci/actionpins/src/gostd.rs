@@ -23,28 +23,15 @@
 //! `strconv.Quote` (what `%q` prints), `strings.TrimSpace`, `bufio.Scanner`
 //! line splitting, `path/filepath`, `os.Getwd` and `*os.PathError` text.
 
-use crate::goprint::{PRINTABLE, SPACE};
-use std::io;
 use std::path::Path;
 
 pub use vitruvian_gocompat::goexec::clean;
-pub use vitruvian_gocompat::gostd::errno_text;
+pub use vitruvian_gocompat::gostd::{
+    base_bytes as base, dir_bytes as dir, errno_text, is_print, is_space, join_bytes as join,
+    path_error_bytes as path_error, quote_raw_bytes as quote,
+};
 
 const RUNE_ERROR: u32 = 0xFFFD;
-
-fn in_table(table: &[(u32, u32)], r: u32) -> bool {
-    table
-        .binary_search_by(|&(lo, hi)| {
-            if hi < r {
-                std::cmp::Ordering::Less
-            } else if lo > r {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
-}
 
 /// `utf8.DecodeRune`: the rune and its width; (RuneError, 1) when invalid.
 pub fn decode_rune(s: &[u8]) -> (u32, usize) {
@@ -75,56 +62,6 @@ pub fn decode_last_rune(s: &[u8]) -> (u32, usize) {
         return (RUNE_ERROR, 1);
     }
     (r, size)
-}
-
-pub fn is_print(r: u32) -> bool {
-    in_table(PRINTABLE, r)
-}
-
-pub fn is_space(r: u32) -> bool {
-    in_table(SPACE, r)
-}
-
-/// `strconv.Quote`.
-pub fn quote(s: &[u8]) -> Vec<u8> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = vec![b'"'];
-    let mut i = 0;
-    while i < s.len() {
-        let (r, width) = decode_rune(&s[i..]);
-        if width == 1 && r == RUNE_ERROR {
-            out.extend_from_slice(b"\\x");
-            out.push(HEX[(s[i] >> 4) as usize]);
-            out.push(HEX[(s[i] & 0xF) as usize]);
-            i += 1;
-            continue;
-        }
-        let raw = &s[i..i + width];
-        i += width;
-        if r == '"' as u32 || r == '\\' as u32 {
-            out.push(b'\\');
-            out.extend_from_slice(raw);
-        } else if is_print(r) {
-            out.extend_from_slice(raw);
-        } else {
-            match r {
-                0x07 => out.extend_from_slice(b"\\a"),
-                0x08 => out.extend_from_slice(b"\\b"),
-                0x0C => out.extend_from_slice(b"\\f"),
-                0x0A => out.extend_from_slice(b"\\n"),
-                0x0D => out.extend_from_slice(b"\\r"),
-                0x09 => out.extend_from_slice(b"\\t"),
-                0x0B => out.extend_from_slice(b"\\v"),
-                r if r < 0x20 || r == 0x7F => {
-                    out.extend_from_slice(format!("\\x{r:02x}").as_bytes());
-                }
-                r if r < 0x10000 => out.extend_from_slice(format!("\\u{r:04x}").as_bytes()),
-                r => out.extend_from_slice(format!("\\U{r:08x}").as_bytes()),
-            }
-        }
-    }
-    out.push(b'"');
-    out
 }
 
 fn ascii_space(b: u8) -> bool {
@@ -204,53 +141,6 @@ pub fn scan_lines(data: &[u8]) -> (Vec<&[u8]>, bool) {
 
 pub const ERR_TOO_LONG: &str = "bufio.Scanner: token too long";
 
-/// `*os.PathError`'s text: `<op> <path>: <errno>`.
-pub fn path_error(op: &str, path: &[u8], err: &io::Error) -> Vec<u8> {
-    let mut out = op.as_bytes().to_vec();
-    out.push(b' ');
-    out.extend_from_slice(path);
-    out.extend_from_slice(b": ");
-    out.extend_from_slice(errno_text(err).as_bytes());
-    out
-}
-
-/// `filepath.Join`.
-pub fn join(parts: &[&[u8]]) -> Vec<u8> {
-    let kept: Vec<&[u8]> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
-    if kept.is_empty() {
-        return Vec::new();
-    }
-    clean(&kept.join(&b'/'))
-}
-
-/// `filepath.Dir`.
-pub fn dir(path: &[u8]) -> Vec<u8> {
-    let cut = path
-        .iter()
-        .rposition(|&b| b == b'/')
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    clean(&path[..cut])
-}
-
-/// `filepath.Base`.
-pub fn base(path: &[u8]) -> Vec<u8> {
-    if path.is_empty() {
-        return b".".to_vec();
-    }
-    let mut p = path;
-    while p.len() > 1 && p.ends_with(b"/") {
-        p = &p[..p.len() - 1];
-    }
-    if p == b"/" {
-        return b"/".to_vec();
-    }
-    match p.iter().rposition(|&b| b == b'/') {
-        Some(i) => p[i + 1..].to_vec(),
-        None => p.to_vec(),
-    }
-}
-
 pub fn as_path(bytes: &[u8]) -> &Path {
     use std::os::unix::ffi::OsStrExt;
     Path::new(std::ffi::OsStr::from_bytes(bytes))
@@ -258,22 +148,7 @@ pub fn as_path(bytes: &[u8]) -> &Path {
 
 /// `os.Getwd`: $PWD when it names the working directory, else getcwd.
 pub fn getwd() -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
-    let dot = std::fs::metadata(".").ok()?;
-    if let Some(pwd) = std::env::var_os("PWD") {
-        let bytes = pwd.as_bytes();
-        if bytes.first() == Some(&b'/') {
-            if let Ok(meta) = std::fs::metadata(&pwd) {
-                if meta.dev() == dot.dev() && meta.ino() == dot.ino() {
-                    return Some(bytes.to_vec());
-                }
-            }
-        }
-    }
-    std::env::current_dir()
-        .ok()
-        .map(|p| p.as_os_str().as_bytes().to_vec())
+    vitruvian_gocompat::gostd::getwd_bytes().ok()
 }
 
 #[cfg(test)]

@@ -44,7 +44,7 @@ impl ExecError {
         match self {
             ExecError::Lookup { name, reason } => {
                 let mut s = b"exec: ".to_vec();
-                s.extend_from_slice(&quote_ascii_name(name));
+                s.extend_from_slice(&crate::gostd::quote_raw_bytes(name));
                 s.extend_from_slice(b": ");
                 s.extend_from_slice(reason);
                 s
@@ -58,28 +58,6 @@ impl ExecError {
             }
         }
     }
-}
-
-/// strconv.Quote for the program names used here ("git", "docker"): plain
-/// printable ASCII, which Quote leaves as is apart from `"` and `\`.
-fn quote_ascii_name(name: &[u8]) -> Vec<u8> {
-    let mut s = vec![b'"'];
-    for &b in name {
-        match b {
-            b'"' | b'\\' => {
-                s.push(b'\\');
-                s.push(b);
-            }
-            0x20..=0x7e => s.push(b),
-            _ => {
-                s.extend_from_slice(b"\\x");
-                s.push(b"0123456789abcdef"[(b >> 4) as usize]);
-                s.push(b"0123456789abcdef"[(b & 15) as usize]);
-            }
-        }
-    }
-    s.push(b'"');
-    s
 }
 
 /// Go's syscall error strings (zerrors_*.go), which are not always

@@ -19,10 +19,16 @@
 // SOFTWARE.
 
 //! Shared Go standard-library helpers whose exact output or semantics Rust
-//! ports depend on: `utf8.DecodeRune`, Unix `path`/`filepath` `Clean` and
-//! `Join`, `syscall.Errno.Error()`, and `*os.PathError` formatting.
+//! ports depend on: `utf8.DecodeRune`, `unicode.IsPrint`/`IsSpace`,
+//! `strconv.Quote`, Unix `path`/`filepath` (`Clean`, `Join`, `Dir`, `Base`),
+//! `os.ReadFile`, `os.Getwd`, `syscall.Errno.Error()`, `*os.PathError`, and
+//! `os.ProcessState.String()` formatting.
 
 use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::ExitStatusExt;
+use std::process::ExitStatus;
 
 /// `utf8.DecodeRune`: the rune at the start of `b` and its width, or
 /// `(None, 1)` for an invalid or truncated sequence — Go replaces each such
@@ -96,6 +102,318 @@ pub fn errno_text(e: &io::Error) -> String {
 /// `*os.PathError`'s text: `"<op> <path>: <errno>"`.
 pub fn path_error(op: &str, path: &str, e: &io::Error) -> String {
     format!("{} {}: {}", op, path, errno_text(e))
+}
+
+/// `*os.PathError`'s text over raw byte paths: `<op> <path>: <errno>`.
+pub fn path_error_bytes(op: &str, path: &[u8], err: &io::Error) -> Vec<u8> {
+    let mut out = Vec::with_capacity(op.len() + 1 + path.len() + 2 + 32);
+    out.extend_from_slice(op.as_bytes());
+    out.push(b' ');
+    out.extend_from_slice(path);
+    out.extend_from_slice(b": ");
+    out.extend_from_slice(errno_text(err).as_bytes());
+    out
+}
+
+/// Go's `string([]byte)` / lossy UTF-8 conversion: each invalid byte becomes U+FFFD.
+pub fn go_lossy(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let (r, n) = decode_rune(&b[i..]);
+        out.push(r.unwrap_or('\u{FFFD}'));
+        i += n;
+    }
+    out
+}
+
+fn in_table(table: &[(u32, u32)], r: u32) -> bool {
+    table
+        .binary_search_by(|&(lo, hi)| {
+            if hi < r {
+                std::cmp::Ordering::Less
+            } else if lo > r {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
+/// `strconv.IsPrint` for a code point (Unicode 15.0.0, matching Go 1.26).
+pub fn is_print(r: u32) -> bool {
+    in_table(crate::goprint::PRINTABLE, r)
+}
+
+/// `strconv.IsPrint` / `unicode.IsPrint` for a `char`.
+pub fn is_print_char(c: char) -> bool {
+    is_print(c as u32)
+}
+
+/// `unicode.IsSpace` for a code point (Unicode 15.0.0, matching Go 1.26).
+pub fn is_space(r: u32) -> bool {
+    in_table(crate::goprint::SPACE, r)
+}
+
+/// Append the escaped body of a single rune for `strconv.Quote` (no outer quotes).
+pub fn push_escaped_rune(out: &mut String, c: char, quote: char) {
+    if c == quote || c == '\\' {
+        out.push('\\');
+        out.push(c);
+        return;
+    }
+    if is_print_char(c) {
+        out.push(c);
+        return;
+    }
+    match c {
+        '\x07' => out.push_str("\\a"),
+        '\x08' => out.push_str("\\b"),
+        '\x0C' => out.push_str("\\f"),
+        '\n' => out.push_str("\\n"),
+        '\r' => out.push_str("\\r"),
+        '\t' => out.push_str("\\t"),
+        '\x0B' => out.push_str("\\v"),
+        _ => {
+            let r = c as u32;
+            if r < 0x20 || r == 0x7F {
+                out.push_str(&format!("\\x{:02x}", r));
+            } else if r < 0x10000 {
+                out.push_str(&format!("\\u{:04x}", r));
+            } else {
+                out.push_str(&format!("\\U{:08x}", r));
+            }
+        }
+    }
+}
+
+/// `strconv.Quote` over raw bytes (invalid UTF-8 bytes become `\xHH`).
+pub fn quote_bytes(b: &[u8]) -> String {
+    let mut out = String::with_capacity(b.len() + 2);
+    out.push('"');
+    let mut i = 0;
+    while i < b.len() {
+        let (r, n) = decode_rune(&b[i..]);
+        match r {
+            None => out.push_str(&format!("\\x{:02x}", b[i])),
+            Some(c) => push_escaped_rune(&mut out, c, '"'),
+        }
+        i += n;
+    }
+    out.push('"');
+    out
+}
+
+/// `strconv.Quote` of a string (`%q`).
+pub fn quote(s: &str) -> String {
+    quote_bytes(s.as_bytes())
+}
+
+/// `strconv.Quote` over raw bytes, returning UTF-8 bytes.
+pub fn quote_raw_bytes(b: &[u8]) -> Vec<u8> {
+    quote_bytes(b).into_bytes()
+}
+
+/// Go's `encoding/json` scanner `quoteChar`: a single byte widened to a rune.
+pub fn quote_char(c: u8) -> String {
+    if c == b'\'' {
+        return "'\\''".to_string();
+    }
+    if c == b'"' {
+        return "'\"'".to_string();
+    }
+    let mut s = String::new();
+    push_escaped_rune(&mut s, c as char, '"');
+    format!("'{}'", s)
+}
+
+/// `filepath.Dir` / `path.Dir` (Unix).
+pub fn dir(path: &str) -> String {
+    let i = path.rfind('/').map(|i| i + 1).unwrap_or(0);
+    clean(&path[..i])
+}
+
+/// `filepath.Base` / `path.Base` (Unix).
+pub fn base(path: &str) -> String {
+    if path.is_empty() {
+        return ".".to_string();
+    }
+    let t = path.trim_end_matches('/');
+    if t.is_empty() {
+        return "/".to_string();
+    }
+    match t.rfind('/') {
+        Some(i) => t[i + 1..].to_string(),
+        None => t.to_string(),
+    }
+}
+
+/// `filepath.Join` over raw byte paths (Unix).
+pub fn join_bytes(parts: &[&[u8]]) -> Vec<u8> {
+    let kept: Vec<&[u8]> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    crate::goexec::clean(&kept.join(&b'/'))
+}
+
+/// `filepath.Dir` over raw byte paths (Unix).
+pub fn dir_bytes(path: &[u8]) -> Vec<u8> {
+    let cut = path
+        .iter()
+        .rposition(|&b| b == b'/')
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    crate::goexec::clean(&path[..cut])
+}
+
+/// `filepath.Base` over raw byte paths (Unix).
+pub fn base_bytes(path: &[u8]) -> Vec<u8> {
+    if path.is_empty() {
+        return b".".to_vec();
+    }
+    let mut p = path;
+    while p.len() > 1 && p.ends_with(b"/") {
+        p = &p[..p.len() - 1];
+    }
+    if p == b"/" {
+        return b"/".to_vec();
+    }
+    match p.iter().rposition(|&b| b == b'/') {
+        Some(i) => p[i + 1..].to_vec(),
+        None => p.to_vec(),
+    }
+}
+
+/// `os.ReadFile` with Go's error text (`"open P: ..."` or `"read P: ..."`).
+pub fn read_file(path: &str) -> Result<Vec<u8>, (String, io::Error)> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| (path_error("open", path, &e), e))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)
+        .map_err(|e| (path_error("read", path, &e), e))?;
+    Ok(buf)
+}
+
+/// `os.Getwd` returning raw bytes: `$PWD` when it names the current directory, else `getcwd`.
+pub fn getwd_bytes() -> Result<Vec<u8>, String> {
+    let dot = std::fs::metadata(".").map_err(|e| path_error("stat", ".", &e))?;
+    if let Some(pwd) = std::env::var_os("PWD") {
+        let bytes = pwd.as_bytes();
+        if bytes.first() == Some(&b'/') {
+            if let Ok(d) = std::fs::metadata(&pwd) {
+                if d.dev() == dot.dev() && d.ino() == dot.ino() {
+                    return Ok(bytes.to_vec());
+                }
+            }
+        }
+    }
+    std::env::current_dir()
+        .map(|p| p.as_os_str().as_bytes().to_vec())
+        .map_err(|e| format!("getwd: {}", errno_text(&e)))
+}
+
+/// `os.Getwd`: `$PWD` when it names the current directory, else `getcwd`.
+pub fn getwd() -> Result<String, String> {
+    getwd_bytes().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+#[cfg(target_os = "macos")]
+const SIGNALS: [&str; 31] = [
+    "hangup",
+    "interrupt",
+    "quit",
+    "illegal instruction",
+    "trace/BPT trap",
+    "abort trap",
+    "EMT trap",
+    "floating point exception",
+    "killed",
+    "bus error",
+    "segmentation fault",
+    "bad system call",
+    "broken pipe",
+    "alarm clock",
+    "terminated",
+    "urgent I/O condition",
+    "suspended (signal)",
+    "suspended",
+    "continued",
+    "child exited",
+    "stopped (tty input)",
+    "stopped (tty output)",
+    "I/O possible",
+    "cputime limit exceeded",
+    "filesize limit exceeded",
+    "virtual timer expired",
+    "profiling timer expired",
+    "window size changes",
+    "information request",
+    "user defined signal 1",
+    "user defined signal 2",
+];
+
+#[cfg(not(target_os = "macos"))]
+const SIGNALS: [&str; 31] = [
+    "hangup",
+    "interrupt",
+    "quit",
+    "illegal instruction",
+    "trace/breakpoint trap",
+    "aborted",
+    "bus error",
+    "floating point exception",
+    "killed",
+    "user defined signal 1",
+    "segmentation fault",
+    "user defined signal 2",
+    "broken pipe",
+    "alarm clock",
+    "terminated",
+    "stack fault",
+    "child exited",
+    "continued",
+    "stopped (signal)",
+    "stopped",
+    "stopped (tty input)",
+    "stopped (tty output)",
+    "urgent I/O condition",
+    "CPU time limit exceeded",
+    "file size limit exceeded",
+    "virtual timer expired",
+    "profiling timer expired",
+    "window changed",
+    "I/O possible",
+    "power failure",
+    "bad system call",
+];
+
+/// Go's `syscall.Signal.String()`.
+pub fn signal_name(sig: i32) -> String {
+    if sig >= 1 && (sig as usize) <= SIGNALS.len() {
+        SIGNALS[sig as usize - 1].to_string()
+    } else {
+        format!("signal {}", sig)
+    }
+}
+
+/// Go's `os.ProcessState.String()`, which is also an `*exec.ExitError`'s text.
+pub fn exit_status_string(st: &ExitStatus) -> String {
+    let mut res = if let Some(code) = st.code() {
+        format!("exit status {}", code)
+    } else if let Some(sig) = st.signal() {
+        format!("signal: {}", signal_name(sig))
+    } else {
+        String::new()
+    };
+    if st.core_dumped() {
+        res.push_str(" (core dumped)");
+    }
+    res
 }
 
 #[cfg(test)]
@@ -356,14 +674,89 @@ mod tests {
         }
 
         // Byte-by-byte Go-style lossy progression from delivery/gen.
-        let mut out = String::new();
-        let bytes = b"\xe2\x82a";
-        let mut i = 0;
-        while i < bytes.len() {
-            let (r, n) = decode_rune(&bytes[i..]);
-            out.push(r.unwrap_or('\u{FFFD}'));
-            i += n;
+        assert_eq!(go_lossy(b"\xe2\x82a"), "\u{FFFD}\u{FFFD}a");
+        assert_eq!(go_lossy(b"plain utf8 \xc3\xa9"), "plain utf8 \u{00e9}");
+    }
+
+    #[test]
+    fn quote_and_print_match_go() {
+        assert_eq!(quote("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+        assert_eq!(quote("é\u{a0}\u{200b}"), "\"é\\u00a0\\u200b\"");
+        assert_eq!(quote("\u{10fffd}"), "\"\\U0010fffd\"");
+        assert_eq!(quote_bytes(b"a\xffb"), "\"a\\xffb\"");
+        assert_eq!(
+            quote_raw_bytes(b"actions/checkout"),
+            b"\"actions/checkout\""
+        );
+        assert_eq!(
+            quote_raw_bytes(b"\x07\x0b\x01\x7f"),
+            b"\"\\a\\v\\x01\\x7f\""
+        );
+        assert_eq!(quote_raw_bytes(b"\xed\xa0\x80"), b"\"\\xed\\xa0\\x80\"");
+        assert_eq!(quote_bytes(b"\xef\xbf\xbd"), "\"\u{FFFD}\"");
+
+        assert_eq!(quote_char(b'x'), "'x'");
+        assert_eq!(quote_char(0xEF), "'ï'");
+        assert_eq!(quote_char(0x80), "'\\u0080'");
+        assert_eq!(quote_char(0xAD), "'\\u00ad'");
+        assert_eq!(quote_char(b'\''), "'\\''");
+        assert_eq!(quote_char(b'"'), "'\"'");
+        for b in 0u8..=255 {
+            let expected = match b {
+                b'\'' => "'\\''".to_string(),
+                b'"' => "'\"'".to_string(),
+                b'\\' => "'\\\\'".to_string(),
+                0x07 => "'\\a'".to_string(),
+                0x08 => "'\\b'".to_string(),
+                b'\t' => "'\\t'".to_string(),
+                b'\n' => "'\\n'".to_string(),
+                0x0b => "'\\v'".to_string(),
+                0x0c => "'\\f'".to_string(),
+                b'\r' => "'\\r'".to_string(),
+                _ if b < 0x20 || b == 0x7f => format!("'\\x{:02x}'", b),
+                _ if b < 0x7f => format!("'{}'", b as char),
+                _ if b <= 0xa0 || b == 0xad => format!("'\\u{:04x}'", b),
+                _ => format!("'{}'", char::from(b)),
+            };
+            assert_eq!(quote_char(b), expected, "quote_char({b:#04x})");
         }
-        assert_eq!(out, "\u{FFFD}\u{FFFD}a");
+
+        assert!(is_print_char('é'));
+        assert!(!is_print(0x0378));
+        assert!(is_space('\u{3000}' as u32));
+        assert!(!is_space('a' as u32));
+    }
+
+    #[test]
+    fn paths_read_and_signals_match_go() {
+        assert_eq!(dir("a/b/c.yaml"), "a/b");
+        assert_eq!(dir("c.yaml"), ".");
+        assert_eq!(base(""), ".");
+        assert_eq!(base("///"), "/");
+        assert_eq!(base("a/b/"), "b");
+
+        assert_eq!(join_bytes(&[b"", b""]), b"");
+        assert_eq!(
+            join_bytes(&[b"/ws/", b".github/workflows"]),
+            b"/ws/.github/workflows"
+        );
+        assert_eq!(dir_bytes(b"/a/b"), b"/a");
+        assert_eq!(dir_bytes(b"/"), b"/");
+        assert_eq!(dir_bytes(b"a"), b".");
+        assert_eq!(base_bytes(b"/a/b/"), b"b");
+        assert_eq!(base_bytes(b"/"), b"/");
+        assert_eq!(base_bytes(b""), b".");
+
+        let e = io::Error::from_raw_os_error(2);
+        assert_eq!(
+            path_error_bytes("open", b"/missing", &e),
+            b"open /missing: no such file or directory"
+        );
+        assert!(read_file("/definitely/not/here").is_err());
+
+        assert!(getwd().is_ok());
+        assert!(getwd_bytes().is_ok());
+        assert_eq!(signal_name(9), "killed");
+        assert_eq!(signal_name(999), "signal 999");
     }
 }

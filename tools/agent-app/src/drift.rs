@@ -550,11 +550,11 @@ pub fn check(
     // {inst.get("id"): inst}: the last installation with an id wins it.
     for inst in &installations {
         if !inst.is_obj() {
-            return Err(Crash::no_get(inst));
+            return Err(Crash::attribute(inst, "get"));
         }
         let id = field(inst, "id");
         if matches!(id, Value::Arr(_) | Value::Obj(_)) {
-            return Err(Crash::unhashable(&id));
+            return Err(pyerr::unhashable(&id));
         }
     }
     for a in agents {
@@ -602,7 +602,7 @@ pub fn check(
         }
         let app = field(inst, "app_id");
         if matches!(app, Value::Arr(_) | Value::Obj(_)) {
-            return Err(Crash::unhashable(&app));
+            return Err(pyerr::unhashable(&app));
         }
         if !agents.iter().any(|a| py_eq(&app, &int(&a.app_id))) {
             results.push((

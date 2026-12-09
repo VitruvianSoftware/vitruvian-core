@@ -27,7 +27,7 @@
 //! or control characters reads and errors exactly as the Go one does.
 
 pub mod cli;
-pub mod goprint;
+pub use vitruvian_gocompat::goprint;
 pub mod gostd;
 
 use gostd::{join, path_error, quote, scan_lines, trim_space, ERR_TOO_LONG};

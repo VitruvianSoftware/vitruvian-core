@@ -24,53 +24,16 @@
 //! has no Python frames to show.
 
 use crate::json::Value;
-use crate::pystr;
+pub use vitruvian_pycompat::pyerr::Crash;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Crash {
-    pub class: String,
-    pub msg: String,
-}
-
-impl Crash {
-    pub fn new(class: &str, msg: impl Into<String>) -> Crash {
-        Crash {
-            class: class.into(),
-            msg: msg.into(),
-        }
-    }
-
-    /// The traceback Python prints for this exception.
-    pub fn traceback(&self) -> String {
-        format!(
-            "Traceback (most recent call last):\n  File \"<rust port>\", line 0, in <module>\n{}: {}\n",
-            self.class, self.msg
-        )
-    }
-
-    /// `value.get(...)` on something that is not a dict.
-    pub fn no_get(v: &Value) -> Crash {
-        Crash::new(
-            "AttributeError",
-            format!("'{}' object has no attribute 'get'", v.type_name()),
-        )
-    }
-
-    /// Hashing a list or a dict, to key a dict or test a set.
-    pub fn unhashable(v: &Value) -> Crash {
-        Crash::new("TypeError", format!("unhashable type: '{}'", v.type_name()))
-    }
+/// Hashing a list or a dict, to key a dict or test a set.
+pub fn unhashable(v: &Value) -> Crash {
+    Crash::new("TypeError", format!("unhashable type: '{}'", v.type_name()))
 }
 
 /// `str(OSError)` for an error about a file: `[Errno N] text: 'name'`.
 pub fn os_error_with_name(err: &std::io::Error, filename: &str) -> String {
-    let code = err.raw_os_error().unwrap_or(0);
-    let text = err.to_string();
-    let text = match text.rfind(" (os error ") {
-        Some(i) => text[..i].to_string(),
-        None => text,
-    };
-    format!("[Errno {}] {}: {}", code, text, pystr::repr_str(filename))
+    Crash::os(err, Some(filename)).msg
 }
 
 /// `bytes.decode("utf-8")`, failing with the UnicodeDecodeError Python

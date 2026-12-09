@@ -40,41 +40,9 @@ pub type BazelRunner<'a> = dyn FnMut(&[String]) -> Result<Vec<u8>, String> + 'a;
 
 /// LookPath, for a bare command name.
 fn look_path(file: &str) -> Result<String, String> {
-    use std::os::unix::fs::PermissionsExt;
-    let find = |p: &str| -> Result<(), std::io::Error> {
-        let m = std::fs::metadata(p)?;
-        if m.is_dir() {
-            return Err(std::io::Error::from_raw_os_error(21));
-        }
-        if m.permissions().mode() & 0o111 != 0 {
-            return Ok(());
-        }
-        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-    };
-    let path = std::env::var("PATH").unwrap_or_default();
-    // filepath.SplitList: an empty PATH has no entries.
-    let dirs: Vec<&str> = if path.is_empty() {
-        Vec::new()
-    } else {
-        path.split(':').collect()
-    };
-    for d in dirs {
-        let d = if d.is_empty() { "." } else { d };
-        let p = gostd::join(&[d, file]);
-        if find(&p).is_ok() {
-            if !gostd::is_abs(&p) {
-                return Err(format!(
-                    "exec: {}: cannot run executable found relative to current directory",
-                    gostd::q(file)
-                ));
-            }
-            return Ok(p);
-        }
-    }
-    Err(format!(
-        "exec: {}: executable file not found in $PATH",
-        gostd::q(file)
-    ))
+    vitruvian_gocompat::goexec::look_path(file.as_bytes())
+        .map(|b| gostd::go_lossy(&b))
+        .map_err(|e| gostd::go_lossy(&e.go_string()))
 }
 
 /// execBazel: the production runner, with exec.Cmd's error text.
