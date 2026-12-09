@@ -85,8 +85,8 @@
 
   <rect x="822" y="150" width="216" height="90" rx="5" class="card-bg" />
   <text x="836" y="174" class="box-head">mcpservers.org (+ wong2)</text>
-  <text x="836" y="196" class="code">Slack (Approved &amp; live)</text>
-  <text x="836" y="214" class="code">Roborock (Approved &amp; live)</text>
+  <text x="836" y="196" class="code">3 of 3 approved &amp; live</text>
+  <text x="836" y="214" class="box-body">Slack · Roborock · Tesla</text>
   <text x="836" y="229" class="box-body">Covers wong2 awesome list</text>
 
   <!-- Row 2 Cards -->
@@ -123,9 +123,9 @@
   <text x="724" y="484" class="box-body">gh-watch · orchestrator · roborock · tesla</text>
 
   <rect x="366" y="508" width="328" height="76" rx="5" class="card-bg" />
-  <text x="380" y="532" class="box-head">Queued Directory Reviews</text>
-  <text x="380" y="552" class="code">Glama: Roborock pending review</text>
-  <text x="380" y="570" class="box-body">mcpservers.org: Tesla queued</text>
+  <text x="380" y="532" class="box-head">Glama Moderation Queue</text>
+  <text x="380" y="552" class="code">vitruvian-roborock-mcp</text>
+  <text x="380" y="570" class="box-body">Submitted &amp; awaiting Glama review</text>
 
   <rect x="710" y="508" width="328" height="76" rx="5" class="card-bg" />
   <text x="724" y="532" class="box-head">Upstream Catalog Crawlers</text>
