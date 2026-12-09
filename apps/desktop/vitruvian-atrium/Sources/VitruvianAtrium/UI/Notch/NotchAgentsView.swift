@@ -807,7 +807,7 @@ private struct NotchAgentSpendCard: View {
         providers.count == 1 ? snapshot.credits[providers[0]] : snapshot.credits[.claude]
     }
     private var scopedCostMetrics: AgentCostMetrics? {
-        providers.count == 1 ? snapshot.effectiveCostMetrics(for: providers[0]) : snapshot.costMetrics[.claude]
+        snapshot.effectiveCostMetrics(for: providers)
     }
 
     var body: some View {
@@ -1026,7 +1026,7 @@ private struct NotchAgentTrendCard: View {
     }
 
     private var scopedCostMetrics: AgentCostMetrics? {
-        providers.count == 1 ? snapshot.effectiveCostMetrics(for: providers[0]) : snapshot.costMetrics[.claude]
+        snapshot.effectiveCostMetrics(for: providers)
     }
 
     private var buckets: [AgentBucket] {
