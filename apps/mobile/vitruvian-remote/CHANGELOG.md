@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.78](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.77...vitruvian-remote-v0.1.78) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** sign the Hub screen in again when its session expires ([#6186](https://github.com/VitruvianSoftware/vitruvian-core/issues/6186)) ([2d92f80](https://github.com/VitruvianSoftware/vitruvian-core/commit/2d92f80bcde9ef2959e470fb3243aaa3f12277b8))
+
 ## [0.1.77](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.76...vitruvian-remote-v0.1.77) (2026-12-09)
 
 
