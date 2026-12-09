@@ -168,6 +168,14 @@ app.api(
     }),
   "GET",
 );
+app.api(
+  "/openui-runtime.mjs",
+  () =>
+    new Response(readLocal(join("lib", "openui-runtime.mjs")), {
+      contentType: "text/javascript",
+    }),
+  "GET",
+);
 
 app.api(
   "/api/state",

@@ -29,6 +29,10 @@
 # apps/antigravity/hook_json_helper.rs by //apps/antigravity:hooks-gen
 # because each plugin installs standalone and compiles hooks/src with bare rustc.
 apps/antigravity/plugins/*/hooks/src/json.rs
+# Antigravity plugins' OpenUI JS runtime, generated from
+# packages/openui/js/openui-runtime.mjs by //apps/antigravity:hooks-gen
+# because each plugin installs standalone and serves the sidecar with Node.js.
+apps/antigravity/plugins/*/sidecars/panel/lib/openui-runtime.mjs
 # sync-site-tools keeps its private JSON on purpose. It needs Python's exact
 # comparison, printing and lone-surrogate behaviour, which pycompat does not
 # provide. Moving it (#5396, closed) added 73 lines of code instead of removing any.

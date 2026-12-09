@@ -32,6 +32,7 @@ UNLISTED_HOOK_FILES = glob(
         "plugins/*/hooks/rust-hook.sh",
         "plugins/*/hooks/rust-hook_test.sh",
         "plugins/*/hooks/src/json.rs",
+        "plugins/*/sidecars/panel/lib/openui-runtime.mjs",
     ],
     allow_empty = True,
 )
@@ -112,6 +113,7 @@ rust_test(
         "hook_json_helper.rs",
         "hook_rust_hook.sh",
         "hook_rust_hook_test.sh",
+        "//packages/openui:js/openui-runtime.mjs",
     ] + CONFORMANCE + UNLISTED_HOOK_FILES,
     edition = "2021",
     env = dict(

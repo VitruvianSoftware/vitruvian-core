@@ -70,6 +70,7 @@ js_library(
         "sidecars/panel/lib/logs.mjs",
         "sidecars/panel/lib/notices.mjs",
         "sidecars/panel/lib/openui.mjs",
+        "sidecars/panel/lib/openui-runtime.mjs",
         "sidecars/panel/lib/pace.mjs",
         "sidecars/panel/lib/reviews.mjs",
         "sidecars/panel/lib/store.mjs",
@@ -211,6 +212,7 @@ rust_library(
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
     deps = [
+        "//packages/openui:vitruvian_openui",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -310,6 +312,7 @@ filegroup(
             "hooks.json",
             "hooks/*.sh",
             "hooks/src/json.rs",
+            "sidecars/panel/lib/openui-runtime.mjs",
         ],
         allow_empty = True,
     ),

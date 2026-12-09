@@ -100,6 +100,7 @@ rust_library(
     rustc_flags = ["-Copt-level=3"],
     deps = [
         ":security_check_lib",
+        "//packages/openui:vitruvian_openui",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -152,6 +153,7 @@ js_library(
     srcs = [
         "sidecars/panel/lib/core.mjs",
         "sidecars/panel/lib/openui.mjs",
+        "sidecars/panel/lib/openui-runtime.mjs",
     ],
 )
 
@@ -228,6 +230,7 @@ filegroup(
             "hooks.json",
             "hooks/*.sh",
             "hooks/src/json.rs",
+            "sidecars/panel/lib/openui-runtime.mjs",
         ],
         allow_empty = True,
     ),
