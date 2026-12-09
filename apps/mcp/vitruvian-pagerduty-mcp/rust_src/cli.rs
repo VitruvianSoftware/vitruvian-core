@@ -71,6 +71,8 @@ const BOOL_FLAGS: &[&str] = &[
     "--no-verify",
     "--token",
     "--token-stdin",
+    "--confidential",
+    "--client-secret-stdin",
     "--replace",
     "--help",
     "-h",
@@ -84,10 +86,13 @@ pub fn help_text() -> String {
 Usage: pdctl <command> [options]
 
 Setup
-  setup [--token] [--region us|eu]   Store a User API Token (hidden prompt, piped
-                                     stdin, or PAGERDUTY_USER_API_TOKEN; never argv)
-  login [--region us|eu] [--client-id ID] [--no-open]
-                                     OAuth 2.1 + PKCE in the browser
+  setup [--token] [--region us|eu]   Store a User API Token (uses REST API v2;
+                                     hidden prompt, piped stdin, or
+                                     PAGERDUTY_USER_API_TOKEN; never argv)
+  login [--region us|eu] [--client-id ID] [--port N] [--scope LIST]
+        [--confidential] [--client-secret-stdin] [--no-open]
+                                     OAuth 2.1 + PKCE in the browser for
+                                     mcp.pagerduty.com (default port 8765)
   logout                             Forget stored credentials
   doctor [--json] [--offline]        Check setup, credentials and the MCP endpoint
   install [--agents LIST]            Add the plugin to claude-code, antigravity,
@@ -172,6 +177,9 @@ pub fn parse_args(argv: &[String]) -> Result<Args, String> {
             }
             if k == "--token" {
                 return Err("refusing a token on the command line (it would land in shell history): run `pdctl setup --token` and paste it at the prompt, pipe it on stdin, or set PAGERDUTY_USER_API_TOKEN".to_string());
+            }
+            if k == "--client-secret" {
+                return Err("refusing a client secret on the command line (it would land in shell history): pass `--confidential`, `--client-secret-stdin`, or set PAGERDUTY_OAUTH_CLIENT_SECRET".to_string());
             }
         }
         if VALUE_FLAGS.contains(&arg.as_str()) {
@@ -272,7 +280,7 @@ pub fn run(argv: &[String]) -> i32 {
             }
             Err(e) => fail(true, &e),
         },
-        "tools" => match ctx.connect().and_then(|c| c.list_tools()) {
+        "tools" => match ctx.connect().and_then(|c| c.tools()) {
             Ok(tools) => {
                 if json_out {
                     print_json(
@@ -391,12 +399,33 @@ fn cmd_login(ctx: &Ctx, args: &Args) -> i32 {
     }
     let cfg = Config::load(&ctx.paths);
     let port = match args.num("--port") {
-        Ok(p) => p.unwrap_or(0) as u16,
+        Ok(Some(p)) if p <= u16::MAX as u64 => p as u16,
+        Ok(Some(p)) => return fail(false, &format!("port out of range: {p}")),
+        Ok(None) => cfg.oauth_port.unwrap_or(auth::DEFAULT_OAUTH_PORT),
         Err(e) => return fail(false, &e),
+    };
+    let scopes = if args.has("--scope") {
+        Some(args.list("--scope"))
+    } else {
+        None
+    };
+    let env_secret = std::env::var("PAGERDUTY_OAUTH_CLIENT_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string());
+    let client_secret = if args.has("--confidential") || args.has("--client-secret-stdin") {
+        match auth::read_client_secret() {
+            Ok(s) => Some(s),
+            Err(e) => return fail(false, &e),
+        }
+    } else {
+        env_secret
     };
     let opts = auth::LoginOptions {
         port,
         client_id: args.get("--client-id").map(str::to_string),
+        client_secret,
+        scopes,
         ..Default::default()
     };
     let no_open = args.has("--no-open");
@@ -658,7 +687,7 @@ fn cmd_runbooks(ctx: &Ctx, args: &Args) -> i32 {
                 }
                 match ctx
                     .connect()
-                    .and_then(|c| actions::match_for_incident(ctx, &c, inc))
+                    .and_then(|c| actions::match_for_incident(ctx, &*c, inc))
                 {
                     Ok(v) => v,
                     Err(e) => return fail(json_out, &e.to_string()),

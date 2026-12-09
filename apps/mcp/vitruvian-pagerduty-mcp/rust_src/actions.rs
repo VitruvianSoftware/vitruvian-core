@@ -29,10 +29,12 @@ use crate::auth;
 use crate::cache;
 use crate::config::{self, Config, Credentials, Paths};
 use crate::remote_mcp::{self, Backend, McpError, RemoteMcp, ToolInfo};
+use crate::rest_backend::RestBackend;
 use crate::runbooks::{self, MatchInput, Runbook};
 use crate::util;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Everything a command needs.
 #[derive(Debug, Clone)]
@@ -65,16 +67,26 @@ impl Ctx {
     }
 
     /// A client with resolved credentials.
-    pub fn connect(&self) -> Result<RemoteMcp, McpError> {
+    ///
+    /// User API Tokens talk to PagerDuty's REST API v2 directly (unless an
+    /// explicit `--endpoint` override is configured for testing or a custom
+    /// MCP proxy), because `mcp.pagerduty.com` only accepts OAuth 2.1 tokens.
+    pub fn connect(&self) -> Result<Arc<dyn Backend>, McpError> {
         let auth = auth::resolve(&self.paths, &self.cfg).map_err(McpError::Refused)?;
         let Some(auth) = auth else {
             return Err(McpError::NotConfigured);
         };
-        RemoteMcp::new(
+        if auth.mode == "token" && self.cfg.endpoint.is_none() {
+            return Ok(Arc::new(RestBackend::new(
+                &self.cfg.api_base(),
+                auth.header,
+            )?));
+        }
+        Ok(Arc::new(RemoteMcp::new(
             &self.cfg.endpoint(),
             &self.cfg.api_base(),
             Some(auth.header),
-        )
+        )?))
     }
 }
 
@@ -142,8 +154,13 @@ pub fn adapt_args(tool: &ToolInfo, args: Map<String, Value>) -> Value {
     if top_props.is_empty() {
         return json!({});
     }
-    if args.keys().any(|k| top_props.contains_key(k)) {
-        return Value::Object(filter_to(&args, top_props));
+    let mut out = filter_to(&args, top_props);
+    let rest: Map<String, Value> = args
+        .into_iter()
+        .filter(|(k, _)| !top_props.contains_key(k))
+        .collect();
+    if rest.is_empty() {
+        return Value::Object(out);
     }
     let wrappers: Vec<(&String, &Value)> = top_props
         .iter()
@@ -154,16 +171,22 @@ pub fn adapt_args(tool: &ToolInfo, args: Map<String, Value>) -> Value {
         .collect();
     if wrappers.len() == 1 {
         let (name, s) = wrappers[0];
-        let inner = resolve_ref(&root, s);
-        let inner_args = match props(inner) {
-            Some(p) => filter_to(&args, p),
-            None => args,
-        };
-        let mut out = Map::new();
-        out.insert(name.clone(), Value::Object(inner_args));
+        if !out.contains_key(name) {
+            let inner = resolve_ref(&root, s);
+            let inner_args = match props(inner) {
+                Some(p) => filter_to(&rest, p),
+                None => rest,
+            };
+            if !inner_args.is_empty() || out.is_empty() {
+                out.insert(name.clone(), Value::Object(inner_args));
+            }
+        }
         return Value::Object(out);
     }
-    Value::Object(args)
+    if !out.is_empty() {
+        return Value::Object(out);
+    }
+    Value::Object(rest)
 }
 
 fn find_tool<'a>(tools: &'a [ToolInfo], names: &[&str]) -> Option<&'a ToolInfo> {
@@ -256,6 +279,12 @@ fn ref_obj(v: Option<&Value>) -> Value {
 pub fn normalize_user(v: &Value) -> Value {
     let u = v.get("user").unwrap_or(v);
     if !u.is_object() {
+        return Value::Null;
+    }
+    if util::str_field(u, "id").is_none()
+        && ref_name(Some(u)).is_none()
+        && util::str_field(u, "email").is_none()
+    {
         return Value::Null;
     }
     json!({
@@ -386,6 +415,17 @@ pub fn normalize_oncall(v: &Value, me: Option<&str>) -> Value {
     })
 }
 
+fn tool_args_with_action(t: &ToolInfo, action: &str, inner: Value) -> Map<String, Value> {
+    let mut a = args(inner);
+    let schema = t.input_schema();
+    if let Some(p) = props(&schema) {
+        if p.contains_key("action") && !a.contains_key("action") {
+            a.insert("action".to_string(), json!(action));
+        }
+    }
+    a
+}
+
 /// Build a fresh snapshot from the remote tools. Partial failures are listed
 /// in `errors` rather than failing the whole snapshot.
 pub fn build_snapshot(backend: &dyn Backend, ctx: &Ctx) -> Result<Value, McpError> {
@@ -406,14 +446,18 @@ pub fn build_snapshot(backend: &dyn Backend, ctx: &Ctx) -> Result<Value, McpErro
     let me = user.get("id").and_then(Value::as_str).map(str::to_string);
 
     let mut incidents: Vec<Value> = Vec::new();
-    match find_tool(&tools, &["list_incidents"]) {
+    match find_tool(&tools, &["list_incidents", "browse_incidents"]) {
         Some(t) => {
-            let a = args(json!({
-                "status": ["triggered", "acknowledged"],
-                "statuses": ["triggered", "acknowledged"],
-                "request_scope": "all",
-                "limit": 100,
-            }));
+            let a = tool_args_with_action(
+                t,
+                "list",
+                json!({
+                    "status": ["triggered", "acknowledged"],
+                    "statuses": ["triggered", "acknowledged"],
+                    "request_scope": "all",
+                    "limit": 100,
+                }),
+            );
             match call_payload(backend, t, a) {
                 Ok(v) => {
                     incidents = extract_list(&v, &["incidents"])
@@ -431,7 +475,7 @@ pub fn build_snapshot(backend: &dyn Backend, ctx: &Ctx) -> Result<Value, McpErro
                     if matches!(e, McpError::Unauthorized(_) | McpError::NotConfigured) {
                         return Err(e);
                     }
-                    errors.push(format!("list_incidents: {e}"));
+                    errors.push(format!("{}: {e}", t.name));
                 }
             }
         }
@@ -439,28 +483,30 @@ pub fn build_snapshot(backend: &dyn Backend, ctx: &Ctx) -> Result<Value, McpErro
     }
 
     let mut services: Vec<Value> = Vec::new();
-    if let Some(t) = find_tool(&tools, &["list_services"]) {
-        match call_payload(backend, t, args(json!({"limit": 100}))) {
+    if let Some(t) = find_tool(&tools, &["list_services", "browse_services"]) {
+        let a = tool_args_with_action(t, "list", json!({"limit": 100}));
+        match call_payload(backend, t, a) {
             Ok(v) => {
                 services = extract_list(&v, &["services"])
                     .iter()
                     .map(|x| normalize_service(x, &incidents))
                     .collect()
             }
-            Err(e) => errors.push(format!("list_services: {e}")),
+            Err(e) => errors.push(format!("{}: {e}", t.name)),
         }
     }
 
     let mut oncalls: Vec<Value> = Vec::new();
-    if let Some(t) = find_tool(&tools, &["list_oncalls"]) {
-        match call_payload(backend, t, args(json!({"limit": 100, "earliest": true}))) {
+    if let Some(t) = find_tool(&tools, &["list_oncalls", "browse_schedules"]) {
+        let a = tool_args_with_action(t, "list_oncalls", json!({"limit": 100, "earliest": true}));
+        match call_payload(backend, t, a) {
             Ok(v) => {
                 oncalls = extract_list(&v, &["oncalls"])
                     .iter()
                     .map(|x| normalize_oncall(x, me.as_deref()))
                     .collect()
             }
-            Err(e) => errors.push(format!("list_oncalls: {e}")),
+            Err(e) => errors.push(format!("{}: {e}", t.name)),
         }
     }
 
@@ -506,7 +552,7 @@ pub fn snapshot(ctx: &Ctx, force: bool) -> Result<Value, String> {
     }
     cache::get_or_refresh(&ctx.paths, cache::TTL_SECS, force, || {
         let client = ctx.connect().map_err(|e| e.to_string())?;
-        build_snapshot(&client, ctx).map_err(|e| e.to_string())
+        build_snapshot(&*client, ctx).map_err(|e| e.to_string())
     })
 }
 
@@ -527,19 +573,35 @@ pub fn doctor(ctx: &Ctx, probe: bool) -> Value {
     let mut reachable = false;
     let mut user = Value::Null;
     let mut tools_count = Value::Null;
+    let uses_rest = creds.auth_mode() == Some("token") && ctx.cfg.endpoint.is_none();
+    let active_endpoint = if uses_rest {
+        ctx.cfg.api_base()
+    } else {
+        ctx.cfg.endpoint()
+    };
     if configured && probe {
         match ctx.connect() {
-            Ok(client) => match client.list_tools() {
+            Ok(client) => match client.tools() {
                 Ok(tools) => {
                     reachable = true;
                     authenticated = true;
                     tools_count = json!(tools.len());
-                    checks.push(json!({"name": "mcp", "ok": true, "detail": format!("{} tools at {}", tools.len(), ctx.cfg.endpoint())}));
                     if let Some(t) = find_tool(&tools, &["get_user_data", "get_current_user"]) {
-                        if let Ok(v) = call_payload(&client, t, Map::new()) {
+                        if let Ok(v) = call_payload(&*client, t, Map::new()) {
                             user = normalize_user(&v);
                         }
                     }
+                    let detail = if uses_rest && user.is_null() {
+                        format!(
+                            "{} tools via REST API v2 at {active_endpoint} (General Access key; reads work, User API Token recommended for writes)",
+                            tools.len()
+                        )
+                    } else if uses_rest {
+                        format!("{} tools via REST API v2 at {active_endpoint}", tools.len())
+                    } else {
+                        format!("{} tools at {active_endpoint}", tools.len())
+                    };
+                    checks.push(json!({"name": "mcp", "ok": true, "detail": detail}));
                 }
                 Err(e) => {
                     reachable = matches!(
@@ -565,7 +627,8 @@ pub fn doctor(ctx: &Ctx, probe: bool) -> Value {
         "auth_mode": creds.auth_mode(),
         "auth": {"method": creds.auth_mode(), "ok": authenticated},
         "region": ctx.cfg.region,
-        "endpoint": ctx.cfg.endpoint(),
+        "endpoint": active_endpoint,
+        "transport": if uses_rest { "rest_v2" } else { "mcp" },
         "user": user,
         "mcp_reachable": reachable,
         "remote_tools": tools_count,
@@ -690,12 +753,14 @@ impl ActionParams {
 
 fn manage_args(tool: &ToolInfo, id: &str, extra: Value) -> Map<String, Value> {
     let mut a = args(json!({"incident_ids": [id]}));
+    if tool.input_schema().to_string().contains("\"action\"") {
+        a.insert("action".to_string(), json!("update"));
+    }
     if let Some(m) = extra.as_object() {
         for (k, v) in m {
             a.insert(k.clone(), v.clone());
         }
     }
-    let _ = tool;
     a
 }
 
@@ -752,23 +817,36 @@ fn run_remote(backend: &dyn Backend, p: &ActionParams) -> Result<Value, McpError
             call_payload(backend, t, manage_args(t, id, Value::Object(extra)))
         }
         "note" => {
-            let t = find_tool(
+            let note = p.note.clone().unwrap_or_default();
+            if let Some(t) = find_tool(
                 &tools,
                 &[
                     "add_note_to_incident",
                     "create_incident_note",
                     "add_incident_note",
                 ],
-            )
-            .ok_or_else(|| {
-                McpError::Protocol("the remote server offers no note tool".to_string())
-            })?;
-            let note = p.note.clone().unwrap_or_default();
-            call_payload(
-                backend,
-                t,
-                args(json!({"incident_id": id, "note": note, "content": note})),
-            )
+            ) {
+                call_payload(
+                    backend,
+                    t,
+                    args(json!({"incident_id": id, "note": note, "content": note})),
+                )
+            } else if let Some(t) = find_tool(&tools, &["manage_incidents"])
+                .filter(|t| t.input_schema().to_string().contains("\"action\""))
+            {
+                let mut a = args(json!({
+                    "incident_ids": [id],
+                    "incident_id": id,
+                    "note": note,
+                    "content": note,
+                }));
+                a.insert("action".to_string(), json!("add_note"));
+                call_payload(backend, t, a)
+            } else {
+                return Err(McpError::Protocol(
+                    "the remote server offers no note tool".to_string(),
+                ));
+            }
         }
         "snooze" => {
             let secs = p.minutes.unwrap_or(60) * 60;
@@ -851,7 +929,7 @@ pub fn action(ctx: &Ctx, p: &ActionParams, source: &str) -> Value {
         return json!({"ok": false, "incident_id": p.incident_id, "action": p.action, "error": e, "result": Value::Null});
     }
     match ctx.connect() {
-        Ok(client) => run_action(ctx, &client, p, source),
+        Ok(client) => run_action(ctx, &*client, p, source),
         Err(e) => {
             json!({"ok": false, "incident_id": p.incident_id, "action": p.action, "error": e.to_string(), "error_code": e.code(), "result": Value::Null})
         }
@@ -865,13 +943,17 @@ pub fn match_for_incident(
     incident_id: &str,
 ) -> Result<Value, McpError> {
     let tools = backend.tools()?;
-    let t = find_tool(&tools, &["get_incident"]).ok_or_else(|| {
+    let t = find_tool(&tools, &["get_incident", "browse_incidents"]).ok_or_else(|| {
         McpError::Protocol("the remote server offers no get_incident tool".to_string())
     })?;
     let v = call_payload(
         backend,
         t,
-        args(json!({"incident_id": incident_id, "id": incident_id})),
+        tool_args_with_action(
+            t,
+            "get",
+            json!({"incident_id": incident_id, "id": incident_id}),
+        ),
     )?;
     let inc = v.get("incident").unwrap_or(&v).clone();
     let mut texts = Vec::new();
@@ -1213,5 +1295,135 @@ mod tests {
             .unwrap();
         assert_eq!(p.minutes, Some(60));
         assert!(ActionParams::from_json(&json!({"action": "delete"})).is_err());
+    }
+
+    #[test]
+    fn consolidated_browse_and_manage_tools_work() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+        let cap = seen.clone();
+        let server = mock::start(Arc::new(move |req| {
+            let j = req.json();
+            let method = j["method"].as_str().unwrap_or("");
+            let resp = |status: u16, hdrs: Vec<(&str, &str)>, body: Value| mock::Response {
+                status,
+                headers: hdrs
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                body: if body.is_null() {
+                    String::new()
+                } else {
+                    body.to_string()
+                },
+            };
+            match method {
+                "initialize" => resp(
+                    200,
+                    vec![
+                        ("mcp-session-id", "s-cons"),
+                        ("Content-Type", "application/json"),
+                    ],
+                    json!({"jsonrpc":"2.0","id":j["id"],"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"mock","version":"1"}}}),
+                ),
+                "notifications/initialized" => resp(204, vec![], Value::Null),
+                "tools/list" => resp(
+                    200,
+                    vec![("Content-Type", "application/json")],
+                    json!({"jsonrpc":"2.0","id":j["id"],"result":{"tools":[
+                        {"name":"get_user_data","inputSchema":{"type":"object","properties":{}}},
+                        {"name":"browse_incidents","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"query_model":{"type":"object","properties":{"status":{"type":"array"},"limit":{"type":"integer"}}}}}},
+                        {"name":"browse_services","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"query_model":{"type":"object","properties":{"limit":{"type":"integer"}}}}}},
+                        {"name":"browse_schedules","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"query_model":{"type":"object","properties":{"limit":{"type":"integer"}}}}}},
+                        {"name":"manage_incidents","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"incident_ids":{"type":"array"},"note":{"type":"string"},"status":{"type":"string"}}}}
+                    ]}}),
+                ),
+                "tools/call" => {
+                    let name = j["params"]["name"].as_str().unwrap_or("").to_string();
+                    let args = j["params"]["arguments"].clone();
+                    cap.lock().unwrap().push((name.clone(), args));
+                    let payload = match name.as_str() {
+                        "get_user_data" => json!({"user":{"id":"U1","name":"Ada","email":"a@b.c"}}),
+                        "browse_incidents" => {
+                            json!({"incidents":[{"id":"P1","incident_number":1,"title":"Down","status":"triggered","urgency":"high","service":{"id":"S1","summary":"Web"}}]})
+                        }
+                        "browse_services" => {
+                            json!({"services":[{"id":"S1","name":"Web","status":"critical"}]})
+                        }
+                        "browse_schedules" => json!({"oncalls":[]}),
+                        _ => json!({"ok":true}),
+                    };
+                    resp(
+                        200,
+                        vec![("Content-Type", "application/json")],
+                        json!({"jsonrpc":"2.0","id":j["id"],"result":{"content":[{"type":"text","text":payload.to_string()}]}}),
+                    )
+                }
+                _ => resp(404, vec![], json!({})),
+            }
+        }));
+        let ctx = ctx_for(&server, "consolidated");
+        let snap = build_snapshot(&*ctx.connect().unwrap(), &ctx).unwrap();
+        assert_eq!(snap["incidents"].as_array().unwrap().len(), 1);
+        assert_eq!(snap["services"].as_array().unwrap().len(), 1);
+
+        let r = action(
+            &ctx,
+            &ActionParams {
+                action: "note".into(),
+                incident_id: "P1".into(),
+                note: Some("investigating".into()),
+                ..Default::default()
+            },
+            "cli",
+        );
+        assert_eq!(r["ok"], true);
+        let calls = seen.lock().unwrap();
+        assert!(calls.iter().any(|(n, a)| n == "browse_incidents"
+            && a["action"] == "list"
+            && a["query_model"]["status"] == json!(["triggered", "acknowledged"])));
+        assert!(calls.iter().any(|(n, a)| n == "manage_incidents"
+            && a["action"] == "add_note"
+            && a["note"] == "investigating"));
+    }
+
+    #[test]
+    fn user_api_token_without_endpoint_uses_rest_backend() {
+        let server = mock::start(Arc::new(|req| {
+            let body = if req.path == "/users/me" {
+                json!({"user":{"id":"U99","name":"Token User","email":"t@example.com"}})
+            } else {
+                json!({})
+            };
+            mock::Response {
+                status: 200,
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: body.to_string(),
+            }
+        }));
+        let dir = temp_dir("token-rest");
+        let paths = Paths::at(dir.join("home"));
+        paths.ensure().unwrap();
+        Config {
+            endpoint: None,
+            api_base: Some(server.url.clone()),
+            ..Config::default()
+        }
+        .save(&paths)
+        .unwrap();
+        Credentials {
+            api_token: Some("pd-token-1234567890".into()),
+            oauth: None,
+        }
+        .save(&paths)
+        .unwrap();
+        let ctx = Ctx {
+            cfg: Config::load(&paths),
+            paths,
+            cwd: dir.join("cwd"),
+        };
+        let doc = doctor(&ctx, true);
+        assert_eq!(doc["authenticated"], true);
+        assert_eq!(doc["transport"], "rest_v2");
+        assert_eq!(doc["user"]["id"], "U99");
     }
 }

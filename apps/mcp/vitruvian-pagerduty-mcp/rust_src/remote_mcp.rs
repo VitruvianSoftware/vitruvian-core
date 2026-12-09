@@ -63,10 +63,19 @@ impl fmt::Display for McpError {
                 "PagerDuty is not set up yet: run `{}`",
                 config::SETUP_COMMAND
             ),
-            McpError::Unauthorized(_) => write!(
-                f,
-                "PagerDuty rejected the credentials (401/403): run `pdctl setup --token` or `pdctl login` again"
-            ),
+            McpError::Unauthorized(detail) => {
+                if detail.is_empty() {
+                    write!(
+                        f,
+                        "PagerDuty rejected the credentials (401/403): run `pdctl setup --token` or `pdctl login` again"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "PagerDuty rejected the credentials (401/403: {detail}): run `pdctl setup --token` or `pdctl login` again"
+                    )
+                }
+            }
             McpError::SessionExpired => write!(f, "the MCP session expired"),
             McpError::Http(code, body) => write!(f, "HTTP {code}: {body}"),
             McpError::Transport(m) => write!(f, "network error: {m}"),
@@ -166,6 +175,7 @@ impl ToolInfo {
 pub fn is_read_only_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     [
+        "browse_",
         "get_",
         "list_",
         "search_",
@@ -269,7 +279,20 @@ impl RemoteMcp {
             Err(ureq::Error::Status(code, r)) => {
                 if code == 401 || code == 403 {
                     let www = r.header("www-authenticate").unwrap_or("").to_string();
-                    return Err(McpError::Unauthorized(www));
+                    let body = r
+                        .into_string()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(240)
+                        .collect::<String>();
+                    let scrubbed = util::scrub(&body, self.secret());
+                    let detail = match (www.trim().is_empty(), scrubbed.trim().is_empty()) {
+                        (false, false) => format!("{www}; {scrubbed}"),
+                        (false, true) => www,
+                        (true, false) => scrubbed,
+                        (true, true) => String::new(),
+                    };
+                    return Err(McpError::Unauthorized(detail));
                 }
                 if code == 404 && had_session {
                     return Err(McpError::SessionExpired);

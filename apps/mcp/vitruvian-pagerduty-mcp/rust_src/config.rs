@@ -104,6 +104,12 @@ pub struct Config {
     /// A pre-registered OAuth client id, if dynamic registration is not used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth_client_id: Option<String>,
+    /// Local callback port for OAuth 2.1 redirects (defaults to 8765).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_port: Option<u16>,
+    /// Custom OAuth scopes to request instead of the curated default set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth_scopes: Option<Vec<String>>,
 }
 
 fn default_region() -> String {
@@ -122,6 +128,8 @@ impl Default for Config {
             runbook_dirs: Vec::new(),
             poll_seconds: DEFAULT_POLL_SECONDS,
             oauth_client_id: None,
+            oauth_port: None,
+            oauth_scopes: None,
         }
     }
 }

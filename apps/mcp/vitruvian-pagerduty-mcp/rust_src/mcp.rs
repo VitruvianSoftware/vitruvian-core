@@ -165,10 +165,7 @@ fn error_result(msg: &str) -> Value {
 impl Server {
     pub fn new(ctx: Ctx) -> Self {
         let c = ctx.clone();
-        Self::with_factory(
-            ctx,
-            Box::new(move || c.connect().map(|r| Arc::new(r) as Arc<dyn Backend>)),
-        )
+        Self::with_factory(ctx, Box::new(move || c.connect()))
     }
 
     pub fn with_factory(ctx: Ctx, factory: BackendFactory) -> Self {
