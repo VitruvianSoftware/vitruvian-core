@@ -2,16 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.77",
-  "versionCode": 177,
+  "version": "0.1.78",
+  "versionCode": 178,
   "minSdk": 26,
   "published": "2026-12-09",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.77/VitruvianRemote-0.1.77.apk",
-    "size": 17095123,
-    "sha256": "ff7fac44013c1dec5d6e2531cfc3ebc79d1ddf76bf0ea6abfa33d9b0ecc7aedd"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.78/VitruvianRemote-0.1.78.apk",
+    "size": 17099219,
+    "sha256": "b6a8e4018c8f5255b95645fe3226bc9f5745401ba4f241277f8a1521a4747243"
   },
-  "notes": [
-    "outbound KDE Connect LAN bridging, extended LAN packets, and opt-in Remote Keyboard IME"
-  ]
+  "notes": ["sign the Hub screen in again when its session expires"]
 }
