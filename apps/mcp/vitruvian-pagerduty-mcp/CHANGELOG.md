@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.5...vitruvian-pagerduty-mcp-v0.1.6) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pagerduty-mcp:** make Gemini CLI pdctl install idempotent ([#6253](https://github.com/VitruvianSoftware/vitruvian-core/issues/6253)) ([ce4c7cb](https://github.com/VitruvianSoftware/vitruvian-core/commit/ce4c7cbd72d65204a2d9a957617152703979ef1c))
+
 ## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.4...vitruvian-pagerduty-mcp-v0.1.5) (2026-12-09)
 
 
