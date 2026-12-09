@@ -121,6 +121,14 @@ app.api(
     }),
   "GET",
 );
+app.api(
+  "/openui-runtime.mjs",
+  () =>
+    new Response(readLocal(join("lib", "openui-runtime.mjs")), {
+      contentType: "text/javascript",
+    }),
+  "GET",
+);
 
 // The three lists of open pull requests: waiting on the user's review, opened
 // by the user, and all of them in the repositories the user has ticked. Read

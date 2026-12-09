@@ -35,6 +35,7 @@ pub const JSON_HELPER_PLUGINS: [&str; 4] =
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
     Rust,
+    Js,
     Shell,
 }
 
@@ -52,7 +53,7 @@ pub struct GeneratedGroup {
     pub plugins: &'static [&'static str],
 }
 
-pub const GROUPS: [GeneratedGroup; 3] = [
+pub const GROUPS: [GeneratedGroup; 4] = [
     GeneratedGroup {
         source: "apps/antigravity/hook_json_helper.rs",
         plugin_rel_path: "hooks/src/json.rs",
@@ -69,6 +70,12 @@ pub const GROUPS: [GeneratedGroup; 3] = [
         source: "apps/antigravity/hook_rust_hook_test.sh",
         plugin_rel_path: "hooks/rust-hook_test.sh",
         kind: FileKind::Shell,
+        plugins: &ALL_PLUGINS,
+    },
+    GeneratedGroup {
+        source: "packages/openui/js/openui-runtime.mjs",
+        plugin_rel_path: "sidecars/panel/lib/openui-runtime.mjs",
+        kind: FileKind::Js,
         plugins: &ALL_PLUGINS,
     },
 ];
@@ -110,7 +117,7 @@ pub fn output_path(plugin: &str, plugin_rel_path: &str) -> String {
 
 pub fn generated_header(source: &str, kind: FileKind) -> String {
     let comment = match kind {
-        FileKind::Rust => "//",
+        FileKind::Rust | FileKind::Js => "//",
         FileKind::Shell => "#",
     };
     format!(
@@ -120,12 +127,12 @@ pub fn generated_header(source: &str, kind: FileKind) -> String {
 
 /// Inserts the generated-file header into `source`.
 ///
-/// Rust sources receive the header on line 1; shell sources keep their `#!`
+/// Rust and JS sources receive the header on line 1; shell sources keep their `#!`
 /// shebang on line 1 and receive the header on line 2.
 pub fn render(source: &str, source_path: &str, kind: FileKind) -> Result<String, String> {
     let header = generated_header(source_path, kind);
     match kind {
-        FileKind::Rust => Ok(format!("{header}\n\n{source}")),
+        FileKind::Rust | FileKind::Js => Ok(format!("{header}\n\n{source}")),
         FileKind::Shell => {
             let Some((first_line, rest)) = source.split_once('\n') else {
                 return Err(format!(
@@ -578,6 +585,21 @@ mod tests {
             )
         );
 
+        let js_sample = "export const x = 1;\n";
+        let js_first = render(
+            js_sample,
+            "packages/openui/js/openui-runtime.mjs",
+            FileKind::Js,
+        )
+        .unwrap();
+        assert_eq!(
+            js_first,
+            format!(
+                "{}\n\n{js_sample}",
+                generated_header("packages/openui/js/openui-runtime.mjs", FileKind::Js)
+            )
+        );
+
         let shell_sample = "#!/bin/sh\n# Copyright (c) 2026 VitruvianSoftware\necho ok\n";
         let shell_first = render(shell_sample, "apps/antigravity/a.sh", FileKind::Shell).unwrap();
         let shell_second = render(shell_sample, "apps/antigravity/a.sh", FileKind::Shell).unwrap();
@@ -606,10 +628,13 @@ mod tests {
         let sh_sample = "#!/bin/sh\n# canonical\necho ok\n";
         let test_sample = "#!/bin/sh\n# canonical test\necho pass\n";
 
+        let js_sample = "// canonical js\nexport const answer = 42;\n";
+
         let samples = [
             (GROUPS[0].source, rust_sample),
             (GROUPS[1].source, sh_sample),
             (GROUPS[2].source, test_sample),
+            (GROUPS[3].source, js_sample),
         ];
         for (src_rel, body) in samples {
             let p = tmp.0.join(src_rel);
@@ -788,6 +813,10 @@ mod tests {
             ),
             (GROUPS[1].source, "#!/bin/sh\n# canonical\necho ok\n"),
             (GROUPS[2].source, "#!/bin/sh\n# canonical test\necho pass\n"),
+            (
+                GROUPS[3].source,
+                "// canonical js\nexport const answer = 42;\n",
+            ),
         ];
         for (src_rel, body) in samples {
             let p = tmp.0.join(src_rel);
