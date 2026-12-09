@@ -20,9 +20,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub mod auth_lib;
 pub mod crypto;
@@ -345,6 +347,28 @@ docs/engineering/application-development-principles.md#expandcontract-migrations
     Ok(())
 }
 
+/// Runs `op`, retrying while the kernel reports the executable as busy (ETXTBSY).
+///
+/// Linux refuses to exec a file that some process still has open for writing.
+/// In a multithreaded test binary that can happen to a newly written script
+/// when another thread forks between the write and the exec and briefly
+/// inherits the write descriptor until it execs. A few short retries clear
+/// that microsecond window; any other error, or a file that stays busy, is
+/// returned unchanged.
+fn retry_busy<T>(mut op: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut delay = Duration::from_millis(5);
+    for _ in 0..6 {
+        match op() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(delay);
+                delay *= 2;
+            }
+            other => return other,
+        }
+    }
+    op()
+}
+
 /// The whole `migrate_deploy_bin` flow, with the Prisma CLI injected so tests
 /// can stand in a fake one. Returns the process exit code:
 ///   2  bad arguments;
@@ -380,12 +404,13 @@ pub fn run_migrate_deploy(
     );
 
     if cfg.phase == MigrationPhase::Expand && !contract_dirs_on_disk(&cfg.schema).is_empty() {
-        let combined = match Command::new(prisma_cli)
-            .args(["migrate", "status", &schema_arg, &config_arg])
-            .env_clear()
-            .envs(&env)
-            .output()
-        {
+        let combined = match retry_busy(|| {
+            Command::new(prisma_cli)
+                .args(["migrate", "status", &schema_arg, &config_arg])
+                .env_clear()
+                .envs(&env)
+                .output()
+        }) {
             Ok(o) => format!(
                 "{}{}",
                 String::from_utf8_lossy(&o.stdout),
@@ -400,12 +425,13 @@ pub fn run_migrate_deploy(
         }
     }
 
-    match Command::new(prisma_cli)
-        .args(["migrate", "deploy", &schema_arg, &config_arg])
-        .env_clear()
-        .envs(&env)
-        .status()
-    {
+    match retry_busy(|| {
+        Command::new(prisma_cli)
+            .args(["migrate", "deploy", &schema_arg, &config_arg])
+            .env_clear()
+            .envs(&env)
+            .status()
+    }) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!(
@@ -1035,6 +1061,55 @@ Following migration have not yet been applied:
         let calls = f.calls();
         assert_eq!(calls.len(), 1, "{calls:?}");
         assert!(calls[0].starts_with("migrate deploy "));
+    }
+
+    #[test]
+    fn retry_busy_recovers_from_executable_busy_and_preserves_other_errors() {
+        let mut busy_then_ok = 0;
+        let ok = retry_busy(|| {
+            busy_then_ok += 1;
+            if busy_then_ok < 3 {
+                Err(io::Error::from(io::ErrorKind::ExecutableFileBusy))
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(ok.unwrap(), 42);
+        assert_eq!(busy_then_ok, 3);
+
+        let mut other_err = 0;
+        let err = retry_busy::<()>(|| {
+            other_err += 1;
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(other_err, 1);
+
+        let mut always_busy = 0;
+        let err = retry_busy::<()>(|| {
+            always_busy += 1;
+            Err(io::Error::from(io::ErrorKind::ExecutableFileBusy))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ExecutableFileBusy);
+        assert_eq!(always_busy, 7);
+    }
+
+    #[test]
+    fn run_migrate_deploy_retries_while_prisma_cli_is_busy() {
+        let f = FakePrisma::new(false, None, 0);
+        let held = fs::OpenOptions::new().write(true).open(&f.cli).unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            drop(held);
+        });
+
+        let code = f.run("contract");
+
+        release.join().unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(f.calls().len(), 1);
     }
 
     #[test]
