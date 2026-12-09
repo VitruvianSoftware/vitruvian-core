@@ -1453,6 +1453,123 @@ pub fn check_release_json_extra_files(ctx: &Context) {
     }
 }
 
+fn resolve_release_extra_file_path(pkg_base: &str, rel: &str) -> String {
+    if let Some(root_rel) = rel.strip_prefix('/') {
+        normalize_rel_path("", root_rel)
+    } else {
+        normalize_rel_path(pkg_base, rel)
+    }
+}
+
+fn find_nearest_cargo_lock(root: &str, cargo_toml_rel: &str) -> Option<String> {
+    let root_path = Path::new(root);
+    let mut dir = Path::new(cargo_toml_rel).parent();
+    while let Some(d) = dir {
+        let candidate = if d.as_os_str().is_empty() {
+            "Cargo.lock".to_string()
+        } else {
+            format!("{}/Cargo.lock", d.to_string_lossy().replace('\\', "/"))
+        };
+        if root_path.join(&candidate).is_file() {
+            return Some(candidate);
+        }
+        if d.as_os_str().is_empty() {
+            break;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// Every `release-please-config.json` that bumps a crate's own version in a
+/// `Cargo.toml` (`$.package.version` or `$.workspace.package.version`) must also
+/// bump the corresponding workspace `Cargo.lock` so `//tools/crates:check`
+/// stays green on release PRs.
+pub fn check_release_cargo_lock_extra_files(ctx: &Context) {
+    let configs = ctx.files.discover(&ctx.root, "release-please-config.json");
+    let mut checked = 0u32;
+    let mut all_ok = true;
+
+    for cfg_abs in &configs {
+        let cfg_rel = ctx.rel(cfg_abs);
+        let cfg_dir = cfg_rel.rfind('/').map(|i| &cfg_rel[..i]).unwrap_or("");
+        let Ok(cfg_text) = fs::read_to_string(cfg_abs) else {
+            continue;
+        };
+        let Ok(cfg_json) = serde_json::from_str::<serde_json::Value>(&cfg_text) else {
+            continue;
+        };
+        let Some(packages) = cfg_json.get("packages").and_then(|p| p.as_object()) else {
+            continue;
+        };
+        for (pkg_key, pkg_val) in packages {
+            let pkg_base = if pkg_key == "." || pkg_key.is_empty() {
+                cfg_dir
+            } else {
+                pkg_key.as_str()
+            };
+            let Some(extra_files) = pkg_val.get("extra-files").and_then(|e| e.as_array()) else {
+                continue;
+            };
+            let lock_paths: std::collections::BTreeSet<String> = extra_files
+                .iter()
+                .filter_map(|e| e.as_object())
+                .filter(|obj| obj.get("type").and_then(|t| t.as_str()) == Some("toml"))
+                .filter_map(|obj| obj.get("path").and_then(|p| p.as_str()))
+                .map(|p| resolve_release_extra_file_path(pkg_base, p))
+                .filter(|p| p.rsplit('/').next() == Some("Cargo.lock"))
+                .collect();
+
+            for entry in extra_files {
+                let Some(obj) = entry.as_object() else {
+                    continue;
+                };
+                if obj.get("type").and_then(|t| t.as_str()) != Some("toml") {
+                    continue;
+                }
+                let Some(rel_file) = obj.get("path").and_then(|p| p.as_str()) else {
+                    continue;
+                };
+                let target_rel = resolve_release_extra_file_path(pkg_base, rel_file);
+                if target_rel.rsplit('/').next() != Some("Cargo.toml") {
+                    continue;
+                }
+                let jsonpath = obj.get("jsonpath").and_then(|j| j.as_str()).unwrap_or("");
+                if jsonpath != "$.package.version" && jsonpath != "$.workspace.package.version" {
+                    continue;
+                }
+                let Some(lock_rel) = find_nearest_cargo_lock(&ctx.root, &target_rel) else {
+                    continue;
+                };
+                checked += 1;
+                if !lock_paths.contains(&lock_rel) {
+                    ctx.emit_fail(
+                        "release",
+                        &cfg_rel,
+                        &format!("{target_rel} bumped without {lock_rel}"),
+                        &format!("{lock_rel} in extra-files"),
+                        &format!(
+                            "{cfg_rel} bumps {target_rel} version via release-please without updating {lock_rel}, which fails tidy-check //tools/crates:check on release PRs"
+                        ),
+                        &format!("add a toml extra-files entry for {lock_rel} in {cfg_rel}"),
+                    );
+                    all_ok = false;
+                }
+            }
+        }
+    }
+
+    if checked > 0 && all_ok {
+        ctx.emit_ok_uncounted(
+            "release",
+            "cargo lock extra-files",
+            "Cargo.lock synced on Cargo.toml bumps",
+            "Cargo.lock synced on Cargo.toml bumps",
+            &format!("{checked} release-please Cargo.toml version bump(s) also update Cargo.lock"),
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1916,6 +2033,79 @@ jobs:
                 ".gitattributes",
                 "apps/**/vitruvian-tool.json rules-lint-ignored=true\n",
             ),
+        ]);
+        assert_eq!(fail, 0, "{rows}");
+    }
+
+    fn run_release_cargo_lock_check(files: &[(&str, &str)]) -> (u32, String) {
+        let dir = repo(files);
+        let ctx = Context::for_root(dir.to_str().unwrap());
+        check_release_cargo_lock_extra_files(&ctx);
+        let out = (ctx.fail_count.get(), ctx.rows.get("RELEASE"));
+        let _ = fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn release_cargo_lock_fails_when_cargo_toml_version_bumped_without_lock() {
+        let cfg = r#"{
+  "packages": {
+    "apps/mcp/demo": {
+      "extra-files": [
+        { "type": "toml", "path": "Cargo.toml", "jsonpath": "$.package.version" }
+      ]
+    }
+  }
+}
+"#;
+        let (fail, rows) = run_release_cargo_lock_check(&[
+            ("apps/mcp/demo/release-please-config.json", cfg),
+            ("apps/mcp/demo/Cargo.toml", "[package]\nname = \"demo\"\n"),
+            ("apps/mcp/demo/Cargo.lock", "[[package]]\nname = \"demo\"\n"),
+        ]);
+        assert_eq!(fail, 1, "{rows}");
+        assert!(rows.contains("apps/mcp/demo/Cargo.lock"), "{rows}");
+    }
+
+    #[test]
+    fn release_cargo_lock_passes_for_sibling_and_root_lock_and_skips_dep_bumps() {
+        let sibling_cfg = r#"{
+  "packages": {
+    "apps/mcp/demo": {
+      "extra-files": [
+        { "type": "toml", "path": "Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "Cargo.lock", "jsonpath": "$.package[?(@.name.value=='demo')].version" }
+      ]
+    }
+  }
+}
+"#;
+        let root_cfg = r#"{
+  "packages": {
+    "packages/sdk": {
+      "extra-files": [
+        { "type": "toml", "path": "kits/rust/Cargo.toml", "jsonpath": "$.package.version" },
+        { "type": "toml", "path": "/Cargo.lock", "jsonpath": "$.package[?(@.name.value=='kit')].version" },
+        { "type": "toml", "path": "samples/hello/Cargo.toml", "jsonpath": "$.dependencies['kit'].version" }
+      ]
+    }
+  }
+}
+"#;
+        let (fail, rows) = run_release_cargo_lock_check(&[
+            ("apps/mcp/demo/release-please-config.json", sibling_cfg),
+            ("apps/mcp/demo/Cargo.toml", "[package]\nname = \"demo\"\n"),
+            ("apps/mcp/demo/Cargo.lock", "[[package]]\nname = \"demo\"\n"),
+            ("packages/sdk/release-please-config.json", root_cfg),
+            (
+                "packages/sdk/kits/rust/Cargo.toml",
+                "[package]\nname = \"kit\"\n",
+            ),
+            (
+                "packages/sdk/samples/hello/Cargo.toml",
+                "[package]\nname = \"hello\"\n",
+            ),
+            ("Cargo.lock", "[[package]]\nname = \"kit\"\n"),
         ]);
         assert_eq!(fail, 0, "{rows}");
     }

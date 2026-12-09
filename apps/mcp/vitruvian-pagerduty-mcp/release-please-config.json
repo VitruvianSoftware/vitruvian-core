@@ -20,6 +20,11 @@
           "jsonpath": "$.package.version"
         },
         {
+          "type": "toml",
+          "path": "Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='vitruvian-pagerduty-mcp')].version"
+        },
+        {
           "type": "json",
           "path": "atrium-extension/vitruvian-tool.json",
           "jsonpath": "$.version"
