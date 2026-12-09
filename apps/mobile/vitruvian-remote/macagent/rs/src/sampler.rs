@@ -36,11 +36,10 @@ use vitruvian_remote_macagent_metrics::{
     parse_df, parse_docker_ps, parse_ether, parse_gh_pr_view, parse_gh_search_prs,
     parse_kubectl_nodes, parse_lima_list, parse_load_avg, parse_nested_battery_temperature,
     parse_netstat, parse_ollama_list, parse_ollama_ps, parse_podman_ps, parse_processes,
-    parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp,
-    pr_checks_verdict, project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio,
-    ClaudeSessions, Containers, CpuTicks, Host, K8s, Network, Ollama, PRRef, PRs, Processes,
-    Session, Sessions, Snapshot, Timestamp, Tool, Tools, VMs, PR, STATE_IDLE,
-    STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
+    parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp, pr_checks_verdict,
+    project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, ClaudeSessions, Containers,
+    CpuTicks, Host, K8s, Network, Ollama, PRRef, PRs, Processes, Session, Sessions, Snapshot,
+    Timestamp, Tool, Tools, VMs, PR, STATE_IDLE, STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
 };
 
 use crate::http_util::{agent_log, CancelToken};
@@ -379,7 +378,10 @@ pub fn parse_top_ports(out: &str) -> Option<u64> {
     None
 }
 
-pub fn next_port_alert(prev: PortAlertLevel, ports: u64) -> (PortAlertLevel, Option<PortAlertLevel>) {
+pub fn next_port_alert(
+    prev: PortAlertLevel,
+    ports: u64,
+) -> (PortAlertLevel, Option<PortAlertLevel>) {
     if ports >= WINDOWSERVER_PORT_CRIT {
         let fire = if prev != PortAlertLevel::Crit {
             Some(PortAlertLevel::Crit)
