@@ -39,6 +39,7 @@ filegroup(
         "//apps/extensions/atrium/vitruvian-hub:__pkg__",
         "//apps/extensions/atrium/vitruvian-scribe:__pkg__",
         "//apps/extensions/atrium/vitruvian-tv:__pkg__",
+        "//apps/mcp/vitruvian-pagerduty-mcp/atrium-extension:__pkg__",
     ],
 )
 

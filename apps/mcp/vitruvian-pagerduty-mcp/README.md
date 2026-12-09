@@ -136,9 +136,11 @@ Code, leave them off your allow-list so each one asks you first.
 - **Antigravity:** the **PagerDuty** sidecar panel (installed with the plugin).
 - **Any browser:** `pdctl dashboard` serves a local board on `127.0.0.1` with a
   per-run token.
-- **Atrium:** the [atrium-extension](./atrium-extension) (`dev.vitruvian.pagerduty`)
-  adds closed-island status (`2 P1`, `1 Ack`, `On-call`), an island panel with Ack,
-  Snooze 1h and two-step Resolve, and Command Bar shortcuts (`refreshIncidents`,
+- **Atrium:** install **Vitruvian PagerDuty** (`dev.vitruvian.pagerduty`) from
+  **Vitruvian Atrium -> Settings -> Extensions** (built from
+  [atrium-extension](./atrium-extension)). It adds closed-island status
+  (`2 P1`, `1 Ack`, `On-call`), an island panel with Ack, Snooze 1h and
+  two-step Resolve, and Command Bar shortcuts (`refreshIncidents`,
   `ackLatestIncident`, `snoozeLatestIncident`, `openDashboard`).
 
 ## Files

@@ -33,6 +33,6 @@ bazel build //apps/mcp/vitruvian-pagerduty-mcp/atrium-extension:tool-folder
 bazel test //apps/mcp/vitruvian-pagerduty-mcp/atrium-extension/...
 ```
 
-`conformance_test` runs `//packages/vitruvian-sdk:conformance` on the built folder with no `pdctl` to find.
+`conformance_test` runs `//packages/vitruvian-sdk:conformance` on the built folder with no `pdctl` to find. `version_test` holds `vitruvian-tool.json` to `release-please`'s layout and lockstep versions, `minos_test` checks the binary runs on Vitruvian Atrium's oldest supported macOS, and `publish-tool` packages `:tool-folder` for the release workflow.
 
-To add it in Vitruvian Atrium, open **Settings -> Extensions -> Add from Folder...** and select `bazel-bin/apps/mcp/vitruvian-pagerduty-mcp/atrium-extension/built/vitruvian-pagerduty`.
+Users install **Vitruvian PagerDuty** (`dev.vitruvian.pagerduty`) inside **Vitruvian Atrium -> Settings -> Extensions** from the signed tool catalog (published by `.github/workflows/vitruvian-pagerduty-mcp-release.yaml`).
