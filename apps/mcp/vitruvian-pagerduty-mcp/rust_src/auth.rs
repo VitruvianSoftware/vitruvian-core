@@ -83,20 +83,28 @@ pub fn token_looks_valid(t: &str) -> bool {
     (10..=256).contains(&t.len()) && t.chars().all(|c| c.is_ascii_graphic())
 }
 
-/// Read a token from `PAGERDUTY_USER_API_TOKEN`, a hidden prompt on a
-/// terminal, or the first line of piped stdin. Never from argv.
-pub fn read_token() -> Result<String, String> {
-    for var in ["PAGERDUTY_USER_API_TOKEN", "PAGERDUTY_API_TOKEN"] {
-        if let Ok(t) = std::env::var(var) {
-            if !t.trim().is_empty() {
-                return Ok(t.trim().to_string());
-            }
-        }
-    }
+/// Default localhost callback port for `pdctl login` so PagerDuty's static
+/// redirect URI (`http://127.0.0.1:8765/callback`) matches across runs.
+pub const DEFAULT_OAUTH_PORT: u16 = 8765;
+
+/// Curated default scopes requested when PagerDuty's protected-resource
+/// metadata advertises a broad catalog of scopes.
+pub const DEFAULT_OAUTH_SCOPES: &[&str] = &[
+    "incidents.read",
+    "incidents.write",
+    "services.read",
+    "oncalls.read",
+    "schedules.read",
+    "users.read",
+    "teams.read",
+    "escalation_policies.read",
+];
+
+fn read_secret_input(prompt: &str, empty_err: &str) -> Result<String, String> {
     let stdin = std::io::stdin();
     let mut line = String::new();
     if stdin.is_terminal() {
-        eprint!("PagerDuty User API Token (input hidden; My Profile > User Settings > Create API User Token): ");
+        eprint!("{prompt}");
         let _ = std::io::stderr().flush();
         let echo_off = set_echo(false);
         let res = stdin.lock().read_line(&mut line);
@@ -114,9 +122,39 @@ pub fn read_token() -> Result<String, String> {
     }
     let t = line.trim().to_string();
     if t.is_empty() {
-        return Err("no token given".to_string());
+        return Err(empty_err.to_string());
     }
     Ok(t)
+}
+
+/// Read a token from `PAGERDUTY_USER_API_TOKEN`, a hidden prompt on a
+/// terminal, or the first line of piped stdin. Never from argv.
+pub fn read_token() -> Result<String, String> {
+    for var in ["PAGERDUTY_USER_API_TOKEN", "PAGERDUTY_API_TOKEN"] {
+        if let Ok(t) = std::env::var(var) {
+            if !t.trim().is_empty() {
+                return Ok(t.trim().to_string());
+            }
+        }
+    }
+    read_secret_input(
+        "PagerDuty User API Token (input hidden; My Profile > User Settings > Create API User Token): ",
+        "no token given",
+    )
+}
+
+/// Read an OAuth client secret from `PAGERDUTY_OAUTH_CLIENT_SECRET`, a hidden
+/// prompt on a terminal, or the first line of piped stdin. Never from argv.
+pub fn read_client_secret() -> Result<String, String> {
+    if let Ok(s) = std::env::var("PAGERDUTY_OAUTH_CLIENT_SECRET") {
+        if !s.trim().is_empty() {
+            return Ok(s.trim().to_string());
+        }
+    }
+    read_secret_input(
+        "PagerDuty OAuth Client Secret (input hidden): ",
+        "no client secret given",
+    )
 }
 
 fn set_echo(on: bool) -> bool {
@@ -399,6 +437,25 @@ pub fn authorize_url(
     challenge: &str,
     state: &str,
 ) -> String {
+    authorize_url_with_scopes(
+        meta,
+        client_id,
+        redirect_uri,
+        challenge,
+        state,
+        &meta.scopes,
+    )
+}
+
+/// The browser URL for the authorization request with an explicit scope list.
+pub fn authorize_url_with_scopes(
+    meta: &OAuthMetadata,
+    client_id: &str,
+    redirect_uri: &str,
+    challenge: &str,
+    state: &str,
+    scopes: &[String],
+) -> String {
     let sep = if meta.authorization_endpoint.contains('?') {
         '&'
     } else {
@@ -413,8 +470,8 @@ pub fn authorize_url(
         pct(state),
         pct(&meta.resource)
     );
-    if !meta.scopes.is_empty() {
-        url.push_str(&format!("&scope={}", pct(&meta.scopes.join(" "))));
+    if !scopes.is_empty() {
+        url.push_str(&format!("&scope={}", pct(&scopes.join(" "))));
     }
     url
 }
@@ -488,17 +545,42 @@ pub fn refresh_tokens(
 pub struct LoginOptions {
     pub port: u16,
     pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub scopes: Option<Vec<String>>,
     pub timeout: Duration,
 }
 
 impl Default for LoginOptions {
     fn default() -> Self {
         Self {
-            port: 0,
+            port: DEFAULT_OAUTH_PORT,
             client_id: None,
+            client_secret: None,
+            scopes: None,
             timeout: Duration::from_secs(300),
         }
     }
+}
+
+fn select_scopes(opts: &LoginOptions, cfg: &Config, meta: &OAuthMetadata) -> Vec<String> {
+    if let Some(s) = &opts.scopes {
+        return s.clone();
+    }
+    if let Some(s) = &cfg.oauth_scopes {
+        return s.clone();
+    }
+    if meta.scopes.len() > 10 {
+        let curated: Vec<String> = meta
+            .scopes
+            .iter()
+            .filter(|s| DEFAULT_OAUTH_SCOPES.contains(&s.as_str()))
+            .cloned()
+            .collect();
+        if !curated.is_empty() {
+            return curated;
+        }
+    }
+    meta.scopes.clone()
 }
 
 /// The browser flow. `open` receives the authorization URL (it opens a
@@ -520,17 +602,27 @@ pub fn login(
         .clone()
         .or_else(|| cfg.oauth_client_id.clone())
     {
-        Some(id) => (id, None),
+        Some(id) => (id, opts.client_secret.clone()),
         None => match &meta.registration_endpoint {
             Some(reg) => register_client(reg, &redirect_uri)?,
             None => {
-                return Err("the authorization server does not support dynamic client registration: pass --client-id".to_string())
+                return Err(format!(
+                    "PagerDuty's MCP authorization server does not support dynamic client registration. Register a Scoped OAuth app in PagerDuty (Integrations > Developer Tools > App Registration) with redirect URI http://127.0.0.1:{DEFAULT_OAUTH_PORT}/callback, then run `pdctl login --client-id <ID>` (or use `pdctl setup --token`)."
+                ))
             }
         },
     };
+    let scopes = select_scopes(opts, cfg, &meta);
     let (verifier, challenge) = pkce_pair();
     let state = util::random_token(24);
-    let url = authorize_url(&meta, &client_id, &redirect_uri, &challenge, &state);
+    let url = authorize_url_with_scopes(
+        &meta,
+        &client_id,
+        &redirect_uri,
+        &challenge,
+        &state,
+        &scopes,
+    );
     let (tx, rx) = mpsc::channel::<Result<String, String>>();
     let expected_state = state.clone();
     std::thread::spawn(move || {
@@ -609,6 +701,22 @@ pub fn login(
     creds.oauth = Some(tokens.clone());
     creds.api_token = None;
     creds.save(paths).map_err(|e| e.to_string())?;
+    if opts.client_id.is_some()
+        || opts.scopes.is_some()
+        || (opts.port != 0 && opts.port != DEFAULT_OAUTH_PORT)
+    {
+        let mut stored_cfg = Config::load_file(paths);
+        if opts.client_id.is_some() {
+            stored_cfg.oauth_client_id = Some(client_id);
+        }
+        if opts.port != 0 {
+            stored_cfg.oauth_port = Some(opts.port);
+        }
+        if let Some(s) = &opts.scopes {
+            stored_cfg.oauth_scopes = Some(s.clone());
+        }
+        stored_cfg.save(paths).map_err(|e| e.to_string())?;
+    }
     Ok(tokens)
 }
 
@@ -726,7 +834,16 @@ mod tests {
                 let _ = ureq::get(&target).call();
             });
         };
-        let tokens = login(&paths, &cfg, &LoginOptions::default(), &browser).unwrap();
+        let tokens = login(
+            &paths,
+            &cfg,
+            &LoginOptions {
+                port: 0,
+                ..Default::default()
+            },
+            &browser,
+        )
+        .unwrap();
         assert_eq!(tokens.access_token, "at-1");
         assert_eq!(tokens.client_id, "dyn-client");
         let url = seen_url.lock().unwrap().clone();
@@ -768,8 +885,69 @@ mod tests {
                 let _ = ureq::get(&target).call();
             });
         };
-        let err = login(&paths, &cfg, &LoginOptions::default(), &browser).unwrap_err();
+        let err = login(
+            &paths,
+            &cfg,
+            &LoginOptions {
+                port: 0,
+                ..Default::default()
+            },
+            &browser,
+        )
+        .unwrap_err();
         assert!(err.contains("state"));
         assert!(!Credentials::load_file(&paths).is_configured());
+    }
+
+    #[test]
+    fn curated_scopes_filter_large_catalogs_and_confidential_secret_is_sent() {
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let server = oauth_server(bodies.clone());
+        let dir = temp_dir("auth-confidential");
+        let paths = Paths::at(dir.join("home"));
+        let cfg = Config {
+            endpoint: Some(format!("{}/mcp", server.url)),
+            ..Config::default()
+        };
+        let mut big_scopes: Vec<String> = (0..25).map(|i| format!("extra.scope.{i}")).collect();
+        big_scopes.push("incidents.read".into());
+        big_scopes.push("incidents.write".into());
+        let meta = OAuthMetadata {
+            resource: cfg.endpoint(),
+            issuer: server.url.clone(),
+            authorization_endpoint: format!("{}/as/auth", server.url),
+            token_endpoint: format!("{}/as/token", server.url),
+            registration_endpoint: None,
+            scopes: big_scopes,
+        };
+        let opts = LoginOptions {
+            port: 0,
+            client_id: Some("cid-123".into()),
+            client_secret: Some("csec-xyz".into()),
+            ..Default::default()
+        };
+        let selected = select_scopes(&opts, &cfg, &meta);
+        assert_eq!(selected, vec!["incidents.read", "incidents.write"]);
+
+        let browser = |url: &str| {
+            let q = url.split_once('?').unwrap().1;
+            let p = parse_query(q);
+            let get = |k: &str| p.iter().find(|(a, _)| a == k).unwrap().1.clone();
+            let redirect = get("redirect_uri");
+            let state = get("state");
+            let target = format!("{redirect}?code=conf-code&state={}", pct(&state));
+            std::thread::spawn(move || {
+                let _ = ureq::get(&target).call();
+            });
+        };
+        let tokens = login(&paths, &cfg, &opts, &browser).unwrap();
+        assert_eq!(tokens.client_id, "cid-123");
+        assert_eq!(tokens.client_secret.as_deref(), Some("csec-xyz"));
+        let exchange = bodies.lock().unwrap()[0].clone();
+        assert!(exchange.contains("client_secret=csec-xyz"));
+        assert_eq!(
+            Config::load_file(&paths).oauth_client_id.as_deref(),
+            Some("cid-123")
+        );
     }
 }

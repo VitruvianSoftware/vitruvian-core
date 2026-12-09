@@ -39,6 +39,7 @@ pub mod dashboard;
 pub mod install;
 pub mod mcp;
 pub mod remote_mcp;
+pub mod rest_backend;
 pub mod runbooks;
 pub mod util;
 

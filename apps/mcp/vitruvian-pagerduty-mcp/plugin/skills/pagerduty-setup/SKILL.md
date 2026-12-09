@@ -27,14 +27,19 @@ or in the vitruvian-core monorepo run
 Call `get_setup_status` first and skip the steps it reports done.
 
 1. **Pick a sign-in method.**
-   - **OAuth (preferred):** `pdctl login` opens the browser for PagerDuty's
-     OAuth 2.1 sign-in. Approve the requested access.
-   - **User API Token (headless or CI-like machines):** in PagerDuty, open
-     My Profile, then User Settings, then Create API User Token. Then run
-     `pdctl setup --token` and paste it at the hidden prompt.
-2. **Region (optional):** add `--region eu` to `pdctl setup` if the account is
-   on PagerDuty's EU service. `pdctl settings` shows or changes how often the
-   dashboard and Atrium refresh (default 30 seconds).
+   - **User API Token (quickest; REST API v2):** in PagerDuty, open
+     `My Profile > User Settings > Create API User Token` (there is no separate
+     MCP permission toggle needed; `pdctl` routes User API Tokens directly to
+     PagerDuty REST API v2). Then run `pdctl setup --token` and paste it at the
+     hidden prompt.
+   - **OAuth 2.1 (hosted `mcp.pagerduty.com`):** register a Scoped OAuth app in
+     PagerDuty (`Integrations > Developer Tools > App Registration`) with
+     redirect URI `http://127.0.0.1:8765/callback`, then run
+     `pdctl login --client-id <ID>` (add `--confidential` if your app uses a
+     client secret).
+2. **Region (optional):** add `--region eu` to `pdctl setup` or `pdctl login`
+   if the account is on PagerDuty's EU service. `pdctl settings` shows or
+   changes how often the dashboard and Atrium refresh (default 30 seconds).
 3. **Check:** `pdctl doctor`. It reports config, credentials, reachability and
    cache. It shows which method is in use but never the secret.
 4. **Other agents:** `pdctl install` adds this plugin to Claude Code,

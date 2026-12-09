@@ -69,11 +69,13 @@ You can call any MCP tool from the shell with `pdctl call <tool> [json]`.
 ## Set up
 
 ```bash
-pdctl login            # OAuth 2.1 in the browser (preferred)
-# or, on a headless machine:
-pdctl setup --token    # paste a PagerDuty User API Token at the hidden prompt
+pdctl setup --token    # User API Token via REST API v2 (no MCP permissions toggle needed)
+# or, with a registered Scoped OAuth app for mcp.pagerduty.com:
+pdctl login --client-id <ID>
 pdctl doctor           # checks config, sign-in, reachability, cache
 ```
+
+User API Tokens talk directly to PagerDuty REST API v2 (`https://api.pagerduty.com` or `api.eu.pagerduty.com`) and do not require any special MCP permission checkbox in PagerDuty (`My Profile > User Settings > Create API User Token`). OAuth 2.1 (`pdctl login`) connects to PagerDuty's hosted MCP endpoint (`mcp.pagerduty.com`) using redirect URI `http://127.0.0.1:8765/callback`.
 
 Add `--region eu` to `pdctl setup` for the EU service. The token is never taken
 on the command line, so it stays out of shell history. Setup changes apply
