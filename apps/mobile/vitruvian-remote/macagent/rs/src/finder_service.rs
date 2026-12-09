@@ -24,8 +24,8 @@
 //!
 //! * `send-file` posts each file to the running agent's
 //!   `POST /v1/phone/share` over loopback, with the paired bearer token.
-//! * `install-finder-service` writes (or removes) a Quick Action bundle in
-//!   `~/Library/Services` whose shell script finds the agent and runs
+//! * `install-finder-service` writes (or removes) a macOS Services workflow bundle
+//!   in `~/Library/Services` whose shell script finds the agent and runs
 //!   `send-file --notify` on the selected files.
 //!
 //! Nothing here builds AppleScript or shell from a filename: notifications
@@ -47,6 +47,8 @@ use crate::server::DEFAULT_PORT;
 
 /// The Services menu item, and the bundle's name without `.workflow`.
 pub const SERVICE_NAME: &str = "Send File via Vitruvian Remote";
+/// Bundle identifier for the generated macOS Services workflow.
+pub const SERVICE_BUNDLE_ID: &str = "com.vitruviansoftware.remote.services.sendFile";
 /// The marker `install-finder-service --remove --record-opt-out` leaves so
 /// an installer that runs on every launch knows not to put it back.
 pub const OPT_OUT_MARKER: &str = "finder-service-disabled";
@@ -404,13 +406,17 @@ const PLIST_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 pub fn info_plist() -> String {
     format!(
         r#"{PLIST_HEADER}<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en_US</string>
+	<key>CFBundleIdentifier</key>
+	<string>{SERVICE_BUNDLE_ID}</string>
+	<key>CFBundleName</key>
+	<string>{SERVICE_NAME}</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
 	<key>NSServices</key>
 	<array>
 		<dict>
-			<key>NSBackgroundColorName</key>
-			<string>background</string>
-			<key>NSIconName</key>
-			<string>NSActionTemplate</string>
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
@@ -420,7 +426,7 @@ pub fn info_plist() -> String {
 			<string>runWorkflowAsService</string>
 			<key>NSSendFileTypes</key>
 			<array>
-				<string>public.item</string>
+				<string>public.data</string>
 			</array>
 		</dict>
 	</array>
@@ -562,27 +568,13 @@ pub fn document_wflow(agent_bin: Option<&str>) -> String {
 	<dict/>
 	<key>workflowMetaData</key>
 	<dict>
-		<key>applicationBundleIDsByPath</key>
-		<dict/>
-		<key>applicationPaths</key>
-		<array/>
-		<key>inputTypeIdentifier</key>
-		<string>com.apple.Automator.fileSystemObject</string>
-		<key>outputTypeIdentifier</key>
-		<string>com.apple.Automator.nothing</string>
-		<key>presentationMode</key>
-		<integer>15</integer>
-		<key>processesInput</key>
-		<integer>0</integer>
+		<key>serviceApplicationBundleID</key>
+		<string></string>
 		<key>serviceInputTypeIdentifier</key>
 		<string>com.apple.Automator.fileSystemObject</string>
 		<key>serviceOutputTypeIdentifier</key>
 		<string>com.apple.Automator.nothing</string>
 		<key>serviceProcessesInput</key>
-		<integer>0</integer>
-		<key>systemImageName</key>
-		<string>NSActionTemplate</string>
-		<key>useAutomaticInputType</key>
 		<integer>0</integer>
 		<key>workflowTypeIdentifier</key>
 		<string>com.apple.Automator.servicesMenu</string>
@@ -1331,14 +1323,20 @@ mod tests {
         let info = info_plist();
         assert_balanced_xml(&info);
         for needle in [
+            "<key>CFBundleIdentifier</key>\n\t<string>com.vitruviansoftware.remote.services.sendFile</string>",
             "<key>NSServices</key>",
             "<key>default</key>\n\t\t\t\t<string>Send File via Vitruvian Remote</string>",
             "<key>NSMessage</key>\n\t\t\t<string>runWorkflowAsService</string>",
-            "<key>NSSendFileTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>public.item</string>",
-            "<key>NSBackgroundColorName</key>\n\t\t\t<string>background</string>",
-            "<key>NSIconName</key>\n\t\t\t<string>NSActionTemplate</string>",
+            "<key>NSSendFileTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>public.data</string>",
         ] {
             assert!(info.contains(needle), "Info.plist missing {:?}", needle);
+        }
+        for forbidden in ["NSBackgroundColorName", "NSIconName"] {
+            assert!(
+                !info.contains(forbidden),
+                "Info.plist must not contain Quick Action key {:?}",
+                forbidden
+            );
         }
         let nasty = "/x/<&>\"'$(rm -rf ~)`id`/agent";
         let w = document_wflow(Some(nasty));
@@ -1351,6 +1349,13 @@ mod tests {
             "<string>com.apple.RunShellScript</string>",
         ] {
             assert!(w.contains(needle), "document.wflow missing {:?}", needle);
+        }
+        for forbidden in ["presentationMode", "systemImageName"] {
+            assert!(
+                !w.contains(forbidden),
+                "document.wflow must not contain Quick Action key {:?}",
+                forbidden
+            );
         }
         assert!(!w.contains(nasty));
     }
