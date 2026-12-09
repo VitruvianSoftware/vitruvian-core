@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.10](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.9...vitruvian-hub-v0.1.10) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-hub:** group AI telemetry widget under AI Agents category ([#6202](https://github.com/VitruvianSoftware/vitruvian-core/issues/6202)) ([b7b638f](https://github.com/VitruvianSoftware/vitruvian-core/commit/b7b638fe3c7810995bedb5d6cd159e15d9d6669c))
+
 ## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.8...vitruvian-hub-v0.1.9) (2026-12-08)
 
 
