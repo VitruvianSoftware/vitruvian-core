@@ -482,8 +482,8 @@ type MessageOptions struct {
 	Caption   toolkit.UIText
 	// Markdown draws the text as inline Markdown. Requires
 	// FeatureMessageMarkdown; an app without it draws the text as written.
-	Markdown  bool
-	Fallback  toolkit.UIText
+	Markdown bool
+	Fallback toolkit.UIText
 }
 
 // Message is one conversation bubble. Requires FeatureMessages.

@@ -2239,7 +2239,9 @@
               {
                 "type": "actions",
                 "id": "toolbar",
-                "items": [{ "id": "back", "title": "Back", "icon": "chevron.left" }],
+                "items": [
+                  { "id": "back", "title": "Back", "icon": "chevron.left" }
+                ],
                 "fallback": "Back"
               },
               { "type": "heading", "text": "Alice" }
