@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.2...vitruvian-scribe-v0.1.3) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-scribe:** add Colab GPU batch transcription and diarization offload ([#6148](https://github.com/VitruvianSoftware/vitruvian-core/issues/6148)) ([4bf2be7](https://github.com/VitruvianSoftware/vitruvian-core/commit/4bf2be70f30c9aed390b466ca5668bd228ae2275))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.1...vitruvian-scribe-v0.1.2) (2026-12-07)
 
 
