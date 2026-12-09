@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.77](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.76...vitruvian-remote-v0.1.77) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-remote:** outbound KDE Connect LAN bridging, extended LAN packets, and opt-in Remote Keyboard IME ([#6161](https://github.com/VitruvianSoftware/vitruvian-core/issues/6161)) ([dd4a412](https://github.com/VitruvianSoftware/vitruvian-core/commit/dd4a4124e5ab43e5a592ec30d0bc205e53385c6b))
+
 ## [0.1.76](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.75...vitruvian-remote-v0.1.76) (2026-12-09)
 
 
