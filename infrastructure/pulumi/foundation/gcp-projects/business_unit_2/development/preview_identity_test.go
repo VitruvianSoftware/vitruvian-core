@@ -26,8 +26,7 @@
 package main
 
 import (
-	"os"
-	"strings"
+	"foundation-projects/modules/leaftest"
 	"testing"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
@@ -35,63 +34,22 @@ import (
 
 const previewApp = "tabula"
 
-// The committed config must turn the preview identity on. Without it the
-// repo-config wiring (step 2) has no service account to point at, and the
-// deploy Environment can never be pinned to main.
 func TestCommittedConfigEnablesPreviewIdentity(t *testing.T) {
-	raw, err := os.ReadFile("Pulumi.production.yaml")
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
-	key := "foundation-projects-bu2-development:" + previewApp + "_preview_identity:"
-	var value string
-	for _, line := range strings.Split(string(raw), "\n") {
-		l := strings.TrimSpace(line)
-		if strings.HasPrefix(l, key) {
-			value = strings.Trim(strings.TrimSpace(strings.TrimPrefix(l, key)), "\"'")
-		}
-	}
-	if value != "true" {
-		t.Fatalf("%s = %q, want \"true\" (#4120: the PR preview needs its own read-only identity)", key, value)
-	}
+	leaftest.AssertCommittedPreviewIdentityEnabled(t, "foundation-projects-bu2-development", previewApp)
 }
 
 func TestPreviewIdentityConfigLoading(t *testing.T) {
-	os.Setenv("PULUMI_CONFIG", `{
-		"project:business_code": "bu2",
-		"project:billing_account": "AAAAAA-BBBBBB-CCCCCC",
-		"project:apps": "`+previewApp+`,other-app",
-		"project:`+previewApp+`_preview_identity": "true"
-	}`)
-	defer os.Unsetenv("PULUMI_CONFIG")
-
-	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+	leaftest.AssertPreviewIdentityConfigLoading(t, "bu2", previewApp, func(ctx *pulumi.Context) []leaftest.PreviewAppSnapshot {
 		cfg := loadProjectsConfig(ctx)
-		if len(cfg.Apps) != 2 {
-			t.Fatalf("got %d apps, want 2", len(cfg.Apps))
-		}
-		for _, app := range cfg.Apps {
-			switch app.Name {
-			case previewApp:
-				if !app.PreviewIdentity {
-					t.Errorf("%s: PreviewIdentity = false, want true", app.Name)
-				}
-				if got, want := app.PreviewGitHubEnvironment(), previewApp+"-preview"; got != want {
-					t.Errorf("PreviewGitHubEnvironment = %q, want %q", got, want)
-				}
-				if app.PreviewGitHubEnvironment() == app.GitHubEnvironment(cfg.Env) {
-					t.Errorf("preview and deploy Environments are the same (%q); the preview would keep deploy power",
-						app.GitHubEnvironment(cfg.Env))
-				}
-			case "other-app":
-				if app.PreviewIdentity {
-					t.Errorf("other-app: PreviewIdentity defaulted to true; it must be opt-in")
-				}
+		out := make([]leaftest.PreviewAppSnapshot, len(cfg.Apps))
+		for i, a := range cfg.Apps {
+			out[i] = leaftest.PreviewAppSnapshot{
+				Name:            a.Name,
+				PreviewIdentity: a.PreviewIdentity,
+				PreviewEnv:      a.PreviewGitHubEnvironment(),
+				DeployEnv:       a.GitHubEnvironment(cfg.Env),
 			}
 		}
-		return nil
-	}, pulumi.WithMocks("project", "stack", projectsMocks(0)))
-	if err != nil {
-		t.Fatal(err)
-	}
+		return out
+	})
 }

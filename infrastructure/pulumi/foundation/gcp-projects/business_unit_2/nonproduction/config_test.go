@@ -21,77 +21,40 @@
 package main
 
 import (
-	"foundation-projects/modules/base_env"
-	"os"
+	"foundation-projects/modules/leaftest"
+	"foundation-projects/modules/leaftest/baseenv"
 	"testing"
 
-	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
+	project "github.com/VitruvianSoftware/pulumi-library/go/pkg/project_factory"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/stretchr/testify/assert"
 )
 
-type projectsMocks int
-
-func (projectsMocks) NewResource(args pulumi.MockResourceArgs) (string, resource.PropertyMap, error) {
-	return args.Name + "_id", args.Inputs, nil
-}
-
-func (projectsMocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, error) {
-	return args.Args, nil
-}
-
-// TestLoadProjectsConfigDefaults verifies the loader's default posture — most
-// importantly that the environment identity is PINNED by this leaf (not read
-// from config), that every project-type enable toggle defaults to true
-// (preserving upstream behavior; our live stacks flip them off in committed
-// config), and that the cross-stage StackReferences default to the live
-// upstream-layout leaf stacks.
 func TestLoadProjectsConfigDefaults(t *testing.T) {
-	// config.New(ctx, "") namespaces on the project name, which WithMocks sets to
-	// "project" — so test config keys use the "project:" prefix (as in the sibling
-	// foundation stacks' config tests), not the live "foundation-projects-bu2-*:" prefix.
-	os.Setenv("PULUMI_CONFIG", `{ "project:business_code": "bu2", "project:billing_account": "AAAAAA-BBBBBB-CCCCCC" }`)
-	defer os.Unsetenv("PULUMI_CONFIG")
-
-	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+	leaftest.AssertProjectsConfigDefaults(t, pinnedEnv, pinnedEnvCode, "bu2", func(ctx *pulumi.Context) leaftest.ProjectsDefaults {
 		cfg := loadProjectsConfig(ctx)
-
-		// Environment identity is pinned by the leaf, not configurable.
-		assert.Equal(t, pinnedEnv, cfg.Env)
-		assert.Equal(t, pinnedEnvCode, cfg.EnvCode)
-		assert.Equal(t, "bu2", cfg.BusinessCode)
-		assert.Equal(t, "prj", cfg.ProjectPrefix)
-		assert.Equal(t, "fldr", cfg.FolderPrefix)
-
-		// Project-type enablement — all default true (upstream parity)
-		assert.True(t, cfg.SVPCProjectEnabled)
-		assert.True(t, cfg.FloatingProjectEnabled)
-		assert.True(t, cfg.PeeringProjectEnabled)
-		// OSS floating project is a monorepo-specific opt-in; defaults false.
-		assert.False(t, cfg.OSSFloatingProjectEnabled)
-
-		// API propagation wait defaults to 120s (cold-deploy race hardening)
-		assert.Equal(t, 120, cfg.ApiPropagationSeconds)
-
-		// Feature defaults
-		assert.True(t, cfg.EnforceVpcSc)
-		assert.True(t, cfg.CMEKEnabled)
-		assert.True(t, cfg.PeeringEnabled)
-		assert.True(t, cfg.RandomSuffix)
-
-		// Cross-stage references default to the live upstream-layout leaf stacks
-		assert.Equal(t, "ipv1337/foundation-environments-"+pinnedEnv+"/production", cfg.EnvStackName)
-		assert.Equal(t, "ipv1337/foundation-org-shared/production", cfg.OrgStackName)
-		assert.Equal(t, "ipv1337/foundation-networks-"+pinnedEnv+"/production", cfg.NetworkStackName)
-
-		return nil
-	}, pulumi.WithMocks("project", "stack", projectsMocks(0)))
-
-	assert.NoError(t, err)
+		return leaftest.ProjectsDefaults{
+			Env:                       cfg.Env,
+			EnvCode:                   cfg.EnvCode,
+			BusinessCode:              cfg.BusinessCode,
+			ProjectPrefix:             cfg.ProjectPrefix,
+			FolderPrefix:              cfg.FolderPrefix,
+			SVPCProjectEnabled:        cfg.SVPCProjectEnabled,
+			FloatingProjectEnabled:    cfg.FloatingProjectEnabled,
+			PeeringProjectEnabled:     cfg.PeeringProjectEnabled,
+			OSSFloatingProjectEnabled: cfg.OSSFloatingProjectEnabled,
+			ApiPropagationSeconds:     cfg.ApiPropagationSeconds,
+			EnforceVpcSc:              cfg.EnforceVpcSc,
+			CMEKEnabled:               cfg.CMEKEnabled,
+			PeeringEnabled:            cfg.PeeringEnabled,
+			RandomSuffix:              cfg.RandomSuffix,
+			EnvStackName:              cfg.EnvStackName,
+			OrgStackName:              cfg.OrgStackName,
+			NetworkStackName:          cfg.NetworkStackName,
+		}
+	})
 }
 
-// TestProjectLabels verifies the label generation function produces
-// the correct set of labels matching the Terraform foundation's pattern.
 func TestProjectLabels(t *testing.T) {
 	cfg := &ProjectsConfig{
 		Env:              pinnedEnv,
@@ -101,43 +64,15 @@ func TestProjectLabels(t *testing.T) {
 		SecondaryContact: "backup@example.com",
 		BillingCode:      "12345",
 	}
-
-	labels := projectLabels(cfg, "base", "svpc")
-
-	// Validate all required keys are present (upstream parity)
-	expectedKeys := []string{
-		"environment", "application_name", "billing_code",
-		"primary_contact", "secondary_contact", "business_code",
-		"env_code", "vpc",
-	}
-	for _, key := range expectedKeys {
-		_, ok := labels[key]
-		assert.True(t, ok, "label key %q should exist", key)
-	}
-	assert.Len(t, labels, 8, "exactly 8 labels expected (matching upstream)")
+	leaftest.AssertProjectLabels(t, projectLabels(cfg, "base", "svpc"))
 }
 
-// TestBudgetConfig validates budget configuration creation.
 func TestBudgetConfig(t *testing.T) {
-	t.Run("with budget amount", func(t *testing.T) {
-		cfg := &ProjectsConfig{
-			BudgetAmount: 1000.0,
-		}
-		bc := budgetConfig(cfg)
-		assert.NotNil(t, bc)
-		assert.Equal(t, float64(1000), bc.Amount)
-	})
-
-	t.Run("zero budget amount returns config with zero", func(t *testing.T) {
-		cfg := &ProjectsConfig{
-			BudgetAmount: 0,
-		}
-		bc := budgetConfig(cfg)
-		assert.NotNil(t, bc)
+	leaftest.AssertBudgetConfig(t, func(amount float64) *project.BudgetConfig {
+		return budgetConfig(&ProjectsConfig{BudgetAmount: amount})
 	})
 }
 
-// TestProjectsConfigStruct validates the ProjectsConfig struct fields.
 func TestProjectsConfigStruct(t *testing.T) {
 	cfg := &ProjectsConfig{
 		Env:           pinnedEnv,
@@ -146,7 +81,6 @@ func TestProjectsConfigStruct(t *testing.T) {
 		ProjectPrefix: "prj",
 		FolderPrefix:  "fldr",
 	}
-
 	assert.Equal(t, pinnedEnv, cfg.Env)
 	assert.Equal(t, pinnedEnvCode, cfg.EnvCode)
 	assert.Equal(t, "bu2", cfg.BusinessCode)
@@ -154,26 +88,6 @@ func TestProjectsConfigStruct(t *testing.T) {
 	assert.Equal(t, "fldr", cfg.FolderPrefix)
 }
 
-// TestBUProjectsStruct validates the BUProjects output struct.
-func TestBUProjectsStruct(t *testing.T) {
-	bu := &base_env.BUProjects{}
-	assert.NotNil(t, bu)
-}
-
-// TestCMEKResultStruct validates the CMEKResult output struct.
-func TestCMEKResultStruct(t *testing.T) {
-	cmek := &base_env.CMEKResult{}
-	assert.NotNil(t, cmek)
-}
-
-// TestConfidentialSpaceResultStruct validates the ConfidentialSpaceResult output struct.
-func TestConfidentialSpaceResultStruct(t *testing.T) {
-	cs := &base_env.ConfidentialSpaceResult{}
-	assert.NotNil(t, cs)
-}
-
-// TestPeeringResultStruct validates the PeeringResult output struct.
-func TestPeeringResultStruct(t *testing.T) {
-	pr := &base_env.PeeringResult{}
-	assert.NotNil(t, pr)
+func TestBaseEnvStructs(t *testing.T) {
+	baseenv.AssertStructs(t)
 }
