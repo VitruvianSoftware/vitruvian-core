@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.4...vitruvian-pagerduty-mcp-v0.1.5) (2026-12-09)
+
+
+### Features
+
+* **pagerduty-mcp:** add pdctl watch cross-harness incident watcher ([#6249](https://github.com/VitruvianSoftware/vitruvian-core/issues/6249)) ([dfa1405](https://github.com/VitruvianSoftware/vitruvian-core/commit/dfa1405568d5ac969d06428b3a9727c0cba9e6cb))
+
 ## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.3...vitruvian-pagerduty-mcp-v0.1.4) (2026-12-09)
 
 
