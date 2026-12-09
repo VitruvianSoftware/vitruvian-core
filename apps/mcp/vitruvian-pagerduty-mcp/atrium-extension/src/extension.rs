@@ -563,7 +563,7 @@ impl<R: PdRunner> Extension<R> {
                     failed: false,
                 },
                 Ok(false) => Done {
-                    notice: Some("The dashboard is already running".into()),
+                    notice: Some("Reopened the running dashboard".into()),
                     failed: false,
                 },
                 Err(error) => Done {
@@ -683,7 +683,7 @@ impl<R: PdRunner> Extension<R> {
             }
             "openDashboard" => match self.bridge.dashboard() {
                 Ok(true) => Ok("Opening the PagerDuty dashboard".into()),
-                Ok(false) => Ok("The PagerDuty dashboard is already running".into()),
+                Ok(false) => Ok("Reopened the PagerDuty dashboard (already running)".into()),
                 Err(error) => Err(error.to_string()),
             },
             _ => Err("No such command".into()),

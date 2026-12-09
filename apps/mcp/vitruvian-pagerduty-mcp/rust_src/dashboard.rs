@@ -310,6 +310,34 @@ fn write_response(mut stream: &TcpStream, resp: &Response) {
     let _ = stream.flush();
 }
 
+/// Extract the port from a strict `http://127.0.0.1:<port>[/]` URL.
+pub fn parse_loopback_port(url: &str) -> Option<u16> {
+    let trimmed = url.trim().trim_end_matches('/');
+    let port: u16 = trimmed.strip_prefix("http://127.0.0.1:")?.parse().ok()?;
+    (port > 0).then_some(port)
+}
+
+/// Probe an already-running local `pdctl dashboard` server at `url`.
+pub fn probe_running(url: &str) -> bool {
+    let Some(port) = parse_loopback_port(url) else {
+        return false;
+    };
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let req =
+        format!("GET /api/setup HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(req.as_bytes()).is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 32];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    buf[..n].starts_with(b"HTTP/1.1 200")
+}
+
 /// Bind `127.0.0.1:port` (0 = any free port).
 pub fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", port))
@@ -465,5 +493,15 @@ mod tests {
                 .send_string(r#"{"poll_seconds": 1}"#),
             Err(ureq::Error::Status(400, _))
         ));
+    }
+
+    #[test]
+    fn probe_running_detects_live_dashboard_only() {
+        let (port, _ctx) = start("dash-probe");
+        let url = format!("http://127.0.0.1:{port}/");
+        assert!(probe_running(&url));
+        assert!(!probe_running("https://example.com/"));
+        let unused = bind(0).unwrap().local_addr().unwrap().port();
+        assert!(!probe_running(&format!("http://127.0.0.1:{unused}/")));
     }
 }

@@ -28,10 +28,10 @@
 //! tested offline with a recorded runner.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -184,10 +184,71 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
+struct RunningDashboard {
+    child: Child,
+    url: Option<String>,
+}
+
+fn extract_loopback_url(line: &str) -> Option<String> {
+    for tok in line.split_whitespace() {
+        let trimmed = tok.trim_end_matches('/');
+        if let Some(port_str) = trimmed.strip_prefix("http://127.0.0.1:") {
+            if !port_str.is_empty() && port_str.chars().all(|c| c.is_ascii_digit()) {
+                if port_str.parse::<u16>().is_ok_and(|p| p > 0) {
+                    return Some(format!("{trimmed}/"));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn read_saved_dashboard_url() -> Option<String> {
+    let home = std::env::var_os("PAGERDUTY_MCP_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|h| PathBuf::from(h).join(".config/vitruvian/pagerduty-mcp"))
+        })?;
+    let text = std::fs::read_to_string(home.join("dashboard.url")).ok()?;
+    extract_loopback_url(&text)
+}
+
+fn open_browser(url: &str) {
+    if !url.starts_with("http://127.0.0.1:") {
+        return;
+    }
+    let res = if cfg!(target_os = "macos") {
+        Command::new("open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else if cfg!(target_os = "windows") {
+        Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    } else {
+        Command::new("xdg-open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    drop(res);
+}
+
 /// The runner that starts the real `pdctl`.
 pub struct ProcessRunner {
     locator: Locator,
-    dashboard: Mutex<Option<Child>>,
+    dashboard: Mutex<Option<RunningDashboard>>,
 }
 
 impl ProcessRunner {
@@ -243,20 +304,42 @@ impl PdRunner for ProcessRunner {
 
     fn spawn_detached(&self, args: &[&str]) -> Result<bool, BridgeError> {
         let mut held = self.dashboard.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(child) = held.as_mut() {
-            if matches!(child.try_wait(), Ok(None)) {
+        if let Some(running) = held.as_mut() {
+            if matches!(running.child.try_wait(), Ok(None)) {
+                let url = running.url.clone().or_else(read_saved_dashboard_url);
+                if let Some(ref u) = url {
+                    open_browser(u);
+                    running.url = Some(u.clone());
+                }
                 return Ok(false);
             }
         }
         let bin = self.binary().ok_or(BridgeError::NotFound)?;
-        let child = Command::new(&bin)
+        let mut child = Command::new(&bin)
             .args(args)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| BridgeError::Spawn(e.to_string()))?;
-        *held = Some(child);
+        let url = if let Some(stdout) = child.stdout.take() {
+            let (tx, rx) = mpsc::channel();
+            thread::spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_ok() {
+                    let _ = tx.send(extract_loopback_url(&line));
+                }
+                let _ = std::io::copy(&mut reader, &mut std::io::sink());
+            });
+            rx.recv_timeout(Duration::from_secs(2))
+                .ok()
+                .flatten()
+                .or_else(read_saved_dashboard_url)
+        } else {
+            read_saved_dashboard_url()
+        };
+        *held = Some(RunningDashboard { child, url });
         Ok(true)
     }
 }
@@ -1024,5 +1107,21 @@ mod tests {
         assert_eq!(duration_word(3600), "1h");
         assert_eq!(duration_word(5400), "90m");
         assert_eq!(duration_word(45), "45s");
+    }
+
+    #[test]
+    fn extract_loopback_url_validates_strictly() {
+        assert_eq!(
+            extract_loopback_url(
+                "PagerDuty dashboard: http://127.0.0.1:51234/  (Ctrl-C to stop)\n"
+            )
+            .as_deref(),
+            Some("http://127.0.0.1:51234/")
+        );
+        assert_eq!(
+            extract_loopback_url("PagerDuty dashboard: https://evil.example:51234/"),
+            None
+        );
+        assert_eq!(extract_loopback_url("http://127.0.0.1:0/"), None);
     }
 }

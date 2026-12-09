@@ -77,6 +77,9 @@ impl Paths {
     pub fn runbooks_dir(&self) -> PathBuf {
         self.home.join("runbooks")
     }
+    pub fn dashboard_url_file(&self) -> PathBuf {
+        self.home.join("dashboard.url")
+    }
 
     /// Create the folder (0700), fixing its mode if it already exists.
     pub fn ensure(&self) -> std::io::Result<()> {
