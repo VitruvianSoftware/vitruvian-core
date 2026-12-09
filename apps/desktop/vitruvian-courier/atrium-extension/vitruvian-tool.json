@@ -6,7 +6,7 @@
   "description": {
     "en": "Read, triage, snooze, and reply to Vitruvian Courier chats from the Dynamic Island, Command Bar, and pop-out windows."
   },
-  "version": "0.3.48",
+  "version": "0.3.49",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "AGPL-3.0-or-later",
