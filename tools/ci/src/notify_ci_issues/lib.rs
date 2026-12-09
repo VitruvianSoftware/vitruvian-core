@@ -379,11 +379,21 @@ fn check_action_required(repo: &[u8], cutoff: &[u8]) {
     }
 }
 
-fn check_failures(repo: &[u8], mirrors: &[u8], cutoff: &[u8]) {
+fn check_failures(repo: &[u8], mirrors: &[u8], cutoff: &[u8], started_cutoff: &[u8]) {
     // The UTC day rides along so a failure is keyed by workflow and day, not
     // by run: every push to a broken main reruns the workflow, and keying by
     // run opened one incident per push (seven for one break on 2026-11-18).
-    let recent_filter = r#".workflow_runs[] | select(.updated_at >= $cutoff) | [.name, .html_url, .updated_at[0:10]] | @tsv"#;
+    //
+    // GitHub also bumps `updated_at` on ~150-day-old failed runs during
+    // background retention cleanup while leaving `run_started_at` and
+    // `created_at` in the past. Requiring `run_started_at` (or `created_at`
+    // if unset) to be within `$started_cutoff` ignores those ghost runs while
+    // keeping alerts for genuine re-runs of older commits.
+    let recent_filter = concat!(
+        ".workflow_runs[]",
+        " | select(.updated_at >= $cutoff and ((.run_started_at // .created_at // .updated_at) >= $started_cutoff))",
+        " | [.name, .html_url, .updated_at[0:10]] | @tsv"
+    );
 
     let mut repos: Vec<Vec<u8>> = vec![repo.to_vec()];
     for m in shell_compat::ifs_split(mirrors) {
@@ -426,7 +436,15 @@ fn check_failures(repo: &[u8], mirrors: &[u8], cutoff: &[u8]) {
         }
         let jq_out = pipe_jq(
             &api_r.stdout,
-            &[b"-r", b"--arg", b"cutoff", cutoff],
+            &[
+                b"-r",
+                b"--arg",
+                b"cutoff",
+                cutoff,
+                b"--arg",
+                b"started_cutoff",
+                started_cutoff,
+            ],
             recent_filter,
         );
         for line in shell_compat::lines(&jq_out) {
@@ -619,10 +637,11 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
     };
 
     let cutoff = iso_cutoff(cutoff_minutes);
+    let started_cutoff = iso_cutoff(cutoff_minutes.max(24 * 60));
 
     check_waiting(&repo, &cutoff);
     check_action_required(&repo, &cutoff);
-    check_failures(&repo, &mirrors, &cutoff);
+    check_failures(&repo, &mirrors, &cutoff, &started_cutoff);
     check_queue_bypass(&repo, &cutoff, &queue_bypass_allow);
 
     0

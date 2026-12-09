@@ -542,6 +542,46 @@ fn mirror_backlog_is_filtered_by_the_cutoff() {
 }
 
 #[test]
+fn retention_touched_ancient_failure_does_not_notify() {
+    let p = Poll::new();
+    let up = recent();
+    let own = format!(
+        r#"{{"workflow_runs":[{{"name":"tabula-deploy","html_url":"https://x/runs/29128278020","created_at":"2026-07-10T22:38:23Z","run_started_at":"2026-07-10T22:38:23Z","updated_at":"{up}"}}]}}"#
+    );
+    let mirror = format!(
+        r#"{{"workflow_runs":[{{"name":"CI","html_url":"https://x/mirror/29636472068","created_at":"2026-07-18T07:51:53Z","run_started_at":"2026-07-18T07:51:53Z","updated_at":"{up}"}}]}}"#
+    );
+    p.run(&[
+        KEY,
+        ("MIRRORS", "VitruvianSoftware/pulumi_ts-example-foundation"),
+        ("FAKE_FAILURE_JSON", &own),
+        ("FAKE_MIRROR_FAILURE_JSON", &mirror),
+    ]);
+    assert_eq!(
+        p.bodies(),
+        "",
+        "retention-touched July runs must not send ntfy alerts"
+    );
+    assert_eq!(
+        p.pd_posts(),
+        0,
+        "retention-touched July runs must not page PagerDuty"
+    );
+}
+
+#[test]
+fn rerun_of_older_created_run_still_notifies() {
+    let p = Poll::new();
+    let up = recent();
+    let body = format!(
+        r#"{{"workflow_runs":[{{"name":"CI","html_url":"https://x/runs/99","created_at":"2026-07-10T22:38:23Z","run_started_at":"{up}","updated_at":"{up}"}}]}}"#
+    );
+    p.run(&[KEY, ("FAKE_FAILURE_JSON", &body)]);
+    assert_body_has(&p, "main broken: CI", "live rerun still notifies");
+    assert_eq!(p.pd_posts(), 1, "live rerun still pages PagerDuty");
+}
+
+#[test]
 fn unreadable_mirror_warns_loudly_and_the_poll_continues() {
     let p = Poll::new();
     let o = p.run(&[
