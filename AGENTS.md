@@ -278,6 +278,9 @@ Run every change to completion — an unmerged branch is unfinished work, not a 
    **Verify post-merge health**: Run `bazel run //tools/pipeline-status -- <pr#|sha>`
    and confirm all push workflows on `main` (CI, delivery, image builds) have finished green
    (exit code 0) before reporting the work complete.
+5. **Deliver extensions and local CLIs ready to use.**
+   - **Vitruvian Atrium extensions** must be wired through their release workflow (`*-tool.zip` + `.sha256`) and the signed tool catalog (`catalog/sources.json`, `catalog/tools.json`, `catalog-bump`, `catalog-publish`) so users install them from **Vitruvian Atrium -> Settings -> Extensions**. Never tell the user to install an Atrium extension via manual **Settings -> Extensions -> Add from Folder...**.
+   - **Local CLIs and agent harness plugins:** when handing off a newly built CLI or plugin for local testing on a workstation, build and install the binary to `~/.local/bin/` and run `<cli> install` across available harnesses directly instead of handing copy-paste install commands.
 
 ## Rigor & validation
 - **Never assume configuration parity.** When touching monorepo-wide config (matrices,
