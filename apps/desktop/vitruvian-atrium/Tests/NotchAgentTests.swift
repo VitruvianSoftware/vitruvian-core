@@ -2091,6 +2091,13 @@ enum NotchAgentTests {
                         && codexMetrics?.topModel == "GPT-6 Astra" && codexMetrics?.peakDayCost == 10
                         && snapshot.effectiveCostMetrics(for: .opencode) == nil,
                      "effectiveCostMetrics derives today, 30-day, top model and peak day cost for a seen provider")
+        let combinedMetrics = snapshot.effectiveCostMetrics(for: [.claude, .codex])
+        let allMetrics = snapshot.effectiveCostMetrics(for: [])
+        suite.expect(combinedMetrics?.todayCost == 12 && combinedMetrics?.thirtyDayCost == 122
+                        && combinedMetrics?.latestTokens == 4000 && combinedMetrics?.thirtyDayTokens == 6000
+                        && combinedMetrics?.topModel == "Opus 5" && combinedMetrics?.peakDayCost == 100
+                        && allMetrics == combinedMetrics,
+                     "effectiveCostMetrics derives combined today, 30-day, top model and peak day cost across multiple providers without CodexBar overrides")
         let unpriced = AgentUsageSummary.snapshot(records: [record(.codex, now, cost: nil, tokens: 500)] + records.prefix(1),
                                                   limits: [:], live: [], plans: [:], providers: [.claude, .codex],
                                                   now: now, calendar: calendar)

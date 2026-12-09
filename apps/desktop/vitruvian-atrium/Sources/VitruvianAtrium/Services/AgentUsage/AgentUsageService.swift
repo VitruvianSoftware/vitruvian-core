@@ -124,12 +124,8 @@ package final class AgentUsageService: ObservableObject {
     nonisolated(unsafe) private var lastSave = Date.distantPast
     nonisolated(unsafe) private var identities: [AgentProvider: AgentIdentity] = [:]
     nonisolated(unsafe) private var cachedCredits: [AgentProvider: Double] = [:]
-    nonisolated(unsafe) private var cachedCostMetrics: [AgentProvider: AgentCostMetrics] = [:]
-    nonisolated(unsafe) private var cachedDailySpend: [AgentProvider: [AgentDailyCost]] = [:]
-    nonisolated(unsafe) private var lastCodexBarProbe = Date.distantPast
-    nonisolated(unsafe) private var isProbingCodexBar = false
     nonisolated(unsafe) private var isProbingAntigravity = false
-    /// Claude's limits as CodexBar last read them from the account.
+    /// Claude's limits as Claude Code last read them from the account.
     nonisolated(unsafe) private var claudeAccountLimits: AgentLimits?
     nonisolated(unsafe) private var lastExportedTelemetry: AgentTelemetrySnapshot?
     nonisolated(unsafe) private var lastTelemetryExportAt = Date.distantPast
@@ -236,8 +232,6 @@ package final class AgentUsageService: ObservableObject {
             offlineSince = nil
             store = AgentUsageStore()
             claudeAccountLimits = nil
-            // The next start asks CodexBar at once.
-            lastCodexBarProbe = .distantPast
             isProbingAntigravity = false
             cursors.removeAll()
             published = AgentUsageSnapshot()
@@ -282,7 +276,6 @@ package final class AgentUsageService: ObservableObject {
             readClaudePlan()
             readClaudeApp(now: now)
             readAntigravityQuota(now: now, force: true)
-            readCodexBarMetrics(now: now)
             checkLimits()
             publish()
         }
@@ -351,8 +344,6 @@ package final class AgentUsageService: ObservableObject {
             // The account Claude Code uses picks the Claude app's readings.
             readClaudePlan()
             readClaudeApp(now: now)
-            // The account's exact renewals arrive soon after, not a tick later.
-            readCodexBarMetrics(now: now)
             store.reportsTransitions = true
             previousLimits = store.limits
             // A budget already passed before launch is history, not news.
@@ -673,7 +664,6 @@ package final class AgentUsageService: ObservableObject {
             readClaudePlan()
             readClaudeApp(now: now)
             readAntigravityQuota(now: now)
-            readCodexBarMetrics(now: now)
             checkLimits()
             reportRenewals(now: now)
             if now.timeIntervalSince(lastSave) >= Self.saveInterval { saveProgress() }
@@ -695,9 +685,7 @@ package final class AgentUsageService: ObservableObject {
         let claudeIdentity: ClaudeAccountProfile.Identity?
         let claudeApp: [AgentClaudeAppUsage.Sample]
         let identities: [AgentProvider: AgentIdentity]
-        let costMetrics: [AgentProvider: AgentCostMetrics]
         let credits: [AgentProvider: Double]
-        let dailySpend: [AgentProvider: [AgentDailyCost]]
     }
 
     /// Runs on `queue`.
@@ -705,8 +693,7 @@ package final class AgentUsageService: ObservableObject {
         Inputs(records: store.records.count, turns: store.turns, limits: store.limits, codexPlan: store.codexPlan,
                claudePlan: claudePlan, claudeOrganization: claudeOrganization, claudeIdentity: claudeIdentity,
                claudeApp: claudeAppSamples,
-               identities: identities, costMetrics: cachedCostMetrics,
-               credits: cachedCredits, dailySpend: cachedDailySpend)
+               identities: identities, credits: cachedCredits)
     }
 
     /// Runs on `queue` and hands the finished snapshot to the main thread.
@@ -719,8 +706,6 @@ package final class AgentUsageService: ObservableObject {
         var next = store.snapshot(plans: plans, providers: enabled, now: Date())
         next.identities = identities
         next.credits = cachedCredits
-        next.costMetrics = cachedCostMetrics
-        next.dailySpend = cachedDailySpend
         published = next
         checkBudget(next)
         let checked = enabled.contains(.claude) ? claudeAppSamples.last(where: {
@@ -859,11 +844,10 @@ package final class AgentUsageService: ObservableObject {
             )
         }
 
-        let metrics = snapshot.costMetrics[.claude] ?? snapshot.costMetrics.values.first
-        let todayUsd = metrics?.todayCost ?? todayUsage.total.cost
-        let thirtyDayUsd = metrics?.thirtyDayCost ?? monthUsage.total.cost
-        let todayTokens = metrics?.latestTokens ?? todayUsage.total.tokens.total
-        let thirtyDayTokens = metrics?.thirtyDayTokens ?? monthUsage.total.tokens.total
+        let todayUsd = todayUsage.total.cost
+        let thirtyDayUsd = monthUsage.total.cost
+        let todayTokens = todayUsage.total.tokens.total
+        let thirtyDayTokens = monthUsage.total.tokens.total
         let cachePct = monthUsage.total.tokens.cacheHitRate.map { $0 * 100 }
             ?? todayUsage.total.tokens.cacheHitRate.map { $0 * 100 }
         let spending: AgentTelemetry.TotalSpending? = (todayUsd > 0 || thirtyDayUsd > 0 || todayTokens > 0 || thirtyDayTokens > 0)
@@ -1103,263 +1087,6 @@ package final class AgentUsageService: ObservableObject {
             }
         }
     }
-
-    nonisolated private static func findCodexBarPath() -> String? {
-        let candidates = ["/opt/homebrew/bin/codexbar", "/usr/local/bin/codexbar"]
-        for p in candidates {
-            if FileManager.default.isExecutableFile(atPath: p) { return p }
-        }
-        return nil
-    }
-
-    /// Parses CodexBar's Claude `usage` JSON into Atrium limit windows, ignoring synthetic
-    /// 5-hour session placeholders (`primary` without a future `resetsAt`) and expired windows.
-    nonisolated package static func parseCodexBarClaudeLimits(usageObj: [String: Any], now: Date) -> AgentLimits? {
-        func nonExpiredReset(in window: [String: Any]) -> (valid: Bool, date: Date?) {
-            let resetStr = (window["resetsAt"] as? String) ?? ""
-            guard !resetStr.isEmpty else { return (true, nil) }
-            guard let parsed = AgentTimestamp.parse(resetStr), parsed > now else { return (false, nil) }
-            return (true, parsed)
-        }
-
-        var windows: [AgentLimitWindow] = []
-        if let primary = usageObj["primary"] as? [String: Any] {
-            let resetStr = (primary["resetsAt"] as? String) ?? ""
-            if let resetsAt = AgentTimestamp.parse(resetStr), resetsAt > now {
-                let used = (primary["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                let minutes = (primary["windowMinutes"] as? NSNumber)?.intValue ?? 300
-                windows.append(AgentLimitWindow(id: "claude.fh", kind: .session, minutes: minutes, scope: nil, usedPercent: used, resetsAt: resetsAt))
-            }
-        }
-        if let secondary = usageObj["secondary"] as? [String: Any] {
-            let reset = nonExpiredReset(in: secondary)
-            if reset.valid {
-                let used = (secondary["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                let minutes = (secondary["windowMinutes"] as? NSNumber)?.intValue ?? 10080
-                windows.append(AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: minutes, scope: nil, usedPercent: used, resetsAt: reset.date))
-            }
-        }
-        if let extras = usageObj["extraRateWindows"] as? [[String: Any]] {
-            for extra in extras {
-                let eId = (extra["id"] as? String) ?? ""
-                let title = (extra["title"] as? String) ?? ""
-                if let wObj = extra["window"] as? [String: Any] {
-                    let reset = nonExpiredReset(in: wObj)
-                    guard reset.valid else { continue }
-                    let used = (wObj["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                    let minutes = (wObj["windowMinutes"] as? NSNumber)?.intValue ?? 10080
-                    let kind: AgentLimitWindow.Kind = minutes <= 300 ? .session : .weekly
-                    let scope = title.contains("Fable") ? "Fable" : (title.isEmpty ? nil : title)
-                    windows.append(AgentLimitWindow(id: eId, kind: kind, minutes: minutes, scope: scope, usedPercent: used, resetsAt: reset.date))
-                }
-            }
-        }
-        return windows.isEmpty ? nil : AgentLimits(provider: .claude, windows: windows, observedAt: now, source: .account)
-    }
-
-    /// Returns true only when no unexpired direct Claude account reading is currently fresh,
-    /// keeping CodexBar strictly as a fallback so it never overwrites `AgentClaudeServer` data.
-    nonisolated package static func shouldApplyCodexBarClaudeLimits(existing: AgentLimits?, now: Date) -> Bool {
-        guard let current = AgentClaudeServer.current(existing, now: now) else { return true }
-        return now.timeIntervalSince(current.observedAt) >= AgentClaudeAppUsage.freshness
-    }
-
-    /// Reads Claude and Antigravity cost metrics, credits, and live limits via CodexBar when present.
-    /// Runs asynchronously on a background utility queue with single-flight guard to avoid stalling `queue`.
-    nonisolated private func readCodexBarMetrics(now: Date) {
-        guard enabled.contains(.claude) || enabled.contains(.antigravity) else { return }
-        guard now.timeIntervalSince(lastCodexBarProbe) >= 300 || lastCodexBarProbe == .distantPast else { return }
-        guard !isProbingCodexBar else { return }
-        guard let codexbarPath = Self.findCodexBarPath() else { return }
-
-        isProbingCodexBar = true
-        lastCodexBarProbe = now
-        let currentSession = readerSession
-        let wantsClaude = enabled.contains(.claude)
-        let wantsAntigravity = enabled.contains(.antigravity)
-
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            var newCostMetrics: [AgentProvider: AgentCostMetrics] = [:]
-            var newDailySpend: [AgentProvider: [AgentDailyCost]] = [:]
-            var newIdentities: [AgentProvider: AgentIdentity] = [:]
-            var newClaudeLimits: AgentLimits? = nil
-            var newAntigravityLimits: AgentLimits? = nil
-
-            func runProcess(args: [String]) -> Data? {
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: codexbarPath)
-                proc.arguments = args
-                let pipe = Pipe()
-                proc.standardOutput = pipe
-                proc.standardError = FileHandle.nullDevice
-                do {
-                    try proc.run()
-                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                    proc.waitUntilExit()
-                    return proc.terminationStatus == 0 ? data : nil
-                } catch {
-                    return nil
-                }
-            }
-
-            // 1. Claude cost and 30-day spend
-            if wantsClaude, let data = runProcess(args: ["cost", "--provider", "claude", "--format", "json"]),
-               let json = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
-               let first = json.first {
-                let costUSD = (first["last30DaysCostUSD"] as? NSNumber)?.doubleValue ?? 0.0
-                let tokens = (first["last30DaysTokens"] as? NSNumber)?.intValue ?? 0
-                let sessionTokens = (first["sessionTokens"] as? NSNumber)?.intValue ?? 0
-                let sessionCost = (first["sessionCostUSD"] as? NSNumber)?.doubleValue ?? 0.0
-                var dailyCosts: [AgentDailyCost] = []
-                var peakCost = 0.0
-                var modelTokenTotals: [String: Int] = [:]
-
-                if let daily = first["daily"] as? [[String: Any]] {
-                    for day in daily {
-                        guard let date = day["date"] as? String else { continue }
-                        let dayCost = (day["totalCost"] as? NSNumber)?.doubleValue ?? 0.0
-                        let dayTokens = (day["totalTokens"] as? NSNumber)?.intValue ?? 0
-                        if dayCost > peakCost { peakCost = dayCost }
-
-                        var dayTopModel: String? = nil
-                        var dayTopCost = 0.0
-                        if let breakdowns = day["modelBreakdowns"] as? [[String: Any]] {
-                            for b in breakdowns {
-                                let mName = (b["modelName"] as? String) ?? ""
-                                let mTokens = (b["totalTokens"] as? NSNumber)?.intValue ?? 0
-                                let mCost = (b["cost"] as? NSNumber)?.doubleValue ?? 0.0
-                                if !mName.isEmpty {
-                                    modelTokenTotals[mName, default: 0] += mTokens
-                                    if mCost > dayTopCost {
-                                        dayTopCost = mCost
-                                        dayTopModel = mName
-                                    }
-                                }
-                            }
-                        }
-                        dailyCosts.append(AgentDailyCost(date: date, cost: dayCost, tokens: dayTokens, topModel: dayTopModel))
-                    }
-                }
-
-                let topModelName = modelTokenTotals.max { $0.value < $1.value }?.key
-                let todayCost = sessionCost > 0 ? sessionCost : (dailyCosts.last?.cost ?? 0.0)
-
-                newCostMetrics[.claude] = AgentCostMetrics(
-                    todayCost: todayCost,
-                    thirtyDayCost: costUSD,
-                    latestTokens: sessionTokens,
-                    thirtyDayTokens: tokens,
-                    topModel: topModelName,
-                    peakDayCost: peakCost > 0 ? peakCost : nil
-                )
-                if !dailyCosts.isEmpty {
-                    newDailySpend[.claude] = dailyCosts
-                }
-            }
-
-            // 2. Claude usage (for Fable & rate limits)
-            if wantsClaude, let uData = runProcess(args: ["usage", "--provider", "claude", "--format", "json"]),
-               let uJson = (try? JSONSerialization.jsonObject(with: uData)) as? [[String: Any]],
-               let uFirst = uJson.first,
-               let usageObj = uFirst["usage"] as? [String: Any] {
-                newClaudeLimits = Self.parseCodexBarClaudeLimits(usageObj: usageObj, now: now)
-
-                if let ident = (usageObj["identity"] as? [String: Any]) ?? (uFirst["identity"] as? [String: Any]) {
-                    let email = (ident["accountEmail"] as? String) ?? (usageObj["accountEmail"] as? String)
-                    let method = (ident["loginMethod"] as? String) ?? (usageObj["loginMethod"] as? String)
-                    if email != nil || method != nil {
-                        newIdentities[.claude] = AgentIdentity(email: email, planTier: method)
-                    }
-                }
-            }
-
-            // 3. Antigravity usage (for all 4 rate windows and identity)
-            if wantsAntigravity, let agData = runProcess(args: ["usage", "--provider", "antigravity", "--format", "json"]),
-               let agJson = (try? JSONSerialization.jsonObject(with: agData)) as? [[String: Any]],
-               let agFirst = agJson.first,
-               let agUsageObj = agFirst["usage"] as? [String: Any] {
-                let email = (agUsageObj["accountEmail"] as? String)
-                    ?? ((agUsageObj["identity"] as? [String: Any])?["accountEmail"] as? String)
-                let loginMethod = (agUsageObj["loginMethod"] as? String)
-                    ?? ((agUsageObj["identity"] as? [String: Any])?["loginMethod"] as? String)
-                if email != nil || loginMethod != nil {
-                    newIdentities[.antigravity] = AgentIdentity(email: email, planTier: loginMethod)
-                }
-
-                if let extras = agUsageObj["extraRateWindows"] as? [[String: Any]], !extras.isEmpty {
-                    var windows: [AgentLimitWindow] = []
-                    for extra in extras {
-                        let eId = (extra["id"] as? String) ?? ""
-                        let title = (extra["title"] as? String) ?? ""
-                        if let wObj = extra["window"] as? [String: Any] {
-                            let used = (wObj["usedPercent"] as? NSNumber)?.doubleValue ?? 0
-                            let minutes = (wObj["windowMinutes"] as? NSNumber)?.intValue ?? 300
-                            let resetStr = (wObj["resetsAt"] as? String) ?? ""
-                            let parsedReset = AgentTimestamp.parse(resetStr)
-                            let resetsAt = parsedReset.flatMap { $0.timeIntervalSince1970 > 0 ? $0 : nil }
-                            let kind: AgentLimitWindow.Kind = minutes <= 300 ? .session : .weekly
-                            let scope: String? = (eId.contains("3p") || title.contains("Claude/GPT")) ? "Claude/GPT" : nil
-                            windows.append(AgentLimitWindow(id: eId, kind: kind, minutes: minutes, scope: scope, usedPercent: used, resetsAt: resetsAt))
-                        }
-                    }
-                    if !windows.isEmpty {
-                        windows.sort { a, b in
-                            func rank(_ id: String) -> Int {
-                                if id.contains("gemini-5h") { return 0 }
-                                if id.contains("gemini-weekly") { return 1 }
-                                if id.contains("3p-5h") { return 2 }
-                                if id.contains("3p-weekly") { return 3 }
-                                return 4
-                            }
-                            let ra = rank(a.id), rb = rank(b.id)
-                            return ra != rb ? ra < rb : a.id < b.id
-                        }
-                        let observedAt = (agUsageObj["updatedAt"] as? String).flatMap(AgentTimestamp.parse) ?? Date()
-                        newAntigravityLimits = AgentLimits(provider: .antigravity, windows: windows, observedAt: observedAt, source: .account)
-                    }
-                }
-            }
-
-            let costMetrics = newCostMetrics
-            let dailySpend = newDailySpend
-            let identities = newIdentities
-            let claudeLimits = newClaudeLimits
-            let antigravityLimits = newAntigravityLimits
-
-            self.queue.async {
-                defer { self.isProbingCodexBar = false }
-                guard self.readerSession == currentSession, currentSession >= 0 else { return }
-
-                for (p, m) in costMetrics { self.cachedCostMetrics[p] = m }
-                for (p, s) in dailySpend { self.cachedDailySpend[p] = s }
-                for (p, id) in identities { self.identities[p] = id }
-
-                if let cl = claudeLimits, Self.shouldApplyCodexBarClaudeLimits(existing: self.claudeAccountLimits, now: now) {
-                    self.claudeAccountLimits = cl
-                    var merged = cl.windows
-                    if let existing = self.store.limits[.claude] {
-                        for w in existing.windows {
-                            if !merged.contains(where: { $0.id == w.id }) {
-                                if let resets = w.resetsAt, resets > now {
-                                    merged.append(w)
-                                }
-                            }
-                        }
-                    }
-                    self.store.setLimits(AgentLimits(provider: .claude, windows: merged, observedAt: cl.observedAt, source: cl.source))
-                }
-
-                if let ag = antigravityLimits {
-                    self.store.updateLimits(ag)
-                    self.checkLimits()
-                }
-
-                self.schedulePublish()
-            }
-        }
-    }
-
 
     // Main thread. Every minute only while the page shows; failures back
     // off, and looking at the page does not bypass that.

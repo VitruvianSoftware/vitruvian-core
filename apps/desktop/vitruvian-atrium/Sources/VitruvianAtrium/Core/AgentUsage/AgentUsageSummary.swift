@@ -188,6 +188,48 @@ package struct AgentUsageSnapshot: Equatable {
         )
     }
 
+    /// Returns combined native cost metrics across `providers` (or all providers when empty).
+    package func effectiveCostMetrics(for providers: [AgentProvider]) -> AgentCostMetrics? {
+        if providers.count == 1 {
+            return effectiveCostMetrics(for: providers[0])
+        }
+        let scope = Set(providers)
+        let monthPeriod = usage(.month)
+        let todayPeriod = usage(.today)
+        let monthTotals: AgentTotals
+        let todayTotals: AgentTotals
+        if scope.isEmpty {
+            monthTotals = monthPeriod.total
+            todayTotals = todayPeriod.total
+        } else {
+            monthTotals = scope.reduce(into: AgentTotals()) { total, p in
+                if let pt = monthPeriod.byProvider[p] { total += pt }
+            }
+            todayTotals = scope.reduce(into: AgentTotals()) { total, p in
+                if let pt = todayPeriod.byProvider[p] { total += pt }
+            }
+        }
+        guard monthTotals.tokens.total > 0 || monthTotals.cost > 0 || todayTotals.tokens.total > 0 || todayTotals.cost > 0 else {
+            return nil
+        }
+        let peak = days.suffix(AgentPeriod.month.days).map { bucket in
+            scope.isEmpty
+                ? bucket.total.cost
+                : scope.reduce(0.0) { $0 + (bucket.byProvider[$1]?.cost ?? 0) }
+        }.max()
+        let topModel = (scope.isEmpty
+            ? monthPeriod.models.first
+            : monthPeriod.models.first(where: { $0.provider.map(scope.contains) == true }))?.name
+        return AgentCostMetrics(
+            todayCost: todayTotals.cost,
+            thirtyDayCost: monthTotals.cost,
+            latestTokens: todayTotals.tokens.total,
+            thirtyDayTokens: monthTotals.tokens.total,
+            topModel: topModel,
+            peakDayCost: (peak ?? 0) > 0 ? peak : nil
+        )
+    }
+
     // Spelled out because a memberwise initializer never leaves its module.
     package init(
         loaded: Bool = false,
