@@ -2,14 +2,18 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.75",
-  "versionCode": 175,
+  "version": "0.1.76",
+  "versionCode": 176,
   "minSdk": 26,
-  "published": "2026-12-08",
+  "published": "2026-12-09",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.75/VitruvianRemote-0.1.75.apk",
-    "size": 17058111,
-    "sha256": "bd8e4f2156cbc2b546b62a2b64bec9509c2303163db1e4dadd22bc0180a3caf8"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.76/VitruvianRemote-0.1.76.apk",
+    "size": 17082755,
+    "sha256": "81438e68ce3e3f0dd97b64f3205410c269c917a977f78644f0de7dc788b70240"
   },
-  "notes": ["a switch for each kind of push, only questions on by default"]
+  "notes": [
+    "add macOS Finder Send File context menu service",
+    "image clipboard sync, Finder/clipboard share, and MMS photo/group support",
+    "native macOS media, artwork, battery alerts, and per-app rules"
+  ]
 }
