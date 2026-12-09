@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.3...vitruvian-pagerduty-mcp-v0.1.4) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-pagerduty-mcp:** reopen running dashboard URL from Atrium and pdctl ([#6241](https://github.com/VitruvianSoftware/vitruvian-core/issues/6241)) ([15b47df](https://github.com/VitruvianSoftware/vitruvian-core/commit/15b47dfca88cd09baa4af7d32dda4c5398043b81))
+
 ## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.2...vitruvian-pagerduty-mcp-v0.1.3) (2026-12-09)
 
 
