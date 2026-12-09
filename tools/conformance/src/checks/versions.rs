@@ -1570,6 +1570,86 @@ pub fn check_release_cargo_lock_extra_files(ctx: &Context) {
     }
 }
 
+/// Every `release-please-config.json` package whose directory contains
+/// `plugin/plugin.json`, `plugin/.claude-plugin/plugin.json`, or
+/// `plugin/.codex-plugin/plugin.json` must list each present manifest in
+/// `extra-files` so release PRs bump all plugin manifests together.
+pub fn check_release_plugin_manifest_extra_files(ctx: &Context) {
+    const MANIFESTS: [&str; 3] = [
+        "plugin/plugin.json",
+        "plugin/.claude-plugin/plugin.json",
+        "plugin/.codex-plugin/plugin.json",
+    ];
+    let configs = ctx.files.discover(&ctx.root, "release-please-config.json");
+    let mut checked = 0u32;
+    let mut all_ok = true;
+
+    for cfg_abs in &configs {
+        let cfg_rel = ctx.rel(cfg_abs);
+        let cfg_dir = cfg_rel.rfind('/').map(|i| &cfg_rel[..i]).unwrap_or("");
+        let Ok(cfg_text) = fs::read_to_string(cfg_abs) else {
+            continue;
+        };
+        let Ok(cfg_json) = serde_json::from_str::<serde_json::Value>(&cfg_text) else {
+            continue;
+        };
+        let Some(packages) = cfg_json.get("packages").and_then(|p| p.as_object()) else {
+            continue;
+        };
+        for (pkg_key, pkg_val) in packages {
+            let pkg_base = if pkg_key == "." || pkg_key.is_empty() {
+                cfg_dir
+            } else {
+                pkg_key.as_str()
+            };
+            let Some(extra_files) = pkg_val.get("extra-files").and_then(|e| e.as_array()) else {
+                continue;
+            };
+            let extra_paths: std::collections::BTreeSet<String> = extra_files
+                .iter()
+                .filter_map(|e| {
+                    e.as_str()
+                        .or_else(|| e.get("path").and_then(|p| p.as_str()))
+                })
+                .map(|p| resolve_release_extra_file_path(pkg_base, p))
+                .collect();
+
+            for manifest in MANIFESTS {
+                let target_rel = resolve_release_extra_file_path(pkg_base, manifest);
+                if !Path::new(&ctx.root).join(&target_rel).is_file() {
+                    continue;
+                }
+                checked += 1;
+                if !extra_paths.contains(&target_rel) {
+                    ctx.emit_fail(
+                        "release",
+                        &cfg_rel,
+                        &format!("missing {manifest} in extra-files"),
+                        &format!("{manifest} in extra-files"),
+                        &format!(
+                            "{cfg_rel} omits {target_rel}, so release PRs leave its version stale"
+                        ),
+                        &format!(
+                            "add a json extra-files entry for {manifest} (jsonpath: $.version) in {cfg_rel}"
+                        ),
+                    );
+                    all_ok = false;
+                }
+            }
+        }
+    }
+
+    if checked > 0 && all_ok {
+        ctx.emit_ok_uncounted(
+            "release",
+            "plugin manifest extra-files",
+            "all plugin manifests in extra-files",
+            "all plugin manifests in extra-files",
+            &format!("{checked} plugin manifest(s) covered by release-please extra-files"),
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -2106,6 +2186,61 @@ jobs:
                 "[package]\nname = \"hello\"\n",
             ),
             ("Cargo.lock", "[[package]]\nname = \"kit\"\n"),
+        ]);
+        assert_eq!(fail, 0, "{rows}");
+    }
+
+    fn run_release_plugin_manifest_check(files: &[(&str, &str)]) -> (u32, String) {
+        let dir = repo(files);
+        let ctx = Context::for_root(dir.to_str().unwrap());
+        check_release_plugin_manifest_extra_files(&ctx);
+        let out = (ctx.fail_count.get(), ctx.rows.get("RELEASE"));
+        let _ = fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn release_plugin_manifest_fails_when_claude_or_codex_manifest_omitted() {
+        let cfg = r#"{
+  "packages": {
+    "apps/mcp/demo": {
+      "extra-files": [
+        { "type": "json", "path": "plugin/plugin.json", "jsonpath": "$.version" }
+      ]
+    }
+  }
+}
+"#;
+        let (fail, rows) = run_release_plugin_manifest_check(&[
+            ("apps/mcp/demo/release-please-config.json", cfg),
+            ("apps/mcp/demo/plugin/plugin.json", "{}\n"),
+            ("apps/mcp/demo/plugin/.claude-plugin/plugin.json", "{}\n"),
+            ("apps/mcp/demo/plugin/.codex-plugin/plugin.json", "{}\n"),
+        ]);
+        assert_eq!(fail, 2, "{rows}");
+        assert!(rows.contains("plugin/.claude-plugin/plugin.json"), "{rows}");
+        assert!(rows.contains("plugin/.codex-plugin/plugin.json"), "{rows}");
+    }
+
+    #[test]
+    fn release_plugin_manifest_passes_when_all_present_manifests_listed() {
+        let cfg = r#"{
+  "packages": {
+    "apps/mcp/demo": {
+      "extra-files": [
+        { "type": "json", "path": "plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "plugin/.claude-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "plugin/.codex-plugin/plugin.json", "jsonpath": "$.version" }
+      ]
+    }
+  }
+}
+"#;
+        let (fail, rows) = run_release_plugin_manifest_check(&[
+            ("apps/mcp/demo/release-please-config.json", cfg),
+            ("apps/mcp/demo/plugin/plugin.json", "{}\n"),
+            ("apps/mcp/demo/plugin/.claude-plugin/plugin.json", "{}\n"),
+            ("apps/mcp/demo/plugin/.codex-plugin/plugin.json", "{}\n"),
         ]);
         assert_eq!(fail, 0, "{rows}");
     }
