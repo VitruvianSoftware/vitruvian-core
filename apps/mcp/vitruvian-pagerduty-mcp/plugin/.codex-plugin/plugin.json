@@ -24,6 +24,9 @@
     "shortDescription": "Runbook-driven incident response through PagerDuty's remote MCP server, from one Rust binary (pdctl).",
     "developerName": "VitruvianSoftware",
     "category": "Productivity",
-    "capabilities": ["Read", "Write"]
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
   }
 }
