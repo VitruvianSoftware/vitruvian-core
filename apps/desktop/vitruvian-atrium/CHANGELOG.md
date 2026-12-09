@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.108.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.107.0...vitruvian-atrium-v3.108.0) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-sdk,vitruvian-atrium,vitruvian-courier:** add pinned header/footer bars, message markdown, and Courier UX upgrades ([#6200](https://github.com/VitruvianSoftware/vitruvian-core/issues/6200)) ([6ca4be2](https://github.com/VitruvianSoftware/vitruvian-core/commit/6ca4be2273a97f4b2ad88c6e81a935ae504f893e))
+
 ## [3.107.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.106.0...vitruvian-atrium-v3.107.0) (2026-12-08)
 
 
