@@ -999,6 +999,19 @@ func (st *extensionState) inlineThreadPage(app *toolkit.App) toolkit.UITree {
 		ui.If(meta != "", ui.Text(meta, ui.TextOptions{Style: ui.Caption})),
 	}
 
+	const inlineLimit = 8
+	visible := st.messages
+	if len(visible) > inlineLimit {
+		visible = visible[len(visible)-inlineLimit:]
+	}
+	if len(visible) == 0 {
+		blocks = append(blocks, ui.Text("No messages in this conversation yet.", ui.TextOptions{Style: ui.Secondary}))
+	} else {
+		blocks = append(blocks, st.messageBlocks(app, visible)...)
+	}
+
+	blocks = st.appendBannerBlocks(blocks)
+
 	archiveAction := ui.Action("archive", "Archive", ui.ActionOptions{Icon: "archivebox"})
 	if st.selectedChat != nil && st.selectedChat.IsArchived {
 		archiveAction = ui.Action("unarchive", "Unarchive", ui.ActionOptions{Icon: "tray.and.arrow.up"})
@@ -1011,19 +1024,6 @@ func (st *extensionState) inlineThreadPage(app *toolkit.App) toolkit.UITree {
 		ui.Action("snooze_1h", "Snooze 1h", ui.ActionOptions{Icon: "bell.slash"}),
 		ui.Action("open_courier", "Open", ui.ActionOptions{Icon: "arrow.up.forward.app"}),
 	})...)
-
-	blocks = st.appendBannerBlocks(blocks)
-
-	const inlineLimit = 8
-	visible := st.messages
-	if len(visible) > inlineLimit {
-		visible = visible[len(visible)-inlineLimit:]
-	}
-	if len(visible) == 0 {
-		blocks = append(blocks, ui.Text("No messages in this conversation yet.", ui.TextOptions{Style: ui.Secondary}))
-	} else {
-		blocks = append(blocks, st.messageBlocks(app, visible)...)
-	}
 
 	blocks = append(blocks, st.composerField(app, "reply", "Reply...", ""))
 	if st.scrollBottom && app.Supports(toolkit.FeatureComposer) {
@@ -1078,22 +1078,6 @@ func (st *extensionState) threadWindowPage(app *toolkit.App) toolkit.UITree {
 		ui.If(meta != "", ui.Text(meta, ui.TextOptions{Style: ui.Caption})),
 	}
 
-	archiveAction := ui.Action("archive", "Archive", ui.ActionOptions{Icon: "archivebox"})
-	if st.selectedChat != nil && st.selectedChat.IsArchived {
-		archiveAction = ui.Action("unarchive", "Unarchive", ui.ActionOptions{Icon: "tray.and.arrow.up"})
-	}
-
-	blocks = append(blocks, st.actionsOrButtons(app, "window_actions", []toolkit.UIAction{
-		archiveAction,
-		ui.Action("snooze_1h", "Snooze 1h", ui.ActionOptions{Icon: "bell.slash"}),
-		ui.Action("snooze_tomorrow", "Tomorrow", ui.ActionOptions{Icon: "sun.max"}),
-		ui.Action("clear_reminder", "Clear Snooze", ui.ActionOptions{Icon: "bell"}),
-		ui.Action("open_courier", "Open in Courier", ui.ActionOptions{Icon: "arrow.up.forward.app"}),
-		ui.Action("refresh", "Refresh", ui.ActionOptions{Icon: "arrow.clockwise"}),
-	})...)
-
-	blocks = st.appendBannerBlocks(blocks)
-
 	if st.hasMore && st.oldestCursor != "" {
 		blocks = append(blocks, ui.Button("load_earlier", "Load earlier messages", ui.ButtonOptions{Style: ui.Plain}))
 	}
@@ -1112,6 +1096,22 @@ func (st *extensionState) threadWindowPage(app *toolkit.App) toolkit.UITree {
 	} else {
 		blocks = append(blocks, st.messageBlocks(app, visible)...)
 	}
+
+	blocks = st.appendBannerBlocks(blocks)
+
+	archiveAction := ui.Action("archive", "Archive", ui.ActionOptions{Icon: "archivebox"})
+	if st.selectedChat != nil && st.selectedChat.IsArchived {
+		archiveAction = ui.Action("unarchive", "Unarchive", ui.ActionOptions{Icon: "tray.and.arrow.up"})
+	}
+
+	blocks = append(blocks, st.actionsOrButtons(app, "window_actions", []toolkit.UIAction{
+		archiveAction,
+		ui.Action("snooze_1h", "Snooze 1h", ui.ActionOptions{Icon: "bell.slash"}),
+		ui.Action("snooze_tomorrow", "Tomorrow", ui.ActionOptions{Icon: "sun.max"}),
+		ui.Action("clear_reminder", "Clear Snooze", ui.ActionOptions{Icon: "bell"}),
+		ui.Action("open_courier", "Open in Courier", ui.ActionOptions{Icon: "arrow.up.forward.app"}),
+		ui.Action("refresh", "Refresh", ui.ActionOptions{Icon: "arrow.clockwise"}),
+	})...)
 
 	blocks = append(blocks, st.composerField(app, "reply", "Write a reply...", ""))
 	if st.scrollBottom && app.Supports(toolkit.FeatureComposer) {
