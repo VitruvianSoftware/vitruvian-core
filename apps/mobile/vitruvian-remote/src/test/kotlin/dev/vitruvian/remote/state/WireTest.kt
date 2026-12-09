@@ -1139,6 +1139,36 @@ public class WireTest {
   }
 
   @Test
+  fun `HubWire treats an expired session as a renewal and other page errors as a card`() {
+    val origin = "http://100.64.0.13:7411"
+    fun action(url: String, mainFrame: Boolean, status: Int) =
+        HubWire.httpErrorAction(url, mainFrame, status, origin)
+
+    // The page itself after the helper restarted: 403 on /hub, 401 with no cookie at all.
+    assertEquals(HubWire.HttpErrorAction.Renew, action("$origin/hub?profile=desk", true, 403))
+    assertEquals(HubWire.HttpErrorAction.Renew, action("$origin/hub", true, 401))
+    // DashHub's event stream reconnecting with the dead cookie.
+    assertEquals(HubWire.HttpErrorAction.Renew, action("$origin/api/events", false, 403))
+    // Other failures of the page itself are covered by a card, never shown raw.
+    assertEquals(HubWire.HttpErrorAction.Show, action("$origin/hub", true, 503))
+    assertEquals(HubWire.HttpErrorAction.Show, action("$origin/hub", true, 502))
+    // Not ours: a stray subresource, a success, or another site.
+    assertEquals(HubWire.HttpErrorAction.Ignore, action("$origin/icons/x.png", false, 403))
+    assertEquals(HubWire.HttpErrorAction.Ignore, action("$origin/api/meta", false, 500))
+    assertEquals(HubWire.HttpErrorAction.Ignore, action("$origin/hub", true, 200))
+    assertEquals(HubWire.HttpErrorAction.Ignore, action("https://example.com/hub", true, 403))
+    assertEquals(HubWire.HttpErrorAction.Ignore, HubWire.httpErrorAction(null, true, 403, origin))
+    assertEquals(
+        HubWire.HttpErrorAction.Ignore, HubWire.httpErrorAction("$origin/hub", true, 403, null))
+
+    assertTrue(HubWire.mayAutoRenew(null, 1_000L))
+    assertFalse(HubWire.mayAutoRenew(1_000L, 1_000L + HubWire.AUTO_RENEW_COOLDOWN_MS - 1))
+    assertTrue(HubWire.mayAutoRenew(1_000L, 1_000L + HubWire.AUTO_RENEW_COOLDOWN_MS))
+
+    assertTrue(HubWire.httpErrorText(503).contains("HTTP 503"))
+  }
+
+  @Test
   fun `Slice4Wire encodes input bodies and decodes commands and kdeconnect peers`() {
     val ptrBody =
         Slice4Wire.encodeInputPointerBody(dx = 12.5f, dy = -4.0f, button = "left", action = "click")

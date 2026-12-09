@@ -1412,6 +1412,61 @@ public object HubWire {
   }
 
   /**
+   * How long the Hub screen waits before signing in again by itself a second time. A session that
+   * fails again within this window is not a restarted helper, so the screen stops and says so
+   * instead of minting sessions in a loop.
+   */
+  public const val AUTO_RENEW_COOLDOWN_MS: Long = 30_000L
+
+  /** What the Hub screen does with an HTTP error the WebView saw. */
+  public enum class HttpErrorAction {
+    /** Not ours to act on (a success, another site, or a stray subresource). */
+    Ignore,
+    /** The helper no longer knows this session: sign in again with a fresh one. */
+    Renew,
+    /** The page itself failed: cover it with a card rather than show the raw error body. */
+    Show,
+  }
+
+  /**
+   * Classifies an HTTP error the Hub WebView received.
+   *
+   * The helper keeps Hub sessions in memory only, so restarting it (an update, or Atrium restarting
+   * its tools) forgets every one, and rotating the paired token clears them too. The next request
+   * then gets `401`/`403` with a JSON body, which the WebView would otherwise show as raw text. A
+   * `401`/`403` on the page itself, or on one of DashHub's `/api/` calls (its event stream
+   * reconnecting), means the session is gone; any other error on the page itself is shown as a
+   * card.
+   */
+  public fun httpErrorAction(
+      requestUrl: String?,
+      isMainFrame: Boolean,
+      status: Int,
+      activeBaseUrl: String?,
+  ): HttpErrorAction {
+    if (status < 400) return HttpErrorAction.Ignore
+    if (!isSameOrigin(requestUrl, activeBaseUrl)) return HttpErrorAction.Ignore
+    val path = runCatching { java.net.URI(requestUrl!!.trim()).path }.getOrNull().orEmpty()
+    val sessionError = status == 401 || status == 403
+    return when {
+      sessionError && (isMainFrame || path.startsWith("/api/")) -> HttpErrorAction.Renew
+      isMainFrame -> HttpErrorAction.Show
+      else -> HttpErrorAction.Ignore
+    }
+  }
+
+  /**
+   * True when the Hub screen may sign in again by itself: never before, or not within
+   * [AUTO_RENEW_COOLDOWN_MS] of the last time.
+   */
+  public fun mayAutoRenew(lastAutoRenewAtMs: Long?, nowMs: Long): Boolean =
+      lastAutoRenewAtMs == null || nowMs - lastAutoRenewAtMs >= AUTO_RENEW_COOLDOWN_MS
+
+  /** The card text for an HTTP error on the Hub page itself. */
+  public fun httpErrorText(status: Int): String =
+      "Vitruvian Hub answered with an error (HTTP $status). Reload to try again."
+
+  /**
    * True only when [targetUrl] shares the exact scheme, host, and port of [activeBaseUrl]. External
    * links (e.g. MCP OAuth / elicitation URLs) return false so the WebView hands them off to the
    * system browser.

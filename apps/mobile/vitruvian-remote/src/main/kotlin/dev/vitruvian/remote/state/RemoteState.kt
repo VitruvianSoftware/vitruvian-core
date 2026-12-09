@@ -823,6 +823,9 @@ public class RemoteState(
   public var hubReloadNonce: Int by mutableStateOf(0)
     private set
 
+  /** When the Hub screen last signed in again by itself; null since Hub was last opened. */
+  private var hubLastAutoRenewAtMs: Long? = null
+
   /** URL draft for casting to SmartTube on the Sony TV dashboard. */
   public var tvCastDraft: String by mutableStateOf("")
     private set
@@ -7872,10 +7875,39 @@ public class RemoteState(
     }
     hubError = null
     hubSessionAuthError = false
+    hubLastAutoRenewAtMs = null
     go(Screen.Hub)
     if (agentUrl.isNotBlank() && paired) {
       loadHubSession()
     }
+  }
+
+  /**
+   * The Hub page reported that the Mac helper no longer knows its session.
+   *
+   * The helper keeps Hub sessions in memory, so restarting it (an update, or Atrium restarting its
+   * tools) forgets them all; the page then got a `401`/`403` and would show the raw error. This
+   * drops the dead page and signs in again with a fresh session, at most once per
+   * [HubWire.AUTO_RENEW_COOLDOWN_MS]. A second failure inside that window is not a restart, so it
+   * stops and shows a card with Retry instead of minting sessions in a loop. A report while a new
+   * session is already being fetched is the same failure arriving twice and is ignored.
+   *
+   * Returns true when it started signing in again.
+   */
+  public fun renewExpiredHubSession(nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (hubSessionUrl == null || hubLoading) return false
+    hubSessionUrl = null
+    hubActiveOrigin = null
+    if (!HubWire.mayAutoRenew(hubLastAutoRenewAtMs, nowMs)) {
+      hubError =
+          "Your Vitruvian Hub session on $hostShortName ended again right after signing in. " +
+              "Retry to sign in again."
+      return false
+    }
+    hubLastAutoRenewAtMs = nowMs
+    log("info", "hub · session expired on $hostShortName, signing in again")
+    loadHubSession()
+    return true
   }
 
   public fun closeHub() {
@@ -9377,6 +9409,7 @@ public class RemoteState(
     hubLoading = false
     hubError = null
     hubSessionAuthError = false
+    hubLastAutoRenewAtMs = null
     tvCastDraft = ""
     tvBusyAction = null
     tvLastFeedback = ""

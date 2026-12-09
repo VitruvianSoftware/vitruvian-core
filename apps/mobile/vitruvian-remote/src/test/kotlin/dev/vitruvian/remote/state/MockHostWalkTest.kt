@@ -1271,6 +1271,80 @@ public class MockHostWalkTest {
   }
 
   @Test
+  public fun `Hub signs in again once when the helper forgets its session, then stops`() {
+    var minted = 0
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/v1/hub/status") { exchange ->
+      val body = """{"available":true,"reason":"","profiles":[],"pages":[]}""".toByteArray()
+      exchange.sendResponseHeaders(200, body.size.toLong())
+      exchange.responseBody.use { it.write(body) }
+    }
+    server.createContext("/v1/hub/session") { exchange ->
+      minted += 1
+      val tok = "t-$minted"
+      val body =
+          """{"session_token":"$tok","bootstrap_url":"/hub?_vhub_session=$tok"}""".toByteArray()
+      exchange.sendResponseHeaders(200, body.size.toLong())
+      exchange.responseBody.use { it.write(body) }
+    }
+    server.start()
+    try {
+      val origin = "http://127.0.0.1:${server.address.port}"
+      val prefs = InMemoryKeyValueStore()
+      val host = AgentHostEntry(id = "h1", alias = "studio", url = origin, token = "tok", mac = "")
+      prefs
+          .edit()
+          .putString("hosts", HostCodec.encode(listOf(host)))
+          .putString("selectedHostId", host.id)
+          .apply()
+      val state =
+          RemoteState(
+              persistence = Persistence(prefs),
+              scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+          )
+      fun awaitLoaded() {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (state.hubLoading && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse("Hub session request did not finish", state.hubLoading)
+      }
+
+      state.openHub()
+      awaitLoaded()
+      assertEquals("$origin/hub?_vhub_session=t-1", state.hubSessionUrl)
+
+      // The helper restarted: the page got 403. It signs in again with a fresh session.
+      assertTrue(state.renewExpiredHubSession(nowMs = 100_000L))
+      assertNull(state.hubSessionUrl)
+      // The same failure reported again (another request of the dead page) changes nothing.
+      assertFalse(state.renewExpiredHubSession(nowMs = 100_001L))
+      awaitLoaded()
+      assertEquals("$origin/hub?_vhub_session=t-2", state.hubSessionUrl)
+      assertNull(state.hubError)
+      assertEquals(2, minted)
+
+      // The new session fails again inside the cooldown: not a restart, so it stops and says so
+      // rather than minting in a loop.
+      assertFalse(
+          state.renewExpiredHubSession(nowMs = 100_000L + HubWire.AUTO_RENEW_COOLDOWN_MS - 1))
+      assertNull(state.hubSessionUrl)
+      assertNotNull(state.hubError)
+      assertEquals(2, minted)
+
+      // Retry from the card works, and after the cooldown it renews by itself again.
+      state.loadHubSession()
+      awaitLoaded()
+      assertEquals("$origin/hub?_vhub_session=t-3", state.hubSessionUrl)
+      assertTrue(
+          state.renewExpiredHubSession(nowMs = 100_000L + 2 * HubWire.AUTO_RENEW_COOLDOWN_MS))
+      awaitLoaded()
+      assertEquals("$origin/hub?_vhub_session=t-4", state.hubSessionUrl)
+      assertEquals(4, minted)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
   public fun `RemoteState persists LAN URL from QR and promotes manual LAN IP without Tailscale`() {
     val state =
         RemoteState(
