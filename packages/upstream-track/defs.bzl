@@ -107,7 +107,6 @@ def upstream_tracking(
             "UPSTREAM_TRACK_STRIP_MIT_HEADER": "1" if strip_mit_header else "0",
             "UPSTREAM_TRACK_WATCH_HINTS": encoded_hints,
         },
-        rustc_flags = ["-Copt-level=3"],
         deps = [Label("//packages/upstream-track:vitruvian_upstream_track")],
         **bin_kwargs
     )
@@ -123,7 +122,6 @@ def upstream_tracking(
             "UPSTREAM_TRACK_LOCAL_DIR": local_dir,
             "UPSTREAM_TRACK_REQUIRED_PATHS": "\n".join(required_paths),
         },
-        rustc_flags = ["-Copt-level=3"],
         use_libtest_harness = False,
         deps = [Label("//packages/upstream-track:vitruvian_upstream_track")],
     )

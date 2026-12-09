@@ -22,7 +22,6 @@ rust_library(
     crate_name = "apple_signing",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
         "@crates//:serde",
@@ -34,7 +33,6 @@ rust_binary(
     name = "apple-signing",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":apple_signing_lib"],
 )
@@ -45,7 +43,6 @@ rust_test(
     size = "small",
     crate = ":apple_signing_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

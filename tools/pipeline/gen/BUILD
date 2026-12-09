@@ -38,7 +38,6 @@ rust_library(
     crate_name = "pipeline_gen",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/gocompat/gojson:vitruvian_gojson",
         "@crates//:serde",
@@ -50,7 +49,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = ["//:pins_manifest"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":pipeline_gen_lib"],
 )
@@ -60,7 +58,6 @@ rust_test(
     size = "small",
     crate = ":pipeline_gen_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

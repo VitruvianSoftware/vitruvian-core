@@ -90,7 +90,6 @@ rust_test(
         "release-please-config.json",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-homelab:__subpackages__"],
 )
 
@@ -99,7 +98,6 @@ rust_test(
     size = "small",
     crate = ":homelab",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-homelab:__subpackages__"],
 )
 

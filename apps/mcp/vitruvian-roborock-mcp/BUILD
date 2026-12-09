@@ -78,7 +78,6 @@ rust_test(
     ],
     crate = ":vitruvian_roborock_mcp_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The plugin manifests, for anything that packages or validates them.

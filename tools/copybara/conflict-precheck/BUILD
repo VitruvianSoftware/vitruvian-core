@@ -11,7 +11,6 @@ rust_library(
     crate_name = "conflict_precheck",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/gocompat:vitruvian_gocompat"],
 )
 
@@ -20,7 +19,6 @@ rust_binary(
     name = "conflict-precheck",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":conflict_precheck_lib"],
 )
@@ -36,7 +34,6 @@ rust_test(
     size = "small",
     crate = ":conflict_precheck_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

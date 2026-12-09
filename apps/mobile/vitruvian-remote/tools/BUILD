@@ -36,14 +36,12 @@ rust_library(
     ],
     crate_name = "vitruvian_remote_tools_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "publish",
     srcs = ["src/publish_main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_remote_tools_lib"],
 )
 
@@ -52,5 +50,4 @@ rust_test(
     size = "small",
     crate = ":vitruvian_remote_tools_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

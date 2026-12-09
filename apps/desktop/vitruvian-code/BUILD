@@ -60,7 +60,6 @@ rust_library(
     srcs = ["//apps/desktop/vitruvian-code/src:bot_lib.rs"],
     crate_name = "vitruvian_code_bot",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
 )
 
@@ -68,7 +67,6 @@ rust_binary(
     name = "bot",
     srcs = ["//apps/desktop/vitruvian-code/src:bot_main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
     deps = [":bot_lib"],
 )
@@ -78,7 +76,6 @@ rust_test(
     size = "small",
     crate = ":bot_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/desktop/vitruvian-code:__subpackages__"],
 )
 

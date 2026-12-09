@@ -24,7 +24,6 @@ rust_library(
     crate_name = "deploy",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     # vitruvian-tabs-deploy-preflight reuses serving_revision, so both agree on "live".
     visibility = ["//tools/ci:__pkg__"],
     deps = [
@@ -49,7 +48,6 @@ rust_binary(
         "VITRUVIAN_GCP_TOKEN_BIN": "$(rootpath //tools/gcp-token)",
         "VITRUVIAN_PULUMI_CMD_BIN": "$(rootpath //tools/pulumi:pulumi-cmd)",
     },
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":deploy_lib",
@@ -72,7 +70,6 @@ rust_test(
     size = "small",
     crate = ":deploy_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

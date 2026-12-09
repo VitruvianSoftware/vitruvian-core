@@ -28,7 +28,6 @@ rust_library(
     crate_name = "preview",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/jq:vitruvian_jq",
         "//tools/shell-compat:shell_compat",
@@ -39,7 +38,6 @@ rust_binary(
     name = "neon-branch",
     srcs = ["src/bin/neon_branch.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":preview_lib",
         "//tools/shell-compat:shell_compat",
@@ -54,7 +52,6 @@ rust_binary(
         ":pr-comment",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":preview_lib",
         "//tools/shell-compat:shell_compat",
@@ -65,7 +62,6 @@ rust_binary(
     name = "pr-comment",
     srcs = ["src/bin/pr_comment.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":preview_lib",
         "//tools/shell-compat:shell_compat",
@@ -77,7 +73,6 @@ rust_test(
     size = "small",
     crate = ":preview_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

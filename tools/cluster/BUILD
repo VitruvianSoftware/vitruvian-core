@@ -64,7 +64,6 @@ rust_library(
     crate_name = "cluster",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 [
@@ -73,7 +72,6 @@ rust_library(
         srcs = ["src/main.rs"],
         args = [op],
         edition = "2021",
-        rustc_flags = ["-Copt-level=3"],
         visibility = ["//visibility:public"],
         deps = [":cluster_lib"],
     )
@@ -85,7 +83,6 @@ rust_test(
     size = "small",
     crate = ":cluster_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

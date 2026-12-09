@@ -69,7 +69,6 @@ rust_test(
         "release-please-config.json",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 pipeline_unit(

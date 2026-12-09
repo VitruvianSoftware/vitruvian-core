@@ -31,7 +31,6 @@ rust_library(
     crate_name = "pipeline_status",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/jq:vitruvian_jq",
     ],
@@ -47,7 +46,6 @@ rust_binary(
     name = "pipeline-status",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":pipeline_status_lib"],
 )
@@ -58,7 +56,6 @@ rust_binary(
     srcs = ["src/bin/mouse_daemon.rs"],
     data = ["//packages/peripherals:gravastar-mouse"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     visibility = ["//visibility:public"],
     deps = [":pipeline_status_lib"],
@@ -70,7 +67,6 @@ rust_test(
     size = "small",
     crate = ":pipeline_status_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

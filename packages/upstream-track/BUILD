@@ -44,7 +44,6 @@ rust_library(
     crate_name = "vitruvian_upstream_track",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 
@@ -53,7 +52,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_upstream_track",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 bzl_library(

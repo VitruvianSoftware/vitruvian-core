@@ -418,7 +418,6 @@ rust_library(
     ],
     crate_name = "publish_dev_latest_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -426,7 +425,6 @@ rust_test(
     size = "small",
     crate = ":publish_dev_latest_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Break-glass publisher for the rolling dev-latest bundle. CI compiles and runs
@@ -437,7 +435,6 @@ rust_binary(
     name = "publish-dev-latest",
     srcs = ["scripts/src/bin/publish_dev_latest.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":publish_dev_latest_lib"],
 )
 

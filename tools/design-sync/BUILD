@@ -35,7 +35,6 @@ rust_library(
     crate_name = "design_sync_lib",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
         "@crates//:serde_json",
@@ -46,7 +45,6 @@ rust_binary(
     name = "inject_reference_fonts",
     srcs = ["src/bin/inject_reference_fonts.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":design_sync_lib",
@@ -64,7 +62,6 @@ rust_binary(
     name = "prepare",
     srcs = ["src/bin/prepare.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":design_sync_lib",
@@ -76,7 +73,6 @@ rust_binary(
     name = "test_vitruvian_slack_mcp_e2e",
     srcs = ["src/bin/test_vitruvian_slack_mcp_e2e.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":design_sync_lib",
@@ -95,7 +91,6 @@ rust_test(
     size = "small",
     crate = ":design_sync_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The two tools end to end, run the way `bazel run` runs them (see the test's

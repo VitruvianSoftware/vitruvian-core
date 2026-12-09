@@ -36,7 +36,6 @@ rust_library(
     crate_name = "owners",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@crates//:serde"],
 )
 
@@ -44,7 +43,6 @@ rust_binary(
     name = "owners",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":owners_lib"],
 )
@@ -54,7 +52,6 @@ rust_test(
     size = "small",
     crate = ":owners_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

@@ -33,7 +33,6 @@ rust_library(
     crate_name = "macos_power_agent_lib",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@rules_rust//rust/runfiles"],
 )
 
@@ -41,7 +40,6 @@ rust_binary(
     name = "power-agent",
     srcs = ["src/bin/power_agent.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":macos_power_agent_lib"],
 )
@@ -54,7 +52,6 @@ rust_binary(
         ":power-agent",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":macos_power_agent_lib"],
 )
@@ -64,7 +61,6 @@ rust_test(
     size = "small",
     crate = ":macos_power_agent_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

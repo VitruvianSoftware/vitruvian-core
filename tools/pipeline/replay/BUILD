@@ -27,7 +27,6 @@ rust_library(
     crate_name = "replay",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/pipeline/plan:pipeline_plan_lib"],
 )
 
@@ -35,7 +34,6 @@ rust_binary(
     name = "replay",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":replay_lib",
@@ -48,5 +46,4 @@ rust_test(
     size = "small",
     crate = ":replay_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

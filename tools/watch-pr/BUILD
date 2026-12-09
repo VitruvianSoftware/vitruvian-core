@@ -29,6 +29,8 @@ rust_library(
     crate_name = "watch_pr",
     crate_root = "src/lib.rs",
     edition = "2021",
+    # Keeps opt-level=3: the arith evaluator recurses deeply and overflows the
+    # thread stack at opt-level=0, so dev builds of the tool would crash too.
     rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/pycompat/vitruvian-pyjson:vitruvian_pyjson",
@@ -40,6 +42,7 @@ rust_binary(
     name = "watch-pr",
     srcs = ["src/main.rs"],
     edition = "2021",
+    # Keeps opt-level=3 to match watch_pr_lib (stack overflow at opt-level=0).
     rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":watch_pr_lib"],
@@ -50,7 +53,6 @@ rust_binary(
     testonly = True,
     srcs = ["src/probe.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":watch_pr_lib"],
 )
 
@@ -59,6 +61,7 @@ rust_test(
     size = "small",
     crate = ":watch_pr_lib",
     edition = "2021",
+    # Keeps opt-level=3: arith::tests::bash_messages overflows the thread stack at opt-level=0.
     rustc_flags = ["-Copt-level=3"],
 )
 

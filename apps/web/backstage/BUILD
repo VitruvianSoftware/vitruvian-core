@@ -51,7 +51,6 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "backstage_bump_release",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/web/backstage:__subpackages__"],
     deps = ["@crates//:serde_json"],
 )
@@ -60,7 +59,6 @@ rust_binary(
     name = "bump-release",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/web/backstage:__subpackages__"],
     deps = [":bump_release_lib"],
 )
@@ -76,7 +74,6 @@ rust_test(
     size = "small",
     crate = ":bump_release_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/web/backstage:__subpackages__"],
 )
 

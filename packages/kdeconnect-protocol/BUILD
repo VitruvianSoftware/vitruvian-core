@@ -55,7 +55,6 @@ rust_test(
     size = "small",
     crate = ":kdeconnect_protocol",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_clippy(

@@ -52,7 +52,6 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "boundaries",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -60,7 +59,6 @@ rust_test(
     size = "small",
     crate = ":boundaries_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

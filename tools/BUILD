@@ -102,14 +102,12 @@ rust_library(
     srcs = ["src/workspace_status/lib.rs"],
     crate_name = "workspace_status_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "workspace-status",
     srcs = ["src/workspace_status/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":workspace_status_lib"],
 )
 
@@ -118,7 +116,6 @@ rust_test(
     size = "small",
     crate = ":workspace_status_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The committed RBE config //tools/remote:setup must never rewrite. Its test checks

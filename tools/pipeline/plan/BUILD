@@ -33,7 +33,6 @@ rust_library(
     crate_name = "plan",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/pipeline/unitfile:unitfile_lib",
         "@crates//:serde",
@@ -45,7 +44,6 @@ rust_binary(
     name = "plan",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":pipeline_plan_lib",
@@ -60,7 +58,6 @@ rust_test(
     size = "small",
     crate = ":pipeline_plan_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

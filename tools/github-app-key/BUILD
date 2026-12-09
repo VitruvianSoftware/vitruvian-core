@@ -23,7 +23,6 @@ rust_library(
     crate_name = "github_app_key",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
         "@crates//:serde",
@@ -35,7 +34,6 @@ rust_binary(
     name = "github-app-key",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":github_app_key_lib",
@@ -48,7 +46,6 @@ rust_test(
     size = "small",
     crate = ":github_app_key_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

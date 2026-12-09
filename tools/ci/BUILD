@@ -43,7 +43,6 @@ rust_test(
     data = [":prune_pr_caches"],
     edition = "2021",
     env = {"BIN": "$(rootpath :prune_pr_caches)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -118,7 +117,6 @@ rust_test(
         "REAL_RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
         "TOOLS": " ".join(_BUILD_CI_TOOLS),
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -143,7 +141,6 @@ rust_test(
         "//apps/desktop/vitruvian-code:release_workflow",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     use_libtest_harness = False,
 )
 
@@ -157,7 +154,6 @@ rust_library(
     crate_name = "actionlint",
     crate_root = "src/actionlint/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
         "@rules_rust//rust/runfiles",
@@ -173,7 +169,6 @@ rust_binary(
         "@multitool//tools/shellcheck",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":actionlint_lib",
@@ -201,7 +196,6 @@ rust_test(
         "LOCK": "$(rootpath //tools:tools.lock.json)",
         "WORKFLOW": "$(rootpath //:.github/workflows/ci.yaml)",
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -226,7 +220,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"RUSTC": "$(RUSTC)"},
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@rules_rust//rust/toolchain:current_rust_toolchain"],
 )
 
@@ -240,7 +233,6 @@ rust_binary(
     srcs = ["src/require_pinned_actions/main.rs"],
     crate_root = "src/require_pinned_actions/main.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 
@@ -266,7 +258,6 @@ rust_test(
         "RUSTC": "$(RUSTC)",
         "WORKFLOW": "$(rootpath //:.github/workflows/ci.yaml)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@rules_rust//rust/toolchain:current_rust_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -279,7 +270,6 @@ rust_test(
     srcs = ["src/workflow_git_push_credentials/tests.rs"],
     data = ["//:workflow_files"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Structural and behavioral tests for homelab-tunnel workflows (sentry-apply
@@ -306,7 +296,6 @@ rust_test(
         "JQ_BIN": "$(JQ_BIN)",
         "RETRY_BIN": "$(rootpath //tools/pulumi:retry-concurrent-update)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
 )
 
@@ -340,7 +329,6 @@ _KUBE_JOIN = "waits_for_a_tailscale_up_that_is_still_joining"
         ],
         edition = "2021",
         env = {"JQ_BIN": "$(JQ_BIN)"},
-        rustc_flags = ["-Copt-level=3"],
         tags = tags,
         toolchains = ["@jq_toolchains//:resolved_toolchain"],
         deps = [":ci_testkit"],
@@ -403,7 +391,6 @@ rust_test(
     size = "small",
     crate = ":actionlint_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # ---------- Rust ports of CI / delivery helper scripts ----------
@@ -417,7 +404,6 @@ rust_library(
     crate_name = "ci_testkit",
     crate_root = "src/testkit/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # gate-evaluator
@@ -427,7 +413,6 @@ rust_library(
     crate_name = "gate_evaluator",
     crate_root = "src/gate_evaluator/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -435,7 +420,6 @@ rust_binary(
     name = "gate_evaluator",
     srcs = ["src/gate_evaluator/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gate_evaluator_lib",
@@ -452,7 +436,6 @@ rust_test(
     data = [":gate_evaluator"],
     edition = "2021",
     env = {"BIN": "$(rootpath :gate_evaluator)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -463,7 +446,6 @@ rust_library(
     crate_name = "llvm_cache_key",
     crate_root = "src/llvm_cache_key/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -471,7 +453,6 @@ rust_binary(
     name = "llvm_cache_key",
     srcs = ["src/llvm_cache_key/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":llvm_cache_key_lib",
@@ -491,7 +472,6 @@ rust_test(
     data = [":llvm_cache_key"],
     edition = "2021",
     env = {"BIN": "$(rootpath :llvm_cache_key)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -502,7 +482,6 @@ rust_library(
     crate_name = "llvm_cache_stage",
     crate_root = "src/llvm_cache_stage/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -510,7 +489,6 @@ rust_binary(
     name = "llvm_cache_stage",
     srcs = ["src/llvm_cache_stage/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":llvm_cache_stage_lib",
@@ -529,7 +507,6 @@ rust_test(
     data = [":llvm_cache_stage"],
     edition = "2021",
     env = {"BIN": "$(rootpath :llvm_cache_stage)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -540,7 +517,6 @@ rust_library(
     crate_name = "queue_runner_routing",
     crate_root = "src/queue_runner_routing/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -548,7 +524,6 @@ rust_binary(
     name = "queue_runner_routing",
     srcs = ["src/queue_runner_routing/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":queue_runner_routing_lib",
@@ -580,7 +555,6 @@ rust_library(
     crate_name = "queue_runner_watch",
     crate_root = "src/queue_runner_watch/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -588,7 +562,6 @@ rust_binary(
     name = "queue_runner_watch",
     srcs = ["src/queue_runner_watch/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":queue_runner_watch_lib",
@@ -614,7 +587,6 @@ rust_test(
         "BIN": "$(rootpath :queue_runner_watch)",
         "JQ_BIN": "$(JQ_BIN)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -626,7 +598,6 @@ rust_library(
     crate_name = "bisect_culprit",
     crate_root = "src/bisect_culprit/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -634,7 +605,6 @@ rust_binary(
     name = "bisect_culprit",
     srcs = ["src/bisect_culprit/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":bisect_culprit_lib",
@@ -661,7 +631,6 @@ rust_library(
     crate_name = "site_pr_automerge",
     crate_root = "src/site_pr_automerge/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -669,7 +638,6 @@ rust_binary(
     name = "site_pr_automerge",
     srcs = ["src/site_pr_automerge/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":site_pr_automerge_lib",
@@ -686,7 +654,6 @@ rust_test(
     data = [":site_pr_automerge"],
     edition = "2021",
     env = {"BIN": "$(rootpath :site_pr_automerge)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -697,7 +664,6 @@ rust_library(
     crate_name = "deploy_affected",
     crate_root = "src/deploy_affected/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -705,7 +671,6 @@ rust_binary(
     name = "deploy_affected",
     srcs = ["src/deploy_affected/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":deploy_affected_lib",
@@ -722,7 +687,6 @@ rust_test(
     data = [":deploy_affected"],
     edition = "2021",
     env = {"BIN": "$(rootpath :deploy_affected)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -733,7 +697,6 @@ rust_library(
     crate_name = "resolve_unit_bases",
     crate_root = "src/resolve_unit_bases/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -741,7 +704,6 @@ rust_binary(
     name = "resolve_unit_bases",
     srcs = ["src/resolve_unit_bases/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":resolve_unit_bases_lib",
@@ -758,7 +720,6 @@ rust_test(
     data = [":resolve_unit_bases"],
     edition = "2021",
     env = {"BIN": "$(rootpath :resolve_unit_bases)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -771,14 +732,12 @@ rust_library(
     crate_name = "prune_agent_branches",
     crate_root = "src/prune_agent_branches/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "prune_agent_branches",
     srcs = ["src/prune_agent_branches/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":prune_agent_branches_lib"],
 )
@@ -788,7 +747,6 @@ rust_test(
     size = "small",
     crate = ":prune_agent_branches_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: the REAL binary against a real bare origin, fake gh and landed.
@@ -799,7 +757,6 @@ rust_test(
     data = [":prune_agent_branches"],
     edition = "2021",
     env = {"BIN": "$(rootpath :prune_agent_branches)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -810,7 +767,6 @@ rust_library(
     crate_name = "prune_pr_caches",
     crate_root = "src/prune_pr_caches/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -818,7 +774,6 @@ rust_binary(
     name = "prune_pr_caches",
     srcs = ["src/prune_pr_caches/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":prune_pr_caches_lib",
@@ -833,7 +788,6 @@ rust_library(
     crate_name = "delivery_drift",
     crate_root = "src/delivery_drift/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
         "@rules_rust//rust/runfiles",
@@ -847,7 +801,6 @@ rust_binary(
     srcs = ["src/delivery_drift/main.rs"],
     data = [":deploy_affected"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":delivery_drift_lib",
@@ -874,7 +827,6 @@ rust_test(
         "ENGINE": "$(rootpath :deploy_affected)",
         "JQ_BIN": "$(JQ_BIN)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -886,7 +838,6 @@ rust_library(
     crate_name = "preview_reaper",
     crate_root = "src/preview_reaper/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -894,7 +845,6 @@ rust_binary(
     name = "preview_reaper",
     srcs = ["src/preview_reaper/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":preview_reaper_lib",
@@ -921,7 +871,6 @@ rust_library(
     crate_name = "transient_lib",
     crate_root = "src/transient_lib/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 
@@ -930,7 +879,6 @@ rust_test(
     size = "small",
     crate = ":transient_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # ensure-site-verification
@@ -940,7 +888,6 @@ rust_library(
     crate_name = "ensure_site_verification",
     crate_root = "src/ensure_site_verification/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -950,7 +897,6 @@ rust_binary(
     name = "ensure_site_verification",
     srcs = ["src/ensure_site_verification/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":ensure_site_verification_lib",
@@ -974,7 +920,6 @@ rust_test(
         "BIN": "$(rootpath :ensure_site_verification)",
         "JQ_BIN": "$(JQ_BIN)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -986,7 +931,6 @@ rust_library(
     crate_name = "affected_targets",
     crate_root = "src/affected_targets/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/pipeline/plan:pipeline_plan_lib",
         "//tools/shell-compat:shell_compat",
@@ -997,7 +941,6 @@ rust_binary(
     name = "affected_targets",
     srcs = ["src/affected_targets/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":affected_targets_lib",
@@ -1029,7 +972,6 @@ rust_library(
     crate_name = "pulumi_summary",
     crate_root = "src/pulumi_summary/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1039,7 +981,6 @@ rust_binary(
     name = "pulumi_summary",
     srcs = ["src/pulumi_summary/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":pulumi_summary_lib",
@@ -1057,7 +998,6 @@ rust_test(
     data = [":pulumi_summary"] + glob(["testdata/pulumi/*.txt"]),
     edition = "2021",
     env = {"BIN": "$(rootpath :pulumi_summary)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1068,7 +1008,6 @@ rust_library(
     crate_name = "gitops_validate",
     crate_root = "src/gitops_validate/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/gitops/appset-render:appset_render_lib",
         "//tools/shell-compat:shell_compat",
@@ -1079,7 +1018,6 @@ rust_binary(
     name = "gitops_validate",
     srcs = ["src/gitops_validate/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gitops_validate_lib",
@@ -1092,7 +1030,6 @@ rust_test(
     size = "small",
     crate = ":gitops_validate_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # release-beta-gate
@@ -1102,7 +1039,6 @@ rust_library(
     crate_name = "release_beta_gate",
     crate_root = "src/release_beta_gate/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1112,7 +1048,6 @@ rust_binary(
     name = "release_beta_gate",
     srcs = ["src/release_beta_gate/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":release_beta_gate_lib",
@@ -1130,7 +1065,6 @@ rust_test(
     data = [":release_beta_gate"],
     edition = "2021",
     env = {"BIN": "$(rootpath :release_beta_gate)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1141,7 +1075,6 @@ rust_library(
     crate_name = "gitops_values_render",
     crate_root = "src/gitops_values_render/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1151,7 +1084,6 @@ rust_binary(
     name = "gitops_values_render",
     srcs = ["src/gitops_values_render/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gitops_values_render_lib",
@@ -1164,7 +1096,6 @@ rust_test(
     size = "small",
     crate = ":gitops_values_render_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # image-sbom-scan
@@ -1174,7 +1105,6 @@ rust_library(
     crate_name = "image_sbom_scan",
     crate_root = "src/image_sbom_scan/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1184,7 +1114,6 @@ rust_binary(
     name = "image_sbom_scan",
     srcs = ["src/image_sbom_scan/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":image_sbom_scan_lib",
@@ -1197,7 +1126,6 @@ rust_test(
     size = "small",
     crate = ":image_sbom_scan_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: the REAL binary against a fake registry (curl serving an index,
@@ -1216,7 +1144,6 @@ rust_test(
         "BIN": "$(rootpath :image_sbom_scan)",
         "JQ_BIN": "$(JQ_BIN)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -1228,7 +1155,6 @@ rust_library(
     crate_name = "chart_render",
     crate_root = "src/chart_render/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1238,7 +1164,6 @@ rust_binary(
     name = "chart_render",
     srcs = ["src/chart_render/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":chart_render_lib",
@@ -1251,7 +1176,6 @@ rust_test(
     size = "small",
     crate = ":chart_render_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The relay chart's render values hold the new relay's real client ids, which
@@ -1268,7 +1192,6 @@ rust_library(
     crate_name = "require_dev_soak",
     crate_root = "src/require_dev_soak/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1278,7 +1201,6 @@ rust_binary(
     name = "require_dev_soak",
     srcs = ["src/require_dev_soak/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":require_dev_soak_lib",
@@ -1296,7 +1218,6 @@ rust_test(
     data = [":require_dev_soak"],
     edition = "2021",
     env = {"BIN": "$(rootpath :require_dev_soak)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1307,7 +1228,6 @@ rust_library(
     crate_name = "backstage_boot_smoke",
     crate_root = "src/backstage_boot_smoke/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1317,7 +1237,6 @@ rust_binary(
     name = "backstage_boot_smoke",
     srcs = ["src/backstage_boot_smoke/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":backstage_boot_smoke_lib",
@@ -1331,7 +1250,6 @@ rust_test(
     compile_data = ["src/backstage_boot_smoke/testdata/smoke-config.golden.yaml"],
     crate = ":backstage_boot_smoke_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # notify-ci-issues
@@ -1341,7 +1259,6 @@ rust_library(
     crate_name = "notify_ci_issues",
     crate_root = "src/notify_ci_issues/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1351,7 +1268,6 @@ rust_binary(
     name = "notify_ci_issues",
     srcs = ["src/notify_ci_issues/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":notify_ci_issues_lib",
@@ -1364,7 +1280,6 @@ rust_test(
     size = "small",
     crate = ":notify_ci_issues_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: runs the REAL binary the way its workflow step does, with fake
@@ -1384,7 +1299,6 @@ rust_test(
         "BIN": "$(rootpath :notify_ci_issues)",
         "JQ_BIN": "$(JQ_BIN)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -1396,7 +1310,6 @@ rust_library(
     crate_name = "queue_fast_pass",
     crate_root = "src/queue_fast_pass/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1406,7 +1319,6 @@ rust_binary(
     name = "queue_fast_pass",
     srcs = ["src/queue_fast_pass/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":queue_fast_pass_lib",
@@ -1431,7 +1343,6 @@ rust_test(
         "BIN": "$(rootpath :queue_fast_pass)",
         "JQ_BIN": "$(JQ_BIN)",
     },
-    rustc_flags = ["-Copt-level=3"],
     toolchains = ["@jq_toolchains//:resolved_toolchain"],
     deps = [":ci_testkit"],
 )
@@ -1443,7 +1354,6 @@ rust_library(
     crate_name = "migration_safety",
     crate_root = "src/migration_safety/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1453,7 +1363,6 @@ rust_binary(
     name = "migration_safety",
     srcs = ["src/migration_safety/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":migration_safety_lib",
@@ -1466,7 +1375,6 @@ rust_test(
     size = "small",
     crate = ":migration_safety_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # dependabot-lock-rebase
@@ -1476,7 +1384,6 @@ rust_library(
     crate_name = "dependabot_lock_rebase",
     crate_root = "src/dependabot_lock_rebase/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1486,7 +1393,6 @@ rust_binary(
     name = "dependabot_lock_rebase",
     srcs = ["src/dependabot_lock_rebase/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":dependabot_lock_rebase_lib",
@@ -1503,7 +1409,6 @@ rust_test(
     data = [":dependabot_lock_rebase"],
     edition = "2021",
     env = {"BIN": "$(rootpath :dependabot_lock_rebase)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1516,7 +1421,6 @@ rust_library(
     crate_name = "agent_pr_open",
     crate_root = "src/agent_pr_open/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1526,7 +1430,6 @@ rust_binary(
     name = "agent_pr_open",
     srcs = ["src/agent_pr_open/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":agent_pr_open_lib",
@@ -1539,7 +1442,6 @@ rust_test(
     size = "small",
     crate = ":agent_pr_open_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: the REAL binary in a real git repo with a fake gh on PATH, plus
@@ -1556,7 +1458,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"BIN": "$(rootpath :agent_pr_open)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1567,7 +1468,6 @@ rust_library(
     crate_name = "release_hold",
     crate_root = "src/release_hold/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1577,7 +1477,6 @@ rust_binary(
     name = "release_hold",
     srcs = ["src/release_hold/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":release_hold_lib",
@@ -1595,7 +1494,6 @@ rust_test(
     data = [":release_hold"],
     edition = "2021",
     env = {"BIN": "$(rootpath :release_hold)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1606,7 +1504,6 @@ rust_library(
     crate_name = "secret_scan",
     crate_root = "src/secret_scan/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1616,7 +1513,6 @@ rust_binary(
     name = "secret_scan",
     srcs = ["src/secret_scan/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":secret_scan_lib",
@@ -1644,7 +1540,6 @@ rust_test(
         "LOCK": "$(rootpath //tools:tools.lock.json)",
         "SRC": "$(rootpath src/secret_scan/lib.rs)",
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1655,7 +1550,6 @@ rust_library(
     crate_name = "rdeps_map_ref",
     crate_root = "src/rdeps_map_ref/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1665,7 +1559,6 @@ rust_binary(
     name = "rdeps_map_ref",
     srcs = ["src/rdeps_map_ref/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":rdeps_map_ref_lib",
@@ -1698,7 +1591,6 @@ rust_library(
     crate_name = "pnpm_lock_gate",
     crate_root = "src/pnpm_lock_gate/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1708,7 +1600,6 @@ rust_binary(
     name = "pnpm_lock_gate",
     srcs = ["src/pnpm_lock_gate/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":pnpm_lock_gate_lib",
@@ -1729,7 +1620,6 @@ rust_test(
     env = {
         "BIN": "$(rootpath :pnpm_lock_gate)",
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":ci_testkit",
         ":pnpm_lock_gate_lib",
@@ -1743,7 +1633,6 @@ rust_library(
     crate_name = "resolve_deploy_base",
     crate_root = "src/resolve_deploy_base/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1753,7 +1642,6 @@ rust_binary(
     name = "resolve_deploy_base",
     srcs = ["src/resolve_deploy_base/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":resolve_deploy_base_lib",
@@ -1770,7 +1658,6 @@ rust_test(
     data = [":resolve_deploy_base"],
     edition = "2021",
     env = {"BIN": "$(rootpath :resolve_deploy_base)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1781,7 +1668,6 @@ rust_library(
     crate_name = "install_pinned_tool",
     crate_root = "src/install_pinned_tool/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1791,7 +1677,6 @@ rust_binary(
     name = "install_pinned_tool",
     srcs = ["src/install_pinned_tool/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":install_pinned_tool_lib",
@@ -1824,7 +1709,6 @@ rust_test(
         "LOCK": "$(rootpath //tools:tools.lock.json)",
         "WORKFLOW_FILES": "$(rootpaths //:workflow_files)",
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1835,7 +1719,6 @@ rust_library(
     crate_name = "changelog_summary",
     crate_root = "src/changelog_summary/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1845,7 +1728,6 @@ rust_binary(
     name = "changelog_summary",
     srcs = ["src/changelog_summary/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":changelog_summary_lib",
@@ -1863,7 +1745,6 @@ rust_test(
     data = [":changelog_summary"],
     edition = "2021",
     env = {"BIN": "$(rootpath :changelog_summary)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1874,7 +1755,6 @@ rust_library(
     crate_name = "relevant_paths",
     crate_root = "src/relevant_paths/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -1884,7 +1764,6 @@ rust_binary(
     name = "relevant_paths",
     srcs = ["src/relevant_paths/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":relevant_paths_lib",
@@ -1907,7 +1786,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"BIN": "$(rootpath :relevant_paths)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1918,7 +1796,6 @@ rust_library(
     crate_name = "go_test_with_retry",
     crate_root = "src/go_test_with_retry/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":transient_lib",
         "//tools/shell-compat:shell_compat",
@@ -1929,7 +1806,6 @@ rust_binary(
     name = "go_test_with_retry",
     srcs = ["src/go_test_with_retry/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":go_test_with_retry_lib",
@@ -1949,7 +1825,6 @@ rust_test(
     data = [":go_test_with_retry"],
     edition = "2021",
     env = {"BIN": "$(rootpath :go_test_with_retry)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -1969,7 +1844,6 @@ rust_library(
     crate_name = "go_test_lanes",
     crate_root = "src/go_test_lanes/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":go_test_with_retry_lib"],
 )
 
@@ -1977,7 +1851,6 @@ rust_binary(
     name = "go_test_lanes",
     srcs = ["src/go_test_lanes/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":go_test_lanes_lib",
@@ -1990,7 +1863,6 @@ rust_test(
     size = "small",
     crate = ":go_test_lanes_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # vitruvian-tabs-deploy-preflight
@@ -2000,7 +1872,6 @@ rust_library(
     crate_name = "vitruvian_tabs_deploy_preflight",
     crate_root = "src/vitruvian_tabs_deploy_preflight/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/deploy:deploy_lib",
         "//tools/shell-compat:shell_compat",
@@ -2011,7 +1882,6 @@ rust_binary(
     name = "vitruvian_tabs_deploy_preflight",
     srcs = ["src/vitruvian_tabs_deploy_preflight/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":vitruvian_tabs_deploy_preflight_lib",
@@ -2028,7 +1898,6 @@ rust_test(
     data = [":vitruvian_tabs_deploy_preflight"],
     edition = "2021",
     env = {"BIN": "$(rootpath :vitruvian_tabs_deploy_preflight)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2041,7 +1910,6 @@ rust_library(
     crate_name = "queue_requeue",
     crate_root = "src/queue_requeue/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -2049,14 +1917,12 @@ rust_test(
     size = "small",
     crate = ":queue_requeue_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "queue_requeue",
     srcs = ["src/queue_requeue/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":queue_requeue_lib"],
 )
@@ -2073,7 +1939,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"BIN": "$(rootpath :queue_requeue)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2084,7 +1949,6 @@ rust_library(
     crate_name = "release_pr_dequeue",
     crate_root = "src/release_pr_dequeue/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -2094,7 +1958,6 @@ rust_binary(
     name = "release_pr_dequeue",
     srcs = ["src/release_pr_dequeue/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":release_pr_dequeue_lib",
@@ -2116,7 +1979,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"BIN": "$(rootpath :release_pr_dequeue)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2127,7 +1989,6 @@ rust_library(
     crate_name = "foundation_app_digest_guard",
     crate_root = "src/foundation_app_digest_guard/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -2137,7 +1998,6 @@ rust_binary(
     name = "foundation_app_digest_guard",
     srcs = ["src/foundation_app_digest_guard/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":foundation_app_digest_guard_lib",
@@ -2150,7 +2010,6 @@ rust_test(
     size = "small",
     crate = ":foundation_app_digest_guard_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: runs the REAL binary the way its workflow step does, with fake
@@ -2163,7 +2022,6 @@ rust_test(
     data = [":foundation_app_digest_guard"],
     edition = "2021",
     env = {"BIN": "$(rootpath :foundation_app_digest_guard)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2176,7 +2034,6 @@ rust_library(
     crate_name = "foundation_leaf_guard",
     crate_root = "src/foundation_leaf_guard/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -2186,7 +2043,6 @@ rust_binary(
     name = "foundation_leaf_guard",
     srcs = ["src/foundation_leaf_guard/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":foundation_leaf_guard_lib",
@@ -2199,7 +2055,6 @@ rust_test(
     size = "small",
     crate = ":foundation_leaf_guard_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: runs the REAL binary against a fake checkout, and reads both
@@ -2214,7 +2069,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"BIN": "$(rootpath :foundation_leaf_guard)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2225,7 +2079,6 @@ rust_library(
     crate_name = "gcp_secret_or_fail",
     crate_root = "src/gcp_secret_or_fail/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/shell-compat:shell_compat",
     ],
@@ -2235,7 +2088,6 @@ rust_binary(
     name = "gcp_secret_or_fail",
     srcs = ["src/gcp_secret_or_fail/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gcp_secret_or_fail_lib",
@@ -2248,7 +2100,6 @@ rust_test(
     size = "small",
     crate = ":gcp_secret_or_fail_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Black-box: runs the REAL binary with a fake gcloud on PATH, the way the
@@ -2261,7 +2112,6 @@ rust_test(
     data = [":gcp_secret_or_fail"],
     edition = "2021",
     env = {"BIN": "$(rootpath :gcp_secret_or_fail)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2274,7 +2124,6 @@ rust_test(
     data = ["//:workflow_files"],
     edition = "2021",
     env = {"WORKFLOW_FILES": "$(rootpaths //:workflow_files)"},
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # image-bump-changelog
@@ -2284,7 +2133,6 @@ rust_library(
     crate_name = "image_bump_changelog",
     crate_root = "src/image_bump_changelog/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -2292,7 +2140,6 @@ rust_binary(
     name = "image_bump_changelog",
     srcs = ["src/image_bump_changelog/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":image_bump_changelog_lib",
@@ -2305,7 +2152,6 @@ rust_test(
     size = "small",
     crate = ":image_bump_changelog_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -2315,7 +2161,6 @@ rust_test(
     data = [":image_bump_changelog"],
     edition = "2021",
     env = {"BIN": "$(rootpath :image_bump_changelog)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":ci_testkit"],
 )
 
@@ -2329,7 +2174,6 @@ rust_library(
     crate_name = "macos_paths",
     crate_root = "src/macos_paths/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/pipeline/plan:pipeline_plan_lib"],
 )
 
@@ -2337,7 +2181,6 @@ rust_binary(
     name = "macos_paths",
     srcs = ["src/macos_paths/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":macos_paths_lib"],
 )
@@ -2347,7 +2190,6 @@ rust_test(
     size = "small",
     crate = ":macos_paths_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # agent-guard reads this file to check its refusal advice names a real target

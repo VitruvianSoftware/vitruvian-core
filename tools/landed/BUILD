@@ -47,14 +47,12 @@ rust_library(
     crate_name = "landed",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "landed",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":landed_lib"],
 )
@@ -74,7 +72,6 @@ rust_test(
     size = "small",
     crate = ":landed_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # landed against a fake gh that refuses GraphQL (as cloud sessions' proxy

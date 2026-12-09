@@ -32,7 +32,6 @@ rust_library(
     crate_name = "no_empty_placeholder_jars_lib",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@rules_rust//rust/runfiles"],
 )
 
@@ -40,7 +39,6 @@ rust_binary(
     name = "no-empty-placeholder-jars-bin",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":no_empty_placeholder_jars_lib"],
 )
@@ -56,7 +54,6 @@ rust_test(
     size = "small",
     crate = ":no_empty_placeholder_jars_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 sh_test(

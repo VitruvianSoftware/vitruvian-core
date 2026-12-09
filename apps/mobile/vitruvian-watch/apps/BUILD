@@ -40,14 +40,12 @@ rust_library(
     ],
     crate_name = "vitruvian_watch_apps_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "install_all",
     srcs = ["scripts/src/install_all_main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_watch_apps_scripts_lib"],
 )
 
@@ -55,7 +53,6 @@ rust_binary(
     name = "publish",
     srcs = ["scripts/src/publish_main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_watch_apps_scripts_lib"],
 )
 
@@ -64,7 +61,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_watch_apps_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 doctor(

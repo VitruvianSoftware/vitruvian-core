@@ -59,5 +59,4 @@ rust_test(
     compile_data = ["ost_app.pcap"],
     crate = ":ostation_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

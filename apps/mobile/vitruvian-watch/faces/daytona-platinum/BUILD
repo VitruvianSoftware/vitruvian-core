@@ -43,14 +43,12 @@ rust_library(
     crate_name = "generate_assets",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "generate_assets",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":generate_assets_lib"],
 )
 
@@ -60,7 +58,6 @@ rust_test(
     size = "small",
     crate = ":generate_assets_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
@@ -96,7 +93,6 @@ rust_library(
     compile_data = ["src/main/res/raw/watchface.xml"],
     crate_name = "daytona_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -104,7 +100,6 @@ rust_binary(
     srcs = ["scripts/src/build_wff_apk_main.rs"],
     data = [":wff_sources"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":daytona_scripts_lib"],
 )
 
@@ -113,7 +108,6 @@ rust_binary(
     srcs = ["scripts/src/install_main.rs"],
     data = [":wff_sources"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":daytona_scripts_lib"],
 )
 
@@ -125,7 +119,6 @@ rust_binary(
         ":wff_sources",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":daytona_scripts_lib"],
 )
 
@@ -134,7 +127,6 @@ rust_test(
     size = "small",
     crate = ":daytona_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 doctor(

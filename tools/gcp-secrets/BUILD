@@ -30,7 +30,6 @@ rust_library(
     crate_name = "gcp_secrets",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/pulumi:pulumi_tools",
         "//tools/shell-compat:shell_compat",
@@ -42,7 +41,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["status"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gcp_secrets_lib",
@@ -55,7 +53,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["seed"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gcp_secrets_lib",
@@ -69,7 +66,6 @@ rust_test(
     size = "small",
     crate = ":gcp_secrets_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

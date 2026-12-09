@@ -48,7 +48,6 @@ rust_library(
     crate_name = "secret_scan",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",
@@ -64,7 +63,6 @@ rust_binary(
         "@multitool//tools/gitleaks",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":secret_scan_lib"],
 )
@@ -85,7 +83,6 @@ rust_test(
     size = "small",
     crate = ":secret_scan_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The repo's .gitleaks.toml, run through the pinned gitleaks, catches GitHub

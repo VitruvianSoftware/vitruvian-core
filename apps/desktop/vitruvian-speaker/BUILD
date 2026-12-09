@@ -287,7 +287,6 @@ rust_binary(
     name = "sync-secrets",
     srcs = ["scripts/src/sync_secrets/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":sync_secrets_lib"],
 )
 
@@ -298,14 +297,12 @@ rust_library(
     srcs = ["scripts/src/zip_tool/lib.rs"],
     crate_name = "zip_tool_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "zip-tool",
     srcs = ["scripts/src/zip_tool/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":zip_tool_lib"],
 )
 
@@ -314,7 +311,6 @@ rust_test(
     size = "small",
     crate = ":zip_tool_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
@@ -327,7 +323,6 @@ rust_library(
     srcs = ["scripts/src/sync_secrets/lib.rs"],
     crate_name = "sync_secrets_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -335,7 +330,6 @@ rust_test(
     size = "small",
     crate = ":sync_secrets_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
@@ -348,14 +342,12 @@ rust_library(
     srcs = ["scripts/src/publish/lib.rs"],
     crate_name = "publish_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "publish",
     srcs = ["scripts/src/publish/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":publish_lib"],
 )
 
@@ -364,7 +356,6 @@ rust_test(
     size = "small",
     crate = ":publish_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

@@ -196,14 +196,12 @@ rust_library(
     srcs = ["scripts/src/lib.rs"],
     crate_name = "peripherals_publish",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "publish",
     srcs = ["scripts/src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":publish_lib"],
 )
 
@@ -212,7 +210,6 @@ rust_test(
     size = "small",
     crate = ":publish_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # :publish end to end against stub bazel/lipo/gh/git (expectations: the

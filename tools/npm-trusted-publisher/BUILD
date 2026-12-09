@@ -14,7 +14,6 @@ rust_library(
     crate_name = "npm_trusted_publisher",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/pycompat/vitruvian-pyjson:vitruvian_pyjson",
         "@crates//:serde",
@@ -29,7 +28,6 @@ rust_binary(
     name = "setup",
     srcs = ["src/bin/setup.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":npm_trusted_publisher_lib"],
 )
@@ -42,7 +40,6 @@ rust_binary(
     name = "bootstrap",
     srcs = ["src/bin/bootstrap.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":npm_trusted_publisher_lib"],
 )

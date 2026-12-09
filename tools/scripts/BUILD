@@ -14,14 +14,12 @@ rust_library(
     ),
     crate_name = "scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "kind-cluster",
     srcs = ["src/bin/kind_cluster.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":scripts_lib"],
 )
@@ -30,7 +28,6 @@ rust_binary(
     name = "agy-bin",
     srcs = ["src/bin/agy.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":scripts_lib"],
 )
@@ -45,7 +42,6 @@ rust_binary(
     name = "copilot-bin",
     srcs = ["src/bin/copilot.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":scripts_lib"],
 )
@@ -61,7 +57,6 @@ rust_test(
     size = "small",
     crate = ":scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

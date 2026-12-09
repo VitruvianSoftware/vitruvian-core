@@ -46,7 +46,6 @@ rust_library(
     srcs = ["scripts/src/lib.rs"],
     crate_name = "macagent_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
 )
 
@@ -62,7 +61,6 @@ rust_binary(
         ":macagent",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
     deps = [":macagent_scripts_lib"],
 )
@@ -76,7 +74,6 @@ rust_binary(
     srcs = ["scripts/src/pair_main.rs"],
     data = [":macagent"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
     deps = [":macagent_scripts_lib"],
 )
@@ -86,7 +83,6 @@ rust_test(
     size = "small",
     crate = ":macagent_scripts_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 exports_files(
@@ -175,7 +171,6 @@ rust_test(
         "//apps/desktop/vitruvian-speaker:testdata/state_v1.json",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//apps/mobile/vitruvian-remote/macagent/metrics",
         "//packages/kdeconnect-protocol:kdeconnect_protocol",
@@ -187,7 +182,6 @@ rust_binary(
     name = "dump_golden_speaker",
     srcs = ["rs/src/dump_golden.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":macagent_lib"],
 )
 

@@ -39,7 +39,6 @@ rust_library(
     crate_name = "saas_cli",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//tools/pulumi:pulumi_tools",
         "//tools/shell-compat:shell_compat",
@@ -52,7 +51,6 @@ rust_library(
         srcs = ["src/main.rs"],
         args = [sub],
         edition = "2021",
-        rustc_flags = ["-Copt-level=3"],
         visibility = ["//visibility:public"],
         deps = [
             ":saas_cli_lib",
@@ -67,7 +65,6 @@ rust_test(
     size = "small",
     crate = ":saas_cli_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

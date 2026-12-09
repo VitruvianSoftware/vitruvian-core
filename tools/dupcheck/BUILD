@@ -37,14 +37,12 @@ rust_library(
     crate_name = "dupcheck",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "dupcheck",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":dupcheck_lib"],
 )
@@ -55,7 +53,6 @@ rust_test(
     compile_data = ["allow.txt"],
     crate = ":dupcheck_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

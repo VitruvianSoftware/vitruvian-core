@@ -18,7 +18,6 @@ rust_library(
     crate_name = "check_version_maps",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",
@@ -29,7 +28,6 @@ rust_binary(
     name = "check-version-maps",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":check_version_maps_lib"],
 )
@@ -46,7 +44,6 @@ rust_test(
     size = "small",
     crate = ":check_version_maps_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

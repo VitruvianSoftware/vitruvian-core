@@ -156,7 +156,6 @@ rust_test(
         "MANIFEST_PATH": "$(rootpath built/remote/vitruvian-tool.json)",
         "VALIDATE_BIN": "$(rootpath //packages/vitruvian-sdk:vitruvian-tool)",
     },
-    rustc_flags = ["-Copt-level=3"],
     tags = [
         "block-network",
         "manual",
@@ -187,7 +186,6 @@ rust_test(
         "//apps/mobile/vitruvian-remote/macagent:rs/src/server.rs",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/vitruvian-sdk:conformance_lib"],
 )
 
@@ -200,7 +198,6 @@ rust_test(
         "Sources/RemoteMenuCore/AgentStatus.swift",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//apps/mobile/vitruvian-remote/macagent:macagent_scripts_lib"],
 )
 
@@ -212,7 +209,6 @@ rust_test(
     size = "small",
     crate = ":zip_tool_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # bazel-bin/apps/mobile/vitruvian-remote/macmenu/VitruvianRemote.zip. `manual`
@@ -260,14 +256,12 @@ rust_library(
     srcs = ["scripts/src/zip_tool/lib.rs"],
     crate_name = "zip_tool_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "zip-tool",
     srcs = ["scripts/src/zip_tool/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":zip_tool_lib"],
 )
 
@@ -281,7 +275,6 @@ rust_library(
     srcs = ["scripts/src/install/lib.rs"],
     crate_name = "install_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # `bazel run --config=macos-app //apps/mobile/vitruvian-remote/macmenu:install`
@@ -293,7 +286,6 @@ rust_binary(
         "//apps/mobile/vitruvian-remote/macagent",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     tags = ["manual"],
     deps = [":install_lib"],
 )
@@ -303,7 +295,6 @@ rust_test(
     size = "small",
     crate = ":install_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_library(
@@ -311,7 +302,6 @@ rust_library(
     srcs = ["scripts/src/publish_tool/lib.rs"],
     crate_name = "publish_tool_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":zip_tool_lib"],
 )
 
@@ -319,7 +309,6 @@ rust_binary(
     name = "publish-tool",
     srcs = ["scripts/src/publish_tool/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":publish_tool_lib"],
 )
 
@@ -328,7 +317,6 @@ rust_test(
     size = "small",
     crate = ":publish_tool_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_library(
@@ -336,7 +324,6 @@ rust_library(
     srcs = ["scripts/src/tool_conformance/lib.rs"],
     crate_name = "tool_conformance_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/vitruvian-sdk:conformance_lib"],
 )
 
@@ -344,7 +331,6 @@ rust_binary(
     name = "tool-conformance",
     srcs = ["scripts/src/tool_conformance/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":tool_conformance_lib"],
 )
 
@@ -353,5 +339,4 @@ rust_test(
     size = "small",
     crate = ":tool_conformance_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

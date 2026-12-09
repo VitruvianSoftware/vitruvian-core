@@ -43,7 +43,6 @@ rust_library(
     crate_name = "gcp_cloudrun",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -52,7 +51,6 @@ rust_binary(
     data = ["//tools/gcp-token"],
     edition = "2021",
     env = {"GCP_CLOUDRUN_GCP_TOKEN": "$(rootpath //tools/gcp-token)"},
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":gcp_cloudrun_lib"],
 )
@@ -62,5 +60,4 @@ rust_test(
     size = "small",
     crate = ":gcp_cloudrun_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )

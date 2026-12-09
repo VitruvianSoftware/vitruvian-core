@@ -31,7 +31,6 @@ rust_library(
     crate_name = "gcp_token",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//tools/shell-compat:shell_compat"],
 )
 
@@ -39,7 +38,6 @@ rust_binary(
     name = "gcp-token",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":gcp_token_lib",
@@ -52,7 +50,6 @@ rust_test(
     size = "small",
     crate = ":gcp_token_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
