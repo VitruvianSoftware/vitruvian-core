@@ -119,6 +119,7 @@ on:
       - vitruvian-hub-release
       - vitruvian-scribe-release
       - vitruvian-courier-release
+      - vitruvian-pagerduty-mcp-release
     types: [completed]
     branches: [main]
   # A merged bump, or any other change to the catalog: rebuild the bump pull

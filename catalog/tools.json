@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-09T06:02:55Z",
+  "generated": "2026-12-09T07:38:00Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -633,6 +633,53 @@
         }
       ],
       "panels": ["island", "window", "settings"]
+    },
+    {
+      "id": "dev.vitruvian.pagerduty",
+      "name": {
+        "en": "Vitruvian PagerDuty"
+      },
+      "publisher": "VitruvianSoftware",
+      "summary": {
+        "en": "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
+      },
+      "version": "0.1.0",
+      "protocol": "2",
+      "minimumAppVersion": "3.58.0",
+      "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-pagerduty-mcp/atrium-extension",
+      "download": {
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.0/VitruvianPagerDuty-0.1.0-tool.zip",
+        "sha256": "a6789566b8590cbf8d1492c6027179fa6d7481a16549a9c961437479618e8297",
+        "size": 740039
+      },
+      "uses": ["notify"],
+      "commands": [
+        {
+          "id": "refreshIncidents",
+          "title": {
+            "en": "Refresh PagerDuty incidents"
+          }
+        },
+        {
+          "id": "ackLatestIncident",
+          "title": {
+            "en": "Acknowledge latest PagerDuty incident"
+          }
+        },
+        {
+          "id": "snoozeLatestIncident",
+          "title": {
+            "en": "Snooze latest PagerDuty incident for 1 hour"
+          }
+        },
+        {
+          "id": "openDashboard",
+          "title": {
+            "en": "Open PagerDuty dashboard"
+          }
+        }
+      ],
+      "panels": ["island", "settings"]
     }
   ]
 }
