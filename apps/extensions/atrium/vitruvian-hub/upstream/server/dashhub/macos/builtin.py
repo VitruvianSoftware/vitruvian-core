@@ -1,8 +1,11 @@
 """macOS computer actions. Preserve the existing windows.* action namespace."""
 import asyncio
+import ctypes
 import plistlib
 import shlex
+import struct
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -120,7 +123,134 @@ def browse_program():
         return ""
 
 
+COREAUDIO_FRAMEWORK = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"
+
+
+def _fourcc(code):
+    return struct.unpack(">I", code.encode("ascii"))[0]
+
+
+_K_AUDIO_OBJECT_SYSTEM_OBJECT = 1
+_K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL = _fourcc("glob")
+_K_AUDIO_OBJECT_PROPERTY_SCOPE_OUTPUT = _fourcc("outp")
+_K_AUDIO_OBJECT_PROPERTY_SCOPE_INPUT = _fourcc("inpt")
+_K_AUDIO_HARDWARE_PROPERTY_DEFAULT_OUTPUT_DEVICE = _fourcc("dOut")
+_K_AUDIO_HARDWARE_PROPERTY_DEFAULT_INPUT_DEVICE = _fourcc("dIn ")
+_K_AUDIO_HARDWARE_SERVICE_DEVICE_PROPERTY_VIRTUAL_MAIN_VOLUME = _fourcc("vmvc")
+_K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR = _fourcc("volm")
+_K_AUDIO_DEVICE_PROPERTY_MUTE = _fourcc("mute")
+
+
+class _AudioObjectPropertyAddress(ctypes.Structure):
+    _fields_ = [
+        ("mSelector", ctypes.c_uint32),
+        ("mScope", ctypes.c_uint32),
+        ("mElement", ctypes.c_uint32),
+    ]
+
+
+_coreaudio_cached = False
+_coreaudio_handle = None
+
+
+def _coreaudio_lib():
+    global _coreaudio_cached, _coreaudio_handle
+    if _coreaudio_cached:
+        return _coreaudio_handle
+    _coreaudio_cached = True
+    if sys.platform != "darwin":
+        return None
+    try:
+        lib = ctypes.CDLL(COREAUDIO_FRAMEWORK)
+        lib.AudioObjectHasProperty.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_AudioObjectPropertyAddress),
+        ]
+        lib.AudioObjectHasProperty.restype = ctypes.c_ubyte
+        lib.AudioObjectGetPropertyData.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(_AudioObjectPropertyAddress),
+            ctypes.c_uint32,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+        ]
+        lib.AudioObjectGetPropertyData.restype = ctypes.c_int32
+        _coreaudio_handle = lib
+    except OSError:
+        _coreaudio_handle = None
+    return _coreaudio_handle
+
+
+def _ca_default_device(ca, selector):
+    dev = ctypes.c_uint32(0)
+    size = ctypes.c_uint32(ctypes.sizeof(dev))
+    addr = _AudioObjectPropertyAddress(selector, _K_AUDIO_OBJECT_PROPERTY_SCOPE_GLOBAL, 0)
+    status = ca.AudioObjectGetPropertyData(
+        _K_AUDIO_OBJECT_SYSTEM_OBJECT,
+        ctypes.byref(addr),
+        0,
+        None,
+        ctypes.byref(size),
+        ctypes.byref(dev),
+    )
+    if status != 0 or dev.value == 0:
+        return None
+    return dev.value
+
+
+def _ca_scalar_volume(ca, dev, scope):
+    for sel, elem in (
+        (_K_AUDIO_HARDWARE_SERVICE_DEVICE_PROPERTY_VIRTUAL_MAIN_VOLUME, 0),
+        (_K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR, 0),
+        (_K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR, 1),
+    ):
+        addr = _AudioObjectPropertyAddress(sel, scope, elem)
+        if not ca.AudioObjectHasProperty(dev, ctypes.byref(addr)):
+            continue
+        val = ctypes.c_float(0.0)
+        size = ctypes.c_uint32(ctypes.sizeof(val))
+        status = ca.AudioObjectGetPropertyData(
+            dev, ctypes.byref(addr), 0, None, ctypes.byref(size), ctypes.byref(val)
+        )
+        if status == 0:
+            return round(max(0.0, min(1.0, float(val.value))) * 100) / 100.0
+    return None
+
+
+def _ca_mute(ca, dev, scope):
+    for elem in (0, 1):
+        addr = _AudioObjectPropertyAddress(_K_AUDIO_DEVICE_PROPERTY_MUTE, scope, elem)
+        if not ca.AudioObjectHasProperty(dev, ctypes.byref(addr)):
+            continue
+        val = ctypes.c_uint32(0)
+        size = ctypes.c_uint32(ctypes.sizeof(val))
+        status = ca.AudioObjectGetPropertyData(
+            dev, ctypes.byref(addr), 0, None, ctypes.byref(size), ctypes.byref(val)
+        )
+        if status == 0:
+            return bool(val.value)
+    return None
+
+
+def _coreaudio_volume_state(lib=None):
+    ca = lib if lib is not None else _coreaudio_lib()
+    if ca is None:
+        return None
+    out_dev = _ca_default_device(ca, _K_AUDIO_HARDWARE_PROPERTY_DEFAULT_OUTPUT_DEVICE)
+    in_dev = _ca_default_device(ca, _K_AUDIO_HARDWARE_PROPERTY_DEFAULT_INPUT_DEVICE)
+    level = _ca_scalar_volume(ca, out_dev, _K_AUDIO_OBJECT_PROPERTY_SCOPE_OUTPUT) if out_dev else None
+    muted = _ca_mute(ca, out_dev, _K_AUDIO_OBJECT_PROPERTY_SCOPE_OUTPUT) if out_dev else None
+    if level is not None and muted is None:
+        muted = False
+    mic = _ca_scalar_volume(ca, in_dev, _K_AUDIO_OBJECT_PROPERTY_SCOPE_INPUT) if in_dev else None
+    return (level, muted, mic)
+
+
 def volume_state():
+    native = _coreaudio_volume_state()
+    if native is not None:
+        return native
     level, muted, mic = _script('set v to get volume settings\nreturn (output volume of v as text) & "|" & (output muted of v as text) & "|" & (input volume of v as text)').split("|")
     return (float(level) / 100 if level not in ("missing value", "") else None,
             {"true": True, "false": False}.get(muted),
