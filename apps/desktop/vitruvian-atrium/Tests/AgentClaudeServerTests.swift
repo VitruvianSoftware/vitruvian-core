@@ -10,6 +10,7 @@ enum AgentClaudeServerTests {
     static func run(_ suite: TestSuite) {
         alerts(suite)
         checks(suite)
+        codexbar(suite)
         discovery(suite)
         let now = AgentTimestamp.parse("2026-10-15T07:00:00Z")!
         func result(_ used: Any = 62, resets: Any = "2026-10-15T10:39:59.973389+00:00") -> [String: Any] {
@@ -408,6 +409,60 @@ enum AgentClaudeServerTests {
                                           "reset claude.fh 2026-10-15T11:30:30Z"],
                          "a session that began after the last reading warns, and the one before it does not renew over it")
         } catch { suite.expect(false, "Claude alert fixture: \(error)") }
+    }
+
+    /// CodexBar Claude usage fallback parsing and freshness guarding.
+    private static func codexbar(_ suite: TestSuite) {
+        let now = AgentTimestamp.parse("2026-12-09T08:44:06Z")!
+        let syntheticPayload: [String: Any] = [
+            "primary": ["usedPercent": 55, "windowMinutes": 300],
+            "secondary": ["usedPercent": 55, "windowMinutes": 10080, "resetsAt": "2026-12-10T06:00:00Z"],
+            "extraRateWindows": [
+                ["id": "claude-weekly-scoped-fable", "title": "Fable only",
+                 "window": ["usedPercent": 0, "windowMinutes": 10080, "resetsAt": "2026-12-10T06:00:00Z"]]
+            ]
+        ]
+        let filtered = AgentUsageService.parseCodexBarClaudeLimits(usageObj: syntheticPayload, now: now)
+        suite.expect(filtered?.windows.map(\.id) == ["claude.sd", "claude-weekly-scoped-fable"]
+                        && filtered?.windows.map(\.usedPercent) == [55, 0]
+                        && filtered?.windows.map(\.scope) == [nil, "Fable"],
+                     "synthetic CodexBar primary 5h placeholder without resetsAt is omitted while weekly and extra windows remain")
+
+        let validPrimary: [String: Any] = [
+            "primary": ["usedPercent": 42, "windowMinutes": 300, "resetsAt": "2026-12-09T12:00:00Z"],
+            "secondary": ["usedPercent": 55, "windowMinutes": 10080, "resetsAt": "2026-12-10T06:00:00Z"]
+        ]
+        let kept = AgentUsageService.parseCodexBarClaudeLimits(usageObj: validPrimary, now: now)
+        suite.expect(kept?.windows.map(\.id) == ["claude.fh", "claude.sd"]
+                        && kept?.windows.first?.usedPercent == 42,
+                     "CodexBar primary 5h window is kept when resetsAt is in the future")
+
+        let expiredPrimary: [String: Any] = [
+            "primary": ["usedPercent": 90, "windowMinutes": 300, "resetsAt": "2026-12-09T07:00:00Z"],
+            "secondary": ["usedPercent": 55, "windowMinutes": 10080, "resetsAt": "2026-12-10T06:00:00Z"]
+        ]
+        let droppedExpired = AgentUsageService.parseCodexBarClaudeLimits(usageObj: expiredPrimary, now: now)
+        suite.expect(droppedExpired?.windows.map(\.id) == ["claude.sd"],
+                     "CodexBar primary 5h window with past resetsAt is omitted")
+
+        let freshDirect = AgentLimits(
+            provider: .claude,
+            windows: [AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: 10_080, scope: nil,
+                                       usedPercent: 55, resetsAt: AgentTimestamp.parse("2026-12-10T06:00:00Z"))],
+            observedAt: now.addingTimeInterval(-60),
+            source: .account
+        )
+        let staleDirect = AgentLimits(
+            provider: .claude,
+            windows: [AgentLimitWindow(id: "claude.sd", kind: .weekly, minutes: 10_080, scope: nil,
+                                       usedPercent: 55, resetsAt: AgentTimestamp.parse("2026-12-10T06:00:00Z"))],
+            observedAt: now.addingTimeInterval(-(AgentClaudeAppUsage.freshness + 60)),
+            source: .account
+        )
+        suite.expect(!AgentUsageService.shouldApplyCodexBarClaudeLimits(existing: freshDirect, now: now)
+                        && AgentUsageService.shouldApplyCodexBarClaudeLimits(existing: staleDirect, now: now)
+                        && AgentUsageService.shouldApplyCodexBarClaudeLimits(existing: nil, now: now),
+                     "CodexBar limits only apply as a fallback when no fresh direct Claude reading exists")
     }
 
     /// The service's schedule for Claude Code's checks, over the state it
