@@ -325,6 +325,12 @@ struct VitruvianCodeToolStepDetail: View {
             if let output = step.output, !output.isEmpty {
                 VitruvianCodeOutputBlock(text: output, isError: step.isError, strings: strings)
             }
+            ForEach(step.mcpApps) { app in
+                VitruvianCodeMCPAppCard(resource: app, strings: strings)
+            }
+            ForEach(step.a2uiSurfaces) { surface in
+                VitruvianCodeA2UICard(surface: surface, strings: strings)
+            }
         }
     }
 
