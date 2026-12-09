@@ -6,7 +6,7 @@
   "description": {
     "en": "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
   },
-  "version": "0.1.2",
+  "version": "0.1.3",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",

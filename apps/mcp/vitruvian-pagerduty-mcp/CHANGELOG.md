@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.2...vitruvian-pagerduty-mcp-v0.1.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-pagerduty-mcp:** full General Access API key support and --from-email ([#6232](https://github.com/VitruvianSoftware/vitruvian-core/issues/6232)) ([95e1ee8](https://github.com/VitruvianSoftware/vitruvian-core/commit/95e1ee8271dce097f22b6c67b5d32a0a15d52aff))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.1...vitruvian-pagerduty-mcp-v0.1.2) (2026-12-09)
 
 
