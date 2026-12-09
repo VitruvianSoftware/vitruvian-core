@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.76](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.75...vitruvian-remote-v0.1.76) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-remote:** add macOS Finder Send File context menu service ([#6153](https://github.com/VitruvianSoftware/vitruvian-core/issues/6153)) ([398a292](https://github.com/VitruvianSoftware/vitruvian-core/commit/398a292569e3038b140c8117f19bce7e0bc2d252))
+* **vitruvian-remote:** image clipboard sync, Finder/clipboard share, and MMS photo/group support ([#6147](https://github.com/VitruvianSoftware/vitruvian-core/issues/6147)) ([87c1b1a](https://github.com/VitruvianSoftware/vitruvian-core/commit/87c1b1a7cb4ad75fe458f58024f7bb9adb2181e8))
+* **vitruvian-remote:** native macOS media, artwork, battery alerts, and per-app rules ([#6131](https://github.com/VitruvianSoftware/vitruvian-core/issues/6131)) ([f5e27fe](https://github.com/VitruvianSoftware/vitruvian-core/commit/f5e27fed926d18cbe8d08faa52c595ed5457974f))
+
 ## [0.1.75](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.74...vitruvian-remote-v0.1.75) (2026-12-08)
 
 
