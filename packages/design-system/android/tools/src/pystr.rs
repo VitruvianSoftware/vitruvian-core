@@ -28,6 +28,10 @@
 //! comes from Python 3.12 itself, through src/unicode_tables.rs.
 
 use crate::unicode_tables;
+pub use vitruvian_pycompat::pystr::{
+    backslashreplace, decimal_cp, decimal_value, is_printable_cp, is_space, is_space_cp,
+    repr_codepoints as repr, repr_float, repr_str, strip,
+};
 
 /// A Python str: code points, surrogates allowed.
 pub type PyStr = Vec<u32>;
@@ -37,37 +41,12 @@ pub fn ps(s: &str) -> PyStr {
     s.chars().map(|c| c as u32).collect()
 }
 
-fn in_table(table: &[(u32, u32)], cp: u32) -> bool {
-    let i = table.partition_point(|&(lo, _)| lo <= cp);
-    i > 0 && cp <= table[i - 1].1
-}
-
-/// `str.isprintable()` for one code point.
-pub fn is_printable_cp(cp: u32) -> bool {
-    in_table(unicode_tables::PRINTABLE, cp)
-}
-
-/// `str.isspace()` for one code point.
-pub fn is_space_cp(cp: u32) -> bool {
-    in_table(unicode_tables::SPACE, cp)
-}
-
-/// The digit a decimal (Nd) code point stands for, as `int()` reads it.
-pub fn decimal_cp(cp: u32) -> Option<u32> {
-    let t = unicode_tables::DECIMAL;
-    let i = t.partition_point(|&(lo, _)| lo <= cp);
-    if i == 0 || cp > t[i - 1].1 {
-        return None;
-    }
-    Some((cp - t[i - 1].0) % 10)
-}
-
 fn is_cased(cp: u32) -> bool {
-    in_table(unicode_tables::CASED, cp)
+    vitruvian_pycompat::pystr::in_ranges(unicode_tables::CASED, cp)
 }
 
 fn is_case_ignorable(cp: u32) -> bool {
-    in_table(unicode_tables::CASE_IGNORABLE, cp)
+    vitruvian_pycompat::pystr::in_ranges(unicode_tables::CASE_IGNORABLE, cp)
 }
 
 fn is_surrogate(cp: u32) -> bool {
@@ -135,51 +114,6 @@ pub fn capitalize(s: &[u32]) -> PyStr {
             out.push(if final_sigma(s, i) { 0x3C2 } else { 0x3C3 });
         } else {
             lower_one(s[i], &mut out);
-        }
-    }
-    out
-}
-
-/// `repr(s)`. Every surrogate is escaped, so the result is a Rust string.
-pub fn repr(s: &[u32]) -> String {
-    let has = |q: u32| s.contains(&q);
-    let quote = if has('\'' as u32) && !has('"' as u32) {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for &cp in s {
-        match cp {
-            0x5C => out.push_str("\\\\"),
-            0x09 => out.push_str("\\t"),
-            0x0A => out.push_str("\\n"),
-            0x0D => out.push_str("\\r"),
-            _ if cp == quote as u32 => {
-                out.push('\\');
-                out.push(quote);
-            }
-            _ if cp < 0x20 || cp == 0x7F => out.push_str(&format!("\\x{:02x}", cp)),
-            _ if cp < 0x7F => out.push(cp as u8 as char),
-            _ if is_printable_cp(cp) => out.push(char::from_u32(cp).unwrap()),
-            _ if cp <= 0xFF => out.push_str(&format!("\\x{:02x}", cp)),
-            _ if cp <= 0xFFFF => out.push_str(&format!("\\u{:04x}", cp)),
-            _ => out.push_str(&format!("\\U{:08x}", cp)),
-        }
-    }
-    out.push(quote);
-    out
-}
-
-/// The text as stderr writes it: UTF-8, a surrogate as `\udXXX`
-/// (Python's backslashreplace).
-pub fn backslashreplace(s: &[u32]) -> String {
-    let mut out = String::with_capacity(s.len());
-    for &cp in s {
-        match char::from_u32(cp) {
-            Some(c) => out.push(c),
-            None => out.push_str(&format!("\\u{:04x}", cp)),
         }
     }
     out
@@ -416,84 +350,6 @@ pub fn parse_int(s: &[u32]) -> Result<BigInt, IntError> {
         return Err(IntError::TooLong(digits.len()));
     }
     Ok(BigInt::from_digits(neg, &digits))
-}
-
-/// `repr(x)` (and `str(x)`) for a float.
-pub fn repr_float(x: f64) -> String {
-    if x.is_nan() {
-        return "nan".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "inf" } else { "-inf" }.into();
-    }
-    if x == 0.0 {
-        return if x.is_sign_negative() { "-0.0" } else { "0.0" }.into();
-    }
-    // Rust's {:e} gives the shortest digits that round-trip, as repr does.
-    let sci = format!("{:e}", x);
-    let (mant, exp) = sci.split_once('e').unwrap();
-    let exp: i32 = exp.parse().unwrap();
-    let (neg, mant) = match mant.strip_prefix('-') {
-        Some(m) => (true, m),
-        None => (false, mant),
-    };
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let decpt = exp + 1;
-    let mut out = String::new();
-    if neg {
-        out.push('-');
-    }
-    if !(-4 < decpt && decpt <= 16) {
-        out.push_str(&digits[..1]);
-        if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push_str(&format!(
-            "e{}{:02}",
-            if exp < 0 { '-' } else { '+' },
-            exp.abs()
-        ));
-    } else if decpt <= 0 {
-        out.push_str("0.");
-        out.push_str(&"0".repeat((-decpt) as usize));
-        out.push_str(&digits);
-    } else {
-        let d = decpt as usize;
-        if digits.len() <= d {
-            out.push_str(&digits);
-            out.push_str(&"0".repeat(d - digits.len()));
-            out.push_str(".0");
-        } else {
-            out.push_str(&digits[..d]);
-            out.push('.');
-            out.push_str(&digits[d..]);
-        }
-    }
-    out
-}
-
-// What src/argparse.rs (shared with the repository's other ports) asks of
-// this module, over Rust strings.
-
-/// The value of a decimal digit, as `int()` reads it.
-pub fn decimal_value(c: char) -> Option<u32> {
-    decimal_cp(c as u32)
-}
-
-/// `str.isspace()` for one character.
-pub fn is_space(c: char) -> bool {
-    is_space_cp(c as u32)
-}
-
-/// `str.strip()` with no argument.
-pub fn strip(s: &str) -> &str {
-    s.trim_matches(is_space)
-}
-
-/// `repr(s)` for a Rust string.
-pub fn repr_str(s: &str) -> String {
-    repr(&ps(s))
 }
 
 #[cfg(test)]

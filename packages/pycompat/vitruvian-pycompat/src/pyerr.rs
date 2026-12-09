@@ -42,9 +42,14 @@ impl Crash {
 
     /// The traceback Python prints for this exception.
     pub fn traceback(&self) -> String {
+        let tail = if self.msg.is_empty() {
+            self.class.clone()
+        } else {
+            format!("{}: {}", self.class, self.msg)
+        };
         format!(
-            "Traceback (most recent call last):\n  File \"<rust port>\", line 0, in <module>\n{}: {}\n",
-            self.class, self.msg
+            "Traceback (most recent call last):\n  File \"<rust port>\", line 0, in <module>\n{}\n",
+            tail
         )
     }
 
@@ -55,37 +60,142 @@ impl Crash {
         )
     }
 
+    /// Whether `except ValueError` catches it.
+    pub fn is_value_error(&self) -> bool {
+        matches!(
+            self.class.as_str(),
+            "ValueError"
+                | "json.decoder.JSONDecodeError"
+                | "UnicodeDecodeError"
+                | "UnicodeEncodeError"
+        )
+    }
+
+    /// Hashing a list or a dict, to key a dict or test a set.
+    pub fn unhashable(v: &Value) -> Crash {
+        Crash::new("TypeError", format!("unhashable type: '{}'", v.type_name()))
+    }
+
+    /// `d[key]` with no such key.
+    pub fn key_error(key: &str) -> Crash {
+        Crash::new("KeyError", pystr::repr_str(key))
+    }
+
+    /// `x[...]` on a value that cannot be subscripted that way.
+    pub fn not_subscriptable(v: &Value) -> Crash {
+        Crash::new(
+            "TypeError",
+            format!("'{}' object is not subscriptable", v.type_name()),
+        )
+    }
+
+    pub fn not_iterable(v: &Value) -> Crash {
+        Crash::new(
+            "TypeError",
+            format!("'{}' object is not iterable", v.type_name()),
+        )
+    }
+
+    /// `raise SystemExit(message)`: the message on stderr, status 1.
+    pub fn system_exit(msg: impl Into<String>) -> Crash {
+        Crash::new("SystemExit", msg)
+    }
+
+    /// An exception written as `Class: message`.
+    pub fn from_text(text: &str) -> Crash {
+        match text.split_once(": ") {
+            Some((class, msg)) if !class.contains(' ') => Crash::new(class, msg),
+            _ => Crash::new("Exception", text),
+        }
+    }
+
     /// An OSError from the operating system, named the way Python names it.
     pub fn os(err: &std::io::Error, filename: Option<&str>) -> Crash {
-        let code = err.raw_os_error().unwrap_or(0);
-        let class = match err.kind() {
-            std::io::ErrorKind::NotFound => "FileNotFoundError",
-            std::io::ErrorKind::PermissionDenied => "PermissionError",
-            _ => match code {
-                21 => "IsADirectoryError",
-                20 => "NotADirectoryError",
-                _ => "OSError",
-            },
-        };
-        let text = err.to_string();
-        let text = match text.rfind(" (os error ") {
-            Some(i) => text[..i].to_string(),
-            None => text,
-        };
-        let msg = match filename {
-            Some(f) => format!("[Errno {}] {}: {}", code, text, pystr::repr_str(f)),
-            None => format!("[Errno {}] {}", code, text),
-        };
-        Crash::new(class, msg)
+        Crash::new(os_error_class(err), os_error_message(err, filename))
     }
+}
+
+impl std::fmt::Display for Crash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.class, self.msg)
+    }
+}
+
+/// The OSError subclass Python raises for an `std::io::Error`.
+pub fn os_error_class(err: &std::io::Error) -> &'static str {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => "FileNotFoundError",
+        std::io::ErrorKind::PermissionDenied => "PermissionError",
+        std::io::ErrorKind::AlreadyExists => "FileExistsError",
+        _ => match err.raw_os_error() {
+            Some(1 | 13) => "PermissionError",
+            Some(2) => "FileNotFoundError",
+            Some(4) => "InterruptedError",
+            Some(17) => "FileExistsError",
+            Some(20) => "NotADirectoryError",
+            Some(21) => "IsADirectoryError",
+            _ => "OSError",
+        },
+    }
+}
+
+/// `str(OSError)`: `[Errno N] text` or `[Errno N] text: 'filename'`.
+pub fn os_error_message(err: &std::io::Error, filename: Option<&str>) -> String {
+    let code = err.raw_os_error().unwrap_or(0);
+    let text = err.to_string();
+    let text = match text.rfind(" (os error ") {
+        Some(i) => text[..i].to_string(),
+        None => text,
+    };
+    match filename {
+        Some(f) => format!("[Errno {}] {}: {}", code, text, pystr::repr_str(f)),
+        None => format!("[Errno {}] {}", code, text),
+    }
+}
+
+/// `v.get(key)` returning a borrowed reference, or AttributeError when `v` is not a dict.
+pub fn get_ref<'a>(v: &'a Value, key: &str) -> Result<Option<&'a Value>, Crash> {
+    if !v.is_obj() {
+        return Err(Crash::attribute(v, "get"));
+    }
+    Ok(v.get(key))
 }
 
 /// `d.get(key, default)`, which needs `d` to be a dict.
 pub fn get_or(v: &Value, key: &str, default: Value) -> Result<Value, Crash> {
-    if !v.is_obj() {
-        return Err(Crash::attribute(v, "get"));
+    Ok(get_ref(v, key)?.cloned().unwrap_or(default))
+}
+
+/// `v[key]` with a str key, returning a borrowed reference.
+pub fn index_ref<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Crash> {
+    match v {
+        Value::Obj(_) => v.get(key).ok_or_else(|| Crash::key_error(key)),
+        Value::Arr(_) => Err(Crash::new(
+            "TypeError",
+            "list indices must be integers or slices, not str",
+        )),
+        Value::Str(_) => Err(Crash::new(
+            "TypeError",
+            "string indices must be integers, not 'str'",
+        )),
+        other => Err(Crash::not_subscriptable(other)),
     }
-    Ok(v.get(key).cloned().unwrap_or(default))
+}
+
+/// `v.items()`: only a dict has it.
+pub fn items<'a>(v: &'a Value) -> Result<&'a Vec<(String, Value)>, Crash> {
+    match v {
+        Value::Obj(items) => Ok(items),
+        other => Err(Crash::attribute(other, "items")),
+    }
+}
+
+/// `hash(v)` for a set or dict lookup: only lists and dicts refuse.
+pub fn hashable(v: &Value) -> Result<(), Crash> {
+    match v {
+        Value::Arr(_) | Value::Obj(_) => Err(Crash::unhashable(v)),
+        _ => Ok(()),
+    }
 }
 
 /// A str for a str method call, or the AttributeError a non-str raises.
@@ -130,24 +240,7 @@ pub fn iterate(v: &Value) -> Result<Vec<Value>, Crash> {
 /// `v[key]` with a str key. A missing key is the KeyError the script
 /// catches (or not); anything but a dict is a TypeError.
 pub fn index(v: &Value, key: &str) -> Result<Value, Crash> {
-    match v {
-        Value::Obj(_) => v
-            .get(key)
-            .cloned()
-            .ok_or_else(|| Crash::new("KeyError", pystr::repr_str(key))),
-        Value::Arr(_) => Err(Crash::new(
-            "TypeError",
-            "list indices must be integers or slices, not str",
-        )),
-        Value::Str(_) => Err(Crash::new(
-            "TypeError",
-            "string indices must be integers, not 'str'",
-        )),
-        other => Err(Crash::new(
-            "TypeError",
-            format!("'{}' object is not subscriptable", other.type_name()),
-        )),
-    }
+    index_ref(v, key).cloned()
 }
 
 /// `len(v)`.
@@ -300,6 +393,31 @@ mod tests {
         assert_eq!(
             len(&flag).unwrap_err(),
             Crash::new("TypeError", "object of type 'bool' has no len()")
+        );
+
+        assert_eq!(
+            Crash::new("StopIteration", "").traceback(),
+            "Traceback (most recent call last):\n  File \"<rust port>\", line 0, in <module>\nStopIteration\n"
+        );
+        assert!(Crash::new("json.decoder.JSONDecodeError", "bad").is_value_error());
+        assert!(!Crash::new("TypeError", "bad").is_value_error());
+        assert_eq!(Crash::system_exit("bye"), Crash::new("SystemExit", "bye"));
+        assert_eq!(
+            Crash::from_text("KeyError: 'x'"),
+            Crash::new("KeyError", "'x'")
+        );
+        assert_eq!(
+            Crash::from_text("some plain message"),
+            Crash::new("Exception", "some plain message")
+        );
+        assert_eq!(get_ref(&obj, "b").unwrap(), Some(&Value::Str("hi".into())));
+        assert_eq!(index_ref(&obj, "b").unwrap(), &Value::Str("hi".into()));
+        assert_eq!(items(&obj).unwrap().len(), 2);
+        assert!(items(&arr).is_err());
+        assert!(hashable(&text).is_ok());
+        assert_eq!(
+            hashable(&arr).unwrap_err(),
+            Crash::new("TypeError", "unhashable type: 'list'")
         );
     }
 }

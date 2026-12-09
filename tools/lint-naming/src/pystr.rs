@@ -28,24 +28,13 @@
 //! private-use character U+10F800+k and turned back when printed.
 
 use crate::unicode_tables;
+pub use vitruvian_pycompat::pystr::{
+    decimal_value, is_decimal, is_digit, is_printable, is_space, lstrip,
+    splitlines_slices as splitlines, strip,
+};
 
 /// First private-use character standing in for a surrogate.
 pub const SURROGATE_BASE: u32 = 0x10F800;
-
-fn in_table(table: &[(u32, u32)], c: char) -> bool {
-    let c = c as u32;
-    table
-        .binary_search_by(|&(lo, hi)| {
-            if hi < c {
-                std::cmp::Ordering::Less
-            } else if lo > c {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
-        .is_ok()
-}
 
 /// The surrogate a stand-in character represents, if it is one.
 pub fn surrogate_of(c: char) -> Option<u32> {
@@ -67,56 +56,16 @@ pub fn code_point(c: char) -> u32 {
     surrogate_of(c).unwrap_or(c as u32)
 }
 
-/// `str.isspace()`, and `re`'s `\s`.
-pub fn is_space(c: char) -> bool {
-    surrogate_of(c).is_none() && in_table(unicode_tables::SPACE, c)
-}
-
-/// `str.isdecimal()`, and `re`'s `\d`.
-pub fn is_decimal(c: char) -> bool {
-    surrogate_of(c).is_none() && in_table(unicode_tables::DECIMAL, c)
-}
-
-/// The value `int()` reads for a decimal digit.
-pub fn decimal_value(c: char) -> Option<u32> {
-    if surrogate_of(c).is_some() {
-        return None;
-    }
-    let v = c as u32;
-    unicode_tables::DECIMAL
-        .iter()
-        .find(|&&(lo, hi)| lo <= v && v <= hi)
-        .map(|&(lo, _)| (v - lo) % 10)
-}
-
-/// `str.isdigit()`.
-pub fn is_digit(c: char) -> bool {
-    surrogate_of(c).is_none() && in_table(unicode_tables::DIGIT, c)
-}
-
-/// `str.isprintable()` for one character.
-pub fn is_printable(c: char) -> bool {
-    surrogate_of(c).is_none() && in_table(unicode_tables::PRINTABLE, c)
-}
-
 /// May a Python identifier start with `c`?
 pub fn is_xid_start(c: char) -> bool {
-    surrogate_of(c).is_none() && in_table(unicode_tables::XID_START, c)
+    surrogate_of(c).is_none()
+        && vitruvian_pycompat::pystr::in_ranges(unicode_tables::XID_START, c as u32)
 }
 
 /// May a Python identifier continue with `c`?
 pub fn is_xid_continue(c: char) -> bool {
-    surrogate_of(c).is_none() && in_table(unicode_tables::XID_CONTINUE, c)
-}
-
-/// `s.strip()`.
-pub fn strip(s: &str) -> &str {
-    s.trim_matches(is_space)
-}
-
-/// `s.lstrip()`.
-pub fn lstrip(s: &str) -> &str {
-    s.trim_start_matches(is_space)
+    surrogate_of(c).is_none()
+        && vitruvian_pycompat::pystr::in_ranges(unicode_tables::XID_CONTINUE, c as u32)
 }
 
 /// `s.strip(chars)`.
@@ -137,42 +86,6 @@ pub fn lower(s: &str) -> String {
 /// `s.upper()`.
 pub fn upper(s: &str) -> String {
     s.to_uppercase()
-}
-
-/// `s.splitlines()`: the pieces between Python's line boundaries.
-pub fn splitlines(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut it = s.char_indices().peekable();
-    while let Some((i, c)) = it.next() {
-        let boundary = matches!(
-            c,
-            '\n' | '\r'
-                | '\x0b'
-                | '\x0c'
-                | '\x1c'
-                | '\x1d'
-                | '\x1e'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        );
-        if boundary {
-            out.push(&s[start..i]);
-            let mut next = i + c.len_utf8();
-            if c == '\r' {
-                if let Some(&(j, '\n')) = it.peek() {
-                    it.next();
-                    next = j + 1;
-                }
-            }
-            start = next;
-        }
-    }
-    if start < s.len() {
-        out.push(&s[start..]);
-    }
-    out
 }
 
 /// Compare two strings the way Python orders `str`: by code point.

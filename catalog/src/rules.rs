@@ -115,7 +115,7 @@ pub fn semver(v: &Value) -> Res<Option<SemVer>> {
     match v {
         Value::Str(s) => Ok(semver_str(s)),
         other if !other.truthy() => Ok(None),
-        other => Err(Stop::crash(
+        other => Err(Stop::new(
             "TypeError",
             format!(
                 "expected string or bytes-like object, got '{}'",
@@ -187,7 +187,7 @@ fn valid_ipv6(host: &str) -> bool {
 }
 
 fn check_bracketed_netloc(netloc: &str) -> Res<()> {
-    let invalid = || Stop::crash("ValueError", "Invalid IPv6 URL");
+    let invalid = || Stop::new("ValueError", "Invalid IPv6 URL");
     let host_port = netloc.rsplit_once('@').map_or(netloc, |(_, h)| h);
     if let Some((before, bracketed)) = host_port.split_once('[') {
         if !before.is_empty() {
@@ -207,12 +207,12 @@ fn check_bracketed_netloc(netloc: &str) -> Res<()> {
                 None => false,
             };
             if !ok {
-                return Err(Stop::crash("ValueError", "IPvFuture address is invalid"));
+                return Err(Stop::new("ValueError", "IPvFuture address is invalid"));
             }
         } else if !valid_ipv6(host) {
             let v4 =
                 host.split('.').count() == 4 && host.split('.').all(|o| o.parse::<u8>().is_ok());
-            return Err(Stop::crash(
+            return Err(Stop::new(
                 "ValueError",
                 if v4 {
                     "An IPv4 address cannot be in brackets".to_string()
@@ -265,7 +265,7 @@ pub fn urlsplit(url: &str) -> Res<Split> {
         let open = out.netloc.contains('[');
         let close = out.netloc.contains(']');
         if open != close {
-            return Err(Stop::crash("ValueError", "Invalid IPv6 URL"));
+            return Err(Stop::new("ValueError", "Invalid IPv6 URL"));
         }
         if open && close {
             check_bracketed_netloc(&out.netloc)?;
@@ -289,7 +289,7 @@ pub fn url_problems(place: &str, url: &Value) -> Res<Vec<String>> {
         Value::Str(s) => s.clone(),
         other if !other.truthy() => String::new(),
         other => {
-            return Err(Stop::crash(
+            return Err(Stop::new(
                 "AttributeError",
                 format!("'{}' object has no attribute 'decode'", other.type_name()),
             ))
@@ -550,7 +550,7 @@ pub fn zip_problems(path: &Path) -> Res<Vec<String>> {
 pub fn unpack(path: &Path, folder: &Path) -> Res<()> {
     let archive = match open_zip(path)? {
         Some(a) => a,
-        None => return Err(Stop::crash("zipfile.BadZipFile", "File is not a zip file")),
+        None => return Err(Stop::new("zipfile.BadZipFile", "File is not a zip file")),
     };
     for entry in archive.infolist() {
         let written = archive

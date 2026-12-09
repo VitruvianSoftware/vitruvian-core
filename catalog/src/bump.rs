@@ -240,7 +240,7 @@ pub fn gh(args: &[String]) -> Res<Option<Vec<u8>>> {
         .args(args)
         .stdin(std::process::Stdio::inherit())
         .output()
-        .map_err(|e| Crash::os(&e, "gh"))?;
+        .map_err(|e| Crash::os(&e, Some("gh")))?;
     if !done.status.success() {
         eprint!("{}", String::from_utf8_lossy(&done.stderr));
         return Ok(None);
@@ -1230,7 +1230,7 @@ pub fn bump(
 
     let oldest = app_oldest_macos(root)?;
     let (meta, sha, size, manifest, arch_zips) = {
-        let work = TempDir::new().map_err(|e| Crash::os(&e, "tmp"))?;
+        let work = TempDir::new().map_err(|e| Crash::os(&e, Some("tmp")))?;
         let (meta, sha, size, manifest) =
             checked_zip(&row, tag, &version, release, work.path(), oldest)?;
         let arch_zips =

@@ -48,7 +48,7 @@ pub fn size(count: &Value) -> Res<String> {
     let n = match count {
         Value::Bool(b) => *b as i64 as f64,
         other => other.num_f64().ok_or_else(|| {
-            crate::pyerr::Stop::crash(
+            crate::pyerr::Stop::new(
                 "TypeError",
                 format!(
                     "'<' not supported between instances of '{}' and 'int'",
@@ -150,7 +150,7 @@ pub fn outputs(root: &Path) -> Res<Vec<(String, Vec<u8>)>> {
     let text = crate::pytext::read_text(&root.join(CATALOG))
         .map_err(|m| crate::pyerr::Stop::from_text(&m))?;
     let catalog = json::loads(&text)
-        .map_err(|e| crate::pyerr::Stop::crash("json.decoder.JSONDecodeError", e.to_string()))?;
+        .map_err(|e| crate::pyerr::Stop::new("json.decoder.JSONDecodeError", e.to_string()))?;
     let key = crate::pytext::read_text(&root.join(PUBLIC_KEY))
         .map_err(|m| crate::pyerr::Stop::from_text(&m))?;
     Ok(vec![(

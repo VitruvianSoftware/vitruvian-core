@@ -109,7 +109,7 @@ pub fn set_item(d: &mut Value, key: &str, value: Value) {
 pub fn want_str<'a>(v: &'a Value, method: &str) -> Res<&'a str> {
     match v {
         Value::Str(s) => Ok(s),
-        other => Err(Crash::no_attr(other, method)),
+        other => Err(Crash::attribute(other, method)),
     }
 }
 

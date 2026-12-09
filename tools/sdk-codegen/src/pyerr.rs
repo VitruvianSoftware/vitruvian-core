@@ -24,7 +24,6 @@
 //! would use, from the operation on a JSON value that raised it.
 
 use crate::json::Value;
-use crate::pystr;
 
 /// An exception: its class as the traceback names it, and `str()` of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +69,12 @@ impl PyErr {
     }
 }
 
+impl From<vitruvian_pycompat::pyerr::Crash> for PyErr {
+    fn from(c: vitruvian_pycompat::pyerr::Crash) -> Self {
+        PyErr::new(&c.class, c.msg)
+    }
+}
+
 /// `model.SchemaProblem(message)`.
 pub fn schema_problem(message: impl Into<String>) -> PyErr {
     PyErr::new("model.SchemaProblem", message)
@@ -77,7 +82,7 @@ pub fn schema_problem(message: impl Into<String>) -> PyErr {
 
 /// `KeyError(key)` for a str key.
 pub fn key_error(key: &str) -> PyErr {
-    PyErr::new("KeyError", pystr::repr_str(key))
+    vitruvian_pycompat::pyerr::Crash::key_error(key).into()
 }
 
 /// `TypeError(...)`.
@@ -87,78 +92,37 @@ pub fn type_error(message: impl Into<String>) -> PyErr {
 
 /// `AttributeError: 'T' object has no attribute 'name'`.
 pub fn no_attribute(value: &Value, name: &str) -> PyErr {
-    PyErr::new(
-        "AttributeError",
-        format!("'{}' object has no attribute '{}'", value.type_name(), name),
-    )
+    vitruvian_pycompat::pyerr::Crash::attribute(value, name).into()
 }
 
 /// `value[key]` with a str key.
 pub fn getitem<'a>(value: &'a Value, key: &str) -> PyResult<&'a Value> {
-    match value {
-        Value::Obj(_) => value.get(key).ok_or_else(|| key_error(key)),
-        Value::Str(_) => Err(type_error("string indices must be integers, not 'str'")),
-        Value::Arr(_) => Err(type_error(
-            "list indices must be integers or slices, not str",
-        )),
-        other => Err(type_error(format!(
-            "'{}' object is not subscriptable",
-            other.type_name()
-        ))),
-    }
+    vitruvian_pycompat::pyerr::index_ref(value, key).map_err(PyErr::from)
 }
 
 /// `key in value` with a str key.
 pub fn contains(value: &Value, key: &str) -> PyResult<bool> {
-    match value {
-        Value::Obj(_) => Ok(value.has(key)),
-        Value::Str(s) => Ok(s.contains(key)),
-        Value::Arr(items) => Ok(items.iter().any(|v| matches!(v, Value::Str(s) if s == key))),
-        other => Err(type_error(format!(
-            "argument of type '{}' is not iterable",
-            other.type_name()
-        ))),
-    }
+    vitruvian_pycompat::pyerr::contains(value, key).map_err(PyErr::from)
 }
 
 /// `value.get(key, default)`: only a dict has `get`.
 pub fn get<'a>(value: &'a Value, key: &str) -> PyResult<Option<&'a Value>> {
-    match value {
-        Value::Obj(_) => Ok(value.get(key)),
-        other => Err(no_attribute(other, "get")),
-    }
+    vitruvian_pycompat::pyerr::get_ref(value, key).map_err(PyErr::from)
 }
 
 /// `for item in value`: a dict gives its keys, a str its characters.
 pub fn iterate(value: &Value) -> PyResult<Vec<Value>> {
-    match value {
-        Value::Arr(items) => Ok(items.clone()),
-        Value::Obj(items) => Ok(items.iter().map(|(k, _)| Value::Str(k.clone())).collect()),
-        Value::Str(s) => Ok(s.chars().map(|c| Value::Str(c.to_string())).collect()),
-        other => Err(type_error(format!(
-            "'{}' object is not iterable",
-            other.type_name()
-        ))),
-    }
+    vitruvian_pycompat::pyerr::iterate(value).map_err(PyErr::from)
 }
 
 /// `value.items()`: only a dict has it.
 pub fn items(value: &Value) -> PyResult<&Vec<(String, Value)>> {
-    match value {
-        Value::Obj(items) => Ok(items),
-        other => Err(no_attribute(other, "items")),
-    }
+    vitruvian_pycompat::pyerr::items(value).map_err(PyErr::from)
 }
 
 /// `hash(value)` for a set or dict lookup: only lists and dicts refuse.
 pub fn hashable(value: &Value) -> PyResult<()> {
-    match value {
-        Value::Arr(_) | Value::Obj(_) => Err(type_error(format!(
-            "unhashable type: '{}'",
-            value.type_name()
-        ))),
-        _ => Ok(()),
-    }
+    vitruvian_pycompat::pyerr::hashable(value).map_err(PyErr::from)
 }
 
 #[cfg(test)]
