@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.1...vitruvian-pagerduty-mcp-v0.1.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-pagerduty-mcp:** route API tokens to REST API v2 and fix OAuth 2.1 login ([#6227](https://github.com/VitruvianSoftware/vitruvian-core/issues/6227)) ([7fafb5b](https://github.com/VitruvianSoftware/vitruvian-core/commit/7fafb5bb0a14f08b6a6bf6c53444838592773218))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.0...vitruvian-pagerduty-mcp-v0.1.1) (2026-12-09)
 
 
