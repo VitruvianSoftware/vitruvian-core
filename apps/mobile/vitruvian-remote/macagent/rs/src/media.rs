@@ -1653,9 +1653,22 @@ impl RealSystemAudioOps {
     }
 }
 
+pub fn read_default_audio_native() -> Option<Audio> {
+    #[cfg(target_os = "macos")]
+    {
+        coreaudio_macos::read_default_audio()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 impl SystemAudioOps for RealSystemAudioOps {
     fn read_audio(&self, fallback: Audio) -> AudioState {
-        let base = Self::read_osascript_audio().unwrap_or(fallback);
+        let base = read_default_audio_native()
+            .or_else(Self::read_osascript_audio)
+            .unwrap_or(fallback);
         #[cfg(target_os = "macos")]
         {
             let devices = coreaudio_macos::list_output_devices(&base);
@@ -1806,6 +1819,8 @@ mod coreaudio_macos {
     const K_AUDIO_DEVICE_PROPERTY_STREAMS: u32 = u32::from_be_bytes(*b"stm#");
     const K_AUDIO_DEVICE_PROPERTY_NAME_CFSTRING: u32 = u32::from_be_bytes(*b"lnam");
     const K_AUDIO_DEVICE_PROPERTY_UID: u32 = u32::from_be_bytes(*b"uid ");
+    const K_AUDIO_HARDWARE_SERVICE_DEVICE_PROPERTY_VIRTUAL_MAIN_VOLUME: u32 =
+        u32::from_be_bytes(*b"vmvc");
     const K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR: u32 = u32::from_be_bytes(*b"volm");
     const K_AUDIO_DEVICE_PROPERTY_MUTE: u32 = u32::from_be_bytes(*b"mute");
 
@@ -1909,9 +1924,16 @@ mod coreaudio_macos {
     }
 
     fn read_volume_and_support(dev: AudioObjectID) -> (Option<i32>, bool) {
-        for elem in [0u32, 1u32] {
+        for (selector, elem) in [
+            (
+                K_AUDIO_HARDWARE_SERVICE_DEVICE_PROPERTY_VIRTUAL_MAIN_VOLUME,
+                0u32,
+            ),
+            (K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR, 0u32),
+            (K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR, 1u32),
+        ] {
             let addr = AudioObjectPropertyAddress {
-                m_selector: K_AUDIO_DEVICE_PROPERTY_VOLUME_SCALAR,
+                m_selector: selector,
                 m_scope: K_AUDIO_OBJECT_PROPERTY_SCOPE_OUTPUT,
                 m_element: elem,
             };
@@ -2030,6 +2052,18 @@ mod coreaudio_macos {
         } else {
             None
         }
+    }
+
+    pub fn read_default_audio() -> Option<Audio> {
+        let dev = default_output_device_id()?;
+        let (Some(volume_percent), _) = read_volume_and_support(dev) else {
+            return None;
+        };
+        let muted = read_mute(dev).unwrap_or(false);
+        Some(Audio {
+            volume_percent,
+            muted,
+        })
     }
 
     pub fn list_output_devices(base: &Audio) -> Vec<AudioDeviceInfo> {

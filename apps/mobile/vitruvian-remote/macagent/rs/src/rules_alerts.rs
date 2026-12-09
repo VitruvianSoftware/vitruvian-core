@@ -325,6 +325,9 @@ pub struct RealMacAudioMuteOps;
 
 impl MacAudioMuteOps for RealMacAudioMuteOps {
     fn is_muted(&self) -> Result<bool, String> {
+        if let Some(audio) = crate::media::read_default_audio_native() {
+            return Ok(audio.muted);
+        }
         let out = Command::new("/usr/bin/osascript")
             .args(["-e", "get volume settings"])
             .output()
