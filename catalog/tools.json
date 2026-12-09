@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-09T19:53:59Z",
+  "generated": "2026-12-09T21:25:49Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -643,14 +643,14 @@
       "summary": {
         "en": "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
       },
-      "version": "0.1.4",
+      "version": "0.1.5",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-pagerduty-mcp/atrium-extension",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.4/VitruvianPagerDuty-0.1.4-tool.zip",
-        "sha256": "4b1f032f345f5ec6c53c86df6944275601b4fcf7a568e6bba57403e9f8f74867",
-        "size": 778892
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.5/VitruvianPagerDuty-0.1.5-tool.zip",
+        "sha256": "fb47abcc24f6623b7ad1cb12d4b7153e061cc7895d2409be1820b42bb17749e0",
+        "size": 778891
       },
       "uses": ["notify"],
       "commands": [
