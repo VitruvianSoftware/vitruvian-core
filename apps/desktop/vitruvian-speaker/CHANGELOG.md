@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.51.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.50.0...vitruvian-speaker-v1.51.0) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-speaker:** add opt-in Colab TTS session and offline Voice Lab ([#6150](https://github.com/VitruvianSoftware/vitruvian-core/issues/6150)) ([c8e98c0](https://github.com/VitruvianSoftware/vitruvian-core/commit/c8e98c01b6d4c1aa8ebf9cd6410b30568e97f532))
+
 ## [1.50.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.49.4...vitruvian-speaker-v1.50.0) (2026-12-08)
 
 
