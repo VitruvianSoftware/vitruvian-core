@@ -209,6 +209,9 @@ class TestVitruvianTelemetryPlugin(unittest.TestCase):
             self.assertIn(key, en, f"missing {key} in en.json")
             self.assertIn(key, fr, f"missing {key} in fr.json")
 
+    def test_plugin_groups_under_agents_category(self):
+        self.assertEqual(MOD.VitruvianTelemetry.category, "agents")
+
 
 if __name__ == "__main__":
     unittest.main()

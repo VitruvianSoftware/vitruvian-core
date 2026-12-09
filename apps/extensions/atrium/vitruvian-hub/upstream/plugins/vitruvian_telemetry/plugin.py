@@ -147,6 +147,7 @@ class VitruvianTelemetry(Plugin):
     name = "vitruvian_telemetry.name"
     icon = "activity"
     description = "vitruvian_telemetry.description"
+    category = "agents"
     interval = 30
     always = True
     widgets = [
