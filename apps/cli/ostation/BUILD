@@ -36,6 +36,7 @@ rust_library(
     crate_name = "ostation_lib",
     crate_root = "rust_src/lib.rs",
     edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
     deps = _CRATES,
 )
 
@@ -43,6 +44,7 @@ rust_binary(
     name = "ostation",
     srcs = ["rust_src/main.rs"],
     edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
     deps = [
         ":ostation_lib",
         "@ostation_crates//:sentry",

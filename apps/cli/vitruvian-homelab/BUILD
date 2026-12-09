@@ -63,6 +63,7 @@ rust_library(
     crate_name = "homelab_rs",
     crate_root = "rs/src/lib.rs",
     edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-homelab:__subpackages__"],
 )
 
@@ -70,6 +71,7 @@ rust_binary(
     name = "homelab",
     srcs = ["rs/src/main.rs"],
     edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
     visibility = ["//apps/cli/vitruvian-homelab:__subpackages__"],
     deps = [
         ":homelab_lib",

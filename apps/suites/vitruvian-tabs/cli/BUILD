@@ -48,12 +48,14 @@ rust_library(
     crate_name = "vitruvian_tabs_cli_lib",
     crate_root = "rs/src/lib.rs",
     edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "vitruvian-tabs",
     srcs = ["rs/src/main.rs"],
     edition = "2021",
+    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_tabs_cli_lib"],
 )
 
