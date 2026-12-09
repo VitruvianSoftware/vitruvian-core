@@ -1,0 +1,294 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Publish-on-version-bump: pdctl binaries, MCPB bundle, and Official MCP
+# Registry metadata on a GitHub release.
+#
+# This file is developed in the vitruvian-core monorepo and exported to the
+# VitruvianSoftware/vitruvian-pagerduty-mcp mirror, which is where it runs. It
+# never runs in the monorepo: a workflow only runs from a repository's root
+# .github/.
+#
+# On every push to the mirror's main it reads the version from Cargo.toml's
+# [package] and checks for a v<version> tag. If there is none, this is a new
+# release: build pdctl for macOS (one universal binary, Apple silicon and
+# Intel) and Linux (x86_64), publish them with their SHA-256 sums on a GitHub
+# release tagged v<version>, package a cross-platform .mcpb bundle, and publish
+# io.github.VitruvianSoftware/vitruvian-pagerduty-mcp to
+# registry.modelcontextprotocol.io.
+#
+# The version is bumped in the monorepo by release-please
+# (vitruvian-pagerduty-mcp-release.yaml), which also attaches the Atrium tool
+# zip to the monorepo's vitruvian-pagerduty-mcp-vX.Y.Z release. Once the bump is
+# exported here, this workflow cuts the matching v<version> release.
+#
+# The build is `cargo build --release --locked` against the Cargo.lock that
+# Bazel also builds from, so the release has the same dependency set as CI.
+name: release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Detect an unreleased version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+      current_version: ${{ steps.detect.outputs.current_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        run: |
+          V="$(awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^version = /{gsub(/"/,"",$3); print $3; exit}' Cargo.toml)"
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::could not read an X.Y.Z version from Cargo.toml's [package] (got '${V}')"
+            exit 1
+          fi
+          echo "current_version=${V}" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v${V}" >/dev/null; then
+            echo "v${V} is already released -- nothing to do."
+            exit 0
+          fi
+          echo "version=${V}" >> "$GITHUB_OUTPUT"
+          echo "Detected UNRELEASED version ${V}."
+
+  build:
+    name: Build pdctl (${{ matrix.name }})
+    needs: detect
+    if: needs.detect.outputs.version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: macos-universal
+            runner: macos-15
+          - name: linux-x86_64
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      V: ${{ needs.detect.outputs.version }}
+      NAME: ${{ matrix.name }}
+      # The Rust that Cargo.lock was resolved for (Cargo.toml's rust-version,
+      # and the toolchain Bazel builds with in the monorepo).
+      RUST_VERSION: 1.98.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+          rustc --version | grep -q "^rustc ${RUST_VERSION} " || { echo "::error::not on Rust ${RUST_VERSION}"; exit 1; }
+          if [ "$NAME" = macos-universal ]; then
+            rustup target add --toolchain "$RUST_VERSION" aarch64-apple-darwin x86_64-apple-darwin
+            cargo build --release --locked --bin pdctl --target aarch64-apple-darwin
+            cargo build --release --locked --bin pdctl --target x86_64-apple-darwin
+            mkdir -p out
+            lipo -create -output out/pdctl \
+              target/aarch64-apple-darwin/release/pdctl \
+              target/x86_64-apple-darwin/release/pdctl
+            lipo -archs out/pdctl
+          else
+            cargo build --release --locked --bin pdctl
+            mkdir -p out
+            cp target/release/pdctl out/pdctl
+          fi
+          chmod +x out/pdctl
+          out/pdctl --version | grep -qx "pdctl ${V}" || { echo "::error::the binary does not say pdctl ${V}"; exit 1; }
+      - name: Package
+        run: |
+          asset="pdctl-${V}-${NAME}.tar.gz"
+          tar -C out -czf "$asset" pdctl
+          shasum -a 256 "$asset" > "$asset.sha256"
+          cat "$asset.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdctl-${{ matrix.name }}
+          path: pdctl-*.tar.gz*
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub release
+    needs: [detect, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # To create the release and its tag.
+      contents: write
+    env:
+      V: ${{ needs.detect.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Tag the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          (cd dist && shasum -a 256 -c ./*.sha256)
+          gh release create "v${V}" \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "v${V}" \
+            --notes "pdctl ${V}: the PagerDuty CLI, MCP server and dashboard. Download the archive for your platform, check it against its .sha256, and put pdctl on your PATH. Or build it: cargo install --locked --git https://github.com/${REPO} --tag v${V}" \
+            dist/*
+
+  publish-mcp-registry:
+    name: Publish MCPB bundle and Official MCP Registry metadata
+    needs: [detect, release]
+    if: always() && needs.detect.result == 'success' && needs.detect.outputs.current_version != '' && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      V: ${{ needs.detect.outputs.current_version }}
+      MCP_PUBLISHER_VERSION: v1.8.21
+      MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: registry-check
+        name: Check if Official MCP Registry already has this version
+        run: |
+          set -euo pipefail
+          server_name="io.github.VitruvianSoftware/vitruvian-pagerduty-mcp"
+          existing="$(curl -fsSL "https://registry.modelcontextprotocol.io/v0/servers?search=${server_name}" \
+            | jq -r --arg n "$server_name" --arg v "$V" \
+              '.servers[]? | select(.server.name == $n and .server.version == $v) | .server.version' \
+            | head -n 1)"
+          if [ "$existing" = "$V" ]; then
+            echo "${server_name}@${V} is already published in the Official MCP Registry; skipping."
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package MCPB bundle and publish to Official MCP Registry
+        if: steps.registry-check.outputs.already_published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pdctl" "$RUNNER_TEMP/bundle/server"
+          gh release download "v${V}" \
+            --repo "$REPO" \
+            --pattern "pdctl-${V}-macos-universal.tar.gz*" \
+            --pattern "pdctl-${V}-linux-x86_64.tar.gz*" \
+            --dir "$RUNNER_TEMP/pdctl"
+          (cd "$RUNNER_TEMP/pdctl" && shasum -a 256 -c ./*.sha256)
+
+          tar -xzf "$RUNNER_TEMP/pdctl/pdctl-${V}-macos-universal.tar.gz" -C "$RUNNER_TEMP/bundle/server" pdctl
+          mv "$RUNNER_TEMP/bundle/server/pdctl" "$RUNNER_TEMP/bundle/server/pdctl-darwin"
+          tar -xzf "$RUNNER_TEMP/pdctl/pdctl-${V}-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/bundle/server" pdctl
+          mv "$RUNNER_TEMP/bundle/server/pdctl" "$RUNNER_TEMP/bundle/server/pdctl-linux"
+          chmod +x "$RUNNER_TEMP/bundle/server/pdctl-darwin" "$RUNNER_TEMP/bundle/server/pdctl-linux"
+
+          jq -n --arg v "$V" '{
+            manifest_version: "0.3",
+            name: "vitruvian-pagerduty-mcp",
+            version: $v,
+            description: "Runbook-driven PagerDuty CLI, MCP wrapper, dashboard, and watcher (pdctl).",
+            author: { name: "VitruvianSoftware" },
+            server: {
+              type: "binary",
+              entry_point: "server/pdctl-darwin",
+              mcp_config: {
+                command: "${__dirname}/server/pdctl-darwin",
+                args: ["mcp"]
+              },
+              platform_overrides: {
+                darwin: {
+                  command: "${__dirname}/server/pdctl-darwin",
+                  args: ["mcp"]
+                },
+                linux: {
+                  command: "${__dirname}/server/pdctl-linux",
+                  args: ["mcp"]
+                }
+              }
+            }
+          }' > "$RUNNER_TEMP/bundle/manifest.json"
+
+          bundle="vitruvian-pagerduty-mcp-${V}.mcpb"
+          (cd "$RUNNER_TEMP/bundle" && zip -r "$RUNNER_TEMP/${bundle}" .)
+          sha256="$(sha256sum "$RUNNER_TEMP/${bundle}" | awk '{print $1}')"
+          printf '%s  %s\n' "$sha256" "$bundle" > "$RUNNER_TEMP/${bundle}.sha256"
+
+          gh release upload "v${V}" \
+            --repo "$REPO" \
+            --clobber \
+            "$RUNNER_TEMP/${bundle}" \
+            "$RUNNER_TEMP/${bundle}.sha256"
+
+          bundle_url="https://github.com/${REPO}/releases/download/v${V}/${bundle}"
+          ok=0
+          for _ in 1 2 3 4 5 6; do
+            code="$(curl -sSL -o /dev/null -w '%{http_code}' "$bundle_url")"
+            if [ "$code" = "200" ]; then
+              ok=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::Uploaded MCPB asset not reachable at ${bundle_url} (last HTTP ${code})"
+            exit 1
+          fi
+
+          pub_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --output "$RUNNER_TEMP/mcp-publisher.tar.gz" "$pub_url"
+          echo "${MCP_PUBLISHER_SHA256}  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher"
+
+          jq --arg v "$V" --arg url "$bundle_url" --arg sha "$sha256" \
+            '.version = $v | .packages[0].identifier = $url | .packages[0].fileSha256 = $sha' \
+            server.json > "$RUNNER_TEMP/server.json"
+          mv "$RUNNER_TEMP/server.json" server.json
+
+          "$RUNNER_TEMP/mcp-publisher" validate server.json
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish server.json
+          echo "Published io.github.VitruvianSoftware/vitruvian-pagerduty-mcp@${V} to registry.modelcontextprotocol.io."

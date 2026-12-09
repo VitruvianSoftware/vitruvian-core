@@ -453,6 +453,19 @@ var syncedProjects = []syncedProject{
 		Topics:         []string{"antigravity-plugin", "claude-code-plugin", "gemini-cli-extension", "go", "mcp", "model-context-protocol", "tesla"},
 	},
 	{
+		// Export-only mirror of the vitruvian-pagerduty-mcp Rust CLI (pdctl),
+		// MCP server, dashboard and agent plugins
+		// (apps/mcp/vitruvian-pagerduty-mcp becomes its root). Name
+		// uppercase-snakes to VITRUVIAN_PAGERDUTY_MCP_SYNC_SSH_KEY, consumed by
+		// copybara-export-vitruvian-pagerduty-mcp.yaml.
+		Name:           "vitruvian-pagerduty-mcp",
+		StandaloneRepo: "vitruvian-pagerduty-mcp",
+		OneWay:         true,
+		CreateRepo:     true,
+		Description:    "Triage and resolve PagerDuty incidents with an AI agent: runbooks, a CLI (pdctl), an MCP server and a dashboard over PagerDuty's official MCP server",
+		Topics:         []string{"antigravity-plugin", "claude-code-plugin", "gemini-cli-extension", "incident-response", "mcp", "model-context-protocol", "pagerduty", "rust", "sre"},
+	},
+	{
 		// Export-only mirror for the vitruviansoftware.dev website
 		// (apps/web/vitruviansoftware-dev). The repo already exists and stays the
 		// GitHub Pages publisher for the custom domain: the monorepo exports the
