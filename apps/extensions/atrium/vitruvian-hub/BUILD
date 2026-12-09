@@ -170,6 +170,14 @@ py_test(
 )
 
 py_test(
+    name = "macos_volume_test",
+    size = "small",
+    srcs = ["scripts/macos_volume_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/macos_volume_test.py",
+)
+
+py_test(
     name = "claude_questions_test",
     size = "small",
     srcs = ["scripts/claude_questions_test.py"],

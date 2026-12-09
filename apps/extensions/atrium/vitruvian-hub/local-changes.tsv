@@ -48,6 +48,7 @@ plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the sh
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 promo/	deleted	109 MB upstream promotional media excluded to stay well below Atrium's extension bundle size limit.
 server/dashhub/cast.py	modified	Patch 007: cast_url adds a registered display's key (k=) to the address Hub casts, when keys are on (VITRUVIAN_HUB_ADMIN_TOKEN set).
+server/dashhub/macos/builtin.py	modified	Patch 008: reads macOS output/input volume and mute via stdlib ctypes CoreAudio instead of polling osascript every 2s (avoids WindowServer Mach port leak).
 server/dashhub/paths.py	modified	Patch 001: honors DASHHUB_BUNDLE so bin/tool runs DashHub directly against the bundled upstream/ folder.
 server/dashhub/power.py	modified	Patch 005: adds stdlib ctypes macOS (darwin) IOKit sleep/wake watcher (IORegisterForSystemPower + CFRunLoop) so sleep notifies Cast screens and wake triggers CastKeeper immediately.
 server/dashhub/routes/base.py	modified	Patch 002 & 006: enforces VITRUVIAN_HUB_ADMIN_TOKEN on admin/PC routes and downgrades X-Vitruvian-Hub-Client requests to control role under VITRUVIAN_HUB_CLIENT_TOKEN.
