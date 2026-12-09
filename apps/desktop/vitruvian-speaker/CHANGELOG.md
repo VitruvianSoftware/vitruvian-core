@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.51.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.1...vitruvian-speaker-v1.51.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** stay silent on Antigravity scheduled cron turns ([#6195](https://github.com/VitruvianSoftware/vitruvian-core/issues/6195)) ([3def826](https://github.com/VitruvianSoftware/vitruvian-core/commit/3def826dac7605c07fc52f89b43070008a82bcaf))
+
 ## [1.51.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.0...vitruvian-speaker-v1.51.1) (2026-12-09)
 
 
