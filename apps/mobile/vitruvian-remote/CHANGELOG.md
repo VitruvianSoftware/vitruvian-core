@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.79](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.78...vitruvian-remote-v0.1.79) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** register Finder workflow as a macOS Service instead of a Quick Action ([#6201](https://github.com/VitruvianSoftware/vitruvian-core/issues/6201)) ([a8ffa7f](https://github.com/VitruvianSoftware/vitruvian-core/commit/a8ffa7fa018479cc455cc5ead548c1de2f15bf12))
+
 ## [0.1.78](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.77...vitruvian-remote-v0.1.78) (2026-12-09)
 
 
