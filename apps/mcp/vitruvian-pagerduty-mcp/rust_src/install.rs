@@ -1281,9 +1281,16 @@ fn desktop_entry_is_ours(v: &Value) -> bool {
     })
 }
 
+/// The file `gemini extensions link` (and `install`) writes into the
+/// extension folder it creates, recording where the extension came from:
+/// `{"type": "link", "source": "<folder>"}` for a link.
+const GEMINI_INSTALL_METADATA: &str = ".gemini-extension-install.json";
+
 /// Whether the Gemini CLI extension folder is ours: a link to our source
-/// folder (reported as `true`), or a folder carrying our marker. Anything
-/// else is refused.
+/// folder (reported as `true`), or a folder carrying our marker. A link is
+/// either a symlink or the folder `gemini extensions link` makes, which holds
+/// nothing but [`GEMINI_INSTALL_METADATA`] naming our source. Anything else
+/// (other files, another source, another install type) is refused.
 fn check_gemini_owned(installed: &Path, source: &Path) -> Res<bool> {
     let meta = match std::fs::symlink_metadata(installed) {
         Ok(m) => m,
@@ -1308,10 +1315,48 @@ fn check_gemini_owned(installed: &Path, source: &Path) -> Res<bool> {
     if installed.join(SKILL_MARKER).exists() {
         return Ok(false);
     }
+    if gemini_link_folder_is_ours(installed, source)? {
+        return Ok(true);
+    }
     Err(format!(
         "{} exists but was not installed by pdctl, so it was left alone: move it away and run this again",
         installed.display()
     ))
+}
+
+/// Whether `installed` is the folder `gemini extensions link` made for our
+/// source: a real folder holding only [`GEMINI_INSTALL_METADATA`], whose
+/// `type` is `link` and whose `source` is `source`. Any other file in it, or
+/// metadata that does not parse or names something else, makes it not ours.
+fn gemini_link_folder_is_ours(installed: &Path, source: &Path) -> Res<bool> {
+    if !std::fs::symlink_metadata(installed).is_ok_and(|m| m.is_dir()) {
+        return Ok(false);
+    }
+    let entries = std::fs::read_dir(installed).map_err(|e| io_err("read", installed, e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| io_err("read", installed, e))?;
+        if entry.file_name() != GEMINI_INSTALL_METADATA {
+            return Ok(false);
+        }
+    }
+    let meta_path = installed.join(GEMINI_INSTALL_METADATA);
+    if !std::fs::symlink_metadata(&meta_path).is_ok_and(|m| m.is_file()) {
+        return Ok(false);
+    }
+    let Ok(text) = std::fs::read_to_string(&meta_path) else {
+        return Ok(false);
+    };
+    let Ok(meta) = serde_json::from_str::<Value>(&text) else {
+        return Ok(false);
+    };
+    if meta.get("type").and_then(Value::as_str) != Some("link") {
+        return Ok(false);
+    }
+    let Some(linked) = meta.get("source").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let linked = Path::new(linked);
+    Ok(linked.is_absolute() && same_path(linked, source))
 }
 
 /// Left in each folder install writes outside its own data folder, so a later
@@ -2740,5 +2785,172 @@ mod tests {
         assert!(removed);
         assert_eq!(back, tabbed);
         assert!(jsonc::put_member("not json", &["a"], "b", &json!(1)).is_err());
+    }
+
+    /// What `gemini extensions link <source>` leaves behind: a real folder
+    /// holding only `.gemini-extension-install.json`.
+    fn gemini_link_folder(inst: &Installer, source: &Path) -> PathBuf {
+        let ext = inst.home.join(".gemini/extensions").join(NAME);
+        std::fs::create_dir_all(&ext).unwrap();
+        std::fs::write(
+            ext.join(GEMINI_INSTALL_METADATA),
+            json!({"source": source, "type": "link"}).to_string(),
+        )
+        .unwrap();
+        ext
+    }
+
+    #[test]
+    fn gemini_reinstall_over_gemini_link_folder_is_idempotent() {
+        let (inst, fake) = setup(&["gemini"]);
+        // First install: nothing there yet, so pdctl links.
+        assert_eq!(
+            one(inst.install(&[Agent::Gemini])).outcome,
+            Outcome::Installed
+        );
+        let source = inst.data_dir.join("agents/gemini");
+        let link = [
+            "gemini",
+            "extensions",
+            "link",
+            "--consent",
+            source.to_str().unwrap(),
+        ];
+        assert!(fake.called(&link));
+        // Gemini CLI then writes its link folder pointing at our source.
+        let ext = gemini_link_folder(&inst, &source);
+
+        // Second install succeeds, refreshes the source and does not relink.
+        let before = fake.calls().len();
+        let r = one(inst.install(&[Agent::Gemini]));
+        assert_eq!(r.outcome, Outcome::Installed, "{}", r.detail);
+        assert_eq!(fake.calls().len(), before);
+        assert!(source.join("gemini-extension.json").is_file());
+        assert!(ext.join(GEMINI_INSTALL_METADATA).is_file());
+
+        // And uninstall accepts it too.
+        let r = one(inst.uninstall(&[Agent::Gemini]));
+        assert_eq!(r.outcome, Outcome::Removed, "{}", r.detail);
+        assert!(fake.called(&["gemini", "extensions", "uninstall", NAME]));
+    }
+
+    #[test]
+    fn gemini_link_folder_accepts_unnormalised_source_path() {
+        let (inst, _fake) = setup(&["gemini"]);
+        let source = inst.data_dir.join("agents/gemini");
+        std::fs::create_dir_all(&source).unwrap();
+        let roundabout = inst.data_dir.join("agents/../agents/gemini");
+        let ext = gemini_link_folder(&inst, &roundabout);
+        assert_eq!(check_gemini_owned(&ext, &source), Ok(true));
+    }
+
+    #[test]
+    fn gemini_refuses_folders_that_are_not_pdctl_links() {
+        let (inst, fake) = setup(&["gemini"]);
+        let source = inst.data_dir.join("agents/gemini");
+        std::fs::create_dir_all(&source).unwrap();
+        let other = inst.home.join("someone-elses-extension");
+        std::fs::create_dir_all(&other).unwrap();
+        let ext = inst.home.join(".gemini/extensions").join(NAME);
+
+        let cases: Vec<(&str, Vec<(&str, String)>)> = vec![
+            ("empty folder", vec![]),
+            ("user files only", vec![("notes.md", "mine".into())]),
+            (
+                "link to another source",
+                vec![(
+                    GEMINI_INSTALL_METADATA,
+                    json!({"type": "link", "source": other}).to_string(),
+                )],
+            ),
+            (
+                "our source but a copied install",
+                vec![(
+                    GEMINI_INSTALL_METADATA,
+                    json!({"type": "local", "source": source}).to_string(),
+                )],
+            ),
+            (
+                "git install",
+                vec![(
+                    GEMINI_INSTALL_METADATA,
+                    json!({"type": "git", "source": "https://example.com/x.git"}).to_string(),
+                )],
+            ),
+            (
+                "relative source",
+                vec![(
+                    GEMINI_INSTALL_METADATA,
+                    json!({"type": "link", "source": "agents/gemini"}).to_string(),
+                )],
+            ),
+            (
+                "no source",
+                vec![(GEMINI_INSTALL_METADATA, json!({"type": "link"}).to_string())],
+            ),
+            (
+                "unparseable metadata",
+                vec![(GEMINI_INSTALL_METADATA, "{not json".into())],
+            ),
+            (
+                "our link plus user files",
+                vec![
+                    (
+                        GEMINI_INSTALL_METADATA,
+                        json!({"type": "link", "source": source}).to_string(),
+                    ),
+                    ("notes.md", "mine".into()),
+                ],
+            ),
+        ];
+        for (name, files) in cases {
+            let _ = std::fs::remove_dir_all(&ext);
+            std::fs::create_dir_all(&ext).unwrap();
+            for (f, body) in &files {
+                std::fs::write(ext.join(f), body).unwrap();
+            }
+            let before = fake.calls().len();
+            let r = one(inst.install(&[Agent::Gemini]));
+            assert_eq!(r.outcome, Outcome::Failed, "{name}: {}", r.detail);
+            assert!(
+                r.detail.contains("was not installed by pdctl"),
+                "{name}: {}",
+                r.detail
+            );
+            // Nothing was run against Gemini and the folder was left alone.
+            assert_eq!(fake.calls().len(), before, "{name}");
+            for (f, body) in &files {
+                assert_eq!(
+                    &std::fs::read_to_string(ext.join(f)).unwrap(),
+                    body,
+                    "{name}"
+                );
+            }
+            let r = one(inst.uninstall(&[Agent::Gemini]));
+            assert_eq!(r.outcome, Outcome::Failed, "{name}: {}", r.detail);
+            assert!(ext.is_dir(), "{name}");
+        }
+    }
+
+    #[test]
+    fn gemini_refuses_metadata_that_is_a_symlink_or_folder() {
+        let (inst, _fake) = setup(&["gemini"]);
+        let source = inst.data_dir.join("agents/gemini");
+        std::fs::create_dir_all(&source).unwrap();
+        let ext = inst.home.join(".gemini/extensions").join(NAME);
+        std::fs::create_dir_all(&ext).unwrap();
+        // A metadata "file" that is a folder.
+        std::fs::create_dir_all(ext.join(GEMINI_INSTALL_METADATA)).unwrap();
+        assert!(check_gemini_owned(&ext, &source).is_err());
+        // A metadata symlink to a file that would otherwise match.
+        std::fs::remove_dir_all(ext.join(GEMINI_INSTALL_METADATA)).unwrap();
+        let elsewhere = inst.home.join("meta.json");
+        std::fs::write(
+            &elsewhere,
+            json!({"type": "link", "source": source}).to_string(),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&elsewhere, ext.join(GEMINI_INSTALL_METADATA)).unwrap();
+        assert!(check_gemini_owned(&ext, &source).is_err());
     }
 }
