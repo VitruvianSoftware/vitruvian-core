@@ -295,7 +295,7 @@ private func announcerConfig() -> SpeakerConfig {
         // Aiden measured at 3.04 words a second; the estimate is made 15% slower.
         let spoken = text(takingSeconds: 60, at: 3.04)
         let script = speechPieces(seconds: 60, at: 0.5)
-        let streamer = Streamer { timedStream(script, on: clock).base }
+        let streamer = ScriptShares(script, of: spoken, on: clock)
         let speaker = AIVoiceSpeaker(
             runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
             streamer: streamer, makePlayer: { player }, clock: clock.clock, log: { _ in })
@@ -333,7 +333,7 @@ private func announcerConfig() -> SpeakerConfig {
         let script = speechPieces(seconds: 120, at: 0.5)
         let speaker = AIVoiceSpeaker(
             runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
-            streamer: Streamer { timedStream(script, on: clock).base }, makePlayer: { player },
+            streamer: ScriptShares(script, of: spoken, on: clock), makePlayer: { player },
             clock: clock.clock, log: { _ in })
         let limit = AIVoiceSpeed.timeLimit(for: spoken, wordsPerSecond: AIVoiceSpeed.wordsPerSecond(measured: 3.04))
         #expect(limit == 280)
@@ -390,10 +390,10 @@ private func announcerConfig() -> SpeakerConfig {
         let clock = TickClock()
         let player = TimedPlayer(clock: clock)
         let script = speechPieces(seconds: 60, at: 0.5)
-        let speaker = AIVoiceSpeaker(
-            runtime: runtime, store: store, streamer: Streamer { timedStream(script, on: clock).base },
-            makePlayer: { player }, clock: clock.clock, log: { _ in })
         let spoken = text(takingSeconds: 60, at: 2.0)
+        let speaker = AIVoiceSpeaker(
+            runtime: runtime, store: store, streamer: ScriptShares(script, of: spoken, on: clock),
+            makePlayer: { player }, clock: clock.clock, log: { _ in })
         try await speaker.speak(spoken, voiceID: voice.id) { _ in }
         #expect(player.gaps.count <= 1, "\(player.gaps.count) pauses, \(player.gaps.reduce(0, +)) s of silence")
         #expect(player.bytes == script.count * 15_360)
@@ -420,7 +420,7 @@ private func announcerConfig() -> SpeakerConfig {
             let script = speechPieces(seconds: seconds / factor, at: 0.5)
             let speaker = AIVoiceSpeaker(
                 runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
-                streamer: Streamer { timedStream(script, on: clock).base }, makePlayer: { player },
+                streamer: ScriptShares(script, of: spoken, on: clock), makePlayer: { player },
                 clock: clock.clock, log: { _ in })
             let label = "\(seconds) s at \(factor) of Serena's speed"
             try await speaker.speak(spoken, voiceID: "serena") { _ in }

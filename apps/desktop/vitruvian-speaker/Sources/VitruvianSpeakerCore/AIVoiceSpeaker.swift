@@ -24,8 +24,10 @@ import os
 
 // Speaking in the AI voice: the announcement goes to the local server,
 // which streams 24 kHz PCM back while it is still generating, and each
-// piece plays as it arrives. Any failure throws, and the announcer then
-// speaks in the Mac voice, so this Mac is never silent.
+// piece plays as it arrives. A long announcement goes as several requests,
+// a few sentences each (`AIVoiceTextParts`), played back to back as one.
+// Any failure throws, and the announcer then speaks in the Mac voice, so
+// this Mac is never silent.
 
 /// Says text in an AI voice and returns once it has finished playing.
 public protocol AIVoiceSpeaking: Sendable {
@@ -199,7 +201,11 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         }
 
         guard runtime.supported else { throw AIVoiceError.unsupported }
-        guard let model = choice.model, let body = AIVoiceRequest.speech(text, choice: choice, store: store) else {
+        // A long text goes as several requests, a few sentences each
+        // (`AIVoiceTextParts`); a short one as one, as it always has.
+        let texts = AIVoiceTextParts.parts(of: text)
+        let bodies = texts.compactMap { AIVoiceRequest.speech($0, choice: choice, store: store) }
+        guard let model = choice.model, bodies.count == texts.count else {
             throw AIVoiceError.voiceNotFound(voiceID)
         }
         // While it waits for the server and while it speaks, this claim
@@ -212,25 +218,33 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         // How long this voice takes, from the voice itself, sizes the wait
         // and the time limit alike.
         let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
-        // The most audio the request asked for (`max_tokens`); the player
-        // also stops there, in case a server makes more.
-        let allowance = AIVoiceSpeed.allowance(for: text, choice: choice, store: store).seconds
+        let measured = AIVoiceSpeed.measuredWordsPerSecond(of: choice, store: store)
+        // The time limit is the whole text's, as before; each part asks for
+        // no more audio than its own allowance (`max_tokens`), and the
+        // playback also stops there, in case a server makes more.
+        let allowance = AIVoiceSpeed.allowance(for: text, measuredWordsPerSecond: measured).seconds
         let limit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: speed, allowance: allowance)
-        let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
-        log("Speaking on this Mac in the AI voice \(choice.displayName).")
+        let parts = try zip(texts, bodies).map { part, body in
+            AIVoiceSpeechPart(
+                request: try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit),
+                allowance: AIVoiceSpeed.allowance(for: part, measuredWordsPerSecond: measured).seconds)
+        }
+        log("Speaking on this Mac in the AI voice \(choice.displayName)\(Self.inParts(parts.count)).")
         recorder?.describe(voiceName: choice.displayName, model: model.id)
         try await streamAndPlay(
-            request: request,
+            parts: parts,
             streamer: streamer,
             text: text,
             started: started,
             speed: speed,
-            allowance: allowance,
             limit: limit,
             recorder: recorder
         )
         runtime.touch()
     }
+
+    /// " in N parts" for a text sent as more than one request; nothing for one.
+    static func inParts(_ count: Int) -> String { count > 1 ? " in \(count) parts" : "" }
 
     private func speakOverColab(
         _ text: String,
@@ -243,34 +257,44 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         guard let base = session.baseURL, LoopbackHTTPStreamer.isLoopbackURL(base) else {
             throw AIVoiceError.server("Colab TTS session has an invalid loopback URL.")
         }
-        guard let body = try AIVoiceRequest.remoteSpeech(text, choice: choice, store: store, model: session.model) else {
-            throw AIVoiceError.voiceNotFound(voiceID)
+        // The same parts as on this Mac: the remote server runs the same
+        // model, which loses its place on a long text the same way.
+        let texts = AIVoiceTextParts.parts(of: text)
+        var bodies: [[String: Any]] = []
+        for part in texts {
+            guard let body = try AIVoiceRequest.remoteSpeech(part, choice: choice, store: store, model: session.model) else {
+                throw AIVoiceError.voiceNotFound(voiceID)
+            }
+            bodies.append(body)
         }
         let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
-        let allowance = AIVoiceSpeed.allowance(for: text, choice: choice, store: store).seconds
+        let measured = AIVoiceSpeed.measuredWordsPerSecond(of: choice, store: store)
+        let allowance = AIVoiceSpeed.allowance(for: text, measuredWordsPerSecond: measured).seconds
         let limit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: speed, allowance: allowance)
-        let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
-        log("Speaking via Colab TTS (\(session.accelerator.shortLabel), \(session.model.rawValue)) in voice \(choice.displayName).")
+        let parts = try zip(texts, bodies).map { part, body in
+            AIVoiceSpeechPart(
+                request: try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit),
+                allowance: AIVoiceSpeed.allowance(for: part, measuredWordsPerSecond: measured).seconds)
+        }
+        log("Speaking via Colab TTS (\(session.accelerator.shortLabel), \(session.model.rawValue)) in voice \(choice.displayName)\(Self.inParts(parts.count)).")
         recorder?.describe(voiceName: choice.displayName, model: session.model.rawValue)
         try await streamAndPlay(
-            request: request,
+            parts: parts,
             streamer: remoteStreamer,
             text: text,
             started: started,
             speed: speed,
-            allowance: allowance,
             limit: limit,
             recorder: recorder
         )
     }
 
     private func streamAndPlay(
-        request: URLRequest,
+        parts: [AIVoiceSpeechPart],
         streamer: AIVoiceStreaming,
         text: String,
         started: @escaping @Sendable (Double) async -> Void,
         speed: Double,
-        allowance: TimeInterval,
         limit: TimeInterval,
         recorder: SpokenClipRecorder?
     ) async throws {
@@ -283,10 +307,23 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    try await Self.play(streamer.stream(request), makePlayer: makePlayer, text: text,
+                    // One part plays exactly as a whole text always has, cut
+                    // at its allowance by the playback. Several play as one
+                    // stream, through one player, each part cut at its own
+                    // allowance as it arrives (`joined`).
+                    let audio: AIVoiceAudioStream
+                    let runOnLimit: TimeInterval?
+                    if parts.count == 1 {
+                        audio = streamer.stream(parts[0].request)
+                        runOnLimit = parts[0].allowance
+                    } else {
+                        audio = Self.joined(parts, streamer: streamer, log: log, recorder: recorder)
+                        runOnLimit = nil
+                    }
+                    try await Self.play(audio, makePlayer: makePlayer, text: text,
                                         started: started, log: log, progress: progress,
                                         pacing: pacing, timeLimit: limit, wordsPerSecond: speed,
-                                        runOnLimit: allowance, clock: clock,
+                                        runOnLimit: runOnLimit, clock: clock,
                                         recorder: recorder)
                 }
                 // A wedged server must not hold the speech lock: no audio
@@ -310,6 +347,72 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         } catch {
             throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         }
+    }
+
+    /// The parts' audio one after another, as one stream. Each part is
+    /// asked for the moment the one before it has all been read, and the
+    /// playback reads as fast as the server sends (it never waits on what
+    /// has been heard), so the next part is asked for long before the one
+    /// before it has been heard: the server makes audio several times faster
+    /// than it is spoken, and there is no gap. The parts are asked for one at
+    /// a time, not all at once: the server makes one at a time, and a second
+    /// request would only slow the first.
+    ///
+    /// Each part is cut at its own allowance: audio past it is dropped, that
+    /// part's stream is closed (which hangs up, so the server stops making
+    /// it), the clip is marked as having run on, and the next part is asked
+    /// for. Every part ends on a whole sample. A part that fails fails the
+    /// whole stream. `cancel()` closes the part being read and asks for no more.
+    static func joined(_ parts: [AIVoiceSpeechPart], streamer: AIVoiceStreaming,
+                       log: @escaping @Sendable (String) -> Void,
+                       recorder: SpokenClipRecorder?) -> AIVoiceAudioStream {
+        let current = CurrentPart()
+        let reading = JoinedReading()
+        let bytesPerSample = AIVoiceAudio.bytesPerSample
+        // Read by one reader, one piece at a time, so `reading` is never
+        // touched by two at once.
+        let stream = AsyncThrowingStream<Data, Error>(unfolding: {
+            while true {
+                if reading.part == nil {
+                    guard reading.next < parts.count else { return nil }
+                    guard !current.isCancelled else { throw CancellationError() }
+                    let audio = streamer.stream(parts[reading.next].request)
+                    guard current.set(audio) else { throw CancellationError() }
+                    reading.start(audio)
+                }
+                guard var part = reading.part else { continue }
+                let chunk = try await part.iterator.next()
+                reading.part = part
+                guard let chunk else {
+                    reading.endPart()
+                    continue
+                }
+                part.carry.append(chunk)
+                let whole = part.carry.count - part.carry.count % bytesPerSample
+                guard whole > 0 else {
+                    reading.part = part
+                    continue
+                }
+                var piece = Data(part.carry.prefix(whole))
+                part.carry = Data(part.carry.dropFirst(whole))
+                let limitBytes = Int((parts[reading.next].allowance * Double(AIVoiceAudio.sampleRate)).rounded()) * bytesPerSample
+                let over = part.passed + piece.count > limitBytes
+                if over { piece = Data(piece.prefix(max(0, limitBytes - part.passed))) }
+                part.passed += piece.count
+                reading.part = part
+                reading.total += piece.count
+                if over {
+                    part.audio.cancel()
+                    let at = AIVoiceAudio.seconds(ofPCMBytes: reading.total)
+                    log(String(format: "AI voice: part %d of %d ran past its length limit (%.1f s); cut at %.1f s.",
+                               reading.next + 1, parts.count, AIVoiceAudio.seconds(ofPCMBytes: part.passed), at))
+                    recorder?.ranOn(cutAt: at)
+                    reading.endPart()
+                }
+                if !piece.isEmpty { return piece }
+            }
+        })
+        return AIVoiceAudioStream(stream, onCancel: { current.cancel() })
     }
 
     /// The server, when it is ready for `model`. Otherwise asks for it and,
@@ -575,6 +678,62 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         log(String(format: "AI voice: %.1f s of audio, done after %.1f s%@.",
                    AIVoiceAudio.seconds(ofPCMBytes: bytes), clock.now().timeIntervalSince(began),
                    pauses == 0 ? "" : ", paused \(pauses) time\(pauses == 1 ? "" : "s") to catch up"))
+    }
+}
+
+/// One request of an announcement, and the most audio it may bring, in seconds.
+struct AIVoiceSpeechPart: Sendable {
+    let request: URLRequest
+    let allowance: TimeInterval
+}
+
+/// Where `joined` is in its parts: the part being read, how much of it
+/// has passed, and how much of all of them. Used by its one reader only.
+private final class JoinedReading: @unchecked Sendable {
+    struct Part {
+        let audio: AIVoiceAudioStream
+        var iterator: AIVoiceAudioStream.AsyncIterator
+        var carry = Data()
+        var passed = 0
+    }
+
+    var part: Part?
+    var next = 0
+    var total = 0
+
+    func start(_ audio: AIVoiceAudioStream) { part = Part(audio: audio, iterator: audio.makeAsyncIterator()) }
+
+    func endPart() {
+        part = nil
+        next += 1
+    }
+}
+
+/// The part being read, where a cancellation can reach it.
+private final class CurrentPart: @unchecked Sendable {
+    private let lock = NSLock()
+    private var audio: AIVoiceAudioStream?
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    /// False, and `audio` closed, once cancelled.
+    func set(_ audio: AIVoiceAudioStream) -> Bool {
+        let refused: Bool = lock.withLock {
+            if cancelled { return true }
+            self.audio = audio
+            return false
+        }
+        if refused { audio.cancel() }
+        return !refused
+    }
+
+    func cancel() {
+        let audio: AIVoiceAudioStream? = lock.withLock {
+            cancelled = true
+            return self.audio
+        }
+        audio?.cancel()
     }
 }
 

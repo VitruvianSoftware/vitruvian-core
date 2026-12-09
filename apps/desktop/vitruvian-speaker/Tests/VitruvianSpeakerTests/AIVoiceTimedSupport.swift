@@ -193,6 +193,38 @@ func timedStream(_ script: [(after: TimeInterval, seconds: Double)], on clock: T
     }))
 }
 
+/// The server's audio for an announcement that goes as several requests
+/// (`AIVoiceTextParts`): `script` is the whole announcement's audio, and
+/// each request is answered, in order, with the share of it that its
+/// `input`'s words are of `text`'s, as a `timedStream`. Read one after
+/// another, the shares are the whole script, at the same times.
+final class ScriptShares: AIVoiceStreaming, @unchecked Sendable {
+    private let lock = NSLock()
+    private let script: [(after: TimeInterval, seconds: Double)]
+    private let clock: TickClock
+    private let total: Int
+    private var words = 0
+    private var cursor = 0
+
+    init(_ script: [(after: TimeInterval, seconds: Double)], of text: String, on clock: TickClock) {
+        self.script = script
+        self.clock = clock
+        total = AnnouncementTiming.spokenWords(in: text)
+    }
+
+    func stream(_ request: URLRequest) -> AIVoiceAudioStream {
+        let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+        let input = body?["input"] as? String ?? ""
+        let share: [(after: TimeInterval, seconds: Double)] = lock.withLock {
+            words += AnnouncementTiming.spokenWords(in: input)
+            let end = words >= total ? script.count : Int((Double(script.count) * Double(words) / Double(total)).rounded())
+            defer { cursor = max(cursor, end) }
+            return Array(script[cursor..<max(cursor, end)])
+        }
+        return timedStream(share, on: clock)
+    }
+}
+
 /// `count` pieces of 0.32 s (what the server sends: `streaming_interval`),
 /// each arriving `gap` seconds after the last.
 func speechPieces(_ count: Int, every gap: TimeInterval) -> [(after: TimeInterval, seconds: Double)] {
