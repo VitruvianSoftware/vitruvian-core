@@ -47,13 +47,20 @@ bazel build //apps/mcp/vitruvian-pagerduty-mcp:pdctl
 cp bazel-bin/apps/mcp/vitruvian-pagerduty-mcp/pdctl ~/.local/bin/
 ```
 
-From a GitHub release: download an archive from
+From a GitHub release (macOS universal and Linux x86_64): download
+`pdctl-<version>-<platform>.tar.gz` from
 [Releases](https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp/releases),
-verify its `.sha256`, and put `pdctl` on your `PATH`.
+verify its `.sha256`, and put `pdctl` on your `PATH`. Each release also has
+`vitruvian-pagerduty-mcp-<version>.mcpb`, a bundle Claude Desktop installs
+with the binaries inside.
+
+Or with Cargo: `cargo install --locked --git https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp`.
 
 Then add the plugin to your agents (`pdctl install`), or install it directly:
 - **Claude Code:** `claude plugin marketplace add VitruvianSoftware/vitruvian-pagerduty-mcp && claude plugin install vitruvian-pagerduty-mcp`
-- **Antigravity:** `agy plugin install https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp`
+- **Antigravity:** `agy plugin install https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp/tree/main/plugin`
+  (the plugin lives in `plugin/`; the bare repository URL installs only the
+  MCP server, as a converted Gemini CLI extension, without the skills or the panel)
 - **Gemini CLI:** `gemini extensions install https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp`
 
 ```bash
