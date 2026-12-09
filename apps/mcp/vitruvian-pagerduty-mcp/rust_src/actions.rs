@@ -77,10 +77,10 @@ impl Ctx {
             return Err(McpError::NotConfigured);
         };
         if auth.mode == "token" && self.cfg.endpoint.is_none() {
-            return Ok(Arc::new(RestBackend::new(
-                &self.cfg.api_base(),
-                auth.header,
-            )?));
+            return Ok(Arc::new(
+                RestBackend::new(&self.cfg.api_base(), auth.header)?
+                    .with_from_email(self.cfg.from_email.clone()),
+            ));
         }
         Ok(Arc::new(RemoteMcp::new(
             &self.cfg.endpoint(),
@@ -593,7 +593,7 @@ pub fn doctor(ctx: &Ctx, probe: bool) -> Value {
                     }
                     let detail = if uses_rest && user.is_null() {
                         format!(
-                            "{} tools via REST API v2 at {active_endpoint} (General Access key; reads work, User API Token recommended for writes)",
+                            "{} tools via REST API v2 at {active_endpoint} (General Access key; set `pdctl settings --from-email <email>` for writes)",
                             tools.len()
                         )
                     } else if uses_rest {

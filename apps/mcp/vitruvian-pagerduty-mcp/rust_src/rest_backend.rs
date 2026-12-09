@@ -42,12 +42,16 @@ const PD_ACCEPT: &str = "application/vnd.pagerduty+json;version=2";
 enum VerifiedState {
     Unknown,
     User(Value),
-    AccountKey,
+    AccountKey {
+        user: Option<Value>,
+        email: Option<String>,
+    },
 }
 
 pub struct RestBackend {
     api_base: String,
     auth: String,
+    configured_from_email: Option<String>,
     agent: ureq::Agent,
     verified: Mutex<VerifiedState>,
     tools: Vec<ToolInfo>,
@@ -64,10 +68,18 @@ impl RestBackend {
         Ok(Self {
             api_base: api_base.trim_end_matches('/').to_string(),
             auth,
+            configured_from_email: None,
             agent: http_agent(allow_http),
             verified: Mutex::new(VerifiedState::Unknown),
             tools: tool_definitions(),
         })
+    }
+
+    pub fn with_from_email(mut self, from_email: Option<String>) -> Self {
+        self.configured_from_email = from_email
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
     }
 
     pub fn api_base(&self) -> &str {
@@ -143,17 +155,50 @@ impl RestBackend {
             .map_err(|e| McpError::Protocol(format!("invalid JSON from PagerDuty REST API: {e}")))
     }
 
+    fn resolve_account_user(&self) -> (Option<Value>, Option<String>) {
+        let configured = self.configured_from_email.clone().or_else(|| {
+            std::env::var("PAGERDUTY_FROM_EMAIL")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+        if let Some(target) = configured {
+            let path = format!("/users?query={}&limit=5", pct(&target));
+            let matched = self
+                .request("GET", &path, None, None)
+                .ok()
+                .and_then(|v| v.get("users").and_then(Value::as_array).cloned())
+                .and_then(|users| {
+                    users.into_iter().find(|u| {
+                        util::str_field(u, "email").is_some_and(|e| e.eq_ignore_ascii_case(&target))
+                    })
+                });
+            return (matched, Some(target));
+        }
+        if let Ok(v) = self.request("GET", "/users?limit=2", None, None) {
+            if let Some(arr) = v.get("users").and_then(Value::as_array) {
+                if arr.len() == 1 {
+                    let u = arr[0].clone();
+                    let email = util::str_field(&u, "email").map(str::to_string);
+                    return (Some(u), email);
+                }
+            }
+        }
+        (None, None)
+    }
+
     fn verify_once(&self) -> Result<VerifiedState, McpError> {
         let cached = self.verified.lock().unwrap().clone();
         match cached {
-            VerifiedState::User(_) | VerifiedState::AccountKey => return Ok(cached),
+            VerifiedState::User(_) | VerifiedState::AccountKey { .. } => return Ok(cached),
             VerifiedState::Unknown => {}
         }
         let state = match self.request("GET", "/users/me", None, None) {
             Ok(v) => VerifiedState::User(v),
-            Err(McpError::Unauthorized(_)) | Err(McpError::Http(404, _)) => {
+            Err(McpError::Unauthorized(_)) | Err(McpError::Http(400 | 404, _)) => {
                 self.request("GET", "/abilities", None, None)?;
-                VerifiedState::AccountKey
+                let (user, email) = self.resolve_account_user();
+                VerifiedState::AccountKey { user, email }
             }
             Err(e) => return Err(e),
         };
@@ -167,15 +212,18 @@ impl RestBackend {
                 let user = v.get("user").unwrap_or(&v);
                 Ok(util::str_field(user, "email").map(str::to_string))
             }
-            VerifiedState::AccountKey => {
-                if let Ok(email) = std::env::var("PAGERDUTY_FROM_EMAIL") {
-                    let trimmed = email.trim();
+            VerifiedState::AccountKey { email, .. } => {
+                if let Some(e) = email {
+                    return Ok(Some(e));
+                }
+                if let Ok(env_email) = std::env::var("PAGERDUTY_FROM_EMAIL") {
+                    let trimmed = env_email.trim();
                     if !trimmed.is_empty() {
                         return Ok(Some(trimmed.to_string()));
                     }
                 }
                 Err(McpError::Refused(
-                    "PagerDuty General Access (account-level) API keys require a From email for writes: set PAGERDUTY_FROM_EMAIL or switch to a User API Token (My Profile > User Settings > Create API User Token) via `pdctl setup --token`".to_string(),
+                    "PagerDuty General Access API keys require a From email for writes on multi-user accounts: run `pdctl settings --from-email <your-pagerduty-email>` (or set PAGERDUTY_FROM_EMAIL)".to_string(),
                 ))
             }
             VerifiedState::Unknown => Ok(None),
@@ -194,7 +242,10 @@ impl Backend for RestBackend {
         let payload = match name {
             "get_user_data" | "get_current_user" => match self.verify_once()? {
                 VerifiedState::User(v) => v,
-                VerifiedState::AccountKey => {
+                VerifiedState::AccountKey { user: Some(u), .. } => {
+                    json!({"user": u, "key_type": "general_access"})
+                }
+                VerifiedState::AccountKey { user: None, .. } => {
                     json!({"user": Value::Null, "key_type": "general_access"})
                 }
                 VerifiedState::Unknown => Value::Null,
@@ -815,6 +866,13 @@ mod tests {
                     body: String::new(),
                 },
                 ("GET", "/abilities") => json_resp(200, json!({"abilities": ["read_only"]})),
+                ("GET", p) if p.starts_with("/users?limit=2") => json_resp(
+                    200,
+                    json!({"users": [
+                        {"id": "U1", "name": "Alice", "email": "alice@example.com"},
+                        {"id": "U2", "name": "Bob", "email": "bob@example.com"}
+                    ]}),
+                ),
                 ("GET", p) if p.starts_with("/incidents") => json_resp(
                     200,
                     json!({"incidents": [{
@@ -864,6 +922,87 @@ mod tests {
             "cli",
         );
         assert_eq!(ack["ok"], false);
-        assert!(ack["error"].as_str().unwrap().contains("User API Token"));
+        assert!(ack["error"].as_str().unwrap().contains("--from-email"));
+    }
+
+    #[test]
+    fn rest_backend_auto_discovers_single_user_for_general_access_key() {
+        let captured_from = Arc::new(Mutex::new(None::<String>));
+        let from_cap = captured_from.clone();
+        let server = mock::start(Arc::new(move |req| {
+            let json_resp = |status: u16, body: Value| mock::Response {
+                status,
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: body.to_string(),
+            };
+            if let Some(f) = req.headers.get("from") {
+                *from_cap.lock().unwrap() = Some(f.clone());
+            }
+            match (req.method.as_str(), req.path.as_str()) {
+                ("GET", "/users/me") => json_resp(
+                    400,
+                    json!({"error": {"message": "User must be specified", "code": 2001}}),
+                ),
+                ("GET", "/abilities") => json_resp(200, json!({"abilities": ["read_only"]})),
+                ("GET", p) if p.starts_with("/users?limit=2") => json_resp(
+                    200,
+                    json!({"users": [{
+                        "id": "PGBN8LZ",
+                        "name": "James Nguyen",
+                        "email": "james@vitruviansoftware.dev"
+                    }]}),
+                ),
+                ("GET", p) if p.starts_with("/incidents") => json_resp(
+                    200,
+                    json!({"incidents": [{
+                        "id": "Q2ACCT",
+                        "incident_number": 7,
+                        "title": "API latency",
+                        "status": "triggered",
+                        "urgency": "low",
+                        "service": {"id": "S1", "summary": "api"}
+                    }]}),
+                ),
+                ("GET", p) if p.starts_with("/services") => json_resp(
+                    200,
+                    json!({"services": [{"id": "S1", "name": "api", "status": "active"}]}),
+                ),
+                ("GET", p) if p.starts_with("/oncalls") => json_resp(200, json!({"oncalls": []})),
+                ("PUT", "/incidents/Q2ACCT") => json_resp(
+                    200,
+                    json!({"incident": {"id": "Q2ACCT", "status": "acknowledged"}}),
+                ),
+                _ => json_resp(404, json!({})),
+            }
+        }));
+        let backend =
+            RestBackend::new(&server.url, "Token token=account_key_123456".into()).unwrap();
+        let dir = temp_dir("rest-single-user");
+        let ctx = Ctx {
+            paths: Paths::at(dir.join("home")),
+            cfg: Config {
+                api_base: Some(server.url.clone()),
+                ..Config::default()
+            },
+            cwd: dir,
+        };
+        let snap = build_snapshot(&backend, &ctx).unwrap();
+        assert_eq!(snap["user"]["email"], "james@vitruviansoftware.dev");
+
+        let ack = run_action(
+            &ctx,
+            &backend,
+            &ActionParams {
+                action: normalize_action("ack").unwrap().into(),
+                incident_id: "Q2ACCT".into(),
+                ..Default::default()
+            },
+            "cli",
+        );
+        assert_eq!(ack["ok"], true);
+        assert_eq!(
+            captured_from.lock().unwrap().as_deref(),
+            Some("james@vitruviansoftware.dev")
+        );
     }
 }

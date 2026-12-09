@@ -204,6 +204,7 @@ pub fn settings_json(ctx: &Ctx, cfg: &Config) -> Value {
     json!({
         "poll_seconds": cfg.poll_seconds,
         "region": cfg.region,
+        "from_email": cfg.from_email,
         "endpoint": cfg.endpoint(),
         "runbook_dirs": cfg.runbook_dirs,
         "runbook_search_dirs": ctx.runbook_dirs(),
@@ -240,6 +241,16 @@ pub fn update_settings(ctx: &Ctx, body: &Value) -> Result<Config, String> {
         cfg.region = config::normalize_region(r)
             .ok_or("region must be us or eu")?
             .to_string();
+    }
+    if let Some(f) = body.get("from_email").and_then(Value::as_str) {
+        let trimmed = f.trim();
+        if trimmed.is_empty() {
+            cfg.from_email = None;
+        } else if !trimmed.contains('@') {
+            return Err("from_email must be a valid email address".to_string());
+        } else {
+            cfg.from_email = Some(trimmed.to_string());
+        }
     }
     cfg.save(&ctx.paths).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(ctx.paths.cache_file());
