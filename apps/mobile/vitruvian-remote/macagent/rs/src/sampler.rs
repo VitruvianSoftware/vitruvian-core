@@ -36,11 +36,10 @@ use vitruvian_remote_macagent_metrics::{
     parse_df, parse_docker_ps, parse_ether, parse_gh_pr_view, parse_gh_search_prs,
     parse_kubectl_nodes, parse_lima_list, parse_load_avg, parse_nested_battery_temperature,
     parse_netstat, parse_ollama_list, parse_ollama_ps, parse_podman_ps, parse_processes,
-    parse_therm, parse_transcript_tail, parse_vm_stat, parse_volume_settings, parse_womp,
-    pr_checks_verdict, project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio,
-    ClaudeSessions, Containers, CpuTicks, Host, K8s, Network, Ollama, PRRef, PRs, Processes,
-    Session, Sessions, Snapshot, Timestamp, Tool, Tools, VMs, PR, STATE_IDLE,
-    STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
+    parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp, pr_checks_verdict,
+    project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, ClaudeSessions, Containers,
+    CpuTicks, Host, K8s, Network, Ollama, PRRef, PRs, Processes, Session, Sessions, Snapshot,
+    Timestamp, Tool, Tools, VMs, PR, STATE_IDLE, STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
 };
 
 use crate::http_util::{agent_log, CancelToken};
@@ -343,6 +342,79 @@ pub fn read_cpu_ticks() -> Option<CpuTicks> {
 /// Off macOS (the Linux CI runner) there are no Mach counters; CPU stays not ready.
 #[cfg(not(target_os = "macos"))]
 pub fn read_cpu_ticks() -> Option<CpuTicks> {
+    None
+}
+
+pub const WINDOWSERVER_PORT_LIMIT: u64 = 0x4aaaa;
+pub const WINDOWSERVER_PORT_WARN: u64 = 150_000;
+pub const WINDOWSERVER_PORT_CRIT: u64 = 250_000;
+pub const WINDOWSERVER_PORT_RESET: u64 = 100_000;
+pub const WINDOWSERVER_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortAlertLevel {
+    Normal,
+    Warn,
+    Crit,
+}
+
+pub fn parse_top_ports(out: &str) -> Option<u64> {
+    let mut saw_header = false;
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if !saw_header {
+            if trimmed.contains("#PORTS") {
+                saw_header = true;
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            continue;
+        }
+        let token = trimmed.split_whitespace().last()?;
+        let cleaned = token.trim_end_matches(['+', '-']);
+        return cleaned.parse::<u64>().ok();
+    }
+    None
+}
+
+pub fn next_port_alert(
+    prev: PortAlertLevel,
+    ports: u64,
+) -> (PortAlertLevel, Option<PortAlertLevel>) {
+    if ports >= WINDOWSERVER_PORT_CRIT {
+        let fire = if prev != PortAlertLevel::Crit {
+            Some(PortAlertLevel::Crit)
+        } else {
+            None
+        };
+        (PortAlertLevel::Crit, fire)
+    } else if ports >= WINDOWSERVER_PORT_WARN {
+        if prev == PortAlertLevel::Normal {
+            (PortAlertLevel::Warn, Some(PortAlertLevel::Warn))
+        } else {
+            (prev, None)
+        }
+    } else if ports < WINDOWSERVER_PORT_RESET {
+        (PortAlertLevel::Normal, None)
+    } else {
+        (prev, None)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn read_windowserver_ports() -> Option<u64> {
+    let pgrep = run_cmd("pgrep", &["-x", "WindowServer"]).ok()?;
+    let pid = pgrep
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()))?;
+    let out = run_cmd("top", &["-l", "1", "-pid", pid, "-stats", "pid,ports"]).ok()?;
+    parse_top_ports(&out)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn read_windowserver_ports() -> Option<u64> {
     None
 }
 
@@ -1143,6 +1215,10 @@ impl Sampler {
         let c_prs = cancel.clone();
         thread::spawn(move || s_prs.prs_loop(c_prs));
 
+        let s_ws = Arc::clone(self);
+        let c_ws = cancel.clone();
+        thread::spawn(move || s_ws.windowserver_loop(c_ws));
+
         let notifier = Arc::clone(&self.notifier);
         let hostname = self.host().hostname;
         thread::spawn(move || {
@@ -1201,6 +1277,52 @@ impl Sampler {
         while !cancel.is_cancelled() {
             self.read_tools();
             if cancel.wait_timeout(self.interval) {
+                break;
+            }
+        }
+    }
+
+    fn windowserver_loop(&self, cancel: CancelToken) {
+        let mut level = PortAlertLevel::Normal;
+        while !cancel.is_cancelled() {
+            if let Some(ports) = read_windowserver_ports() {
+                let (next, alert) = next_port_alert(level, ports);
+                level = next;
+                if let Some(kind) = alert {
+                    let pct = (ports * 100) / WINDOWSERVER_PORT_LIMIT;
+                    let (key, title, body, priority, tags) = match kind {
+                        PortAlertLevel::Warn => (
+                            "windowserver:ports:warn",
+                            "WindowServer Mach ports high",
+                            format!(
+                                "WindowServer is using {ports} of {WINDOWSERVER_PORT_LIMIT} Mach ports ({pct}%). Save your work or log out cleanly before macOS kills WindowServer."
+                            ),
+                            "high",
+                            "warning",
+                        ),
+                        PortAlertLevel::Crit => (
+                            "windowserver:ports:crit",
+                            "WindowServer near crash limit",
+                            format!(
+                                "WindowServer is using {ports} of {WINDOWSERVER_PORT_LIMIT} Mach ports ({pct}%) and is close to the kernel kill limit. Save work and log out/in now."
+                            ),
+                            "urgent",
+                            "rotating_light",
+                        ),
+                        PortAlertLevel::Normal => unreachable!(),
+                    };
+                    let _ = self.notifier.send(&Notification {
+                        kind: String::new(), // crash warning is never switched off by KIND_MAC default
+                        key: key.to_string(),
+                        title: title.to_string(),
+                        body,
+                        priority: priority.to_string(),
+                        tags: tags.to_string(),
+                        click: "vitruvian-remote://mac".to_string(),
+                    });
+                }
+            }
+            if cancel.wait_timeout(WINDOWSERVER_CHECK_INTERVAL) {
                 break;
             }
         }
@@ -1375,10 +1497,8 @@ impl Sampler {
             st.argo = argo;
         }
 
-        if let Ok(out) = run_cmd("osascript", &["-e", "get volume settings"]) {
-            if let Ok(a) = parse_volume_settings(&out) {
-                self.set_audio(a);
-            }
+        if let Some(a) = crate::media::read_default_audio_native() {
+            self.set_audio(a);
         }
     }
 
@@ -1960,5 +2080,90 @@ mod tests {
 
         let _ = fs::remove_dir_all(&bin_dir);
         let _ = fs::remove_dir_all(&store_dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn read_default_audio_native_returns_valid_range_when_available() {
+        if let Some(a) = crate::media::read_default_audio_native() {
+            assert!(
+                (0..=100).contains(&a.volume_percent),
+                "volume_percent {} out of range",
+                a.volume_percent
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn read_default_audio_native_is_none_off_macos() {
+        assert_eq!(crate::media::read_default_audio_native(), None);
+    }
+
+    #[test]
+    fn parse_top_ports_parses_sample_output() {
+        let sample = "\
+Processes: 1168 total, 5 running, 1163 sleeping, 8992 threads
+2026/12/09 13:25:01
+Load Avg: 8.80, 11.67, 22.88
+
+PID    #PORTS
+95656  4785
+";
+        assert_eq!(parse_top_ports(sample), Some(4785));
+
+        let delta_sample = "\
+PID    #PORTS
+95656  152340+
+";
+        assert_eq!(parse_top_ports(delta_sample), Some(152_340));
+
+        assert_eq!(parse_top_ports(""), None);
+        assert_eq!(parse_top_ports("PID    #PORTS\n"), None);
+        assert_eq!(parse_top_ports("PID    #PORTS\n95656  N/A\n"), None);
+    }
+
+    #[test]
+    fn next_port_alert_enforces_thresholds_and_hysteresis() {
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Normal, 149_999),
+            (PortAlertLevel::Normal, None)
+        );
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Normal, WINDOWSERVER_PORT_WARN),
+            (PortAlertLevel::Warn, Some(PortAlertLevel::Warn))
+        );
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Warn, 180_000),
+            (PortAlertLevel::Warn, None)
+        );
+        // Hysteresis keeps Warn active above reset threshold.
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Warn, 120_000),
+            (PortAlertLevel::Warn, None)
+        );
+        // Escalates to Crit cleanly.
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Warn, WINDOWSERVER_PORT_CRIT),
+            (PortAlertLevel::Crit, Some(PortAlertLevel::Crit))
+        );
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Crit, 280_000),
+            (PortAlertLevel::Crit, None)
+        );
+        // Stays Crit inside [100k, 150k) hysteresis band.
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Crit, 110_000),
+            (PortAlertLevel::Crit, None)
+        );
+        // Resets below 100k and re-fires on next crossing.
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Crit, WINDOWSERVER_PORT_RESET - 1),
+            (PortAlertLevel::Normal, None)
+        );
+        assert_eq!(
+            next_port_alert(PortAlertLevel::Normal, WINDOWSERVER_PORT_WARN),
+            (PortAlertLevel::Warn, Some(PortAlertLevel::Warn))
+        );
     }
 }
