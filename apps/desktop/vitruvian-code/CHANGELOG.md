@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.58.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.57.0...vitruvian-code-v1.58.0) (2026-12-09)
+
+
+### Features
+
+* **vitruvian-code:** add sandboxed MCP App and A2UI trust catalog host renderers ([#6152](https://github.com/VitruvianSoftware/vitruvian-core/issues/6152)) ([3cc517b](https://github.com/VitruvianSoftware/vitruvian-core/commit/3cc517b925374e9c060d0ced393846e5803a0d84))
+
 ## [1.57.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.56.0...vitruvian-code-v1.57.0) (2026-12-04)
 
 
