@@ -32,6 +32,7 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -160,9 +161,18 @@ public fun HubScreen(state: RemoteState, layout: DeviceLayout) {
   var macSleeping by remember { mutableStateOf(false) }
   var webLoadError by remember { mutableStateOf<String?>(null) }
 
-  // Back press reveals the collapsible controls first when hidden, then exits Hub.
+  // Back press reveals the collapsible controls first when hidden, then exits Hub. A status card
+  // (no page, or a page that failed) already carries its own buttons, so there Back exits at once.
   BackHandler {
-    if (!controlsOpen) {
+    val showingCard =
+        state.isUnpaired ||
+            state.agentUrl.isBlank() ||
+            !state.paired ||
+            state.hubSessionUrl == null ||
+            webLoadError != null
+    if (showingCard) {
+      state.closeHub()
+    } else if (!controlsOpen) {
       controlsOpen = true
     } else {
       state.closeHub()
@@ -299,6 +309,17 @@ public fun HubScreen(state: RemoteState, layout: DeviceLayout) {
               },
               onOpenExternal = { externalUrl -> state.openExternalUrl(externalUrl) },
               onError = { message -> webLoadError = message },
+              onHttpError = { requestUrl, isMainFrame, status ->
+                when (HubWire.httpErrorAction(
+                    requestUrl, isMainFrame, status, state.hubActiveOrigin)) {
+                  HubWire.HttpErrorAction.Renew -> {
+                    webLoadError = null
+                    state.renewExpiredHubSession()
+                  }
+                  HubWire.HttpErrorAction.Show -> webLoadError = HubWire.httpErrorText(status)
+                  HubWire.HttpErrorAction.Ignore -> Unit
+                }
+              },
           )
           if (webLoadError != null) {
             HubStatusCard(
@@ -517,12 +538,14 @@ private fun HubWebView(
     onPowerState: (String) -> Unit,
     onOpenExternal: (String) -> Unit,
     onError: (String) -> Unit,
+    onHttpError: (requestUrl: String?, isMainFrame: Boolean, status: Int) -> Unit,
 ) {
   val context = LocalContext.current
   val mainHandler = remember { Handler(Looper.getMainLooper()) }
   val latestOnPowerState by rememberUpdatedState(onPowerState)
   val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
   val latestOnError by rememberUpdatedState(onError)
+  val latestOnHttpError by rememberUpdatedState(onHttpError)
   var loadedUrl by remember { mutableStateOf("") }
   var handledReloadNonce by remember { mutableIntStateOf(reloadNonce) }
 
@@ -595,6 +618,18 @@ private fun HubWebView(
                   val desc = error?.description?.toString()?.ifBlank { null }
                   latestOnError(desc ?: "Unable to load Vitruvian Hub")
                 }
+              }
+
+              // HTTP errors are not load errors to WebView: without this, the helper's
+              // `{"error":"invalid or expired hub session"}` body is shown as the page.
+              override fun onReceivedHttpError(
+                  wv: WebView?,
+                  request: WebResourceRequest?,
+                  errorResponse: WebResourceResponse?,
+              ) {
+                super.onReceivedHttpError(wv, request, errorResponse)
+                val status = errorResponse?.statusCode ?: return
+                latestOnHttpError(request?.url?.toString(), request?.isForMainFrame == true, status)
               }
             }
         if (loadedUrl != url) {
