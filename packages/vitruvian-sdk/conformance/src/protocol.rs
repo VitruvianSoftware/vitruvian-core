@@ -56,6 +56,8 @@ pub const FEATURES: &[&str] = &[
     "ui.messages",
     "ui.richRows",
     "ui.composer",
+    "ui.pinnedBars",
+    "ui.messageMarkdown",
 ];
 
 pub const STATES: &[&str] = &["none", "ok", "busy", "attention", "failure"];
@@ -296,7 +298,8 @@ pub fn is_actions(value: &Value) -> bool {
     seen.len() == items.len()
 }
 
-/// A message bubble's own fields: required text, optional sender, timestamp, outgoing, avatar, caption.
+/// A message bubble's own fields: required text, optional sender, timestamp, outgoing, avatar, caption,
+/// markdown.
 pub fn is_message(value: &Value) -> bool {
     value.get("text").is_some_and(is_ui_text)
         && value.get("sender").map_or(true, is_ui_text)
@@ -304,6 +307,16 @@ pub fn is_message(value: &Value) -> bool {
         && value.get("outgoing").map_or(true, is_flag)
         && value.get("avatar").map_or(true, is_text)
         && value.get("caption").map_or(true, is_ui_text)
+        && value.get("markdown").map_or(true, is_flag)
+}
+
+/// Every block of a page, in the order drawn: the pinned header, the blocks,
+/// and the pinned footer. A part that is not a list counts as none.
+fn page_blocks(tree: &Value) -> Vec<&Value> {
+    ["header", "blocks", "footer"]
+        .iter()
+        .flat_map(|part| tree.get(part).and_then(|v| v.as_arr()).unwrap_or(&[]))
+        .collect()
 }
 
 /// A block: a kind, and an id where its kind needs one, which is text on any
@@ -358,8 +371,7 @@ pub fn name_rule_broken(text: &str) -> Option<String> {
 /// `None`.
 pub fn misnamed(tree: &Value, panel: &str) -> Option<String> {
     let refused = "Vitruvian Atrium refuses the whole page";
-    let blocks = tree.get("blocks").and_then(|v| v.as_arr()).unwrap_or(&[]);
-    for block in blocks {
+    for block in page_blocks(tree) {
         let named = block.get("id").filter(|v| !matches!(v, Value::Null));
         if let Some(named_val) = named {
             let named_str = named_val.as_str().unwrap_or("");
@@ -452,8 +464,13 @@ pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Opt
             panel
         ));
     }
-    let blocks = tree.get("blocks").and_then(|v| v.as_arr()).unwrap_or(&[]);
-    for block in blocks {
+    if (tree.has("header") || tree.has("footer")) && !has("ui.pinnedBars") {
+        return Some(format!(
+            "the page of {} sets header or footer, which an app without ui.pinnedBars draws inline, scrolled with the page: ask supports first",
+            panel
+        ));
+    }
+    for block in page_blocks(tree) {
         let kind = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if kind == "chips" && !has("ui.chips") {
             return Some(format!(
@@ -470,6 +487,15 @@ pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Opt
         if kind == "message" && !has("ui.messages") {
             return Some(format!(
                 "the page of {} holds message, which an app without ui.messages draws as fallback text: ask supports first, and send text blocks",
+                panel
+            ));
+        }
+        if kind == "message"
+            && block.get("markdown").and_then(|v| v.as_bool()) == Some(true)
+            && !has("ui.messageMarkdown")
+        {
+            return Some(format!(
+                "the page of {} sets markdown on a message, which an app without ui.messageMarkdown draws as written, marks and all: ask supports first",
                 panel
             ));
         }
@@ -523,7 +549,8 @@ pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Opt
     None
 }
 
-/// A page: at most 200 blocks, and at most 262,144 bytes as JSON.
+/// A page: at most 200 blocks, the pinned header and footer counted in, and
+/// at most 262,144 bytes as JSON.
 pub fn is_tree(value: &Value) -> bool {
     if !value.is_dict() {
         return false;
@@ -531,11 +558,17 @@ pub fn is_tree(value: &Value) -> bool {
     if !value.get("scrollToBottom").map_or(true, is_flag) {
         return false;
     }
-    let blocks = match value.get("blocks").and_then(|v| v.as_arr()) {
-        Some(b) => b,
-        None => return false,
-    };
-    if blocks.len() > MAX_BLOCKS || !blocks.iter().all(is_block) {
+    if value.get("blocks").and_then(|v| v.as_arr()).is_none() {
+        return false;
+    }
+    if ["header", "footer"]
+        .iter()
+        .any(|part| value.get(part).is_some_and(|v| v.as_arr().is_none()))
+    {
+        return false;
+    }
+    let blocks = page_blocks(value);
+    if blocks.len() > MAX_BLOCKS || !blocks.iter().all(|block| is_block(block)) {
         return false;
     }
     value.dumps_compact().len() <= MAX_TREE_BYTES

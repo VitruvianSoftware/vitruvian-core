@@ -912,6 +912,8 @@ test("supports is true only for what the hello listed", () => {
     messages: "ui.messages",
     richRows: "ui.richRows",
     composer: "ui.composer",
+    pinnedBars: "ui.pinnedBars",
+    messageMarkdown: "ui.messageMarkdown",
   });
 });
 
@@ -927,22 +929,8 @@ test("an app that says nothing has none of them", () => {
       }),
     );
   expect(tool.serve()).toBe(0);
-  expect(has).toEqual([
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-    false,
-  ]);
+  expect(has).toEqual(Object.values(Feature).map(() => false));
+  expect(has).toHaveLength(16);
 });
 
 test("a choice is built as the protocol's example", () => {
@@ -1327,4 +1315,19 @@ test("rich native blocks round-trip", () => {
     "message",
     "field",
   ]);
+});
+
+test("pinned bars and message markdown are written", () => {
+  const { message, tree, heading, field, text } = require("../src/index.js");
+  const page = tree([message("**Hi**", { markdown: true }), message("plain")], {
+    header: [heading("Thread"), false],
+    footer: [field("reply", { submitTitle: "Send" })],
+  });
+  expect(page.header.map((b: { type: string }) => b.type)).toEqual(["heading"]);
+  expect(page.footer.map((b: { type: string }) => b.type)).toEqual(["field"]);
+  expect(page.blocks[0].markdown).toBe(true);
+  expect("markdown" in page.blocks[1]).toBe(false);
+  const bare = tree([text("x")], { header: [null], footer: [] });
+  expect("header" in bare).toBe(false);
+  expect("footer" in bare).toBe(false);
 });

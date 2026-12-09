@@ -1112,6 +1112,8 @@ class PanelTests(unittest.TestCase):
                 Feature.MESSAGES,
                 Feature.RICH_ROWS,
                 Feature.COMPOSER,
+                Feature.PINNED_BARS,
+                Feature.MESSAGE_MARKDOWN,
             ),
             (
                 "ui.status",
@@ -1128,6 +1130,8 @@ class PanelTests(unittest.TestCase):
                 "ui.messages",
                 "ui.richRows",
                 "ui.composer",
+                "ui.pinnedBars",
+                "ui.messageMarkdown",
             ),
         )
 
@@ -1157,13 +1161,15 @@ class PanelTests(unittest.TestCase):
                             Feature.MESSAGES,
                             Feature.RICH_ROWS,
                             Feature.COMPOSER,
+                            Feature.PINNED_BARS,
+                            Feature.MESSAGE_MARKDOWN,
                         )
                     ),
                 )
             )
         )
         self.assertEqual(tool.serve(), 0)
-        self.assertEqual(has, [False] * 14)
+        self.assertEqual(has, [False] * 16)
 
     def test_a_choice_is_built_as_the_protocols_example(self):
         options = [
@@ -1440,3 +1446,24 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(
             [b.type for b in page.blocks], ["actions", "row", "message", "field"]
         )
+
+    def test_pinned_bars_and_message_markdown(self):
+        from vitruvian_tool_kit import message
+
+        page = tree(
+            message("**Hi**", markdown=True),
+            message("plain"),
+            header=[heading("Thread"), None],
+            footer=[field("reply", submit_title="Send")],
+        )
+        self.assertEqual([b.type for b in page.header], ["heading"])
+        self.assertEqual([b.type for b in page.footer], ["field"])
+        written = page.to_json()
+        self.assertEqual(written["header"][0]["type"], "heading")
+        self.assertEqual(written["footer"][0]["type"], "field")
+        self.assertIs(written["blocks"][0]["markdown"], True)
+        self.assertNotIn("markdown", written["blocks"][1])
+        bare = tree(text("x"), header=[None], footer=[])
+        self.assertIsNone(bare.header)
+        self.assertIsNone(bare.footer)
+        self.assertNotIn("header", bare.to_json())

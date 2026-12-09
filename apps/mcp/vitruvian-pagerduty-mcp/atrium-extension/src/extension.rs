@@ -337,6 +337,8 @@ impl<R: PdRunner> Extension<R> {
         UiTree {
             blocks,
             scroll_to_bottom: None,
+            header: None,
+            footer: None,
         }
     }
 
@@ -517,6 +519,8 @@ impl<R: PdRunner> Extension<R> {
         UiTree {
             blocks,
             scroll_to_bottom: None,
+            header: None,
+            footer: None,
         }
     }
 

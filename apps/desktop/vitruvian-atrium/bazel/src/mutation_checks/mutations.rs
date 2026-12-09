@@ -136,8 +136,8 @@ pub const MUTATIONS: &[Mutation] = &[
         name: "the app forgets a name of the protocol",
         group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
-        before: "                                                                  .chips, .sections, .notice, .slot,\n                                                                  .folderPicker, .actions, .messages,\n                                                                  .richRows, .composer]\n",
-        after: "                                                                  .chips, .sections, .notice, .slot,\n                                                                  .folderPicker, .actions, .messages,\n                                                                  .richRows]\n",
+        before: "                                                                  .richRows, .composer, .pinnedBars,\n                                                                  .messageMarkdown]\n",
+        after: "                                                                  .richRows, .composer, .pinnedBars]\n",
         diagnostic: "the app has or knows every feature of the protocol, each once",
     },
     Mutation {
@@ -2907,6 +2907,22 @@ pub const MUTATIONS: &[Mutation] = &[
         before: "                    url.scheme.map { ToolPanelHost.linkSchemes.contains($0.lowercased()) } == true ? url : nil\n",
         after: "                    url.scheme != nil ? url : nil\n",
         diagnostic: "a link opens only a web or mail address; any other is drawn as plain words",
+    },
+    Mutation {
+        name: "a message's Markdown link may open any address",
+        group: "tool-runtime",
+        relative: "Sources/VitruvianAtrium/Core/Platform/MessageMarkdown.swift",
+        before: "        guard let scheme = url.scheme?.lowercased(), linkSchemes.contains(scheme) else { return false }\n",
+        after: "        guard let scheme = url.scheme?.lowercased() else { return false }\n",
+        diagnostic: "a message's link opens only a web or mail address; any other is left as its words",
+    },
+    Mutation {
+        name: "a page's header and footer are not drawn",
+        group: "tool-runtime",
+        relative: "Sources/VitruvianAtrium/UI/ToolPanels/BlockTreeView.swift",
+        before: "        self.header = read(header, from: 0)\n",
+        after: "        self.header = []\n",
+        diagnostic: "a page's pinned header is read",
     },
     Mutation {
         name: "a chip that cannot be turned is turned",

@@ -351,17 +351,20 @@ pub struct InitializeParams {
     /// What this app has beyond the first release of the protocol version, by
     /// name: ui.status, ui.choice, preferences.options, ui.status.activity,
     /// ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot,
-    /// preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer. A
-    /// name the tool does not know is ignored. An app before 3.48 sends none,
-    /// and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57
-    /// the first four, 3.58 and later at least the first five. ui.chips is the
-    /// chips block; ui.sections is section on a heading and help on a control.
-    /// notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a
-    /// tool whose manifest declares contributes.slot; preferences.folder is
-    /// picker: folder on a text preference; ui.actions is the actions block;
-    /// ui.messages is the message block; ui.richRows is avatar, badge and
-    /// emphasis on rows and list rows; ui.composer is submitTitle, submitIcon
-    /// and clearOnSubmit on a field, plus scrollToBottom on uiTree.
+    /// preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer,
+    /// ui.pinnedBars, ui.messageMarkdown. A name the tool does not know is
+    /// ignored. An app before 3.48 sends none, and has none of them; 3.48 and
+    /// 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later
+    /// at least the first five. ui.chips is the chips block; ui.sections is
+    /// section on a heading and help on a control. notify.notice is
+    /// notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest
+    /// declares contributes.slot; preferences.folder is picker: folder on a
+    /// text preference; ui.actions is the actions block; ui.messages is the
+    /// message block; ui.richRows is avatar, badge and emphasis on rows and
+    /// list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a
+    /// field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer
+    /// on uiTree, pinned above and below the scrolling blocks;
+    /// ui.messageMarkdown is markdown on the message block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
 }
@@ -719,7 +722,7 @@ pub struct UiStatusParams {
 /// tool's log says so.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiTree {
-    /// The blocks, at most 200.
+    /// The blocks, at most 200, header and footer counted in.
     pub blocks: Vec<UiBlock>,
     /// True: scroll the panel to its bottom when this page loads or updates,
     /// useful for conversation threads. Ignored by apps without ui.composer.
@@ -729,6 +732,18 @@ pub struct UiTree {
         skip_serializing_if = "Option::is_none"
     )]
     pub scroll_to_bottom: Option<bool>,
+    /// Blocks pinned above the scrolling blocks, such as a title bar: they stay
+    /// put while blocks scroll. header, blocks and footer together hold at most
+    /// 200 blocks. An app without ui.pinnedBars draws them inline, above
+    /// blocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<Vec<UiBlock>>,
+    /// Blocks pinned below the scrolling blocks, such as a composer: they stay
+    /// put while blocks scroll. header, blocks and footer together hold at most
+    /// 200 blocks. An app without ui.pinnedBars draws them inline, below
+    /// blocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer: Option<Vec<UiBlock>>,
 }
 
 /// One block. type says which of the sixteen kinds it is, and the kind's own
@@ -1177,6 +1192,11 @@ pub struct MessageBlock {
     /// status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption: Option<UiText>,
+    /// True: text is inline Markdown (bold, italic, code, links,
+    /// strikethrough), drawn styled. False or left out: plain text. An app
+    /// without ui.messageMarkdown draws the text as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<bool>,
 }
 
 /// The file vitruvian-tool.json at the top of a tool's folder. It says what the

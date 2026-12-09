@@ -50,6 +50,7 @@ func newMockCourier() *mockCourierServer {
 				UnreadCount:  3,
 				IsPinned:     true,
 				LastActivity: "2026-12-07T18:55:00Z",
+				Preview:      "You: Shipping PR 3 now",
 			},
 			{
 				ID:           "iMessage;-;+15551234567",
@@ -58,6 +59,7 @@ func newMockCourier() *mockCourierServer {
 				Title:        "Alice",
 				UnreadCount:  0,
 				LastActivity: "2026-12-07T18:30:00Z",
+				Preview:      "See you at 5",
 			},
 			{
 				ID:           "very-long-" + strings.Repeat("a", 140) + ":matrix.org",
@@ -610,6 +612,7 @@ func TestOldHostFeaturesEmptyEmitsNoGatedBlocks(t *testing.T) {
 			`"type":"actions"`, `"type":"message"`, `"type":"chips"`,
 			`"scrollToBottom"`, `"submitIcon"`, `"clearOnSubmit"`,
 			`"badge"`, `"emphasis"`, `"section"`, `"help"`,
+			`"header"`, `"footer"`, `"markdown"`,
 		} {
 			if strings.Contains(s, forbidden) {
 				t.Fatalf("panel %s emitted gated field %s on old host: %s", panel, forbidden, s)
@@ -715,13 +718,28 @@ func assertValidUITree(t *testing.T, treeObj any) {
 	if !ok {
 		t.Fatalf("expected blocks array, got %T", tree["blocks"])
 	}
-	if len(blocks) > 200 {
-		t.Fatalf("too many blocks: %d", len(blocks))
+	// header and footer are optional, but when present they are non-empty block arrays, and header, blocks and
+	// footer together hold at most 200 blocks.
+	all := append([]any(nil), blocks...)
+	for _, key := range []string{"header", "footer"} {
+		raw, present := tree[key]
+		if !present {
+			continue
+		}
+		bars, ok := raw.([]any)
+		if !ok || len(bars) == 0 {
+			t.Fatalf("%s must be left out or a non-empty array, got %#v", key, raw)
+		}
+		all = append(all, bars...)
+	}
+	if len(all) > 200 {
+		t.Fatalf("too many blocks (header+blocks+footer): %d", len(all))
 	}
 	needsID := map[string]bool{
 		"button": true, "toggle": true, "field": true, "list": true, "choice": true, "chips": true, "actions": true,
 	}
-	for bi, rawBlock := range blocks {
+	seenBlockIDs := make(map[string]bool, len(all))
+	for bi, rawBlock := range all {
 		block, ok := rawBlock.(map[string]any)
 		if !ok {
 			t.Fatalf("blocks[%d] not object: %T", bi, rawBlock)
@@ -733,6 +751,12 @@ func assertValidUITree(t *testing.T, treeObj any) {
 		}
 		if hasID && !isWellFormedProtocolName(idVal) {
 			t.Fatalf("blocks[%d].id is not well formed: %q", bi, idVal)
+		}
+		if hasID {
+			if seenBlockIDs[idVal] {
+				t.Fatalf("blocks[%d].id duplicate across header/blocks/footer: %q", bi, idVal)
+			}
+			seenBlockIDs[idVal] = true
 		}
 		switch typ {
 		case "list":
@@ -852,5 +876,302 @@ func TestLiveSSEPushUpdatesOpenPanelAndFallsBackOn404(t *testing.T) {
 	}
 	if !h2.hasNotice("ui/render") {
 		t.Fatalf("expected 404 /v1/events fallback polling to emit ui/render")
+	}
+}
+
+func pinnedFeatures() []string {
+	return append(richFeatures(), toolkit.FeaturePinnedBars, toolkit.FeatureMessageMarkdown)
+}
+
+// treeBlocks is the blocks of one part of a tree ("header", "blocks" or "footer"), nil when it has none.
+func treeBlocks(treeObj any, part string) []map[string]any {
+	tree, _ := treeObj.(map[string]any)
+	raw, _ := tree[part].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, b := range raw {
+		if m, ok := b.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func findBlock(blocks []map[string]any, id string) map[string]any {
+	for _, b := range blocks {
+		if b["id"] == id {
+			return b
+		}
+	}
+	return nil
+}
+
+func hasBlockType(blocks []map[string]any, typ string) bool {
+	for _, b := range blocks {
+		if b["type"] == typ {
+			return true
+		}
+	}
+	return false
+}
+
+func actionIDs(block map[string]any) []string {
+	var ids []string
+	items, _ := block["items"].([]any)
+	for _, raw := range items {
+		item, _ := raw.(map[string]any)
+		id, _ := item["id"].(string)
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPinnedBarsInboxAndThread(t *testing.T) {
+	mock := newMockCourier()
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+
+	h := startHarness(t, Deps{
+		BaseURL:      srv.URL,
+		PollInterval: time.Hour,
+		Debounce:     10 * time.Millisecond,
+		Now:          func() time.Time { return time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC) },
+	}, map[string]any{"token": mock.token}, pinnedFeatures())
+	defer h.close()
+
+	// Inbox: chips and search are pinned on top, rows carry previews, and a connected inbox has no footer.
+	res := h.call("ui/open", map[string]any{"panel": "inbox"})
+	inbox := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, inbox)
+	header := treeBlocks(inbox, "header")
+	if findBlock(header, "filter") == nil || findBlock(header, "search") == nil {
+		t.Fatalf("expected filter chips and search field in the pinned header: %v", header)
+	}
+	body := treeBlocks(inbox, "blocks")
+	if findBlock(body, "filter") != nil || findBlock(body, "search") != nil {
+		t.Fatalf("chips and search must not also scroll with the chats: %v", body)
+	}
+	list := findBlock(body, "chats")
+	if list == nil {
+		t.Fatalf("expected chat list in blocks: %v", body)
+	}
+	rows, _ := list["rows"].([]any)
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 chat rows, got %d", len(rows))
+	}
+	first, _ := rows[0].(map[string]any)
+	if first["subtitle"] != "Pinned · You: Shipping PR 3 now" || first["badge"] != "3" || first["emphasis"] != true || first["trailing"] != "5m" {
+		t.Fatalf("expected pinned preview row with unread badge, emphasis and relative time, got %v", first)
+	}
+	third, _ := rows[2].(map[string]any)
+	if third["subtitle"] != "Signal" {
+		t.Fatalf("a chat with no preview keeps its network subtitle, got %v", third["subtitle"])
+	}
+	if f := treeBlocks(inbox, "footer"); len(f) != 0 {
+		t.Fatalf("a connected inbox needs no footer: %v", f)
+	}
+
+	// No chats match: the footer offers the way out.
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "search", "event": "submit", "value": "zzz"})
+	empty := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, empty)
+	if findBlock(treeBlocks(empty, "footer"), "inbox_actions") == nil {
+		t.Fatalf("expected refresh/open actions in the footer of an empty inbox: %v", treeBlocks(empty, "footer"))
+	}
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "search", "event": "submit", "value": ""})
+	assertValidUITree(t, res["result"].(map[string]any)["tree"])
+
+	// Thread: triage bar and title pinned on top, messages in the middle, composer pinned below.
+	const targetChatID = "!AbCdEf123:beeper.local"
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "chats", "event": "tap", "value": chatRowID(targetChatID)})
+	thread := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, thread)
+	header = treeBlocks(thread, "header")
+	bar := findBlock(header, "thread_actions")
+	if bar == nil {
+		t.Fatalf("expected thread_actions in the pinned header: %v", header)
+	}
+	for _, want := range []string{"back", "archive", "refresh", "open_courier"} {
+		if !containsString(actionIDs(bar), want) {
+			t.Fatalf("expected %q in the header action bar, got %v", want, actionIDs(bar))
+		}
+	}
+	if !hasBlockType(header, "row") {
+		t.Fatalf("expected a title row in the header: %v", header)
+	}
+	rawHeader, _ := json.Marshal(header)
+	if !strings.Contains(string(rawHeader), "#engineering") || !strings.Contains(string(rawHeader), "Slack") {
+		t.Fatalf("expected title and network in the header: %s", rawHeader)
+	}
+	body = treeBlocks(thread, "blocks")
+	if findBlock(body, "reply") != nil || findBlock(body, "thread_actions") != nil {
+		t.Fatalf("composer and actions are pinned, not scrolling: %v", body)
+	}
+	if findBlock(body, "load_earlier") == nil || body[0]["id"] != "load_earlier" {
+		t.Fatalf("expected Load older messages first when there is more history: %v", body)
+	}
+	if body[0]["title"] != "Load older messages" {
+		t.Fatalf("unexpected load button title: %v", body[0]["title"])
+	}
+	var bubbles int
+	for _, b := range body {
+		if b["type"] != "message" {
+			continue
+		}
+		bubbles++
+		if b["markdown"] != true {
+			t.Fatalf("message bubbles are Markdown when the host supports it: %v", b)
+		}
+	}
+	if bubbles != 2 {
+		t.Fatalf("expected 2 message bubbles, got %d", bubbles)
+	}
+	if tree := thread.(map[string]any); tree["scrollToBottom"] != true {
+		t.Fatalf("expected scrollToBottom on the thread: %v", tree)
+	}
+	footer := treeBlocks(thread, "footer")
+	if findBlock(footer, "reply") == nil || len(footer) != 1 {
+		t.Fatalf("expected just the composer in the footer: %v", footer)
+	}
+
+	// An error shows above the composer in the footer.
+	mock.mu.Lock()
+	mock.canSend = false
+	mock.mu.Unlock()
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "reply", "event": "submit", "value": "Blocked"})
+	failed := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, failed)
+	footer = treeBlocks(failed, "footer")
+	if len(footer) != 2 || footer[0]["type"] != "text" || !strings.Contains(footer[0]["text"].(string), "sending is disabled") || footer[1]["id"] != "reply" {
+		t.Fatalf("expected error banner then composer in the footer: %v", footer)
+	}
+
+	// Load older messages keeps the pinned layout and puts the older message first.
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "load_earlier", "event": "tap"})
+	older := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, older)
+	rawOlder, _ := json.Marshal(older)
+	if !strings.Contains(string(rawOlder), "Earlier context") || strings.Contains(string(rawOlder), "Load older messages") {
+		t.Fatalf("expected the earlier message and no more load button: %s", rawOlder)
+	}
+
+	// Pop-out window.
+	res = h.call("ui/open", map[string]any{"panel": "thread"})
+	window := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, window)
+	if findBlock(treeBlocks(window, "header"), "window_actions") == nil || findBlock(treeBlocks(window, "footer"), "reply") == nil {
+		t.Fatalf("expected the window thread to pin its actions and composer: %v", window)
+	}
+
+	// Back returns to the inbox layout.
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "thread_actions", "event": "tap", "value": "back"})
+	back := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, back)
+	if findBlock(treeBlocks(back, "header"), "search") == nil {
+		t.Fatalf("expected the inbox header after Back: %v", back)
+	}
+}
+
+func TestPinnedBarsFooterReportsOfflineAndErrors(t *testing.T) {
+	mock := newMockCourier()
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+
+	// A token the Courier refuses leaves the inbox disconnected, so the footer says so and offers a way out.
+	h := startHarness(t, Deps{
+		BaseURL:      srv.URL,
+		PollInterval: time.Hour,
+		Debounce:     10 * time.Millisecond,
+	}, map[string]any{"token": "stale-token"}, pinnedFeatures())
+	defer h.close()
+
+	res := h.call("ui/open", map[string]any{"panel": "inbox"})
+	tree := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, tree)
+	footer := treeBlocks(tree, "footer")
+	if len(footer) < 2 || footer[0]["type"] != "text" || findBlock(footer, "inbox_actions") == nil {
+		t.Fatalf("expected a status line and the refresh/open bar in the footer: %v", footer)
+	}
+	if findBlock(treeBlocks(tree, "header"), "search") == nil {
+		t.Fatalf("the header stays pinned while disconnected: %v", tree)
+	}
+}
+
+// Pinned bars without message Markdown (and the reverse) each degrade on their own.
+func TestPinnedBarsAndMarkdownAreGatedIndependently(t *testing.T) {
+	const targetChatID = "!AbCdEf123:beeper.local"
+	for name, tc := range map[string]struct {
+		features     []string
+		wantPinned   bool
+		wantMarkdown bool
+	}{
+		"bars only":     {append(richFeatures(), toolkit.FeaturePinnedBars), true, false},
+		"markdown only": {append(richFeatures(), toolkit.FeatureMessageMarkdown), false, true},
+		"legacy":        {richFeatures(), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := newMockCourier()
+			srv := httptest.NewServer(mock.handler())
+			defer srv.Close()
+			h := startHarness(t, Deps{BaseURL: srv.URL, PollInterval: time.Hour, Debounce: 10 * time.Millisecond},
+				map[string]any{"token": mock.token}, tc.features)
+			defer h.close()
+
+			inbox := h.call("ui/open", map[string]any{"panel": "inbox"})["result"].(map[string]any)["tree"]
+			assertValidUITree(t, inbox)
+			if got := len(treeBlocks(inbox, "header")) > 0; got != tc.wantPinned {
+				t.Fatalf("inbox header present=%v, want %v", got, tc.wantPinned)
+			}
+			if !tc.wantPinned {
+				// The flat layout keeps everything in blocks, in the old order.
+				if findBlock(treeBlocks(inbox, "blocks"), "search") == nil || findBlock(treeBlocks(inbox, "blocks"), "filter") == nil {
+					t.Fatalf("flat inbox must carry the chips and search in blocks: %v", inbox)
+				}
+			}
+			thread := h.call("ui/event", map[string]any{"panel": "inbox", "block": "chats", "event": "tap", "value": chatRowID(targetChatID)})["result"].(map[string]any)["tree"]
+			assertValidUITree(t, thread)
+			if got := len(treeBlocks(thread, "header")) > 0 && len(treeBlocks(thread, "footer")) > 0; got != tc.wantPinned {
+				t.Fatalf("thread header+footer present=%v, want %v", got, tc.wantPinned)
+			}
+			if !tc.wantPinned {
+				assertThreadActionsNearComposer(t, thread, "thread_actions")
+			}
+			rawThread, _ := json.Marshal(thread)
+			if got := strings.Contains(string(rawThread), `"markdown":true`); got != tc.wantMarkdown {
+				t.Fatalf("markdown present=%v, want %v: %s", got, tc.wantMarkdown, rawThread)
+			}
+		})
+	}
+}
+
+func TestPinnedThreadStaysWithinBlockLimit(t *testing.T) {
+	mock := newMockCourier()
+	const targetChatID = "!AbCdEf123:beeper.local"
+	msgs := make([]Message, 0, 400)
+	for i := 0; i < 400; i++ { // newest first, as Courier returns them
+		msgs = append(msgs, Message{ID: "m" + strings.Repeat("x", i%3), ChatID: targetChatID, SenderName: "Bob", Timestamp: "2026-12-07T18:50:00Z", Text: "hello"})
+	}
+	mock.messages[targetChatID] = msgs
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+	h := startHarness(t, Deps{BaseURL: srv.URL, PollInterval: time.Hour, Debounce: 10 * time.Millisecond},
+		map[string]any{"token": mock.token}, pinnedFeatures())
+	defer h.close()
+
+	_ = h.call("ui/open", map[string]any{"panel": "inbox"})
+	thread := h.call("ui/event", map[string]any{"panel": "inbox", "block": "chats", "event": "tap", "value": chatRowID(targetChatID)})["result"].(map[string]any)["tree"]
+	assertValidUITree(t, thread)
+	window := h.call("ui/open", map[string]any{"panel": "thread"})["result"].(map[string]any)["tree"]
+	assertValidUITree(t, window)
+	if n := len(treeBlocks(window, "blocks")); n < 100 {
+		t.Fatalf("expected the window to show a long history, got %d blocks", n)
 	}
 }

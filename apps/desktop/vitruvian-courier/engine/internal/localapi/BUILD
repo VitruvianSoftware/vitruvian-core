@@ -32,6 +32,7 @@ go_test(
         "events_test.go",
         "helpers_test.go",
         "markdown_test.go",
+        "preview_test.go",
         "rest_test.go",
         "schema_test.go",
         "server_test.go",

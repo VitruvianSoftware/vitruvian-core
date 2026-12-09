@@ -120,26 +120,37 @@ extension UIText: ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
     }
 }
 
-/// A page: blocks, drawn one under the other.
+/// A page: blocks, drawn one under the other. `header` and `footer`, when
+/// given, are pinned above and below the blocks, which scroll between them;
+/// an app without `ProtocolFeature.pinnedBars` draws them inline.
 public struct UITree: Codable, Equatable, Sendable {
     public let blocks: [UIBlock]
     /// True: scroll the panel to its bottom when this page loads or updates.
     public let scrollToBottom: Bool?
+    /// Blocks pinned above the scrolling blocks.
+    public let header: [UIBlock]?
+    /// Blocks pinned below the scrolling blocks.
+    public let footer: [UIBlock]?
 
-    public init(blocks: [UIBlock], scrollToBottom: Bool? = nil) {
+    public init(blocks: [UIBlock], scrollToBottom: Bool? = nil, header: [UIBlock]? = nil,
+                footer: [UIBlock]? = nil) {
         self.blocks = blocks
         self.scrollToBottom = scrollToBottom
+        self.header = header
+        self.footer = footer
     }
 
     private enum CodingKeys: String, CodingKey {
-        case blocks, scrollToBottom
+        case blocks, scrollToBottom, header, footer
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         blocks = try container.decode([UIBlock].self, forKey: .blocks)
         scrollToBottom = try container.decodeIfPresent(Bool.self, forKey: .scrollToBottom)
-        guard blocks.count <= UILimits.maxBlocks else {
+        header = try container.decodeIfPresent([UIBlock].self, forKey: .header)
+        footer = try container.decodeIfPresent([UIBlock].self, forKey: .footer)
+        guard (header?.count ?? 0) + blocks.count + (footer?.count ?? 0) <= UILimits.maxBlocks else {
             throw DecodingError.dataCorruptedError(forKey: .blocks, in: container,
                                                    debugDescription: "more than \(UILimits.maxBlocks) blocks")
         }
@@ -792,15 +803,19 @@ public struct MessageBlock: Codable, Equatable, Sendable {
     public let outgoing: Bool?
     public let avatar: String?
     public let caption: UIText?
+    /// True: `text` is inline Markdown, drawn styled. An app without
+    /// `ProtocolFeature.messageMarkdown` draws the text as written.
+    public let markdown: Bool?
 
     public init(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil, outgoing: Bool? = nil,
-                avatar: String? = nil, caption: UIText? = nil) {
+                avatar: String? = nil, caption: UIText? = nil, markdown: Bool? = nil) {
         self.sender = sender
         self.text = text
         self.timestamp = timestamp
         self.outgoing = outgoing
         self.avatar = avatar
         self.caption = caption
+        self.markdown = markdown
     }
 }
 

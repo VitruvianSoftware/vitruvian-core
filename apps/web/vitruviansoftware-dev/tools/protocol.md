@@ -283,6 +283,18 @@ emphasis on `row` and `list` rows, and composer ergonomics (`submitTitle`,
 `submitIcon`, `clearOnSubmit` on `field`, plus `scrollToBottom` on `uiTree`).
 Each degrades cleanly on older apps that do not advertise those features.
 
+Pinned bars and message Markdown (`ui.pinnedBars`, `ui.messageMarkdown`) come
+next, with no new version:
+
+- **`header` and `footer` on `uiTree`**: lists of blocks pinned above and below
+  the scrolling `blocks`, such as a conversation's title bar and its composer.
+  `header`, `blocks` and `footer` together hold at most 200 blocks. An app
+  without `ui.pinnedBars` draws them inline, the header above the blocks and
+  the footer below, scrolled with the page.
+- **`markdown` on `message`**: `true` says the message's `text` is inline
+  Markdown (bold, italic, code, links, strikethrough), drawn styled. An app
+  without `ui.messageMarkdown` draws the text as written, marks and all.
+
 ## Changing the protocol
 
 A new message or field needs no new version when an old tool or an old app can

@@ -105,7 +105,7 @@ pub fn run(
 /// One slice of the mutations: mutation `i` (in `MUTATIONS` order) belongs
 /// to shard `i % count`. The whole list is `Shard::ALL`.
 ///
-/// The list outgrew one CI job: 584 mutations at about 105 s each is some
+/// The list outgrew one CI job: 586 mutations at about 105 s each is some
 /// 17 hours, and a macOS job may run for 5.5. Each scheduled run takes one
 /// shard, so every mutation still runs, a shard at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,8 +496,8 @@ mod tests {
     fn mutations_count() {
         assert_eq!(
             MUTATIONS.len(),
-            584,
-            "expected 584 mutations from the Python source"
+            586,
+            "expected 586 mutations from the Python source"
         );
     }
 

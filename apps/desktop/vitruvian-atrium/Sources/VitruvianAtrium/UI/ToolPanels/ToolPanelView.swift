@@ -20,17 +20,24 @@ package struct ToolPanelView: View {
     package let keeping: Set<Int>?
     /// True in an extension's settings sheet: see `BlockTreeView`.
     package let marksSections: Bool
+    /// Set where the panel scrolls itself (the island, a tall window): a
+    /// page's header and footer stay put and its blocks scroll between
+    /// them. Nil where the place around the panel scrolls it, if anything
+    /// does: the page is drawn in one column.
+    package let pinned: BlockTreeView.PinnedStyle?
     @ObservedObject private var host: ToolPanelHost
     @ObservedObject private var l10n = L10n.shared
 
     package init(key: ToolPanelHost.Key, size: BlockTreeContent.Size,
                  focus: FocusState<ExternalToolDetail.Focus?>.Binding? = nil, keeping: Set<Int>? = nil,
-                 marksSections: Bool = false, host: ToolPanelHost = .shared) {
+                 marksSections: Bool = false, pinned: BlockTreeView.PinnedStyle? = nil,
+                 host: ToolPanelHost = .shared) {
         self.key = key
         self.size = size
         self.focus = focus
         self.keeping = keeping
         self.marksSections = marksSections
+        self.pinned = pinned
         self.host = host
     }
 
@@ -49,10 +56,7 @@ package struct ToolPanelView: View {
     }
 
     package var body: some View {
-        switch host.shown[key] {
-        case .waiting?:
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
-        case .page(let tree)?:
+        if case .page(let tree)? = host.shown[key] {
             BlockTreeView(
                 content: content(tree),
                 size: size,
@@ -60,61 +64,91 @@ package struct ToolPanelView: View {
                 follow: { host.follow(key, $0) },
                 focus: focus,
                 marksSections: marksSections,
-                revision: host.revisions[key] ?? 0)
+                revision: host.revisions[key] ?? 0,
+                layout: pinned.map(BlockTreeView.Layout.pinned) ?? .stacked)
+        } else if let pinned {
+            // Not a page yet, or not one of blocks: it scrolls as a whole.
+            ScrollView(showsIndicators: pinned.showsIndicators) {
+                state
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(pinned.inset)
+                    .padding(.bottom, pinned.bottomRoom)
+            }
+            .modifier(ToolScrollEdgeFade(on: pinned.fadesEdges))
+        } else {
+            state
+        }
+    }
+
+    /// The panel while it shows no page of blocks.
+    @ViewBuilder
+    private var state: some View {
+        switch host.shown[key] {
+        case .waiting?:
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
         case .web(let page, let folder)?:
             ToolWebPanelView(key: key, page: page, folder: folder)
                 .frame(minHeight: size == .island ? 160 : 240)
         case .notShown(let refused)?:
             ToolPanelNotShown(size: size, why: refused.map(why))
-        case nil:
+        case .page?, nil:
             EmptyView()
         }
     }
 }
 
-/// A `ScrollView` wrapping `ToolPanelView` that scrolls to its bottom anchor when
-/// the current page sets `scrollToBottom: true`.
+/// A `ScrollView` that scrolls to its bottom anchor (`toolPanelBottom`)
+/// when it appears and whenever a new page arrives (`revision`), for a page
+/// that sets `scrollToBottom: true`: a conversation opens on its latest
+/// message.
 package struct ToolScrollView<Content: View>: View {
-    package let key: ToolPanelHost.Key
+    package let scrollToBottom: Bool
+    package let revision: Int
     package let showsIndicators: Bool
-    @ObservedObject private var host: ToolPanelHost
     @ViewBuilder private let content: () -> Content
 
-    package init(key: ToolPanelHost.Key, showsIndicators: Bool = true, host: ToolPanelHost = .shared,
+    package init(scrollToBottom: Bool, revision: Int, showsIndicators: Bool = true,
                  @ViewBuilder content: @escaping () -> Content) {
-        self.key = key
+        self.scrollToBottom = scrollToBottom
+        self.revision = revision
         self.showsIndicators = showsIndicators
-        self.host = host
         self.content = content
     }
 
-    private var shouldScroll: Bool {
-        if case .page(let tree)? = host.shown[key] {
-            return tree.scrollToBottom == true
-        }
-        return false
-    }
-
-    private var revision: Int { host.revisions[key] ?? 0 }
+    /// The anchor at the bottom of the scrolling content.
+    package static var bottomAnchor: String { "toolPanelBottom" }
 
     package var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: showsIndicators) {
                 VStack(spacing: 0) {
                     content()
-                    Color.clear.frame(height: 0).id("toolPanelBottom")
+                    Color.clear.frame(height: 0).id(Self.bottomAnchor)
                 }
             }
             .onAppear {
-                if shouldScroll {
-                    proxy.scrollTo("toolPanelBottom", anchor: .bottom)
+                if scrollToBottom {
+                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
                 }
             }
             .onChange(of: revision) { _, _ in
-                if shouldScroll {
-                    proxy.scrollTo("toolPanelBottom", anchor: .bottom)
+                if scrollToBottom {
+                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
                 }
             }
+        }
+    }
+}
+
+/// The island's fading scroll edges, where `on`; nothing elsewhere.
+struct ToolScrollEdgeFade: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.notchScrollEdgeFade()
+        } else {
+            content
         }
     }
 }

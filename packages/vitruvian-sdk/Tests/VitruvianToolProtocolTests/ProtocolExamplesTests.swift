@@ -363,7 +363,7 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(read.features, ["ui.status", "ui.choice", "preferences.options", "ui.status.activity",
                                        "ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot",
                                        "preferences.folder", "ui.actions", "ui.messages", "ui.richRows",
-                                       "ui.composer", "ui.later"],
+                                       "ui.composer", "ui.pinnedBars", "ui.messageMarkdown", "ui.later"],
                        "a name nobody knows is kept, not refused")
         let said = ProtocolFiles.json("protocol/messages.schema.json")["$defs"]?["initializeParams"]?["properties"]?[
             "features"]?["description"]?.stringValue ?? ""
@@ -402,7 +402,8 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(ProtocolFeature.allCases.map(\.rawValue),
                        ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
                         "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
-                        "ui.actions", "ui.messages", "ui.richRows", "ui.composer"])
+                        "ui.actions", "ui.messages", "ui.richRows", "ui.composer", "ui.pinnedBars",
+                        "ui.messageMarkdown"])
         XCTAssertEqual(ProtocolFeature.statusActivity.rawValue, "ui.status.activity")
         XCTAssertEqual(ProtocolFeature.openSettings.rawValue, "ui.open.settings")
         XCTAssertEqual(ProtocolFeature.chips.rawValue, "ui.chips")
@@ -411,6 +412,8 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(ProtocolFeature.messages.rawValue, "ui.messages")
         XCTAssertEqual(ProtocolFeature.richRows.rawValue, "ui.richRows")
         XCTAssertEqual(ProtocolFeature.composer.rawValue, "ui.composer")
+        XCTAssertEqual(ProtocolFeature.pinnedBars.rawValue, "ui.pinnedBars")
+        XCTAssertEqual(ProtocolFeature.messageMarkdown.rawValue, "ui.messageMarkdown")
     }
 
     func testAChoiceIsHeldToItsRules() throws {
@@ -575,5 +578,46 @@ final class ProtocolExamplesTests: XCTestCase {
             "blocks": .array([validActions, msg]),
         ]).decode(UITree.self)
         XCTAssertEqual(tree.scrollToBottom, true)
+    }
+
+    func testPinnedBarsAndMessageMarkdownAreHeldToTheirRules() throws {
+        let heading: JSONValue = .object(["type": .string("heading"), "text": .string("Thread")])
+        let message: JSONValue = .object(["type": .string("message"), "text": .string("**Hi**"),
+                                          "markdown": .bool(true)])
+        let field: JSONValue = .object(["type": .string("field"), "id": .string("reply")])
+        let tree = try JSONValue.object([
+            "header": .array([heading]), "blocks": .array([message]), "footer": .array([field]),
+        ]).decode(UITree.self)
+        XCTAssertEqual(tree.header?.count, 1)
+        XCTAssertEqual(tree.footer?.count, 1)
+        guard case .message(let bubble) = tree.blocks.first?.content else { return XCTFail("a message") }
+        XCTAssertEqual(bubble.markdown, true)
+        XCTAssertEqual(try JSONValue(encoding: tree).decode(UITree.self), tree)
+
+        // Without them, nothing more is written.
+        let plain = UITree(blocks: [UIBlock(.message(MessageBlock(text: "Hi")))])
+        XCTAssertEqual(try JSONValue(encoding: plain)["header"], nil)
+        XCTAssertEqual(try JSONValue(encoding: plain)["footer"], nil)
+        guard case .array(let written)? = try JSONValue(encoding: plain)["blocks"] else { return XCTFail("blocks") }
+        XCTAssertEqual(written.first?["markdown"], nil)
+
+        // Header, blocks and footer together hold at most 200 blocks.
+        let spacer: JSONValue = .object(["type": .string("spacer")])
+        let full = try JSONValue.object([
+            "header": .array([spacer]), "blocks": .array(Array(repeating: spacer, count: 198)),
+            "footer": .array([spacer]),
+        ]).decode(UITree.self)
+        XCTAssertEqual(full.blocks.count, 198)
+        XCTAssertThrowsError(try JSONValue.object([
+            "header": .array([spacer]), "blocks": .array(Array(repeating: spacer, count: 199)),
+            "footer": .array([spacer]),
+        ]).decode(UITree.self), "201 blocks in all is refused")
+        XCTAssertThrowsError(try JSONValue.object([
+            "blocks": .array([]), "header": heading,
+        ]).decode(UITree.self), "a header that is not a list is refused")
+        XCTAssertThrowsError(try JSONValue.object([
+            "blocks": .array([.object(["type": .string("message"), "text": .string("x"),
+                                       "markdown": .string("yes")])]),
+        ]).decode(UITree.self), "markdown that is not a flag is refused")
     }
 }

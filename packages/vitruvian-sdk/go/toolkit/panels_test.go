@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -374,11 +375,13 @@ func TestSupportsIsTrueOnlyForWhatTheHelloListed(t *testing.T) {
 		toolkit.FeatureStatusActivity, toolkit.FeatureOpenSettings, toolkit.FeatureChips,
 		toolkit.FeatureSections, toolkit.FeatureNotice, toolkit.FeatureSlot, toolkit.FeatureFolderPicker,
 		toolkit.FeatureActions, toolkit.FeatureMessages, toolkit.FeatureRichRows, toolkit.FeatureComposer,
+		toolkit.FeaturePinnedBars, toolkit.FeatureMessageMarkdown,
 	}
 	if !reflect.DeepEqual(names, []string{
 		"ui.status", "ui.choice", "preferences.options", "ui.status.activity",
 		"ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
 		"ui.actions", "ui.messages", "ui.richRows", "ui.composer",
+		"ui.pinnedBars", "ui.messageMarkdown",
 	}) {
 		t.Errorf("names %v", names)
 	}
@@ -721,5 +724,43 @@ func TestRichNativeBlocks(t *testing.T) {
 	}
 	if page.Blocks[0].Fallback == nil || page.Blocks[2].Fallback == nil {
 		t.Fatalf("expected fallbacks on actions and message")
+	}
+}
+
+func TestPinnedBarsAndMessageMarkdown(t *testing.T) {
+	page := ui.Pinned(
+		ui.TreeAtBottom(
+			ui.Message("**Hi**", ui.MessageOptions{Markdown: true}),
+			ui.Message("plain"),
+		),
+		ui.Blocks(ui.Heading("Thread"), ui.If(false, ui.Heading("never"))),
+		ui.Blocks(ui.Field("reply", ui.FieldOptions{SubmitTitle: "Send"})),
+	)
+	written, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read map[string]any
+	if err := json.Unmarshal(written, &read); err != nil {
+		t.Fatal(err)
+	}
+	header, _ := read["header"].([]any)
+	footer, _ := read["footer"].([]any)
+	blocks, _ := read["blocks"].([]any)
+	if len(header) != 1 || len(footer) != 1 || len(blocks) != 2 {
+		t.Fatalf("written %s", written)
+	}
+	if blocks[0].(map[string]any)["markdown"] != true {
+		t.Errorf("markdown not written: %s", written)
+	}
+	if _, ok := blocks[1].(map[string]any)["markdown"]; ok {
+		t.Errorf("markdown written when not asked for: %s", written)
+	}
+	bare, err := json.Marshal(ui.Pinned(ui.Tree(ui.Text("x")), nil, ui.Blocks()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bare), "header") || strings.Contains(string(bare), "footer") {
+		t.Errorf("an empty header or footer is written: %s", bare)
 	}
 }

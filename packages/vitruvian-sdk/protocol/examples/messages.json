@@ -2224,6 +2224,105 @@
           }
         }
       }
+    },
+    {
+      "about": "a conversation page with a pinned header and footer, and a message in Markdown",
+      "valid": true,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "scrollToBottom": true,
+            "header": [
+              {
+                "type": "actions",
+                "id": "toolbar",
+                "items": [
+                  { "id": "back", "title": "Back", "icon": "chevron.left" }
+                ],
+                "fallback": "Back"
+              },
+              { "type": "heading", "text": "Alice" }
+            ],
+            "blocks": [
+              {
+                "type": "message",
+                "sender": "Alice",
+                "text": "The deploy is **done**, see `prod-7`.",
+                "markdown": true,
+                "fallback": "Alice: The deploy is **done**, see `prod-7`."
+              },
+              {
+                "type": "message",
+                "text": "Thanks!",
+                "outgoing": true,
+                "markdown": false
+              }
+            ],
+            "footer": [
+              {
+                "type": "field",
+                "id": "reply",
+                "placeholder": "Reply...",
+                "submitIcon": "arrow.up.circle.fill",
+                "clearOnSubmit": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "about": "a header that is not a list",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "header": { "type": "heading", "text": "Alice" },
+            "blocks": []
+          }
+        }
+      }
+    },
+    {
+      "about": "a footer that holds something that is not a block",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [],
+            "footer": ["Reply"]
+          }
+        }
+      }
+    },
+    {
+      "about": "a message whose markdown is not true or false",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "message",
+                "text": "**Hi**",
+                "markdown": "yes"
+              }
+            ]
+          }
+        }
+      }
     }
   ]
 }

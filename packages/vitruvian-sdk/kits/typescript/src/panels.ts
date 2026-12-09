@@ -492,7 +492,11 @@ export function actions(
   });
 }
 
-/** One conversation message bubble. */
+/**
+ * One conversation message bubble. `markdown: true` draws the text as inline
+ * Markdown in an app with `Feature.messageMarkdown`; one without it draws
+ * the text as written.
+ */
 export function message(
   textValue: UIText,
   more: {
@@ -501,6 +505,7 @@ export function message(
     outgoing?: boolean;
     avatar?: string;
     caption?: UIText;
+    markdown?: boolean;
     fallback?: UIText;
   } = {},
 ): UIBlock {
@@ -512,6 +517,7 @@ export function message(
     outgoing: more.outgoing,
     avatar: more.avatar,
     caption: more.caption,
+    markdown: more.markdown,
     fallback: more.fallback ?? messagePlainly(more.sender, textValue),
   });
 }
@@ -608,13 +614,32 @@ function saidPlainly(
  *       button("add", "Add one", { style: "prominent" }),
  *       count > 9 && text("That is a lot", { style: "caption" }),
  *     ])
+ *
+ * `header` and `footer` are blocks pinned above and below the ones that
+ * scroll, in an app with `Feature.pinnedBars`; one without it draws them
+ * inline. An empty one is left out. All three together hold at most 200
+ * blocks.
  */
 export function tree(
   blocks: (UIBlock | false | null | undefined)[],
-  options: { scrollToBottom?: boolean } = {},
+  options: {
+    scrollToBottom?: boolean;
+    header?: (UIBlock | false | null | undefined)[];
+    footer?: (UIBlock | false | null | undefined)[];
+  } = {},
 ): UITree {
+  const kept = (part: (UIBlock | false | null | undefined)[]): UIBlock[] =>
+    part.filter((block): block is UIBlock => Boolean(block));
+  const pinned = (
+    part: (UIBlock | false | null | undefined)[] | undefined,
+  ): UIBlock[] | undefined => {
+    const held = kept(part ?? []);
+    return held.length > 0 ? held : undefined;
+  };
   return without({
-    blocks: blocks.filter((block): block is UIBlock => Boolean(block)),
+    blocks: kept(blocks),
     scrollToBottom: options.scrollToBottom,
+    header: pinned(options.header),
+    footer: pinned(options.footer),
   });
 }

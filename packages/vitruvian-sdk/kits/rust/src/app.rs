@@ -73,6 +73,12 @@ pub mod features {
     /// Optional `submitTitle`, `submitIcon` and `clearOnSubmit` on `field`,
     /// plus `scrollToBottom` on `UiTree`.
     pub const COMPOSER: &str = "ui.composer";
+    /// Optional `header` and `footer` on `UiTree`: blocks pinned above and
+    /// below the scrolling blocks. An app without it draws them inline.
+    pub const PINNED_BARS: &str = "ui.pinnedBars";
+    /// Optional `markdown` on the `message` block: its text is inline
+    /// Markdown, drawn styled. An app without it draws the text as written.
+    pub const MESSAGE_MARKDOWN: &str = "ui.messageMarkdown";
 }
 
 /// What [`Ui::status_with`] takes beside the state. Every field may be left

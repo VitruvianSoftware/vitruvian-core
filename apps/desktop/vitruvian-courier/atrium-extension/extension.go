@@ -933,6 +933,10 @@ func (st *extensionState) inboxPage(app *toolkit.App) toolkit.UITree {
 		return st.inlineThreadPage(app)
 	}
 
+	if app.Supports(toolkit.FeaturePinnedBars) {
+		return st.pinnedInboxPage(app)
+	}
+
 	statusLine := st.statusSummary()
 	blocks := []toolkit.UIBlock{
 		st.heading(app, "Vitruvian Courier", true),
@@ -993,6 +997,9 @@ func (st *extensionState) inboxPage(app *toolkit.App) toolkit.UITree {
 }
 
 func (st *extensionState) inlineThreadPage(app *toolkit.App) toolkit.UITree {
+	if app.Supports(toolkit.FeaturePinnedBars) {
+		return st.pinnedThreadPage(app, false)
+	}
 	title, meta := st.selectedHeaderText()
 	blocks := []toolkit.UIBlock{
 		st.heading(app, title, true),
@@ -1070,6 +1077,10 @@ func (st *extensionState) threadWindowPage(app *toolkit.App) toolkit.UITree {
 			blocks = append(blocks, ui.Button("refresh", "Refresh Inbox"))
 		}
 		return ui.Tree(blocks...)
+	}
+
+	if app.Supports(toolkit.FeaturePinnedBars) {
+		return st.pinnedThreadPage(app, true)
 	}
 
 	title, meta := st.selectedHeaderText()
@@ -1291,6 +1302,7 @@ func (st *extensionState) chatRow(app *toolkit.App, c Chat) toolkit.UIListRow {
 func (st *extensionState) messageBlocks(app *toolkit.App, msgs []Message) []toolkit.UIBlock {
 	blocks := make([]toolkit.UIBlock, 0, len(msgs))
 	useRich := app.Supports(toolkit.FeatureMessages)
+	markdown := app.Supports(toolkit.FeatureMessageMarkdown)
 	for _, m := range msgs {
 		sender := strings.TrimSpace(m.SenderName)
 		if m.IsSender {
@@ -1310,6 +1322,8 @@ func (st *extensionState) messageBlocks(app *toolkit.App, msgs []Message) []tool
 				Timestamp: ts,
 				Outgoing:  m.IsSender,
 				Caption:   caption,
+				// Only real text is Markdown: a placeholder like "[Attachment: a_b.png]" is drawn as written.
+				Markdown: markdown && strings.TrimSpace(m.Text) != "",
 			}
 			blocks = append(blocks, ui.Message(body, opts))
 		} else {
