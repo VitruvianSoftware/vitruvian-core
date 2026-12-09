@@ -35,7 +35,7 @@ use vitruvian_tool_kit::{features, App, PanelAnswer, Tool, ToolError};
 use extension::{Caps, Extension};
 use pd_bridge::{Locator, ProcessRunner};
 
-const VERSION: &str = "0.1.3"; // x-release-please-version
+const VERSION: &str = "0.1.4"; // x-release-please-version
 
 type Shared = Rc<RefCell<Extension<ProcessRunner>>>;
 
