@@ -30,6 +30,13 @@ enum ToolPanelScreensTests {
         helpShowsUnderItsControl(suite)
         sectionHeadingsAreListed(suite)
         richNativeBlocks(suite)
+        pinnedBars(suite)
+        pinnedBarsShareTheBlockLimit(suite)
+        iconOnlyActions(suite)
+        messageMarkdown(suite)
+        messageMarkdownBlocks(suite)
+        messageMarkdownLinks(suite)
+        messageMarkdownFallsBackToVerbatim(suite)
     }
 
     static let id = ExternalToolTests.id
@@ -545,5 +552,220 @@ extension ToolPanelScreensTests {
             .field(id: "reply", title: nil, value: "", placeholder: "Reply...", kind: .text, help: nil,
                    submitTitle: "Send", submitSymbol: "arrow.up.circle.fill", clearOnSubmit: true),
         ], "actions, rich rows, message bubbles and composer field options are decoded into native block kinds")
+    }
+
+    /// A page with a pinned header and footer, the way Courier's thread
+    /// draws: a bar of actions and a title above, the conversation in the
+    /// middle, the composer below.
+    static let thread = #"""
+        {
+          "scrollToBottom": true,
+          "header": [
+            {"type": "actions", "id": "bar", "items": [
+              {"id": "back", "title": "", "icon": "chevron.left"},
+              {"id": "archive", "title": "Archive", "icon": "archivebox"}
+            ]},
+            {"type": "heading", "text": "Alice", "section": true}
+          ],
+          "blocks": [
+            {"type": "message", "sender": "Alice", "text": "Hi"},
+            {"type": "message", "text": "Hello", "outgoing": true}
+          ],
+          "footer": [
+            {"type": "field", "id": "reply", "placeholder": "Reply...", "submitIcon": "arrow.up.circle.fill", "clearOnSubmit": true}
+          ]
+        }
+        """#
+
+    static func pinnedBars(_ suite: TestSuite) {
+        let drawn = content(thread, size: .island)
+        suite.expect(drawn?.header.map(\.id) == [0, 1] && drawn?.items.map(\.id) == [2, 3]
+                         && drawn?.footer.map(\.id) == [4],
+                     "a page's pinned header is read, then its blocks, then its footer, each item's id its place "
+                         + "in that order: \(String(describing: drawn?.allItems.map(\.id)))")
+        suite.expect(drawn?.allItems.map(\.id) == Array(0..<5) && drawn?.hasBars == true
+                         && drawn?.scrollToBottom == true,
+                     "every item of a page with bars is in one order, no two with one id, and the page says it "
+                         + "has bars")
+        if case .heading("Alice", section: true)? = drawn?.header.last?.kind {} else {
+            suite.expect(false, "the header's heading is drawn in the header")
+        }
+        if case .field(let id, _, _, let placeholder, _, _, _, _, let clears)? = drawn?.footer.first?.kind {
+            suite.expect(id == "reply" && placeholder == "Reply..." && clears, "the footer's composer is drawn as sent")
+        } else {
+            suite.expect(false, "the footer's composer is drawn in the footer")
+        }
+        suite.expect(drawn?.sections.map(\.title) == ["Alice"] && drawn?.sections.map(\.index) == [1],
+                     "a section heading in the header is listed with its place")
+
+        let kept = drawn?.keeping([0, 4])
+        suite.expect(kept?.header.map(\.id) == [0] && kept?.items.isEmpty == true && kept?.footer.map(\.id) == [4],
+                     "a search keeps the header's and footer's items it found, and drops the rest")
+
+        let index = SettingsSheetIndex(page: drawn, isWeb: false, title: "Settings")
+        let anchors = index.entries.map(\.anchor)
+        suite.expect(anchors.contains(.panelItem(0)) && anchors.contains(.panelItem(4))
+                         && index.matches("Archive").map(\.anchor) == [.panelItem(0)]
+                         && index.matches("Reply").map(\.anchor) == [.panelItem(4)],
+                     "the settings sheet's search reads the header and the footer as well as the blocks: \(anchors)")
+
+        let flat = content(#"{"blocks": [{"type": "text", "text": "One"}]}"#)
+        suite.expect(flat?.header.isEmpty == true && flat?.footer.isEmpty == true && flat?.hasBars == false
+                         && flat?.items.map(\.id) == [0],
+                     "a page with no bars has its blocks alone, numbered from 0 as before")
+
+        suite.expect(BlockTreeView.PinnedStyle.island.inset == 0
+                         && BlockTreeView.PinnedStyle.island.bottomRoom == NotchLayout.scrollBottomPadding
+                         && BlockTreeView.PinnedStyle.island.fadesEdges
+                         && !BlockTreeView.PinnedStyle.island.showsIndicators
+                         && BlockTreeView.PinnedStyle.window.inset == 16
+                         && BlockTreeView.PinnedStyle.window.showsIndicators
+                         && ToolScrollView<EmptyViewStandIn>.bottomAnchor == "toolPanelBottom",
+                     "the island pins its bars edge to edge with faded edges and no scroll bar, as its pages did; a "
+                         + "window keeps its 16 points of room and its scroll bar; the bottom anchor keeps its name")
+    }
+
+    /// A stand-in content type, to name `ToolScrollView`'s anchor.
+    typealias EmptyViewStandIn = ToolPanelNotShown
+
+    static func pinnedBarsShareTheBlockLimit(_ suite: TestSuite) {
+        func page(header: Int, blocks: Int, footer: Int) -> String {
+            func some(_ count: Int) -> String {
+                Array(repeating: #"{"type": "divider"}"#, count: count).joined(separator: ", ")
+            }
+            return "{\"header\": [\(some(header))], \"blocks\": [\(some(blocks))], \"footer\": [\(some(footer))]}"
+        }
+        let most = UILimits.maxBlocks
+        if case .success(let tree) = ToolPanelTree.read(ToolPanelTests.json(page(header: 50, blocks: most - 100,
+                                                                                 footer: 50))) {
+            let drawn = BlockTreeContent(tree: tree, language: "en", folder: nil, size: .standard)
+            suite.expect(drawn.allItems.count == most, "a page of \(most) blocks across its bars and middle is drawn whole")
+        } else {
+            suite.expect(false, "a page of \(most) blocks across its header, blocks and footer is read")
+        }
+        if case .failure = ToolPanelTree.read(ToolPanelTests.json(page(header: 50, blocks: most - 100, footer: 51))) {} else {
+            suite.expect(false, "a page of more than \(most) blocks, counting its header and footer, is refused")
+        }
+        if case .failure = ToolPanelTree.read(ToolPanelTests.json(page(header: most, blocks: 0, footer: 1))) {} else {
+            suite.expect(false, "a header and footer over \(most) blocks between them are refused")
+        }
+    }
+
+    static func iconOnlyActions(_ suite: TestSuite) {
+        let drawn = content(#"""
+            {"blocks": [{"type": "actions", "id": "bar", "items": [
+              {"id": "back", "title": "", "icon": "chevron.left"},
+              {"id": "archive", "title": "Archive", "icon": ""},
+              {"id": "open", "title": "Open", "icon": "arrow.up.right"},
+              {"id": "blank", "title": "  ", "icon": "ellipsis"}
+            ]}]}
+            """#)
+        guard case .actions(_, let items)? = drawn?.items.first?.kind else {
+            return suite.expect(false, "an actions bar is drawn")
+        }
+        suite.expect(items.map(\.iconOnly) == [true, false, false, true]
+                         && items.map(\.symbol) == ["chevron.left", nil, "arrow.up.right", "ellipsis"],
+                     "an action with a symbol and no words is its symbol alone; an empty symbol is none, so a "
+                         + "titled action draws no blank image: \(items)")
+    }
+
+    static func messageMarkdown(_ suite: TestSuite) {
+        let drawn = content(#"""
+            {"blocks": [
+              {"type": "message", "text": "**Deploy** _done_ ~~old~~ `v2` see [docs](https://example.com)", "markdown": true},
+              {"type": "message", "text": "**not bold**", "markdown": false},
+              {"type": "message", "text": "**not bold**"}
+            ]}
+            """#)
+        let messages: [BlockTreeContent.Message] = drawn?.items.compactMap {
+            if case .message(let message) = $0.kind { return message }
+            return nil
+        } ?? []
+        guard messages.count == 3, let blocks = messages[0].markdown, let first = blocks.first else {
+            return suite.expect(false, "a message marked as Markdown is read as Markdown: \(messages)")
+        }
+        let text = first.text
+        func intent(_ word: String) -> InlinePresentationIntent? {
+            text.range(of: word).flatMap { text[$0].runs.first?.inlinePresentationIntent }
+        }
+        suite.expect(blocks.count == 1 && first.kind == .paragraph
+                         && String(text.characters) == "Deploy done old v2 see docs",
+                     "a message's Markdown is drawn as its words, without its marks: \(String(text.characters))")
+        suite.expect(intent("Deploy")?.contains(.stronglyEmphasized) == true
+                         && intent("done")?.contains(.emphasized) == true
+                         && intent("old")?.contains(.strikethrough) == true
+                         && intent("v2")?.contains(.code) == true,
+                     "bold, italic, strikethrough and inline code are kept on the words they mark")
+        suite.expect(text.runs.compactMap { $0.link } == [URL(string: "https://example.com")!],
+                     "a web link is kept, to open through the page")
+        suite.expect(messages[0].text == "**Deploy** _done_ ~~old~~ `v2` see [docs](https://example.com)",
+                     "the message keeps its text as written beside its Markdown")
+        suite.expect(messages[1].markdown == nil && messages[2].markdown == nil,
+                     "a message not marked as Markdown, or marked false, is drawn exactly as written")
+    }
+
+    static func messageMarkdownBlocks(_ suite: TestSuite) {
+        let blocks = MessageMarkdown.blocks("> quoted line\n# Title\n- one\n- two\n\n1. first\n\n---\n\n```\nlet x = 1\n```",
+                                            linkSchemes: ToolPanelHost.linkSchemes) ?? []
+        let kinds = blocks.map(\.kind)
+        suite.expect(kinds == [.paragraph, .heading(level: 1), .bullet(marker: "•", depth: 1),
+                               .bullet(marker: "•", depth: 1), .bullet(marker: "1.", depth: 1), .rule, .code],
+                     "a quote, a heading, bullets, a numbered item, a rule and code are each their own block: \(kinds)")
+        suite.expect(blocks.map(\.quoteDepth) == [1, 0, 0, 0, 0, 0, 0]
+                         && blocks.map { String($0.text.characters) }.prefix(5)
+                             == ["quoted line", "Title", "one", "two", "first"],
+                     "a quote is drawn behind its bar, and every block keeps its words without its markers: "
+                         + "\(blocks.map { String($0.text.characters) })")
+        suite.expect(blocks.last.map { String($0.text.characters) }?.hasPrefix("let x = 1") == true,
+                     "a code block keeps its code")
+
+        let lines = MessageMarkdown.blocks("**line** one\nline two", linkSchemes: ToolPanelHost.linkSchemes)
+        let words = lines?.first.map { String($0.text.characters) } ?? ""
+        suite.expect(lines?.count == 1 && (words.contains("\n") || words.contains("\u{2028}")),
+                     "a single line break in a Markdown message stays a line break, as a chat means it: \(words)")
+        suite.expect(MessageMarkdown.keepingLineBreaks("a\nb\n\nc") == "a  \nb\n\nc"
+                         && MessageMarkdown.keepingLineBreaks("```\nx\ny\n```\nz") == "```\nx\ny\n```\nz"
+                         && MessageMarkdown.keepingLineBreaks("one line") == "one line",
+                     "only a break inside a paragraph is made hard; a fenced block and a block's end are left as written")
+    }
+
+    static func messageMarkdownLinks(_ suite: TestSuite) {
+        let schemes = ToolPanelHost.linkSchemes
+        func allows(_ address: String) -> Bool {
+            URL(string: address).map { MessageMarkdown.allows($0, linkSchemes: schemes) } ?? false
+        }
+        suite.expect(allows("https://example.com") && allows("http://example.com/a?b=c") && allows("HTTPS://EXAMPLE.COM")
+                         && allows("mailto:someone@example.com")
+                         && !allows("javascript:alert(1)") && !allows("file:///etc/passwd") && !allows("https:no-host")
+                         && !allows("docs/page") && !allows("vitruvian-task:1") && !allows("data:text/html,hi"),
+                     "a message's link opens only a web or mail address; any other is left as its words")
+        let blocks = MessageMarkdown.blocks(
+            "[ok](https://example.com) [bad](javascript:alert(1)) [file](file:///etc/passwd) [mail](mailto:a@b.co) "
+                + "![pic](https://example.com/p.png)",
+            linkSchemes: schemes) ?? []
+        let text = blocks.first?.text ?? AttributedString()
+        suite.expect(blocks.count == 1
+                         && text.runs.compactMap({ $0.link }) == [URL(string: "https://example.com")!,
+                                                              URL(string: "mailto:a@b.co")!]
+                         && text.runs.allSatisfy { $0.imageURL == nil }
+                         && String(text.characters).contains("bad") && String(text.characters).contains("file"),
+                     "a link the app may not open, and a picture, are left as their words: "
+                         + "\(text.runs.compactMap { $0.link })")
+        suite.expect(blocks.first?.hasLink == true, "a block with a link says so, so its words open it on a click")
+    }
+
+    static func messageMarkdownFallsBackToVerbatim(_ suite: TestSuite) {
+        let schemes = ToolPanelHost.linkSchemes
+        suite.expect(MessageMarkdown.blocks("", linkSchemes: schemes) == nil
+                         && MessageMarkdown.blocks("Hello!", linkSchemes: schemes) == nil
+                         && MessageMarkdown.blocks("Just words, nothing to format.", linkSchemes: schemes) == nil,
+                     "a Markdown message with nothing to format is drawn exactly as written")
+        let drawn = content(#"{"blocks": [{"type": "message", "text": "Plain hello", "markdown": true}]}"#)
+        if case .message(let message)? = drawn?.items.first?.kind {
+            suite.expect(message.markdown == nil && message.text == "Plain hello",
+                         "plain words marked as Markdown are drawn as written")
+        } else {
+            suite.expect(false, "a message is drawn")
+        }
     }
 }

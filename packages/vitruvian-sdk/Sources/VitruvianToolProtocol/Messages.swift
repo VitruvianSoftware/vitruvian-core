@@ -81,6 +81,12 @@ public enum ProtocolFeature: String, CaseIterable, Sendable {
     /// Optional `submitTitle`, `submitIcon`, and `clearOnSubmit` on `field`,
     /// plus `scrollToBottom` on `UITree`.
     case composer = "ui.composer"
+    /// Optional `header` and `footer` on `UITree`: blocks pinned above and
+    /// below the scrolling blocks. An app without it draws them inline.
+    case pinnedBars = "ui.pinnedBars"
+    /// Optional `markdown` on the `message` block: its text is inline
+    /// Markdown, drawn styled. An app without it draws the text as written.
+    case messageMarkdown = "ui.messageMarkdown"
 }
 
 /// Every message of the protocol, by its name on the link. From `ui/open`

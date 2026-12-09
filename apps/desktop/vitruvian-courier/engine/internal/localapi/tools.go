@@ -286,6 +286,12 @@ type wireRow struct {
 	Hidden       bool   `json:"hidden"`
 	MarkedUnread bool   `json:"marked_unread"`
 	ReadAloud    string `json:"read_aloud"`
+
+	// The newest message, as inbox.list already carries it on every row (so a preview costs no extra call).
+	Preview           string `json:"preview"`
+	PreviewKind       string `json:"preview_kind"`
+	PreviewMine       bool   `json:"preview_mine"`
+	PreviewSenderName string `json:"preview_sender_name"`
 }
 
 type wireEvent struct {
@@ -357,19 +363,22 @@ type participantJSON struct {
 }
 
 type chatJSON struct {
-	ID            string            `json:"id"`
-	AccountID     string            `json:"accountID"`
-	Network       string            `json:"network"`
-	Title         string            `json:"title"`
-	Type          string            `json:"type"`
-	UnreadCount   int               `json:"unreadCount"`
-	IsArchived    bool              `json:"isArchived"`
-	IsMuted       bool              `json:"isMuted"`
-	IsPinned      bool              `json:"isPinned"`
-	IsLowPriority bool              `json:"isLowPriority"`
-	ReadAloud     string            `json:"readAloud,omitempty"`
-	LastActivity  string            `json:"lastActivity"`
-	Participants  []participantJSON `json:"participants,omitempty"`
+	ID            string `json:"id"`
+	AccountID     string `json:"accountID"`
+	Network       string `json:"network"`
+	Title         string `json:"title"`
+	Type          string `json:"type"`
+	UnreadCount   int    `json:"unreadCount"`
+	IsArchived    bool   `json:"isArchived"`
+	IsMuted       bool   `json:"isMuted"`
+	IsPinned      bool   `json:"isPinned"`
+	IsLowPriority bool   `json:"isLowPriority"`
+	ReadAloud     string `json:"readAloud,omitempty"`
+	LastActivity  string `json:"lastActivity"`
+	// Preview is a one-line preview of the chat's newest message ("You: see you at 5"), left out when the chat has
+	// nothing readable yet.
+	Preview      string            `json:"preview,omitempty"`
+	Participants []participantJSON `json:"participants,omitempty"`
 }
 
 type attachmentJSON struct {
@@ -464,7 +473,39 @@ func (l *lookups) chat(r wireRow) chatJSON {
 		ID: r.RoomID, AccountID: l.accountOf(r.RoomID, r.Network), Network: l.networkName(r.Network), Title: r.Name,
 		Type: typ, UnreadCount: r.Unread, IsArchived: r.Archived, IsMuted: r.Muted, IsPinned: r.Pinned,
 		IsLowPriority: r.LowPriority, ReadAloud: r.ReadAloud, LastActivity: rfc3339(r.LastTS),
+		Preview: rowPreview(r),
 	}
+}
+
+// maxChatPreviewRunes is how much of the newest message a chat's preview keeps.
+const maxChatPreviewRunes = 140
+
+// previewKindLabels name a newest message that has no text of its own (a photo with no caption).
+var previewKindLabels = map[string]string{
+	"image": "Photo", "video": "Video", "audio": "Audio", "file": "File", "sticker": "Sticker", "poll": "Poll",
+	"call": "Call", "timer_change": "Disappearing messages changed",
+}
+
+// rowPreview is the one line a chat list shows under the chat's name: the newest message on one line, led by
+// "You: " when it is mine (or its sender's name in a group), or by the kind's label when it has no text.
+func rowPreview(r wireRow) string {
+	body := strings.Join(strings.Fields(r.Preview), " ")
+	if body == "" {
+		body = previewKindLabels[r.PreviewKind]
+	}
+	if body == "" {
+		return ""
+	}
+	if runes := []rune(body); len(runes) > maxChatPreviewRunes {
+		body = strings.TrimSpace(string(runes[:maxChatPreviewRunes])) + "…"
+	}
+	switch {
+	case r.PreviewMine:
+		return "You: " + body
+	case !r.IsDirect && strings.TrimSpace(r.PreviewSenderName) != "":
+		return strings.TrimSpace(r.PreviewSenderName) + ": " + body
+	}
+	return body
 }
 
 // rows is the inbox rows of roomIDs, wherever they are, keyed by room ID.

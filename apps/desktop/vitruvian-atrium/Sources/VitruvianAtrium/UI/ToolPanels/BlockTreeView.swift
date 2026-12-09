@@ -59,6 +59,12 @@ package struct BlockTreeContent: Equatable {
             self.style = style
             self.enabled = enabled
         }
+
+        /// True for an action drawn as its symbol alone: it has one, and
+        /// no words. Its button holds the symbol and nothing beside it.
+        package var iconOnly: Bool {
+            symbol != nil && title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     /// One conversation bubble.
@@ -69,15 +75,20 @@ package struct BlockTreeContent: Equatable {
         package let outgoing: Bool
         package let avatar: ToolPanelImage?
         package let caption: String?
+        /// The text read as Markdown, when the tool asked for that
+        /// (`MessageBlock.markdown`) and it has something to format; nil
+        /// draws `text` exactly as written.
+        package let markdown: [MessageMarkdownBlock]?
 
         package init(sender: String? = nil, text: String, timestamp: String? = nil, outgoing: Bool = false,
-                     avatar: ToolPanelImage? = nil, caption: String? = nil) {
+                     avatar: ToolPanelImage? = nil, caption: String? = nil, markdown: [MessageMarkdownBlock]? = nil) {
             self.sender = sender
             self.text = text
             self.timestamp = timestamp
             self.outgoing = outgoing
             self.avatar = avatar
             self.caption = caption
+            self.markdown = markdown
         }
     }
 
@@ -174,24 +185,42 @@ package struct BlockTreeContent: Equatable {
     /// The height of a spacer that does not say, in points.
     package static let spacerSize = 8.0
 
+    /// The blocks pinned above the page's scrolling middle
+    /// (`UITree.header`); empty for a page with none.
+    package let header: [Item]
+    /// The page's blocks, the part that scrolls when the page is taller
+    /// than its place.
     package let items: [Item]
+    /// The blocks pinned below the scrolling middle (`UITree.footer`).
+    package let footer: [Item]
     package let scrollToBottom: Bool
+
+    /// Every item, as one column reads them: the header's, the blocks',
+    /// then the footer's. Each item's `id` is its place in this order, so
+    /// no two of a page share one.
+    package var allItems: [Item] { header + items + footer }
+
+    /// Whether the page pins anything above or below its blocks.
+    package var hasBars: Bool { !header.isEmpty || !footer.isEmpty }
 
     /// The page with only the items of `ids`, in order: what a search of
     /// an extension's settings sheet keeps of it.
     package func keeping(_ ids: Set<Int>) -> BlockTreeContent {
-        BlockTreeContent(items: items.filter { ids.contains($0.id) }, scrollToBottom: scrollToBottom)
+        BlockTreeContent(header: header.filter { ids.contains($0.id) }, items: items.filter { ids.contains($0.id) },
+                         footer: footer.filter { ids.contains($0.id) }, scrollToBottom: scrollToBottom)
     }
 
-    private init(items: [Item], scrollToBottom: Bool = false) {
+    private init(header: [Item], items: [Item], footer: [Item], scrollToBottom: Bool = false) {
+        self.header = header
         self.items = items
+        self.footer = footer
         self.scrollToBottom = scrollToBottom
     }
 
     /// The page's sections, in order: each section heading's words and the
     /// `id` of its item, its place in the page.
     package var sections: [(title: String, index: Int)] {
-        items.compactMap { item in
+        allItems.compactMap { item in
             guard case .heading(let title, section: true) = item.kind else { return nil }
             return (title, item.id)
         }
@@ -295,8 +324,14 @@ package struct BlockTreeContent: Equatable {
             return Row(id: id, title: words(title) ?? "", subtitle: words(subtitle), symbol: icon,
                        trailing: words(trailing), avatar: avatarImg, badge: words(badge), emphasis: emphasis ?? false)
         }
-        var items: [Item] = []
-        for (index, block) in tree.blocks.enumerated() {
+        func read(_ blocks: [UIBlock], from first: Int) -> [Item] {
+            var items: [Item] = []
+            for (offset, block) in blocks.enumerated() {
+                if let kind = kind(of: block) { items.append(Item(id: first + offset, kind: kind)) }
+            }
+            return items
+        }
+        func kind(of block: UIBlock) -> Kind? {
             let kind: Kind?
             switch block.content {
             case .text(let text):
@@ -356,18 +391,29 @@ package struct BlockTreeContent: Equatable {
                               enabled: chips.enabled ?? true, help: words(chips.help))
             case .actions(let actions):
                 kind = .actions(id: block.id ?? "", items: actions.items.map { item in
+                    // An empty symbol is none: the button is not drawn
+                    // with a blank image.
                     Action(id: item.id, title: ToolOwnWords.oneLine(item.title.text(for: language)),
-                           symbol: item.icon, style: item.style ?? .plain, enabled: item.enabled ?? true)
+                           symbol: item.icon.flatMap { $0.isEmpty ? nil : $0 }, style: item.style ?? .plain,
+                           enabled: item.enabled ?? true)
                 })
             case .message(let msg):
                 let avatarImg = msg.avatar.flatMap { src in folder.flatMap { ToolPanelImage.resolve(src, in: $0) } }
-                kind = .message(Message(sender: words(msg.sender), text: words(msg.text) ?? "",
+                let text = words(msg.text) ?? ""
+                kind = .message(Message(sender: words(msg.sender), text: text,
                                         timestamp: words(msg.timestamp), outgoing: msg.outgoing ?? false,
-                                        avatar: avatarImg, caption: words(msg.caption)))
+                                        avatar: avatarImg, caption: words(msg.caption),
+                                        markdown: msg.markdown == true
+                                            ? MessageMarkdown.blocks(text, linkSchemes: ToolPanelHost.linkSchemes)
+                                            : nil))
             }
-            if let kind { items.append(Item(id: index, kind: kind)) }
+            return kind
         }
-        self.items = items
+        let header = tree.header ?? []
+        let footer = tree.footer ?? []
+        self.header = read(header, from: 0)
+        self.items = read(tree.blocks, from: header.count)
+        self.footer = read(footer, from: header.count + tree.blocks.count)
         self.scrollToBottom = tree.scrollToBottom ?? false
     }
 }
@@ -398,12 +444,63 @@ private struct BlockMetrics {
     var secondary: Color { size == .island ? Color.white.opacity(0.62) : Color.secondary }
     var tertiary: Color { size == .island ? Color.white.opacity(0.42) : Color(nsColor: .tertiaryLabelColor) }
     var monospaced: Font { size == .island ? .system(size: 10.5, design: .monospaced) : .caption.monospaced() }
+    /// The line between a page's pinned bars and its scrolling middle.
+    var hairline: Color { size == .island ? Color.white.opacity(0.14) : Color.primary.opacity(0.12) }
+    /// A link's colour in a message: the accent, lighter on the island's black.
+    var link: Color { size == .island ? Color(red: 0.55, green: 0.75, blue: 1) : Color.accentColor }
+}
+
+/// A thin line across a page, between its pinned bars and its middle.
+private struct Hairline: View {
+    let color: Color
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        Rectangle().fill(color).frame(height: 1 / max(scale, 1)).accessibilityHidden(true)
+    }
 }
 
 /// A page a tool sent, drawn with the app's own controls. A tool's words
-/// are drawn as plain text with a line limit, never as markdown and never
-/// as a link of their own.
+/// are drawn as plain text with a line limit, never as a link of their
+/// own; only a message the tool marks as Markdown is read as Markdown
+/// (`MessageMarkdown`), and its links open only web and mail addresses.
 package struct BlockTreeView: View {
+    /// How a page is laid out in its place.
+    package enum Layout: Equatable, Sendable {
+        /// One column: the header, the blocks, then the footer, with a
+        /// hairline between each part. The place the page is drawn in
+        /// scrolls it, if anything does.
+        case stacked
+        /// The header stays at the top and the footer at the bottom; only
+        /// the blocks between them scroll.
+        case pinned(PinnedStyle)
+    }
+
+    /// How a pinned page sits in its place.
+    package struct PinnedStyle: Equatable, Sendable {
+        /// The room around the page's parts, inside the scrolling middle.
+        package let inset: CGFloat
+        /// More room under the last part, so its last row clears the
+        /// place's edge.
+        package let bottomRoom: CGFloat
+        package let showsIndicators: Bool
+        /// The middle fades where more of it lies beyond an edge, as the
+        /// island's pages do.
+        package let fadesEdges: Bool
+
+        package init(inset: CGFloat, bottomRoom: CGFloat, showsIndicators: Bool, fadesEdges: Bool) {
+            self.inset = inset
+            self.bottomRoom = bottomRoom
+            self.showsIndicators = showsIndicators
+            self.fadesEdges = fadesEdges
+        }
+
+        /// The island's page: edge to edge, no scroll bar, faded edges.
+        package static let island = PinnedStyle(inset: 0, bottomRoom: NotchLayout.scrollBottomPadding,
+                                                showsIndicators: false, fadesEdges: true)
+        /// A tool's window: 16 points of room, the system's scroll bar.
+        package static let window = PinnedStyle(inset: 16, bottomRoom: 0, showsIndicators: true, fadesEdges: false)
+    }
     package let content: BlockTreeContent
     package let size: BlockTreeContent.Size
     /// What the person did: the block's id, the event, and its value.
@@ -423,13 +520,15 @@ package struct BlockTreeView: View {
     /// place its row of links scrolls to and lights up for.
     private let marksSections: Bool
     /// Which page of its panel this is: the host counts every page a tool
-    /// sends, the same as the last or not. A new one ends the chips' picks.
+    /// sends, the same as the last or not. A new one ends the chips' picks,
+    /// and scrolls a page that asks to its bottom.
     private let revision: Int
+    private let layout: Layout
 
     package init(content: BlockTreeContent, size: BlockTreeContent.Size,
                  act: @escaping (String, UIEventKind, JSONValue?) -> Void, follow: @escaping (URL) -> Void,
                  focus: FocusState<ExternalToolDetail.Focus?>.Binding? = nil, marksSections: Bool = false,
-                 revision: Int = 0) {
+                 revision: Int = 0, layout: Layout = .stacked) {
         self.content = content
         self.size = size
         self.act = act
@@ -437,6 +536,7 @@ package struct BlockTreeView: View {
         self.focus = focus
         self.marksSections = marksSections
         self.revision = revision
+        self.layout = layout
         _pending = State(initialValue: PendingFields())
     }
 
@@ -446,15 +546,73 @@ package struct BlockTreeView: View {
     private var metrics: BlockMetrics { BlockMetrics(size: size) }
 
     package var body: some View {
+        Group {
+            switch layout {
+            case .stacked: stacked
+            case .pinned(let style): pinned(style)
+            }
+        }
+        .foregroundStyle(size == .island ? Color.white : Color.primary)
+    }
+
+    /// The page in one column; a page with no bars is its blocks alone.
+    private var stacked: some View {
         VStack(alignment: .leading, spacing: metrics.spacing) {
-            ForEach(content.items) { item in
+            if !content.header.isEmpty {
+                column(content.header)
+                Hairline(color: metrics.hairline)
+            }
+            if !content.items.isEmpty || !content.hasBars {
+                column(content.items)
+            }
+            if !content.footer.isEmpty {
+                Hairline(color: metrics.hairline)
+                column(content.footer)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The header pinned above, the footer pinned below, and the blocks
+    /// scrolling between them, to their bottom when the page asks.
+    private func pinned(_ style: PinnedStyle) -> some View {
+        VStack(spacing: 0) {
+            if !content.header.isEmpty {
+                column(content.header)
+                    .padding(.horizontal, style.inset)
+                    .padding(.top, style.inset)
+                    .padding(.bottom, metrics.spacing)
+                Hairline(color: metrics.hairline)
+            }
+            ToolScrollView(scrollToBottom: content.scrollToBottom, revision: revision,
+                           showsIndicators: style.showsIndicators) {
+                column(content.items)
+                    .padding(.horizontal, style.inset)
+                    .padding(.top, content.header.isEmpty ? style.inset : metrics.spacing)
+                    .padding(.bottom, content.footer.isEmpty ? style.inset + style.bottomRoom : metrics.spacing)
+            }
+            .modifier(ToolScrollEdgeFade(on: style.fadesEdges))
+            if !content.footer.isEmpty {
+                Hairline(color: metrics.hairline)
+                column(content.footer)
+                    .padding(.horizontal, style.inset)
+                    .padding(.top, metrics.spacing)
+                    .padding(.bottom, style.inset + style.bottomRoom)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// One part of the page, its items one under the other.
+    private func column(_ items: [BlockTreeContent.Item]) -> some View {
+        VStack(alignment: .leading, spacing: metrics.spacing) {
+            ForEach(items) { item in
                 block(item.kind)
-                    .padding(.top, item.isSection && item.id != content.items.first?.id ? metrics.sectionRoom : 0)
+                    .padding(.top, item.isSection && item.id != items.first?.id ? metrics.sectionRoom : 0)
                     .modifier(SettingsSheetMark(anchor: marksSections && item.isSection ? .panelItem(item.id) : nil))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .foregroundStyle(size == .island ? Color.white : Color.primary)
     }
 
     @ViewBuilder
@@ -701,12 +859,17 @@ package struct BlockTreeView: View {
 
     @ViewBuilder
     private func actionButton(blockID: String, item: BlockTreeContent.Action) -> some View {
+        // An action with a symbol and no words is its symbol alone, with no
+        // empty text beside it; VoiceOver reads the symbol's own name.
         let label = HStack(spacing: 4) {
             if let symbol = item.symbol {
                 Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
             }
-            Text(verbatim: item.title).lineLimit(1)
+            if !item.iconOnly {
+                Text(verbatim: item.title).lineLimit(1)
+            }
         }
+        .padding(.horizontal, item.iconOnly ? 1 : 0)
         let press = { send(blockID, .tap, .string(item.id)) }
         Group {
             switch item.style {
@@ -744,11 +907,15 @@ package struct BlockTreeView: View {
                         .lineLimit(1)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: msg.text)
-                        .font(metrics.body)
-                        .foregroundStyle(size == .island ? Color.white : Color.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                    if let blocks = msg.markdown {
+                        MessageMarkdownText(blocks: blocks, metrics: metrics, follow: follow)
+                    } else {
+                        Text(verbatim: msg.text)
+                            .font(metrics.body)
+                            .foregroundStyle(size == .island ? Color.white : Color.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
                     if let timestamp = msg.timestamp, !timestamp.isEmpty {
                         Text(verbatim: timestamp)
                             .font(.system(size: 9.5))
@@ -811,6 +978,83 @@ private struct ChipStyle: ToggleStyle {
         .accessibilityAddTraits(.isToggle)
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
         .accessibilityValue(configuration.isOn ? "1" : "0")
+    }
+}
+
+/// A message's Markdown, block by block: paragraphs and headings, list
+/// items with their markers, quotes behind a bar, code in a box. Its words
+/// carry their bold, italic, strikethrough, code and links; a link opens
+/// through the page's `follow`, and only when it is a web or mail address.
+private struct MessageMarkdownText: View {
+    let blocks: [MessageMarkdownBlock]
+    let metrics: BlockMetrics
+    let follow: (URL) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                quoted(block.quoteDepth) { line(block) }
+            }
+        }
+        .tint(metrics.link)
+        .environment(\.openURL, OpenURLAction { url in
+            if MessageMarkdown.allows(url, linkSchemes: ToolPanelHost.linkSchemes) { follow(url) }
+            return .handled
+        })
+    }
+
+    @ViewBuilder
+    private func line(_ block: MessageMarkdownBlock) -> some View {
+        switch block.kind {
+        case .paragraph:
+            words(block).font(metrics.body)
+        case .heading(let level):
+            words(block).font(level <= 2 ? metrics.heading : metrics.body.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+        case .bullet(let marker, let depth):
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(verbatim: marker).font(metrics.body).foregroundStyle(metrics.secondary).monospacedDigit()
+                    .accessibilityHidden(true)
+                words(block).font(metrics.body)
+            }
+            .padding(.leading, CGFloat(max(depth - 1, 0)) * 12)
+        case .code:
+            words(block).font(metrics.monospaced)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(metrics.fill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        case .rule:
+            Hairline(color: metrics.hairline).padding(.vertical, 2)
+        }
+    }
+
+    /// A block's words. Words with a link are not selectable, so a click
+    /// on the link opens it.
+    @ViewBuilder
+    private func words(_ block: MessageMarkdownBlock) -> some View {
+        let text = Text(block.text).fixedSize(horizontal: false, vertical: true)
+        if block.hasLink {
+            text
+        } else {
+            text.textSelection(.enabled)
+        }
+    }
+
+    /// `content` behind a bar for each quote it is in.
+    @ViewBuilder
+    private func quoted(_ depth: Int, @ViewBuilder _ content: () -> some View) -> some View {
+        if depth > 0 {
+            HStack(alignment: .top, spacing: 6) {
+                ForEach(0..<depth, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 1, style: .continuous).fill(metrics.tertiary).frame(width: 2)
+                }
+                content().foregroundStyle(metrics.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            content()
+        }
     }
 }
 

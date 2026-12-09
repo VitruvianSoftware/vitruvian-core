@@ -158,18 +158,21 @@ type InitializeParams struct {
 	// by name: ui.status, ui.choice, preferences.options,
 	// ui.status.activity, ui.open.settings, ui.chips, ui.sections,
 	// notify.notice, ui.slot, preferences.folder, ui.actions,
-	// ui.messages, ui.richRows, ui.composer. A name the tool does not
-	// know is ignored. An app before 3.48 sends none, and has none of
-	// them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first
-	// four, 3.58 and later at least the first five. ui.chips is the chips
-	// block; ui.sections is section on a heading and help on a control.
-	// notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for
-	// a tool whose manifest declares contributes.slot; preferences.folder
-	// is picker: folder on a text preference; ui.actions is the actions
-	// block; ui.messages is the message block; ui.richRows is avatar,
-	// badge and emphasis on rows and list rows; ui.composer is
-	// submitTitle, submitIcon and clearOnSubmit on a field, plus
-	// scrollToBottom on uiTree.
+	// ui.messages, ui.richRows, ui.composer, ui.pinnedBars,
+	// ui.messageMarkdown. A name the tool does not know is ignored. An
+	// app before 3.48 sends none, and has none of them; 3.48 and 3.49
+	// send the first three, 3.50 to 3.57 the first four, 3.58 and later
+	// at least the first five. ui.chips is the chips block; ui.sections
+	// is section on a heading and help on a control. notify.notice is
+	// notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose
+	// manifest declares contributes.slot; preferences.folder is picker:
+	// folder on a text preference; ui.actions is the actions block;
+	// ui.messages is the message block; ui.richRows is avatar, badge and
+	// emphasis on rows and list rows; ui.composer is submitTitle,
+	// submitIcon and clearOnSubmit on a field, plus scrollToBottom on
+	// uiTree; ui.pinnedBars is header and footer on uiTree, pinned above
+	// and below the scrolling blocks; ui.messageMarkdown is markdown on
+	// the message block.
 	Features []string `json:"features,omitempty"`
 }
 
@@ -559,13 +562,25 @@ type UIStatusParams struct {
 // JSON, an image written into it included: the app does not draw a larger
 // one, and the tool's log says so.
 type UITree struct {
-	// The blocks, at most 200.
+	// The blocks, at most 200, header and footer counted in.
 	Blocks []UIBlock `json:"blocks"`
 
 	// True: scroll the panel to its bottom when this page loads or
 	// updates, useful for conversation threads. Ignored by apps without
 	// ui.composer.
 	ScrollToBottom *bool `json:"scrollToBottom,omitempty"`
+
+	// Blocks pinned above the scrolling blocks, such as a title bar: they
+	// stay put while blocks scroll. header, blocks and footer together
+	// hold at most 200 blocks. An app without ui.pinnedBars draws them
+	// inline, above blocks.
+	Header []UIBlock `json:"header,omitempty"`
+
+	// Blocks pinned below the scrolling blocks, such as a composer: they
+	// stay put while blocks scroll. header, blocks and footer together
+	// hold at most 200 blocks. An app without ui.pinnedBars draws them
+	// inline, below blocks.
+	Footer []UIBlock `json:"footer,omitempty"`
 }
 
 // MarshalJSON writes UITree with an empty list or map, not null, for
@@ -1129,6 +1144,11 @@ type MessageBlock struct {
 	// A quiet metadata line under the bubble, such as reactions or edited
 	// status.
 	Caption UIText `json:"caption,omitempty"`
+
+	// True: text is inline Markdown (bold, italic, code, links,
+	// strikethrough), drawn styled. False or left out: plain text. An app
+	// without ui.messageMarkdown draws the text as written.
+	Markdown *bool `json:"markdown,omitempty"`
 }
 
 // Manifest: The file vitruvian-tool.json at the top of a tool's folder. It

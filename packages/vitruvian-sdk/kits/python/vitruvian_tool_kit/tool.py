@@ -114,6 +114,12 @@ class Feature:
     COMPOSER = "ui.composer"
     """Optional `submitTitle`, `submitIcon` and `clearOnSubmit` on `field`,
     plus `scrollToBottom` on `UITree`."""
+    PINNED_BARS = "ui.pinnedBars"
+    """Optional `header` and `footer` on `UITree`: blocks pinned above and
+    below the scrolling blocks. An app without it draws them inline."""
+    MESSAGE_MARKDOWN = "ui.messageMarkdown"
+    """Optional `markdown` on the `message` block: its text is inline
+    Markdown, drawn styled. An app without it draws the text as written."""
 
 
 class CommandRefused(Exception):

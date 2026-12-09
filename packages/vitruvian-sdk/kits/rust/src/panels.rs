@@ -297,8 +297,34 @@ macro_rules! tree {
     ($($block:expr),* $(,)?) => {{
         let mut blocks: Vec<$crate::UiBlock> = Vec::new();
         $( $crate::IntoBlocks::into_blocks($block, &mut blocks); )*
-        $crate::UiTree { blocks, scroll_to_bottom: None }
+        $crate::UiTree { blocks, ..$crate::UiTree::default() }
     }};
+}
+
+impl UiTree {
+    /// The page with `header` pinned above its blocks, which scroll beneath
+    /// it. An empty header is left out. Needs [`crate::features::PINNED_BARS`];
+    /// an app without it draws the header inline. Header, blocks and footer
+    /// together hold at most 200 blocks.
+    ///
+    /// ```
+    /// use vitruvian_tool_kit::{heading, message, tree};
+    /// let page = tree![message("Hi")].with_header(tree![heading("Thread")].blocks);
+    /// assert_eq!(page.header.map(|h| h.len()), Some(1));
+    /// ```
+    pub fn with_header(mut self, header: Vec<UiBlock>) -> UiTree {
+        self.header = (!header.is_empty()).then_some(header);
+        self
+    }
+
+    /// The page with `footer` pinned below its blocks, which scroll above
+    /// it, as a composer is. An empty footer is left out. Needs
+    /// [`crate::features::PINNED_BARS`]; an app without it draws the footer
+    /// inline.
+    pub fn with_footer(mut self, footer: Vec<UiBlock>) -> UiTree {
+        self.footer = (!footer.is_empty()).then_some(footer);
+        self
+    }
 }
 
 impl UiBlock {
@@ -1027,6 +1053,14 @@ impl Message {
 
     pub fn caption(mut self, caption: impl Into<UiText>) -> Message {
         self.own().caption = Some(caption.into());
+        self
+    }
+
+    /// True: the text is inline Markdown, drawn styled. Needs
+    /// [`crate::features::MESSAGE_MARKDOWN`]; an app without it draws the
+    /// text as written.
+    pub fn markdown(mut self, markdown: bool) -> Message {
+        self.own().markdown = Some(markdown);
         self
     }
 

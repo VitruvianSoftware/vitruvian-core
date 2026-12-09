@@ -117,6 +117,12 @@ const (
 	// FeatureComposer is submitTitle, submitIcon and clearOnSubmit on a
 	// field, plus scrollToBottom on uiTree.
 	FeatureComposer = "ui.composer"
+	// FeaturePinnedBars is header and footer on uiTree: blocks pinned above
+	// and below the scrolling blocks. An app without it draws them inline.
+	FeaturePinnedBars = "ui.pinnedBars"
+	// FeatureMessageMarkdown is markdown on the message block: its text is
+	// inline Markdown, drawn styled. An app without it draws it as written.
+	FeatureMessageMarkdown = "ui.messageMarkdown"
 )
 
 // Supports is whether this app has something a later release added to the

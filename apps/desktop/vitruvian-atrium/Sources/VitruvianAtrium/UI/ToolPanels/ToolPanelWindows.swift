@@ -105,20 +105,17 @@ package final class ToolPanelWindows: NSObject, NSWindowDelegate {
 }
 
 /// A window's page of blocks: as tall as it is, up to the most a window
-/// shows; past that it scrolls.
+/// shows; past that its blocks scroll, between its header and footer, which
+/// stay put.
 private struct ToolPanelWindowContent: View {
     let key: ToolPanelHost.Key
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            page
-            ToolScrollView(key: key) { page }
+            ToolPanelView(key: key, size: .standard).padding(16)
+            ToolPanelView(key: key, size: .standard, pinned: .window)
         }
         .frame(width: ToolPanelWindowLook.blocksWidth)
         .frame(minHeight: ToolPanelWindowLook.blocksHeight.lowerBound, maxHeight: ToolPanelWindowLook.blocksHeight.upperBound)
-    }
-
-    private var page: some View {
-        ToolPanelView(key: key, size: .standard).padding(16)
     }
 }

@@ -521,6 +521,8 @@ impl HubState {
         UiTree {
             blocks,
             scroll_to_bottom: None,
+            header: None,
+            footer: None,
         }
     }
 

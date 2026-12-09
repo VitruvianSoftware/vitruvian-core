@@ -858,6 +858,27 @@ final class PanelTests: XCTestCase {
         XCTAssertEqual(page.blocks.compactMap { $0.id }, ["add", "web", "api", "deploys", "notify", "name", "bar"])
         XCTAssertEqual(UIBlock.kinds.count, 16)
     }
+
+    func testAPageMayPinAHeaderAndAFooterAndSayAMessageInMarkdown() {
+        let page = UITree(scrollToBottom: true) {
+            message(text: "**Hi**", markdown: true)
+            message(text: "plain")
+        } header: {
+            heading("Thread")
+        } footer: {
+            field("reply", placeholder: "Reply", submitTitle: "Send")
+        }
+        XCTAssertEqual(page.header?.map { $0.type }, ["heading"])
+        XCTAssertEqual(page.footer?.map { $0.type }, ["field"])
+        XCTAssertEqual(page.blocks.map { $0.type }, ["message", "message"])
+        guard case .message(let first) = page.blocks[0].content,
+              case .message(let second) = page.blocks[1].content else { return XCTFail("messages") }
+        XCTAssertEqual(first.markdown, true)
+        XCTAssertNil(second.markdown)
+        let bare = UITree(scrollToBottom: nil) { text("x") } header: {} footer: {}
+        XCTAssertNil(bare.header, "an empty header is left out")
+        XCTAssertNil(bare.footer)
+    }
 }
 
 // MARK: - Timers

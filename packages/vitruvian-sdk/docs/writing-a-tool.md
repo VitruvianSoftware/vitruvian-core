@@ -594,8 +594,10 @@ beside the mark), `ui.open.settings` (an answer's `open` may name your
 settings panel), `ui.chips` (the `chips` block), `ui.sections` (a
 heading's `section`, and a control's `help`), `ui.actions` (the `actions`
 block), `ui.messages` (the `message` block and `scrollToBottom`), `ui.richRows`
-(row `avatar`, `badge`, and `emphasis`), and `ui.composer` (a field's
-`submitTitle`, `submitIcon`, and `clearOnSubmit`). Vitruvian Atrium 3.48 and later send
+(row `avatar`, `badge`, and `emphasis`), `ui.composer` (a field's
+`submitTitle`, `submitIcon`, and `clearOnSubmit`), `ui.pinnedBars` (a page's
+`header` and `footer`, pinned above and below the blocks that scroll), and
+`ui.messageMarkdown` (a message's `markdown`). Vitruvian Atrium 3.48 and later send
 it; 3.48 and 3.49 name the first three, 3.50 to 3.57 the first four, and
 3.58 and later at least the first five. An older app sends no `features` at
 all, and has none of them. Ignore a name you do not know.
@@ -1899,6 +1901,20 @@ with no new version:
 | A page has a `message` block or `scrollToBottom` | Its `fallback`, as plain words, scrolled at the top. | Incoming/outgoing message bubbles, anchored to the bottom when `scrollToBottom` is true. |
 | A `row` or list row has `avatar`, `badge`, or `emphasis` | Ignored; draws `title` and `subtitle`. | Circular avatar, count badge pill, and emphasized title with unread indicator. |
 | A `field` has `submitTitle`, `submitIcon`, or `clearOnSubmit` | Plain Return-to-send field without clearing. | Inline send button beside the field, clearing the draft after submit when `clearOnSubmit` is true. |
+
+Pinned bars and Markdown in messages came after them, again with no new
+version:
+
+| What your tool does | An app without `ui.pinnedBars`, `ui.messageMarkdown` | An app that names them |
+|---|---|---|
+| A page has `header` or `footer` | The header's blocks above the page's blocks and the footer's below them, all scrolling together. | The header pinned at the top and the footer at the bottom, with only `blocks` scrolling between them. `header`, `blocks` and `footer` together hold at most 200 blocks. |
+| A `message` has `markdown: true` | The text as written, asterisks and backticks included. So send plain text to an app without it. | Inline Markdown drawn styled: bold, italic, code, links and strikethrough. |
+
+In each kit: Swift `UITree(blocks:header:footer:)`, or `UITree { … } header: { … } footer: { … }`, and
+`message(text:markdown:)`; Go `ui.Pinned(tree, header, footer)` and `ui.MessageOptions{Markdown: true}`;
+Python `tree(..., header=[...], footer=[...])` and `message(..., markdown=True)`; TypeScript
+`tree(blocks, { header, footer })` and `message(text, { markdown: true })`; Rust
+`tree![...].with_header(...).with_footer(...)` and `message(...).markdown(true)`.
 
 - **Never write a preference `type` the manifest's table does not list**,
   such as `"type": "choice"`. Every app refuses the whole tool for a type it

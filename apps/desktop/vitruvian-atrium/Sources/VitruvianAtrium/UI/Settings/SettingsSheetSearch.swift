@@ -174,7 +174,7 @@ package struct SettingsSheetIndex: Equatable {
     /// start with a section of its own; `start` is told of each section.
     private static func page(_ panel: BlockTreeContent?, isWeb: Bool, title: String,
                              start: (String, Anchor) -> Void) -> [Entry] {
-        let items = isWeb ? [] : panel?.items ?? []
+        let items = isWeb ? [] : panel?.allItems ?? []
         if items.first?.isSection != true {
             start(title, .panel)
         }

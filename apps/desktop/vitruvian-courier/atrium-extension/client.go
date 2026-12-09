@@ -49,6 +49,8 @@ type Chat struct {
 	IsPinned      bool   `json:"isPinned"`
 	IsLowPriority bool   `json:"isLowPriority"`
 	LastActivity  string `json:"lastActivity"`
+	// Preview is a one-line preview of the newest message (empty from an older Courier).
+	Preview string `json:"preview,omitempty"`
 }
 
 // Participant mirrors Courier's participant entry from get_chat.

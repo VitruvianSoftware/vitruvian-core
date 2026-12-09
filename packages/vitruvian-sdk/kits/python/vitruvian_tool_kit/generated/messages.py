@@ -264,7 +264,7 @@ class InitializeParams:
     data_folder: str
     """The folder the tool may keep its own files in. It is also the folder the tool is started in."""
     features: Optional[List[str]] = None
-    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree."""
+    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "initializeParams") -> "InitializeParams":
@@ -1016,9 +1016,13 @@ class UITree:
     """A page: blocks, drawn one under the other. At most 262,144 bytes as JSON, an image written into it included: the app does not draw a larger one, and the tool's log says so."""
 
     blocks: List[UIBlock]
-    """The blocks, at most 200."""
+    """The blocks, at most 200, header and footer counted in."""
     scroll_to_bottom: Optional[bool] = None
     """True: scroll the panel to its bottom when this page loads or updates, useful for conversation threads. Ignored by apps without ui.composer."""
+    header: Optional[List[UIBlock]] = None
+    """Blocks pinned above the scrolling blocks, such as a title bar: they stay put while blocks scroll. header, blocks and footer together hold at most 200 blocks. An app without ui.pinnedBars draws them inline, above blocks."""
+    footer: Optional[List[UIBlock]] = None
+    """Blocks pinned below the scrolling blocks, such as a composer: they stay put while blocks scroll. header, blocks and footer together hold at most 200 blocks. An app without ui.pinnedBars draws them inline, below blocks."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "uiTree") -> "UITree":
@@ -1026,6 +1030,8 @@ class UITree:
         return cls(
             blocks=[UIBlock.from_json(item, where + ".blocks" + f"[{index}]") for index, item in enumerate(_array(_required(found, "blocks", where), where + ".blocks"))],
             scroll_to_bottom=None if found.get("scrollToBottom") is None else _boolean(found["scrollToBottom"], where + ".scrollToBottom"),
+            header=None if found.get("header") is None else [UIBlock.from_json(item, where + ".header" + f"[{index}]") for index, item in enumerate(_array(found["header"], where + ".header"))],
+            footer=None if found.get("footer") is None else [UIBlock.from_json(item, where + ".footer" + f"[{index}]") for index, item in enumerate(_array(found["footer"], where + ".footer"))],
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -1033,6 +1039,10 @@ class UITree:
         out["blocks"] = [item.to_json() for item in self.blocks]
         if self.scroll_to_bottom is not None:
             out["scrollToBottom"] = self.scroll_to_bottom
+        if self.header is not None:
+            out["header"] = [item.to_json() for item in self.header]
+        if self.footer is not None:
+            out["footer"] = [item.to_json() for item in self.footer]
         return out
 
 
@@ -1738,6 +1748,8 @@ class MessageBlock:
     """A circular sender avatar: a file in the tool's folder, or a data: address of a PNG or JPEG."""
     caption: Optional[UIText] = None
     """A quiet metadata line under the bubble, such as reactions or edited status."""
+    markdown: Optional[bool] = None
+    """True: text is inline Markdown (bold, italic, code, links, strikethrough), drawn styled. False or left out: plain text. An app without ui.messageMarkdown draws the text as written."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "messageBlock") -> "MessageBlock":
@@ -1749,6 +1761,7 @@ class MessageBlock:
             outgoing=None if found.get("outgoing") is None else _boolean(found["outgoing"], where + ".outgoing"),
             avatar=None if found.get("avatar") is None else _string(found["avatar"], where + ".avatar"),
             caption=None if found.get("caption") is None else _text(found["caption"], where + ".caption"),
+            markdown=None if found.get("markdown") is None else _boolean(found["markdown"], where + ".markdown"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -1764,4 +1777,6 @@ class MessageBlock:
             out["avatar"] = self.avatar
         if self.caption is not None:
             out["caption"] = self.caption
+        if self.markdown is not None:
+            out["markdown"] = self.markdown
         return out

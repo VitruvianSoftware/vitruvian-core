@@ -620,15 +620,11 @@ package struct NotchView: View {
 
 extension NotchView {
     /// A tool's island page as the island's page, in the room the page has;
-    /// a longer page scrolls in it.
+    /// a longer page scrolls in it, between its pinned header and footer
+    /// when it has them.
     fileprivate func hostedPanel(_ key: ToolPanelHost.Key, height: CGFloat) -> some View {
-        ToolScrollView(key: key, showsIndicators: false) {
-            ToolPanelView(key: key, size: .island)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.bottom, NotchLayout.scrollBottomPadding)
-        }
-        .frame(height: height)
-        .notchScrollEdgeFade()
+        ToolPanelView(key: key, size: .island, pinned: .island)
+            .frame(height: height)
     }
 }
 

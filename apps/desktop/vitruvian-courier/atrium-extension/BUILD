@@ -18,6 +18,7 @@ go_library(
         "client.go",
         "extension.go",
         "main.go",
+        "pinned.go",
     ],
     importpath = "github.com/VitruvianSoftware/vitruvian-core/apps/desktop/vitruvian-courier/atrium-extension",
     visibility = ["//visibility:private"],

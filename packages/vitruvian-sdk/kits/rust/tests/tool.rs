@@ -1051,7 +1051,9 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             features::ACTIONS,
             features::MESSAGES,
             features::RICH_ROWS,
-            features::COMPOSER
+            features::COMPOSER,
+            features::PINNED_BARS,
+            features::MESSAGE_MARKDOWN
         ],
         [
             "ui.status",
@@ -1067,7 +1069,9 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             "ui.actions",
             "ui.messages",
             "ui.richRows",
-            "ui.composer"
+            "ui.composer",
+            "ui.pinnedBars",
+            "ui.messageMarkdown"
         ]
     );
     assert_eq!(
@@ -1532,4 +1536,20 @@ fn rich_native_blocks_round_trip() {
             .clear_on_submit(true),
     ];
     assert_eq!(page.blocks.len(), 4);
+}
+
+#[test]
+fn pinned_bars_and_message_markdown_are_written() {
+    use vitruvian_tool_kit::message;
+    let page = tree![message("**Hi**").markdown(true), message("plain")]
+        .with_header(tree![heading("Thread")].blocks)
+        .with_footer(tree![field("reply").submit_title("Send")].blocks);
+    let json = serde_json::to_value(&page).unwrap();
+    assert_eq!(json["header"][0]["type"], "heading");
+    assert_eq!(json["footer"][0]["type"], "field");
+    assert_eq!(json["blocks"][0]["markdown"], true);
+    assert!(json["blocks"][1].get("markdown").is_none());
+    let bare = serde_json::to_value(tree![text("x")].with_header(Vec::new())).unwrap();
+    assert!(bare.get("header").is_none(), "an empty header is left out");
+    assert!(bare.get("footer").is_none());
 }

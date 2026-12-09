@@ -307,11 +307,13 @@ extension UIBlock {
     /// One conversation message bubble.
     ///
     /// An app without `.messages` does not know this kind and draws `fallback`.
+    /// `markdown: true` draws `text` as inline Markdown in an app with
+    /// `.messageMarkdown`; one without it draws the text as written.
     public static func message(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
                                outgoing: Bool? = nil, avatar: String? = nil, caption: UIText? = nil,
-                               fallback: UIText? = nil) -> UIBlock {
+                               markdown: Bool? = nil, fallback: UIText? = nil) -> UIBlock {
         let block = MessageBlock(sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
-                                 avatar: avatar, caption: caption)
+                                 avatar: avatar, caption: caption, markdown: markdown)
         return UIBlock(fallback: fallback ?? block.saidPlainly, .message(block))
     }
 }
@@ -444,9 +446,9 @@ public func actions(_ id: String, items: [UIAction], fallback: UIText? = nil) ->
 
 public func message(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
                     outgoing: Bool? = nil, avatar: String? = nil, caption: UIText? = nil,
-                    fallback: UIText? = nil) -> UIBlock {
+                    markdown: Bool? = nil, fallback: UIText? = nil) -> UIBlock {
     .message(sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
-             avatar: avatar, caption: caption, fallback: fallback)
+             avatar: avatar, caption: caption, markdown: markdown, fallback: fallback)
 }
 
 /// Writes a page as the blocks it holds, one under the other:
@@ -471,5 +473,23 @@ public enum UITreeBuilder {
 extension UITree {
     public init(scrollToBottom: Bool? = nil, @UITreeBuilder _ blocks: () -> [UIBlock]) {
         self.init(blocks: blocks(), scrollToBottom: scrollToBottom)
+    }
+
+    /// A page with blocks pinned above and below the ones that scroll:
+    ///
+    ///     UITree(scrollToBottom: true) {
+    ///         message(text: "Hi")
+    ///     } header: {
+    ///         heading("Thread")
+    ///     } footer: {
+    ///         field("reply", placeholder: "Reply", submitTitle: "Send")
+    ///     }
+    ///
+    /// An app without `.pinnedBars` draws the header and footer inline.
+    public init(scrollToBottom: Bool? = nil, @UITreeBuilder _ blocks: () -> [UIBlock],
+                @UITreeBuilder header: () -> [UIBlock], @UITreeBuilder footer: () -> [UIBlock]) {
+        let header = header(), footer = footer()
+        self.init(blocks: blocks(), scrollToBottom: scrollToBottom,
+                  header: header.isEmpty ? nil : header, footer: footer.isEmpty ? nil : footer)
     }
 }

@@ -33,6 +33,7 @@ type chatOut struct {
 	IsLowPriority bool             `json:"isLowPriority"`
 	ReadAloud     string           `json:"readAloud"`
 	LastActivity  string           `json:"lastActivity"`
+	Preview       string           `json:"preview"`
 	Participants  []participantOut `json:"participants"`
 }
 
@@ -716,6 +717,21 @@ func TestShortQueriesSayWhatTheyNeed(t *testing.T) {
 	require.Len(t, full.Messages, 3)
 	require.Nil(t, full.Note, "messages were searched")
 	require.Contains(t, fails(t, sess, "search", map[string]any{"query": "🙂"}), "no letters or numbers")
+}
+
+// A chat answers with a preview of its newest message, taken from the row inbox.list already returns.
+func TestChatsCarryNewestMessagePreview(t *testing.T) {
+	w := newWorld(t, 3)
+	sess := w.session(t, false)
+
+	var page chatsPage
+	ok(t, sess, "search_chats", nil, &page)
+	require.Len(t, page.Chats, 1)
+	require.Contains(t, page.Chats[0].Preview, "message 2", "the newest of the three")
+
+	var got chatOut
+	ok(t, sess, "get_chat", map[string]any{"chatID": w.room}, &got)
+	require.Equal(t, page.Chats[0].Preview, got.Preview)
 }
 
 func TestChatReadAloudOmittedWhenDefaultAndExposedWhenSet(t *testing.T) {

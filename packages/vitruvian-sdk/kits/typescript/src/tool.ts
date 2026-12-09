@@ -101,6 +101,10 @@ export const Feature = {
   richRows: "ui.richRows",
   /** Optional `submitTitle`, `submitIcon` and `clearOnSubmit` on `field`, plus `scrollToBottom` on `UITree`. */
   composer: "ui.composer",
+  /** Optional `header` and `footer` on `UITree`: blocks pinned above and below the scrolling blocks. An app without it draws them inline. */
+  pinnedBars: "ui.pinnedBars",
+  /** Optional `markdown` on the `message` block: its text is inline Markdown, drawn styled. An app without it draws the text as written. */
+  messageMarkdown: "ui.messageMarkdown",
 } as const;
 
 /** A command that will not run. Throw it from a handler; the app is answered with -32010 and `message`. */

@@ -404,8 +404,11 @@ def message(
     avatar: Optional[str] = None,
     caption: Optional[UIText] = None,
     fallback: Optional[UIText] = None,
+    markdown: Optional[bool] = None,
 ) -> UIBlock:
-    """One conversation message bubble."""
+    """One conversation message bubble. `markdown=True` draws the text as
+    inline Markdown in an app with `Feature.MESSAGE_MARKDOWN`; one without
+    it draws the text as written."""
     return UIBlock(
         "message",
         MessageBlock(
@@ -415,6 +418,7 @@ def message(
             outgoing=outgoing,
             avatar=avatar,
             caption=caption,
+            markdown=markdown,
         ),
         fallback=_message_plainly(sender, text_value) if fallback is None else fallback,
     )
@@ -492,7 +496,12 @@ def _said_plainly(
     }
 
 
-def tree(*blocks: Optional[UIBlock], scroll_to_bottom: Optional[bool] = None) -> UITree:
+def tree(
+    *blocks: Optional[UIBlock],
+    scroll_to_bottom: Optional[bool] = None,
+    header: Optional[List[Optional[UIBlock]]] = None,
+    footer: Optional[List[Optional[UIBlock]]] = None,
+) -> UITree:
     """A page as the blocks it holds, one under the other. A block that is
     None is left out, so a page may be written with
     `text("That is a lot") if count > 9 else None`:
@@ -503,8 +512,20 @@ def tree(*blocks: Optional[UIBlock], scroll_to_bottom: Optional[bool] = None) ->
             button("add", "Add one", style="prominent"),
             text("That is a lot", style="caption") if count > 9 else None,
         )
+
+    `header` and `footer` are blocks pinned above and below the ones that
+    scroll, in an app with `Feature.PINNED_BARS`; one without it draws them
+    inline. An empty one is left out. All three together hold at most 200
+    blocks.
     """
+
+    def kept(part: Optional[List[Optional[UIBlock]]]) -> Optional[List[UIBlock]]:
+        held = [block for block in part or [] if block is not None]
+        return held or None
+
     return UITree(
         blocks=[block for block in blocks if block is not None],
         scroll_to_bottom=scroll_to_bottom,
+        header=kept(header),
+        footer=kept(footer),
     )

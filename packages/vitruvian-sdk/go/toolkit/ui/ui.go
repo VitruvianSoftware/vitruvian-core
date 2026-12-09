@@ -70,13 +70,40 @@ const Unknown = -1.0
 // Tree is a page as the blocks it holds, one under the other. A block that
 // is nothing, as If gives for a false condition, is left out.
 func Tree(blocks ...toolkit.UIBlock) toolkit.UITree {
+	return toolkit.UITree{Blocks: keep(blocks)}
+}
+
+func keep(blocks []toolkit.UIBlock) []toolkit.UIBlock {
 	kept := make([]toolkit.UIBlock, 0, len(blocks))
 	for _, block := range blocks {
 		if block.Type != "" {
 			kept = append(kept, block)
 		}
 	}
-	return toolkit.UITree{Blocks: kept}
+	return kept
+}
+
+// Pinned is tree with header blocks pinned above its blocks and footer
+// blocks pinned below them, so that only the blocks between scroll. An
+// empty header or footer is left out. Requires toolkit.FeaturePinnedBars;
+// an app without it draws them inline. header, blocks and footer together
+// hold at most 200 blocks.
+func Pinned(tree toolkit.UITree, header, footer []toolkit.UIBlock) toolkit.UITree {
+	tree.Header = nil
+	tree.Footer = nil
+	if kept := keep(header); len(kept) > 0 {
+		tree.Header = kept
+	}
+	if kept := keep(footer); len(kept) > 0 {
+		tree.Footer = kept
+	}
+	return tree
+}
+
+// Blocks is a list of blocks, for a header or footer given to Pinned. A
+// block that is nothing, as If gives for a false condition, is left out.
+func Blocks(blocks ...toolkit.UIBlock) []toolkit.UIBlock {
+	return keep(blocks)
 }
 
 // TreeAtBottom is Tree with scrollToBottom set, for conversation threads
@@ -453,6 +480,9 @@ type MessageOptions struct {
 	Outgoing  bool
 	Avatar    string
 	Caption   toolkit.UIText
+	// Markdown draws the text as inline Markdown. Requires
+	// FeatureMessageMarkdown; an app without it draws the text as written.
+	Markdown  bool
 	Fallback  toolkit.UIText
 }
 
@@ -469,6 +499,10 @@ func Message(body toolkit.UIText, more ...MessageOptions) toolkit.UIBlock {
 		}
 		block.Avatar = some(more[0].Avatar)
 		block.Caption = more[0].Caption
+		if more[0].Markdown {
+			yes := true
+			block.Markdown = &yes
+		}
 		fallback = more[0].Fallback
 	}
 	if fallback == nil {
