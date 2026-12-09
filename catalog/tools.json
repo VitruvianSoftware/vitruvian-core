@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-09T03:09:25Z",
+  "generated": "2026-12-09T03:49:12Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -206,14 +206,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.75",
+      "version": "0.1.76",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.75/VitruvianRemote-0.1.75-tool.zip",
-        "sha256": "aa432a2dd8305619a728468e60dae2b29e17140aff0adb7d6406308f5ad6b903",
-        "size": 5818452
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.76/VitruvianRemote-0.1.76-tool.zip",
+        "sha256": "a0c60b09a965cf2643b61b352d51e8b9aa626eebfbad5576aafaa81271046a65",
+        "size": 6085002
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
@@ -269,6 +269,12 @@
           "id": "shareFileToPhone",
           "title": {
             "en": "Send file to paired phone…"
+          }
+        },
+        {
+          "id": "shareFinderSelection",
+          "title": {
+            "en": "Send Finder selection or copied file to paired phone"
           }
         },
         {
