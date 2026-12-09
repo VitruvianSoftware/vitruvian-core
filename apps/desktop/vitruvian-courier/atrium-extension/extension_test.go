@@ -519,7 +519,9 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 	res = h.call("ui/event", map[string]any{
 		"panel": "inbox", "block": "chats", "event": "tap", "value": chatRowID(targetChatID),
 	})
-	assertValidUITree(t, res["result"].(map[string]any)["tree"])
+	inlineTree := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, inlineTree)
+	assertThreadActionsNearComposer(t, inlineTree, "thread_actions")
 	rawTree, _ = json.Marshal(res["result"])
 	treeStr := string(rawTree)
 	if !strings.Contains(treeStr, `"type":"message"`) || !strings.Contains(treeStr, `"scrollToBottom":true`) {
@@ -571,7 +573,9 @@ func TestPairingRichBlocksAndThreadWorkflow(t *testing.T) {
 	if res["error"] != nil {
 		t.Fatalf("ui/open thread failed: %v", res["error"])
 	}
-	assertValidUITree(t, res["result"].(map[string]any)["tree"])
+	windowTree := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, windowTree)
+	assertThreadActionsNearComposer(t, windowTree, "window_actions")
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "archive"})
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "snooze_1h"})
 	_ = h.call("ui/event", map[string]any{"panel": "thread", "block": "window_actions", "event": "tap", "value": "clear_reminder"})
@@ -650,6 +654,33 @@ func TestProtocolValidatorRejectsMalformedIDs(t *testing.T) {
 		if !isWellFormedProtocolName(id) {
 			t.Errorf("expected id %q to satisfy protocol name rules", id)
 		}
+	}
+}
+
+func assertThreadActionsNearComposer(t *testing.T, treeObj any, actionsID string) {
+	t.Helper()
+	tree := treeObj.(map[string]any)
+	blocks := tree["blocks"].([]any)
+	lastMsgIdx, actionsIdx, replyIdx := -1, -1, -1
+	for i, rawBlock := range blocks {
+		block := rawBlock.(map[string]any)
+		typ, _ := block["type"].(string)
+		id, _ := block["id"].(string)
+		if typ == "message" {
+			lastMsgIdx = i
+		}
+		if typ == "actions" && id == actionsID {
+			actionsIdx = i
+		}
+		if id == "reply" {
+			replyIdx = i
+		}
+	}
+	if lastMsgIdx == -1 || actionsIdx == -1 || replyIdx == -1 {
+		t.Fatalf("expected message (%d), actions %q (%d), and reply (%d) blocks", lastMsgIdx, actionsID, actionsIdx, replyIdx)
+	}
+	if !(lastMsgIdx < actionsIdx && actionsIdx < replyIdx) {
+		t.Fatalf("expected actions %q (%d) after last message (%d) and before reply composer (%d)", actionsID, actionsIdx, lastMsgIdx, replyIdx)
 	}
 }
 
