@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.12](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.11...vitruvian-hub-v0.1.12) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-hub:** read macOS volume via CoreAudio ctypes instead of polling osascript ([#6258](https://github.com/VitruvianSoftware/vitruvian-core/issues/6258)) ([bf54b87](https://github.com/VitruvianSoftware/vitruvian-core/commit/bf54b87c047b12076adb71e5a313b66f871e5f82))
+
 ## [0.1.11](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.10...vitruvian-hub-v0.1.11) (2026-12-09)
 
 
