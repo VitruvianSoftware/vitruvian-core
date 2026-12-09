@@ -320,5 +320,47 @@
     "via": "--ai-voice-remove",
     "phone": "excluded",
     "reason": "Command line only for now, with making voices; a removed voice falls back to the Mac voice."
+  },
+  {
+    "id": "colab-tts-start",
+    "label": "Start Colab TTS work session",
+    "via": "--colab-tts start",
+    "phone": "excluded",
+    "reason": "Command line only: manages an opt-in Google Colab GPU session and loopback SSH tunnel from the Mac."
+  },
+  {
+    "id": "colab-tts-status",
+    "label": "Check Colab TTS work session status",
+    "via": "--colab-tts status",
+    "phone": "excluded",
+    "reason": "Command line only: checks the local loopback SSH tunnel and Colab TTS server health on the Mac."
+  },
+  {
+    "id": "colab-tts-stop",
+    "label": "Stop Colab TTS work session",
+    "via": "--colab-tts stop",
+    "phone": "excluded",
+    "reason": "Command line only: stops the local SSH tunnel and terminates the Google Colab GPU runtime."
+  },
+  {
+    "id": "voice-lab-eval",
+    "label": "Evaluate TTS models in Voice Lab",
+    "via": "--voice-lab eval",
+    "phone": "excluded",
+    "reason": "Command line only: runs batch Colab GPU model comparisons and generates a local HTML report on the Mac."
+  },
+  {
+    "id": "voice-lab-design",
+    "label": "Design an AI voice on Colab GPU",
+    "via": "--voice-lab design",
+    "phone": "excluded",
+    "reason": "Command line only: offloads AI voice design to an ephemeral Colab GPU job on the Mac."
+  },
+  {
+    "id": "voice-lab-clone",
+    "label": "Clone an AI voice with Colab verification",
+    "via": "--voice-lab clone",
+    "phone": "excluded",
+    "reason": "Command line only: cloning needs an audio file on the Mac, the speaker's consent, and Colab GPU verification."
   }
 ]

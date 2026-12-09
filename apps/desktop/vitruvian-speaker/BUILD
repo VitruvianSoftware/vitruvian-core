@@ -14,6 +14,9 @@ swift_library(
     srcs = glob(["Sources/VitruvianSpeakerCore/**/*.swift"]),
     module_name = "VitruvianSpeakerCore",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        "//packages/colab-gpu:ColabGPU",
+    ],
 )
 
 swift_library(
@@ -60,6 +63,7 @@ swift_test(
     deps = [
         ":VitruvianSpeakerCore",
         ":VitruvianSpeakerTestSupport",
+        "//packages/colab-gpu:ColabGPU",
     ],
 )
 

@@ -379,6 +379,56 @@ voice with the speaker's consent.** Use a clear recording of one person, with
 no music behind them, and give the transcript word for word: a wrong
 transcript makes the copy worse.
 
+### Opt-in Colab GPU TTS Work Sessions (`--colab-tts`)
+
+When you want full BF16 CUDA speech quality on Google Colab (or want to run AI
+voices on an Intel Mac), you can start an opt-in Colab work session over a
+loopback-only SSH tunnel (`127.0.0.1`). It requires `google-colab-cli`
+(`colab`, installed via `bazel run //tools/devtool -- install colab`) and an
+authenticated Colab account with an ed25519 or ECDSA SSH key.
+
+```sh
+# Start an L4 GPU session running Qwen3-TTS 1.7B BF16 (auto-expires after 60 min)
+VitruvianSpeaker --colab-tts start --gpu L4 --model qwen3-tts-bf16 --idle-minutes 60
+
+# Check live tunnel PID, expiry, and /health status (supports --json)
+VitruvianSpeaker --colab-tts status [--json]
+
+# Tear down the SSH tunnel and stop the Colab VM
+VitruvianSpeaker --colab-tts stop
+```
+
+While a non-expired session is active, `AIVoiceSpeaker` streams 24 kHz PCM from
+the loopback tunnel (including sending `ref_audio_base64` for saved cloned
+voices). If the session is off, expired, or fails before the first audio chunk,
+Vitruvian Speaker transparently falls back to the local Apple Silicon MLX runtime
+or the Apple system voice. Session metadata is stored with `0600` permissions in
+`<data>/colab-tts-session.json`.
+
+### Offline Voice Lab & Regression Testing (`--voice-lab`)
+
+Use `--voice-lab` to evaluate candidate Colab GPU models side-by-side (for
+example against announcements you flagged with `--sounded-wrong`), or to offload
+voice design and clone verification to an ephemeral Colab GPU job that always
+runs `colab stop` when finished:
+
+```sh
+# Evaluate all flagged clips across Qwen3-TTS BF16, OmniVoice, and F5-TTS
+VitruvianSpeaker --voice-lab eval --flagged --models qwen3-tts-bf16,omnivoice,f5-tts --gpu L4
+
+# Or evaluate specific phrases with a chosen voice and output folder
+VitruvianSpeaker --voice-lab eval --text "The build is green." --voice aiden --output ~/Desktop/voicelab
+
+# Offload VoiceDesign or clone verification to an ephemeral Colab GPU job
+VitruvianSpeaker --voice-lab design "Narrator" "A calm, warm American baritone." --gpu L4
+VitruvianSpeaker --voice-lab clone "Mum" ~/Desktop/mum.m4a "Hello love, ring me back when you can." --gpu L4
+```
+
+`--voice-lab eval` downloads the synthesized WAVs and `report.json` (recording
+`generation_seconds`, `audio_seconds`, `rtf`, `peak_amplitude`, `rms_db`, and
+`clipped_samples`), and writes a self-contained `index.html` side-by-side audio
+player in the output directory.
+
 ---
 
 ## Install

@@ -581,7 +581,9 @@ public class ChatMonitorService: ObservableObject, ChatMonitorControlling {
         // Its AI voice keeps clips only when given one that does (`shared`
         // passes `appAIVoice()`); a test's monitor writes nowhere.
         self.announcer = announcer ?? Announcer(
-            home: home, ai: aiVoice ?? AIVoiceSpeaker(profile: .app()), geminiKey: { secrets.load().geminiApiKey },
+            home: home, ai: aiVoice ?? AIVoiceSpeaker(profile: .app()),
+            aiSupportedCheck: { AIVoicePlatform.isSupported(profile: .app()) },
+            geminiKey: { secrets.load().geminiApiKey },
             speechLockURL: speechLockURL,
             phoneLink: statusFile.map { PhoneLinkStatusFile(url: PhoneLinkStatusFile.url(beside: $0.url, door: .app)) })
         self.statusFile = statusFile

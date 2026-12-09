@@ -49,6 +49,10 @@ public enum VitruvianSpeakerCommandLine {
         /// `--ai-voice-remove`, `--ai-voice-prepare`, and the hidden
         /// `--ai-voice-serve` (`AIVoiceCommand`).
         case aiVoice(Result<AIVoiceCommand, UsageError>)
+        /// `--colab-tts start|status|stop`.
+        case colabTTS(Result<ColabTTSCommand, UsageError>)
+        /// `--voice-lab eval|design|clone`.
+        case voiceLab(Result<VoiceLabCommand, UsageError>)
         /// `--say <text>`; with `--no-history`, `records` is false: it speaks
         /// exactly the same but is not added to the history (a replay).
         case say(String, records: Bool = true)
@@ -128,6 +132,8 @@ public enum VitruvianSpeakerCommandLine {
         // The AI voice's flags come first on the line, so a description
         // or transcript that holds another flag's name is never read as it.
         if let parsed = AIVoiceCommand.parse(arguments) { return .aiVoice(parsed) }
+        if let parsed = ColabTTSCommand.parse(arguments) { return .colabTTS(parsed) }
+        if let parsed = VoiceLabCommand.parse(arguments) { return .voiceLab(parsed) }
         // `--no-history` belongs to `--say` alone; anywhere else it is a
         // usage error, not a command that falls through to the menu bar app.
         if arguments.contains(noHistoryFlag), !arguments.contains("--say") {
@@ -474,6 +480,17 @@ public enum VitruvianSpeakerCommandLine {
                     CLIOutput(exitCode: await AIVoiceSupervisor(options: options).run())
                 }
             }
+        case .colabTTS(.failure(let usage)), .voiceLab(.failure(let usage)):
+            return .now(usageError(usage))
+        case .colabTTS(.success(let colabCommand)):
+            let manager = ColabTTSSessionManager(profile: profile)
+            return headless {
+                await ColabTTSCommands.run(colabCommand, manager: manager)
+            }
+        case .voiceLab(.success(let labCommand)):
+            return headless {
+                await AIVoiceLab.run(labCommand, profile: profile)
+            }
         case .usage(let usage):
             return .now(usageError(usage))
         case .say(let text, let records):
@@ -592,8 +609,12 @@ public enum VitruvianSpeakerCommandLine {
             return TimeLimit(seconds: 60, timedOut: VitruvianSpeakerStateContract.timedOutOutput())
         case .aiVoice(.success(let aiCommand)):
             return aiCommand.timeLimit.map { TimeLimit(seconds: $0, timedOut: timedOut) }
+        case .colabTTS(.success(let colabCommand)):
+            return TimeLimit(seconds: colabCommand.timeLimit, timedOut: timedOut)
+        case .voiceLab(.success(let labCommand)):
+            return TimeLimit(seconds: labCommand.timeLimit, timedOut: timedOut)
         case .app(.success(.loginItem)), .app(.failure), .chatMonitor, .state, .apply(.failure), .help, .version, .location, .usage,
-             .aiVoice(.failure):
+             .aiVoice(.failure), .colabTTS(.failure), .voiceLab(.failure):
             return nil
         }
     }
@@ -1114,6 +1135,8 @@ public enum VitruvianSpeakerCommandLine {
           --chat-monitor start|stop
                                start or stop the chat monitor in the running app
         \(AIVoiceCommand.usageLines)
+        \(ColabTTSCommand.usageLines)
+        \(VoiceLabCommand.usageLines)
           --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
           --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
           --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin

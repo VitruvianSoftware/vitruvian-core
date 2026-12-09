@@ -90,6 +90,12 @@ public struct VitruvianSpeakerProfile: Sendable, Equatable {
     /// (`AIVoiceRuntime`), `<data>/ai-voice-runtime`.
     public var aiVoiceRuntimeURL: URL { dataFolderURL.appendingPathComponent("ai-voice-runtime", isDirectory: true) }
 
+    /// Persisted metadata for an opt-in Colab TTS work session (`<data>/colab-tts-session.json`, mode 0600).
+    public var colabTTSSessionURL: URL { dataFolderURL.appendingPathComponent("colab-tts-session.json") }
+
+    /// Output directory for offline Voice Lab evaluation runs (`<data>/voice-lab`).
+    public var voiceLabURL: URL { dataFolderURL.appendingPathComponent("voice-lab", isDirectory: true) }
+
     /// Pending announcements queued while snoozed, beside the settings.
     public var snoozeQueueURL: URL {
         settingsURL.deletingLastPathComponent().appendingPathComponent(

@@ -259,6 +259,17 @@ usage: VitruvianSpeaker [flag]
   --ai-voice-prepare   install and load the AI voice now, and wait
   --sounded-wrong      keep the last AI-voice announcement's audio and
                        details for a look (in spoken-clips/flagged)
+  --colab-tts start [--gpu L4|A100|H100|T4] [--model qwen3-tts-bf16|omnivoice|f5-tts] [--idle-minutes 60]
+                       start an opt-in Colab GPU TTS work session over loopback SSH
+  --colab-tts status [--json]
+                       check the active Colab TTS session and /health endpoint
+  --colab-tts stop     stop the Colab TTS SSH tunnel and terminate the Colab VM
+  --voice-lab eval [--flagged | --text "<phrase>" ...] [--models qwen3-tts-bf16,omnivoice,f5-tts] [--voice <id>] [--gpu L4] [--output <dir>]
+                       evaluate candidate TTS models on Colab GPU against flagged clips or phrases
+  --voice-lab design "<name>" "<description>" [--gpu L4] [--model qwen3-tts-bf16]
+                       offload AI voice design to a Colab GPU and save to your voice library
+  --voice-lab clone "<name>" <audio file> "<exact transcript>" [--gpu L4] [--model qwen3-tts-bf16|omnivoice]
+                       validate a voice clip, run Colab GPU clone verification, and save it
   --claude-stop-hook   Claude Code Stop hook; reads hook JSON on stdin
   --antigravity-hook   Antigravity Stop hook; reads hook JSON on stdin
   --opencode-hook      OpenCode session.idle plugin; reads messages JSON on stdin

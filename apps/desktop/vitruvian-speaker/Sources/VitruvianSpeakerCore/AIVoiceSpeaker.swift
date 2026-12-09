@@ -74,6 +74,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     public let runtime: AIVoiceRuntime
     public let store: AIVoiceStore
     let streamer: AIVoiceStreaming
+    let remoteStreamer: AIVoiceStreaming
+    let activeColabSession: @Sendable () -> ColabTTSSessionInfo?
     let makePlayer: @Sendable () throws -> PCMStreamPlaying
     let coldStartWait: TimeInterval
     let firstAudioTimeout: TimeInterval
@@ -86,6 +88,9 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     public init(
         runtime: AIVoiceRuntime, store: AIVoiceStore,
         streamer: AIVoiceStreaming? = nil,
+        remoteStreamer: AIVoiceStreaming = LoopbackHTTPStreamer(),
+        colabSessionURL: URL? = nil,
+        activeColabSession: (@Sendable () -> ColabTTSSessionInfo?)? = nil,
         makePlayer: @escaping @Sendable () throws -> PCMStreamPlaying = { try EnginePCMPlayer() },
         coldStartWait: TimeInterval = AIVoiceSpeaker.coldStartWait,
         firstAudioTimeout: TimeInterval = AIVoiceSpeaker.firstAudioTimeout,
@@ -97,6 +102,14 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         self.runtime = runtime
         self.store = store
         self.streamer = streamer ?? UnixSocketHTTP(layout: runtime.layout)
+        self.remoteStreamer = remoteStreamer
+        if let activeColabSession {
+            self.activeColabSession = activeColabSession
+        } else if let colabSessionURL {
+            self.activeColabSession = { ColabTTSSessionManager.loadActiveSession(at: colabSessionURL) }
+        } else {
+            self.activeColabSession = { nil }
+        }
         self.makePlayer = makePlayer
         self.coldStartWait = coldStartWait
         self.firstAudioTimeout = firstAudioTimeout
@@ -112,6 +125,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// for it, as a test's is, never writes to a real data folder.
     public init(profile: VitruvianSpeakerProfile, keepsClips: Bool = false) {
         self.init(runtime: AIVoiceRuntime(profile: profile), store: AIVoiceStore(profile: profile),
+                  colabSessionURL: profile.colabTTSSessionURL,
                   clips: keepsClips ? SpokenClipStore(profile: profile) : nil)
     }
 
@@ -152,8 +166,39 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
 
     private func speak(_ text: String, voiceID: String, started: @escaping @Sendable (Double) async -> Void,
                        recorder: SpokenClipRecorder?) async throws {
-        guard runtime.supported else { throw AIVoiceError.unsupported }
         let choice = AIVoiceChoice.resolve(voiceID, saved: store.list())
+
+        // Opt-in Colab work-session remote TTS takes precedence when active,
+        // non-expired, and backed by a live tunnel PID (also unlocking Intel Macs).
+        if let colabSession = activeColabSession() {
+            do {
+                try await speakOverColab(
+                    text,
+                    voiceID: voiceID,
+                    choice: choice,
+                    session: colabSession,
+                    started: started,
+                    recorder: recorder
+                )
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as AIVoiceError {
+                if case .interrupted = error { throw error }
+                if case .voiceNotFound = error { throw error }
+                log("Colab TTS failed before first audio (\(error.localizedDescription)); falling back.")
+                if !runtime.supported {
+                    throw error
+                }
+            } catch {
+                log("Colab TTS failed before first audio (\(error.localizedDescription)); falling back.")
+                if !runtime.supported {
+                    throw error
+                }
+            }
+        }
+
+        guard runtime.supported else { throw AIVoiceError.unsupported }
         guard let model = choice.model, let body = AIVoiceRequest.speech(text, choice: choice, store: store) else {
             throw AIVoiceError.voiceNotFound(voiceID)
         }
@@ -173,14 +218,68 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         let limit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: speed, allowance: allowance)
         let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
         log("Speaking on this Mac in the AI voice \(choice.displayName).")
-        let streamer = self.streamer
+        recorder?.describe(voiceName: choice.displayName, model: model.id)
+        try await streamAndPlay(
+            request: request,
+            streamer: streamer,
+            text: text,
+            started: started,
+            speed: speed,
+            allowance: allowance,
+            limit: limit,
+            recorder: recorder
+        )
+        runtime.touch()
+    }
+
+    private func speakOverColab(
+        _ text: String,
+        voiceID: String,
+        choice: AIVoiceChoice,
+        session: ColabTTSSessionInfo,
+        started: @escaping @Sendable (Double) async -> Void,
+        recorder: SpokenClipRecorder?
+    ) async throws {
+        guard let base = session.baseURL, LoopbackHTTPStreamer.isLoopbackURL(base) else {
+            throw AIVoiceError.server("Colab TTS session has an invalid loopback URL.")
+        }
+        guard let body = try AIVoiceRequest.remoteSpeech(text, choice: choice, store: store, model: session.model) else {
+            throw AIVoiceError.voiceNotFound(voiceID)
+        }
+        let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
+        let allowance = AIVoiceSpeed.allowance(for: text, choice: choice, store: store).seconds
+        let limit = AIVoiceSpeed.timeLimit(for: text, wordsPerSecond: speed, allowance: allowance)
+        let request = try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit)
+        log("Speaking via Colab TTS (\(session.accelerator.shortLabel), \(session.model.rawValue)) in voice \(choice.displayName).")
+        recorder?.describe(voiceName: choice.displayName, model: session.model.rawValue)
+        try await streamAndPlay(
+            request: request,
+            streamer: remoteStreamer,
+            text: text,
+            started: started,
+            speed: speed,
+            allowance: allowance,
+            limit: limit,
+            recorder: recorder
+        )
+    }
+
+    private func streamAndPlay(
+        request: URLRequest,
+        streamer: AIVoiceStreaming,
+        text: String,
+        started: @escaping @Sendable (Double) async -> Void,
+        speed: Double,
+        allowance: TimeInterval,
+        limit: TimeInterval,
+        recorder: SpokenClipRecorder?
+    ) async throws {
         let makePlayer = self.makePlayer
         let log = self.log
         let firstAudio = min(firstAudioTimeout, limit)
         let clock = self.clock
         let pacing = self.pacing
         let progress = AudioProgress()
-        recorder?.describe(voiceName: choice.displayName, model: model.id)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
@@ -211,7 +310,6 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         } catch {
             throw progress.playing ? AIVoiceError.interrupted(error.localizedDescription) : error
         }
-        runtime.touch()
     }
 
     /// The server, when it is ready for `model`. Otherwise asks for it and,

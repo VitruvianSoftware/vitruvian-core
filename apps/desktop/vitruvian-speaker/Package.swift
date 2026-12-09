@@ -36,10 +36,14 @@ let package = Package(
         // `Tool.serve` autoreleasepool drain fix with 1.9.4
         // (`atrium-extension/src/version_test.rs` holds this line to all three).
         .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),
+        .package(path: "../../../packages/colab-gpu"),
     ],
     targets: [
         .target(
             name: "VitruvianSpeakerCore",
+            dependencies: [
+                .product(name: "ColabGPU", package: "colab-gpu"),
+            ],
             path: "Sources/VitruvianSpeakerCore"
         ),
         .executableTarget(
@@ -75,7 +79,11 @@ let package = Package(
         ),
         .testTarget(
             name: "VitruvianSpeakerTests",
-            dependencies: ["VitruvianSpeakerCore", "VitruvianSpeakerTestSupport"],
+            dependencies: [
+                "VitruvianSpeakerCore",
+                "VitruvianSpeakerTestSupport",
+                .product(name: "ColabGPU", package: "colab-gpu"),
+            ],
             path: "Tests/VitruvianSpeakerTests"
         ),
     ]
