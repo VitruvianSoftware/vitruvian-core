@@ -128,10 +128,11 @@ public enum SpeakableNames {
         // each lost or changed some). After "PR" or "issue" that word stands
         // for "number": "PR #6182" is "PR six one eight two". Not inside a
         // word or an HTML entity ("C#7", "&#39;"), and not a colour ("color
-        // #333", "#333;", "#000": no issue number starts with 0). A bare
-        // "#333" may be either; it is said as a number.
+        // #333", "#333;", "#000": no issue number starts with 0, and none
+        // here has six digits, "#123456"). A bare "#333" may be either; it is
+        // said as a number.
         s = map(s, "(?i)(?:\\b(?:PRs?|pull requests?|issues?|tickets?)\\s+)?(?<![\\w&#/])"
-                + "(?<!(?:colou?r|background|fill|stroke|border|hex)[:=]?\\s?)#(?!0|(?:[0-9]{3}|[0-9]{6});)[0-9]{1,7}(?!\\w)") { match in
+                + "(?<!(?:colou?r|background|fill|stroke|border|hex)[:=]?\\s?)#(?!0|[0-9]{3};)[0-9]{1,5}(?!\\w)") { match in
             guard let hash = match.lastIndex(of: "#") else { return match }
             let lead = match[..<hash].trimmingCharacters(in: .whitespaces)
             let digits = match[match.index(after: hash)...].compactMap { $0.wholeNumberValue.map { digitNames[$0] } }
@@ -148,7 +149,8 @@ public enum SpeakableNames {
         // "51.4s" and "107s" are seconds, "120ms" milliseconds. A whole ten
         // ("the 90s", "1990s", "40s") may be a decade or an age and stays.
         s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+(?:\\.\\d+)?)ms\\b", with: "$1 milliseconds", options: .regularExpression)
-        s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+\\.\\d+|\\d*[1-9])s\\b", with: "$1 seconds", options: .regularExpression)
+        // "iPhone 15s" is a phone.
+        s = s.replacingOccurrences(of: "(?<![\\w.])(?<!iPhone )(?<!iPad )(\\d+\\.\\d+|\\d*[1-9])s\\b", with: "$1 seconds", options: .regularExpression)
         return s
     }
 

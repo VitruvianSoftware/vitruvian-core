@@ -487,7 +487,7 @@ import Testing
         // Not inside a word, an HTML entity, a channel name or a colour.
         #expect(said("C#7 and &#39; and #general and #6292abc") == "C#7 and &#39; and #general and #6292abc")
         #expect(said("set color #333 and background: #000000, fill=#123; issue #333") == "set color #333 and background: #000000, fill=#123; issue three three three")
-        #expect(said("the page to #000 and #0a0") == "the page to #000 and #0a0")
+        #expect(said("the page to #000 and #0a0, text #123456") == "the page to #000 and #0a0, text #123456")
         // Digits from other scripts are left as written, never a crash.
         #expect(said("Fixed in #٣٠١.") == "Fixed in #٣٠١.")
     }
@@ -509,7 +509,7 @@ import Testing
         #expect(said("mean down 72.2s to 51.4s, 9s each, p99 120ms (94s / 107s wall)")
                 == "mean down 72.2 seconds to 51.4 seconds, 9 seconds each, p99 120 milliseconds (94 and 107 seconds wall)")
         // A whole ten may be a decade or an age; versions and names stay.
-        #expect(said("back in the 90s and 1990s, in her 40s, on 0.1.5s, x86s") == "back in the 90s and 1990s, in her 40s, on 0.1.5s, x86s")
+        #expect(said("back in the 90s and 1990s, in her 40s, on 0.1.5s, x86s, an iPhone 15s") == "back in the 90s and 1990s, in her 40s, on 0.1.5s, x86s, an iPhone 15s")
     }
 
     @Test func aRepositoryOrPackageAfterASlashIsSaidAsWords() {

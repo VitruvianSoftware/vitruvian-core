@@ -41,7 +41,8 @@ public enum SpokenTables {
     /// sentence. Run before the lines are joined.
     public static func rewrite(_ text: String) -> String {
         guard text.contains("|") else { return text }
-        let lines = text.components(separatedBy: "\n")
+        // A pipe written as "\|" is part of its cell, not a column break.
+        let lines = text.replacingOccurrences(of: "\\|", with: escapedPipe).components(separatedBy: "\n")
         var out: [String] = []
         var i = 0
         while i < lines.count {
@@ -61,8 +62,13 @@ public enum SpokenTables {
             out.append(sentence(rows))
             i = j
         }
-        return out.joined(separator: "\n")
+        // An escaped pipe left (in a name, or outside a table) is written
+        // back as it was, for the pass after the lines are joined.
+        return out.joined(separator: "\n").replacingOccurrences(of: escapedPipe, with: "\\|")
     }
+
+    /// Stands in for "\|" while a table is split into cells.
+    static let escapedPipe = "\u{E000}"
 
     /// The same for a table already joined onto one line ("| a | b |
     /// |---|---| | 1 | 2 |"), then any pipe left over: a separator run is
@@ -70,6 +76,7 @@ public enum SpokenTables {
     /// joined.
     public static func rewriteInline(_ text: String) -> String {
         guard text.contains("|"), let regex = try? NSRegularExpression(pattern: inlineSeparator) else { return text }
+        let text = text.replacingOccurrences(of: "\\|", with: escapedPipe)
         // One pass from left to right: each separator row with its header
         // just before it and its rows just after, said as one sentence.
         var out = ""
@@ -90,6 +97,7 @@ public enum SpokenTables {
             cursor = end
         }
         out += text[cursor...]
+        out = out.replacingOccurrences(of: escapedPipe, with: "|")
         // A pipe left over: between words it is a pause, at either end nothing.
         var s = out.replacingOccurrences(of: "\\s*\\|+\\s*", with: ", ", options: .regularExpression)
         s = s.replacingOccurrences(of: "(^|[.!?:;,(]\\s*)(?:,\\s*)+", with: "$1", options: .regularExpression)

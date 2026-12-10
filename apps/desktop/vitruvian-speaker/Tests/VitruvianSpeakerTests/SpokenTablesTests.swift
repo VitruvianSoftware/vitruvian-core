@@ -103,6 +103,11 @@ import Testing
         #expect(spoken(once) == once)
         let joined = "Results: | Service | Status | |---|---| | Gateway | up | | Billing | down | Billing needs a restart."
         #expect(spoken(joined) == "Results: A table of 2 rows: Gateway; Billing. Billing needs a restart.")
+        // A pipe written "\\|" belongs to its cell; no backslash is said.
+        let escaped = "| Command | Use |\n|---|---|\n| ls \\| grep | find files |\n| top | watch load |"
+        #expect(spoken(escaped) == "A table of 2 rows: ls, grep; top.")
+        #expect(spoken("Results: | Command | Use | |---|---| | ls \\| grep | find | | top | load | Done.")
+                == "Results: A table of 2 rows: ls, grep; top. Done.")
         // A row with a cell more than the header keeps its name.
         let wide = "Results: | Service | Status | |---|---| | Gateway | up | extra | | Billing | down | Billing needs a restart."
         #expect(spoken(wide) == "Results: A table of 2 rows: Gateway; Billing. Billing needs a restart.")
