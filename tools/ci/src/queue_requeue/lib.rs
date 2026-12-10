@@ -39,9 +39,21 @@
 //!   pass, so their failure says nothing on its own. Cancelled jobs are
 //!   ignored: the queue cancels the rest of a group when it drops it.
 //!
-//! and the PR is still open, on the same head commit, not a draft, not held
-//! and not already queued, and has been re-queued fewer than MAX_REQUEUES
-//! times for that head commit (counted from this tool's own PR comments).
+//! and the PR is still open, unchanged since the queue took it (its head
+//! commit is older than the first queue run on the trial commit), not a draft,
+//! not held and not already queued, and has been re-queued fewer than
+//! MAX_REQUEUES times for that head commit (counted from this tool's own PR
+//! comments).
+//!
+//! The queue branch `gh-readonly-queue/main/pr-<n>-<sha>` does NOT name the PR
+//! head: `<sha>` is the commit on main the trial sits on, shared by every PR
+//! queued on that base, and a squash trial commit's only parent is that same
+//! commit. The first version compared it with the PR head, so it judged every
+//! PR "changed" and in 29 runs from 2026-12-05 to 2026-12-09 re-queued none
+//! (#5920). The PR head is never in the branch name; whether it changed is
+//! read from its commit time instead. A commit made before the queue run but
+//! pushed after it would pass that check; the queue then tests it from scratch
+//! and the ruleset's review rules still apply, so the cost is one queue run.
 //! Auto-merge being armed is no reason to stop: a drop leaves it armed (the
 //! PR timelines show no auto_merge_disabled), and `gh pr merge --auto` on an
 //! armed PR puts it back in the queue, as `pr-enqueue` did for #5811.
@@ -73,7 +85,8 @@ pub const NOT_ACQUIRED: &str = "was not acquired by Runner";
 /// Hidden marker in this tool's PR comments, followed by the head commit.
 pub const MARKER: &str = "<!-- queue-requeue:";
 
-/// `gh-readonly-queue/<base>/pr-<number>-<head sha>` -> (number, head sha).
+/// `gh-readonly-queue/<branch>/pr-<number>-<base sha>` -> (number, base sha).
+/// The sha is the commit on main the trial sits on, not the PR head.
 pub fn parse_queue_branch(branch: &str) -> Option<(u64, String)> {
     let rest = branch.strip_prefix("gh-readonly-queue/")?;
     let tail = &rest[rest.rfind('/')? + 1..];
@@ -141,15 +154,17 @@ pub fn parse_jobs(text: &str) -> Result<Vec<Job>, String> {
 pub struct Pr {
     pub state: String,
     pub head: String,
+    /// When the head commit was committed (GraphQL `committedDate`, UTC).
+    pub committed: String,
     pub draft: bool,
     pub queued: bool,
     pub labels: Vec<String>,
 }
 
-/// `state \t head \t draft \t queued \t label,label` -> Pr.
+/// `state \t head \t committed \t draft \t queued \t label,label` -> Pr.
 pub fn parse_pr(row: &str) -> Option<Pr> {
-    let f: Vec<&str> = row.trim_end_matches('\n').splitn(5, '\t').collect();
-    if f.len() != 5 || f[0].is_empty() || f[1].is_empty() {
+    let f: Vec<&str> = row.trim_end_matches('\n').splitn(6, '\t').collect();
+    if f.len() != 6 || f[0].is_empty() || f[1].is_empty() || !is_utc(f[2]) {
         return None;
     }
     let flag = |s: &str| match s {
@@ -160,9 +175,10 @@ pub fn parse_pr(row: &str) -> Option<Pr> {
     Some(Pr {
         state: f[0].to_string(),
         head: f[1].to_ascii_lowercase(),
-        draft: flag(f[2])?,
-        queued: flag(f[3])?,
-        labels: f[4]
+        committed: f[2].to_string(),
+        draft: flag(f[3])?,
+        queued: flag(f[4])?,
+        labels: f[5]
             .split(',')
             .filter(|s| !s.is_empty())
             .map(str::to_string)
@@ -170,16 +186,31 @@ pub fn parse_pr(row: &str) -> Option<Pr> {
     })
 }
 
-/// Why a PR must be left alone, or None when it may be re-queued.
-pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
+/// `YYYY-MM-DDTHH:MM:SSZ`, the one shape GitHub gives both times in. In this
+/// shape string order is time order, so `refuse` compares them as strings.
+pub fn is_utc(t: &str) -> bool {
+    let b = t.as_bytes();
+    b.len() == 20
+        && b.iter().enumerate().all(|(i, &c)| match i {
+            4 | 7 => c == b'-',
+            10 => c == b'T',
+            13 | 16 => c == b':',
+            19 => c == b'Z',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+/// Why a PR must be left alone, or None when it may be re-queued. `queued_at`
+/// is when the first queue run on the trial commit started.
+pub fn refuse(pr: &Pr, queued_at: &str, done: usize, max: usize) -> Option<String> {
     if pr.state != "OPEN" {
         return Some(format!("is {}", pr.state.to_ascii_lowercase()));
     }
-    if pr.head != head {
+    if pr.committed.as_str() > queued_at {
         return Some(format!(
-            "has new commits (head {} is not the queued {})",
+            "has new commits (head {} was committed at {}, after the queue run started at {queued_at})",
             short(&pr.head),
-            short(head)
+            pr.committed
         ));
     }
     if pr.draft {
@@ -194,7 +225,7 @@ pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
     if done >= max {
         return Some(format!(
             "was already re-queued {done} time(s) for {}; the limit is {max}",
-            short(head)
+            short(&pr.head)
         ));
     }
     None
@@ -257,7 +288,7 @@ pub fn run() -> i32 {
     let wait = Duration::from_secs(env_num("WAIT_SECONDS", 900));
     let poll = Duration::from_secs(env_num("POLL_SECONDS", 30));
 
-    let Some((pr_num, pr_head)) = parse_queue_branch(&branch) else {
+    let Some((pr_num, _base)) = parse_queue_branch(&branch) else {
         notice(&format!(
             "{branch} is not a merge-queue branch; nothing to do."
         ));
@@ -275,7 +306,7 @@ pub fn run() -> i32 {
             "api",
             &runs_path,
             "--jq",
-            r#".workflow_runs[] | "\(.id)\t\(.status)\t\(.conclusion // "")\t\(.name)""#,
+            r#".workflow_runs[] | "\(.id)\t\(.status)\t\(.conclusion // "")\t\(.created_at)\t\(.name)""#,
         ]) {
             Ok(t) => t,
             Err(e) => return warn(&format!("#{pr}: could not list the queue runs: {e}")),
@@ -283,9 +314,9 @@ pub fn run() -> i32 {
         let rows: Vec<Vec<String>> = text
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| l.splitn(4, '\t').map(str::to_string).collect())
+            .map(|l| l.splitn(5, '\t').map(str::to_string).collect())
             .collect();
-        if rows.iter().any(|r| r.len() != 4) {
+        if rows.iter().any(|r| r.len() != 5 || !is_utc(&r[3])) {
             return warn(&format!("#{pr}: unreadable queue run list: {text}"));
         }
         if rows.iter().all(|r| r[1] == "completed") {
@@ -335,7 +366,7 @@ pub fn run() -> i32 {
                 Kind::Failed => {
                     notice(&format!(
                         "#{pr}: {} / {} ended {}: a real failure, so the PR stays out of the queue.",
-                        run[3], job.name, job.conclusion
+                        run[4], job.name, job.conclusion
                     ));
                     return 0;
                 }
@@ -355,12 +386,14 @@ pub fn run() -> i32 {
                         }
                     };
                     if ann.contains(NOT_ACQUIRED) {
-                        unacquired.push(format!("{} / {}", run[3], job.name));
+                        unacquired.push(format!("{} / {}", run[4], job.name));
                     }
                 }
             }
         }
     }
+    // The queue took the PR when its first run on the trial commit started.
+    let queued_at = runs.iter().map(|r| r[3].clone()).min().unwrap_or_default();
     if unacquired.is_empty() {
         notice(&format!(
             "#{pr}: no job was left unstarted by GitHub; not a runner drop, nothing to do."
@@ -370,7 +403,7 @@ pub fn run() -> i32 {
 
     // 3. Is the PR still the one that was queued, and free to re-queue?
     let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
-    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
+    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid commits(last:1){nodes{commit{committedDate}}} isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
     let row = match gh(&[
         "api",
         "graphql",
@@ -383,7 +416,7 @@ pub fn run() -> i32 {
         "-f",
         &format!("query={query}"),
         "--jq",
-        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
+        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.commits.nodes[0].commit.committedDate // "")\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
     ]) {
         Ok(t) => t,
         Err(e) => return warn(&format!("#{pr}: could not read the PR: {e}")),
@@ -400,10 +433,10 @@ pub fn run() -> i32 {
         "--jq",
         ".[].body | @json",
     ]) {
-        Ok(t) => count_marked(&t, &pr_head),
+        Ok(t) => count_marked(&t, &state.head),
         Err(e) => return warn(&format!("#{pr}: could not count earlier re-queues: {e}")),
     };
-    if let Some(why) = refuse(&state, &pr_head, done, max) {
+    if let Some(why) = refuse(&state, &queued_at, done, max) {
         notice(&format!("#{pr} {why}; leaving it as it is."));
         return 0;
     }
@@ -412,13 +445,14 @@ pub fn run() -> i32 {
     //    re-queue that could not be counted must not happen: it would repeat
     //    on every drop. A comment whose re-queue then fails uses up an attempt.
     let attempt = done + 1;
+    let pr_head = &state.head;
     let mark = format!("{MARKER}{pr_head} -->");
     let body = format!(
         "Trying to put this back in the merge queue automatically (re-queue {attempt} of {max} for {}). \
          If it is not in the queue in a few minutes, the attempt failed: queue it again by hand.\n\n\
          The queue dropped this PR because GitHub never started {}: the job got no machine \
          (\"{NOT_ACQUIRED} of type hosted\"). No test failed. The queue tests the PR again from scratch.\n\n{mark}",
-        short(&pr_head),
+        short(pr_head),
         unacquired.join(", ")
     );
     if let Err(e) = gh(&["pr", "comment", &pr, "-R", &repo, "--body", &body]) {
@@ -499,7 +533,7 @@ mod tests {
     }
 
     fn pr() -> Pr {
-        parse_pr("OPEN\tABC\tfalse\tfalse\tci,area/x\n").unwrap()
+        parse_pr("OPEN\tABC\t2026-12-07T21:10:14Z\tfalse\tfalse\tci,area/x\n").unwrap()
     }
 
     #[test]
@@ -507,12 +541,28 @@ mod tests {
         let p = pr();
         assert_eq!(p.head, "abc");
         assert_eq!(p.labels, vec!["ci", "area/x"]);
-        assert!(parse_pr("OPEN\tabc\tmaybe\tfalse\t").is_none());
-        assert!(parse_pr("OPEN\tabc\tfalse").is_none());
+        assert_eq!(p.committed, "2026-12-07T21:10:14Z");
+        assert!(parse_pr("OPEN\tabc\t2026-12-07T21:10:14Z\tmaybe\tfalse\t").is_none());
+        assert!(parse_pr("OPEN\tabc\t2026-12-07T21:10:14Z\tfalse").is_none());
+        // An empty or odd commit time is unreadable, never "old enough".
+        assert!(parse_pr("OPEN\tabc\t\tfalse\tfalse\t").is_none());
+        assert!(parse_pr("OPEN\tabc\t2026-12-07 21:10:14\tfalse\tfalse\t").is_none());
         assert_eq!(
-            parse_pr("OPEN\tabc\tfalse\tfalse\t").unwrap().labels.len(),
+            parse_pr("OPEN\tabc\t2026-12-07T21:10:14Z\tfalse\tfalse\t")
+                .unwrap()
+                .labels
+                .len(),
             0
         );
+    }
+
+    #[test]
+    fn utc_times() {
+        assert!(is_utc("2026-12-07T23:21:10Z"));
+        assert!(!is_utc("2026-12-07T23:21:10+00:00"));
+        assert!(!is_utc("2026-12-07T23:21:10.5Z"));
+        assert!(!is_utc(""));
+        assert!(!is_utc("null"));
     }
 
     #[test]
@@ -532,23 +582,29 @@ mod tests {
 
     #[test]
     fn refusals() {
-        assert_eq!(refuse(&pr(), "abc", 0, 2), None);
-        assert_eq!(refuse(&pr(), "abc", 1, 2), None);
-        assert!(refuse(&pr(), "abc", 2, 2).unwrap().contains("limit is 2"));
-        assert!(refuse(&pr(), "def", 0, 2).unwrap().contains("new commits"));
+        let q = "2026-12-07T23:21:10Z";
+        assert_eq!(refuse(&pr(), q, 0, 2), None);
+        assert_eq!(refuse(&pr(), q, 1, 2), None);
+        assert!(refuse(&pr(), q, 2, 2).unwrap().contains("limit is 2"));
+        // Committed after the queue run started: not what the queue tested.
+        assert!(refuse(&pr(), "2026-12-07T21:10:13Z", 0, 2)
+            .unwrap()
+            .contains("new commits"));
+        // Committed the same second the run started: the queue had it.
+        assert_eq!(refuse(&pr(), "2026-12-07T21:10:14Z", 0, 2), None);
         let mut p = pr();
         p.state = "MERGED".into();
-        assert_eq!(refuse(&p, "abc", 0, 2).unwrap(), "is merged");
+        assert_eq!(refuse(&p, q, 0, 2).unwrap(), "is merged");
         for l in HOLD_LABELS {
             let mut p = pr();
             p.labels.push(l.to_string());
-            assert!(refuse(&p, "abc", 0, 2).unwrap().contains(l));
+            assert!(refuse(&p, q, 0, 2).unwrap().contains(l));
         }
         let mut p = pr();
         p.queued = true;
-        assert!(refuse(&p, "abc", 0, 2).is_some());
+        assert!(refuse(&p, q, 0, 2).is_some());
         let mut p = pr();
         p.draft = true;
-        assert!(refuse(&p, "abc", 0, 2).is_some());
+        assert!(refuse(&p, q, 0, 2).is_some());
     }
 }
