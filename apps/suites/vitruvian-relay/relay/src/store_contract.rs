@@ -358,7 +358,7 @@ pub mod waitlist {
     /// seconds; each check has a base of its own, so they do not meet each
     /// other's rows.
     fn at(base_days: u64, secs: u64) -> SystemTime {
-        UNIX_EPOCH + DAY * (base_days as u32) + Duration::from_secs(secs)
+        UNIX_EPOCH + Duration::from_secs(base_days * 86_400 + secs)
     }
 
     fn who(name: &str) -> String {
@@ -376,6 +376,7 @@ pub mod waitlist {
 
     pub async fn run_all(store: &dyn Store) {
         join_is_idempotent(store).await;
+        rejoin_extends_retention(store).await;
         answers_update_updated_at(store).await;
         leave_removes_only_that_subject(store).await;
         entries_newest_first(store).await;
@@ -410,7 +411,11 @@ pub mod waitlist {
         );
         assert_eq!(again.ai_app.as_deref(), Some("claude"), "and the answers");
         assert_eq!(again.use_case.as_deref(), Some("notes"));
-        assert_eq!(again.updated_at, at(1000, 20));
+        assert_eq!(
+            again.updated_at,
+            at(1000, 99),
+            "but signing in again counts as activity"
+        );
         assert_eq!(
             store
                 .waitlist_entries()
@@ -421,6 +426,19 @@ pub mod waitlist {
                 .count(),
             1
         );
+        assert_eq!(store.leave_waitlist(&s).await, Ok(true));
+    }
+
+    pub async fn rejoin_extends_retention(store: &dyn Store) {
+        let now = at(5000, 0);
+        let s = who("rejoin");
+        // Joined and left alone 400 days ago, then signed in again 10 days ago.
+        store.join_waitlist(&s, now - DAY * 400).await.unwrap();
+        let again = store.join_waitlist(&s, now - DAY * 10).await.unwrap();
+        assert_eq!(again.joined_at, now - DAY * 400);
+        assert_eq!(again.updated_at, now - DAY * 10);
+        assert_eq!(purge_expired_waitlist(store, now).await, Ok(0));
+        assert!(entry(store, &s).await.is_some(), "kept: signed in lately");
         assert_eq!(store.leave_waitlist(&s).await, Ok(true));
     }
 

@@ -224,7 +224,8 @@ pub trait Store: Send + Sync {
     /// Deletes calls recorded before `t`; how many.
     async fn purge_activity_before(&self, t: SystemTime) -> Result<u64, StoreError>;
     /// Puts a person on the waitlist if they are not on it, and returns their
-    /// entry. Joining again changes nothing: not `joined_at`, not the answers.
+    /// entry. Joining again counts as activity: it sets `updated_at` to `now`
+    /// and leaves `joined_at` and the answers as they are.
     async fn join_waitlist(
         &self,
         subject: &str,
@@ -526,14 +527,17 @@ impl Store for MemStore {
     ) -> Result<WaitlistEntry, StoreError> {
         self.check()?;
         let mut m = self.inner.lock().unwrap();
-        if !m.waitlist.iter().any(|w| w.subject == subject) {
-            m.waitlist.push(WaitlistRow {
+        // Signing in again counts as activity: it moves `updated_at` (so the
+        // entry is kept) and nothing else.
+        match m.waitlist.iter_mut().find(|w| w.subject == subject) {
+            Some(row) => row.updated_at = now,
+            None => m.waitlist.push(WaitlistRow {
                 subject: subject.to_string(),
                 joined_at: now,
                 updated_at: now,
                 ai_app: None,
                 use_case: None,
-            });
+            }),
         }
         let row = m.waitlist.iter().find(|w| w.subject == subject).unwrap();
         Ok(mem_entry(&m, row))
@@ -1143,16 +1147,16 @@ impl Store for PgStore {
         now: SystemTime,
     ) -> Result<WaitlistEntry, StoreError> {
         let c = self.client("join_waitlist").await?;
-        // One statement: a no-op update on a clash returns the row that is
-        // there, so a person who leaves at the same moment cannot make this
-        // answer "no such row".
+        // One statement: on a clash only `updated_at` moves, and the row is
+        // returned either way, so a person who leaves at the same moment
+        // cannot make this answer "no such row".
         let row = self
             .timed(
                 "join_waitlist",
                 c.deadline,
                 c.query_one(
                     "INSERT INTO waitlist (subject, joined_at, updated_at) VALUES ($1, $2, $2) \
-                     ON CONFLICT (subject) DO UPDATE SET subject = waitlist.subject \
+                     ON CONFLICT (subject) DO UPDATE SET updated_at = EXCLUDED.updated_at \
                      RETURNING subject, joined_at, updated_at, ai_app, use_case, \
                        EXISTS (SELECT 1 FROM devices d \
                                WHERE d.owner_sub = waitlist.subject AND d.revoked_at IS NULL) \
@@ -1445,6 +1449,48 @@ A0kAMEYCIQDpSb4ugaMT4kxFHQSo+rV+86/e59EaDxJ4ETI3SOtBUgIhAMylImP3
         assert_eq!(kept, ["new", "just_under"]);
         // Nothing more to remove the next time.
         assert_eq!(purge_expired_activity(&s, now).await, Ok(0));
+    }
+
+    #[tokio::test]
+    async fn rejoin_extends_retention() {
+        crate::store_contract::waitlist::rejoin_extends_retention(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_waitlist_purge_is_logged_without_a_subject_and_the_loop_goes_on() {
+        let s = Arc::new(MemStore::new());
+        s.join_waitlist("someone-private", SystemTime::now())
+            .await
+            .unwrap();
+        s.fail_with(Some(StoreError::Unavailable));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink_lines = lines.clone();
+        let log: LogSink = Arc::new(move |l| sink_lines.lock().unwrap().push(l.to_string()));
+        let task = tokio::spawn(purge_activity_forever(
+            s.clone(),
+            log,
+            Duration::from_millis(20),
+        ));
+        let count = |needle: &str| {
+            lines
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.contains(needle))
+                .count()
+        };
+        // Two failures in a row: the loop kept going after the first.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while count("\"waitlist_purge_failed\"") < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a failed waitlist purge is logged, every time");
+        assert!(!task.is_finished(), "a failed purge does not stop the loop");
+        task.abort();
+        let logged = lines.lock().unwrap().join("\n");
+        assert!(!logged.contains("someone-private"), "{logged}");
     }
 
     #[tokio::test]

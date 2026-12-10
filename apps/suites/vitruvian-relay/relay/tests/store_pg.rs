@@ -78,6 +78,13 @@ async fn join_is_idempotent() {
 }
 
 #[tokio::test]
+async fn rejoin_extends_retention() {
+    let db = fresh_database().await;
+    let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
+    vitruvian_relay::store_contract::waitlist::rejoin_extends_retention(&store).await;
+}
+
+#[tokio::test]
 async fn has_device_ignores_revoked_devices() {
     let db = fresh_database().await;
     let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
