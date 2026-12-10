@@ -530,6 +530,55 @@ fn unit_prefix_does_not_match_a_sibling_package_with_a_longer_name() {
 }
 
 #[test]
+fn a_batched_unit_wakes_on_a_change_in_any_package_its_targets_name() {
+    // mac-tools is declared in packages/sdk but also lists packages/tool's
+    // tests. Those are Mac tests tagged manual, so the live query returns none
+    // of them: before batching, packages/tool's own unit woke only because the
+    // change was in its own package. The batched unit must wake the same way,
+    // and must not wake for a sibling whose name merely starts the same, or for
+    // a root-package target it happens to list.
+    let d = tmp("batched-homes");
+    write(
+        &d,
+        "packages/sdk/BUILD",
+        "pipeline_unit(\n    name = \"mac-tools\",\n    runner = \"xcode-27\",\n    test_targets = [\n        \":SdkTests\",\n        \"//packages/tool:ToolTests\",\n        \"//:root_test\",\n    ],\n)\n",
+    );
+    write(&d, "packages/tool/BUILD", "");
+    write(&d, "packages/tool-extra/BUILD", "");
+    let root = d.to_str().unwrap();
+    let runner = Mock::new(&[]);
+    let e = Engine::new(root, &runner);
+    let names = |files: &[&str]| -> Vec<String> {
+        e.compute_plan(v(files), "main", "HEAD")
+            .unwrap()
+            .matrix
+            .iter()
+            .map(|u| u.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        names(&["packages/tool/Sources/Tool.swift"]),
+        v(&["mac-tools"])
+    );
+    assert_eq!(
+        names(&["packages/sdk/Sources/Sdk.swift"]),
+        v(&["mac-tools"])
+    );
+    assert!(names(&["packages/tool-extra/x.swift"]).is_empty());
+    assert!(names(&["packages/unrelated/x.swift"]).is_empty());
+
+    // An affected test elsewhere in a listed package wakes it too, as it woke
+    // that package's own unit.
+    let runner = Mock::new(&[("//packages/tool-extra:all", &["//packages/tool:lint_test"])]);
+    let e = Engine::new(root, &runner);
+    let p = e
+        .compute_plan(v(&["packages/tool-extra/x.swift"]), "main", "HEAD")
+        .unwrap();
+    assert_eq!(p.matrix.len(), 1);
+    assert_eq!(p.matrix[0].name, "mac-tools");
+}
+
+#[test]
 fn degraded_query_is_distinguishable_from_real_global_impact() {
     let d = tmp("degraded");
     write(
